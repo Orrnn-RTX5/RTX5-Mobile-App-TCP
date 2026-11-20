@@ -46,6 +46,7 @@ import ts from 'typescript';
 
 // The real helper modules. They are handed to the service in place of its imports.
 import * as accountSocketHelpers from './accountSocket.helpers';
+import * as binaryTradeEvents from './binaryTradeEvents';
 import * as pendingOrderEvents from './pendingOrderEvents';
 import * as protectionTriggeredEvent from './protectionTriggeredEvent';
 import * as realtimePositionPolicy from './realtimePositionPolicy';
@@ -218,8 +219,13 @@ async function mountConnectedRealtimeService() {
     },
     '../../state/pendingOrderNotifications': { notifyPendingOrder() {} },
 
-    // React Native: only the app state, which is always "active".
-    'react-native': { AppState: { currentState: 'active' } },
+    // React Native: app state and platform OS.
+    'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'ios' } },
+
+    // Fake feed WebSocket factory returning the test FakeWebSocket.
+    './feedWebSocket': {
+      createFeedWebSocket: (url: string) => new FakeWebSocket(url),
+    },
 
     // Fake live account store.
     '../../state/liveAccountState': {
@@ -299,7 +305,8 @@ async function mountConnectedRealtimeService() {
       notifyOrderCommandRealtimeEvent: () => false,
     },
 
-    // Real protection event and trade socket protocol helpers.
+    // Real protection event, binary trade event, and trade socket protocol helpers.
+    './binaryTradeEvents': binaryTradeEvents,
     './protectionTriggeredEvent': protectionTriggeredEvent,
     './tradeSocketProtocol': tradeSocketProtocol,
   };

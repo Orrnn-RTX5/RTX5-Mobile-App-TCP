@@ -84,33 +84,102 @@ export const positionControlKey = (scope: string, id: string, symbol: string): s
 export function formatPositionLots(volume: number, step?: number): string {
   if (!Number.isFinite(volume) || volume <= 0) return '—';
 
+  const countSignificantDecimals = (num: number): number => {
+    const fixed = num.toFixed(8).replace(/0+$/, '');
+    const dotIndex = fixed.indexOf('.');
+    return dotIndex === -1 ? 0 : fixed.length - dotIndex - 1;
+  };
+
+  const volumeDecimals = countSignificantDecimals(volume);
+
   // With a volume step (the smallest change allowed), use as many decimals as the step needs.
   // Without one, use the size's own decimals (at least 2). Never more than 8.
   const decimals = Number.isFinite(step) && step! > 0
-    ? Math.min(8, Math.max(0, (String(step).split('.')[1] ?? '').length, Math.ceil(-Math.log10(step!))))
-    : Math.min(8, Math.max(2, (String(volume).split('.')[1] ?? '').length));
+    ? Math.min(8, Math.max(0, countSignificantDecimals(step!), Math.ceil(-Math.log10(step!))))
+    : Math.min(8, Math.max(2, volumeDecimals));
 
   // Also keep every decimal the real size has, so it is never shown rounded.
   // Never round an actual remaining volume to the broker's order increment.
-  return volume.toFixed(Math.max(decimals, Math.min(8, (String(volume).split('.')[1] ?? '').length)));
+  return volume.toFixed(Math.max(decimals, volumeDecimals));
 }
 
-// The quote and time inputs are kept for older callers but are not used.
-/**
- * Displays only the backend-reported position P/L without any frontend tick
- * or contract-size extrapolation.
- */
-export function positionProfitDisplay(position: PositionItem, _quote?: Partial<QuoteItem>, _now = Date.now()) {
-  void _quote;
-  void _now;
+// Computes live tick-by-tick position P/L for the chart trade line and details sheet:
+// 1. When a fresh live Bid (BUY) / Ask (SELL) tick is available, projects live P/L using the
+//    broker-calibrated price-to-P/L factor (when the snapshot moved away from entry) or falls back
+//    to the shared Trade-row live estimator (`resolveLivePositionPnl`) so newly opened trades at
+//    entry price stream live from the very first tick.
+// 2. When the quote is missing, stale, or missing the liquidation side, falls back to the
+//    server-reported P/L snapshot.
+export function positionProfitDisplay(
+  position: PositionItem,
+  quote?: Partial<QuoteItem>,
+  now = Date.now(),
+) {
   const reported = Number(position.pnl);
 
-  // The server did not report a P/L for this position: show nothing instead of a guess.
+  // The server did not report a P/L for this position: return null so callers know no authoritative
+  // baseline was present (chart labels fall back to live tick estimation when a quote is active).
   if (position.pnlReported === false || !Number.isFinite(reported)) {
     return { value: null, estimated: false };
   }
 
-  // Use the server's P/L as it is.
+  const liquidation = position.side === 'buy' ? quote?.bid : quote?.ask;
+  const hasLiquidation =
+    typeof liquidation === 'number' && Number.isFinite(liquidation) && liquidation > 0;
+  const stamp = quote?.lastReceivedAt ?? quote?.lastTickAt;
+  const fresh =
+    quote?.stale !== true &&
+    quote?.tradable !== false &&
+    (stamp === undefined || (
+      typeof stamp === 'number' &&
+      Number.isFinite(stamp) &&
+      stamp > 0 &&
+      now - stamp >= -5_000 &&
+      now - stamp <= MARKET_QUOTE_STALE_AFTER_MS
+    ));
+
+  if (fresh && hasLiquidation) {
+    const direction = position.side === 'buy' ? 1 : -1;
+    const currentPrice = Number(position.currentPrice);
+    const openPrice = Number(position.openPrice);
+    const hasCurrentPrice = Number.isFinite(currentPrice) && currentPrice > 0;
+    const hasOpenPrice = Number.isFinite(openPrice) && openPrice > 0;
+
+    // 1. Broker-calibrated live P/L when the position snapshot moved away from entry price.
+    if (hasCurrentPrice && hasOpenPrice) {
+      const delta = direction * (currentPrice - openPrice);
+      const charges = (Number(position.swap) || 0) + (Number(position.commission) || 0);
+      if (Math.abs(delta) > 1e-10) {
+        const factor = (reported - charges) / delta;
+        if (Number.isFinite(factor) && factor > 0) {
+          if (liquidation === currentPrice) {
+            return { value: reported, estimated: false };
+          }
+
+          return {
+            value: reported + direction * (liquidation - currentPrice) * factor,
+            estimated: true,
+          };
+        }
+      }
+    }
+
+    // 2. Newly opened trade at entry (currentPrice === openPrice) or uncalibrated snapshot:
+    //    stream live P/L using the exact same formula as TradePositionRow. Freshness was already
+    //    verified above against `now`, so omit timestamp re-parsing inside `resolveLivePositionPnl`.
+    if (hasOpenPrice && (!hasCurrentPrice || liquidation !== currentPrice || liquidation !== openPrice)) {
+      const verifiedLiveQuote = { ...quote, lastReceivedAt: undefined, lastTickAt: undefined };
+      const liveValue = resolveLivePositionPnl(position, verifiedLiveQuote, now);
+      if (Number.isFinite(liveValue)) {
+        return {
+          value: liveValue,
+          estimated: liveValue !== reported || liquidation !== currentPrice,
+        };
+      }
+    }
+  }
+
+  // Fallback to the server's last reported P/L when no fresh liquidation quote is available.
   return { value: reported, estimated: false };
 }
 

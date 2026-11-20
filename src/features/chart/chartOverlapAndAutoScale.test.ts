@@ -1,0 +1,674 @@
+// ============================================================================
+// FILE: src/features/chart/chartOverlapAndAutoScale.test.ts
+// ============================================================================
+//
+// Verifies:
+//   1. Dense overlapping open trades on the chart collapse into clean, crisp
+//      clusters using the ACTUAL compiled `CH_HTML` WebView string (not raw
+//      template-literal TS source!), preserving exact traded lot sizes
+//      (standard + micro-lots, never 0 / 0.00), live combined P/L, deduped
+//      <2px dashed lines, and non-overlapping right-axis boxes, and
+//      automatically unclustering when zoomed apart.
+//   2. `buildChartOverlayPayload` attaches structured `positionSide` and
+//      `positionVolume` onto every open-position price line and preserves
+//      exact traded lots in `labelSideText`.
+//   3. `mapPositionToItem` resolves traded lot sizes across all broker aliases
+//      and never wipes an active open trade's lot size to 0 on sparse updates.
+//   4. Auto-scale starts OFF on first app open across user preferences,
+//      WebView initialization/recovery, and Web chart config, and explicitly
+//      disables Lightweight Charts auto-scale when toggled OFF.
+// ============================================================================
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import test from 'node:test';
+
+import { CH_HTML } from './rendering/ChartWebViewHtml';
+import { buildChartOverlayPayload } from './chartOverlays/buildPayload';
+import { DEFAULT_CHART_SHOW_ON_CHART } from './chartShowOnChart';
+import { mapPositionToItem } from '../../state/positionsMapper';
+import { isTerminalPositionUpdate } from '../../state/positionsState.helpers';
+
+const readSource = (relativePath: string) =>
+  readFileSync(resolve(process.cwd(), relativePath), 'utf8');
+
+function extractSlice(source: string, startMarker: string, endMarker: string): string {
+  const start = source.indexOf(startMarker);
+  assert.notEqual(start, -1, `missing start marker: ${startMarker}`);
+  const end = source.indexOf(endMarker, start);
+  assert.notEqual(end, -1, `missing end marker: ${endMarker}`);
+  return source.slice(start, end);
+}
+
+test('compiled CH_HTML clusters overlapping live trades with exact traded lot sizes (never 0) and live P/L', () => {
+  // Evaluate the ACTUAL compiled `CH_HTML` string that runs inside the WebView.
+  // Reading raw TS source would hide template-literal backslash stripping bugs
+  // (e.g. `\s` becoming `s`, which previously caused clustered lots to show 0.00).
+  const helperBlock = extractSlice(
+    CH_HTML,
+    'var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX =',
+    'function renderAnchoredTradeLine(',
+  );
+
+  // Guard directly against stripped regex escapes in the compiled WebView script.
+  assert.match(helperBlock, /\/\^\(BUY\|SELL\)\\s\+\(\[0-9\]\+\(\?:\\\.\[0-9\]\+\)\?\)\/i/);
+  assert.match(helperBlock, /\/\^\(\[\+-\]\?\\d\+\(\?:\\\.\\d\+\)\?\)\(\?:\\s\+\(\[A-Za-z\]\{2,6\}\)\)\?\$\//);
+
+  const sandbox: Record<string, unknown> = {
+    OVERLAY_LABEL_LINE_HEIGHT: 14,
+    OVERLAY_POSITION_BOX_HEIGHT: 16,
+    _overlayPayload: { priceLines: [] as Array<Record<string, unknown>> },
+    _appliedOverlayPayload: null,
+    isOpenPositionOverlayLine: (line: { id?: string } | null) =>
+      Boolean(line && typeof line.id === 'string' && line.id.startsWith('open-')),
+  };
+
+  runInNewContext(helperBlock, sandbox);
+
+  const resolveClusters = sandbox.resolveOpenPositionOverlapClusters as (
+    items: Array<Record<string, unknown>>,
+    tops: number[],
+  ) => Array<Record<string, unknown> | undefined>;
+  const computeLiveValue = sandbox.computeClusterLiveValueText as (
+    memberIds: string[],
+    currency: string,
+  ) => string | null;
+  const applyBoxOverlap = sandbox.applyOpenPositionBoxOverlapVisibility as (
+    boxes: Array<Record<string, unknown>>,
+  ) => void;
+  const parseSideAndLot = sandbox.parseOverlayOpenPositionSideAndLot as (
+    sideText: string,
+    explicitSide?: string,
+    explicitVolume?: number | null,
+  ) => { side: string; lots: number };
+
+  // Direct string-only parsing (no explicit positionVolume) must still parse exact lots.
+  assert.deepEqual({ ...parseSideAndLot('BUY 0.05') }, { side: 'BUY', lots: 0.05 });
+  assert.deepEqual({ ...parseSideAndLot('SELL 1.50') }, { side: 'SELL', lots: 1.5 });
+  assert.deepEqual({ ...parseSideAndLot('BUY 0.0001') }, { side: 'BUY', lots: 0.0001 });
+  // Structured side & volume take priority when present.
+  assert.deepEqual({ ...parseSideAndLot('BUY —', 'buy', 0.25) }, { side: 'BUY', lots: 0.25 });
+
+  // 1. 25 overlapping BUY 0.01 trades parsed via `labelSideText` alone -> BUY 0.25 (×25), never 0.00.
+  const crowdedItems = Array.from({ length: 25 }, (_, i) => ({
+    id: `open-${1000 + i}`,
+    paneVisible: true,
+    y: 200 + (i % 5) * 1.2,
+    labelSideText: 'BUY 0.01',
+    labelValueText: '+1.25 USD',
+  }));
+  const crowdedTops = crowdedItems.map((item) => Math.round(item.y - 16));
+
+  const clusters = resolveClusters(crowdedItems, crowdedTops);
+  assert.equal(clusters[0]?.isCluster, true);
+  assert.equal(clusters[0]?.occludedLabel, false);
+  assert.equal(clusters[0]?.occludedLine, false);
+  assert.equal(clusters[0]?.clusterSideText, 'BUY 0.25 (×25)');
+  assert.equal(clusters[0]?.clusterValueText, '+31.25 USD');
+  assert.equal((clusters[0]?.memberIds as string[]).length, 25);
+
+  // All 24 non-leader overlapping labels are cleanly hidden to prevent text smearing.
+  for (let i = 1; i < crowdedItems.length; i += 1) {
+    assert.equal(clusters[i]?.occludedLabel, true, `member ${i} label must be hidden`);
+  }
+
+  // Exact pixel-duplicate (<2px) dashed lines are deduped cleanly.
+  const occludedLineCount = clusters.slice(1).filter((entry) => entry?.occludedLine === true).length;
+  assert.ok(occludedLineCount > 0, 'pixel-duplicate overlapping dashed lines must be hidden');
+
+  // 2. Overlapping SELL 0.50 trades + micro-lot BUY 0.0001 trades preserve exact traded lots.
+  const sellItems = [
+    { id: 'open-2001', paneVisible: true, y: 150, labelSideText: 'SELL 0.50', positionSide: 'sell', positionVolume: 0.5, labelValueText: '−12.50 USD' },
+    { id: 'open-2002', paneVisible: true, y: 152, labelSideText: 'SELL 0.50', positionSide: 'sell', positionVolume: 0.5, labelValueText: '+2.50 USD' },
+    { id: 'open-2003', paneVisible: true, y: 154, labelSideText: 'SELL 0.50', positionSide: 'sell', positionVolume: 0.5, labelValueText: '-5.00 USD' },
+  ];
+  const sellClusters = resolveClusters(sellItems, sellItems.map((item) => Math.round(item.y - 16)));
+  assert.equal(sellClusters[0]?.clusterSideText, 'SELL 1.50 (×3)');
+  assert.equal(sellClusters[0]?.clusterValueText, '-15.00 USD');
+
+  const microItems = [
+    { id: 'open-3001', paneVisible: true, y: 300, labelSideText: 'BUY 0.0001', positionSide: 'buy', positionVolume: 0.0001, labelValueText: '+0.10 USD' },
+    { id: 'open-3002', paneVisible: true, y: 302, labelSideText: 'BUY 0.0001', positionSide: 'buy', positionVolume: 0.0001, labelValueText: '+0.20 USD' },
+    { id: 'open-3003', paneVisible: true, y: 304, labelSideText: 'BUY 0.0001', positionSide: 'buy', positionVolume: 0.0001, labelValueText: '+0.30 USD' },
+  ];
+  const microClusters = resolveClusters(microItems, microItems.map((item) => Math.round(item.y - 16)));
+  assert.equal(microClusters[0]?.clusterSideText, 'BUY 0.0003 (×3)');
+  assert.equal(microClusters[0]?.clusterValueText, '+0.60 USD');
+
+  // 3. Live tick P/L update updates the clustered leader sum dynamically (including commas & Unicode minus).
+  sandbox._overlayPayload = {
+    priceLines: [
+      { id: 'open-1000', labelValueText: '+1,250.50 USD' },
+      { id: 'open-1001', labelValueText: '−250.50 USD' },
+    ],
+  };
+  assert.equal(
+    computeLiveValue(['open-1000', 'open-1001'], 'USD'),
+    '+1000.00 USD',
+  );
+
+  // 4. Zooming in (separating trades by 24px each) automatically unclusters every trade!
+  const zoomedItems = crowdedItems.slice(0, 4).map((item, idx) => ({
+    ...item,
+    y: 100 + idx * 24,
+  }));
+  const zoomedTops = zoomedItems.map((item) => Math.round(item.y - 16));
+  const zoomedClusters = resolveClusters(zoomedItems, zoomedTops);
+  for (let i = 0; i < zoomedItems.length; i += 1) {
+    assert.equal(zoomedClusters[i]?.isCluster, false);
+    assert.equal(zoomedClusters[i]?.occludedLabel, false);
+    assert.equal(zoomedClusters[i]?.occludedLine, false);
+  }
+
+  // 5. Overlapping right-axis open-position boxes occlude tight duplicates (<16px) and keep spaced boxes visible.
+  const boxes: Array<Record<string, unknown>> = [
+    { id: 'open-1', top: 100, paneVisible: true },
+    { id: 'open-2', top: 103, paneVisible: true },
+    { id: 'open-3', top: 108, paneVisible: true },
+    { id: 'open-4', top: 124, paneVisible: true },
+  ];
+  applyBoxOverlap(boxes);
+  assert.equal(boxes[0].occludedByOverlap, false);
+  assert.equal(boxes[1].occludedByOverlap, true);
+  assert.equal(boxes[2].occludedByOverlap, true);
+  assert.equal(boxes[3].occludedByOverlap, false);
+});
+
+test('buildChartOverlayPayload attaches exact positionSide and positionVolume onto open-position lines', () => {
+  const payload = buildChartOverlayPayload({
+    chartSymbol: 'BTCUSD',
+    candles: [{ time: 1_700_000_000, open: 65000, high: 65500, low: 64900, close: 65200 }],
+    positions: [
+      {
+        id: '9001',
+        symbol: 'BTCUSD',
+        side: 'buy',
+        volume: 0.05,
+        openPrice: 65000,
+        currentPrice: 65200,
+        pnl: 10,
+        swap: 0,
+        openTime: '2026-01-01T00:00:00.000Z',
+        sl: 0,
+        tp: 0,
+      },
+      {
+        id: '9002',
+        symbol: 'BTCUSD',
+        side: 'sell',
+        volume: 0.0001,
+        openPrice: 65100,
+        currentPrice: 65200,
+        pnl: -0.01,
+        swap: 0,
+        openTime: '2026-01-01T00:01:00.000Z',
+        sl: 0,
+        tp: 0,
+      },
+    ],
+    colors: {
+      background: '#0B1220',
+      foreground: '#E2E8F0',
+      grid: '#1E293B',
+      upCandle: '#10B981',
+      downCandle: '#EF4444',
+      upWick: '#10B981',
+      downWick: '#EF4444',
+      lineChart: '#3B82F6',
+      areaTop: '#3B82F6',
+      areaBottom: '#3B82F6',
+      bidLine: '#2563EB',
+      askLine: '#EF4444',
+      tradeBuy: '#2563EB',
+      tradeSell: '#EF4444',
+      tradeTpSl: '#4597FF',
+    } as any,
+    sellColor: '#EF4444',
+    liveBid: 65200,
+    liveAsk: 65205,
+    accountCurrency: 'USD',
+    showOnChart: DEFAULT_CHART_SHOW_ON_CHART,
+  });
+
+  const buyLine = payload.priceLines.find((line) => line.id === 'open-9001');
+  const sellLine = payload.priceLines.find((line) => line.id === 'open-9002');
+  assert.equal(buyLine?.positionSide, 'buy');
+  assert.equal(buyLine?.positionVolume, 0.05);
+  assert.equal(buyLine?.labelSideText, 'BUY 0.05');
+
+  assert.equal(sellLine?.positionSide, 'sell');
+  assert.equal(sellLine?.positionVolume, 0.0001);
+  assert.equal(sellLine?.labelSideText, 'SELL 0.0001');
+});
+
+test('positionsMapper resolves traded lot size across broker aliases and preserves existing volume on sparse updates', () => {
+  // Aliases (`volume_lots`, `opened_volume`, `volume_current`, `lots`) never fall back to 0.
+  assert.equal(
+    mapPositionToItem({ ticket: 501, symbol: 'XAUUSD', side: 'buy', volume_lots: 0.07, price_open: 2700 }).volume,
+    0.07,
+  );
+  assert.equal(
+    mapPositionToItem({ ticket: 502, symbol: 'XAUUSD', side: 'sell', opened_volume: 0.15, price_open: 2700 }).volume,
+    0.15,
+  );
+  assert.equal(
+    mapPositionToItem({ ticket: 503, symbol: 'XAUUSD', side: 'buy', volume: 0, volume_current: 0.25, price_open: 2700 }).volume,
+    0.25,
+  );
+  assert.equal(
+    mapPositionToItem({ ticket: 504, symbol: 'BTCUSD', side: 'buy', lots: 0.0005, price_open: 65000 }).volume,
+    0.0005,
+  );
+
+  // Sparse update carrying `volume: 0` preserves an active existing position's traded volume.
+  const existing = mapPositionToItem({
+    ticket: 505,
+    symbol: 'EURUSD',
+    side: 'buy',
+    volume: 0.35,
+    price_open: 1.085,
+  });
+  const afterSparseTick = mapPositionToItem(
+    { ticket: 505, price_current: 1.086, profit: 35, volume: 0 },
+    existing,
+  );
+  assert.equal(afterSparseTick.volume, 0.35);
+
+  // Partial close carrying a smaller positive volume updates cleanly.
+  const afterPartialClose = mapPositionToItem(
+    { ticket: 505, volume: 0.15, price_current: 1.086 },
+    existing,
+  );
+  assert.equal(afterPartialClose.volume, 0.15);
+
+  // Terminal check: pure `{ volume: 0 }` is still terminal, while `{ volume: 0, volume_lots: 0.05 }` is NOT terminal.
+  assert.equal(isTerminalPositionUpdate({ ticket: 506, volume: 0 }), true);
+  assert.equal(isTerminalPositionUpdate({ ticket: 506, volume: 0, volume_lots: 0.05 }), false);
+});
+
+test('auto-scale defaults to OFF on first app open across store, native WebView, and web chart', () => {
+  const storeSource = readSource('src/state/userPreferences/store.ts');
+  const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const webChartSource = readSource('src/features/chart/ChartScreen.web.tsx');
+
+  // 1. User preferences default & persisted normalizer keep auto-scale OFF.
+  assert.match(storeSource, /chartAutoScaleEnabled:\s*false/);
+  assert.match(storeSource, /chartAutoScaleEnabled:\s*asBoolean\(state\.chartAutoScaleEnabled,\s*false\)/);
+
+  // 2. Native chart forwards `autoScale: isChartAutoScaleEnabled` and Web chart reads `chartAutoScaleEnabled`.
+  assert.match(nativeChartSource, /autoScale:\s*isChartAutoScaleEnabled/);
+  assert.match(webChartSource, /const chartAutoScaleEnabled = useUserPreferences\(\(s\) => s\.chartAutoScaleEnabled\)/);
+  assert.match(webChartSource, /autoScale:\s*chartAutoScaleEnabled/);
+
+  // 3. Compiled WebView HTML syncs `chartAutoScaleEnabled` on init, respects it in scale recovery / lock / pinch settle,
+  //    and actively disables Lightweight Charts auto-scale when `setChartAutoScaleEnabled(false)` runs.
+  assert.match(CH_HTML, /var chartAutoScaleEnabled = false;/);
+  assert.match(CH_HTML, /function disableRightPriceAutoScaleForCurrentRange\(/);
+  assert.match(
+    CH_HTML,
+    /function setChartAutoScaleEnabled\(enabled\) \{[\s\S]*if \(chartAutoScaleEnabled\) \{[\s\S]*resetChartVerticalScale\(\);[\s\S]*\} else \{[\s\S]*disableRightPriceAutoScaleForCurrentRange\(\);/,
+  );
+  assert.match(
+    CH_HTML,
+    /var shouldKeepAutoScale = chartAutoScaleEnabled === true;[\s\S]*priceScaleApi\.applyOptions\(\{ autoScale: shouldKeepAutoScale \}\)[\s\S]*priceScaleApi\.setAutoScale\(shouldKeepAutoScale\)/,
+  );
+  assert.match(
+    CH_HTML,
+    /if \(chartAutoScaleEnabled !== true\) \{[\s\S]*disableRightPriceAutoScaleForCurrentRange\(\);/,
+  );
+});
+
+test('trade line color flips live between BLUE (profit) and RED (loss) for BOTH buy and sell across label, line, box, and cluster', () => {
+  const clusterBlock = extractSlice(
+    CH_HTML,
+    'var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX =',
+    'function renderAnchoredTradeLine(',
+  );
+  const patchBlock = extractSlice(
+    CH_HTML,
+    'function patchOverlayTradeLabelPayload(',
+    'function updateOverlayTradeLabels(',
+  );
+
+  const makeSpan = (text: string, color: string) => ({
+    nodeName: 'SPAN',
+    textContent: text,
+    style: { color },
+  });
+  const makeLabel = (side: string, val: string, color: string) => ({
+    childNodes: [makeSpan(side, color), makeSpan(', ', color), makeSpan(val, color)],
+    style: { color },
+  });
+  const makeLineNode = (color: string) => ({ style: { borderTop: `1px dashed ${color}`, backgroundImage: '' } });
+  const makeBoxNode = (color: string) => ({ style: { color, border: `1px solid ${color}` } });
+
+  const buyLabel = makeLabel('BUY 0.05', '+10.00 USD', '#2962FF');
+  const buyLine = makeLineNode('#2962FF');
+  const buyBox = makeBoxNode('#2962FF');
+
+  const sellLabel = makeLabel('SELL 0.05', '-4.00 USD', '#DC2626');
+  const sellLine = makeLineNode('#DC2626');
+  const sellBox = makeBoxNode('#DC2626');
+
+  const clusterLabel: Record<string, any> = {
+    ...makeLabel('BUY 0.10 (×2)', '+6.00 USD', '#2962FF'),
+    _rtx5ClusterMemberIds: ['open-c1', 'open-c2'],
+    _rtx5ClusterCurrency: 'USD',
+    _rtx5ClusterProfitColor: '#2962FF',
+    _rtx5ClusterLossColor: '#DC2626',
+  };
+  const clusterLine = makeLineNode('#2962FF');
+  const clusterBox = makeBoxNode('#2962FF');
+
+  const sandbox: Record<string, any> = {
+    OVERLAY_LABEL_LINE_HEIGHT: 14,
+    OVERLAY_POSITION_BOX_HEIGHT: 16,
+    verticalPricePanGestureActive: false,
+    visibleRangeIdlePendingAfterGesture: false,
+    isHorizontalScrollMotionActive: () => false,
+    isChartOverlayWriteContextCurrent: () => true,
+    isOpenPositionOverlayLine: (line: { id?: string } | null) =>
+      Boolean(line && typeof line.id === 'string' && line.id.startsWith('open-')),
+    postError: (_where: string, err: unknown) => { throw err; },
+    _overlayPayload: {
+      priceLines: [
+        { id: 'open-buy', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#2962FF', labelValueText: '+10.00 USD', title: 'BUY 0.05, +10.00 USD' },
+        { id: 'open-sell', color: '#DC2626', labelSideColor: '#DC2626', labelValueColor: '#DC2626', labelValueText: '-4.00 USD', title: 'SELL 0.05, -4.00 USD' },
+        { id: 'open-c1', color: '#2962FF', positionProfitColor: '#2962FF', positionLossColor: '#DC2626', labelValueText: '+4.00 USD', title: 'BUY 0.05, +4.00 USD' },
+        { id: 'open-c2', color: '#2962FF', positionProfitColor: '#2962FF', positionLossColor: '#DC2626', labelValueText: '+2.00 USD', title: 'BUY 0.05, +2.00 USD' },
+      ],
+    },
+    _appliedOverlayPayload: { priceLines: [] },
+    _overlayDomNodesByKey: {
+      'label:anchored:open-buy': buyLabel,
+      'line:open-buy': buyLine,
+      'box:open-buy': buyBox,
+      'label:anchored:open-sell': sellLabel,
+      'line:open-sell': sellLine,
+      'box:open-sell': sellBox,
+      'label:anchored:open-c1': clusterLabel,
+      'line:open-c1': clusterLine,
+      'box:open-c1': clusterBox,
+    },
+  };
+
+  runInNewContext(`${clusterBlock}\n${patchBlock}`, sandbox);
+
+  // Tick moves BUY into loss (RED) and SELL into profit (BLUE), and moves cluster into net loss (RED).
+  sandbox.updateOverlayTradeLabelValues([
+    { id: 'open-buy', title: 'BUY 0.05, -5.00 USD', color: '#DC2626', labelSideColor: '#DC2626', labelValueColor: '#DC2626', labelValueText: '-5.00 USD' },
+    { id: 'open-sell', title: 'SELL 0.05, +8.50 USD', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#2962FF', labelValueText: '+8.50 USD' },
+    { id: 'open-c1', title: 'BUY 0.05, -6.00 USD', color: '#DC2626', labelSideColor: '#DC2626', labelValueColor: '#DC2626', labelValueText: '-6.00 USD' },
+    { id: 'open-c2', title: 'BUY 0.05, +1.00 USD', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#2962FF', labelValueText: '+1.00 USD' },
+  ]);
+
+  // BUY in loss -> RED across side, comma, P/L, dashed line, and right-axis box.
+  assert.equal(buyLabel.childNodes[0].style.color, '#DC2626');
+  assert.equal(buyLabel.childNodes[1].style.color, '#DC2626');
+  assert.equal(buyLabel.childNodes[2].style.color, '#DC2626');
+  assert.equal(buyLabel.childNodes[2].textContent, '-5.00 USD');
+  assert.equal(buyLine.style.borderTop, '1px dashed #DC2626');
+  assert.equal(buyBox.style.color, '#DC2626');
+  assert.equal(buyBox.style.border, '1px solid #DC2626');
+
+  // SELL in profit -> BLUE across side, comma, P/L, dashed line, and right-axis box.
+  assert.equal(sellLabel.childNodes[0].style.color, '#2962FF');
+  assert.equal(sellLabel.childNodes[1].style.color, '#2962FF');
+  assert.equal(sellLabel.childNodes[2].style.color, '#2962FF');
+  assert.equal(sellLabel.childNodes[2].textContent, '+8.50 USD');
+  assert.equal(sellLine.style.borderTop, '1px dashed #2962FF');
+  assert.equal(sellBox.style.color, '#2962FF');
+  assert.equal(sellBox.style.border, '1px solid #2962FF');
+
+  // Cluster in net loss (-5.00 USD) -> RED across label, line, and box.
+  assert.equal(clusterLabel.childNodes[2].textContent, '-5.00 USD');
+  assert.equal(clusterLabel.childNodes[0].style.color, '#DC2626');
+  assert.equal(clusterLabel.childNodes[2].style.color, '#DC2626');
+  assert.equal(clusterLine.style.borderTop, '1px dashed #DC2626');
+  assert.equal(clusterBox.style.color, '#DC2626');
+});
+
+test('hold on open trade activates auto-scale (stops vertical movement), resolves BUY/SELL SL/TP, and restores auto-scale OFF on release', () => {
+  const holdHelperBlock = extractSlice(
+    CH_HTML,
+    'function resolveHoldStopRoleForPrice(',
+    'function preserveActiveTradeLineDragPayload(',
+  );
+
+  const sandbox: Record<string, any> = {
+    lastLivePrice: 2700,
+    _overlayPayload: {
+      priceLines: [
+        { id: 'live-ask', price: 2700.5 },
+        { id: 'open-101', price: 2700, positionSide: 'buy' },
+      ],
+    },
+    OVERLAY_LABEL_LINE_HEIGHT: 14,
+    OVERLAY_LABEL_LINE_GAP: 2,
+    TRADE_LINE_DRAG_HIT_SLOP: 30,
+    isOpenPositionOverlayLine: (line: { id?: string } | null) =>
+      Boolean(line && typeof line.id === 'string' && line.id.startsWith('open-')),
+    series: {
+      priceToCoordinate: (price: number) => (price === 2700 ? 200 : null),
+    },
+  };
+
+  runInNewContext(holdHelperBlock, sandbox);
+
+  const resolveRole = sandbox.resolveHoldStopRoleForPrice as (
+    side: string,
+    dragPrice: number,
+    refPrice: number,
+    entryPrice: number,
+  ) => 'tp' | 'sl' | null;
+  const resolveRef = sandbox.resolveOpenPositionHoldReferencePrice as (
+    side: string,
+    entryPrice: number,
+  ) => number;
+  const pickOpenLine = sandbox.pickOpenPositionOverlayLineAtY as (
+    y: number,
+  ) => { id: string } | null;
+
+  // BUY trade: above Bid -> TP, below Bid -> SL (including profitable trailing SL below live Bid).
+  assert.equal(resolveRef('buy', 2690), 2700);
+  assert.equal(resolveRole('buy', 2715, 2700, 2700), 'tp');
+  assert.equal(resolveRole('buy', 2685, 2700, 2700), 'sl');
+  assert.equal(resolveRole('buy', 2695, 2700, 2690), 'sl'); // profit-locking SL above entry, below Bid
+
+  // SELL trade: below Ask -> TP, above Ask -> SL (including profitable trailing SL above live Ask).
+  assert.equal(resolveRef('sell', 2710), 2700.5);
+  assert.equal(resolveRole('sell', 2680, 2700.5, 2700), 'tp');
+  assert.equal(resolveRole('sell', 2720, 2700.5, 2700), 'sl');
+  assert.equal(resolveRole('sell', 2705, 2700.5, 2710), 'sl'); // profit-locking SL below entry, above Ask
+
+  // Hit-test catches both the dashed trade line (y=200) and the label sitting above it (y=186).
+  assert.equal(pickOpenLine(200)?.id, 'open-101');
+  assert.equal(pickOpenLine(186)?.id, 'open-101');
+  assert.equal(pickOpenLine(320), null);
+
+  // Verify compiled CH_HTML wires hold-auto-scale lock, SL/TP drag, and auto-scale OFF restore on release.
+  assert.match(
+    CH_HTML,
+    /function isVerticalChartMovementBlocked\(\) \{[\s\S]*openPositionHoldAutoScaleActive/,
+  );
+  assert.match(
+    CH_HTML,
+    /var activateOpenPositionHold = function\(pending\) \{[\s\S]*openPositionHoldAutoScaleActive = true;[\s\S]*enableRightPriceAutoScale\(\);/,
+  );
+  assert.match(
+    CH_HTML,
+    /var finishOpenPositionHold = function\(event, cancelled\) \{[\s\S]*openPositionHoldAutoScaleActive = false;[\s\S]*if \(chartAutoScaleEnabled === true\) \{[\s\S]*enableRightPriceAutoScale\(\);[\s\S]*\} else \{[\s\S]*disableRightPriceAutoScaleForCurrentRange\(\);/,
+  );
+  assert.match(
+    CH_HTML,
+    /var finishTradeLineDrag = function\(event, cancelled\) \{[\s\S]*\} else if \(chartAutoScaleEnabled === true\) \{[\s\S]*enableRightPriceAutoScale\(\);[\s\S]*\} else \{[\s\S]*disableRightPriceAutoScaleForCurrentRange\(\);/,
+  );
+
+  // Verify ChartScreen.native.tsx synthesizes new SL/TP drag preview lines for positions without prior SL/TP.
+  const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(nativeChartSource, /const synthesizedStopPreviewLines(?::\s*ChartOverlayPriceLine\[\])?\s*=\s*previewDragKeys\.flatMap/);
+  assert.match(nativeChartSource, /color: line\.id\.startsWith\('open-'\) \? '' : line\.color/);
+});
+
+test('SELL hold-to-drag resolves live Ask even when Ask line is hidden, allowing SL both above and below entry price', () => {
+  const holdHelperBlock = extractSlice(
+    CH_HTML,
+    'function resolveHoldStopRoleForPrice(',
+    'function preserveActiveTradeLineDragPayload(',
+  );
+
+  // Case 1: showAskPriceLine is OFF (no 'live-ask' line), live Bid=99.50, live Ask=99.80, SELL entry=100.00.
+  const sandboxFromTick: Record<string, any> = {
+    lastLivePrice: 99.50,
+    lastAskPrice: 99.80,
+    _overlayPayload: {
+      priceLines: [
+        { id: 'open-sell-1', price: 100.00, positionSide: 'sell', positionLiveBid: 99.50, positionLiveAsk: 99.80 },
+      ],
+    },
+  };
+  runInNewContext(holdHelperBlock, sandboxFromTick);
+
+  assert.equal(sandboxFromTick.resolveOpenPositionHoldReferencePrice('sell', 100.00), 99.80);
+  // SELL SL above entry (101.00 > Ask 99.80) -> SL
+  assert.equal(sandboxFromTick.resolveHoldStopRoleForPrice('sell', 101.00, 99.80, 100.00), 'sl');
+  // SELL SL BELOW entry (profit-locking SL: Ask 99.80 < 99.90 < entry 100.00) -> SL
+  assert.equal(sandboxFromTick.resolveHoldStopRoleForPrice('sell', 99.90, 99.80, 100.00), 'sl');
+  // Price inside spread (Bid 99.50 < 99.70 < Ask 99.80) -> TP (NOT invalid SL!)
+  assert.equal(sandboxFromTick.resolveHoldStopRoleForPrice('sell', 99.70, 99.80, 100.00), 'tp');
+  // SELL TP below Ask (99.00 < 99.80) -> TP
+  assert.equal(sandboxFromTick.resolveHoldStopRoleForPrice('sell', 99.00, 99.80, 100.00), 'tp');
+
+  // Case 2: Before first updateLiveTick, falls back to open line's positionLiveAsk (still Ask, not Bid).
+  const sandboxFromOverlay: Record<string, any> = {
+    lastLivePrice: 99.50,
+    lastAskPrice: null,
+    _overlayPayload: {
+      priceLines: [
+        { id: 'open-sell-2', price: 100.00, positionSide: 'sell', positionLiveAsk: 99.85 },
+      ],
+    },
+  };
+  runInNewContext(holdHelperBlock, sandboxFromOverlay);
+  assert.equal(sandboxFromOverlay.resolveOpenPositionHoldReferencePrice('sell', 100.00), 99.85);
+
+  // Verify ChartScreen.native.tsx forwards liveAsk into updateLiveTick and outward-snaps SL/TP against Bid/Ask.
+  const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(nativeChartSource, /liveAsk: exactQuote && Number\.isFinite\(exactQuote\.ask\) && exactQuote\.ask > 0 \? exactQuote\.ask : null/);
+  assert.match(nativeChartSource, /const snapPositionStopOutward = \(candidate: number, previous: number, role: 'sl' \| 'tp'\): number =>/);
+
+  // Verify compiled CH_HTML applies professional badge chrome and unified trade line stroke without mismatched swaps.
+  assert.match(CH_HTML, /function applyOpenPositionLabelBadgeChrome\(label, outcomeColor\)/);
+  assert.doesNotMatch(CH_HTML, /lineColor\.toUpperCase\(\) === '#2962FF'\s*\?\s*'#3B82F6'/);
+
+  // Guard against any WebView chart blanking: EVERY <script> block in CH_HTML must parse cleanly.
+  const scriptBlocks = [...CH_HTML.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scriptBlocks.length > 0, 'CH_HTML must contain executable script blocks');
+  for (let i = 0; i < scriptBlocks.length; i++) {
+    assert.doesNotThrow(
+      () => new Function(scriptBlocks[i][1]),
+      `CH_HTML script block #${i} must parse with zero JS syntax errors`,
+    );
+  }
+});
+
+test('closing positions (Close All / Profit / Loss / single) removes chart lines immediately even while Chart tab is hidden', () => {
+  const removeFnSource = extractSlice(
+    CH_HTML,
+    'function removeClosedPositionOverlays(',
+    '// Fallback/full-label sync.',
+  );
+
+  const removedDomNodes: string[] = [];
+  const makeDomNode = (key: string) => ({
+    parentNode: {
+      removeChild: () => {
+        removedDomNodes.push(key);
+      },
+    },
+  });
+
+  let repositionCalls = 0;
+  let fullRebuildCalls = 0;
+  const sandbox: Record<string, any> = {
+    series: { removePriceLine: () => {} },
+    _positionLinesArr: [],
+    _overlayPriceLinesByDragKey: {},
+    _overlayPayload: {
+      priceLines: [
+        { id: 'open-101', price: 3500 },
+        { id: 'sl-101', price: 3490 },
+        { id: 'tp-101', price: 3520 },
+        { id: 'open-102', price: 3505 },
+        { id: 'open-103', price: 3510 },
+      ],
+      markers: [],
+      tradeHistorySegments: [],
+    },
+    _appliedOverlayPayload: {
+      priceLines: [
+        { id: 'open-101', price: 3500 },
+        { id: 'sl-101', price: 3490 },
+        { id: 'tp-101', price: 3520 },
+        { id: 'open-102', price: 3505 },
+        { id: 'open-103', price: 3510 },
+      ],
+      markers: [],
+      tradeHistorySegments: [],
+    },
+    _overlayDomNodesByKey: {
+      'line:open-101': makeDomNode('line:open-101'),
+      'label:anchored:open-101': makeDomNode('label:anchored:open-101'),
+      'box:open-101': makeDomNode('box:open-101'),
+      'line:sl-101': makeDomNode('line:sl-101'),
+      'line:open-102': makeDomNode('line:open-102'),
+      'line:open-103': makeDomNode('line:open-103'),
+    },
+    isChartOverlayWriteContextCurrent: () => true,
+    repositionTradeOverlayDomNodes: () => {
+      repositionCalls += 1;
+    },
+    applyOverlayPayload: () => {
+      fullRebuildCalls += 1;
+    },
+    postError: (_name: string, err: unknown) => {
+      throw err;
+    },
+  };
+
+  runInNewContext(removeFnSource, sandbox);
+
+  // Bulk-close tickets 101 and 102 (e.g. Close Profitable): only ticket 103 stays,
+  // and surgical removal updates remaining open positions in place without a full history rebuild.
+  const ok = sandbox.removeClosedPositionOverlays(['101', '102'], 'ctx');
+  assert.equal(ok, true);
+  assert.deepEqual(
+    Array.from(sandbox._overlayPayload.priceLines, (ln: any) => ln.id),
+    ['open-103'],
+  );
+  assert.deepEqual(
+    Array.from(sandbox._appliedOverlayPayload.priceLines, (ln: any) => ln.id),
+    ['open-103'],
+  );
+  assert.equal(repositionCalls, 1);
+  assert.equal(fullRebuildCalls, 0);
+  assert.ok(removedDomNodes.includes('line:open-101'));
+  assert.ok(removedDomNodes.includes('label:anchored:open-101'));
+  assert.ok(removedDomNodes.includes('box:open-101'));
+  assert.ok(removedDomNodes.includes('line:sl-101'));
+  assert.ok(removedDomNodes.includes('line:open-102'));
+  assert.ok(!removedDomNodes.includes('line:open-103'));
+
+  // Verify ChartScreen.native.tsx imperatively pushes removeClosedPositionOverlays even when hidden,
+  // and bypasses the 120ms coalesce delay when open-position count drops.
+  const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(nativeChartSource, /usePositionsState\.subscribe\(\(state\) => \{[\s\S]*removeClosedPositionOverlays/);
+  assert.match(nativeChartSource, /const openLinesDecreased =[\s\S]*!openLinesDecreased &&/);
+  assert.match(CH_HTML, /window\.removeClosedPositionOverlays = removeClosedPositionOverlays;/);
+
+  // Verify bulk close flows use single-batch atomic removal.
+  const closeFlowSource = readSource('src/features/trade/closePositionFlow.ts');
+  assert.match(closeFlowSource, /beginOptimisticCloseBatch\(/);
+});

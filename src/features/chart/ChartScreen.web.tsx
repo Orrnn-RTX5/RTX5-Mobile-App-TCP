@@ -931,6 +931,7 @@ export function ChartScreen() {
   // True once the saved settings have been loaded from the phone or browser storage.
   const preferencesHydrated = useUserPreferences((s) => s.hasHydrated);
   const chartShowOnChart = useUserPreferences((s) => s.chartShowOnChart);
+  const chartAutoScaleEnabled = useUserPreferences((s) => s.chartAutoScaleEnabled);
 
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // The final chart colors for the chosen color scheme and dark / light mode.
@@ -1495,13 +1496,13 @@ export function ChartScreen() {
         fixRightEdge: CHART_TIME_SCALE_FIX_RIGHT_EDGE,
       },
 
-      // Right price axis: always visible and auto-fitted, with space at the top and bottom (the
-      // bottom space is for the volume bars).
+      // Right price axis: always visible, honoring the saved Auto-scale
+      // preference (OFF by default on first app open).
       rightPriceScale: {
         visible: true,
         borderVisible: false,
         borderColor: chartDisplay.showGrid ? resolvedChartColors.grid : 'transparent',
-        autoScale: true,
+        autoScale: chartAutoScaleEnabled,
         entireTextOnly: false,
         minimumWidth: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
 

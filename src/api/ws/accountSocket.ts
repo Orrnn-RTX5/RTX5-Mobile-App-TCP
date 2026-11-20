@@ -97,8 +97,11 @@
 // The store that holds the live account numbers for the screens.
 import { useLiveAccountState } from '../../state/liveAccountState';
 
-// Tells us if the app is on screen ("active") or in the background.
-import { AppState } from 'react-native';
+// Tells us if the app is on screen ("active") or in the background, plus platform OS.
+import { AppState, Platform } from 'react-native';
+
+// Opens native mobile WebSockets with an explicit empty Origin header.
+import { createFeedWebSocket } from './feedWebSocket';
 
 // The store that holds the list of open positions for the screens.
 import { usePositionsState } from '../../state/positionsState';
@@ -722,8 +725,8 @@ class AccountWebSocketService {
     this.activeSession = session;
 
     try {
-      // Open the new socket.
-      const socket = new WebSocket(wsUrl);
+      // Open the new socket through the Origin-safe native factory.
+      const socket = createFeedWebSocket(wsUrl, Platform.OS);
 
       // Remember it as the current socket.
       this.ws = socket;

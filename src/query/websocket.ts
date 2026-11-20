@@ -618,10 +618,18 @@ const subscribeLiveSymbolRestQuoteFallback = (
   };
 };
 
+// Session-scoped cache of the freshest merged per-symbol live quote snapshots
+// received by `useLiveSymbolQuote` / `useLiveSymbolQuotes` so direct in-place
+// trade close actions always observe the latest tick synchronously.
+const latestMergedLiveQuotesBySymbol = new Map<string, Partial<QuoteItem>>();
+
 /** Clears module-level quote listeners and bounded REST repair state on epoch changes. */
 export const resetLiveSymbolQuoteRuntimeState = (): void => {
   // Bump generation counter so any in-flight REST fallback responses are ignored
   liveQuoteRuntimeGeneration += 1;
+
+  // Discard cached per-symbol merged live quote snapshots from the previous session
+  latestMergedLiveQuotesBySymbol.clear();
 
   // Clear all active notification pause timers and reset pause depth
   liveSymbolPauseTimers.forEach((timer) => clearTimeout(timer));
@@ -802,6 +810,54 @@ function resolveMergedQuoteSnapshot(
     ...freshLiveQuote,
     symbol: normalizedSymbol,
   };
+}
+
+/**
+ * Synchronously reads the freshest cached live quote for one symbol from the
+ * session-scoped live quote cache and shared trading store using the exact
+ * same freshness/normalization rules as `useLiveSymbolQuote`.
+ */
+export function getLatestLiveSymbolQuote(symbol: string): Partial<QuoteItem> | undefined {
+  const normalized = normalizeSymbol(symbol);
+  if (!normalized) {
+    return undefined;
+  }
+
+  const cachedDirect = resolveMergedQuoteSnapshot(
+    symbol,
+    latestMergedLiveQuotesBySymbol.get(normalized),
+  );
+  const storeQuotes = useTradingState.getState().quotes;
+  const cachedStore = resolveMergedQuoteSnapshot(
+    symbol,
+    storeQuotes[symbol] ?? storeQuotes[normalized],
+  );
+
+  if (!cachedDirect) return cachedStore;
+  if (!cachedStore) return cachedDirect;
+
+  const directAnchor = getQuoteFreshnessAnchorMs(cachedDirect) ?? 0;
+  const storeAnchor = getQuoteFreshnessAnchorMs(cachedStore) ?? 0;
+  return directAnchor >= storeAnchor ? cachedDirect : cachedStore;
+}
+
+/**
+ * Synchronously reads the freshest cached live quotes for a batch of symbols
+ * (e.g. direct one-tap bulk close actions on the Trade tab).
+ */
+export function getLatestLiveSymbolQuotes(
+  symbols: readonly string[],
+): Record<string, Partial<QuoteItem> | undefined> {
+  const result: Record<string, Partial<QuoteItem> | undefined> = {};
+  for (const symbol of symbols) {
+    if (!symbol || Object.prototype.hasOwnProperty.call(result, symbol)) {
+      continue;
+    }
+
+    result[symbol] = getLatestLiveSymbolQuote(symbol);
+  }
+
+  return result;
 }
 
 // Fast field-by-field equality check to avoid redundant React state commits when a tick produces no visible change
@@ -1181,7 +1237,11 @@ export function useLiveSymbolQuote(
       }
 
       commitQuoteSnapshotIfSessionCurrent(effectProvenance, () => {
-        liveQuoteRef.current = mergeQuoteTickIntoSnapshot(symbol, liveQuoteRef.current, tick);
+        const merged = mergeQuoteTickIntoSnapshot(symbol, liveQuoteRef.current, tick);
+        liveQuoteRef.current = merged;
+        if (merged) {
+          latestMergedLiveQuotesBySymbol.set(normalizedSymbol, merged);
+        }
         scheduleQuoteCommit(effectProvenance);
       });
     };
@@ -1400,6 +1460,7 @@ export function useLiveSymbolQuotes(
             return;
           }
 
+          latestMergedLiveQuotesBySymbol.set(normalizedSymbol, merged);
           quoteBatch.set(requestedSymbol, merged);
           scheduleCommit(effectProvenance);
         });

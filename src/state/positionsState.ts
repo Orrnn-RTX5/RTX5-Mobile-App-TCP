@@ -179,8 +179,20 @@ type PositionsState = {
   // UI: Immediately hides a position row when the user taps Close and suppresses it from polls for 60s.
   beginOptimisticClose: (positionId: string | number) => void;
 
+  // UI: Atomically records and hides a batch of positions (Close All / Profitable / Losing / Buy / Sell)
+  // in a single store update so both the Trade list and Chart WebView clear every closed line at once.
+  beginOptimisticCloseBatch: (
+    entries: readonly Readonly<{
+      position: PositionItem;
+      details?: ClosedPositionRecordDetails;
+    }>[],
+  ) => void;
+
   // Finalizes an optimistic close after the backend confirms the close request.
   finishOptimisticClose: (positionId: string | number) => void;
+
+  // Finalizes a batch of optimistic closes in one store pass without triggering N re-renders.
+  finishOptimisticCloseBatch: (positionIds: readonly (string | number)[]) => void;
 
   // UI: Restores a position row back into the open list if an optimistic close request fails.
   rollbackOptimisticClose: (position: PositionItem) => void;
@@ -976,10 +988,99 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
     get().removePosition(positionId);
   },
 
+  // UI: Atomically marks and removes a batch of positions in one single Zustand update so
+  // Close All / Close in Profit / Close in Loss clears the Trade list and Chart WebView instantaneously.
+  beginOptimisticCloseBatch: (entries) => {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+
+    const closedIds = new Set<string>();
+    for (const entry of entries) {
+      const normalizedId = String(entry.position.id);
+      closedIds.add(normalizedId);
+      markPositionOptimisticallyClosing(normalizedId);
+    }
+
+    set((state) => {
+      const nextPositions = state.positions.filter(
+        (position) => !closedIds.has(String(position.id)),
+      );
+      const fallbackLogin =
+        state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
+      const accountLogin = entries[0]?.details?.accountLogin ?? fallbackLogin;
+      scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
+
+      const batchPositions = entries.map((entry) => entry.position);
+      const synthesizedRecords: ClosedPosition[] = [];
+      for (const entry of entries) {
+        const record = buildSynthesizedClosedPosition(
+          entry.position,
+          entry.details?.accountLogin ?? fallbackLogin,
+          entry.details,
+        );
+        if (record) {
+          synthesizedRecords.push(record);
+        }
+      }
+
+      const nextSnapshots: Record<string, PositionItem> = {};
+      for (const [id, snapshot] of Object.entries(state.positionSnapshots)) {
+        if (!closedIds.has(id)) {
+          nextSnapshots[id] = snapshot;
+        }
+      }
+
+      return {
+        positions: nextPositions,
+        positionSnapshots: nextSnapshots,
+        knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, batchPositions),
+        recentlyClosedPositions: synthesizedRecords.length > 0
+          ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedRecords)
+          : state.recentlyClosedPositions,
+      };
+    });
+  },
+
   // Refreshes the 60s suppression window and ensures `positionId` is removed after close confirmation.
   finishOptimisticClose: (positionId) => {
     markPositionOptimisticallyClosing(positionId);
     get().removePosition(positionId);
+  },
+
+  // Refreshes the 60s suppression window for a batch of closed tickets in one pass and skips
+  // Zustand `set()` completely when every ticket was already removed by `beginOptimisticCloseBatch`.
+  finishOptimisticCloseBatch: (positionIds) => {
+    if (!Array.isArray(positionIds) || positionIds.length === 0) return;
+    const closedIds = new Set<string>();
+    for (const positionId of positionIds) {
+      const normalizedId = String(positionId);
+      closedIds.add(normalizedId);
+      markPositionOptimisticallyClosing(normalizedId);
+    }
+
+    const current = get();
+    const stillPresentInPositions = current.positions.some((p) => closedIds.has(String(p.id)));
+    const stillPresentInSnapshots = Object.keys(current.positionSnapshots).some((id) => closedIds.has(id));
+    if (!stillPresentInPositions && !stillPresentInSnapshots) {
+      return;
+    }
+
+    set((state) => {
+      const nextPositions = state.positions.filter(
+        (position) => !closedIds.has(String(position.id)),
+      );
+      const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
+      scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
+      const nextSnapshots: Record<string, PositionItem> = {};
+      for (const [id, snapshot] of Object.entries(state.positionSnapshots)) {
+        if (!closedIds.has(id)) {
+          nextSnapshots[id] = snapshot;
+        }
+      }
+      return {
+        positions: nextPositions,
+        positionSnapshots: nextSnapshots,
+      };
+    });
   },
 
   // UI: Clears optimistic-close suppression and puts `position` back into the open list if the close request failed.

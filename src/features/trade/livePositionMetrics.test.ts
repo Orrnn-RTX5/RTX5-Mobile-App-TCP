@@ -199,3 +199,27 @@ test('crypto positions ignore an implausible backend contractSize on the quote',
 
   assert.equal(Number(subUnit.toFixed(5)), 0.32835);
 });
+
+test('resolveLivePositionPnl rejects stale or one-sided quotes and ignores inverted snapshot calibration', () => {
+  const position = {
+    id: '2167774',
+    symbol: 'XAUUSD',
+    side: 'buy' as const,
+    volume: 0.01,
+    openPrice: 2650,
+    currentPrice: 2650.5,
+    pnl: -0.5, // Out-of-phase snapshot sign vs currentPrice > openPrice must never invert live P/L.
+    swap: 0,
+    commission: 0,
+    openTime: '2026-08-05T17:34:27.000Z',
+  };
+
+  // Stale quote returns snapshot P/L unchanged.
+  assert.equal(resolveLivePositionPnl(position, { bid: 2660, ask: 2660.5, stale: true }), -0.5);
+
+  // Missing buy liquidation side (bid) returns snapshot P/L unchanged.
+  assert.equal(resolveLivePositionPnl(position, { ask: 2660.5 }), -0.5);
+
+  // Fresh bid rising above openPrice moves P/L positively (falls back to volume * contractSize = 1.0).
+  assert.equal(Number(resolveLivePositionPnl(position, { bid: 2652, ask: 2652.5 }).toFixed(2)), 2);
+});

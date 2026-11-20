@@ -45,6 +45,8 @@ import { runImmediateAction } from '../../../utils/actionLatency';
 import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
 import { showTradePositionAction } from '../tradePositionActionHostController';
+import { closeBulkPositionsImmediately, closePositionImmediately } from '../closePositionFlow';
+import { getLatestLiveSymbolQuote } from '../../../query/websocket';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
 import { TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
@@ -60,7 +62,7 @@ import { getFeedHealthRenderSnapshot, requestFeedHealthRetry, subscribeFeedHealt
 import { feedHealthStateMatchesIdentity } from '../../../market/feedHealthState';
 import { buildFeedHealthBannerModel } from '../../../market/feedHealthPresentation';
 import { quotesWsService } from '../../../api/ws/quotesSocket';
-import { useInvestorReadOnlySession } from '../../../hooks/useInvestorReadOnlySession';
+import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../../hooks/useInvestorReadOnlySession';
 import { useResponsiveLayout } from '../../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../summaryViewport';
 import { PendingOrdersSection } from '../PendingOrdersSection';
@@ -334,14 +336,14 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     setViewablePositionIds((currentIds) => (areStringSetsEqual(currentIds, nextIds) ? currentIds : nextIds));
   }).current;
 
-  // Opens the bulk-close screen for the chosen filter (all, profitable, losing, buy, or sell positions) after checking demo login access.
+  // Directly executes bulk-close for the chosen filter (all, profitable, losing, buy, or sell) in place without redirecting to a separate confirmation screen.
   const navigateToBulkMode = useCallback((mode: 'all' | 'profitable' | 'losing' | 'buy' | 'sell') => {
-    if (requestOrrnnDemoTradeAuth({ kind: 'bulk-action', bulkMode: mode })) {
-      return;
-    }
-
-    router.push({ pathname: '/trade/bulk', params: { mode } });
-  }, []);
+    useUIState.getState().hideTradeActionSheet();
+    closeBulkPositionsImmediately(mode, {
+      resolvedLogin: accountLoginString,
+      translate: t,
+    });
+  }, [accountLoginString, t]);
 
   // Pre-builds the bottom action sheet menu listing every bulk-close filter option for open positions.
   const bulkActionSheetConfig = useMemo<Parameters<typeof showTradeActionSheet>[0]>(() => {
@@ -395,16 +397,18 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   themeSheetRefs.current.positionCloseActionColor = positionCloseActionColor;
   themeSheetRefs.current.bulkActionSheetConfig = bulkActionSheetConfig;
 
-  // Opens the bulk-close menu for open positions (blocked for read-only investor accounts or when no positions exist).
+  // Opens the bulk-close menu for open positions (prompts for user password on investor logins).
   const showBulkSheet = useCallback(() => {
-    if (investorReadOnly || renderablePositions.length === 0) return;
+    if (blockInvestorTradeAction(t)) return;
+    if (renderablePositions.length === 0) return;
     runImmediateAction('trade.bulkSheet.open', () => showTradeActionSheet(themeSheetRefs.current.bulkActionSheetConfig));
-  }, [investorReadOnly, renderablePositions.length, showTradeActionSheet]);
+  }, [renderablePositions.length, showTradeActionSheet, t]);
 
   // Opens the bulk-cancel menu for pending orders, tagging the action with the current broker account stamp to prevent cross-account accidents.
   const showPendingBulkSheet = useCallback(() => {
+    if (blockInvestorTradeAction(t)) return;
     const owner = captureActiveBrokerSessionOwnerStamp();
-    if (!tradeFetchActive || investorReadOnly || !owner || pendingOrders.length === 0) return;
+    if (!tradeFetchActive || !owner || pendingOrders.length === 0) return;
     const config: Parameters<typeof showTradeActionSheet>[0] = {
       presentation: 'mt5Plain',
       showActionIcons: true,
@@ -417,9 +421,9 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         icon: <Ionicons name={option.icon} size={20} color={bulkActionIconColor} />,
         disabled: selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0,
         onPress: () => {
+          if (blockInvestorTradeAction(t)) return;
           if (
             !tradeFetchActive ||
-            investorReadOnly ||
             !isActiveBrokerSessionOwnerStampCurrent(owner) ||
             selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0
           ) {
@@ -436,7 +440,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     };
 
     runImmediateAction('trade.pendingBulk.open', () => showTradeActionSheet(config));
-  }, [bulkActionIconColor, investorReadOnly, pendingOrders, showTradeActionSheet, t, tradeFetchActive]);
+  }, [bulkActionIconColor, pendingOrders, showTradeActionSheet, t, tradeFetchActive]);
 
   // Routes the "Bulk" header button to either pending-order bulk cancellation or open-position bulk close depending on the active tab.
   const handleBulkPress = useCallback(() => {
@@ -449,14 +453,14 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   }, [activeSection, showBulkSheet, showPendingBulkSheet]);
 
   const isBulkDisabled =
-    investorReadOnly ||
+    !investorReadOnly &&
     (activeSection === 'pending' ? pendingOrders.length === 0 : renderablePositions.length === 0);
 
   // Quick-action shortcut passed to rows for jumping straight to closing all Sell positions.
   const showCloseSellPositions = useCallback(() => {
-    if (investorReadOnly) return;
+    if (blockInvestorTradeAction(t)) return;
     navigateToBulkMode('sell');
-  }, [investorReadOnly, navigateToBulkMode]);
+  }, [navigateToBulkMode, t]);
 
   // Pre-warm the trade action sheet while this tab is visible so tapping a position or Bulk opens with zero delay.
   const preloadTradeActionSheet = useUIState((s) => s.preloadScopedActionSheet);
@@ -480,27 +484,19 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           instantOpen: true,
           runActionAfterClose: false,
           actions: [
-            ...(investorReadOnly
-              ? []
-              : ([
+            ...([
                 {
                   icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
                   label: t('Close position'),
                   textColor: positionCloseActionColor,
                   textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
                   onPress: () => {
-                    if (
-                      requestOrrnnDemoTradeAuth({
-                        kind: 'position-action',
-                        symbol: item.symbol,
-                        action: 'close',
-                      })
-                    ) {
-                      return;
-                    }
-
-                    primePositionSnapshot(item);
-                    showTradePositionAction('close', item.id);
+                    useUIState.getState().hideTradeActionSheet();
+                    if (blockInvestorTradeAction(t)) return;
+                    closePositionImmediately(item, {
+                      quote: getLatestLiveSymbolQuote(item.symbol),
+                      resolvedLogin: accountLoginString,
+                    });
                   },
                 },
 
@@ -517,6 +513,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                         action: 'modify',
                       })
                     ) {
+                      return;
+                    }
+                    if (blockInvestorTradeAction(t)) {
+                      useUIState.getState().hideTradeActionSheet();
                       return;
                     }
 
@@ -543,6 +543,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     ) {
                       return;
                     }
+                    if (blockInvestorTradeAction(t)) {
+                      useUIState.getState().hideTradeActionSheet();
+                      return;
+                    }
 
                     router.navigate({
                       pathname: '/trade/order-ticket',
@@ -552,7 +556,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                     prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
                   },
                 },
-              ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions'])),
+              ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions']),
 
             // Chart view is always available, even on read-only investor logins.
             {
@@ -576,7 +580,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
       });
     },
-    [investorReadOnly, primePositionSnapshot, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
+    [accountLoginString, investorReadOnly, primePositionSnapshot, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
 
   // Renders a single open-position row and only enables live price streaming when that row is within the visible viewport.

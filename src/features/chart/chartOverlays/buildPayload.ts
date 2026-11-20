@@ -35,7 +35,7 @@
  * "Show buy trade" / "Show sell trade" preferences. A shown position is drawn
  * with its open line, while the MT5-style "SL/TP levels" preference controls
  * its protective Stop Loss / Take Profit lines. Completed trade history is a
- * separate preference: exact entry/exit arrows and their finite dotted path
+ * separate preference: exact entry/exit arrows and their finite solid path
  * stay independent from open-position visibility. Pattern markers from the
  * drawing tools are independent too and still render when active.
  */
@@ -61,7 +61,11 @@ import {
 } from './orderHelpers';
 import { buildChartPositionStopDragKey } from './positionStopDragKeys';
 import { buildPendingOrderLines } from './lineBuilders';
-import { resolveLiveChartPnlColor } from './livePnlColors';
+import {
+  resolveLiveChartPnlColor,
+  resolveOpenPositionPnlColor,
+  resolveOpenPositionTradeColors,
+} from './livePnlColors';
 import { normalizeChartOverlaySymbol } from './symbolUtils';
 
 // Line style codes, shared empty values and overlay types.
@@ -231,21 +235,28 @@ const applyRightAxisLabelVisibility = (lines: ChartOverlayPriceLine[]): ChartOve
   return lines.map((line) => ({ ...line, axisLabelVisible: false }));
 };
 
-// Colour of an open trade line: the user's "open trade" colour for buys, the sell colour for
-// sells.
-const resolveOpenPositionSideColor = (
-  side: 'buy' | 'sell',
+// Colour of an open trade line driven by live P/L for BOTH buy and sell:
+// profit (>= 0) is shown in canvas-contrast-aware blue, loss (< 0) is shown in
+// canvas-contrast-aware red regardless of trade direction.
+const resolveOpenPositionLineColor = (
+  livePnl: number,
   colors: ChartColorsConfig,
   sellColor: string,
-): string => (side === 'buy' ? colors.tradeOpen || '#2962FF' : sellColor || '#DC2626');
+): string => resolveOpenPositionPnlColor(
+  livePnl,
+  colors.background,
+  colors.tradeOpen,
+  sellColor,
+);
 
 /**
- * The parts of an open trade line that change with every price tick: the label text and the P/L
- * text and colour. The line's price never changes here.
+ * The parts of an open trade line that change with every price tick: the label text,
+ * P/L text, and P/L-driven profit (blue) / loss (red) color across the entire line.
+ * The line's price never changes here.
  */
 export type ChartOpenPositionLabelPatch = Pick<
   ChartOverlayPriceLine,
-  'id' | 'title' | 'labelValueText' | 'labelValueColor'
+  'id' | 'title' | 'color' | 'labelSideColor' | 'labelValueText' | 'labelValueColor'
 >;
 
 // What the fast label update needs.
@@ -270,27 +281,24 @@ const buildOpenPositionLabelPatch = (
     return null;
   }
 
-  // The P/L reported by the server for this trade. When that is missing, a second helper reads the
-  // server's profit again in its own way and gives 0 when it finds nothing. Shown with 2 decimals
-  // and the account currency (USD when unknown); a dash only when the number is broken.
+  // Live tick-by-tick P/L for the chart trade line: uses broker-calibrated live Bid/Ask streaming
+  // when available (matching the Trade tab) and falls back to `resolveLivePositionPnl` when a newly
+  // opened fill has not yet received a server P/L snapshot.
   const profit = positionProfitDisplay(position, liveQuote);
   const livePnl = profit.value ?? resolveLivePositionPnl(position, liveQuote);
   const currency = accountCurrency?.trim() || 'USD';
   const labelValueText = `${Number.isFinite(livePnl) ? formatLivePositionPnl(livePnl, 2) : '—'} ${currency}`;
 
-  // The P/L text uses the same colour as the "BUY 0.10" / "SELL 0.10" text on that line.
-  const sideColor = resolveOpenPositionSideColor(position.side, colors, sellColor);
+  // Profit (>= 0) -> professional blue; Loss (< 0) -> professional red for both BUY and SELL.
+  const outcomeColor = resolveOpenPositionLineColor(livePnl, colors, sellColor);
 
   return {
     id: `open-${position.id}`,
     title: `${position.side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionLots(position.volume, liveQuote?.stepVolume)}, ${labelValueText}`,
+    color: outcomeColor,
+    labelSideColor: outcomeColor,
     labelValueText,
-
-    // FIX (Trade Line Changing Price Color Matches Buy/Sell Lot Color):
-    // Keep the changing live P/L price color on the open-position trade line identical
-    // to the side ("BUY 0.01" / "SELL 0.01") color so the changing price has the exact
-    // same color as the buy/sell lot text on that line.
-    labelValueColor: sideColor,
+    labelValueColor: outcomeColor,
   };
 };
 
@@ -372,10 +380,14 @@ export const applyChartOpenPositionLabelPatches = (
     const patch = patchById.get(line.id);
 
     // No patch for this line, or the text and colour are already the same: keep the line as it is.
+    const nextColor = patch?.color ?? line.color;
+    const nextLabelSideColor = patch?.labelSideColor ?? line.labelSideColor;
     if (
       !patch ||
       (
         line.title === patch.title &&
+        line.color === nextColor &&
+        line.labelSideColor === nextLabelSideColor &&
         line.labelValueText === patch.labelValueText &&
         line.labelValueColor === patch.labelValueColor
       )
@@ -383,12 +395,14 @@ export const applyChartOpenPositionLabelPatches = (
       return line;
     }
 
-    // Copy the line with the new label text and colour.
+    // Copy the line with the new label text and P/L-driven profit/loss colour.
     changed = true;
 
     return {
       ...line,
       title: patch.title,
+      color: nextColor,
+      labelSideColor: nextLabelSideColor,
       labelValueText: patch.labelValueText,
       labelValueColor: patch.labelValueColor,
     };
@@ -487,9 +501,25 @@ export const buildChartOverlayPayload = ({
 
     if (!labelPatch) return;
 
-    // Side text such as "BUY 0.10", using the symbol's lot step for the decimals.
-    const sideColor = resolveOpenPositionSideColor(position.side, colors, sellColor);
+    // Trade line colour is driven by live P/L for BOTH buy and sell using
+    // canvas-contrast-aware institutional blue (profit >= 0) and red (loss < 0).
+    const { profitColor, lossColor } = resolveOpenPositionTradeColors(
+      colors.background,
+      colors.tradeOpen,
+      sellColor,
+    );
+    const outcomeColor = labelPatch.color || profitColor;
     const sideLabel = `${position.side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionLots(position.volume, volumeStep ?? resolvedLiveQuote?.stepVolume)}`;
+    const tpColor = colors.tradeTpSl || resolveLiveChartPnlColor(1, colors.background, '#4597FF');
+    const slColor = colors.tradeStopOut || '#F23645';
+    const openLineLiveBid =
+      typeof resolvedLiveQuote?.bid === 'number' && Number.isFinite(resolvedLiveQuote.bid) && resolvedLiveQuote.bid > 0
+        ? resolvedLiveQuote.bid
+        : (typeof liveBid === 'number' && Number.isFinite(liveBid) && liveBid > 0 ? liveBid : undefined);
+    const openLineLiveAsk =
+      typeof resolvedLiveQuote?.ask === 'number' && Number.isFinite(resolvedLiveQuote.ask) && resolvedLiveQuote.ask > 0
+        ? resolvedLiveQuote.ask
+        : (typeof liveAsk === 'number' && Number.isFinite(liveAsk) && liveAsk > 0 ? liveAsk : undefined);
 
     // Shows an SL/TP price with the symbol's number of decimals when known.
     const digits = priceDigits ?? resolvedLiveQuote?.digits;
@@ -506,24 +536,37 @@ export const buildChartOverlayPayload = ({
       tradingDisabledReason: positionTradingDisabledReason,
       fontScale,
     } : undefined;
+    const allowHoldStopDrag = Boolean(
+      allowPositionStopDragging &&
+      !positionControl?.modifyDisabledReason &&
+      !positionControl?.tradingDisabledReason,
+    );
 
     // The dashed open trade line at the open price, with the two-part label.
     addUniquePriceLine(priceLines, {
       id: `open-${position.id}`,
       price: parsedPrice,
-      color: sideColor,
+      color: outcomeColor,
       lineWidth: 1,
       lineStyle: CHART_LINE_STYLE.Dashed,
       axisLabelVisible: true,
       title: labelPatch.title,
 
-      // Two-part label: "BUY 0.10" and the live P/L. The control data lets the chart show its
-      // buttons.
+      // Two-part label: "BUY 0.10" and the live P/L, colored blue in profit and red in loss.
       labelSideText: sideLabel,
       labelValueText: labelPatch.labelValueText,
-      labelSideColor: sideColor,
-      labelValueColor: labelPatch.labelValueColor,
+      labelSideColor: labelPatch.labelSideColor ?? outcomeColor,
+      labelValueColor: labelPatch.labelValueColor ?? outcomeColor,
       labelPlacement: 'line',
+      positionSide: position.side,
+      positionVolume: position.volume,
+      positionProfitColor: profitColor,
+      positionLossColor: lossColor,
+      positionTpColor: tpColor,
+      positionSlColor: slColor,
+      ...(openLineLiveBid !== undefined ? { positionLiveBid: openLineLiveBid } : {}),
+      ...(openLineLiveAsk !== undefined ? { positionLiveAsk: openLineLiveAsk } : {}),
+      allowHoldStopDrag,
       positionControl,
     });
 

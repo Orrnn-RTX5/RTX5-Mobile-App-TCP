@@ -101,8 +101,17 @@ import {
   // A switch (one bit) that means "close only a part".
   BIN_FLAG_PARTIAL_CLOSE,
 
+  // Maps a decoded 0x39 binary reply directly into the JSON body shape.
+  buildBinaryOrderResponseBody,
+
   // Sends through the fast lane; gives back null when it is not available.
   executeBinaryOrderAsHttpResponse,
+
+  // Executes a direct 0x38 -> 0x39 binary fast-lane request without JSON/Response wrapping.
+  executeBinaryOrderFast,
+
+  // Maps a 0x39 status code to its HTTP status code.
+  resolveBinaryOrderHttpStatus,
 
 // Import from ../binaryTcpOrderClient.
 } from '../binaryTcpOrderClient';
@@ -357,48 +366,62 @@ const submitClosePositionRequest = async (
           parsedCloseBody.volume !== undefined && Number(parsedCloseBody.volume) > 0;
 
         // Send the request:
-        //  1st choice: the binary fast lane. It gives back null when it is
-        //              not available for this account.
-        //  2nd choice (`??` means "when the left side is null"): a normal
-        //              HTTPS request through apiClient.
-        const response =
-          (await executeBinaryOrderAsHttpResponse(
-            {
-              // Binary action code for closing a position.
-              action: BIN_ACTION_CLOSE_POSITION,
+        //  1st choice: direct binary fast lane (zero JSON/Response wrapper overhead).
+        //  2nd choice: normal HTTPS request through apiClient.
+        const binaryCloseInput = {
+          // Binary action code for closing a position.
+          action: BIN_ACTION_CLOSE_POSITION,
 
-              // Set `BIN_FLAG_PARTIAL_CLOSE` when closing only part of the position.
-              flags: isPartialClose ? BIN_FLAG_PARTIAL_CLOSE : 0,
+          // Set `BIN_FLAG_PARTIAL_CLOSE` when closing only part of the position.
+          flags: isPartialClose ? BIN_FLAG_PARTIAL_CLOSE : 0,
 
-              // The account login that owns the trade.
-              login: owner.accountLogin,
+          // The account login that owns the trade.
+          login: owner.accountLogin,
 
-              // The position ticket to close.
-              ticket: descriptor.ticket,
+          // The position ticket to close.
+          ticket: descriptor.ticket,
 
-              // The size to close (0 for a full close).
-              volume: isPartialClose ? parsedCloseBody.volume : 0,
+          // The size to close (0 for a full close).
+          volume: isPartialClose ? parsedCloseBody.volume : 0,
 
-              // The unique id of this close action.
-              clientOrderId: prepared.clientOrderId,
-            },
+          // The unique id of this close action.
+          clientOrderId: prepared.clientOrderId,
+        };
 
-            // Wait up to 35 seconds (`CLOSE_POSITION_HTTP_TIMEOUT_MS`).
-            { timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS },
-          )) ??
-          (await apiClient(prepared.endpoint, {
-            // HTTP method (`'POST'`).
-            method: prepared.method,
+        const binResp = await executeBinaryOrderFast(
+          binaryCloseInput,
+          { timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS },
+        );
 
-            // Optional mirror of the body id; the gateway ignores this header.
-            headers: { 'Idempotency-Key': prepared.clientOrderId },
+        if (binResp) {
+          const binStatus = resolveBinaryOrderHttpStatus(binResp.status);
+          const binBody = buildBinaryOrderResponseBody(binResp, binaryCloseInput);
+          const gatewayLatencyMs =
+            binResp.execMicros > 0
+              ? Number((binResp.execMicros / 1000).toFixed(3))
+              : getApiLatencyNow() - sentAtMs;
+          recordClosePositionGatewayLatency(descriptor.ticket, gatewayLatencyMs);
 
-            // The JSON text with `client_order_id` (and `volume` for partial closes).
-            body: prepared.body,
+          return {
+            status: binStatus,
+            body: binBody,
+            retryAfter: null,
+          };
+        }
 
-            // Wait up to 35 seconds (`CLOSE_POSITION_HTTP_TIMEOUT_MS`).
-            timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS,
-          }));
+        const response = await apiClient(prepared.endpoint, {
+          // HTTP method (`'POST'`).
+          method: prepared.method,
+
+          // Optional mirror of the body id; the gateway ignores this header.
+          headers: { 'Idempotency-Key': prepared.clientOrderId },
+
+          // The JSON text with `client_order_id` (and `volume` for partial closes).
+          body: prepared.body,
+
+          // Wait up to 35 seconds (`CLOSE_POSITION_HTTP_TIMEOUT_MS`).
+          timeoutMs: CLOSE_POSITION_HTTP_TIMEOUT_MS,
+        });
 
         // Read the answer body as JSON; when that fails, use {}.
         const body = await response.json().catch(() => ({}));

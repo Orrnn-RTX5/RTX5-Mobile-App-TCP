@@ -58,6 +58,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePositionsState } from '../../state/positionsState';
+import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { isRenderablePositionSymbol } from '../../state/positionsMapper';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -313,34 +314,43 @@ export function BulkOperationScreen() {
 
     const snapshots = affectedPositions.map((position) => ({ ...position }));
     const state = usePositionsState.getState();
-    for (const position of snapshots) {
-      const symbolQuote = quotes[position.symbol];
-      const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
-      const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
-      state.recordClosedPosition(position, {
-        closePrice: Number.isFinite(liveClosePrice) && liveClosePrice > 0 ? liveClosePrice : undefined,
-        profit: Number.isFinite(liveClosePnl) ? liveClosePnl : undefined,
-        accountLogin: resolvedLogin,
-      });
-
-      state.beginOptimisticClose(position.id);
-    }
+    state.beginOptimisticCloseBatch(
+      snapshots.map((position) => {
+        const symbolQuote = quotes[position.symbol];
+        const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
+        const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
+        return {
+          position,
+          details: {
+            closePrice: Number.isFinite(liveClosePrice) && liveClosePrice > 0 ? liveClosePrice : undefined,
+            profit: Number.isFinite(liveClosePnl) ? liveClosePnl : undefined,
+            accountLogin: resolvedLogin,
+          },
+        };
+      }),
+    );
 
     safeRouterBack(router, '/(tabs)/trade');
 
-    // Step 2: Serialize closes and check account ownership before every send. A normal
-    // token refresh keeps this account identity; switching accounts does not.
-    const summary = await runBulkClose(
-      snapshots,
-      (position) => positionsApi.closePosition(position.id),
-      {
-        assertCurrent: () => {
-          if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
-            throw new StaleBrokerSessionError();
-          }
+    // Step 2: Hold the mutation barrier while closing so background polls/WS history storms
+    // coalesce instead of competing with the Chart screen during tab switch.
+    const releaseMutationBarrier = beginProtectedPositionsMutation();
+    let summary;
+    try {
+      summary = await runBulkClose(
+        snapshots,
+        (position) => positionsApi.closePosition(position.id),
+        {
+          assertCurrent: () => {
+            if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
+              throw new StaleBrokerSessionError();
+            }
+          },
         },
-      },
-    );
+      );
+    } finally {
+      releaseMutationBarrier();
+    }
 
     // Abort local store updates if the user switched trading accounts while requests were in flight.
     if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
@@ -349,24 +359,26 @@ export function BulkOperationScreen() {
       return;
     }
 
-    // Step 3: Finalize confirmed closes locally and roll back any rejected ticket so it reappears in open positions.
+    // Step 3: Finalize confirmed closes in one atomic pass and roll back any rejected ticket.
     const latest = usePositionsState.getState();
+    const fulfilledIds: (string | number)[] = [];
+    const failedSnapshots: typeof snapshots = [];
     summary.results.forEach((result, index) => {
       const snapshot = snapshots[index];
       if (result.status === 'fulfilled') {
-        latest.finishOptimisticClose(snapshot.id);
+        fulfilledIds.push(snapshot.id);
       } else {
-        latest.rollbackOptimisticClose(snapshot);
+        failedSnapshots.push(snapshot);
       }
     });
+    if (fulfilledIds.length > 0) {
+      latest.finishOptimisticCloseBatch(fulfilledIds);
+    }
+    for (const failedSnapshot of failedSnapshots) {
+      latest.rollbackOptimisticClose(failedSnapshot);
+    }
 
-    // Step 4: Refresh server caches now and once more after 1.2s for replica sync, then alert the user if any close was rejected.
-    void invalidateSessionQueryRoots(
-      appQueryClient,
-      actionProvenance.cacheNamespace,
-      ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
-    );
-
+    // Step 4: Coalesce into a single background refresh after settlement (avoids double 7-query storms).
     setTimeout(() => {
       if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) return;
       void invalidateSessionQueryRoots(
@@ -374,11 +386,10 @@ export function BulkOperationScreen() {
         actionProvenance.cacheNamespace,
         ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
       );
-    }, 1200);
-
-    if (resolvedLogin) {
-      void latest.refreshPositions(resolvedLogin);
-    }
+      if (resolvedLogin) {
+        void usePositionsState.getState().refreshPositions(resolvedLogin);
+      }
+    }, 450);
 
     const feedback = resolveBulkCloseFeedback(summary);
     if (feedback) {
@@ -534,10 +545,10 @@ export function BulkOperationScreen() {
         <Pressable
           style={[
             styles.executeButton,
-            (investorReadOnly || affectedPositions.length === 0 || isRunning || Boolean(bulkQuoteBlock)) && styles.executeDisabled,
+            (!investorReadOnly && (affectedPositions.length === 0 || isRunning || Boolean(bulkQuoteBlock))) && styles.executeDisabled,
           ]}
           onPress={() => { void handleExecute(); }}
-          disabled={investorReadOnly || affectedPositions.length === 0 || isRunning || Boolean(bulkQuoteBlock)}
+          disabled={!investorReadOnly && (affectedPositions.length === 0 || isRunning || Boolean(bulkQuoteBlock))}
           activateOnPressIn
           latencyLabel="bulk.execute"
           latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}

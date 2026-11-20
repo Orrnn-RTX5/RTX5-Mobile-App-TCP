@@ -127,8 +127,12 @@ import { removePendingOrder, upsertPendingOrder, usePendingOrdersState } from '.
 // Shows a short notice to the user about a pending order (for example "filled").
 import { notifyPendingOrder } from '../../state/pendingOrderNotifications';
 
-// Tells us if the app is on screen ("active") or in the background.
-import { AppState } from 'react-native';
+// Tells us if the app is on screen ("active") or in the background, plus platform OS.
+import { AppState, Platform } from 'react-native';
+
+// Opens native mobile WebSockets with an explicit empty Origin header so iOS/Android
+// handshakes are never rejected by origin allowlists or loopback checks.
+import { createFeedWebSocket } from './feedWebSocket';
 
 // The store of live account numbers (balance, equity, margin, ...).
 import { useLiveAccountState } from '../../state/liveAccountState';
@@ -215,6 +219,8 @@ import {
 import {
   buildTradeSocketSubscriptionMessages,
   classifyPositionEvent,
+  extractBulkClosedEvent,
+  extractPositionCloseTicket,
   isAccountChangingPositionEvent,
   isEntryOnlyPositionEvent,
   isHistoryChangingPositionEvent,
@@ -222,7 +228,12 @@ import {
   parseTradeSocketFrame,
   readPositionCloseReason,
   shouldCycleTradeSocketForSessionEvent,
+  type ExtractedBulkClosedEvent,
 } from './tradeSocketProtocol';
+
+// Low-latency Binary TCP 0x3A trade event subscriber against the embedded local
+// Go bridge (127.0.0.1:18404) so WebTerminal closes reach mobile in <5ms.
+import { BinaryTradeEventSubscriber } from './binaryTradeEvents';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: DEVELOPER LOG
@@ -253,6 +264,10 @@ const STABLE_CONNECTION_MS = 10_000;
 
 // At most one REST reload of the positions list every 5 seconds.
 const POSITIONS_RECONCILE_COOLDOWN_MS = 5_000;
+
+// Fast coalesce window for urgent cross-device close / bulk-close / state
+// invalidation reconciliations so remote closes settle without waiting 5s.
+const POSITIONS_URGENT_RECONCILE_COALESCE_MS = 200;
 
 // Wait at least 250 ms before a history reload, so events that come close
 // together are joined into one reload.
@@ -638,6 +653,13 @@ class BrokerRealtimeService {
   // not handled twice. "readonly" means this set object is never replaced.
   private readonly processedTerminalEvents = new Set<string>();
 
+  // Parallel local-bridge Binary TCP 0x3A trade-event stream subscriber.
+  private readonly binaryTradeEvents = new BinaryTradeEventSubscriber();
+
+  // Separate short-coalesce timer used for urgent cross-device close/bulk-close reconciles.
+  private urgentPositionsReconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  private urgentPositionsReconcileOwnerStamp: ActiveBrokerSessionOwnerStamp | null = null;
+
   // True when the login token was renewed while we were still waiting for
   // the socket address. Then the address may hold the old token, and we must
   // ask again.
@@ -789,6 +811,9 @@ class BrokerRealtimeService {
     // Cancel a planned positions reload and forget whom it belonged to.
     this.clearPositionsReconcileTimer(true);
 
+    // Stop and unbind the parallel binary TCP trade-event stream.
+    this.binaryTradeEvents.stop(true);
+
     // Close the socket.
     this.teardownSocket();
   }
@@ -806,6 +831,9 @@ class BrokerRealtimeService {
 
     // Cancel a waiting reconnect try.
     this.clearReconnectTimer();
+
+    // Pause the parallel binary TCP trade-event stream without unbinding account demand.
+    this.binaryTradeEvents.stop(false);
 
     // Close the socket.
     this.teardownSocket();
@@ -900,8 +928,8 @@ class BrokerRealtimeService {
         return;
       }
 
-      // Open the new socket.
-      const socket = new WebSocket(wsUrl);
+      // Open the new socket through the Origin-safe native factory.
+      const socket = createFeedWebSocket(wsUrl, Platform.OS);
 
       // Remember it as the current socket.
       this.ws = socket;
@@ -909,6 +937,10 @@ class BrokerRealtimeService {
       // Remember which session and which owner stamp it belongs to.
       this.activeIdentity = identity;
       this.activeOwnerStamp = ownerStamp;
+
+      // Bind the parallel Binary TCP 0x3A trade-event stream when backed by the
+      // local embedded Go bridge so WebTerminal closes reach mobile in <5ms.
+      this.syncBinaryTradeEvents(identity, ownerStamp);
 
       // ---- EVENT: the socket is open --------------------------------------
       socket.onopen = () => {
@@ -1298,6 +1330,24 @@ class BrokerRealtimeService {
     // Becomes true when one of the handlers below used the message.
     let accepted = false;
 
+    // ---- A STATE INVALIDATION EVENT (`state.<login>` / `state_changed`) ----
+    if (channel.startsWith('state.') || eventName === 'state.changed') {
+      const statePayload = asRecord(frame.payload) ?? frame.envelope;
+      const rawEntities = statePayload?.entities ?? statePayload?.entity;
+      const entities = Array.isArray(rawEntities)
+        ? rawEntities.map((entry) => String(entry ?? '').trim().toLowerCase())
+        : typeof rawEntities === 'string' && rawEntities.trim()
+          ? [rawEntities.trim().toLowerCase()]
+          : [];
+
+      if (entities.length === 0 || entities.includes('positions') || entities.includes('*')) {
+        this.scheduleUrgentPositionsReconciliation(identity);
+      }
+
+      this.invalidateLifecycleQueryRoots(identity);
+      return true;
+    }
+
     // Is this an account numbers message? Yes when the channel is a metrics
     // or account channel, or the event name speaks about metrics or account.
     const isMetricsFrame =
@@ -1306,15 +1356,18 @@ class BrokerRealtimeService {
       isMetricsEventName(eventName) ||
       eventName.startsWith('account');
 
+    const classifiedPositionKind = classifyPositionEvent(eventName);
+
     // ---- A POSITION EVENT ----
-    // Not an account message, and it is about positions: the positions
-    // channel, an event name with the word position, or a known position
-    // event. Hand it to the position handler.
+    // Not an account message (or an explicit close/bulk_close carried on account.*),
+    // and it is about positions: the positions channel, an event name with the word
+    // position or bulk, or a known position event. Hand it to the position handler.
     if (
-      !isMetricsFrame &&
+      (!isMetricsFrame || classifiedPositionKind === 'closed' || classifiedPositionKind === 'bulk_closed') &&
       (channel.startsWith('positions.') ||
         eventName.includes('position') ||
-        classifyPositionEvent(eventName) !== 'unknown')
+        eventName.includes('bulk') ||
+        classifiedPositionKind !== 'unknown')
     ) {
       accepted = this.handlePositions(data, eventName, identity) || accepted;
     }
@@ -1391,6 +1444,13 @@ class BrokerRealtimeService {
       return this.handleProtectionTriggered(protectionTriggered, identity);
     }
 
+    // Is this a `positions_bulk_closed` / `bulk_closed` event (e.g. Close All,
+    // Close Profitable, Close Losing, or Close Symbol executed from WebTerminal)?
+    const bulkClosed = extractBulkClosedEvent(record, eventName);
+    if (bulkClosed) {
+      return this.handlePositionsBulkClosed(bulkClosed, identity);
+    }
+
     // Does the object hold a list of rows? It can be in one of three fields.
     const positions = record.positions ?? record.items ?? record.data;
 
@@ -1408,8 +1468,11 @@ class BrokerRealtimeService {
     if (positionEventKind === 'partial_close' || positionEventKind === 'account') {
       // position_partial_close rows do not guarantee remaining-volume
       // semantics and margin_call carries account data: reconcile from REST.
-      // So the row is not applied. Plan a REST reload of the positions.
+      // So the row is not applied. Plan an urgent REST reload of the positions.
       this.schedulePositionsReconciliation(identity);
+      if (positionEventKind === 'partial_close') {
+        this.scheduleUrgentPositionsReconciliation(identity);
+      }
 
       // And mark the related cached lists as old.
       this.invalidateLifecycleQueries(eventName, identity);
@@ -1418,8 +1481,19 @@ class BrokerRealtimeService {
 
     // A position was closed.
     if (positionEventKind === 'closed') {
-      // The closed row is inside the data field, or it is the object itself.
-      const closedRow = asRecord(record.data) ?? record;
+      // Unwrap nested close containers (`closed_position`, `position`, `result`, `data`)
+      // while preserving outer ticket/close_reason fields if omitted from the inner row.
+      const nestedClosedRow =
+        asRecord(record.closed_position) ??
+        asRecord(record.position) ??
+        asRecord(record.result) ??
+        asRecord(record.data);
+      const closedRow = nestedClosedRow
+        ? {
+            ...record,
+            ...nestedClosedRow,
+          }
+        : record;
 
       // The close handler used it: we are done. If the row had no usable
       // ticket, it gives back false and we go on below like a normal row.
@@ -1478,16 +1552,10 @@ class BrokerRealtimeService {
     row: Record<string, unknown>,
     identity: ActiveBrokerSessionIdentity,
   ): boolean {
-    // The ticket can be in one of two fields.
-    const rawTicket = row.ticket ?? row.position_ticket;
-
-    // Turn it into clean text when it is a number or a text, else empty text.
-    const ticket = typeof rawTicket === 'number' || typeof rawTicket === 'string'
-      ? String(rawTicket).trim()
-      : '';
-
-    // A usable ticket has only digits, and not only zeros. Otherwise give up.
-    if (!/^\d+$/.test(ticket) || !/[1-9]/.test(ticket)) {
+    // Extract a canonical positive numeric ticket from any gateway close alias
+    // (`ticket`, `position_ticket`, `position_id`, `closed_ticket`, `id`, `*_text`).
+    const ticket = extractPositionCloseTicket(row);
+    if (!ticket) {
       return false;
     }
 
@@ -1502,10 +1570,11 @@ class BrokerRealtimeService {
     }
 
     // Tell the "modify position" helper that this ticket changed.
-    notifyModifyPositionSocketHint([rawTicket as string | number], identity.accountLogin);
+    notifyModifyPositionSocketHint([ticket], identity.accountLogin);
 
-    // Plan a REST reload of the positions to get the true list.
+    // Plan an urgent REST reload of the positions to confirm authoritative state.
     this.schedulePositionsReconciliation(identity);
+    this.scheduleUrgentPositionsReconciliation(identity);
 
     // Mark the account summary, order and history lists as old.
     this.invalidateLifecycleQueryRoots(identity);
@@ -1614,9 +1683,22 @@ class BrokerRealtimeService {
     // Does any accepted row say "this position is finished"?
     const hasTerminalPosition = acceptedRows.some(isTerminalPositionUpdate);
 
-    // Yes: plan a REST reload of the positions and a reload of all history.
+    // Yes: immediately tombstone/remove each closed row BEFORE stripping status
+    // fields so closed positions disappear in 0ms and can never be resurrected
+    // by `applyPositionsSnapshot` below.
     if (hasTerminalPosition) {
+      for (const acceptedRow of acceptedRows) {
+        if (!isTerminalPositionUpdate(acceptedRow)) continue;
+        const closeReason = readPositionCloseReason(acceptedRow);
+        if (closeReason === 'netting_close' || closeReason === 'netting_reverse') continue;
+        const terminalTicket = extractPositionCloseTicket(acceptedRow);
+        if (terminalTicket) {
+          positionsState.finishOptimisticClose(terminalTicket);
+        }
+      }
+
       this.schedulePositionsReconciliation(identity);
+      this.scheduleUrgentPositionsReconciliation(identity);
       this.scheduleHistoryQueryInvalidation(identity);
     } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
       // No finished row, but some row shows that volume left a known
@@ -1676,10 +1758,20 @@ class BrokerRealtimeService {
         identity.accountLogin,
       );
 
-      // The row says "this position is finished": plan a REST reload of the
-      // positions and a reload of all history.
+      // The row says "this position is finished": tombstone and remove it in 0ms
+      // BEFORE stripping status fields so `upsertPosition` cannot resurrect it,
+      // then plan an urgent REST reload and a reload of all history.
       if (isTerminalPositionUpdate(acceptedRows[0])) {
+        const closeReason = readPositionCloseReason(acceptedRows[0]);
+        if (closeReason !== 'netting_close' && closeReason !== 'netting_reverse') {
+          const terminalTicket = extractPositionCloseTicket(acceptedRows[0]);
+          if (terminalTicket) {
+            positionsState.finishOptimisticClose(terminalTicket);
+          }
+        }
+
         this.schedulePositionsReconciliation(identity);
+        this.scheduleUrgentPositionsReconciliation(identity);
         this.scheduleHistoryQueryInvalidation(identity);
       } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
         // Not finished, but the row shows that volume left a known position.
@@ -1692,6 +1784,59 @@ class BrokerRealtimeService {
       // its SL/TP and status fields.
       positionsState.upsertPosition(stripUnversionedPositionProtection(acceptedRows[0]));
     }
+  }
+
+  // Handles a `positions_bulk_closed` / `bulk_closed` event emitted when a
+  // trader executes Close All / Profitable / Losing / Buy / Sell / Symbol from
+  // WebTerminal or another device: removes all closed tickets in 0ms.
+  private handlePositionsBulkClosed(
+    bulkClosed: ExtractedBulkClosedEvent,
+    identity: ActiveBrokerSessionIdentity,
+  ): boolean {
+    const positionsState = usePositionsState.getState();
+    const removedTickets: string[] = [];
+
+    if (bulkClosed.closedTickets.length > 0) {
+      for (const ticket of bulkClosed.closedTickets) {
+        positionsState.finishOptimisticClose(ticket);
+        removedTickets.push(ticket);
+      }
+    } else if (bulkClosed.filterType || bulkClosed.symbol) {
+      const normalizedSymbol = bulkClosed.symbol.toUpperCase();
+      for (const position of positionsState.positions) {
+        const symbolMatches =
+          !normalizedSymbol || String(position.symbol ?? '').toUpperCase() === normalizedSymbol;
+        if (!symbolMatches) continue;
+
+        let filterMatches = true;
+        if (bulkClosed.filterType === 'buy' || bulkClosed.filterType === 'long') {
+          filterMatches = position.side === 'buy';
+        } else if (bulkClosed.filterType === 'sell' || bulkClosed.filterType === 'short') {
+          filterMatches = position.side === 'sell';
+        } else if (bulkClosed.filterType === 'profitable' || bulkClosed.filterType === 'profit') {
+          filterMatches = Number(position.pnl) > 0;
+        } else if (bulkClosed.filterType === 'losing' || bulkClosed.filterType === 'loss') {
+          filterMatches = Number(position.pnl) < 0;
+        }
+
+        if (filterMatches) {
+          const ticket = String(position.id).trim();
+          if (ticket) {
+            positionsState.finishOptimisticClose(ticket);
+            removedTickets.push(ticket);
+          }
+        }
+      }
+    }
+
+    if (removedTickets.length > 0) {
+      notifyModifyPositionSocketHint(removedTickets, identity.accountLogin);
+    }
+
+    this.schedulePositionsReconciliation(identity);
+    this.scheduleUrgentPositionsReconciliation(identity);
+    this.invalidateLifecycleQueryRoots(identity);
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -1818,13 +1963,117 @@ class BrokerRealtimeService {
       this.positionsReconcileTimer = null;
     }
 
+    if (this.urgentPositionsReconcileTimer) {
+      clearTimeout(this.urgentPositionsReconcileTimer);
+      this.urgentPositionsReconcileTimer = null;
+    }
+
     // Full reset (used on logout and when the login is gone).
     if (resetIdentity) {
       this.positionsReconcileSocket = null;
       this.positionsReconcileIdentity = null;
       this.positionsReconcileOwnerStamp = null;
+      this.urgentPositionsReconcileOwnerStamp = null;
       this.lastPositionsReconcileAt = 0;
     }
+  }
+
+  // Schedules a fast 200ms coalesced REST positions reconcile after explicit
+  // remote closes, bulk closes, partial closes, or state invalidations so
+  // WebTerminal -> Mobile sync settles immediately instead of waiting 5s.
+  private scheduleUrgentPositionsReconciliation(identity: ActiveBrokerSessionIdentity): void {
+    const ownerStamp = this.activeOwnerStamp;
+    if (
+      !ownerStamp ||
+      !sameIdentity(this.activeIdentity, identity) ||
+      !isActiveBrokerSessionCurrent(identity) ||
+      !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+    ) {
+      return;
+    }
+
+    if (
+      this.urgentPositionsReconcileTimer &&
+      sameOwnerStamp(this.urgentPositionsReconcileOwnerStamp, ownerStamp)
+    ) {
+      return;
+    }
+
+    if (this.urgentPositionsReconcileTimer) {
+      clearTimeout(this.urgentPositionsReconcileTimer);
+      this.urgentPositionsReconcileTimer = null;
+    }
+
+    this.urgentPositionsReconcileOwnerStamp = ownerStamp;
+    const urgentTimer = setTimeout(() => {
+      if (this.urgentPositionsReconcileTimer !== urgentTimer) {
+        return;
+      }
+
+      this.urgentPositionsReconcileTimer = null;
+      const currentIdentity = this.resolveIdentity();
+      if (
+        !currentIdentity ||
+        !sameIdentity(currentIdentity, identity) ||
+        !isActiveBrokerSessionCurrent(identity) ||
+        !sameOwnerStamp(this.urgentPositionsReconcileOwnerStamp, ownerStamp) ||
+        !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+        !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+      ) {
+        this.urgentPositionsReconcileOwnerStamp = null;
+        return;
+      }
+
+      this.lastPositionsReconcileAt = Date.now();
+      if (hasProtectedPositionsMutation()) {
+        notifyModifyPositionSocketHint(undefined, identity.accountLogin);
+        return;
+      }
+
+      void usePositionsState.getState().refreshPositions(identity.accountLogin);
+    }, POSITIONS_URGENT_RECONCILE_COALESCE_MS);
+
+    this.urgentPositionsReconcileTimer = urgentTimer;
+  }
+
+  // Connects/updates the parallel local-bridge Binary TCP 0x3A trade-event stream
+  // (`POST /__rtx5_binary_account_sub` + `GET /__rtx5_binary_stream`).
+  private syncBinaryTradeEvents(
+    identity: ActiveBrokerSessionIdentity,
+    ownerStamp: ActiveBrokerSessionOwnerStamp,
+  ): void {
+    if (this.isSuspended || !this.shouldReconnect) {
+      return;
+    }
+
+    const capture = captureActiveBrokerSession();
+    if (
+      !capture ||
+      !sameIdentity(getActiveBrokerSessionIdentity(capture.session), identity) ||
+      !isActiveBrokerSessionCurrent(identity) ||
+      !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+    ) {
+      return;
+    }
+
+    this.binaryTradeEvents.start({
+      apiBase: capture.session.apiBase,
+      accountLogin: identity.accountLogin,
+      accessToken: capture.credentials.accessToken,
+      onPayload: (payload) => {
+        if (
+          this.isSuspended ||
+          !sameIdentity(this.activeIdentity, identity) ||
+          !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+          !isActiveBrokerSessionCurrent(identity) ||
+          !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+        ) {
+          return;
+        }
+
+        this.handleMessage(payload, identity);
+      },
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -2578,6 +2827,9 @@ class BrokerRealtimeService {
 
     // Stop the health timer.
     this.clearStableConnectionTimer();
+
+    // Stop and unbind the parallel binary TCP trade-event stream.
+    this.binaryTradeEvents.stop(true);
 
     // Close the socket quietly.
     this.teardownSocket();

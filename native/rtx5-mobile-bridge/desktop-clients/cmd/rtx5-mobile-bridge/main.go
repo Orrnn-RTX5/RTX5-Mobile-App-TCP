@@ -29,7 +29,7 @@ func startMobileBridge(customDataDir string) {
 		}
 		go clientcore.Run(clientcore.AppConfig{
 			Kind:                 clientcore.KindMobile,
-			WindowTitle:          "RTX5 Android Mobile Encrypted Binary TCP Bridge (:4443)",
+			WindowTitle:          "RTX5 Mobile Encrypted Binary TCP Bridge (:4443)",
 			PeerRole:             rtx5tcp.RoleTraderTerminalClient,
 			DefaultTargetTCP:     envOrDefault("RTX5_TARGET_TCP", "51.195.188.172:4443"),
 			DefaultSuperAdminTCP: envOrDefault("RTX5_SUPERADMIN_TCP", "51.195.188.172:9100"),
@@ -40,6 +40,14 @@ func startMobileBridge(customDataDir string) {
 			DataDir:              dataDir,
 		})
 	})
+}
+
+func ensureMobileBridgeActive(customDataDir string) bool {
+	if clientcore.EnsureMobileBridgeActive() {
+		return true
+	}
+	startMobileBridge(customDataDir)
+	return clientcore.EnsureMobileBridgeActive()
 }
 
 func main() {

@@ -112,8 +112,11 @@
 // for the active session.
 import { brokerApi } from '../../../../api/brokerApi';
 
-// Tells us if the app is on screen ("active") or in the background.
-import { AppState } from 'react-native';
+// Tells us if the app is on screen ("active") or in the background, plus platform OS.
+import { AppState, Platform } from 'react-native';
+
+// Opens native mobile WebSockets with an explicit empty Origin header.
+import { createFeedWebSocket } from '../../../../api/ws/feedWebSocket';
 
 // The live candle engine. It keeps the candle list of every stream. In this
 // file it is used under the name liveCandlesEngine.
@@ -487,8 +490,8 @@ export class CandlesWebSocketService {
       // so a later address change cannot mix up their log notes.
       const wsUrl = this.url;
 
-      // Open the new socket.
-      const socket = new WebSocket(wsUrl);
+      // Open the new socket through the Origin-safe native factory.
+      const socket = createFeedWebSocket(wsUrl, Platform.OS);
 
       // Remember it as the current socket.
       this.ws = socket;

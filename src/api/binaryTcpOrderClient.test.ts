@@ -534,3 +534,159 @@ test('executeBinaryOrderFast uses compact 132B Mode A after JWT cache sync, retr
     globalThis.WebSocket = OriginalWebSocket;
   }
 });
+
+test('executeBinaryOrderFast sends empty Origin on native 3-arg WebSocket and falls back to HTTP port 18414 when WS handshake stalls', async () => {
+  const OriginalWebSocket = globalThis.WebSocket;
+  const OriginalFetch = globalThis.fetch;
+  const wsCalls: Array<{ url: string; protocols: unknown; options: unknown; closed: boolean }> = [];
+  const fetchUrls: string[] = [];
+
+  class NativeThreeArgConnectedSocket {
+    readyState = 0;
+    binaryType = 'blob';
+    onopen?: () => void;
+    onmessage?: (ev: MessageEvent) => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    private rec: { url: string; protocols: unknown; options: unknown; closed: boolean };
+
+    constructor(url: string, protocols?: unknown, options?: unknown) {
+      this.rec = { url, protocols, options, closed: false };
+      wsCalls.push(this.rec);
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.onopen?.();
+      });
+    }
+
+    send(data: Uint8Array) {
+      const frame = new Uint8Array(data);
+      const reqId = new DataView(frame.buffer, frame.byteOffset, 4).getUint32(0, true);
+      const resp = new Uint8Array(4 + BINARY_ORDER_RESP_HEADER_SIZE);
+      const dv = new DataView(resp.buffer);
+      dv.setUint32(0, reqId, true);
+      dv.setUint8(4 + 0, 1);
+      dv.setUint8(4 + 1, BIN_ACTION_CLOSE_POSITION);
+      dv.setUint16(4 + 2, 200, true);
+      dv.setUint32(4 + 4, 150, true);
+      dv.setBigInt64(4 + 16, 44444n, true);
+      dv.setFloat64(4 + 32, 2351.5, true);
+      dv.setFloat64(4 + 40, 0.25, true);
+      resp.set(new TextEncoder().encode('XAUUSD'), 4 + 80);
+      queueMicrotask(() => this.onmessage?.({ data: resp.buffer } as MessageEvent));
+    }
+
+    close() {
+      this.rec.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  class NativeThreeArgStalledSocket {
+    readyState = 0;
+    binaryType = 'blob';
+    onopen?: () => void;
+    onmessage?: (ev: MessageEvent) => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    private rec: { url: string; protocols: unknown; options: unknown; closed: boolean };
+
+    constructor(url: string, protocols?: unknown, options?: unknown) {
+      this.rec = { url, protocols, options, closed: false };
+      wsCalls.push(this.rec);
+      // Intentionally stay in CONNECTING (readyState = 0) to simulate wedged iOS SRWebSocket handshake.
+    }
+
+    send() {
+      throw new Error('Cannot send on CONNECTING socket');
+    }
+
+    close() {
+      this.rec.closed = true;
+      this.readyState = 3;
+    }
+  }
+
+  try {
+    activateBrokerSession(
+      beginActiveBrokerSessionTransition(),
+      {
+        brokerId: 'tradex',
+        accountLogin: '200019',
+        apiBase: 'http://127.0.0.1:18404/api/v2',
+        feedWsBase: 'ws://127.0.0.1:18404/ws/feed',
+        tradeWsBase: 'ws://127.0.0.1:18404/ws/v2',
+        feedStatusUrl: 'http://127.0.0.1:18404/ws/feed/status',
+        servicesDomain: '127.0.0.1:18404',
+        configVersion: '1',
+      },
+      {
+        accessToken: 'jwt-ios-origin-test',
+        refreshToken: 'refresh-ios-origin-test',
+        expiresAt: '2099-01-01T00:00:00.000Z',
+      },
+    );
+
+    // 1. Verify native 3-arg RN WebSocket receives `(wsUrl, null, { headers: { origin: '' } })`.
+    globalThis.WebSocket = NativeThreeArgConnectedSocket as unknown as typeof WebSocket;
+    resetBinaryOrderFastLaneSocket();
+
+    const wsCloseResp = await executeBinaryOrderFast({
+      action: BIN_ACTION_CLOSE_POSITION,
+      login: 200019,
+      ticket: 44444,
+      symbol: 'XAUUSD',
+      clientOrderId: 'cid-ios-close-1',
+    });
+
+    assert.ok(wsCloseResp);
+    assert.equal(wsCloseResp.status, 200);
+    assert.equal(wsCalls.length, 1);
+    assert.equal(wsCalls[0].protocols, null);
+    assert.deepEqual(wsCalls[0].options, { headers: { origin: '' } });
+
+    // 2. Verify a stalled WS handshake aborts at WS_CONNECT_TIMEOUT_MS (~2.5s) and falls back to HTTP 18414.
+    globalThis.WebSocket = NativeThreeArgStalledSocket as unknown as typeof WebSocket;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetchUrls.push(String(input));
+      const resp = new Uint8Array(BINARY_ORDER_RESP_HEADER_SIZE);
+      const dv = new DataView(resp.buffer);
+      dv.setUint8(0, 1);
+      dv.setUint8(1, BIN_ACTION_CLOSE_POSITION);
+      dv.setUint16(2, 200, true);
+      dv.setUint32(4, 320, true);
+      dv.setBigInt64(16, 55555n, true);
+      dv.setFloat64(32, 2352.75, true);
+      dv.setFloat64(40, 1.0, true);
+      resp.set(new TextEncoder().encode('XAUUSD'), 80);
+      resp.set(new TextEncoder().encode('cid-ios-fallback'), 96);
+      return new Response(resp.buffer, { status: 200 });
+    }) as typeof fetch;
+    resetBinaryOrderFastLaneSocket();
+
+    const startedAt = Date.now();
+    const fallbackResp = await executeBinaryOrderFast(
+      {
+        action: BIN_ACTION_CLOSE_POSITION,
+        login: 200019,
+        ticket: 55555,
+        symbol: 'XAUUSD',
+        clientOrderId: 'cid-ios-fallback',
+      },
+      { timeoutMs: 15_000 },
+    );
+    const elapsedMs = Date.now() - startedAt;
+
+    assert.ok(fallbackResp, 'stalled WS handshake must fall back to HTTP binary fast-lane');
+    assert.equal(fallbackResp.status, 200);
+    assert.equal(fallbackResp.positionTicket, 55555);
+    assert.equal(wsCalls[1].closed, true, 'stalled WS must be closed on connect timeout');
+    assert.equal(fetchUrls[0], 'http://127.0.0.1:18414/__rtx5_binary_order');
+    assert.ok(elapsedMs < 8_000, `expected fast connect timeout fallback (<8s), took ${elapsedMs}ms`);
+  } finally {
+    resetBinaryOrderFastLaneSocket();
+    clearActiveBrokerSession();
+    globalThis.WebSocket = OriginalWebSocket;
+    globalThis.fetch = OriginalFetch;
+  }
+});

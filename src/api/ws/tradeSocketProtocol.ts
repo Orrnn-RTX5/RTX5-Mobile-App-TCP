@@ -400,6 +400,10 @@ export type PositionEventKind =
   /** The position is gone (`position_closed`). */
   | 'closed'
 
+  // bulk_closed: multiple positions were closed together (e.g. Close All / Profitable / Losing from WebTerminal).
+  /** Multiple positions were closed in a single bulk-close event (`positions_bulk_closed`). */
+  | 'bulk_closed'
+
   // batch: the data is a list of rows (price and profit updates for many positions).
   /** `position_update`: `data.data` is an array of rows (unversioned hints). */
   | 'batch'
@@ -435,8 +439,18 @@ const POSITION_EVENT_KINDS: Readonly<Record<string, PositionEventKind>> = Object
   // Part of a position was closed.
   'position.partial.close': 'partial_close',
 
-  // A whole position was closed.
+  // A whole position was closed (all gateway & binary event aliases).
   'position.closed': 'closed',
+  'position.close': 'closed',
+  'closed': 'closed',
+  'close': 'closed',
+  'sl.hit': 'closed',
+  'tp.hit': 'closed',
+  'stop.out': 'closed',
+
+  // Multiple positions closed in one bulk operation (Close All / Profit / Loss / Symbol).
+  'positions.bulk.closed': 'bulk_closed',
+  'bulk.closed': 'bulk_closed',
 
   // Price and profit updates for a list of positions.
   'position.update': 'batch',
@@ -456,6 +470,14 @@ export const classifyPositionEvent = (eventName: string): PositionEventKind =>
 const HISTORY_CHANGING_EVENTS = new Set([
   // A whole position was closed, or a part of it.
   'position.closed',
+  'position.close',
+  'closed',
+  'close',
+  'sl.hit',
+  'tp.hit',
+  'stop.out',
+  'positions.bulk.closed',
+  'bulk.closed',
   'position.partial.close',
 
   // A position was made smaller, or it flipped direction (both close some volume).
@@ -600,3 +622,117 @@ export const shouldCycleTradeSocketForSessionEvent = (
   // and there is an active session to open the socket for.
   event.activeSession,
 );
+
+// ----------------------------------------------------------------------------
+// SECTION 8: CLOSE & BULK-CLOSE PAYLOAD EXTRACTORS (CROSS-DEVICE SYNC)
+// Matches the gateway / WebTerminal close frame shapes (NATS, /ws/v2, and
+// binary 0x3A trade events) so closes from WebTerminal remove mobile rows in 0ms.
+// ----------------------------------------------------------------------------
+
+const normalizePositiveTicketDigits = (value: unknown): string | null => {
+  if (typeof value !== 'number' && typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = String(value).trim();
+  if (!/^\d+$/.test(trimmed) || !/[1-9]/.test(trimmed)) {
+    return null;
+  }
+
+  return trimmed;
+};
+
+/**
+ * Extracts a canonical positive numeric ticket string from any gateway close
+ * payload shape (`ticket`, `position_ticket`, `position_id`, `closed_ticket`,
+ * `id`, or `*_text` string variants).
+ */
+export const extractPositionCloseTicket = (row: unknown): string | null => {
+  const record = asRecord(row);
+  if (!record) return null;
+
+  const candidates = [
+    record.ticket,
+    record.position_ticket,
+    record.position_id,
+    record.closed_ticket,
+    record.ticket_text,
+    record.position_ticket_text,
+    record.position_id_text,
+    record.id,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizePositiveTicketDigits(candidate);
+    if (normalized) return normalized;
+  }
+
+  return null;
+};
+
+export interface ExtractedBulkClosedEvent {
+  readonly closedTickets: readonly string[];
+  readonly filterType: string;
+  readonly symbol: string;
+}
+
+/**
+ * Extracts a `positions_bulk_closed` / `bulk_closed` payload emitted when a
+ * trader runs Close All / Close Profitable / Close Losing / Close Symbol on
+ * WebTerminal or another device.
+ */
+export const extractBulkClosedEvent = (
+  record: Record<string, unknown>,
+  eventName: string,
+): ExtractedBulkClosedEvent | null => {
+  const inner = asRecord(record.data) ?? asRecord(record.payload) ?? record;
+  const normalizedEvent = normalizeTradeSocketEventName(
+    eventName ||
+      inner.event ||
+      inner.type ||
+      inner.action ||
+      record.event ||
+      record.type ||
+      record.action,
+  );
+  const hasExplicitBulkField =
+    Array.isArray(inner.closed_tickets) ||
+    Array.isArray(inner.closedTickets) ||
+    Array.isArray(record.closed_tickets) ||
+    Array.isArray(record.closedTickets);
+
+  if (classifyPositionEvent(normalizedEvent) !== 'bulk_closed' && !hasExplicitBulkField) {
+    return null;
+  }
+
+  const rawTickets = Array.isArray(inner.closed_tickets)
+    ? inner.closed_tickets
+    : Array.isArray(inner.closedTickets)
+      ? inner.closedTickets
+      : Array.isArray(record.closed_tickets)
+        ? record.closed_tickets
+        : Array.isArray(record.closedTickets)
+          ? record.closedTickets
+          : [];
+
+  const seen = new Set<string>();
+  const closedTickets: string[] = [];
+  for (const raw of rawTickets) {
+    const normalized = normalizePositiveTicketDigits(raw);
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized);
+      closedTickets.push(normalized);
+    }
+  }
+
+  const filterType = cleanString(
+    inner.filter_type ?? inner.filterType ?? record.filter_type ?? record.filterType,
+  ).toLowerCase();
+  const symbol = cleanString(inner.symbol ?? record.symbol).toUpperCase();
+
+  return Object.freeze({
+    closedTickets,
+    filterType,
+    symbol,
+  });
+};

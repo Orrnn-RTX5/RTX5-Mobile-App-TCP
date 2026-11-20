@@ -328,7 +328,15 @@ export const TradeSummaryDetailsHeader = React.memo(({
                 <Text style={[s.positionsTitle, { color: T.text }]}>{t('Positions')}</Text>
               </View>
               <Text style={[s.positionsMeta, { color: T.textMuted }]}>
-                {positions.length} {t('open')} • {(totalVolume || 0).toFixed(2)} {t('lots')}
+                {positions.length} {t('open')} • {(() => {
+                  const safe = typeof totalVolume === 'number' && Number.isFinite(totalVolume) && totalVolume > 0 ? totalVolume : 0;
+                  if (!(safe > 0)) return '0.00';
+                  const rounded = Math.round(safe * 1e8) / 1e8;
+                  const fixed2 = rounded.toFixed(2);
+                  return Math.abs(rounded - parseFloat(fixed2)) < 1e-8
+                    ? fixed2
+                    : rounded.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+                })()} {t('lots')}
               </Text>
             </View>
           </View>

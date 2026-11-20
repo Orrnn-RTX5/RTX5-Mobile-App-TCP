@@ -153,9 +153,9 @@ import {
 import { ChartTradeButtons } from './components/ChartTradeButtonsFeature';
 import {
   INVESTOR_READ_ONLY_MESSAGE,
-  INVESTOR_READ_ONLY_TITLE,
   isActiveSessionInvestorReadOnly,
 } from '../../state/investorReadOnlySession';
+import { blockInvestorTradeAction } from '../../hooks/useInvestorReadOnlySession';
 import {
   ChartTradeReceiptStack,
   createChartTradeReceiptStackController,
@@ -1106,6 +1106,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // True when the chart is visible and live work (queries, quotes, polling) may run. It turns on
   // one animation frame after the Chart tab becomes active and off at once when it leaves.
   const chartRuntimeActive = useDeferredActiveFlag(isChartRouteActive, CHART_RUNTIME_ACTIVE_DELAY_MS);
+  // Defer heavy trade-history arrow/segment recomputation by 240ms on tab switch so closing
+  // many positions on the Trade tab and switching to Chart reveals the chart instantaneously
+  // without stalling the JS thread on Frame 0.
+  const chartHistoryOverlayReady = useDeferredActiveFlag(isChartRouteActive, 240);
 
   // Mount the expensive WebView on the first real Chart focus, or earlier via
   // the idle-scheduled startup boot so a fresh app open pre-pays the WebView
@@ -5919,20 +5923,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
-      // Round the new prices to the tick size. Without a tick size, keep the old values.
-      const requestedSl = chartProtectionTickSize
-        ? (requestedSlCandidate > 0 ? roundTradePrice(requestedSlCandidate) : 0)
-        : (requestedSlCandidate > 0 ? previousSl : 0);
-
-      const requestedTp = chartProtectionTickSize
-        ? (requestedTpCandidate > 0 ? roundTradePrice(requestedTpCandidate) : 0)
-        : (requestedTpCandidate > 0 ? previousTp : 0);
-
       // Check the levels against the price the position would close at: bid for a buy, ask for a
-      // sell.
+      // sell. Backend rules_modify.go validates open-position SL/TP strictly against this live
+      // price (allowing both BUY SL above entry when Bid > entry and SELL SL below entry when Ask < entry).
       const validationReferencePrice = position.side === 'buy'
         ? quoteAvailability.bid
         : quoteAvailability.ask;
+
+      // Snap proposed SL/TP to tick size, rounding outward away from live Bid/Ask when a valid
+      // drag near market price would otherwise round onto validationReferencePrice.
+      const snapPositionStopOutward = (candidate: number, previous: number, role: 'sl' | 'tp'): number => {
+        if (!(candidate > 0)) return 0;
+        if (!chartProtectionTickSize) return previous;
+        const snapped = roundTradePrice(candidate);
+        const mustStayBelow = (position.side === 'buy') === (role === 'sl');
+        if (mustStayBelow && candidate < validationReferencePrice && snapped >= validationReferencePrice) {
+          return roundTradePrice(validationReferencePrice - chartProtectionTickSize);
+        }
+        if (!mustStayBelow && candidate > validationReferencePrice && snapped <= validationReferencePrice) {
+          return roundTradePrice(validationReferencePrice + chartProtectionTickSize);
+        }
+        return snapped;
+      };
+
+      const requestedSl = snapPositionStopOutward(requestedSlCandidate, previousSl, 'sl');
+      const requestedTp = snapPositionStopOutward(requestedTpCandidate, previousTp, 'tp');
 
       // Broker rules: the minimum distance from the price (stops level) and the "frozen" zone near
       // the price where changes are not allowed (freeze level). Take the first error.
@@ -5966,11 +5981,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return false;
       }
 
-      // Investor (read-only) logins may not change SL/TP.
-      // Investor (read-only) login: SL/TP line edits are not allowed.
-      if (isActiveSessionInvestorReadOnly()) {
-        const feedback = createFrontendTradingError(INVESTOR_READ_ONLY_TITLE, INVESTOR_READ_ONLY_MESSAGE);
-        setTradeFeedback({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: position.side });
+      // Investor (read-only) logins may not change SL/TP: show the centered User Password popup.
+      if (blockInvestorTradeAction()) {
         return false;
       }
 
@@ -6163,12 +6175,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return;
       }
 
-      // The price SL and TP are measured from: the pending entry, the position's open price, or
-      // the current market price.
+      if (blockInvestorTradeAction()) {
+        return;
+      }
+
+      // The price SL and TP are measured from: the pending entry, the position's live closing
+      // price (Bid for BUY, Ask for SELL — matching backend rules_modify.go), or the current market price.
+      const positionLiveClosePrice = positionTarget
+        ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+        : NaN;
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
         : positionTarget
-          ? roundTradePrice(Number(positionTarget.openPrice))
+          ? roundTradePrice(
+            Number.isFinite(positionLiveClosePrice) && positionLiveClosePrice > 0
+              ? positionLiveClosePrice
+              : Number(positionTarget.openPrice),
+          )
           : resolveChartTradeEntryPrice(chartTradeOrderType);
 
       const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
@@ -6193,6 +6216,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       snapTradeSheet('expanded');
     });
   }, [
+    chartLiveQuote,
     chartStopOffset,
     chartDirectProtectionActive,
     chartMatchingPositionCandidates.length,
@@ -6221,6 +6245,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const handleToggleChartTradeStopLevel = useCallback((kind: 'sl' | 'tp') => {
     // Nothing to do when the user is not signed in to a trading account.
     if (!hasTradingSession()) return;
+    if (blockInvestorTradeAction()) return;
 
     // "Direct" mode: the user started SL/TP from the chart toolbar for a new market order, so the
     // levels belong to the new order and not to an open position.
@@ -6279,12 +6304,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    // The price the SL/TP is measured from: the pending order price, the position's open price, or
-    // the current market price for a new market order.
+    // The price the SL/TP is measured from: the pending order price, the position's live closing
+    // price (Bid for BUY, Ask for SELL — matching backend rules_modify.go), or the current market
+    // price for a new market order.
+    const positionLiveClosePrice = positionTarget
+      ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+      : NaN;
     const baseEntry = isPendingChartOrderType(chartTradeOrderType)
       ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
       : positionTarget
-        ? roundTradePrice(Number(positionTarget.openPrice))
+        ? roundTradePrice(
+          Number.isFinite(positionLiveClosePrice) && positionLiveClosePrice > 0
+            ? positionLiveClosePrice
+            : Number(positionTarget.openPrice),
+        )
         : resolveChartTradeEntryPrice(chartTradeOrderType);
 
     // Buy or sell decides on which side of the entry price SL and TP go.
@@ -6331,6 +6364,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Inputs this handler reads. React makes a new copy of the handler when one of them changes.
   }, [
+    chartLiveQuote,
     chartStopOffset,
     chartDirectProtectionActive,
     chartMatchingPositionCandidates.length,
@@ -6370,6 +6404,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       side: getChartOrderSide(chartTradeOrderType),
       origin: 'chart',
     })) {
+      return;
+    }
+
+    if (blockInvestorTradeAction()) {
       return;
     }
 
@@ -11386,6 +11424,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setOverlaySyncRevision((revision) => revision + 1);
   }, []);
 
+  const lastFocusSourcesRefreshAtRef = useRef(0);
+
   // Reloads everything shown on top of the chart: positions, pending orders, closed trades, deals,
   // price alerts and the account summary. Only while the chart is active.
   const refreshShowOnChartSources = useCallback(() => {
@@ -11393,7 +11433,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    requestOverlaySync();
+    // Only trigger a forced overlay re-push if overlays have not yet been injected
+    // for this chart; otherwise our geometry effect + imperative close bridge already keep it exact.
+    if (lastChartOverlayInjectAtRef.current === 0) {
+      requestOverlaySync();
+    }
+
+    // Yield background REST refetches while a bulk close or protected mutation is in flight,
+    // or if we just refreshed within the last 4 seconds (prevents 7-9s API storms on tab switch).
+    const nowMs = Date.now();
+    if (hasProtectedPositionsMutation() || nowMs - lastFocusSourcesRefreshAtRef.current < 4000) {
+      return;
+    }
+    lastFocusSourcesRefreshAtRef.current = nowMs;
 
     // Positions need the account number; the other lists are reloaded in the background.
     if (accountLogin) {
@@ -13617,6 +13669,7 @@ useEffect(() => {
       candle: buildChartTickPayload(lastCandle, chartType),
       dataContextSig: chartDataContextSig,
       livePrice: exactBidLine,
+      liveAsk: exactQuote && Number.isFinite(exactQuote.ask) && exactQuote.ask > 0 ? exactQuote.ask : null,
       showLivePriceLine: shouldShowExactBidLine,
       revision,
     };
@@ -14370,6 +14423,19 @@ useEffect(() => {
 // Trade history drawn on the chart: arrows where the user's trades opened and closed, and lines
 // joining each entry to its exit. Built from open positions, deals (executed buys and sells) and
 // closed positions. useMemo remembers the result until its inputs change.
+const retainedTradeHistoryOverlayRef = useRef<{
+  symbol: string;
+  timeframe: string;
+  result: ReturnType<typeof buildChartTradeHistoryOverlay>;
+}>({
+  symbol: '',
+  timeframe: '',
+  result: {
+    markers: EMPTY_CHART_OVERLAY_MARKERS,
+    tradeHistorySegments: EMPTY_CHART_TRADE_HISTORY_SEGMENTS,
+  },
+});
+
 const tradeHistoryOverlay = useMemo(() => {
   // Nothing to show before the saved settings are loaded, for Renko charts, or when the "show
   // trade history" setting is off.
@@ -14386,22 +14452,45 @@ const tradeHistoryOverlay = useMemo(() => {
     };
   }
 
+  // Avoid blocking the initial focus frame when returning to Chart right after a bulk close:
+  // keep the previous symbol/timeframe history segments until the short deferred-active window opens.
+  if (
+    !chartHistoryOverlayReady
+    && retainedTradeHistoryOverlayRef.current.symbol === chartSymbol
+    && retainedTradeHistoryOverlayRef.current.timeframe === chartTimeframe
+  ) {
+    return retainedTradeHistoryOverlayRef.current.result;
+  }
+
+  const boundedClosedPositions = closedPositions.length > 150
+    ? closedPositions.slice(0, 150)
+    : closedPositions;
+
   // Build the arrows and lines for this symbol and timeframe; buys use the trade color, sells
   // the red sell color.
-  return buildChartTradeHistoryOverlay({
+  const nextResult = buildChartTradeHistoryOverlay({
     chartSymbol,
     chartTimeframe,
     candles: overlayMarkerCandles,
     openPositions: retainedChartTradeOpenings,
     deals: chartDeals,
-    closedPositions,
+    closedPositions: boundedClosedPositions,
     buyColor: resolvedChartColors.tradeOpen || '#2962FF',
     sellColor: T.trading.sell.primary || '#F23645',
   });
+
+  retainedTradeHistoryOverlayRef.current = {
+    symbol: chartSymbol,
+    timeframe: chartTimeframe,
+    result: nextResult,
+  };
+
+  return nextResult;
 }, [
   T.trading.sell.primary,
   chartDeals,
   chartDisplay.showTradeHistory,
+  chartHistoryOverlayReady,
   chartSymbol,
   chartTimeframe,
   chartType,
@@ -14562,7 +14651,9 @@ const overlayPriceLines = useMemo(
     }
 
     // While the user drags an SL or TP line, show it at the dragged price with an updated label.
-    const basePriceLines = Object.keys(chartPositionStopDragPreviews).length === 0
+    const previewDragKeys = Object.keys(chartPositionStopDragPreviews);
+    const matchedPreviewDragKeys = new Set<string>();
+    const basePriceLines = previewDragKeys.length === 0
       ? headerSafePriceLines
       : headerSafePriceLines.map((line) => {
         // Lines that cannot be dragged stay as they are.
@@ -14594,6 +14685,8 @@ const overlayPriceLines = useMemo(
         if (!position || !Number.isFinite(entryPrice) || entryPrice <= 0) {
           return line;
         }
+
+        matchedPreviewDragKeys.add(line.dragKey);
 
         // Label text for the dragged level (for example the distance or money result), or just
         // the price when that cannot be worked out.
@@ -14627,9 +14720,90 @@ const overlayPriceLines = useMemo(
         };
       });
 
+    // Synthesize a temporary SL/TP drag preview line when the user press-holds and drags from an
+    // open trade that did not yet have a broker SL or TP line on the chart.
+    const synthesizedStopPreviewLines: ChartOverlayPriceLine[] = previewDragKeys.flatMap((dragKey) => {
+      if (matchedPreviewDragKeys.has(dragKey)) {
+        return [];
+      }
+
+      const previewPrice = chartPositionStopDragPreviews[dragKey];
+      const target = parseChartPositionStopDragKey(dragKey);
+      if (!target || !Number.isFinite(previewPrice) || previewPrice <= 0) {
+        return [];
+      }
+
+      const position = positions.find(
+        (item) => String(item.id) === target.positionId,
+      );
+      const entryPrice = Number(position?.openPrice);
+      if (!position || !Number.isFinite(entryPrice) || entryPrice <= 0) {
+        return [];
+      }
+
+      const pointsValueLabel = formatTpSlOverlayValueLabel(
+        position.symbol,
+        position.side,
+        entryPrice,
+        previewPrice,
+        Number(position.volume),
+      );
+      const valueLabel = pointsValueLabel || previewPrice.toFixed(displayDecimals);
+      const stopColor = target.kind === 'tp'
+        ? (resolvedChartColors.tradeTpSl || '#4597FF')
+        : (resolvedChartColors.tradeStopOut || '#F23645');
+      const title = pointsValueLabel
+        ? formatTpSlOverlayLabel(
+          target.kind,
+          position.symbol,
+          position.side,
+          entryPrice,
+          previewPrice,
+          Number(position.volume),
+        )
+        : target.kind.toUpperCase() + ' ' + valueLabel;
+
+      return [{
+        id: `${target.kind}-${position.id}`,
+        price: previewPrice,
+        color: stopColor,
+        lineWidth: 1,
+        lineStyle: CHART_LINE_STYLE.Dashed,
+        axisLabelVisible: true,
+        title,
+        labelSideText: target.kind.toUpperCase(),
+        labelValueText: valueLabel,
+        labelSideColor: stopColor,
+        labelValueColor: stopColor,
+        labelPlacement: 'line',
+        dragKey,
+        positionControl: {
+          ...chartPositionControlScope,
+          positionId: position.id,
+          symbol: position.symbol,
+          positionKey: positionControlKey(
+            chartPositionControlScope.sessionScope,
+            position.id,
+            position.symbol,
+          ),
+          fontScale,
+          modifyDisabledReason: existingPositionModifyBackendLocked
+            ? getActiveSltpUnavailableMessage()
+            : undefined,
+          tradingDisabledReason: isActiveSessionInvestorReadOnly()
+            ? INVESTOR_READ_ONLY_MESSAGE
+            : undefined,
+        },
+      }];
+    });
+
+    const combinedBasePriceLines = synthesizedStopPreviewLines.length > 0
+      ? [...basePriceLines, ...synthesizedStopPreviewLines]
+      : basePriceLines;
+
     // No new-order preview lines: done.
     if (chartTradePreviewLines.length === 0) {
-      return basePriceLines;
+      return combinedBasePriceLines;
     }
 
     // Preview lines that belong to an existing position (its SL/TP being edited) get that
@@ -14650,7 +14824,7 @@ const overlayPriceLines = useMemo(
     });
 
     // Join all lines and sort them by price.
-    return [...basePriceLines, ...scopedPreviewLines]
+    return [...combinedBasePriceLines, ...scopedPreviewLines]
       .sort((left, right) => left.price - right.price);
   },
   [
@@ -14716,7 +14890,7 @@ const overlayPriceLineGeometrySignature = useMemo(
   () => JSON.stringify(overlayPriceLines.map((line) => ({
     id: line.id,
     price: line.price,
-    color: line.color,
+    color: line.id.startsWith('open-') ? '' : line.color,
     lineWidth: line.lineWidth,
     lineStyle: line.lineStyle,
     labelPlacement: line.labelPlacement,
@@ -14949,15 +15123,101 @@ useEffect(() => {
 // Geometry inject (new/close trade, SL/TP price change) — rare.
 // Depends on geometry signature only so live P/L text does not re-push.
 const lastChartOverlayInjectAtRef = useRef(0);
+const lastTrackedChartPositionIdsRef = useRef<Set<string>>(new Set());
+const lastInjectedOpenPositionLineCountRef = useRef(0);
+
+// Immediately purge closed open/SL/TP lines from the Chart WebView even while the
+// Chart tab is hidden (e.g. user ran Close All / Close Profitable / Close Losing from Trade),
+// so navigating back to Chart never shows stale closed positions or blocks waiting for a rebuild.
+useEffect(() => {
+  const seedIds = new Set<string>();
+  for (const pos of usePositionsState.getState().positions) {
+    if (pos && pos.id != null) {
+      seedIds.add(String(pos.id));
+    }
+  }
+  lastTrackedChartPositionIdsRef.current = seedIds;
+
+  const unsubscribe = usePositionsState.subscribe((state) => {
+    const currentIds = new Set<string>();
+    for (const pos of state.positions) {
+      if (pos && pos.id != null) {
+        currentIds.add(String(pos.id));
+      }
+    }
+
+    const prevIds = lastTrackedChartPositionIdsRef.current;
+    const removedIds: string[] = [];
+    for (const id of prevIds) {
+      if (!currentIds.has(id)) {
+        removedIds.push(id);
+      }
+    }
+    lastTrackedChartPositionIdsRef.current = currentIds;
+
+    if (removedIds.length === 0) {
+      return;
+    }
+
+    const removedSet = new Set(removedIds);
+    const isRemovedLine = (line: ChartOverlayPriceLine): boolean => {
+      const id = line?.id;
+      if (!id) return false;
+      if (id.startsWith('open-')) return removedSet.has(id.slice(5));
+      if (id.startsWith('sl-')) return removedSet.has(id.slice(3));
+      if (id.startsWith('tp-')) return removedSet.has(id.slice(3));
+      return false;
+    };
+
+    const currentPayload = overlayPayloadRef.current;
+    if (currentPayload && Array.isArray(currentPayload.priceLines)) {
+      const filteredLines = currentPayload.priceLines.filter(
+        (line: ChartOverlayPriceLine) => !isRemovedLine(line),
+      );
+      if (filteredLines.length !== currentPayload.priceLines.length) {
+        overlayPayloadRef.current = {
+          ...currentPayload,
+          priceLines: filteredLines,
+        };
+      }
+    }
+
+    if (webViewReady && chartCanvasReady && webViewRef.current) {
+      try {
+        webViewRef.current.injectJavaScript(`
+          if (typeof removeClosedPositionOverlays === 'function') {
+            removeClosedPositionOverlays(
+              ${JSON.stringify(removedIds)},
+              ${JSON.stringify(chartDataContextSigRef.current)}
+            );
+          }
+          true;
+        `);
+      } catch (_e) {
+        /* WebView may have been disposed */
+      }
+    }
+  });
+
+  return unsubscribe;
+}, [chartCanvasReady, webViewReady]);
+
 useEffect(() => {
   // Chart not in use or not ready yet.
   if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current) {
     return;
   }
 
+  const countOpenPositionLines = (payload: typeof overlayPayload) =>
+    (payload.priceLines ?? []).reduce(
+      (count, line) => (line.id.startsWith('open-') ? count + 1 : count),
+      0,
+    );
+
   const injectOverlay = (payload: typeof overlayPayload) => {
     if (!webViewRef.current) return;
     lastChartOverlayInjectAtRef.current = Date.now();
+    lastInjectedOpenPositionLineCountRef.current = countOpenPositionLines(payload);
     const js = `
         if (typeof setChartOverlays === 'function') {
           setChartOverlays(
@@ -15041,9 +15301,14 @@ useEffect(() => {
     }
   }
 
+  // Use the kept overlay (it already holds the newest live label texts).
+  const latestPayload = overlayPayloadRef.current ?? overlayPayload;
   const nowMs = Date.now();
+  const openLinesDecreased =
+    countOpenPositionLines(latestPayload) < lastInjectedOpenPositionLineCountRef.current;
   const shouldCoalesceOverlay =
-    isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120;
+    !openLinesDecreased &&
+    (isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120);
 
   if (shouldCoalesceOverlay) {
     let intervalHandle: ReturnType<typeof setInterval> | null = null;
@@ -15065,8 +15330,6 @@ useEffect(() => {
     };
   }
 
-  // Use the kept overlay (it already holds the newest live label texts).
-  const latestPayload = overlayPayloadRef.current ?? overlayPayload;
   injectOverlay(latestPayload);
 
   const resyncInterval = startResyncInterval(latestPayload);

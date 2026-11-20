@@ -58,7 +58,7 @@ func isLoopbackOrderOrigin(r *http.Request) bool {
 	if err != nil || u.User != nil {
 		return false
 	}
-	if !strings.EqualFold(u.Scheme, "http") {
+	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "ws") {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
@@ -257,7 +257,7 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 	payload := rawReq[:canonicalLen]
 	normalizeBinaryOrderHeaderInPlace(payload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)
 
-	rawResp, err := sess.SendBinaryOrderRaw(payload, 15*time.Second)
+	rawResp, err := sess.SendBinaryOrderRaw(payload, 30*time.Second)
 	if err != nil {
 		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
 			Action:         req.Action,
@@ -414,7 +414,7 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 			return
 		}
 
-		rawResp, serr := sess.SendBinaryOrderRaw(job.rawPayload, 15*time.Second)
+		rawResp, serr := sess.SendBinaryOrderRaw(job.rawPayload, 30*time.Second)
 		if serr != nil {
 			var req rtx5tcp.BinaryOrderFastReq
 			_, _ = validateBinaryOrderHeaderZeroAlloc(job.rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)

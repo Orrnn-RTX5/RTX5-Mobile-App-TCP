@@ -75,25 +75,45 @@ const candles: ChartOverlayCandle[] = Array.from({ length: 40 }, (_, index) => {
 const BOTH_SIDES = { buyTrade: true, sellTrade: true, slTpLevels: true } as const;
 const NO_SIDES = { buyTrade: false, sellTrade: false, slTpLevels: false } as const;
 
-// For a buy and for a sell position: the entry line is at the exact broker entry price (even
-// though the current price is far away), dashed, in the side color (trade open color for buy, sell
-// color for sell), and tied to the position id so it can be controlled.
-test('BUY and SELL entry controls use a side-colored dotted line at the exact broker entry, independently of live price', () => {
+// For both buy and sell positions: the entry line is at the exact broker entry price (even
+// though the current price is far away), dashed, colored blue (`tradeOpen`) in profit and red
+// (`sellColor`) in loss regardless of side, and tied to the position id so it can be controlled.
+test('BUY and SELL entry controls use P/L-driven blue (profit) / red (loss) dashed line at exact broker entry', () => {
+  // Custom non-default profit color (#FFA500) is preserved; default dark-canvas sell red upgrades to LIVE_CHART_PNL_COLORS.darkCanvas.loss.
   for (const side of ['buy', 'sell'] as const) {
-    const payload = buildChartOverlayPayload({
-      chartSymbol: 'EURUSD', candles, colors: { ...TEST_CHART_COLORS, tradeOpen: '#FFA500' },
-      sellColor: '#EF5350', showOnChart: BOTH_SIDES,
-      positions: [{ id: '21', symbol: 'EURUSD', side, volume: 0.01, openPrice: 1.123456,
-        currentPrice: 1.2, pnl: 3, swap: 0, openTime: new Date(candles[0].time * 1000).toISOString() }],
-      positionControlScope: { sessionScope: 'account', dataContextSig: 'EURUSD:M1', chartGeneration: 1, symbol: 'EURUSD' },
-    });
+    for (const [pnl, expectedColor] of [[3, '#FFA500'], [-3, LIVE_CHART_PNL_COLORS.darkCanvas.loss]] as const) {
+      const payload = buildChartOverlayPayload({
+        chartSymbol: 'EURUSD', candles, colors: { ...TEST_CHART_COLORS, tradeOpen: '#FFA500' },
+        sellColor: '#EF5350', showOnChart: BOTH_SIDES,
+        positions: [{ id: '21', symbol: 'EURUSD', side, volume: 0.01, openPrice: 1.123456,
+          currentPrice: 1.2, pnl, swap: 0, openTime: new Date(candles[0].time * 1000).toISOString() }],
+        positionControlScope: { sessionScope: 'account', dataContextSig: 'EURUSD:M1', chartGeneration: 1, symbol: 'EURUSD' },
+      });
 
-    const entry = payload.priceLines.find((line) => line.id === 'open-21')!;
-    assert.equal(entry.price, 1.123456);
-    assert.equal(entry.color, side === 'buy' ? '#FFA500' : '#EF5350');
-    assert.equal(entry.lineStyle, CHART_LINE_STYLE.Dashed);
-    assert.equal(entry.positionControl?.positionId, '21');
-    assert.equal(entry.labelSideColor, side === 'buy' ? '#FFA500' : '#EF5350');
+      const entry = payload.priceLines.find((line) => line.id === 'open-21')!;
+      assert.equal(entry.price, 1.123456);
+      assert.equal(entry.color, expectedColor);
+      assert.equal(entry.lineStyle, CHART_LINE_STYLE.Dashed);
+      assert.equal(entry.positionControl?.positionId, '21');
+      assert.equal(entry.labelSideColor, expectedColor);
+      assert.equal(entry.labelValueColor, expectedColor);
+    }
+  }
+
+  // Light canvas (#FFFFFF) automatically selects high-contrast institutional light-canvas blue & red.
+  for (const [pnl, expectedLightColor] of [[5, LIVE_CHART_PNL_COLORS.lightCanvas.profit], [-5, LIVE_CHART_PNL_COLORS.lightCanvas.loss]] as const) {
+    const lightPayload = buildChartOverlayPayload({
+      chartSymbol: 'EURUSD',
+      candles,
+      colors: { ...TEST_CHART_COLORS, background: '#FFFFFF' },
+      sellColor: '#DC2626',
+      showOnChart: BOTH_SIDES,
+      positions: [{ id: '22', symbol: 'EURUSD', side: 'sell', volume: 0.05, openPrice: 1.12, currentPrice: 1.12, pnl, swap: 0 }],
+    });
+    const entry = lightPayload.priceLines.find((line) => line.id === 'open-22')!;
+    assert.equal(entry.color, expectedLightColor);
+    assert.equal(entry.labelSideColor, expectedLightColor);
+    assert.equal(entry.labelValueColor, expectedLightColor);
   }
 });
 
@@ -191,11 +211,11 @@ test('buildChartOverlayPayload maps open positions for the chart symbol with the
   assert.equal(openLine?.lineWidth, 1);
   assert.equal(openLine?.lineStyle, CHART_LINE_STYLE.Dashed);
   assert.equal(openLine?.title, 'BUY 0.20, +42.00 USD');
-  assert.equal(openLine?.color, TEST_CHART_COLORS.tradeOpen);
+  assert.equal(openLine?.color, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(openLine?.labelSideText, 'BUY 0.20');
   assert.equal(openLine?.labelValueText, '+42.00 USD');
-  assert.equal(openLine?.labelSideColor, TEST_CHART_COLORS.tradeOpen);
-  assert.equal(openLine?.labelValueColor, TEST_CHART_COLORS.tradeOpen);
+  assert.equal(openLine?.labelSideColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
+  assert.equal(openLine?.labelValueColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(openLine?.labelPlacement, 'line');
 
   // The SL and TP lines are thin with labels on the line. TP text is green, SL text is red.
@@ -452,17 +472,17 @@ test('an exact SL or TP hit removes the full matching overlay while preserving a
   }
 });
 
-// Three positions with live prices given. The labels must show the P/L the server sent for each
-// position (here a made-up 999), not a value worked out by the chart from the live prices. Buy
-// lines use the trade open color; the sell line uses the sell color.
+// Three positions with live prices given. The labels must stream live P/L computed from live bid
+// (for buys) and live ask (for sells), including swap/commission, rather than staying frozen at
+// stale snapshot values. Buy lines use the trade open color; the sell line uses the sell color.
 test('buildChartOverlayPayload updates open position labels from live bid and ask prices', () => {
   const payload = buildChartOverlayPayload({
     accountCurrency: 'USD',
     chartSymbol: 'BTCUSD',
     candles,
 
-    // Two buys and one sell on BTC. Each has a server P/L of 999 (plus or minus) that does not
-    // match the live prices on purpose, so the test can tell which value the label uses.
+    // Two buys and one sell on BTC at entry price with stale snapshot P/L of +/-999 so the test
+    // confirms the chart trade line computes live P/L from liveBid/liveAsk instead of freezing.
     positions: [
       {
         id: 'buy-live',
@@ -518,25 +538,25 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
   const valueTextById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueText]));
   const valueColorById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueColor]));
 
-  // First buy: server P/L is negative, shown as is.
-  assert.equal(titleById.get('open-buy-live'), 'BUY 0.01, -999.00 USD');
-  assert.equal(colorById.get('open-buy-live'), TEST_CHART_COLORS.tradeOpen);
+  // First buy: (61025.3 - 61000) * 0.01 - 0.01 - 0.02 = +0.223 -> +0.22 USD (profit -> blue).
+  assert.equal(titleById.get('open-buy-live'), 'BUY 0.01, +0.22 USD');
+  assert.equal(colorById.get('open-buy-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(sideTextById.get('open-buy-live'), 'BUY 0.01');
-  assert.equal(valueTextById.get('open-buy-live'), '-999.00 USD');
-  assert.equal(valueColorById.get('open-buy-live'), TEST_CHART_COLORS.tradeOpen);
+  assert.equal(valueTextById.get('open-buy-live'), '+0.22 USD');
+  assert.equal(valueColorById.get('open-buy-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
 
-  // Second buy: server P/L is positive, shown as is. The color does not change with profit.
-  assert.equal(titleById.get('open-buy-loss-live'), 'BUY 0.01, +999.00 USD');
-  assert.equal(colorById.get('open-buy-loss-live'), TEST_CHART_COLORS.tradeOpen);
-  assert.equal(valueTextById.get('open-buy-loss-live'), '+999.00 USD');
-  assert.equal(valueColorById.get('open-buy-loss-live'), TEST_CHART_COLORS.tradeOpen);
+  // Second buy: (61025.3 - 61030) * 0.01 = -0.047 -> -0.05 USD (loss -> red).
+  assert.equal(titleById.get('open-buy-loss-live'), 'BUY 0.01, -0.05 USD');
+  assert.equal(colorById.get('open-buy-loss-live'), LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+  assert.equal(valueTextById.get('open-buy-loss-live'), '-0.05 USD');
+  assert.equal(valueColorById.get('open-buy-loss-live'), LIVE_CHART_PNL_COLORS.darkCanvas.loss);
 
-  // The sell (with a broker suffix): label and colors in the sell color.
-  assert.equal(titleById.get('open-sell-live'), 'SELL 0.02, -999.00 USD');
-  assert.equal(colorById.get('open-sell-live'), '#EF5350');
+  // Sell (with a broker suffix): (61020 - 60950) * 0.02 = +1.40 USD (profit -> blue).
+  assert.equal(titleById.get('open-sell-live'), 'SELL 0.02, +1.40 USD');
+  assert.equal(colorById.get('open-sell-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(sideTextById.get('open-sell-live'), 'SELL 0.02');
-  assert.equal(valueTextById.get('open-sell-live'), '-999.00 USD');
-  assert.equal(valueColorById.get('open-sell-live'), '#EF5350');
+  assert.equal(valueTextById.get('open-sell-live'), '+1.40 USD');
+  assert.equal(valueColorById.get('open-sell-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
 });
 
 // On every price tick the app sends small "patches" that change only the label text of open
@@ -588,12 +608,10 @@ test('per-tick open-position patches update only label values and preserve line 
   const geometryBefore = basePayload.priceLines.map((line) => ({
     id: line.id,
     price: line.price,
-    color: line.color,
     lineWidth: line.lineWidth,
     lineStyle: line.lineStyle,
     labelPlacement: line.labelPlacement,
     labelSideText: line.labelSideText,
-    labelSideColor: line.labelSideColor,
   }));
 
   // First tick: build patches from the same positions and apply them.
@@ -612,16 +630,14 @@ test('per-tick open-position patches update only label values and preserve line 
     }),
   );
 
-  // Second tick: the server P/L of both positions turns negative.
+  // Second tick: live bid/ask moves against both trades WITHOUT any new server position snapshot.
+  // The trade line P/L must stream live to -0.10 USD / -0.20 USD solely from the live quote tick.
   const secondPayload = applyChartOpenPositionLabelPatches(
     firstPayload,
     buildChartOpenPositionLabelPatches({
       accountCurrency: 'USD',
       chartSymbol: 'BTCUSD',
-      positions: [
-        { ...positions[0], pnl: -0.1 },
-        { ...positions[1], pnl: -0.2 },
-      ],
+      positions,
       colors: TEST_CHART_COLORS,
       sellColor: '#EF5350',
       liveBid: 60990,
@@ -637,26 +653,29 @@ test('per-tick open-position patches update only label values and preserve line 
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-buy-tick')?.labelValueText, '-0.10 USD');
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-sell-tick')?.labelValueText, '-0.20 USD');
 
-  // The profit text always has the same color as the side text (no red/green flipping).
+  // Profit flips the entire trade line to professional blue, loss flips the entire trade line to red
+  // for BOTH buy and sell on the dark canvas.
   for (const line of firstPayload.priceLines) {
-    assert.equal(line.labelValueColor, line.labelSideColor);
+    assert.equal(line.color, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
+    assert.equal(line.labelSideColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
+    assert.equal(line.labelValueColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   }
 
   for (const line of secondPayload.priceLines) {
-    assert.equal(line.labelValueColor, line.labelSideColor);
+    assert.equal(line.color, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+    assert.equal(line.labelSideColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+    assert.equal(line.labelValueColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
   }
 
-  // The fixed parts of every line are unchanged after two ticks.
+  // The fixed geometry parts of every line are unchanged after two ticks.
   assert.deepEqual(
     secondPayload.priceLines.map((line) => ({
       id: line.id,
       price: line.price,
-      color: line.color,
       lineWidth: line.lineWidth,
       lineStyle: line.lineStyle,
       labelPlacement: line.labelPlacement,
       labelSideText: line.labelSideText,
-      labelSideColor: line.labelSideColor,
     })),
     geometryBefore,
   );
@@ -665,10 +684,9 @@ test('per-tick open-position patches update only label values and preserve line 
   assert.equal(secondPayload.markers, basePayload.markers);
 });
 
-// The chart label shows the same P/L as the position row on the Trade screen (the server value
-// with two decimals), even when live prices and contract size are available. Contract size is how
-// many units one lot holds (100,000 for most currency pairs).
-test('per-tick chart labels reuse the Trade row backend PnL and precision', () => {
+// The chart label streams the exact same broker-calibrated live P/L as the Trade screen row
+// (`resolveLivePositionPnl`) when live prices tick.
+test('per-tick chart labels stream live calibrated PnL matching the Trade row', () => {
   const position = {
     id: 'calibrated-tick',
     symbol: 'EURUSD',
@@ -682,10 +700,9 @@ test('per-tick chart labels reuse the Trade row backend PnL and precision', () =
     openTime: new Date(candles[5].time * 1000).toISOString(),
   };
 
-  // Build the patch for one tick. Its text must match the server P/L, not a value from live
-  // prices.
+  // Build the patch for one tick (liveBid = 1.102 -> broker-calibrated P/L = +25.35 USD).
   const [patch] = buildChartOpenPositionLabelPatches({
-      accountCurrency: 'USD',
+    accountCurrency: 'USD',
     chartSymbol: 'EURUSD',
     positions: [position],
     colors: TEST_CHART_COLORS,
@@ -701,8 +718,8 @@ test('per-tick chart labels reuse the Trade row backend PnL and precision', () =
     showOnChart: BOTH_SIDES,
   });
 
-  assert.equal(patch?.labelValueText, '+12.50 USD');
-  assert.equal(patch?.title, 'BUY 0.10, +12.50 USD');
+  assert.equal(patch?.labelValueText, '+25.35 USD');
+  assert.equal(patch?.title, 'BUY 0.10, +25.35 USD');
 });
 
 // When the live price is missing or very old ("stale": received long ago), the label falls back to
@@ -772,12 +789,12 @@ test('buildChartOverlayPayload does not substitute bid for a missing sell-side a
     showOnChart: BOTH_SIDES,
   });
 
-  // The label keeps the server P/L and every part uses the sell color.
+  // The label keeps the server P/L and every part uses the dark-canvas loss red color.
   const openLine = payload.priceLines.find((line: any) => line.id === 'open-sell-one-sided');
   assert.equal(openLine?.title, 'SELL 0.10, -999.00 USD');
-  assert.equal(openLine?.color, '#EF5350');
-  assert.equal(openLine?.labelSideColor, '#EF5350');
-  assert.equal(openLine?.labelValueColor, '#EF5350');
+  assert.equal(openLine?.color, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+  assert.equal(openLine?.labelSideColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+  assert.equal(openLine?.labelValueColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
 });
 
 // The buy and sell switches in "show on chart" decide which positions are drawn.

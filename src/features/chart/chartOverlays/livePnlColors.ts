@@ -38,6 +38,27 @@ export const LIVE_CHART_PNL_COLORS = {
   },
 } as const;
 
+// Default palette hexes that should automatically upgrade to the canvas-tuned
+// institutional chart trade-line colors, while preserving explicit user overrides.
+const DEFAULT_CHART_PROFIT_BLUE_COLORS = new Set([
+  '#2962FF',
+  '#4597FF',
+  '#3B82F6',
+  '#2563EB',
+  '#1D4ED8',
+  '#5CA8FF',
+]);
+
+const DEFAULT_CHART_LOSS_RED_COLORS = new Set([
+  '#DC2626',
+  '#EF4444',
+  '#F23645',
+  '#EF5350',
+  '#C62828',
+  '#FF5A5F',
+  '#FF5252',
+]);
+
 // A colour as three numbers from 0 to 255.
 type RgbColor = readonly [red: number, green: number, blue: number];
 
@@ -169,4 +190,58 @@ export const resolveLiveChartPnlColor = (
     semanticColors.darkCanvas,
     semanticColors.lightCanvas,
   );
+};
+
+/**
+ * Resolves canvas-contrast-aware institutional profit (blue) and loss (red)
+ * colors for open-position chart trade lines, labels, and price-axis tags.
+ *
+ * Built-in defaults (#2962FF / #DC2626 / #EF4444 / etc.) are tuned to the
+ * active chart canvas (#5CA8FF / #FF5A5F on dark, #1D4ED8 / #C62828 on light)
+ * so lines and BUY/SELL/USD labels stay clean and legible over candles. Custom
+ * user-selected colors are preserved verbatim.
+ */
+export const resolveOpenPositionTradeColors = (
+  chartBackground: string,
+  preferredProfitColor?: string,
+  preferredLossColor?: string,
+): { profitColor: string; lossColor: string } => {
+  const normalizedProfit = preferredProfitColor?.trim().toUpperCase() || '';
+  const normalizedLoss = preferredLossColor?.trim().toUpperCase() || '';
+
+  const profitColor = !normalizedProfit || DEFAULT_CHART_PROFIT_BLUE_COLORS.has(normalizedProfit)
+    ? pickCanvasContrastColor(
+        chartBackground,
+        LIVE_CHART_PNL_COLORS.darkCanvas.profit,
+        LIVE_CHART_PNL_COLORS.lightCanvas.profit,
+      )
+    : preferredProfitColor!.trim();
+
+  const lossColor = !normalizedLoss || DEFAULT_CHART_LOSS_RED_COLORS.has(normalizedLoss)
+    ? pickCanvasContrastColor(
+        chartBackground,
+        LIVE_CHART_PNL_COLORS.darkCanvas.loss,
+        LIVE_CHART_PNL_COLORS.lightCanvas.loss,
+      )
+    : preferredLossColor!.trim();
+
+  return { profitColor, lossColor };
+};
+
+/**
+ * Returns the P/L-driven open trade line color for both BUY and SELL:
+ * profit (>= 0) -> professional blue, loss (< 0) -> professional red.
+ */
+export const resolveOpenPositionPnlColor = (
+  livePnl: number,
+  chartBackground: string,
+  preferredProfitColor?: string,
+  preferredLossColor?: string,
+): string => {
+  const { profitColor, lossColor } = resolveOpenPositionTradeColors(
+    chartBackground,
+    preferredProfitColor,
+    preferredLossColor,
+  );
+  return Number.isFinite(livePnl) && livePnl < 0 ? lossColor : profitColor;
 };

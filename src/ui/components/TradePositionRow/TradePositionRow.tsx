@@ -150,6 +150,24 @@ function formatTradeDetailNumber(value: number | null | undefined): string {
   return value.toFixed(decimals).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+// Pure helper: formats a live traded lot size with at least 2 decimals while
+// preserving up to 8 decimals for micro-lots (e.g. 0.001, 0.0005) so active
+// trades never round down to "0.00".
+function formatTradePositionLotSize(value: number | null | undefined): string {
+  const safe = typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  if (!(safe > 0)) {
+    return '0.00';
+  }
+
+  const rounded = Math.round(safe * 1e8) / 1e8;
+  const fixed2 = rounded.toFixed(2);
+  if (Math.abs(rounded - parseFloat(fixed2)) < 1e-8) {
+    return fixed2;
+  }
+
+  return rounded.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 // Formats account leverage as `"1:<leverage>"` (e.g., `"1:500"`) or `"--"` for the expanded `Leverage` cell.
 function formatTradeLeverage(value: number | null | undefined): string {
   const leverage = resolveFiniteTradeDetailNumber(value);
@@ -611,8 +629,10 @@ function TradePositionRowComponent({
                   </Text>
                 </View>
 
-                {/* Lot volume formatted to 2 decimal places (e.g., "0.10"). */}
-                <Text style={[styles.volume, { color: T.textMuted }]}>{(item.volume || 0).toFixed(2)}</Text>
+                {/* Traded lot volume (preserves micro-lots so active trades never round to 0.00). */}
+                <Text style={[styles.volume, { color: T.textMuted }]}>
+                  {formatTradePositionLotSize(livePosition.volume)}
+                </Text>
               </View>
 
               {/* Line 3: Entry price -> Live market price progression. */}

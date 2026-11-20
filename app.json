@@ -7,20 +7,13 @@
       "ios",
       "android"
     ],
-    "jsEngine": "hermes",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
     "orientation": "default",
     "icon": "./assets/adaptive-icon.png",
     "backgroundColor": "#0a0c10",
-    "splash": {
-      "image": "./assets/adaptive-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0a0c10"
-    },
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "scheme": "rtx5",
     "updates": {
       "enabled": true,
@@ -41,9 +34,19 @@
         "UIBackgroundModes": [
           "fetch"
         ],
+        "NSLocalNetworkUsageDescription": "RTX5 uses local loopback networking to communicate with its encrypted trading bridge.",
         "NSAppTransportSecurity": {
-          "NSAllowsArbitraryLoads": true,
-          "NSAllowsLocalNetworking": true
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "127.0.0.1": {
+              "NSExceptionAllowsInsecureHTTPLoads": true,
+              "NSIncludesSubdomains": false
+            },
+            "localhost": {
+              "NSExceptionAllowsInsecureHTTPLoads": true,
+              "NSIncludesSubdomains": true
+            }
+          }
         }
       },
       "config": {
@@ -57,11 +60,6 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/android-adaptive-foreground.png",
         "backgroundColor": "#2d2c31"
-      },
-      "splash": {
-        "image": "./assets/adaptive-icon.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#0a0c10"
       },
       "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
@@ -119,6 +117,10 @@
       [
         "expo-build-properties",
         {
+          "ios": {
+            "deploymentTarget": "16.4",
+            "privacyManifestAggregationEnabled": true
+          },
           "android": {
             "enableMinifyInReleaseBuilds": false,
             "enableShrinkResourcesInReleaseBuilds": false,

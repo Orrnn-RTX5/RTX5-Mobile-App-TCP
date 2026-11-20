@@ -127,8 +127,8 @@ export type ChartTradeHistoryOverlay = {
 // A tiny amount: volumes smaller than this count as zero (avoids rounding noise).
 const VOLUME_EPSILON = 1e-9;
 
-// Keep overlapping history connectors light enough to read the candles.
-const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 1;
+// Keep overlapping history connectors ultra-thin so they remain crisp without crowding candles.
+const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0.4;
 
 // A number above zero, or null.
 const toFinitePositiveNumber = (value: unknown): number | null => {
@@ -643,7 +643,7 @@ const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryO
 
 // Builds all trade history arrows and joining lines for this chart.
 /**
- * Builds MT5-style execution arrows and dotted entry-to-exit paths.
+ * Builds MT5-style execution arrows and ultra-thin solid entry-to-exit paths.
  *
  * Atomic deals are the source of truth when a completed pair is available.
  * Closed-position rows fill only positions for which the deal feed did not

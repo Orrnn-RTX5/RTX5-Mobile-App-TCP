@@ -963,6 +963,8 @@ func (s *MuxSession) handleInboundWSOpen(sid uint32, payload []byte) {
 func (s *MuxSession) bridgeWebSocketPump(wsConn *websocket.Conn, stream *wsTunnelStream) {
 	if tc, ok := wsConn.UnderlyingConn().(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
+		_ = tc.SetReadBuffer(256 * 1024)
+		_ = tc.SetWriteBuffer(256 * 1024)
 	}
 
 	var wsWriteMu sync.Mutex

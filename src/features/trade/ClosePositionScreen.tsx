@@ -556,9 +556,9 @@ export function ClosePositionScreen({
           <Pressable
             style={[
               styles.primaryBtn,
-              (investorReadOnly || isClosing || actionLocked || !quoteAvailability.allowed) && styles.btnDisabled,
+              (!investorReadOnly && (isClosing || actionLocked || !quoteAvailability.allowed)) && styles.btnDisabled,
             ]}
-            disabled={investorReadOnly || isClosing || actionLocked || !quoteAvailability.allowed}
+            disabled={!investorReadOnly && (isClosing || actionLocked || !quoteAvailability.allowed)}
             onPress={() => { void handleClosePosition(); }}
             activateOnPressIn
             latencyLabel="closePosition.submit"

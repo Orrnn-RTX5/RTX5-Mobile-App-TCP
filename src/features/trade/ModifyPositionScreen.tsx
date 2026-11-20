@@ -1004,16 +1004,18 @@ export function ModifyPositionScreen({
   }, [stopValidationError]);
 
   // A retained price remains visible for context, but a stale/non-executable
-  // quote must disable the mutation affordance. The handler still rechecks the
-  // latest snapshot to close the small gap between render and press.
+  // quote must disable the mutation affordance. In investor read-only mode,
+  // keep the button tappable so pressing it opens the "User Password Required" popup.
   const canModifyPosition = Boolean(
-    !investorReadOnly
-    && position
-    && symbolsMatch
-    && hasUsableMarketPrice
-    && !existingPositionModifyLocked
-    && !coordinatorBusy
-    && !coordinatorRateLimited
+    investorReadOnly
+    || (
+      position
+      && symbolsMatch
+      && hasUsableMarketPrice
+      && !existingPositionModifyLocked
+      && !coordinatorBusy
+      && !coordinatorRateLimited
+    ),
   );
 
   /**

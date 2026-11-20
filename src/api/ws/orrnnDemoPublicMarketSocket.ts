@@ -90,9 +90,9 @@ export const orrnnDemoPublicMarketSocket = new PublicMarketSocketService({
   subscribeGuest: listener => useUserPreferences.subscribe((state, previous) => { if (state.isLoggedIn !== previous.isLoggedIn || state.brokerId !== previous.brokerId) listener(); }),
 
   // Lets the service hear when the app goes to the background or comes back.
-  // On every app state change, it tells the listener true (on screen) or
-  // false (not on screen). It returns a function that removes this watcher.
-  subscribeVisibility: listener => { const subscription = AppState.addEventListener('change', state => listener(state === 'active')); return () => subscription.remove(); },
+  // On iOS, transient 'inactive' overlays (alerts, notifications, Control Center)
+  // keep the app visible so the public quote feed stays live until 'background'.
+  subscribeVisibility: listener => { const subscription = AppState.addEventListener('change', state => listener(Platform.OS === 'ios' ? state !== 'background' : state === 'active')); return () => subscription.remove(); },
 
   // How to open a socket: always through the safe feed socket helper, with
   // the platform name of this device.

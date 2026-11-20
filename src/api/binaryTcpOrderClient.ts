@@ -401,8 +401,46 @@ type PendingBinaryWsOrderRequest = {
 type PersistentBinaryOrderSocketState = {
   wsUrl: string;
   ws: WebSocket | null;
+  connectTimer: ReturnType<typeof setTimeout> | null;
   syncedAuthToken: string | null;
   pendingByReqId: Map<number, PendingBinaryWsOrderRequest>;
+};
+
+// Maximum time to wait for `/__rtx5_binary_order_ws` TCP/WS handshake before
+// aborting a stalled socket and falling back to HTTP `POST /__rtx5_binary_order`.
+// Prevents orders and closes on iOS from hanging for the full 35s HTTP timeout
+// if a persistent socket is wedged or half-open after sleep/resume.
+const WS_CONNECT_TIMEOUT_MS = 2_500;
+
+type NativeBinaryWebSocketConstructor = new (
+  url: string,
+  protocols?: string | string[] | null,
+  options?: { headers?: Record<string, string> } | null,
+) => WebSocket;
+
+// Opens `/__rtx5_binary_order_ws` with an explicit empty Origin header on native
+// React Native (iOS SRWebSocket / Android OkHttp) so mobile handshakes never
+// send an auto-generated non-loopback Origin, while keeping standard 1-arg
+// construction on web browsers and pure-Node test doubles.
+const openBinaryOrderWebSocket = (wsUrl: string): WebSocket => {
+  const isNativeRnWebSocket =
+    typeof document === 'undefined' &&
+    typeof WebSocket === 'function' &&
+    WebSocket.length >= 3;
+
+  if (isNativeRnWebSocket) {
+    const NativeWS = WebSocket as unknown as NativeBinaryWebSocketConstructor;
+    return new NativeWS(wsUrl, null, { headers: { origin: '' } });
+  }
+
+  return new WebSocket(wsUrl);
+};
+
+const clearPersistentConnectTimer = (state: PersistentBinaryOrderSocketState): void => {
+  if (state.connectTimer) {
+    clearTimeout(state.connectTimer);
+    state.connectTimer = null;
+  }
 };
 
 // Reusable 132-byte Mode A WebSocket packet (4-byte reqId + 128-byte fixed header, 0 JWT bytes)
@@ -466,6 +504,7 @@ const getOrOpenPersistentBinaryOrderSocket = (
   if (persistentOrderSocket && persistentOrderSocket.wsUrl !== wsUrl) {
     const prev = persistentOrderSocket;
     persistentOrderSocket = null;
+    clearPersistentConnectTimer(prev);
     try {
       prev.ws?.close();
     } catch {
@@ -481,20 +520,49 @@ const getOrOpenPersistentBinaryOrderSocket = (
       : {
         wsUrl,
         ws: null,
+        connectTimer: null,
         syncedAuthToken: null,
         pendingByReqId: new Map(),
       };
 
+  clearPersistentConnectTimer(state);
   state.syncedAuthToken = null;
   persistentOrderSocket = state;
 
   try {
-    const ws = new WebSocket(wsUrl);
+    const ws = openBinaryOrderWebSocket(wsUrl);
     ws.binaryType = 'arraybuffer';
     state.ws = ws;
 
+    const handleDisconnect = () => {
+      clearPersistentConnectTimer(state);
+      if (state.ws === ws) {
+        state.ws = null;
+        state.syncedAuthToken = null;
+      }
+
+      failAllPendingBinaryOrderFrames(state);
+    };
+
+    if (ws.readyState === 0) {
+      state.connectTimer = setTimeout(() => {
+        state.connectTimer = null;
+        if (state.ws === ws && ws.readyState === 0) {
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+
+          handleDisconnect();
+        }
+      }, WS_CONNECT_TIMEOUT_MS);
+      (state.connectTimer as { unref?: () => void }).unref?.();
+    }
+
     ws.onopen = () => {
       if (state.ws !== ws) return;
+      clearPersistentConnectTimer(state);
       flushPendingBinaryOrderFrames(state);
     };
 
@@ -555,20 +623,12 @@ const getOrOpenPersistentBinaryOrderSocket = (
       }
     };
 
-    const handleDisconnect = () => {
-      if (state.ws === ws) {
-        state.ws = null;
-        state.syncedAuthToken = null;
-      }
-
-      failAllPendingBinaryOrderFrames(state);
-    };
-
     ws.onerror = handleDisconnect;
     ws.onclose = handleDisconnect;
 
     return state;
   } catch {
+    clearPersistentConnectTimer(state);
     state.ws = null;
     state.syncedAuthToken = null;
     failAllPendingBinaryOrderFrames(state);
@@ -609,6 +669,7 @@ export function resetBinaryOrderFastLaneSocket(): void {
   if (!persistentOrderSocket) return;
   const current = persistentOrderSocket;
   persistentOrderSocket = null;
+  clearPersistentConnectTimer(current);
   current.syncedAuthToken = null;
   try {
     current.ws?.close();
@@ -713,6 +774,15 @@ const sendViaWebSocketOnce = (
           entry.sent = true;
           state.ws.send(fastWsTxPacket);
         } catch {
+          const brokenWs = state.ws;
+          state.ws = null;
+          state.syncedAuthToken = null;
+          try {
+            brokenWs?.close();
+          } catch {
+            // ignore
+          }
+
           state.pendingByReqId.delete(reqId);
           finish(null);
         }

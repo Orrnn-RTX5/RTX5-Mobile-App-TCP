@@ -131,6 +131,7 @@ type ChartTradeButtonsProps = {
 // Inner props: the same plus the key of the current account and symbol.
 type ChartTradeButtonsSessionScopedProps = ChartTradeButtonsProps & {
   displayQuoteScopeKey: string;
+  investorReadOnly: boolean;
 };
 
 // Red color for an invalid lot size.
@@ -180,23 +181,22 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
 });
 
 /**
- * The chart Buy / Sell bar (see the file note above). It hides itself for read-only (investor)
- * logins, and rebuilds itself fresh when the broker account or the symbol changes, so an old price
- * can never show for a new account or symbol.
+ * The chart Buy / Sell bar (see the file note above). Buy/Sell buttons stay
+ * visible even for read-only (investor) logins — tapping Buy or Sell triggers
+ * the "User Password Required" popup instead of hiding the footer. Rebuilds
+ * fresh when the broker account or symbol changes so stale prices never show.
  */
 export const ChartTradeButtons = React.memo(function ChartTradeButtons(
   props: ChartTradeButtonsProps,
 ) {
-  // Current broker session and whether it is a read-only investor login.
+  // Current broker session and read-only investor status (kept subscribed so
+  // session transitions between investor and user passwords refresh cleanly).
   const activeSession = useActiveBrokerQuerySession();
   const investorReadOnly = useInvestorReadOnlySession();
 
-  // Key made of the account session and the symbol.
+  // Key made of the account session, investor mode, and the symbol.
   const displayQuoteScopeKey =
-    `${activeSession?.cacheNamespace ?? ''}:${props.symbol.trim().toUpperCase()}`;
-
-  // Investor (read-only) logins cannot trade: the Buy/Sell footer is hidden.
-  if (investorReadOnly) return null;
+    `${activeSession?.cacheNamespace ?? ''}:${investorReadOnly ? 'inv' : 'usr'}:${props.symbol.trim().toUpperCase()}`;
 
   return (
     // A new key (other account or symbol) makes React build a fresh inner bar.
@@ -204,6 +204,7 @@ export const ChartTradeButtons = React.memo(function ChartTradeButtons(
       key={displayQuoteScopeKey}
       {...props}
       displayQuoteScopeKey={displayQuoteScopeKey}
+      investorReadOnly={investorReadOnly}
     />
   );
 });
@@ -247,6 +248,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // The parent may ask for the narrow layout.
   compactPane: requestedCompactPane = false,
   displayQuoteScopeKey,
+  investorReadOnly,
 }: ChartTradeButtonsSessionScopedProps) {
   // Screen width and the user's text size setting.
   const { width: windowWidth, fontScale } = useWindowDimensions();
@@ -468,6 +470,9 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // The helper includes both selected-symbol identity and executable quote
   // freshness. The press handler still rechecks to close the render-to-tap race.
   const tradeBlocked = chartTradeActionDisabled || lotInvalid;
+  // In investor read-only mode, keep Buy / Sell visible and tappable so tapping
+  // them always opens the "User Password Required" popup.
+  const tradeButtonDisabled = investorReadOnly ? !isCurrentChartSymbol : tradeBlocked;
 
   // Light or dark colors, and the labels / test ids for each side.
   const themeStyles = isDark ? darkStyles : lightStyles;
@@ -642,11 +647,11 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
             baseStyles.chartTradeMarketActionButton,
             { backgroundColor: sellColor },
             sellBusy && baseStyles.chartTradeMarketActionButtonBusy,
-            tradeBlocked && baseStyles.chartTradeActionButtonDisabled,
+            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
           ]}
-          disabled={tradeBlocked}
-          accessibilityState={{ disabled: tradeBlocked, busy: isChartTradeActionBusy('sell') }}
-          onPress={tradeBlocked ? undefined : () => handleTrade('sell')}
+          disabled={tradeButtonDisabled}
+          accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('sell') }}
+          onPress={tradeButtonDisabled ? undefined : () => handleTrade('sell')}
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}
@@ -668,11 +673,11 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
             baseStyles.chartTradeMarketActionButton,
             { backgroundColor: buyColor },
             buyBusy && baseStyles.chartTradeMarketActionButtonBusy,
-            tradeBlocked && baseStyles.chartTradeActionButtonDisabled,
+            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
           ]}
-          disabled={tradeBlocked}
-          accessibilityState={{ disabled: tradeBlocked, busy: isChartTradeActionBusy('buy') }}
-          onPress={tradeBlocked ? undefined : () => handleTrade('buy')}
+          disabled={tradeButtonDisabled}
+          accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('buy') }}
+          onPress={tradeButtonDisabled ? undefined : () => handleTrade('buy')}
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}
@@ -720,11 +725,11 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
               elevation: 0,
             },
             lotInvalid && baseStyles.actionBtnLotInvalid,
-            tradeBlocked && baseStyles.chartTradeActionButtonDisabled,
+            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
           ]}
-          disabled={tradeBlocked}
-          accessibilityState={{ disabled: tradeBlocked, busy: isChartTradeActionBusy('sell') }}
-          onPress={tradeBlocked ? undefined : () => handleTrade('sell')}
+          disabled={tradeButtonDisabled}
+          accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('sell') }}
+          onPress={tradeButtonDisabled ? undefined : () => handleTrade('sell')}
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}
@@ -818,11 +823,11 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
               elevation: 0,
             },
             lotInvalid && baseStyles.actionBtnLotInvalid,
-            tradeBlocked && baseStyles.chartTradeActionButtonDisabled,
+            tradeButtonDisabled && baseStyles.chartTradeActionButtonDisabled,
           ]}
-          disabled={tradeBlocked}
-          accessibilityState={{ disabled: tradeBlocked, busy: isChartTradeActionBusy('buy') }}
-          onPress={tradeBlocked ? undefined : () => handleTrade('buy')}
+          disabled={tradeButtonDisabled}
+          accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('buy') }}
+          onPress={tradeButtonDisabled ? undefined : () => handleTrade('buy')}
           activateOnPressIn
           activateOnTouchStart
           unstable_pressDelay={0}

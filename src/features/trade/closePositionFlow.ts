@@ -33,13 +33,15 @@
 import { Alert } from 'react-native';
 
 import { positionsApi } from '../../api/positions';
+import { StaleBrokerSessionError } from '../../api/brokerApi';
 import {
   classifyTradingError,
   createFrontendTradingError,
 } from '../../api/tradingErrors';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import { usePositionsState } from '../../state/positionsState';
-import type { PositionItem } from '../../domain/tradingModels';
+import { isRenderablePositionSymbol } from '../../state/positionsMapper';
+import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import {
   quoteActionBlockMessage,
   recordBlockedPriceAction,
@@ -48,12 +50,19 @@ import {
 } from '../../market/quoteIntegrity';
 import {
   captureActiveBrokerSession,
+  captureActiveBrokerSessionProvenance,
   getActiveBrokerSessionProvenance,
+  isActiveBrokerSessionCurrent,
   isActiveBrokerSessionProvenanceCurrent,
 } from '../../state/activeBrokerSession';
 import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
+import { getLatestLiveSymbolQuotes } from '../../query/websocket';
+import { blockInvestorTradeAction } from '../../hooks/useInvestorReadOnlySession';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
+import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
+import { resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
+import { bulkModeLabel, filterPositionsForBulk } from './tradeFlow';
 
 // Picks the best fallback close price (live Bid for BUY, Ask for SELL, then stored prices).
 const resolveExecutableClosePrice = (
@@ -155,6 +164,11 @@ export function closePositionImmediately(
     return;
   }
 
+  // Logged in with an investor (read-only) password: show the centered "User Password Required" popup.
+  if (blockInvestorTradeAction()) {
+    return;
+  }
+
   // Block closing if market quotes are missing or stale so we do not submit blind.
   const quoteAvailability = resolveSessionQuoteActionAvailability(options.quote, Date.now());
   if (!quoteAvailability.allowed) {
@@ -247,5 +261,178 @@ export function closePositionImmediately(
       const feedback = classifyTradingError(error, { action: 'close-position' });
       usePositionsState.getState().rollbackOptimisticClose(closeSnapshot);
       Alert.alert(feedback.title, feedback.message);
+    });
+}
+
+export type DirectBulkCloseMode = 'all' | 'profitable' | 'losing' | 'buy' | 'sell';
+
+// Prevents overlapping direct bulk-close batches from firing twice on double tap.
+let directBulkCloseInFlight = false;
+let pendingBulkCloseInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Executes a bulk close (`Close All`, `Close Profitable`, `Close Losing`,
+ * `Close Buy`, `Close Sell`) directly in-place on the Trade screen without
+ * redirecting to BulkOperationScreen. Uses the exact same optimistic removal,
+ * quote integrity checks, investor read-only guard, session-ownership fencing,
+ * and sequential `runBulkClose` rollback semantics as BulkOperationScreen.
+ */
+export function closeBulkPositionsImmediately(
+  mode: DirectBulkCloseMode,
+  options: Readonly<{
+    quotes?: Record<string, Partial<QuoteItem> | undefined>;
+    resolvedLogin?: string | null;
+    translate?: (key: string) => string;
+  }> = {},
+): void {
+  const t = options.translate ?? ((key: string) => key);
+
+  // Guard 1: Prompt demo authentication first before touching quotes or APIs.
+  if (requestOrrnnDemoTradeAuth({ kind: 'bulk-action', bulkMode: mode })) {
+    return;
+  }
+
+  // Guard 2: Block investor read-only sessions cleanly before any API call.
+  if (blockInvestorTradeAction(t)) {
+    return;
+  }
+
+  if (directBulkCloseInFlight) {
+    return;
+  }
+
+  const allPositions = usePositionsState
+    .getState()
+    .positions.filter((position) => isRenderablePositionSymbol(position.symbol));
+  if (allPositions.length === 0) {
+    return;
+  }
+
+  const allSymbols = Array.from(new Set(allPositions.map((position) => position.symbol)));
+  const liveQuotes = options.quotes ?? getLatestLiveSymbolQuotes(allSymbols);
+  const affectedPositions = filterPositionsForBulk(allPositions, mode, liveQuotes);
+
+  if (affectedPositions.length === 0) {
+    Alert.alert(t(bulkModeLabel(mode)), t('No matching open positions to close.'));
+    return;
+  }
+
+  // Guard 3: Refuse blind execution if any affected symbol lacks a fresh executable quote.
+  const now = Date.now();
+  for (const position of affectedPositions) {
+    const availability = resolveSessionQuoteActionAvailability(liveQuotes[position.symbol], now);
+    if (!availability.allowed) {
+      recordBlockedPriceAction('bulk_position_operation', availability);
+      const feedback = createFrontendTradingError(
+        t('Market Data Unavailable'),
+        t(quoteActionBlockMessage(availability)),
+      );
+      Alert.alert(feedback.title, feedback.message);
+      return;
+    }
+  }
+
+  // Guard 4: Require an active authenticated broker session with a valid token.
+  const sessionCapture = captureActiveBrokerSession();
+  const actionProvenance = captureActiveBrokerSessionProvenance();
+  if (!sessionCapture?.credentials.accessToken || !actionProvenance) {
+    const feedback = createFrontendTradingError(
+      t('Authentication Error'),
+      t('The app does not have a valid local trading session. Log in again before closing positions.'),
+    );
+    Alert.alert(feedback.title, feedback.message);
+    return;
+  }
+
+  directBulkCloseInFlight = true;
+
+  // Step 1: Optimistically remove every matched position in one atomic store update
+  // so both the Trade tab and Chart WebView remove all closed lines simultaneously.
+  const snapshots = affectedPositions.map((position) => ({ ...position }));
+  const loginString = options.resolvedLogin ?? actionProvenance.identity.accountLogin;
+  const initialState = usePositionsState.getState();
+  initialState.beginOptimisticCloseBatch(
+    snapshots.map((position) => {
+      const symbolQuote = liveQuotes[position.symbol];
+      const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
+      const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
+      return {
+        position,
+        details: {
+          closePrice: Number.isFinite(liveClosePrice) && liveClosePrice > 0 ? liveClosePrice : undefined,
+          profit: Number.isFinite(liveClosePnl) ? liveClosePnl : undefined,
+          accountLogin: loginString,
+        },
+      };
+    }),
+  );
+
+  // Step 2: Hold the positions mutation barrier while closing so BrokerRealtimeService
+  // and background polls coalesce instead of firing overlapping 7-9s history/account storms
+  // right as the user switches to the Chart tab.
+  const releaseBulkMutationBarrier = beginProtectedPositionsMutation();
+
+  // Step 3: Run sequential close requests in the background with strict account fencing & rollback.
+  void runBulkClose(
+    snapshots,
+    (position) => positionsApi.closePosition(position.id),
+    {
+      assertCurrent: () => {
+        if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
+          throw new StaleBrokerSessionError();
+        }
+      },
+    },
+  )
+    .then((summary) => {
+      if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) {
+        return;
+      }
+
+      const latest = usePositionsState.getState();
+      const fulfilledIds: (string | number)[] = [];
+      const failedSnapshots: PositionItem[] = [];
+      summary.results.forEach((result, index) => {
+        const snapshot = snapshots[index];
+        if (result.status === 'fulfilled') {
+          fulfilledIds.push(snapshot.id);
+        } else {
+          failedSnapshots.push(snapshot);
+        }
+      });
+
+      // Confirm all closed tickets in one zero-re-render pass instead of N separate store updates.
+      if (fulfilledIds.length > 0) {
+        latest.finishOptimisticCloseBatch(fulfilledIds);
+      }
+      for (const failedSnapshot of failedSnapshots) {
+        latest.rollbackOptimisticClose(failedSnapshot);
+      }
+
+      // Coalesce into one single settled query refresh instead of firing two back-to-back 7-query storms.
+      if (pendingBulkCloseInvalidationTimer) {
+        clearTimeout(pendingBulkCloseInvalidationTimer);
+      }
+      pendingBulkCloseInvalidationTimer = setTimeout(() => {
+        pendingBulkCloseInvalidationTimer = null;
+        if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) return;
+        void invalidateSessionQueryRoots(
+          appQueryClient,
+          actionProvenance.cacheNamespace,
+          CLOSE_INVALIDATION_KEYS,
+        );
+        if (loginString) {
+          void usePositionsState.getState().refreshPositions(loginString);
+        }
+      }, 450);
+
+      const feedback = resolveBulkCloseFeedback(summary);
+      if (feedback) {
+        Alert.alert(t(feedback.title), t(feedback.message));
+      }
+    })
+    .finally(() => {
+      releaseBulkMutationBarrier();
+      directBulkCloseInFlight = false;
     });
 }

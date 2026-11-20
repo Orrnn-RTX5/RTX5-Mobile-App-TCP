@@ -48,6 +48,12 @@ import {
 
 // Active session investor read-only selector under test.
 import { isActiveSessionInvestorReadOnly } from './investorReadOnlySession';
+import {
+  dismissInvestorPasswordPrompt,
+  getInvestorPasswordPromptVisible,
+  requestInvestorPasswordPrompt,
+  subscribeInvestorPasswordPrompt,
+} from './investorPasswordPrompt';
 
 // Raw API payload parser for the `investor` / `login_type` flag.
 import { readInvestorSessionFlag } from '../api/investorSession';
@@ -162,4 +168,31 @@ test('trade entry points consult the investor read-only hook', () => {
   ]) {
     assert.match(read(path), /useInvestorReadOnlySession\(\)/, path);
   }
+});
+
+// Test 5: Investor mode keeps Buy/Sell visible and triggers the One-Click-style "User Password Required" popup.
+test('investor password mode keeps Buy/Sell buttons visible and opens centered login popup on trade tap', () => {
+  const seen: boolean[] = [];
+  const unsubscribe = subscribeInvestorPasswordPrompt((visible) => seen.push(visible));
+
+  assert.equal(getInvestorPasswordPromptVisible(), false);
+  requestInvestorPasswordPrompt();
+  assert.equal(getInvestorPasswordPromptVisible(), true);
+  dismissInvestorPasswordPrompt();
+  assert.equal(getInvestorPasswordPromptVisible(), false);
+  unsubscribe();
+  assert.deepEqual(seen, [true, false]);
+
+  const read = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
+  const chartTradeButtons = read('src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx');
+  assert.doesNotMatch(chartTradeButtons, /if\s*\(\s*investorReadOnly\s*\)\s*return\s+null/);
+
+  const tradeHandler = read('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
+  assert.match(tradeHandler, /if\s*\(\s*blockInvestorTradeAction\(\)\s*\)/);
+
+  const investorHook = read('src/hooks/useInvestorReadOnlySession.ts');
+  assert.match(investorHook, /requestInvestorPasswordPrompt\(\)/);
+
+  const rootLayout = read('app/_layout.tsx');
+  assert.match(rootLayout, /<InvestorPasswordRequiredHost\s*\/>/);
 });

@@ -512,7 +512,15 @@ type BrokerLogoIdentity = {
 };
 
 // Cleans a logo address: a missing value becomes empty text, spaces are trimmed.
-const normalizeBrokerLogoUrl = (logoUrl?: string | null) => String(logoUrl ?? '').trim();
+// In Expo Go on iOS/LAN/tunnel, rewrites 127.0.0.1:18404 image URLs via the active dev proxy.
+const normalizeBrokerLogoUrl = (logoUrl?: string | null) => {
+  const trimmed = String(logoUrl ?? '').trim();
+  if (!trimmed) return '';
+  const rewriter = (
+    globalThis as unknown as { __rtx5RewriteBridgeHttpUrl?: (value: string) => string }
+  ).__rtx5RewriteBridgeHttpUrl;
+  return typeof rewriter === 'function' ? rewriter(trimmed) : trimmed;
+};
 
 // Cleans a broker id: trimmed and lower-case.
 const normalizeBrokerLogoBrokerId = (brokerId?: string | null) =>

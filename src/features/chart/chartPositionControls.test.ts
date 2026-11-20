@@ -167,19 +167,29 @@ test('duplicate intents and concurrent requests for one ticket cannot submit twi
   assert.equal(gate.claim({...intent,requestId:3}),true);
 });
 
-// The P/L shown is always the server's value. The app does not estimate it from live prices, for
-// buys and sells, with stale or old quotes, or with an unchanged price. A missing server P/L shows
-// nothing rather than a guess.
-test('P/L displays backend position profit directly without frontend tick extrapolation', () => {
+// P/L streams live from fresh BUY Bid and SELL Ask ticks — using the broker-calibrated factor
+// when the position moved away from entry, and falling back to the Trade-row estimator when
+// newly opened at entry (`currentPrice === openPrice`). Stale, expired, or wrong-side quotes
+// fall back cleanly to the server snapshot P/L; missing server P/L returns null.
+test('P/L uses fresh BUY Bid and SELL Ask ticks for calibrated and newly opened positions, with safe stale fallback', () => {
   const quote = {bid:1.102,ask:1.103,lastReceivedAt:10_000};
   const buy = positionProfitDisplay(position,quote,10_100);
-  assert.deepEqual(buy,{value:12.5,estimated:false});
+  assert.equal(buy.estimated,true);
+  assert.ok(Math.abs(buy.value! - 25.35) < 1e-8);
+
   const sell = {...position,side:'sell' as const,openPrice:1.104,currentPrice:1.103};
   const result = positionProfitDisplay(sell,{...quote,ask:1.102},10_100);
-  assert.deepEqual(result,{value:12.5,estimated:false});
+  assert.equal(result.estimated,true);
+  assert.ok(Math.abs(result.value! - 25.35) < 1e-8);
+
+  // Newly opened position sitting at entry (`currentPrice === openPrice`, `pnl: 0`) streams live on the first tick.
+  const newlyOpened = {...position,currentPrice:position.openPrice,pnl:0,swap:0,commission:0};
+  const freshBuy = positionProfitDisplay(newlyOpened,quote,10_100);
+  assert.equal(freshBuy.estimated,true);
+  assert.ok(Math.abs(freshBuy.value! - 0.6) < 1e-8);
+
   assert.deepEqual(positionProfitDisplay(position,{...quote,stale:true},10_100),{value:12.5,estimated:false});
   assert.deepEqual(positionProfitDisplay(position,quote,100_000),{value:12.5,estimated:false});
-  assert.deepEqual(positionProfitDisplay({...position,currentPrice:position.openPrice},quote,10_100),{value:12.5,estimated:false});
   assert.deepEqual(positionProfitDisplay({...position,pnl:NaN},quote,10_100),{value:null,estimated:false});
   assert.equal(positionProfitDisplay(position,{ask:1.102,lastReceivedAt:10_000},10_100).estimated,false);
 });

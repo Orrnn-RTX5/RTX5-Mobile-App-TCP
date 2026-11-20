@@ -124,6 +124,15 @@ export function resolveBrokerDomain(value: string): string | undefined {
   }
 }
 
+// Rewrites loopback bridge HTTP URLs when running inside Expo Go over LAN/tunnel
+// so native <Image> components (which bypass JS fetch) can load broker logos on iOS.
+function rewriteLoopbackImageUrlForDevProxy(url: string): string {
+  const rewriter = (
+    globalThis as unknown as { __rtx5RewriteBridgeHttpUrl?: (value: string) => string }
+  ).__rtx5RewriteBridgeHttpUrl;
+  return typeof rewriter === 'function' ? rewriter(url) : url;
+}
+
 // Turns a raw, relative, or protocol-relative logo URL into a usable HTTPS URL
 // (preserving plain HTTP only for local development hosts like localhost).
 export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
@@ -135,7 +144,7 @@ export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
     try {
       const u = new URL(raw);
       if (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '10.0.2.2') {
-        return u.toString();
+        return rewriteLoopbackImageUrlForDevProxy(u.toString());
       }
     } catch {
       // ignore
@@ -151,7 +160,7 @@ export function normalizeBrokerLogoUrl(logoUrl?: string | null) {
 
     const resolved = new URL(raw, base);
     if (resolved.hostname === '127.0.0.1' || resolved.hostname === 'localhost' || resolved.hostname === '10.0.2.2') {
-      return resolved.toString();
+      return rewriteLoopbackImageUrlForDevProxy(resolved.toString());
     }
 
     return resolved.toString().replace(/^http:\/\//i, 'https://');

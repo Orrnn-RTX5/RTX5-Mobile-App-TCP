@@ -15,6 +15,7 @@ import React, { useLayoutEffect } from 'react';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../../query/websocket';
 import { usePositionsState } from '../../../state/positionsState';
+import { normalizeChartOverlaySymbol } from '../chartOverlays/symbolUtils';
 
 /**
  * The price data passed to the chart screen. Any field may be missing.
@@ -46,23 +47,20 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     // with no waiting to group several prices together.
     const liveQuote = useLiveSymbolQuote(symbol, active, 0);
 
-    // Build a short text from the id and P/L of every open position on this symbol. The text
-    // changes whenever the server sends a new P/L, and that wakes this component.
-    // Track backend-streamed position P/L updates for the active symbol so the
-    // chart trade line reflects backend P/L immediately without frontend math.
+    // Build a short signature from every open position on this symbol (matching broker suffixes
+    // and slashes via `normalizeChartOverlaySymbol`) so backend snapshot P/L, currentPrice, volume,
+    // swap, or commission updates immediately re-calibrate the chart trade line label.
     const backendPnlSignature = usePositionsState((state) => {
       // While switched off, return a fixed empty text so no change wakes the component.
       if (!active) return '';
 
-      // Compare symbols without spaces and without caring about upper or lower case.
-      const target = symbol.trim().toUpperCase();
+      const target = normalizeChartOverlaySymbol(symbol);
       let sig = '';
 
-      // Add "id:pnl;" for each position on this symbol.
       for (let i = 0; i < state.positions.length; i += 1) {
         const pos = state.positions[i];
-        if (pos.symbol.trim().toUpperCase() === target) {
-          sig += `${pos.id}:${pos.pnl};`;
+        if (normalizeChartOverlaySymbol(pos.symbol) === target) {
+          sig += `${pos.id}:${pos.pnl}:${pos.currentPrice}:${pos.volume}:${pos.swap ?? 0}:${pos.commission ?? 0};`;
         }
       }
 
@@ -72,11 +70,6 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     // useLayoutEffect = like useEffect, but runs right after the screen update, before it is
     // shown. It sends the newest price or P/L to the chart.
     useLayoutEffect(() => {
-      // Do nothing while switched off.
-      if (!active) {
-        return;
-      }
-
       // A price is usable only when it is a real number above zero. Bid is the sell price, ask is
       // the buy price.
       const hasUsableBid =
@@ -89,19 +82,22 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         Number.isFinite(liveQuote.ask) &&
         liveQuote.ask > 0;
 
-      // Send the quote when it is fresh (not too old) and has at least one usable price.
+      // Require an active chart and a fresh live quote with at least one usable bid/ask price;
+      // if the quote feed is temporarily quiet but backend position P/L changed, still push a
+      // snapshot refresh so the chart trade line never lags behind server updates.
       if (
-        liveQuote &&
-        hasLiveQuoteFeedData(liveQuote) &&
-        (hasUsableBid || hasUsableAsk)
+        !active ||
+        !liveQuote ||
+        !hasLiveQuoteFeedData(liveQuote) ||
+        (!hasUsableBid && !hasUsableAsk)
       ) {
-        onQuote(liveQuote);
-
-      // No fresh price, but there are positions on this symbol: still send an update so the new
-      // server P/L shows on the labels.
-      } else if (backendPnlSignature) {
-        onQuote(liveQuote ?? {});
+        if (active && backendPnlSignature) {
+          onQuote(liveQuote ?? {});
+        }
+        return;
       }
+
+      onQuote(liveQuote);
     }, [active, backendPnlSignature, liveQuote, onQuote]);
 
     // This component draws nothing on screen.

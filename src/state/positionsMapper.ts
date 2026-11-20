@@ -344,12 +344,51 @@ export function mapPositionToItem(
   const stateVersion = incomingStateVersion ?? existing?.stateVersion;
   const priceTimeMsc = incomingPriceTimeMsc ?? existing?.priceTimeMsc;
 
+  // Resolve traded lot size across all broker field aliases. Prefer any
+  // explicit positive volume so sparse updates carrying `volume: 0` or alias
+  // fields (`volume_lots`, `lots`, `volume_current`, `opened_volume`) never
+  // zero out an active position's traded lot size.
+  const volumeCandidates = [
+    source.volume,
+    source.volume_lots,
+    source.opened_volume,
+    source.volume_current,
+    source.volume_remaining,
+    source.lots,
+    source.quantity,
+    source.qty,
+    source.size,
+  ];
+  let resolvedVolume: number | undefined;
+  let explicitZeroVolume = false;
+  for (const candidate of volumeCandidates) {
+    const parsed = toFiniteNumber(candidate);
+    if (parsed !== undefined) {
+      if (parsed > 0) {
+        resolvedVolume = parsed;
+        break;
+      }
+
+      if (parsed === 0) {
+        explicitZeroVolume = true;
+      }
+    }
+  }
+
+  const volume =
+    resolvedVolume ??
+    (existing && Number.isFinite(existing.volume) && existing.volume > 0
+      ? existing.volume
+      : explicitZeroVolume
+        ? 0
+        : existing?.volume ?? 0);
+
   // Return the complete normalized `PositionItem`.
   return {
     id,
     symbol,
     side,
-    volume: toFiniteNumber(source.volume ?? source.volume_lots ?? source.quantity) ?? existing?.volume ?? 0,
+    volume,
     openPrice,
     currentPrice,
     pnl: baseProfit + swap + commission,

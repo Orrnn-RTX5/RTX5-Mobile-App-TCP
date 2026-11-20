@@ -53,8 +53,8 @@ import { StatusBar } from 'expo-status-bar';
 // Import core React hooks and types for memoization, state, refs, side effects, and child elements.
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-// Import AppState (to detect foreground/background transitions) and View (basic layout box) from React Native.
-import { AppState, View } from 'react-native';
+// Import AppState (to detect foreground/background transitions), Platform, and View (basic layout box) from React Native.
+import { AppState, Platform, View } from 'react-native';
 
 // Import NetInfo to detect when the device reconnects to Wi-Fi or mobile data.
 import NetInfo from '@react-native-community/netinfo';
@@ -151,6 +151,9 @@ import { TradePositionActionHost } from '../src/features/trade/TradePositionActi
 
 // Import the host that manages logged-out guest mode, startup public quotes, and broker selection prompts.
 import { GuestFlowHost } from '../src/features/auth/GuestFlowHost';
+
+// Import the centered popup asking investor (read-only) sessions to login using a user password before trading.
+import { InvestorPasswordRequiredHost } from '../src/features/trade/InvestorPasswordRequiredOverlay';
 
 // Import the retained host for quick actions launched from the Chart radial/toolbar menu (Indicators, Objects, Alerts).
 import { ChartActionLaunchHost } from '../src/features/chart/ChartActionLaunchHost';
@@ -746,6 +749,9 @@ const InnerLayout = memo(function InnerLayout() {
 
         {/* Manages guest-mode public market connection and broker picker prompts when logged out. */}
         <GuestFlowHost />
+
+        {/* Centered popup shown when an investor (read-only) login tries to place or manage a trade. */}
+        <InvestorPasswordRequiredHost />
       </ThemeModeRenderPriorityContext.Provider>
 
       {/* Slide-out left navigation drawer wrapped in its own open-aware theme priority scope. */}
@@ -761,6 +767,9 @@ import { brokerRealtimeService } from '../src/api/ws/BrokerRealtimeService';
 
 // Import the broker HTTP API client (used here to validate/refresh the access token when resuming from background).
 import { brokerApi } from '../src/api/brokerApi';
+
+// Import Binary TCP Order Fast-Lane socket lifecycle helpers so iOS background/resume never leaves a half-open order socket.
+import { prewarmBinaryOrderFastLane, resetBinaryOrderFastLaneSocket } from '../src/api/binaryTcpOrderClient';
 
 // Import the account-updates WebSocket service so we can pause/resume it with app foreground state.
 import { accountWsService } from '../src/api/ws/accountSocket';
@@ -1028,8 +1037,9 @@ function RootLayout() {
       // Ensure we have a valid (non-expired) access token, refreshing it if needed before reconnecting sockets.
       validate: () => brokerApi.getValidAccessToken(false),
 
-      // Resume all four real-time WebSocket services once the session token is confirmed valid.
+      // Resume all real-time WebSocket services and prewarm the binary order fast-lane once the session token is confirmed valid.
       resume: () => {
+        prewarmBinaryOrderFastLane();
         brokerRealtimeService.resume();
         accountWsService.resume();
         candlesWsService.resume();
@@ -1050,6 +1060,7 @@ function RootLayout() {
     // Helper that pauses recovery work and suspends all live WebSockets while backgrounded or switching accounts.
     const suspendSocketDemand = () => {
       recovery.suspend();
+      resetBinaryOrderFastLaneSocket();
       brokerRealtimeService.suspend();
       accountWsService.suspend();
       candlesWsService.suspend();
@@ -1065,7 +1076,14 @@ function RootLayout() {
 
     // Listen for OS foreground/background transitions to pause or recover live connections automatically.
     const subscription = AppState.addEventListener('change', (nextState) => {
-      // When moving to background or inactive state, suspend sockets to save battery and bandwidth.
+      // On iOS, brief 'inactive' transitions (alerts, Face ID, notification banners,
+      // Control Center) keep the app visible on screen; only suspend sockets on true
+      // 'background' so trading feeds and fast-lane order sockets never thrash.
+      if (Platform.OS === 'ios' && nextState === 'inactive') {
+        return;
+      }
+
+      // When moving to background (or non-active on Android), suspend sockets to save battery and bandwidth.
       if (nextState !== 'active') {
         suspendSocketDemand();
         return;

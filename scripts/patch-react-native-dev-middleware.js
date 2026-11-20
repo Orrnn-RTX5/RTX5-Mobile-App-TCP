@@ -789,16 +789,31 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
 
   // 6e. Route broker TCP bridge HTTP and WebSocket paths directly to the host bridge on `127.0.0.1:18404`.
   const origGetTargetUrl = 'getTargetUrl(e){const r=new URL(e);if(r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=t.host;r.port=t.port;return r}';
-  const patchedGetTargetUrl = 'getTargetUrl(e,asWs=false){const r=new URL(e);const isBridge=/^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$))/.test(r.pathname);if(asWs||r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=isBridge?"ws:":t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=isBridge?"http:":t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=isBridge?"127.0.0.1:18404":t.host;r.port=isBridge?"18404":t.port;return r}';
-  if (!tunnelSource.includes('asWs=false') && tunnelSource.includes(origGetTargetUrl)) {
-    tunnelSource = tunnelSource.replace(origGetTargetUrl, patchedGetTargetUrl);
-    changed = true;
+  const prevPatchedGetTargetUrl = 'getTargetUrl(e,asWs=false){const r=new URL(e);const isBridge=/^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$))/.test(r.pathname);if(asWs||r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=isBridge?"ws:":t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=isBridge?"http:":t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=isBridge?"127.0.0.1:18404":t.host;r.port=isBridge?"18404":t.port;return r}';
+  const patchedGetTargetUrl = 'getTargetUrl(e,asWs=false){const r=new URL(e);const isBridge=/^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$)|__rtx5_[a-z0-9_]+(?:\\/|$))/.test(r.pathname);if(asWs||r.protocol==="ws:"||r.protocol==="wss:"){r.port="";r.protocol=isBridge?"ws:":t.protocol==="https:"||t.protocol==="wss:"?"wss:":"ws:"}else if(r.protocol==="http:"||r.protocol==="https:"){r.port="";r.protocol=isBridge?"http:":t.protocol==="https:"||t.protocol==="wss:"?"https:":"http:"}r.host=isBridge?"127.0.0.1:18404":t.host;r.port=isBridge?"18404":t.port;return r}';
+  if (!tunnelSource.includes('__rtx5_[a-z0-9_]+')) {
+    if (tunnelSource.includes(prevPatchedGetTargetUrl)) {
+      tunnelSource = tunnelSource.replace(prevPatchedGetTargetUrl, patchedGetTargetUrl);
+      changed = true;
+    } else if (tunnelSource.includes(origGetTargetUrl)) {
+      tunnelSource = tunnelSource.replace(origGetTargetUrl, patchedGetTargetUrl);
+      changed = true;
+    }
   }
 
   const origCreateProxiedWsCall = 'o=(0,a.createWebSocket)(t.getTargetUrl(r.url));';
   const patchedCreateProxiedWsCall = 'o=(0,a.createWebSocket)(t.getTargetUrl(r.url,true));';
   if (!tunnelSource.includes(patchedCreateProxiedWsCall) && tunnelSource.includes(origCreateProxiedWsCall)) {
     tunnelSource = tunnelSource.replace(origCreateProxiedWsCall, patchedCreateProxiedWsCall);
+    changed = true;
+  }
+
+  // Ensure proxied HTTP requests aimed at the local 127.0.0.1:18404 TCP bridge send a
+  // loopback Host & Origin header instead of the public Expo tunnel hostname.
+  const origBridgeTargetLookup = 'const y=t.getTargetUrl(r.url);';
+  const patchedBridgeTargetLookup = 'const y=t.getTargetUrl(r.url);if(y.host==="127.0.0.1:18404"){o.set("Host",y.host);o.set("Origin","http://127.0.0.1:18404");}';
+  if (!tunnelSource.includes('o.set("Origin","http://127.0.0.1:18404")') && tunnelSource.includes(origBridgeTargetLookup)) {
+    tunnelSource = tunnelSource.replace(origBridgeTargetLookup, patchedBridgeTargetLookup);
     changed = true;
   }
 
@@ -987,7 +1002,7 @@ if (fs.existsSync(renderRootComponentPath)) {
 }
 
 // 9b. Inject an HTTP + WebSocket reverse proxy into Metro (`MetroBundlerDevServer.js`)
-// forwarding broker/bridge paths (`/api/`, `/ws`, `/health`, `/brand/`, `/history`, `/fix-ws`)
+// forwarding broker/bridge paths (`/api/`, `/ws`, `/health`, `/brand/`, `/history`, `/fix-ws`, `/__rtx5_*`)
 // to the host TCP bridge on `127.0.0.1:18404` so iOS/LAN/Tunnel Expo Go clients work seamlessly.
 const metroDevServerPath = path.join(
   nodeModulesDir,
@@ -1003,7 +1018,7 @@ const metroDevServerPath = path.join(
 if (fs.existsSync(metroDevServerPath)) {
   const metroDevServerSrc = fs.readFileSync(metroDevServerPath, 'utf8');
   const beforePrependManifest = '            (0, _mutations.prependMiddleware)(middleware, manifestMiddleware.getHandler());';
-  const afterPrependManifest = `            (0, _mutations.prependMiddleware)(middleware, manifestMiddleware.getHandler());
+  const prevAfterPrependManifest = `            (0, _mutations.prependMiddleware)(middleware, manifestMiddleware.getHandler());
             const rtx5BridgePathRe = /^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$))/;
             (0, _mutations.prependMiddleware)(middleware, (req, res, next) => {
               const reqUrl = String(req.url || '');
@@ -1057,14 +1072,80 @@ if (fs.existsSync(metroDevServerPath)) {
                 try { upstream.destroy(); } catch {}
               });
             });`;
-  if (!metroDevServerSrc.includes('rtx5BridgePathRe') && metroDevServerSrc.includes(beforePrependManifest)) {
-    fs.writeFileSync(metroDevServerPath, metroDevServerSrc.replace(beforePrependManifest, afterPrependManifest));
-    console.log('[postinstall] Patched MetroBundlerDevServer.js with HTTP/WS proxy to 127.0.0.1:18404 for iOS/LAN/Tunnel.');
+  const afterPrependManifest = `            (0, _mutations.prependMiddleware)(middleware, manifestMiddleware.getHandler());
+            const rtx5BridgePathRe = /^\\/(?:api\\/|ws(?:\\/|$)|health(?:\\/|$)|readiness(?:\\/|$)|livez(?:\\/|$)|readyz(?:\\/|$)|brand\\/|history(?:\\/|$)|fix-ws(?:\\/|$)|__rtx5_[a-z0-9_]+(?:\\/|$))/;
+            (0, _mutations.prependMiddleware)(middleware, (req, res, next) => {
+              const reqUrl = String(req.url || '');
+              const pathname = reqUrl.split('?')[0];
+              if (!rtx5BridgePathRe.test(pathname)) return next();
+              const httpMod = require('node:http');
+              const proxyReq = httpMod.request({
+                hostname: '127.0.0.1',
+                port: 18404,
+                path: reqUrl,
+                method: req.method,
+                headers: { ...req.headers, host: '127.0.0.1:18404' },
+              }, (proxyRes) => {
+                res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
+                proxyRes.pipe(res);
+              });
+              proxyReq.on('error', () => {
+                if (!res.headersSent) {
+                  res.writeHead(502, { 'Content-Type': 'application/json' });
+                }
+                res.end(JSON.stringify({ error: 'Local TCP bridge (127.0.0.1:18404) unavailable' }));
+              });
+              req.pipe(proxyReq);
+            });
+            server.on('upgrade', (req, socket, head) => {
+              const reqUrl = String(req.url || '');
+              const pathname = reqUrl.split('?')[0];
+              if (!rtx5BridgePathRe.test(pathname)) return;
+              const isLocalBridgeBinaryWs = pathname.startsWith('/__rtx5_');
+              const netMod = require('node:net');
+              const upstream = netMod.connect(18404, '127.0.0.1', () => {
+                const lines = [\`\${req.method || 'GET'} \${reqUrl} HTTP/\${req.httpVersion || '1.1'}\`];
+                const rawHeaders = req.rawHeaders || [];
+                for (let i = 0; i < rawHeaders.length; i += 2) {
+                  const k = rawHeaders[i];
+                  const v = rawHeaders[i + 1];
+                  const lowerK = String(k).toLowerCase();
+                  if (lowerK === 'host') {
+                    lines.push('Host: 127.0.0.1:18404');
+                  } else if (isLocalBridgeBinaryWs && lowerK === 'origin') {
+                    lines.push('Origin: http://127.0.0.1:18404');
+                  } else {
+                    lines.push(\`\${k}: \${v}\`);
+                  }
+                }
+                lines.push('', '');
+                upstream.write(lines.join('\\r\\n'));
+                if (head && head.length) upstream.write(head);
+                socket.pipe(upstream).pipe(socket);
+              });
+              upstream.on('error', () => {
+                try { socket.destroy(); } catch {}
+              });
+              socket.on('error', () => {
+                try { upstream.destroy(); } catch {}
+              });
+            });`;
+  if (!metroDevServerSrc.includes('isLocalBridgeBinaryWs')) {
+    if (metroDevServerSrc.includes(prevAfterPrependManifest)) {
+      fs.writeFileSync(metroDevServerPath, metroDevServerSrc.replace(prevAfterPrependManifest, afterPrependManifest));
+      console.log('[postinstall] Upgraded MetroBundlerDevServer.js HTTP/WS proxy for /__rtx5_* binary lanes & iOS Origin rewrite.');
+    } else if (metroDevServerSrc.includes(beforePrependManifest)) {
+      fs.writeFileSync(metroDevServerPath, metroDevServerSrc.replace(beforePrependManifest, afterPrependManifest));
+      console.log('[postinstall] Patched MetroBundlerDevServer.js with HTTP/WS proxy to 127.0.0.1:18404 for iOS/LAN/Tunnel.');
+    }
   }
 }
 
 // 9c. Replace `expo-router/entry-classic.js` with our Frame-0 bootstrap entry that:
-//   - Rewrites `127.0.0.1:18404` HTTP/WS URLs to Metro's LAN/tunnel host in Expo Go / iOS
+//   - Initializes Expo's WinterCG runtime (`import 'expo'`) BEFORE wrapping `globalThis.fetch`
+//     so `expo/winter/runtime.native.js` never overwrites our Expo Go bridge proxy on iOS
+//   - Rewrites `127.0.0.1:18404` & `127.0.0.1:18414` HTTP/WS URLs to Metro's LAN/tunnel host in Expo Go ONLY
+//     (never hijacking standalone native iOS/Android builds that run the embedded Go bridge on 127.0.0.1:18404)
 //   - Immediately hides the native white splash and renders `X5StartupSplash` on Frame 0
 //   - Starts `startStartupWarmup()` before loading `qualified-entry` on the next tick
 const entryClassicPath = path.join(nodeModulesDir, 'expo-router', 'entry-classic.js');
@@ -1072,20 +1153,76 @@ if (fs.existsSync(entryClassicPath)) {
   const entryClassicSrc = `// \`@expo/metro-runtime\` MUST be the first import to ensure Fast Refresh works
 // on web.
 import '@expo/metro-runtime';
+// Import \`expo\` BEFORE installing the Expo Go dev bridge proxy so
+// \`expo/winter/runtime.native.js\` installs its lazy \`globalThis.fetch\` getter
+// first and cannot overwrite our wrapped \`fetch\` when \`renderRootComponent\` runs.
+import 'expo';
 import React, { memo, useEffect, useState } from 'react';
-import { NativeModules, Platform, StyleSheet, View } from 'react-native';
+import { NativeModules, StyleSheet, TurboModuleRegistry, View } from 'react-native';
 import Constants from 'expo-constants';
 import * as SplashScreen from 'expo-splash-screen';
 import { renderRootComponent } from 'expo-router/build/renderRootComponent';
 import { X5StartupSplash } from '../../src/components/X5StartupSplash';
 
+let activeDevBridgeRewriteHttp = null;
+
+function wrapGlobalFetchForDevBridge() {
+  if (typeof activeDevBridgeRewriteHttp !== 'function') return;
+  if (typeof globalThis.fetch !== 'function') return;
+  if (globalThis.fetch.__rtx5DevProxyWrapped) return;
+  const origFetch = globalThis.fetch;
+  const rewriteHttp = activeDevBridgeRewriteHttp;
+  const wrappedFetch = function (input, init) {
+    if (typeof input === 'string') {
+      return origFetch.call(this, rewriteHttp(input), init);
+    }
+    if (input && typeof input === 'object') {
+      if (typeof input.url === 'string') {
+        const nextUrl = rewriteHttp(input.url);
+        if (nextUrl !== input.url) {
+          try {
+            if (typeof Request === 'function' && input instanceof Request) {
+              return origFetch.call(this, new Request(nextUrl, input), init);
+            }
+          } catch {}
+          return origFetch.call(this, nextUrl, init);
+        }
+      } else if (typeof input.href === 'string') {
+        const nextHref = rewriteHttp(input.href);
+        if (nextHref !== input.href) {
+          return origFetch.call(this, nextHref, init);
+        }
+      }
+    }
+    return origFetch.call(this, input, init);
+  };
+  wrappedFetch.__rtx5DevProxyWrapped = true;
+  globalThis.fetch = wrappedFetch;
+}
+
 function installRtx5DevBridgeProxy() {
-  if (globalThis.__rtx5DevBridgeProxyInstalled) return;
+  if (globalThis.__rtx5DevBridgeProxyInstalled) {
+    wrapGlobalFetchForDevBridge();
+    return;
+  }
   globalThis.__rtx5DevBridgeProxyInstalled = true;
   try {
+    // Only proxy through Metro/tunnel in Expo Go, where the custom native Go
+    // TCP bridge (librtx5tcp.a / librtx5tcp.so) cannot be embedded. Standalone
+    // iOS/Android builds and Dev Clients run the native bridge on 127.0.0.1:18404.
+    const isExpoGoClient =
+      (Constants && Constants.appOwnership === 'expo') ||
+      (Constants && Constants.executionEnvironment === 'storeClient');
+
+    if (!isExpoGoClient) return;
+
     const candidates = [];
     try {
-      const sc = NativeModules && NativeModules.SourceCode;
+      const turboSc =
+        TurboModuleRegistry && typeof TurboModuleRegistry.get === 'function'
+          ? TurboModuleRegistry.get('SourceCode')
+          : null;
+      const sc = turboSc || (NativeModules && NativeModules.SourceCode);
       const scriptURL =
         (sc && typeof sc.getConstants === 'function' && sc.getConstants() && sc.getConstants().scriptURL) ||
         (sc && sc.scriptURL);
@@ -1100,13 +1237,22 @@ function installRtx5DevBridgeProxy() {
       }
     } catch {}
     try {
-      const hostUri =
-        (Constants && Constants.expoConfig && Constants.expoConfig.hostUri) ||
-        (Constants && Constants.manifest2 && Constants.manifest2.extra && Constants.manifest2.extra.expoClient && Constants.manifest2.extra.expoClient.hostUri);
-      if (typeof hostUri === 'string' && hostUri.trim()) {
-        const h = hostUri.trim();
-        const isTunnel = /\\.(?:on\\.expo\\.app|boltexpo\\.dev|exp\\.direct)(?::\\d+)?$/i.test(h);
-        candidates.push(\`\${isTunnel ? 'https' : 'http'}://\${h}\`);
+      const hostUris = [
+        Constants && Constants.expoGoConfig && Constants.expoGoConfig.debuggerHost,
+        Constants && Constants.expoConfig && Constants.expoConfig.hostUri,
+        Constants && Constants.manifest2 && Constants.manifest2.extra && Constants.manifest2.extra.expoClient && Constants.manifest2.extra.expoClient.hostUri,
+        Constants && Constants.manifest2 && Constants.manifest2.extra && Constants.manifest2.extra.expoGo && Constants.manifest2.extra.expoGo.debuggerHost,
+      ];
+      for (const rawHostUri of hostUris) {
+        if (typeof rawHostUri === 'string' && rawHostUri.trim()) {
+          const h = rawHostUri.trim();
+          if (/^https?:\\/\\//i.test(h)) {
+            candidates.push(h);
+          } else {
+            const isTunnel = /\\.(?:on\\.expo\\.app|boltexpo\\.dev|exp\\.direct)(?::\\d+)?(?:\\/|$)/i.test(h);
+            candidates.push(\`\${isTunnel ? 'https' : 'http'}://\${h}\`);
+          }
+        }
       }
     } catch {}
 
@@ -1124,25 +1270,43 @@ function installRtx5DevBridgeProxy() {
           proxyWsOrigin = \`\${wsProto}//\${u.host}\`;
           break;
         }
-      } catch {}
+      } catch {
+        const m = String(raw).match(/^(https?):\\/\\/([^\\/?#]+)/i);
+        if (m) {
+          const proto = \`\${m[1].toLowerCase()}:\`;
+          const hostPort = m[2];
+          const hostOnly = hostPort.replace(/:\\d+$/, '').toLowerCase();
+          if (hostOnly && hostOnly !== '127.0.0.1' && hostOnly !== 'localhost' && hostOnly !== '::1') {
+            const isTunnel = /\\.(?:on\\.expo\\.app|boltexpo\\.dev|exp\\.direct)$/i.test(hostOnly);
+            const httpProto = isTunnel ? 'https:' : proto;
+            const wsProto = httpProto === 'https:' ? 'wss:' : 'ws:';
+            proxyHttpOrigin = \`\${httpProto}//\${hostPort}\`;
+            proxyWsOrigin = \`\${wsProto}//\${hostPort}\`;
+            break;
+          }
+        }
+      }
     }
 
     if (!proxyHttpOrigin || !proxyWsOrigin) return;
 
-    const isExpoGoClient =
-      (Constants && Constants.appOwnership === 'expo') ||
-      (Constants && Constants.executionEnvironment === 'storeClient');
-
-    if (Platform.OS !== 'ios' && !isExpoGoClient) return;
-
     const rewriteHttp = (url) => {
       if (typeof url !== 'string') return url;
-      return url.replace(/^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):18404(?=\\/|$)/i, proxyHttpOrigin);
+      return url.replace(/^https?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(?:18404|18414)(?=\\/|$)/i, proxyHttpOrigin);
     };
     const rewriteWs = (url) => {
-      if (typeof url !== 'string') return url;
-      return url.replace(/^wss?:\\/\\/(?:127\\.0\\.0\\.1|localhost):18404(?=\\/|$)/i, proxyWsOrigin);
+      if (typeof url === 'string') {
+        return url.replace(/^wss?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(?:18404|18414)(?=\\/|$)/i, proxyWsOrigin);
+      }
+      if (url && typeof url === 'object' && typeof url.href === 'string') {
+        const nextHref = url.href.replace(/^wss?:\\/\\/(?:127\\.0\\.0\\.1|localhost):(?:18404|18414)(?=\\/|$)/i, proxyWsOrigin);
+        return nextHref !== url.href ? nextHref : url;
+      }
+      return url;
     };
+
+    activeDevBridgeRewriteHttp = rewriteHttp;
+    globalThis.__rtx5RewriteBridgeHttpUrl = rewriteHttp;
 
     if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && typeof XMLHttpRequest.prototype.open === 'function') {
       const origOpen = XMLHttpRequest.prototype.open;
@@ -1151,15 +1315,7 @@ function installRtx5DevBridgeProxy() {
       };
     }
 
-    if (typeof globalThis.fetch === 'function') {
-      const origFetch = globalThis.fetch;
-      globalThis.fetch = function (input, init) {
-        if (typeof input === 'string') {
-          return origFetch.call(this, rewriteHttp(input), init);
-        }
-        return origFetch.call(this, input, init);
-      };
-    }
+    wrapGlobalFetchForDevBridge();
 
     if (typeof globalThis.WebSocket === 'function') {
       const OrigWS = globalThis.WebSocket;
@@ -1191,6 +1347,9 @@ const DeferredAppHost = memo(function DeferredAppHost() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      // Re-verify the Expo Go fetch proxy right before startup warmup in case
+      // any polyfill replaced globalThis.fetch lazily during bootstrap.
+      wrapGlobalFetchForDevBridge();
       // Start the reads the first screen waits on BEFORE evaluating the app.
       // Evaluating the route tree blocks this thread far longer than they
       // take, so they complete underneath it instead of after it.
@@ -1268,6 +1427,7 @@ const styles = StyleSheet.create({
 });
 
 renderRootComponent(BootstrapApp);
+wrapGlobalFetchForDevBridge();
 `;
   const currentEntryClassic = fs.readFileSync(entryClassicPath, 'utf8');
   if (currentEntryClassic !== entryClassicSrc) {

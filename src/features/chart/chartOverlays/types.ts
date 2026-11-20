@@ -83,6 +83,19 @@ export type ChartOverlayPriceLine = {
   labelPlacement?: 'floating' | 'line';
   labelMinTop?: number;
 
+  // Optional structured open-position metadata so clustered labels, live
+  // profit/loss coloring (blue profit / red loss), and press-and-hold SL/TP
+  // dragging always know the exact side, lot size, colors, and capability.
+  positionSide?: 'buy' | 'sell';
+  positionVolume?: number;
+  positionProfitColor?: string;
+  positionLossColor?: string;
+  positionTpColor?: string;
+  positionSlColor?: string;
+  positionLiveBid?: number;
+  positionLiveAsk?: number;
+  allowHoldStopDrag?: boolean;
+
   // Only on lines the user may drag or act on (see the type comment above).
   dragKey?: string;
   positionControl?: import('../chartPositionControls').ChartPositionControl;

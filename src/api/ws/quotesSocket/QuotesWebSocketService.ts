@@ -650,10 +650,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private constructor() {
     // Listener 1: the app went to the background or came back to the screen.
     this.appStateSubscription = AppState.addEventListener('change', (nextAppState) => {
+      // On iOS, transient 'inactive' transitions occur during alerts, Face ID,
+      // notification banners, and Control Center overlays while the app is still
+      // visible on screen. Keep the live feed socket warm across 'inactive' and
+      // only suspend when truly entering 'background'.
+      if (Platform.OS === 'ios' && nextAppState === 'inactive') {
+        return;
+      }
+
+      const wasAppActive = this.isAppActive;
+
       // Remember if the app is on screen now.
       this.isAppActive = nextAppState === 'active';
 
-      // The app went to the background (or became inactive).
+      // The app went to the background.
       if (!this.isAppActive) {
         // Stop a running feed status check, it is not needed now.
         cancelActiveFeedHealthProbe();
@@ -669,6 +679,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         this.teardownSocket(false);
 
         // Nothing more to do while in the background.
+        return;
+      }
+
+      // If iOS returned from a brief 'inactive' overlay while the socket stayed
+      // open and healthy, avoid tearing down a live stream needlessly.
+      if (wasAppActive && this.ws?.readyState === WebSocket.OPEN) {
         return;
       }
 

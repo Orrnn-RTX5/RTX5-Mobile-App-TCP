@@ -106,8 +106,77 @@ export function isTerminalPositionUpdate(dto: any): boolean {
     return true;
   }
 
-  const timeClose = Number(source.time_close);
-  if (Number.isFinite(timeClose) && timeClose > 0) {
+  const isPositiveTimestamp = (value: unknown): boolean => {
+    if (typeof value === 'number') {
+      return Number.isFinite(value) && value > 0;
+    }
+
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed || trimmed === '0') {
+        return false;
+      }
+
+      const numeric = Number(trimmed);
+      if (Number.isFinite(numeric)) {
+        return numeric > 0;
+      }
+
+      const parsed = Date.parse(trimmed);
+      return Number.isFinite(parsed) && parsed > 0;
+    }
+
+    return false;
+  };
+
+  if (
+    isPositiveTimestamp(source.time_close) ||
+    isPositiveTimestamp(source.closed_at) ||
+    isPositiveTimestamp(source.close_time) ||
+    isPositiveTimestamp(source.closeTime)
+  ) {
+    return true;
+  }
+
+  // Gateway close frames (e.g. NATS position_closed / binary 0x3A) carry
+  // `volume_remaining: 0` or `volume: 0` even when status/action was omitted.
+  // Only treat `volume: 0` as terminal when no alternate volume alias carries
+  // a positive open lot size (e.g. `volume_lots`, `opened_volume`, `lots`).
+  const hasExplicitZeroRemainingVolume =
+    source.volume_remaining !== undefined &&
+    source.volume_remaining !== null &&
+    source.volume_remaining !== '' &&
+    Number.isFinite(Number(source.volume_remaining)) &&
+    Number(source.volume_remaining) <= 0;
+  if (hasExplicitZeroRemainingVolume) {
+    return true;
+  }
+
+  const hasPositiveAlternateVolume = [
+    source.volume_lots,
+    source.opened_volume,
+    source.volume_current,
+    source.volume_remaining,
+    source.lots,
+    source.quantity,
+    source.qty,
+    source.size,
+  ].some((candidate) => (
+    candidate !== undefined &&
+    candidate !== null &&
+    candidate !== '' &&
+    Number.isFinite(Number(candidate)) &&
+    Number(candidate) > 0
+  ));
+
+  const hasExplicitZeroVolume =
+    !hasPositiveAlternateVolume &&
+    source.volume !== undefined &&
+    source.volume !== null &&
+    source.volume !== '' &&
+    Number.isFinite(Number(source.volume)) &&
+    Number(source.volume) <= 0;
+  if (hasExplicitZeroVolume) {
     return true;
   }
 
@@ -129,7 +198,13 @@ function resolveIncomingPositionId(dto: unknown): string | null {
   }
 
   const source = dto as Record<string, unknown>;
-  const value = source.ticket ?? source.position_ticket ?? source.order_ticket ?? source.id;
+  const value =
+    source.ticket ??
+    source.position_ticket ??
+    source.position_id ??
+    source.closed_ticket ??
+    source.order_ticket ??
+    source.id;
   if (value === null || value === undefined) {
     return null;
   }

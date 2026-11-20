@@ -2,7 +2,7 @@
 // FILE: chartTradeHistoryWebViewSource.test.ts
 //
 // Tests for how trade history is drawn inside the chart WebView: thin arrows where trades were
-// opened (buy) and closed (sell), and dotted connector lines between them. These are drawn as page
+// opened (buy) and closed (sell), and ultra-thin solid connector lines between them. These are drawn as page
 // elements (DOM nodes) on top of the chart, placed by chart time and price. How it checks: most
 // tests read ChartWebViewHtml.ts as text and search it with regular expressions. Some tests cut
 // single functions out of the generated WebView page (the built HTML text) and run them with
@@ -49,7 +49,7 @@ const extractEmbeddedFunction = (functionName: string): string => {
 };
 
 // A connector turns its start and end (time, price) into screen points with the chart library,
-// then draws one dotted line of the right length, rotated to the right angle. It ignores touches.
+// then draws one ultra-thin solid line of the right length, rotated to the right angle. It ignores touches.
 test('trade history connectors use exact chart time and price coordinates', () => {
   assert.match(
     source,
@@ -60,10 +60,84 @@ test('trade history connectors use exact chart time and price coordinates', () =
   assert.match(source, /var angle = Math\.atan2\(deltaY, deltaX\)/);
   assert.match(source, /line\.style\.position = 'absolute'/);
   assert.match(source, /line\.style\.width = length \+ 'px'/);
-  assert.match(source, /line\.style\.borderTopStyle = 'dotted'/);
+  assert.match(source, /line\.style\.borderTopStyle = 'solid'/);
   assert.match(source, /line\.style\.transformOrigin = '0 0'/);
-  assert.match(source, /line\.style\.transform = 'rotate\(' \+ angle \+ 'rad\)'/);
+  assert.match(
+    source,
+    /line\.style\.transform = verticalScale < 1\s*\?\s*'rotate\(' \+ angle \+ 'rad\) scaleY\(' \+ verticalScale \+ '\)'\s*:\s*'rotate\(' \+ angle \+ 'rad\)'/,
+  );
   assert.match(source, /line\.style\.pointerEvents = 'none'/);
+});
+
+// Runs the real connector renderer with a sub-pixel segment width to confirm it stays solid and
+// scales perpendicular thickness via scaleY after rotation so endpoints remain exact.
+test('trade history connectors render as an ultra-thin solid rotated hairline', () => {
+  const nodes = new Map<string, { attributes: Record<string, string>; style: Record<string, string> }>();
+  const evaluate = new Function(
+    'chart',
+    'series',
+    'upsertOverlayDomNode',
+    'syncOverlayLabelLayerPaneClip',
+    'ensureTradeHistoryPlotLayer',
+    'isTradeHistoryArrowMarker',
+    'pruneTradeHistorySegmentDomNodes',
+    'layer',
+    'payload',
+    `${extractEmbeddedFunction('renderTradeHistorySegmentDom')};
+     renderTradeHistorySegmentDom(layer, payload, [], false);`,
+  ) as (...args: unknown[]) => void;
+
+  const mockLayer = {};
+  evaluate(
+    {
+      timeScale: () => ({
+        timeToCoordinate: (time: number) => (time === 100 ? 10 : 50),
+      }),
+    },
+    {
+      priceToCoordinate: (price: number) => (price === 1.1 ? 80 : 50),
+    },
+    (_layer: unknown, key: string) => {
+      const node = {
+        attributes: {} as Record<string, string>,
+        style: {} as Record<string, string>,
+        setAttribute(name: string, value: string) {
+          this.attributes[name] = value;
+        },
+      };
+      nodes.set(key, node);
+      return node;
+    },
+    () => {},
+    (layer: unknown) => layer,
+    () => false,
+    () => {},
+    mockLayer,
+    {
+      markers: [],
+      tradeHistorySegments: [{
+        id: 'seg-1',
+        fromTime: 100,
+        fromPrice: 1.1,
+        toTime: 200,
+        toPrice: 1.2,
+        color: '#2962FF',
+        lineWidth: 0.4,
+      }],
+    },
+  );
+
+  const line = nodes.get('history-segment:seg-1');
+  assert.ok(line, 'connector DOM node must be created');
+  assert.equal(line.style.left, '10px');
+  assert.equal(line.style.top, '80px');
+  assert.equal(line.style.width, '50px');
+  assert.equal(line.style.borderTopWidth, '1px');
+  assert.equal(line.style.borderTopStyle, 'solid');
+  assert.equal(line.style.borderTopColor, '#2962FF');
+  assert.equal(line.style.transformOrigin, '0 0');
+  assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad) scaleY(0.4)`);
+  assert.equal(line.style.pointerEvents, 'none');
 });
 
 // Each connector element has a key from its id, is created or updated by that key, is redrawn on

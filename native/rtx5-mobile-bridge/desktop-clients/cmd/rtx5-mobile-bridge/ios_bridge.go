@@ -7,8 +7,7 @@ import (
 	"os"
 )
 
-//export Rtx5StartMobileBridge
-func Rtx5StartMobileBridge(cDataDir *C.char) {
+func resolveIosDataDir(cDataDir *C.char) string {
 	dir := ""
 	if cDataDir != nil {
 		dir = C.GoString(cDataDir)
@@ -20,5 +19,18 @@ func Rtx5StartMobileBridge(cDataDir *C.char) {
 			dir = os.TempDir()
 		}
 	}
-	startMobileBridge(dir)
+	return dir
+}
+
+//export Rtx5StartMobileBridge
+func Rtx5StartMobileBridge(cDataDir *C.char) {
+	startMobileBridge(resolveIosDataDir(cDataDir))
+}
+
+//export Rtx5EnsureMobileBridgeActive
+func Rtx5EnsureMobileBridgeActive(cDataDir *C.char) C.int {
+	if ensureMobileBridgeActive(resolveIosDataDir(cDataDir)) {
+		return 1
+	}
+	return 0
 }

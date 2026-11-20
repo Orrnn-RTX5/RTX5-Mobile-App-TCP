@@ -955,7 +955,8 @@ function OrderTicketInteractiveContent() {
   const tradeTapLockRef = useRef(false);
   const tradeTapLockSideRef = useRef<TradeSide | null>(null);
 
-  // Investor (read-only) login: every order action is disabled.
+  // Investor (read-only) login: keep Buy/Sell buttons visible and tappable so
+  // pressing them opens the "User Password Required" popup via blockInvestorTradeAction.
   const investorReadOnly = useInvestorReadOnlySession();
 
   // Match One-Click submission: local permissions and quotes guard the tap;
@@ -966,14 +967,14 @@ function OrderTicketInteractiveContent() {
     sell: checkOrderPolicy(instrumentMeta, volume, 'sell', accountDetails),
   }), [instrumentMeta, volume, accountDetails]);
 
-  const tradeActionUnavailable = investorReadOnly || quoteIsUnavailable
-    || Boolean(tradePolicyErrors.buy && tradePolicyErrors.sell);
+  const tradeActionUnavailable = (!investorReadOnly && quoteIsUnavailable)
+    || (!investorReadOnly && Boolean(tradePolicyErrors.buy && tradePolicyErrors.sell));
   const tradeActionDisabled = tradeActionUnavailable
     || (!isMarketExecution && (pendingSide !== null || tradeActionLocked));
   const pricePanelActionUnavailable = !isMarketExecution;
   const isTradeActionPending = (side: TradeSide) => isMarketExecution
     ? marketPendingCounts[side] > 0 : pendingSide === side;
-  const isSideActionDisabled = (side: TradeSide) => tradeActionDisabled || Boolean(tradePolicyErrors[side]);
+  const isSideActionDisabled = (side: TradeSide) => tradeActionDisabled || (!investorReadOnly && Boolean(tradePolicyErrors[side]));
   const isPricePanelActionDisabled = (side: TradeSide) => pricePanelActionUnavailable || isSideActionDisabled(side);
   const getPricePanelActionOpacity = (side: TradeSide) =>
     pricePanelActionUnavailable || isSideActionDisabled(side) ? 0.5 : 1;

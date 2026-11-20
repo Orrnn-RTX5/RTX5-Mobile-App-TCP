@@ -130,7 +130,7 @@ func DialTunnel(addr string, role uint8, timeout time.Duration) (*TunnelConn, er
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	raw, err := net.DialTimeout("tcp", addr, timeout)
+	raw, err := dialPlatformTCP(addr, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +318,13 @@ func (t *TunnelConn) PeerRole() uint8          { return t.peerRole }
 func (t *TunnelConn) TranscriptHash() [32]byte { return t.transcript }
 func (t *TunnelConn) RemoteAddr() net.Addr     { return t.raw.RemoteAddr() }
 func (t *TunnelConn) LocalAddr() net.Addr      { return t.raw.LocalAddr() }
+
+func (t *TunnelConn) SetDeadline(deadline time.Time) error {
+	if t == nil || t.raw == nil {
+		return nil
+	}
+	return t.raw.SetDeadline(deadline)
+}
 
 func (t *TunnelConn) Close() error {
 	t.closed.Store(true)

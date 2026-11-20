@@ -26,14 +26,14 @@
  * new orders, closes, bulk closes and SL/TP changes. It is UX only: the server
  * still answers `403 INVESTOR_READ_ONLY`, which tradingErrors maps.
  */
-// React Native's native pop-up dialog box, used to tell the user why trading is blocked.
-import { Alert } from 'react-native';
-
 // React hook for subscribing a component to state stored outside React.
 import { useSyncExternalStore } from 'react';
 
 // Listener helper that notifies subscribers whenever the active broker login session changes.
 import { subscribeActiveBrokerSession } from '../state/activeBrokerSession';
+
+// Pub/sub trigger for the centered One-Click-style "Login with User Password" popup.
+import { requestInvestorPasswordPrompt } from '../state/investorPasswordPrompt';
 
 // Bring in the read-only alert title, alert message, and check function from the session state module.
 import {
@@ -80,14 +80,14 @@ export function useInvestorReadOnlySession(): boolean {
  */
 // Helper called inside button press handlers right before sending any trade action.
 export const blockInvestorTradeAction = (
-  // Optional translation function for localising the alert text; defaults to returning the English text unchanged.
-  translate: (text: string) => string = (text) => text,
+  // Optional translation parameter retained for backward compatibility across call sites.
+  _translate: (text: string) => string = (text) => text,
 ): boolean => {
   // If this is a normal trading account (not read-only), return `false` so the trade can go ahead.
   if (!isActiveSessionInvestorReadOnly()) return false;
 
-  // Account IS read-only: show a pop-up alert with the translated title and explanation message.
-  Alert.alert(translate(INVESTOR_READ_ONLY_TITLE), translate(INVESTOR_READ_ONLY_MESSAGE));
+  // Account IS read-only: open the styled "User Password Required" popup (like the One-Click disclaimer).
+  requestInvestorPasswordPrompt();
 
   // Return `true` to tell the caller "this action was blocked — stop right here".
   return true;

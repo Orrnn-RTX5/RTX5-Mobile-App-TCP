@@ -116,6 +116,181 @@ type DesktopClient struct {
 	dirRefreshMu             sync.Mutex
 	orderFastLaneUnsupported atomic.Bool
 	cachedOrderAuthToken     atomic.Value // stores string
+
+	localListenAddr string
+	fastListenAddr  string
+	mainListenerMu  sync.Mutex
+	mainListener    net.Listener
+	fastListenerMu  sync.Mutex
+	fastListener    net.Listener
+	wakeMu          sync.Mutex
+	lastWakeAt      time.Time
+}
+
+var activeMobileClient atomic.Pointer[DesktopClient]
+
+func listenLoopback(addr string, isMobile bool) (net.Listener, error) {
+	attempts := 1
+	if isMobile {
+		attempts = 10
+	}
+	var ln net.Listener
+	var err error
+	for i := 0; i < attempts; i++ {
+		ln, err = net.Listen("tcp", addr)
+		if err == nil {
+			return ln, nil
+		}
+		if i+1 < attempts {
+			time.Sleep(30 * time.Millisecond)
+		}
+	}
+	return nil, err
+}
+
+func probeLocalListener(addr string, timeout time.Duration) bool {
+	if strings.TrimSpace(addr) == "" {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func (c *DesktopClient) serveLoopMobileListener(
+	srv *http.Server,
+	mu *sync.Mutex,
+	lnSlot *net.Listener,
+	listenAddr string,
+	label string,
+) {
+	backoff := 50 * time.Millisecond
+	for {
+		mu.Lock()
+		curLn := *lnSlot
+		mu.Unlock()
+
+		if curLn == nil {
+			rawLn, err := net.Listen("tcp", listenAddr)
+			if err != nil {
+				log.Printf("[RTX5TCP] mobile %s listener rebind (%s) failed: %v", label, listenAddr, err)
+				time.Sleep(backoff)
+				if backoff < 500*time.Millisecond {
+					backoff *= 2
+				}
+				continue
+			}
+			curLn = tcpNoDelayListener{Listener: rawLn}
+			mu.Lock()
+			*lnSlot = curLn
+			mu.Unlock()
+		}
+
+		startedAt := time.Now()
+		serr := srv.Serve(curLn)
+		_ = curLn.Close()
+		mu.Lock()
+		if *lnSlot == curLn {
+			*lnSlot = nil
+		}
+		mu.Unlock()
+
+		if serr == http.ErrServerClosed {
+			return
+		}
+		if time.Since(startedAt) > 2*time.Second {
+			backoff = 50 * time.Millisecond
+		}
+		log.Printf("[RTX5TCP] mobile %s loopback bridge (%s) interrupted (%v); rebinding...", label, listenAddr, serr)
+		time.Sleep(backoff)
+		if backoff < 500*time.Millisecond {
+			backoff *= 2
+		}
+	}
+}
+
+func kickMobileListener(mu *sync.Mutex, lnSlot *net.Listener) {
+	mu.Lock()
+	cur := *lnSlot
+	*lnSlot = nil
+	mu.Unlock()
+	if cur != nil {
+		_ = cur.Close()
+	}
+}
+
+// EnsureMobileBridgeActive verifies and self-heals the mobile loopback listeners
+// (127.0.0.1:18404 & 18414), upstream Encrypted Binary TCP mux tunnels, and
+// cached broker directory after iOS/Android background suspension.
+func EnsureMobileBridgeActive() bool {
+	c := activeMobileClient.Load()
+	if c == nil {
+		return false
+	}
+	c.wakeMu.Lock()
+	if time.Since(c.lastWakeAt) < 400*time.Millisecond {
+		c.wakeMu.Unlock()
+		return true
+	}
+	c.lastWakeAt = time.Now()
+	c.wakeMu.Unlock()
+
+	if c.localListenAddr != "" && !probeLocalListener(c.localListenAddr, 200*time.Millisecond) {
+		log.Printf("[RTX5TCP] main loopback listener (%s) unresponsive on resume; triggering rebind", c.localListenAddr)
+		kickMobileListener(&c.mainListenerMu, &c.mainListener)
+		deadline := time.Now().Add(800 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if probeLocalListener(c.localListenAddr, 100*time.Millisecond) {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+
+	if c.fastListenAddr != "" && c.fastListenAddr != c.localListenAddr && !probeLocalListener(c.fastListenAddr, 150*time.Millisecond) {
+		log.Printf("[RTX5TCP] fast-order loopback listener (%s) unresponsive on resume; triggering rebind", c.fastListenAddr)
+		kickMobileListener(&c.fastListenerMu, &c.fastListener)
+	}
+
+	go func() {
+		c.mu.RLock()
+		actSess := c.activeMux
+		ordSess := c.orderMux
+		c.mu.RUnlock()
+
+		if actSess != nil {
+			if _, perr := actSess.MeasurePingRTT(1500 * time.Millisecond); perr != nil {
+				_ = actSess.Close()
+				c.mu.Lock()
+				if c.activeMux == actSess {
+					c.activeMux = nil
+				}
+				c.mu.Unlock()
+			}
+		}
+		_, _ = c.getOrDialSession()
+
+		if ordSess != nil && ordSess != actSess {
+			if _, perr := ordSess.MeasurePingRTT(1200 * time.Millisecond); perr != nil {
+				_ = ordSess.Close()
+				c.mu.Lock()
+				if c.orderMux == ordSess {
+					c.orderMux = nil
+				}
+				c.mu.Unlock()
+			}
+		}
+		_, _ = c.getOrDialOrderSession()
+
+		if c.cfg.Kind != KindSuperAdmin {
+			c.refreshBrokerDirectory(false)
+		}
+	}()
+
+	return true
 }
 
 // tcpNoDelayListener wraps the local 127.0.0.1 loopback net.Listener so every
@@ -290,15 +465,21 @@ func Run(cfg AppConfig) {
 	}
 
 	// Bind strictly to 127.0.0.1 loopback (never exposed on LAN/WAN!)
-	ln, err := net.Listen("tcp", *localFlag)
+	isMobileRuntime := cfg.Kind == KindMobile && runtime.GOOS != "windows"
+	ln, err := listenLoopback(*localFlag, isMobileRuntime)
 	if err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
+			if isMobileRuntime {
+				log.Printf("Failed to bind loopback mobile bridge: %v", err)
+				return
+			}
 			log.Fatalf("Failed to bind loopback desktop bridge: %v", err)
 		}
 	}
 	tcpAddr := ln.Addr().(*net.TCPAddr)
 	ln = tcpNoDelayListener{Listener: ln}
+	localListenAddr := fmt.Sprintf("127.0.0.1:%d", tcpAddr.Port)
 	localOrigin := fmt.Sprintf("http://127.0.0.1:%d", tcpAddr.Port)
 
 	// Bind a dedicated 2nd loopback port strictly for 128-byte binary order execution
@@ -306,14 +487,16 @@ func Run(cfg AppConfig) {
 	// /__rtx5_binary_stream + /positions + /account/deals + /journal) NEVER blocks One-Click orders!
 	fastOrderOrigin := localOrigin
 	fastOrderPort := tcpAddr.Port
+	fastListenAddr := ""
 	var fastLn net.Listener
-	rawFastLn, ferr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", tcpAddr.Port+10))
+	rawFastLn, ferr := listenLoopback(fmt.Sprintf("127.0.0.1:%d", tcpAddr.Port+10), isMobileRuntime)
 	if ferr != nil {
 		rawFastLn, ferr = net.Listen("tcp", "127.0.0.1:0")
 	}
 	if ferr == nil && rawFastLn != nil {
 		fastAddr := rawFastLn.Addr().(*net.TCPAddr)
 		fastLn = tcpNoDelayListener{Listener: rawFastLn}
+		fastListenAddr = fmt.Sprintf("127.0.0.1:%d", fastAddr.Port)
 		fastOrderOrigin = fmt.Sprintf("http://127.0.0.1:%d", fastAddr.Port)
 		fastOrderPort = fastAddr.Port
 	}
@@ -327,6 +510,10 @@ func Run(cfg AppConfig) {
 		localPort:        tcpAddr.Port,
 		fastOrderOrigin:  fastOrderOrigin,
 		fastOrderPort:    fastOrderPort,
+		localListenAddr:  localListenAddr,
+		fastListenAddr:   fastListenAddr,
+		mainListener:     ln,
+		fastListener:     fastLn,
 		guard:            guard,
 		hwidHex:          hwidHex,
 		masterPubHex:     hex.EncodeToString(masterPub),
@@ -336,6 +523,9 @@ func Run(cfg AppConfig) {
 		activeBrokerName: strings.TrimSpace(*brokerNameFlag),
 		otaChannel:       normalizeOTAChannel(*otaChannelFlag),
 		binHub:           newClientBinaryMarketHub(),
+	}
+	if cfg.Kind == KindMobile {
+		activeMobileClient.Store(dc)
 	}
 	dc.initOTAEngine(exePath, dc.masterPubHex)
 
@@ -356,11 +546,15 @@ func Run(cfg AppConfig) {
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       180 * time.Second,
 	}
-	go func() {
-		if serr := httpSrv.Serve(ln); serr != nil && serr != http.ErrServerClosed {
-			log.Fatalf("Local desktop bridge stopped: %v", serr)
-		}
-	}()
+	if isMobileRuntime {
+		go dc.serveLoopMobileListener(httpSrv, &dc.mainListenerMu, &dc.mainListener, dc.localListenAddr, "main")
+	} else {
+		go func() {
+			if serr := httpSrv.Serve(ln); serr != nil && serr != http.ErrServerClosed {
+				log.Fatalf("Local desktop bridge stopped: %v", serr)
+			}
+		}()
+	}
 
 	if fastLn != nil {
 		fastOrderSrv := &http.Server{
@@ -368,11 +562,15 @@ func Run(cfg AppConfig) {
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       180 * time.Second,
 		}
-		go func() {
-			if serr := fastOrderSrv.Serve(fastLn); serr != nil && serr != http.ErrServerClosed {
-				log.Printf("Fast binary order loopback bridge stopped: %v", serr)
-			}
-		}()
+		if isMobileRuntime {
+			go dc.serveLoopMobileListener(fastOrderSrv, &dc.fastListenerMu, &dc.fastListener, dc.fastListenAddr, "fast-order")
+		} else {
+			go func() {
+				if serr := fastOrderSrv.Serve(fastLn); serr != nil && serr != http.ErrServerClosed {
+					log.Printf("Fast binary order loopback bridge stopped: %v", serr)
+				}
+			}()
+		}
 	}
 
 	if cfg.Kind == KindMobile && runtime.GOOS != "windows" {
@@ -690,7 +888,11 @@ func (c *DesktopClient) maybeRefreshBrokerDirectoryOnRequest() {
 	}
 	waitTimeout := 450 * time.Millisecond
 	if count == 0 {
-		waitTimeout = 1600 * time.Millisecond
+		if c.cfg.Kind == KindMobile {
+			waitTimeout = 4000 * time.Millisecond
+		} else {
+			waitTimeout = 1600 * time.Millisecond
+		}
 	}
 	done := make(chan struct{})
 	go func() {
@@ -729,15 +931,23 @@ func (c *DesktopClient) querySuperAdminBrokerDirectory() ([]DiscoveredBroker, er
 		addCandidate(net.JoinHostPort(host, "9100"))
 	}
 	addCandidate("51.195.188.172:9100")
-	addCandidate("127.0.0.1:9100")
+	if c.cfg.Kind != KindMobile {
+		addCandidate("127.0.0.1:9100")
+	}
+
+	dialTimeout := 1200 * time.Millisecond
+	if c.cfg.Kind == KindMobile {
+		dialTimeout = 4000 * time.Millisecond
+	}
 
 	var lastErr error
 	for _, cand := range candidates {
-		tc, err := rtx5tcp.DialTunnel(cand, rtx5tcp.RoleDiscoveryProbe, 1200*time.Millisecond)
+		tc, err := rtx5tcp.DialTunnel(cand, rtx5tcp.RoleDiscoveryProbe, dialTimeout)
 		if err != nil {
 			lastErr = err
 			continue
 		}
+		_ = tc.SetDeadline(time.Now().Add(dialTimeout))
 		if err := tc.WriteMuxFrame(rtx5tcp.FrameBrokerDirectoryReq, 1, rtx5tcp.FlagFIN, []byte("{}")); err != nil {
 			_ = tc.Close()
 			lastErr = err

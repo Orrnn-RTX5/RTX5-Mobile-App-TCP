@@ -57,6 +57,7 @@ import {
 import { requestOneClickRiskDisclaimer } from '../OneClickRiskDisclaimerOverlay';
 import type { ChartTradeQueueEvent } from '../ChartTradeReceiptStack';
 import { requestOrrnnDemoTradeAuth } from '../../../trade/tradeAuthPrompt';
+import { blockInvestorTradeAction } from '../../../../hooks/useInvestorReadOnlySession';
 import { markTradeIntent } from '../../../../utils/tradeIntent';
 
 // Debug logging is off unless the build sets a special environment flag.
@@ -597,6 +598,12 @@ export function useTradeHandler({
       side,
       origin: 'chart',
     })) {
+      return;
+    }
+
+    // Logged in with an investor (read-only) password: keep Buy/Sell visible and
+    // show the centered popup asking the user to login using their user password.
+    if (blockInvestorTradeAction()) {
       return;
     }
 

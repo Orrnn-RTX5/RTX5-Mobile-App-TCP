@@ -102,10 +102,14 @@ function toTimestampMs(value: unknown): number | undefined {
   return Math.floor(numeric * 1000);
 }
 
-// Returns true when the quote is either undated or fresher than the stale-quote cutoff.
-function isUsableLiveQuote(quote: QuoteLike): boolean {
-  const lastTickAt = toTimestampMs(quote?.lastReceivedAt) ?? toTimestampMs(quote?.lastTickAt);
-  return lastTickAt === undefined || Date.now() - lastTickAt <= LIVE_QUOTE_STALE_MS;
+// Returns true when the quote is tradable, non-stale, and either undated or fresher than the stale-quote cutoff.
+function isUsableLiveQuote(quote: QuoteLike, now = Date.now()): boolean {
+  if (!quote || quote.stale === true || quote.tradable === false) {
+    return false;
+  }
+
+  const lastTickAt = toTimestampMs(quote.lastReceivedAt) ?? toTimestampMs(quote.lastTickAt);
+  return lastTickAt === undefined || now - lastTickAt <= LIVE_QUOTE_STALE_MS;
 }
 
 // Reads the broker-reported profit on a position, or null when unavailable.
@@ -275,10 +279,10 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
     toFiniteNumber(position.currentPrice) ?? position.openPrice,
   );
 
-  // If the trade has moved away from openPrice, calibrate the exact multiplier from broker P/L.
+  // If the trade has moved away from openPrice, calibrate the exact positive multiplier from broker P/L.
   if (Math.abs(snapshotDelta) > Number.EPSILON) {
     const calibratedFactor = baseProfit / snapshotDelta;
-    if (Number.isFinite(calibratedFactor) && calibratedFactor !== 0) {
+    if (Number.isFinite(calibratedFactor) && calibratedFactor > 0) {
       calibratedFactorCache.set(position, calibratedFactor);
       return calibratedFactor;
     }
@@ -290,9 +294,13 @@ function derivePriceToPnlFactor(position: PositionItem, quote?: QuoteLike): numb
 
 // Returns the live closing price for a position (Bid for BUY, Ask for SELL),
 // falling back to the position's last known price if the quote is missing/stale.
-export function resolveLivePositionPrice(position: PositionItem, quote?: QuoteLike): number {
+export function resolveLivePositionPrice(
+  position: PositionItem,
+  quote?: QuoteLike,
+  now = Date.now(),
+): number {
   const fallbackPrice = toFiniteNumber(position.currentPrice) ?? toFiniteNumber(position.openPrice) ?? 0;
-  const liveQuote = isUsableLiveQuote(quote) ? quote : undefined;
+  const liveQuote = isUsableLiveQuote(quote, now) ? quote : undefined;
   const bid = toFiniteNumber(liveQuote?.bid) ?? fallbackPrice;
   const ask = toFiniteNumber(liveQuote?.ask) ?? fallbackPrice;
 
@@ -301,22 +309,35 @@ export function resolveLivePositionPrice(position: PositionItem, quote?: QuoteLi
 
 // Estimates real-time tick-by-tick P/L (including swap & commission) for an
 // open position using the calibrated price-to-P/L factor and latest live quote.
-export function resolveLivePositionPnl(position: PositionItem, quote?: QuoteLike): number {
-  const liveQuote = isUsableLiveQuote(quote) ? quote : undefined;
-  const hasLiveSidePrice =
-    toFiniteNumber(position.side === 'buy' ? liveQuote?.bid : liveQuote?.ask) !== undefined;
-  const livePrice = resolveLivePositionPrice(position, quote);
-  if (!Number.isFinite(livePrice)) {
+export function resolveLivePositionPnl(
+  position: PositionItem,
+  quote?: QuoteLike,
+  now = Date.now(),
+): number {
+  const liveQuote = isUsableLiveQuote(quote, now) ? quote : undefined;
+  const rawLiveSidePrice = toFiniteNumber(position.side === 'buy' ? liveQuote?.bid : liveQuote?.ask);
+  const hasLiveSidePrice = rawLiveSidePrice !== undefined && rawLiveSidePrice > 0;
+  if (!hasLiveSidePrice) {
     return toFiniteNumber(position.pnl) ?? 0;
   }
 
-  const snapshotDelta = getSignedPriceDelta(
-    position,
-    toFiniteNumber(position.currentPrice) ?? position.openPrice,
-  );
-
-  if (!hasLivePriceOrSnapshotDelta(hasLiveSidePrice, snapshotDelta)) {
+  const livePrice = resolveLivePositionPrice(position, quote, now);
+  if (!Number.isFinite(livePrice) || livePrice <= 0) {
     return toFiniteNumber(position.pnl) ?? 0;
+  }
+
+  // If the live liquidation price matches the broker's latest position snapshot price
+  // and the broker reported a finite P/L, return that exact snapshot P/L without drift.
+  const snapshotPrice = toFiniteNumber(position.currentPrice);
+  const reportedPnl = toFiniteNumber(position.pnl);
+  if (
+    position.pnlReported !== false &&
+    reportedPnl !== undefined &&
+    snapshotPrice !== undefined &&
+    snapshotPrice > 0 &&
+    livePrice === snapshotPrice
+  ) {
+    return reportedPnl;
   }
 
   const swap = toFiniteNumber(position.swap) ?? 0;
@@ -326,11 +347,6 @@ export function resolveLivePositionPnl(position: PositionItem, quote?: QuoteLike
   const livePnl = liveBaseProfit + swap + commission;
 
   return Number.isFinite(livePnl) ? livePnl : (toFiniteNumber(position.pnl) ?? 0);
-}
-
-// Returns true if we have either a live quote price or an existing non-zero price movement to project from.
-function hasLivePriceOrSnapshotDelta(hasLiveSidePrice: boolean, snapshotDelta: number): boolean {
-  return hasLiveSidePrice || Math.abs(snapshotDelta) > Number.EPSILON;
 }
 
 // Sums live tick-by-tick P/L across an array of open positions.

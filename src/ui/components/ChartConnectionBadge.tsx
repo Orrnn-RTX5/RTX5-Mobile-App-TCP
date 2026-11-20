@@ -20,13 +20,13 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
-  Pressable,
   StyleSheet,
   Text,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { FastPressable as Pressable } from './FastPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';

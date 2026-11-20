@@ -300,6 +300,22 @@ async function mountRealtimeServiceHarness() {
     './binaryTradeEvents': binaryTradeEvents,
     './protectionTriggeredEvent': protectionTriggeredEvent,
     './tradeSocketProtocol': tradeSocketProtocol,
+    '../../state/useConnectionTelemetryStore': {
+      useConnectionTelemetryStore: {
+        getState: () => ({
+          setConnectionState() {},
+          setAccountStreamState() {},
+          setTradeApiState() {},
+          resetWsLatency() {},
+          recordWsLatency() {},
+        }),
+      },
+    },
+    '../../utils/rttFormat': {
+      extractPongEchoId: () => null,
+      monotonicNow: () => Date.now(),
+      WS_PONG_TIMEOUT_MS: 15_000,
+    },
   };
 
   const exports = {} as { brokerRealtimeService: { connect: () => void } };

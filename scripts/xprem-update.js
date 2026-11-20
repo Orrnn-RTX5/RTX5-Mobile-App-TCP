@@ -141,6 +141,8 @@ const requestedPlatforms =
 const KNOWN_ACTIVE_RUNTIME_VERSIONS = {
   android: [
     'f26fb777d10fde6c32ee156452385d183cf1f880',
+    '384381de875a1a4be7680794719599614959c7fd',
+    '96733e20cee025b8c23f760897f6c1f25a524d5b',
     '115307da06df1f56892043541d8821bd8f79cd47',
     '0ede5f3627b4e737014547aee294921bd11c3740',
   ],

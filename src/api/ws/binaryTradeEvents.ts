@@ -337,6 +337,7 @@ export class BinaryTradeEventSubscriber {
   private reconnectAttempts = 0;
   private running = false;
   private streamUnsupported = false;
+  private accountSubUnsupported = false;
   private generation = 0;
   private activeOrigin: string | null = null;
   private boundKey: string | null = null;
@@ -360,12 +361,19 @@ export class BinaryTradeEventSubscriber {
 
     const nextKey = `${origin}:${loginNum}:${cleanToken}`;
     const originChanged = this.activeOrigin !== origin;
+    if (originChanged) {
+      this.streamUnsupported = false;
+      this.accountSubUnsupported = false;
+    }
+
     this.target = target;
     this.activeOrigin = origin;
 
     if (this.boundKey !== nextKey) {
       this.boundKey = nextKey;
-      void this.postAccountSub(origin, loginNum, cleanToken);
+      if (!this.accountSubUnsupported) {
+        void this.postAccountSub(origin, loginNum, cleanToken);
+      }
     }
 
     if (this.streamUnsupported) {
@@ -402,7 +410,7 @@ export class BinaryTradeEventSubscriber {
       this.abortController = null;
     }
 
-    if (unbindAccount && previousOrigin && typeof fetch === 'function') {
+    if (unbindAccount && previousOrigin && !this.accountSubUnsupported && typeof fetch === 'function') {
       void this.postAccountSub(previousOrigin, 0, '');
     }
 
@@ -434,9 +442,13 @@ export class BinaryTradeEventSubscriber {
   }
 
   private async postAccountSub(origin: string, accountLogin: number, token: string): Promise<void> {
+    if (this.accountSubUnsupported) {
+      return;
+    }
+
     try {
       const body = encodeBinaryAccountSub(accountLogin, token);
-      await fetch(`${origin}/__rtx5_binary_account_sub`, {
+      const resp = await fetch(`${origin}/__rtx5_binary_account_sub`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/octet-stream',
@@ -444,6 +456,9 @@ export class BinaryTradeEventSubscriber {
         body: body as BodyInit,
         cache: 'no-store',
       });
+      if (resp && (resp.status === 404 || resp.status === 405 || resp.status === 501)) {
+        this.accountSubUnsupported = true;
+      }
     } catch {
       // Best-effort acceleration; /ws/v2 remains active in parallel.
     }
@@ -476,7 +491,12 @@ export class BinaryTradeEventSubscriber {
       });
 
       if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
-        if (resp.ok && (!resp.body || typeof resp.body.getReader !== 'function')) {
+        if (
+          resp.status === 404 ||
+          resp.status === 405 ||
+          resp.status === 501 ||
+          (resp.ok && (!resp.body || typeof resp.body.getReader !== 'function'))
+        ) {
           this.streamUnsupported = true;
           this.running = false;
           return;

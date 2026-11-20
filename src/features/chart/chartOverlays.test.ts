@@ -108,7 +108,7 @@ test('BUY and SELL entry controls use P/L-driven blue (profit) / red (loss) dash
       colors: { ...TEST_CHART_COLORS, background: '#FFFFFF' },
       sellColor: '#DC2626',
       showOnChart: BOTH_SIDES,
-      positions: [{ id: '22', symbol: 'EURUSD', side: 'sell', volume: 0.05, openPrice: 1.12, currentPrice: 1.12, pnl, swap: 0 }],
+      positions: [{ id: '22', symbol: 'EURUSD', side: 'sell', volume: 0.05, openPrice: 1.12, currentPrice: 1.12, pnl, swap: 0, openTime: '2026-01-01T00:00:00Z' }],
     });
     const entry = lightPayload.priceLines.find((line) => line.id === 'open-22')!;
     assert.equal(entry.color, expectedLightColor);

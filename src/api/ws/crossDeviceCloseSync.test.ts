@@ -445,3 +445,47 @@ test('BrokerRealtimeService handles nested closed_position with position_id and 
   await flushMicrotasks();
   assert.equal(harness.getRefreshCount(), 1);
 });
+
+test('BinaryTradeEventSubscriber stands down cleanly on HTTP 404 without infinite retries (Play Store native bridge compatibility)', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    calls.push(url);
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const subscriber = new binaryTradeEvents.BinaryTradeEventSubscriber();
+    subscriber.start({
+      apiBase: 'http://127.0.0.1:18404/api/v2',
+      accountLogin: '200025',
+      accessToken: 'jwt-token-1',
+      onPayload: () => {},
+    });
+
+    await flushMicrotasks();
+    await new Promise((done) => setTimeout(done, 50));
+
+    // Only one probe each for account-sub and binary-stream.
+    assert.deepEqual(calls.sort(), [
+      'http://127.0.0.1:18404/__rtx5_binary_account_sub',
+      'http://127.0.0.1:18404/__rtx5_binary_stream',
+    ]);
+
+    // Subsequent start / stop(unbind=true) must NOT spam unsupported 404 endpoints.
+    subscriber.start({
+      apiBase: 'http://127.0.0.1:18404/api/v2',
+      accountLogin: '200026',
+      accessToken: 'jwt-token-2',
+      onPayload: () => {},
+    });
+    subscriber.stop(true);
+    await flushMicrotasks();
+
+    assert.equal(calls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

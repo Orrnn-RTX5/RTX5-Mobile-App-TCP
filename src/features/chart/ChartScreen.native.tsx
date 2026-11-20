@@ -1479,13 +1479,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       JSON.stringify({
         candlesUptrend: resolvedChartColors.candlesUptrend,
         candlesDowntrend: resolvedChartColors.candlesDowntrend,
-        hollowBody: chartType === 'hollow' ? resolvedChartColors.hollowBody : '',
+        hollowBody: chartVisualType === 'hollow' ? resolvedChartColors.hollowBody : '',
         barsUptrend: resolvedChartColors.barsUptrend,
         barsDowntrend: resolvedChartColors.barsDowntrend,
         lineBody: resolvedChartColors.lineBody,
       }),
     [
-      chartType,
+      chartVisualType,
       resolvedChartColors.barsDowntrend,
       resolvedChartColors.barsUptrend,
       resolvedChartColors.candlesDowntrend,

@@ -1,6 +1,6 @@
 {
   "name": "rtx5-mobile-app-tcp",
-  "version": "1.1.68",
+  "version": "1.1.69",
   "main": "expo-router/entry",
   "scripts": {
     "start": "node ./scripts/android/start-dev-client-usb.js --go --tunnel",

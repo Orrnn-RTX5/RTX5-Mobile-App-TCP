@@ -497,8 +497,8 @@ test('settings, trade, and history screens pause work when another screen is foc
   assert.match(tradePositionRowSource, /active\?: boolean/);
   assert.doesNotMatch(tradePositionRowSource, /liveQuote\?: Partial<QuoteItem>|liveQuoteOverride/);
   assert.match(tradePositionRowSource, /const liveQuote = useLiveSymbolQuote\(item\.symbol, active, 0\)/);
-  assert.match(livePositionMetricsSource, /function resolveLivePositionPnlDecimals\(value: number\): number/);
-  assert.match(livePositionMetricsSource, /absValue < 1\) \{[\s\S]*return 5/);
+  assert.match(livePositionMetricsSource, /function resolveLivePositionPnlDecimals\(_?value: number\): number/);
+  assert.match(livePositionMetricsSource, /function resolveLivePositionPnlDecimals\(_?value: number\): number \{\s*return 2;\s*\}/);
   assert.match(tradePositionRowSource, /formatLivePositionPnl\(displayPnl\)/);
   assert.doesNotMatch(tradePositionRowSource, /fmt\.pnlPrecise\(displayPnl\)/);
   assert.doesNotMatch(tradePositionRowSource, /useLiveSymbolQuote\(item\.symbol\)/);

@@ -85,6 +85,9 @@ export type OverlayActionsProps = {
 
   // Optional callback invoked when the user taps the down-arrow circle button to Close Sell Positions.
   onCloseSell?: () => void;
+
+  // True when no open Sell positions exist so the Close Sell Positions button stays disabled.
+  closeSellDisabled?: boolean;
 };
 
 // Renders the animated right-hand swipe drawer containing up to 6 circular trade action buttons.
@@ -100,6 +103,7 @@ export function OverlayActions({
   onOpenChart,
   onBulk,
   onCloseSell,
+  closeSellDisabled = false,
 }: OverlayActionsProps) {
   // Retrieve the `t` translation helper for localized accessibility labels.
   const { t } = useTranslation();
@@ -241,22 +245,23 @@ export function OverlayActions({
       {onCloseSell && (
         <Pressable
           hitSlop={0}
-          disabled={overlayActionLocked}
+          disabled={overlayActionLocked || closeSellDisabled}
           onPress={onCloseSell}
           accessibilityRole="button"
           accessibilityLabel={t('Close Sell Positions')}
+          accessibilityState={{ disabled: overlayActionLocked || closeSellDisabled }}
           unstable_pressDelay={0}
           style={({ pressed }) => [
             styles.actionBtnContainer,
             styles.actionBtnPressable,
-            overlayActionLocked && styles.actionBtnDisabled,
+            (overlayActionLocked || closeSellDisabled) && styles.actionBtnDisabled,
             pressed && styles.actionBtnPressed,
           ]}
         >
           {/* Visual 38x38px circular button badge for Close Sell Positions. */}
           <View style={[styles.actionBtn, { backgroundColor: isDark ? T.glass1 : T.glass2, borderColor: T.border }]}>
-            {/* Down-arrow circle icon in primary theme text color. */}
-            <Ionicons name="arrow-down-circle-outline" size={20} color={T.text} />
+            {/* Down-arrow circle icon in primary theme text color (muted when disabled). */}
+            <Ionicons name="arrow-down-circle-outline" size={20} color={closeSellDisabled ? T.textMuted : T.text} />
           </View>
         </Pressable>
       )}

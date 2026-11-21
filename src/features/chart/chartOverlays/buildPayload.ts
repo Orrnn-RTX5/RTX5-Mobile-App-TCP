@@ -521,9 +521,8 @@ export const buildChartOverlayPayload = ({
         ? resolvedLiveQuote.ask
         : (typeof liveAsk === 'number' && Number.isFinite(liveAsk) && liveAsk > 0 ? liveAsk : undefined);
 
-    // Shows an SL/TP price with the symbol's number of decimals when known.
-    const digits = priceDigits ?? resolvedLiveQuote?.digits;
-    const formatLevel = (price: number) => Number.isInteger(digits) && digits! >= 0 && digits! <= 10 ? price.toFixed(digits) : String(price);
+    // Shows an SL/TP price with 2 decimal places across all symbols.
+    const formatLevel = (price: number) => (Number.isFinite(price) ? price.toFixed(2) : String(price));
 
     // Data for the close/modify control on the line. Only when the chart knows the login session.
     // Modifying is turned off with a reason when the server forbids it, or when the trade id

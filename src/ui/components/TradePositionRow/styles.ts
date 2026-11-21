@@ -14,10 +14,10 @@
 //    Left column stacks `#ticketId`, `SYMBOL + buy/sell badge + volume`, and
 //    `openPrice -> livePrice` along one shared left edge; right column stacks
 //    live tabular P/L and open timestamp; bottom pill row shows active SL/TP.
-// 3. Expanded 2x3 Details Grid (`expandedSection`, `detailGrid`, `detailCell`,
-//    `detailLabel`, `detailValue`, `limitsValue`, `modBadge`, `modBadgeIcon`):
-//    Revealed on tap; lays out two 3-column rows for `Limits`, `OPEN`, `Swap`,
-//    `Ticket`, `Point size`, and `Leverage`.
+// 3. Expanded 2x2 Details Grid (`expandedSection`, `detailGrid`, `detailGridLast`,
+//    `detailCell`, `detailLabel`, `detailValue`, `limitsValue`, `modBadge`, `modBadgeIcon`):
+//    Revealed on tap; lays out two 2-column rows for `Limits`, `OPEN`, `Swap`,
+//    and `Ticket`.
 // 4. Swipe-to-Reveal Action Drawer (`overlayMenu`, `actionBtnContainer`,
 //    `actionBtnPressable`, `actionBtn`, `actionBtnPressed`, `actionBtnDisabled`):
 //    270px right-anchored overlay holding up to six 44x44px touch targets with
@@ -412,22 +412,33 @@ export const tradePositionRowStyles = StyleSheet.create({
     borderTopWidth: 1,
   },
 
-  // Single 3-column horizontal row inside the expanded details section (2 rows total).
+  // Single 2-column horizontal row inside the expanded details section (2 rows total).
   detailGrid: {
-    // Lay out the 3 detail cells side by side horizontally.
+    // Lay out the 2 detail cells side by side horizontally.
     flexDirection: 'row',
 
-    // 8px vertical spacing below each 3-column grid row.
+    // Horizontal spacing separating the 2 columns so values never collide.
+    gap: 12,
+
+    // 8px vertical spacing below each 2-column grid row.
     marginBottom: 8,
   },
 
-  // Individual column cell inside `detailGrid` (each takes 1/3 of the row width).
-  detailCell: {
-    // Equal 1/3 width share across the 3 columns.
-    flex: 1,
+  // Removes trailing bottom margin on the final row of the expanded details grid.
+  detailGridLast: {
+    marginBottom: 0,
   },
 
-  // Uppercase muted caption above each expanded metric (e.g., "LIMITS", "OPEN", "SWAP", "TICKET", "POINT SIZE", "LEVERAGE").
+  // Individual column cell inside `detailGrid` (each takes 1/2 of the row width).
+  detailCell: {
+    // Equal 1/2 width share across the 2 columns.
+    flex: 1,
+
+    // Allow text children to shrink cleanly inside flex columns.
+    minWidth: 0,
+  },
+
+  // Uppercase muted caption above each expanded metric (e.g., "LIMITS", "OPEN", "SWAP", "TICKET").
   detailLabel: {
     // Compact 10px caption font size.
     fontSize: 10,

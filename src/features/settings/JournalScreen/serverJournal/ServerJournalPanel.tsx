@@ -288,6 +288,17 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     if (!journal.isRefreshing) setIsPullRefreshing(false);
   }, [journal.isRefreshing]);
 
+  // Immediately refresh the server journal whenever a new local trade telemetry
+  // sample lands while Journal is open so users do not wait for the next poll.
+  const prevLatencySampleCountRef = useRef(latencySamples.length);
+  useEffect(() => {
+    const prevCount = prevLatencySampleCountRef.current;
+    prevLatencySampleCountRef.current = latencySamples.length;
+    if (isScreenFocused && isAuthenticated && latencySamples.length > prevCount) {
+      journal.manualRefresh();
+    }
+  }, [isAuthenticated, isScreenFocused, journal.manualRefresh, latencySamples.length]);
+
   // Jumps the log table to its newest edge without animation so incoming rows stay visible.
   const scrollJournalListToNewest = useCallback((newestAtTop = true) => {
     if (newestAtTop) {
@@ -368,35 +379,15 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   }, [canRefresh, journal]);
 
   // Renders one fixed-height monospace log row with Time, Code, Type, Source, Latency, and Message columns.
-  const renderRow = useCallback(({ item }: { item: JournalLogEntry }) => {
-    const tone = journalTypeTone(item);
-    const toneColor = tone === 'strong' ? palette.typeStrong : tone === 'faint' ? palette.typeFaint : palette.typeMuted;
-    const isError = item.code !== 0;
-    const code = formatJournalCode(item);
-    const type = formatJournalType(item).toUpperCase();
-    const latencyText = formatLatency(item.latency_ms);
-    const hasLatency = item.latency_ms !== undefined;
-
-    return (
-      <Pressable
-        style={({ pressed }) => [styles.tableRow, { height: rowHeight }, pressed && styles.rowPressed]}
-        onPress={() => setDetailRow(item)}
-        latencyLabel="journal.row.detail"
-        accessibilityRole="button"
-      >
-        <Text numberOfLines={1} style={[styles.cell, styles.colTime]}>{formatJournalTableDateTime(item)}</Text>
-        <Text numberOfLines={1} style={[styles.cell, styles.colCode, styles.codeCell, isError && styles.errorText]}>{code}</Text>
-        <Text numberOfLines={1} style={[styles.cell, styles.colType, { color: toneColor }]}>{type}</Text>
-        <Text numberOfLines={1} style={[styles.cell, styles.colSource, styles.sourceCell]}>{item.source}</Text>
-        <Text numberOfLines={1} style={[styles.cell, styles.colLatency, hasLatency ? styles.latencyValueText : styles.latencyEmptyText]}>
-          {latencyText}
-        </Text>
-        <Text numberOfLines={1} style={[styles.cell, styles.colMessage, { color: isError ? palette.errorText : toneColor }]}>
-          {formatJournalMessage(item)}
-        </Text>
-      </Pressable>
-    );
-  }, [palette, rowHeight, styles]);
+  const renderRow = useCallback(({ item }: { item: JournalLogEntry }) => (
+    <JournalTableRow
+      item={item}
+      palette={palette}
+      rowHeight={rowHeight}
+      styles={styles}
+      onSelect={setDetailRow}
+    />
+  ), [palette, rowHeight, styles]);
 
   // Precomputes fixed row offsets so the virtualized list can jump to top or scroll quickly without measuring.
   const getItemLayout = useCallback((_: ArrayLike<JournalLogEntry> | null | undefined, index: number) => ({
@@ -427,6 +418,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
       <Pressable
         style={[styles.refreshButton, !canRefresh && styles.refreshDisabled]}
         onPress={journal.manualRefresh}
+        activateOnPressIn
+        unstable_pressDelay={0}
         disabled={!canRefresh}
         latencyLabel="journal.refresh"
         accessibilityRole="button"
@@ -670,8 +663,9 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             renderItem={renderRow}
             keyExtractor={keyExtractor}
             getItemLayout={getItemLayout}
-            initialNumToRender={20}
-            maxToRenderPerBatch={24}
+            initialNumToRender={18}
+            maxToRenderPerBatch={16}
+            updateCellsBatchingPeriod={16}
 
             // Hidden, the retained list keeps only its first screen of rows:
             // enough for a complete reveal, without holding (and re-theming)
@@ -692,7 +686,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             ListEmptyComponent={<Text style={styles.emptyText}>{t('No journal entries for the selected filters')}</Text>}
             refreshControl={(
               <RefreshControl
-                refreshing={isPullRefreshing}
+                refreshing={isPullRefreshing && journal.isRefreshing}
                 onRefresh={handlePullRefresh}
                 tintColor={palette.loadingText}
                 colors={[palette.chipActiveBg]}
@@ -715,6 +709,50 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
         <JournalRowDetail row={detailRow} onClose={() => setDetailRow(null)} styles={styles} t={t} bottomInset={bottomInset} />
       ) : null}
     </View>
+  );
+});
+
+// Memoized fixed-height monospace log row so refresh spinner toggles do not
+// re-render every mounted row in the FlatList.
+const JournalTableRow = React.memo(function JournalTableRow({
+  item,
+  palette,
+  rowHeight,
+  styles,
+  onSelect,
+}: {
+  item: JournalLogEntry;
+  palette: JournalPalette;
+  rowHeight: number;
+  styles: ReturnType<typeof makeStyles>;
+  onSelect: (row: JournalLogEntry) => void;
+}) {
+  const tone = journalTypeTone(item);
+  const toneColor = tone === 'strong' ? palette.typeStrong : tone === 'faint' ? palette.typeFaint : palette.typeMuted;
+  const isError = item.code !== 0;
+  const code = formatJournalCode(item);
+  const type = formatJournalType(item).toUpperCase();
+  const latencyText = formatLatency(item.latency_ms);
+  const hasLatency = item.latency_ms !== undefined;
+
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.tableRow, { height: rowHeight }, pressed && styles.rowPressed]}
+      onPress={() => onSelect(item)}
+      latencyLabel="journal.row.detail"
+      accessibilityRole="button"
+    >
+      <Text numberOfLines={1} style={[styles.cell, styles.colTime]}>{formatJournalTableDateTime(item)}</Text>
+      <Text numberOfLines={1} style={[styles.cell, styles.colCode, styles.codeCell, isError && styles.errorText]}>{code}</Text>
+      <Text numberOfLines={1} style={[styles.cell, styles.colType, { color: toneColor }]}>{type}</Text>
+      <Text numberOfLines={1} style={[styles.cell, styles.colSource, styles.sourceCell]}>{item.source}</Text>
+      <Text numberOfLines={1} style={[styles.cell, styles.colLatency, hasLatency ? styles.latencyValueText : styles.latencyEmptyText]}>
+        {latencyText}
+      </Text>
+      <Text numberOfLines={1} style={[styles.cell, styles.colMessage, { color: isError ? palette.errorText : toneColor }]}>
+        {formatJournalMessage(item)}
+      </Text>
+    </Pressable>
   );
 });
 

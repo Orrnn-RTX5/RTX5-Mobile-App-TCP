@@ -365,6 +365,60 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   );
 });
 
+// The Quotes-only symbol sheet renders a single floating frosted-glass translucent card for both
+// light and dark themes (top handle pill, leading icons, sharp unblurred full-screen backdrop that
+// dismisses on tap outside, no Cancel button below, native blur inside the card only) without
+// changing the shared ActionSheet used by other screens.
+test('quotes symbol action sheet renders a Quotes-only translucent frosted-glass UI for light and dark themes', () => {
+  const quotesSource = readQuotesSource();
+  const sheetSource = readQuotesSymbolActionSheetSource();
+  const tabsLayoutSource = readFileSync(
+    resolve(process.cwd(), 'app/(tabs)/_layout.tsx'),
+    'utf8',
+  );
+  const sharedActionSheetStyles = readFileSync(
+    resolve(process.cwd(), 'src/ui/components/ActionSheet/styles.ts'),
+    'utf8',
+  );
+
+  // Uses expo-blur + expo-linear-gradient locally and never pulls in the shared ActionSheet styles.
+  assert.match(sheetSource, /import \{ BlurView, type BlurTint \} from 'expo-blur'/);
+  assert.match(sheetSource, /import \{ LinearGradient \} from 'expo-linear-gradient'/);
+  assert.doesNotMatch(
+    sheetSource,
+    /ui\/components\/ActionSheet\/styles|makeActionSheetStyles/,
+    'the Quotes translucent sheet owns its glass styling independently of the shared ActionSheet',
+  );
+
+  // Tabs layout supplies the Android BlurTargetView ref exclusively for the Quotes action sheet.
+  assert.match(sheetSource, /export const quotesSymbolActionSheetBlurTargetRef = createRef/);
+  assert.match(tabsLayoutSource, /import \{ BlurTargetView \} from 'expo-blur'/);
+  assert.match(tabsLayoutSource, /<BlurTargetView ref=\{quotesSymbolActionSheetBlurTargetRef\} style=\{styles\.root\}>/);
+
+  // Light and dark Liquid Glass definitions (Fresnel rim, even crystal blur, zero white top haze), top drag pill, leading icons, tap-outside transparent backdrop dismiss, and NO Cancel button below.
+  assert.match(sheetSource, /systemUltraThinMaterialDark/);
+  assert.match(sheetSource, /systemUltraThinMaterialLight/);
+  assert.match(sheetSource, /dimezisBlurView/);
+  assert.match(sheetSource, /testID="quotes-symbol-action-sheet-liquid-rim"/);
+  assert.doesNotMatch(sheetSource, /topSpecularBand|bottomCausticBand/);
+  assert.match(sheetSource, /testID="quotes-symbol-action-sheet-handle"/);
+  assert.match(sheetSource, /testID="quotes-symbol-action-sheet-card"/);
+  assert.doesNotMatch(sheetSource, /quotes-symbol-action-sheet-cancel/);
+  assert.match(sheetSource, /backdropColor: 'transparent'/);
+  assert.match(sheetSource, /latencyLabel="quotes\.symbolSheet\.backdrop\.close"/);
+  assert.match(sheetSource, /onPress=\{finishAnimatedClose\}/);
+  assert.match(sheetSource, /action\.icon \? \(/);
+
+  // Quotes configs supply outline action icons.
+  assert.match(quotesSource, /icon: 'add-circle-outline'/);
+  assert.match(quotesSource, /icon: 'stats-chart-outline'/);
+  assert.match(quotesSource, /icon: 'document-text-outline'/);
+  assert.match(quotesSource, /icon: 'eye-off-outline'/);
+
+  // Shared ActionSheet styles remain untouched (no BlurView glass bleed into other screens).
+  assert.doesNotMatch(sharedActionSheetStyles, /BlurView|dimezisBlurView/);
+});
+
 // The Properties screen first shows its light shell and builds the full content only when ready;
 // Back reacts on press-in, shows a cover, and goes back after a frame. Full Chart loads the
 // history and switches symbol before showing the chart, and never opens a second copy of the tabs.

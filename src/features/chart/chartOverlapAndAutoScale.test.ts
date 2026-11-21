@@ -137,6 +137,24 @@ test('compiled CH_HTML clusters overlapping live trades with exact traded lot si
   assert.equal(microClusters[0]?.clusterSideText, 'BUY 0.0003 (×3)');
   assert.equal(microClusters[0]?.clusterValueText, '+0.60 USD');
 
+  // 2b. Mixed overlapping BUY + SELL trades keep the clean (×N) bracket format + live P/L,
+  //     and NEVER display "10 TRADES" on the trade price line.
+  const mixedItems = Array.from({ length: 10 }, (_, i) => ({
+    id: `open-${4000 + i}`,
+    paneVisible: true,
+    y: 250 + (i % 4) * 1.1,
+    labelSideText: i % 2 === 0 ? 'BUY 0.01' : 'SELL 0.01',
+    positionSide: i % 2 === 0 ? 'buy' : 'sell',
+    positionVolume: 0.01,
+    labelValueText: i % 2 === 0 ? '+2.00 USD' : '-1.00 USD',
+  }));
+  const mixedClusters = resolveClusters(mixedItems, mixedItems.map((item) => Math.round(item.y - 16)));
+  assert.equal(mixedClusters[0]?.isCluster, true);
+  assert.equal(mixedClusters[0]?.clusterSideText, '0.10 (×10)');
+  assert.doesNotMatch(String(mixedClusters[0]?.clusterSideText ?? ''), /TRADES/i);
+  assert.equal(mixedClusters[0]?.clusterValueText, '+5.00 USD');
+  assert.doesNotMatch(CH_HTML, /TRADES\s*'\s*\+\s*lotLabel/);
+
   // 3. Live tick P/L update updates the clustered leader sum dynamically (including commas & Unicode minus).
   sandbox._overlayPayload = {
     priceLines: [
@@ -671,4 +689,273 @@ test('closing positions (Close All / Profit / Loss / single) removes chart lines
   // Verify bulk close flows use single-batch atomic removal.
   const closeFlowSource = readSource('src/features/trade/closePositionFlow.ts');
   assert.match(closeFlowSource, /beginOptimisticCloseBatch\(/);
+});
+
+test('BTCUSD and wide-span instruments are not crushed to $5/tick on Reset Chart or default scale capping', () => {
+  const capBlock = extractSlice(
+    CH_HTML,
+    'var DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP =',
+    'function resolveMarketAnchoredVisiblePriceRange(',
+  );
+
+  // Build sandbox for BTCUSD (~56,000 with $700 candle span)
+  const btcSandbox: Record<string, any> = {
+    RIGHT_PRICE_SCALE_FALLBACK_LABEL_HEIGHT: 18,
+    lastLivePrice: 55750,
+    lastRawSeriesData: [{ close: 55750, low: 55400, high: 56100 }],
+    normalizePriceRange: (r: any) => (r && r.to > r.from ? { from: r.from, to: r.to } : null),
+    isValidPriceRange: (r: any) => Boolean(r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.to > r.from),
+    getPriceRangeSpan: (r: any) => r.to - r.from,
+    resolveFallbackPlotMetrics: () => ({ plotHeight: 600, paneHeight: 600 }),
+    resolveRightPriceScaleFallbackLabelCount: () => 23,
+    getRightPriceScaleApi: () => ({ options: () => ({ scaleMargins: { top: 0, bottom: 0.34 } }) }),
+    getVisibleBackendCandleBars: () => [{ close: 55750, low: 55400, high: 56100 }],
+    getBarPriceCenter: (b: any) => b.close,
+    isMarketPriceNearRange: () => true,
+    getMarketPriceBadgeValues: () => [55750],
+    resolvePriceRangeFromBars: (bars: any[]) => ({
+      from: Math.min(...bars.map((b) => b.low)),
+      to: Math.max(...bars.map((b) => b.high)),
+    }),
+    resolveVisibleCandleDataPriceRange: () => ({ from: 55400, to: 56100 }),
+  };
+
+  runInNewContext(capBlock, btcSandbox);
+  const btcResult = btcSandbox.capDefaultPriceRangeToMaxLabelGap({ from: 55350, to: 56150 });
+  assert.equal(btcResult.from, 55350);
+  assert.equal(btcResult.to, 56150);
+
+  // Verify sub-$6k XAUUSD outlier range still gets capped to max label gap when candles fit.
+  const xauSandbox: Record<string, any> = {
+    ...btcSandbox,
+    lastLivePrice: 2700,
+    lastRawSeriesData: [{ close: 2700, low: 2692, high: 2708 }],
+    getVisibleBackendCandleBars: () => [{ close: 2700, low: 2692, high: 2708 }],
+    resolveVisibleCandleDataPriceRange: () => ({ from: 2692, to: 2708 }),
+  };
+  runInNewContext(capBlock, xauSandbox);
+  const xauResult = xauSandbox.capDefaultPriceRangeToMaxLabelGap({ from: 2500, to: 2900 });
+  assert.ok(xauResult.to - xauResult.from < 120, 'XAUUSD M1 outlier range should still cap cleanly');
+
+  // Verify fallback ticks do NOT force $5 ticks when rawStep is large (BTCUSD ~$36/tick).
+  assert.match(
+    CH_HTML,
+    /rawStep >= DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP \* 0\.96 &&\s*rawStep <= DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP \* 1\.08/,
+  );
+
+  // Verify resetChartVerticalScale clears cached state and applies a freshly computed visible range.
+  assert.match(
+    CH_HTML,
+    /function resetChartVerticalScale\(\) \{[\s\S]*clearFreshSeriesVerticalCenterState\(\);[\s\S]*clearManualPriceScaleState\(\);[\s\S]*enableRightPriceAutoScale\(\);[\s\S]*setRecoveredRightPriceRange\(resetRange\);[\s\S]*scheduleOverlayPriceScaleLock\(true\);/,
+  );
+});
+
+test('wrong-side position SL/TP drags detect invalid side and immediately revert the WebView line', () => {
+  const stopHelperBlock = extractSlice(
+    CH_HTML,
+    'function isWrongSidePositionStopDrag(',
+    'function pickOpenPositionOverlayLineAtY(',
+  );
+
+  let refreshedCount = 0;
+  let removedHandleCalls = 0;
+  const appliedHandlePrices: number[] = [];
+  const sandbox: Record<string, any> = {
+    lastLivePrice: 56000,
+    lastAskPrice: 56015,
+    activeTradeLineDrag: null,
+    series: {
+      removePriceLine: () => { removedHandleCalls += 1; },
+    },
+    _overlayPayload: {
+      priceLines: [
+        { id: 'open-77', price: 55900, positionSide: 'buy', labelSideText: 'BUY 0.01' },
+        { id: 'sl-77', price: 56100, dragKey: 'position-stop:sl:77' },
+        { id: 'open-88', price: 56100, positionSide: 'sell', labelSideText: 'SELL 0.01' },
+        { id: 'tp-88', price: 56200, dragKey: 'position-stop:tp:88' },
+      ],
+    },
+    _appliedOverlayPayload: {
+      priceLines: [
+        { id: 'open-77', price: 55900, positionSide: 'buy', labelSideText: 'BUY 0.01' },
+        { id: 'sl-77', price: 56100, dragKey: 'position-stop:sl:77' },
+        { id: 'open-88', price: 56100, positionSide: 'sell', labelSideText: 'SELL 0.01' },
+        { id: 'tp-88', price: 56200, dragKey: 'position-stop:tp:88' },
+      ],
+    },
+    _overlayPriceLinesByDragKey: {
+      'position-stop:sl:77': {
+        line: { price: 56100 },
+        handle: { applyOptions: (opts: any) => appliedHandlePrices.push(opts.price) },
+      },
+      'position-stop:tp:88': {
+        line: { price: 56200 },
+        handle: { applyOptions: (opts: any) => appliedHandlePrices.push(opts.price) },
+      },
+    },
+    syncOverlayPayloadDragLinePrice: (dragKey: string, price: number) => {
+      sandbox._overlayPayload.priceLines = sandbox._overlayPayload.priceLines.map((ln: any) =>
+        ln.dragKey === dragKey ? { ...ln, price } : ln,
+      );
+    },
+    refreshOverlayDomLabels: () => { refreshedCount += 1; },
+    window: {},
+  };
+
+  runInNewContext(stopHelperBlock, sandbox);
+
+  // BUY position with live Bid=56000: SL above Bid (56100) is wrong side; SL below Bid (55950, even above entry 55900!) is valid.
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:sl:77', 56100), true);
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:sl:77', 55950), false);
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:tp:77', 55950), true);
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:tp:77', 56150), false);
+
+  // SELL position with live Ask=56015: TP above Ask (56200) is wrong side; SL below entry but above Ask (56050) is valid.
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:tp:88', 56200), true);
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:tp:88', 55900), false);
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:sl:88', 56050), false);
+  assert.equal(sandbox.isWrongSidePositionStopDrag('position-stop:sl:88', 55900), true);
+
+  // Reverting to a valid broker fallback price snaps the line back immediately.
+  sandbox.revertOverlayPositionStopDragLine('position-stop:sl:77', 55800);
+  assert.equal(
+    sandbox._overlayPayload.priceLines.find((ln: any) => ln.dragKey === 'position-stop:sl:77')?.price,
+    55800,
+  );
+  assert.deepEqual(appliedHandlePrices, [55800]);
+
+  // Reverting with fallback 0 removes a rejected synthetic hold line immediately.
+  sandbox.revertOverlayPositionStopDragLine('position-stop:tp:88', 0);
+  assert.equal(
+    sandbox._overlayPayload.priceLines.find((ln: any) => ln.dragKey === 'position-stop:tp:88'),
+    undefined,
+  );
+  assert.equal(removedHandleCalls, 1);
+  assert.equal(refreshedCount, 2);
+});
+
+test('chart tap radial menu uses application theme colors instead of blue', () => {
+  const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const radialSource = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+
+  const radialStart = nativeChartSource.indexOf('<ChartTapRadialMenu');
+  const radialEnd = nativeChartSource.indexOf('/>', radialStart);
+  assert.notEqual(radialStart, -1);
+  assert.notEqual(radialEnd, -1);
+  const radialJsx = nativeChartSource.slice(radialStart, radialEnd);
+
+  assert.match(nativeChartSource, /const RADIAL_MENU_RING_COLOR = isDark \? T\.bgSecondary : T\.bg;/);
+  assert.match(radialJsx, /accentColor=\{RADIAL_MENU_RING_COLOR\}\s*mutedColor=\{T\.text\}/);
+  assert.doesNotMatch(radialJsx, /accentColor=\{BLUE\}/);
+  assert.doesNotMatch(radialSource, /#2962FF|#347DFF|#2563EB/i);
+  assert.match(radialSource, /\{\s*color:\s*mutedColor\s*\}/);
+});
+
+test('right price scale renders full distinct labels across every symbol and timeframe (including Forex M1 and flat candles)', () => {
+  const tickBlock = extractSlice(
+    CH_HTML,
+    'function resolveRightPriceScaleFallbackConfiguredDecimals()',
+    'function renderFallbackRightPriceScaleLabels()',
+  );
+  const brokerPriceBlock = extractSlice(
+    CH_HTML,
+    'function formatChartBrokerPrice(value)',
+    'var lastBrokerPriceStep =',
+  );
+
+  const runScenario = (params: {
+    range: { from: number; to: number } | null;
+    lastDisplayDecimals: number;
+    lastRawSeriesData: Array<{ open: number; high: number; low: number; close: number }>;
+  }) => {
+    const sandbox: Record<string, any> = {
+      series: {},
+      lastRawSeriesData: params.lastRawSeriesData,
+      lastDisplayDecimals: params.lastDisplayDecimals,
+      RIGHT_PRICE_SCALE_FALLBACK_MIN_LABELS: 7,
+      RIGHT_PRICE_SCALE_FALLBACK_MAX_LABELS: 30,
+      RIGHT_PRICE_SCALE_FALLBACK_TARGET_LABEL_GAP_PX: 30,
+      RIGHT_PRICE_SCALE_FALLBACK_LABEL_HEIGHT: 17,
+      RIGHT_PRICE_SCALE_FALLBACK_NICE_FRACTIONS: [1, 2, 2.5, 5, 10],
+      DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP: 5,
+      manualPriceScaleRangeActive: false,
+      verticalPricePanGestureActive: false,
+      isManualVerticalPanRangeLocked: () => false,
+      resolveFallbackPlotMetrics: () => ({
+        chartWidth: 400,
+        paneWidth: 332,
+        plotTop: 0,
+        plotHeight: 600,
+        leftAxisWidth: 0,
+        rightAxisWidth: 68,
+      }),
+      resolveRightPriceScaleFallbackRange: () => params.range,
+      isValidPriceRange: (r: any) => Boolean(r && Number.isFinite(r.from) && Number.isFinite(r.to) && r.to !== r.from),
+      normalizePriceRange: (r: any) => (r.from < r.to ? { from: r.from, to: r.to } : { from: r.to, to: r.from }),
+      getPriceRangeSpan: (r: any) => Math.abs(r.to - r.from),
+      getRightPriceScaleApi: () => ({ options: () => ({ invertScale: false }) }),
+      resolveRightPriceScaleFallbackDataDecimals: () => params.lastDisplayDecimals,
+      countRightPriceScaleFallbackDecimalPlaces: () => params.lastDisplayDecimals,
+    };
+
+    runInNewContext(`${brokerPriceBlock}\n${tickBlock}`, sandbox);
+    return sandbox.resolveRightPriceScaleFallbackTicks() as Array<{ price: number; text: string; y: number }>;
+  };
+
+  // 1. AUDCAD M1 (tight 0.0034 Forex span that previously collapsed to a single "0.95" label)
+  const audcadM1 = runScenario({
+    range: { from: 0.9498, to: 0.9532 },
+    lastDisplayDecimals: 5,
+    lastRawSeriesData: [{ open: 0.951, high: 0.953, low: 0.95, close: 0.9512 }],
+  });
+  assert.ok(audcadM1.length >= 15, `AUDCAD M1 must show full right price scale, got ${audcadM1.length}`);
+  assert.equal(new Set(audcadM1.map((t) => t.text)).size, audcadM1.length);
+
+  // 2. EURUSD M1 (tight 0.0015 Forex span)
+  const eurusdM1 = runScenario({
+    range: { from: 1.118, to: 1.1195 },
+    lastDisplayDecimals: 5,
+    lastRawSeriesData: [{ open: 1.1185, high: 1.1192, low: 1.1182, close: 1.1187 }],
+  });
+  assert.ok(eurusdM1.length >= 15, `EURUSD M1 must show full right price scale, got ${eurusdM1.length}`);
+  assert.equal(new Set(eurusdM1.map((t) => t.text)).size, eurusdM1.length);
+
+  // 3. USDJPY M1 (tight 0.04 JPY span)
+  const usdjpyM1 = runScenario({
+    range: { from: 154.12, to: 154.16 },
+    lastDisplayDecimals: 3,
+    lastRawSeriesData: [{ open: 154.13, high: 154.155, low: 154.125, close: 154.14 }],
+  });
+  assert.ok(usdjpyM1.length >= 15, `USDJPY M1 must show full right price scale, got ${usdjpyM1.length}`);
+  assert.equal(new Set(usdjpyM1.map((t) => t.text)).size, usdjpyM1.length);
+
+  // 4. BTCUSD M1 (wide span stays strictly 2 decimals)
+  const btcusdM1 = runScenario({
+    range: { from: 57425.96, to: 58019.07 },
+    lastDisplayDecimals: 2,
+    lastRawSeriesData: [{ open: 57589.74, high: 57599.36, low: 57568.53, close: 57568.53 }],
+  });
+  assert.ok(btcusdM1.length >= 15);
+  for (const tick of btcusdM1) {
+    assert.match(tick.text, /^\d+\.\d{2}$/);
+  }
+
+  // 5. AUDCAD W1/MN (wide Forex span uses strictly 2 decimals)
+  const audcadW1 = runScenario({
+    range: { from: 0.85, to: 1.1 },
+    lastDisplayDecimals: 5,
+    lastRawSeriesData: [{ open: 0.92, high: 0.96, low: 0.91, close: 0.95 }],
+  });
+  assert.ok(audcadW1.length >= 15);
+  for (const tick of audcadW1) {
+    assert.match(tick.text, /^\d+\.\d{2}$/);
+  }
+
+  // 6. Flat / degenerate candles (null range) still render a full price scale
+  const flatMarket = runScenario({
+    range: null,
+    lastDisplayDecimals: 5,
+    lastRawSeriesData: [{ open: 0.9512, high: 0.9512, low: 0.9512, close: 0.9512 }],
+  });
+  assert.ok(flatMarket.length >= 15, `Flat candles must still render a full right price scale, got ${flatMarket.length}`);
 });

@@ -7,18 +7,18 @@
 // Main UI responsibilities:
 // 1. Scoped Live Tick & Ledger Updates:
 //    Each visible row subscribes directly to its own symbol's live WebSocket
-//    quote stream (`useLiveSymbolQuote`), instrument metadata (`useInstrumentMeta`),
-//    and live position entry (`usePositionsState`) so only the affected card
-//    updates on a market tick instead of re-rendering the entire list.
+//    quote stream (`useLiveSymbolQuote`) and live position entry
+//    (`usePositionsState`) so only the affected card updates on a market tick
+//    instead of re-rendering the entire list.
 // 2. Collapsed Position Card Header:
 //    Displays `#ticketId`, uppercase symbol, color-coded `buy` (blue) / `sell`
 //    (red) pill badge, lot volume, `openPrice -> livePrice` progression,
 //    profit/loss in green (`T.trading.profit`) or red (`T.trading.loss`),
 //    broker open timestamp, and optional inline `SL` / `TP` badges.
-// 3. Tap-to-Expand 2x3 Details Grid & Long-Press Menu:
-//    Tapping the card smoothly expands (`LayoutAnimation`) a 6-cell grid showing
-//    `Limits` (tappable to Modify SL/TP), `OPEN` price, `Swap`, `Ticket` ID,
-//    `Point size`, and `Leverage`. Long-pressing opens the position menu sheet.
+// 3. Tap-to-Expand 2x2 Details Grid & Long-Press Menu:
+//    Tapping the card smoothly expands (`LayoutAnimation`) a 4-cell grid showing
+//    `Limits` (tappable to Modify SL/TP), `OPEN` price, `Swap`, and `Ticket` ID.
+//    Long-pressing opens the position menu sheet.
 // 4. Cross-Platform Swipe-to-Reveal Action Drawer:
 //    Uses Reanimated `translateX` (`0` = open, `270` = closed) driven by
 //    `Gesture.Pan()` on Android/Web and a capture-phase `PanResponder` on iOS
@@ -78,9 +78,6 @@ import { useIsDarkTheme } from '../../../state/themeMode';
 // Per-symbol WebSocket live quote hook (zero-throttle `commitIntervalMs = 0` for visible rows).
 import { useLiveSymbolQuote } from '../../../query/websocket';
 
-// React Query hook fetching backend instrument specification metadata (digits, point size) for a symbol.
-import { useInstrumentMeta } from '../../../query/instruments';
-
 // Helper resolving the active account's trading login string.
 import { resolveTradingLoginString } from '../../../state/tradingLogin';
 
@@ -119,9 +116,6 @@ import { OverlayActions } from './OverlayActions';
 // Co-located StyleSheet rules for the position row card, expanded grid, and swipe drawer.
 import { tradePositionRowStyles as styles } from './styles';
 
-// Utilities to resolve and format the symbol's backend point size for the expanded `Point size` cell.
-import { formatPointSize, resolveTradePositionPointValue } from '../../../utils/pricePoint';
-
 
 // Pure helper: returns the first positive finite number from `values`, or `undefined`.
 function resolveFiniteTradeDetailNumber(...values: Array<number | null | undefined>): number | undefined {
@@ -130,24 +124,6 @@ function resolveFiniteTradeDetailNumber(...values: Array<number | null | undefin
     Number.isFinite(value) &&
     value > 0
   ));
-}
-
-// Pure helper: formats a numeric trade detail value for display in the expanded grid, or `'--'` when unavailable.
-function formatTradeDetailNumber(value: number | null | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return '--';
-  }
-
-  if (Number.isInteger(value)) {
-    return String(value);
-  }
-
-  const abs = Math.abs(value);
-  const decimals = abs > 0 && abs < 1
-    ? Math.min(10, Math.max(2, Math.ceil(-Math.log10(abs)) + 2))
-    : 4;
-
-  return value.toFixed(decimals).replace(/0+$/, '').replace(/\.$/, '');
 }
 
 // Pure helper: formats a live traded lot size with at least 2 decimals while
@@ -166,12 +142,6 @@ function formatTradePositionLotSize(value: number | null | undefined): string {
   }
 
   return rounded.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
-}
-
-// Formats account leverage as `"1:<leverage>"` (e.g., `"1:500"`) or `"--"` for the expanded `Leverage` cell.
-function formatTradeLeverage(value: number | null | undefined): string {
-  const leverage = resolveFiniteTradeDetailNumber(value);
-  return leverage !== undefined ? `1:${formatTradeDetailNumber(leverage)}` : '--';
 }
 
 // Formats a positive finite SL or TP price using `formatBackendPrice`, or returns `null` when unset (`0` / `null`).
@@ -219,10 +189,10 @@ function TradePositionRowComponent({
   onLongPress,
   onBulkPress,
   onCloseSellPress,
+  closeSellDisabled = false,
   pnlCurrency = 'USD',
   selected = false,
   active = true,
-  accountLeverage = null,
 }: {
   // Position snapshot for this row (id, symbol, side, volume, openPrice, sl, tp, swap, openTime, etc.).
   item: PositionItem;
@@ -239,6 +209,9 @@ function TradePositionRowComponent({
   // Optional callback for the Close Sell Positions button inside the swipe drawer.
   onCloseSellPress?: () => void;
 
+  // When true, disables the Close Sell Positions swipe action (for example when all open positions are Buy).
+  closeSellDisabled?: boolean;
+
   // Account currency code appended after the live P/L number (defaults to `'USD'`).
   pnlCurrency?: string;
 
@@ -247,9 +220,6 @@ function TradePositionRowComponent({
 
   // Whether the Trade screen and this row are currently visible/active for live WebSocket subscriptions.
   active?: boolean;
-
-  // Account leverage ratio (e.g., `500` for `1:500`) displayed in the expanded details grid.
-  accountLeverage?: number | null;
 }) {
   // Read the current theme color palette (`T`).
   const T = useTheme();
@@ -266,7 +236,7 @@ function TradePositionRowComponent({
   // True when this position is a LONG (`buy`) position; false when SHORT (`sell`).
   const isBuy = item.side === 'buy';
 
-  // Local UI state tracking whether the 2x3 bottom details grid (`Limits`, `OPEN`, `Swap`, etc.) is expanded.
+  // Local UI state tracking whether the 2x2 bottom details grid (`Limits`, `OPEN`, `Swap`, `Ticket`) is expanded.
   const [expanded, setExpanded] = useState(false);
 
   // Local UI state that disables swipe-drawer buttons briefly after a tap so the user cannot double-trigger actions.
@@ -448,9 +418,6 @@ function TradePositionRowComponent({
   // Visible trade rows commit directly on every symbol tick for MT5-like cadence.
   const liveQuote = useLiveSymbolQuote(item.symbol, active, 0);
 
-  // Fetch backend instrument metadata (point size, digits) for this position's symbol while the row is active.
-  const { data: instrumentMeta } = useInstrumentMeta(item.symbol, active);
-
   // Subscribe to this row's live backend position snapshot while active so
   // server-pushed P/L (`pnl`) and `currentPrice` updates render immediately
   // without frontend calculation or full FlatList re-renders.
@@ -461,22 +428,13 @@ function TradePositionRowComponent({
   // Resolve the current live mark price for the position (`Bid` for buy, `Ask` for sell, or backend `currentPrice`).
   const livePrice = resolveLivePositionPrice(livePosition, liveQuote);
 
-  // Resolve the authoritative backend point size from `instrumentMeta` or `liveQuote`.
-  const pointValue = resolveTradePositionPointValue({ instrumentMeta, liveQuote });
-
-  // Format the point size into a UI display string (e.g., `"0.00001"` or `"--"`).
-  const pointText = formatPointSize(pointValue);
-
-  // Format the account leverage ratio into a UI display string (e.g., `"1:500"` or `"--"`).
-  const leverageText = formatTradeLeverage(accountLeverage);
-
   // Format the position's Stop Loss and Take Profit into `"SL ... / TP ..."` for the expanded `Limits` cell.
   const limitsText = formatTradeLimits(item);
 
   // Resolve the live floating Profit/Loss number to display in the top-right of the card.
   const displayPnl = resolveLivePositionPnl(livePosition, liveQuote);
 
-  // Toggles the expanded 2x3 bottom details grid with a smooth ease-in-ease-out layout animation,
+  // Toggles the expanded 2x2 bottom details grid with a smooth ease-in-ease-out layout animation,
   // unless the touch moved as part of a vertical scroll or horizontal swipe gesture.
   const toggleExpand = () => {
     if (rowTouchStartRef.current?.moved) {
@@ -561,7 +519,7 @@ function TradePositionRowComponent({
           selected && { backgroundColor: T.glass1, borderColor: T.border },
         ]}
       >
-        {/* Main tappable card body: tap toggles the expanded 2x3 detail grid; long-press opens the position menu sheet.
+        {/* Main tappable card body: tap toggles the expanded 2x2 detail grid; long-press opens the position menu sheet.
             Touch movement tracking ensures vertical scroll drags on the card never trigger `toggleExpand`. */}
         <Pressable
           onTouchStart={(event) => {
@@ -693,9 +651,9 @@ function TradePositionRowComponent({
 
         {/* ── Expanded Details ── */}
         {expanded && (
-          // Expanded 2x3 metadata grid shown below a top divider when the card is tapped.
+          // Expanded 2x2 metadata grid shown below a top divider when the card is tapped.
           <View style={[styles.expandedSection, { borderTopColor: dividerColor }]}>
-            {/* Grid Row 1: Limits (SL/TP), OPEN price, and Swap. */}
+            {/* Grid Row 1: Limits (SL/TP) and OPEN price. */}
             <View style={styles.detailGrid}>
               {/* Cell 1: Tappable Stop Loss / Take Profit limits readout that opens Modify Position on release. */}
               <View style={styles.detailCell}>
@@ -720,7 +678,10 @@ function TradePositionRowComponent({
                   {formatBackendPrice(item.openPrice)}
                 </Text>
               </View>
+            </View>
 
+            {/* Grid Row 2: Swap and Ticket ID. */}
+            <View style={[styles.detailGrid, styles.detailGridLast]}>
               {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
               <View style={styles.detailCell}>
                 <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Swap</Text>
@@ -728,31 +689,12 @@ function TradePositionRowComponent({
                   {item.swap.toFixed(2)}
                 </Text>
               </View>
-            </View>
 
-            {/* Grid Row 2: Ticket ID, Point size, and Account Leverage. */}
-            <View style={styles.detailGrid}>
               {/* Cell 4: Position Ticket ID (`#id`). */}
               <View style={styles.detailCell}>
                 <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Ticket</Text>
                 <Text style={[styles.detailValue, { color: detailColor }]}>
                   #{item.id}
-                </Text>
-              </View>
-
-              {/* Cell 5: Instrument backend Point size (e.g., `0.00001`). */}
-              <View style={styles.detailCell}>
-                <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Point size</Text>
-                <Text style={[styles.detailValue, { color: detailColor }]}>
-                  {pointText}
-                </Text>
-              </View>
-
-              {/* Cell 6: Account Leverage ratio (e.g., `1:500`). */}
-              <View style={styles.detailCell}>
-                <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Leverage</Text>
-                <Text style={[styles.detailValue, { color: detailColor }]}>
-                  {leverageText}
                 </Text>
               </View>
             </View>
@@ -781,6 +723,7 @@ function TradePositionRowComponent({
               })}
               onBulk={onBulkPress ? () => runOverlayAction(onBulkPress) : undefined}
               onCloseSell={onCloseSellPress ? () => runOverlayAction(onCloseSellPress) : undefined}
+              closeSellDisabled={closeSellDisabled}
             />
           </View>
         ) : null}
@@ -789,15 +732,15 @@ function TradePositionRowComponent({
   );
 }
 
-// Memoized export that skips re-rendering the row unless its position object, active state, leverage, currency, or callbacks change.
+// Memoized export that skips re-rendering the row unless its position object, active state, currency, or callbacks change.
 export const TradePositionRow = memo(TradePositionRowComponent, (prev, next) => (
   prev.item === next.item &&
   prev.pnlCurrency === next.pnlCurrency &&
   prev.selected === next.selected &&
   prev.active === next.active &&
-  prev.accountLeverage === next.accountLeverage &&
   prev.onPress === next.onPress &&
   prev.onLongPress === next.onLongPress &&
   prev.onBulkPress === next.onBulkPress &&
-  prev.onCloseSellPress === next.onCloseSellPress
+  prev.onCloseSellPress === next.onCloseSellPress &&
+  prev.closeSellDisabled === next.closeSellDisabled
 ));

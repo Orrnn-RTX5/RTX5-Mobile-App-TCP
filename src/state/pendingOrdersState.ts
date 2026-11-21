@@ -106,16 +106,56 @@ export function upsertPendingOrder(owner: ActiveBrokerSessionOwnerStamp, order: 
 
 // Tombstones `ticket` for `owner.cacheNamespace` and removes it from `state.orders`.
 export function removePendingOrder(owner: ActiveBrokerSessionOwnerStamp, ticket: number): void {
-  if (!isActiveBrokerSessionOwnerStampCurrent(owner)) return;
-  const removed = removedFor(owner.cacheNamespace);
-  removed.add(ticket);
+  removePendingOrdersBatch(owner, [ticket]);
+}
 
-  // Cap per-namespace tombstones at 2,000 tickets.
-  if (removed.size > 2000) removed.delete(removed.values().next().value!);
+// Atomically tombstones and removes a batch of pending order tickets in a single store update.
+export function removePendingOrdersBatch(owner: ActiveBrokerSessionOwnerStamp, tickets: readonly number[]): void {
+  if (!isActiveBrokerSessionOwnerStampCurrent(owner) || tickets.length === 0) return;
+  const removed = removedFor(owner.cacheNamespace);
+  const ticketSet = new Set<number>();
+  for (const ticket of tickets) {
+    if (!Number.isSafeInteger(ticket) || ticket <= 0) continue;
+    ticketSet.add(ticket);
+    removed.add(ticket);
+    if (removed.size > 2000) removed.delete(removed.values().next().value!);
+  }
+
+  if (ticketSet.size === 0) return;
   const state = usePendingOrdersState.getState();
   usePendingOrdersState.setState({
     cacheNamespace: owner.cacheNamespace,
-    orders: state.cacheNamespace === owner.cacheNamespace ? state.orders.filter(row => row.ticket !== ticket) : [],
+    orders: state.cacheNamespace === owner.cacheNamespace
+      ? state.orders.filter(row => !ticketSet.has(row.ticket))
+      : [],
+    revision: state.revision + 1,
+  });
+}
+
+// Restores failed or unattempted pending orders after an optimistic bulk removal.
+export function rollbackPendingOrderRemoval(
+  owner: ActiveBrokerSessionOwnerStamp,
+  ordersToRestore: readonly PendingOrderReadModel[],
+): void {
+  if (!isActiveBrokerSessionOwnerStampCurrent(owner) || ordersToRestore.length === 0) return;
+  const removed = removedFor(owner.cacheNamespace);
+  const restoreByTicket = new Map<number, PendingOrderReadModel>();
+  for (const order of ordersToRestore) {
+    if (!Number.isSafeInteger(order.ticket) || order.ticket <= 0) continue;
+    removed.delete(order.ticket);
+    restoreByTicket.set(order.ticket, order);
+  }
+
+  if (restoreByTicket.size === 0) return;
+  const state = usePendingOrdersState.getState();
+  const current = state.cacheNamespace === owner.cacheNamespace ? state.orders : [];
+  const merged = [
+    ...current.filter(row => !restoreByTicket.has(row.ticket)),
+    ...restoreByTicket.values(),
+  ].sort((a, b) => b.timeSetup - a.timeSetup);
+  usePendingOrdersState.setState({
+    cacheNamespace: owner.cacheNamespace,
+    orders: merged,
     revision: state.revision + 1,
   });
 }

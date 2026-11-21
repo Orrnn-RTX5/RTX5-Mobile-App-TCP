@@ -18,14 +18,14 @@ import { formatBackendPrice, VALUE_BASED_PRICE_WEBVIEW_JS } from './backendPrice
 import vm from 'node:vm';
 import { fmt } from './format';
 
-// Verify that prices with a single integer digit (`|value| < 10`, including 0) round to 4 decimal places.
-test('one integer digit, including zero, uses four rounded decimal places', () => {
+// Verify that prices with a single integer digit (`|value| < 10`, including 0) round to 2 decimal places.
+test('one integer digit, including zero, uses two rounded decimal places', () => {
   const cases: [unknown, string][] = [
-    [1.11854, '1.1185'], [1.1184800000000001, '1.1185'],
-    [9.87656, '9.8766'], [0.2501, '0.2501'], [0.5, '0.5000'],
-    [1, '1.0000'], [0, '0.0000'], [-1.23456789, '-1.2346'],
-    ['  1.12345678901234567890  ', '1.1235'], ['.5', '0.5000'],
-    [1.234567891e-9, '0.0000'], ['1.20e-9', '0.0000'],
+    [1.11854, '1.12'], [1.1184800000000001, '1.12'],
+    [9.87656, '9.88'], [0.2501, '0.25'], [0.5, '0.50'],
+    [1, '1.00'], [0, '0.00'], [-1.23456789, '-1.23'],
+    ['  1.12345678901234567890  ', '1.12'], ['.5', '0.50'],
+    [1.234567891e-9, '0.00'], ['1.20e-9', '0.00'],
   ];
 
   for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
@@ -59,9 +59,9 @@ test('two and five or more integer digits use two decimals without floating-poin
   }
 });
 
-// Verify that the 4-decimal vs 2-decimal choice is based on `Math.abs(numeric) < 10` before `toFixed` rounding.
-test('integer-digit rules use the original magnitude before rounding across boundaries', () => {
-  assert.equal(formatBackendPrice(9.99999), '10.0000');
+// Verify that boundary prices consistently format with 2 decimal places.
+test('all price magnitudes round consistently to two decimal places across boundaries', () => {
+  assert.equal(formatBackendPrice(9.99999), '10.00');
   assert.equal(formatBackendPrice(10), '10.00');
   assert.equal(formatBackendPrice(99.99999), '100.00');
   assert.equal(formatBackendPrice(100), '100.00');
@@ -69,7 +69,7 @@ test('integer-digit rules use the original magnitude before rounding across boun
   assert.equal(formatBackendPrice(10000.12345), '10000.12');
 });
 
-// Verify that non-numeric or non-finite values return the placeholder ('--' or custom) and never coerce to '0.0000'.
+// Verify that non-numeric or non-finite values return the placeholder ('--' or custom) and never coerce to '0.00'.
 test('unavailable prices keep placeholders and never manufacture zero', () => {
   for (const value of [undefined, null, NaN, Infinity, -Infinity, '', ' ', 'NaN', 'Infinity', '0x10', {}, true]) {
     assert.equal(formatBackendPrice(value), '--');
@@ -79,14 +79,14 @@ test('unavailable prices keep placeholders and never manufacture zero', () => {
 
 // Verify that `fmt.price` and `fmt.pnl` retain their own explicit decimal rules alongside `formatBackendPrice`.
 test('readout rules leave fixed money and scale formatting unchanged', () => {
-  assert.equal(formatBackendPrice(1.11854), '1.1185');
+  assert.equal(formatBackendPrice(1.11854), '1.12');
   assert.equal(fmt.price(1.11854), '1.12');
   assert.equal(fmt.price(1.11854, 5), '1.11854');
   assert.equal(fmt.pnl(1.11854), '+1.12');
 });
 
 // Verify that `VALUE_BASED_PRICE_WEBVIEW_JS` produces identical strings to `formatBackendPrice` inside a VM context.
-test('Android WebView labels use the same value-based rounding and trailing zeros as native readouts', () => {
+test('Android WebView labels use the same two-decimal rounding and trailing zeros as native readouts', () => {
   const formatWebViewPrice = vm.runInNewContext(VALUE_BASED_PRICE_WEBVIEW_JS + '\nformatValueBasedPrice;');
   for (const value of [1.1, 0.5, 10.1, 100.1, 1000.1, 82535.65000000001,
     82558.15000000001, -1.2, -100.1, 1.23456789e21, Number.MAX_VALUE,
@@ -94,6 +94,6 @@ test('Android WebView labels use the same value-based rounding and trailing zero
     assert.equal(formatWebViewPrice(value), formatBackendPrice(value));
   }
 
-  assert.equal(formatWebViewPrice(1.1), '1.1000');
+  assert.equal(formatWebViewPrice(1.1), '1.10');
   assert.equal(formatWebViewPrice(100.1), '100.10');
 });

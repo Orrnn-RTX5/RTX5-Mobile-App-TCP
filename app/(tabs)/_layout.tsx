@@ -118,8 +118,12 @@ import { OrderTicketLaunchHost } from '../../src/features/trade/OrderTicketLaunc
 // Import the live floating P/L label component and its context provider for the "Trade" tab button.
 import { TradeTabFloatingPnl, TradeTabFloatingPnlProvider } from '../../src/features/trade/TradeTabFloatingPnl';
 
-// Import the dedicated action sheet host shown when tapping a symbol row on the Quotes screen.
-import { QuotesSymbolActionSheetHost } from '../../src/features/quotes/QuotesSymbolActionSheet';
+// Import the dedicated action sheet host and Android blur target ref shown when tapping a symbol row on the Quotes screen.
+import { BlurTargetView } from 'expo-blur';
+import {
+  QuotesSymbolActionSheetHost,
+  quotesSymbolActionSheetBlurTargetRef,
+} from '../../src/features/quotes/QuotesSymbolActionSheet';
 
 // Import the dedicated retained host for the Chart tab's symbol picker bottom sheet.
 import { ChartSymbolPickerSheetHost } from '../../src/features/chart/components/ChartSymbolPickerSheet';
@@ -1133,10 +1137,12 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
         {/* Headless helper that prefetches initial chart candles for logged-out users during idle time. */}
         <AnonymousChartHistoryStartupPrefetch />
 
-        {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. */}
-        <ThemeModeRenderPriorityContext.Provider value="immediate">
-          <ThemedTabsChrome isChartTab={isChartTab} />
-        </ThemeModeRenderPriorityContext.Provider>
+        {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. Wrapped in BlurTargetView solely as the Android backdrop source for the Quotes-only translucent symbol sheet. */}
+        <BlurTargetView ref={quotesSymbolActionSheetBlurTargetRef} style={styles.root}>
+          <ThemeModeRenderPriorityContext.Provider value="immediate">
+            <ThemedTabsChrome isChartTab={isChartTab} />
+          </ThemeModeRenderPriorityContext.Provider>
+        </BlurTargetView>
 
         {/* Give background retained overlay hosts deferred ('retained') theme priority so they don't block theme switches. */}
         <ThemeModeRenderPriorityContext.Provider value="retained">

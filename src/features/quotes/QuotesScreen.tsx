@@ -950,14 +950,14 @@ const QuoteCard = React.memo(function QuoteCard({
   suppressPressFeedback = false,
   layout,
 
-// Props:
-// - symbol: the name shown; feedSymbol: the broker's exact name used for the live price
-// - liveUpdatesActive: false for rows far off screen; they keep their last price but stop
-//   redrawing
-// - feedActionsAllowed / feedHealthReason / feedHealthStatus: the health of the price feed
-// - onPress, onPressIn, onPressOut, onTouchMove, onLongPress: touch handlers from the screen
-// - suppressPressFeedback: when true the card only dims when pressed, it does not shrink
-// - layout: column widths and gaps for the current screen width
+  // Props:
+  // - symbol: the name shown; feedSymbol: the broker's exact name used for the live price
+  // - liveUpdatesActive: false for rows far off screen; they keep their last price but stop
+  //   redrawing
+  // - feedActionsAllowed / feedHealthReason / feedHealthStatus: the health of the price feed
+  // - onPress, onPressIn, onPressOut, onTouchMove, onLongPress: touch handlers from the screen
+  // - suppressPressFeedback: when true the card only dims when pressed, it does not shrink
+  // - layout: column widths and gaps for the current screen width
 }: {
   symbol: string;
   feedSymbol?: string;
@@ -1449,8 +1449,8 @@ function EditQuoteRow({
   onMoveUp,
   onMoveDown,
 
-// Props: the symbol, its place in the full watchlist, the list length, theme values, and the three
-// actions (remove, move up, move down).
+  // Props: the symbol, its place in the full watchlist, the list length, theme values, and the three
+  // actions (remove, move up, move down).
 }: {
   symbol: string;
   index: number;
@@ -2090,32 +2090,32 @@ const describeMarketSymbol = (symbol: string): string => {
     const quoteCode = base.slice(3, 6);
     resolved = `${CURRENCY_NAMES[baseCode] ?? baseCode} vs ${CURRENCY_NAMES[quoteCode] ?? quoteCode}`;
 
-  // Metal: "Gold vs US Dollar" when a currency follows the metal part, otherwise "Gold Spot".
+    // Metal: "Gold vs US Dollar" when a currency follows the metal part, otherwise "Gold Spot".
   } else if (kind === 'metal') {
     const metalName = resolveMetalName(base) ?? 'Metal';
     const metalPrefix = base.startsWith('X') ? base.slice(0, 3) : Object.keys(METAL_ALIASES).find((alias) => base.startsWith(alias)) ?? '';
     const quoteCode = metalPrefix ? base.slice(metalPrefix.length) : '';
     resolved = quoteCode ? `${metalName} vs ${CURRENCY_NAMES[quoteCode] ?? quoteCode}` : `${metalName} Spot`;
 
-  // Crypto: "Bitcoin / US Dollar", or "<name> Instrument" when it cannot be split.
+    // Crypto: "Bitcoin / US Dollar", or "<name> Instrument" when it cannot be split.
   } else if (kind === 'crypto') {
     const quotedAsset = splitQuotedAsset(base);
     resolved = quotedAsset
       ? `${CRYPTO_NAMES[quotedAsset.asset] ?? quotedAsset.asset} / ${CURRENCY_NAMES[quotedAsset.quote] ?? quotedAsset.quote}`
       : `${fmt.symbol(symbol)} Instrument`;
 
-  // Commodity: UK oil, US oil, natural gas, or a general commodity line.
+    // Commodity: UK oil, US oil, natural gas, or a general commodity line.
   } else if (kind === 'commodity') {
     if (/(?:BRENT|UKOIL)/.test(base)) resolved = 'CFD based on spot on UK Oil';
     else if (/(?:WTI|USOIL)/.test(base)) resolved = 'CFD based on spot on US Oil';
     else if (/(?:NGAS|NATGAS|GAS)/.test(base)) resolved = 'CFD based on spot on Natural Gas';
     else resolved = 'Commodity CFD';
 
-  // Stock index.
+    // Stock index.
   } else if (kind === 'index') {
     resolved = 'Cash index CFD';
 
-  // Unknown kind: "<name> Instrument".
+    // Unknown kind: "<name> Instrument".
   } else {
     resolved = `${fmt.symbol(symbol)} Instrument`;
   }
@@ -2244,8 +2244,8 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
   hosted = false,
   prewarmed = false,
 
-// Props: open or closed, close and add actions, theme, the symbols already in the watchlist, and
-// the hosted / prewarmed flags. The card background prop is accepted but not used.
+  // Props: open or closed, close and add actions, theme, the symbols already in the watchlist, and
+  // the hosted / prewarmed flags. The card background prop is accepted but not used.
 }: {
   visible: boolean;
   onClose: () => void;
@@ -2712,179 +2712,179 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
           transform: hosted ? undefined : [{ translateX: folderTranslateX }],
         }}
       >
-      {/* The list of folder rows or symbol rows. */}
-      <FlatList
-        data={listData}
-        keyExtractor={(item) => (typeof item === 'string' ? item : item.key)}
+        {/* The list of folder rows or symbol rows. */}
+        <FlatList
+          data={listData}
+          keyExtractor={(item) => (typeof item === 'string' ? item : item.key)}
 
-        // Rows can be tapped while the keyboard is open. On iOS a scroll can cancel a touch on a
-        // row.
-        keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'}
-        showsVerticalScrollIndicator={false}
+          // Rows can be tapped while the keyboard is open. On iOS a scroll can cancel a touch on a
+          // row.
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+          showsVerticalScrollIndicator={false}
 
-        // Draw 14 rows at a time while open, but only 3 while hidden and prewarmed, to save work.
-        // On Android, rows far off screen are detached to save memory.
-        initialNumToRender={visible ? 14 : 3}
-        maxToRenderPerBatch={visible ? 14 : 3}
-        windowSize={visible ? 5 : 2}
-        removeClippedSubviews={Platform.OS === 'android'}
-        contentContainerStyle={[
-          addSymbolStyles.listContent,
-          { paddingBottom: Math.max(insets.bottom + 28, 40) },
-        ]}
+          // Draw 14 rows at a time while open, but only 3 while hidden and prewarmed, to save work.
+          // On Android, rows far off screen are detached to save memory.
+          initialNumToRender={visible ? 14 : 3}
+          maxToRenderPerBatch={visible ? 14 : 3}
+          windowSize={visible ? 5 : 2}
+          removeClippedSubviews={Platform.OS === 'android'}
+          contentContainerStyle={[
+            addSymbolStyles.listContent,
+            { paddingBottom: Math.max(insets.bottom + 28, 40) },
+          ]}
 
-        // Draws one list entry.
-        renderItem={({ item }) => {
-          // A folder row.
-          if (typeof item !== 'string') {
-            const added = item.addedCount;
+          // Draws one list entry.
+          renderItem={({ item }) => {
+            // A folder row.
+            if (typeof item !== 'string') {
+              const added = item.addedCount;
 
-            // An empty folder is faded and cannot be opened.
-            const disabled = item.symbols.length === 0;
+              // An empty folder is faded and cannot be opened.
+              const disabled = item.symbols.length === 0;
+
+              return (
+                // Tapping a folder opens it and clears the search.
+                <Pressable
+                  onPress={() => {
+                    if (disabled) return;
+                    setFolder(item.key);
+                    setQuery('');
+                  }}
+                  activateOnPressIn
+                  latencyLabel={`quotes.addSymbol.folder.${item.key}`}
+                  unstable_pressDelay={0}
+                  disabled={disabled}
+
+                  // Row look: faded when the folder is empty, a darker background while pressed.
+                  style={({ pressed }) => [
+                    addSymbolStyles.folderRow,
+                    {
+                      backgroundColor: addPalette.rowBg,
+                      borderColor: addPalette.rowBorder,
+                      opacity: disabled ? 0.52 : 1,
+                    },
+                    pressed && !disabled && { backgroundColor: addPalette.rowPressed },
+                  ]}
+                >
+                  {/* Left: the folder icon, the folder name and its symbol count. */}
+                  <View style={addSymbolStyles.folderLeft}>
+                    <AddSymbolFolderLogo folderKey={item.key} isDark={isDark} />
+                    <View style={addSymbolStyles.folderTextCol}>
+                      <Text style={[addSymbolStyles.folderTitle, { color: T.text }]}>{t(item.label)}</Text>
+                      <Text style={[addSymbolStyles.folderMeta, { color: addPalette.mutedText }]}>
+                        {item.symbols.length} {t('symbols')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {/* Right: an "added / total" pill and an arrow. */}
+                  <View style={addSymbolStyles.folderRight}>
+                    <View
+                      style={[
+                        addSymbolStyles.folderCountPill,
+                        { backgroundColor: addPalette.chipBg, borderColor: addPalette.chipBorder },
+                      ]}
+                    >
+                      <Text style={[addSymbolStyles.folderCount, { color: addPalette.chipText }]}>
+                        {added}/{item.symbols.length}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={addPalette.mutedText} />
+                  </View>
+                </Pressable>
+              );
+            }
+
+            // A symbol row: is it already added, and which colored tag does it get?
+            const alreadyAdded = isSymbolAdded(item);
+            const kind = classifyMarketSymbol(item);
+            const kindMeta = SYMBOL_KIND_META[kind];
 
             return (
-              // Tapping a folder opens it and clears the search.
+              // Tapping adds the symbol. Added symbols are faded and cannot be tapped.
               <Pressable
                 onPress={() => {
-                  if (disabled) return;
-                  setFolder(item.key);
-                  setQuery('');
+                  if (!alreadyAdded) onAdd(item);
                 }}
                 activateOnPressIn
-                latencyLabel={`quotes.addSymbol.folder.${item.key}`}
+                latencyLabel={`quotes.addSymbol.asset.${item}`}
                 unstable_pressDelay={0}
-                disabled={disabled}
+                disabled={alreadyAdded}
 
-                // Row look: faded when the folder is empty, a darker background while pressed.
+                // Row look: faded when already added, a darker background while pressed.
                 style={({ pressed }) => [
-                  addSymbolStyles.folderRow,
+                  addSymbolStyles.symbolRow,
                   {
                     backgroundColor: addPalette.rowBg,
                     borderColor: addPalette.rowBorder,
-                    opacity: disabled ? 0.52 : 1,
+                    opacity: alreadyAdded ? 0.72 : 1,
                   },
-                  pressed && !disabled && { backgroundColor: addPalette.rowPressed },
+                  pressed && !alreadyAdded && { backgroundColor: addPalette.rowPressed },
                 ]}
               >
-                {/* Left: the folder icon, the folder name and its symbol count. */}
-                <View style={addSymbolStyles.folderLeft}>
-                  <AddSymbolFolderLogo folderKey={item.key} isDark={isDark} />
-                  <View style={addSymbolStyles.folderTextCol}>
-                    <Text style={[addSymbolStyles.folderTitle, { color: T.text }]}>{t(item.label)}</Text>
-                    <Text style={[addSymbolStyles.folderMeta, { color: addPalette.mutedText }]}>
-                      {item.symbols.length} {t('symbols')}
-                    </Text>
+                {/* Left: symbol name with its kind tag, and the description line under it. */}
+                <View style={addSymbolStyles.symbolTextCol}>
+                  <View style={addSymbolStyles.symbolNameRow}>
+                    <Text style={[addSymbolStyles.symbolName, { color: T.text }]}>{fmt.symbol(item)}</Text>
+
+                    {/* The kind tag (FX, METAL, CRYPTO, ...). */}
+                    <View
+                      style={[
+                        addSymbolStyles.symbolKindPill,
+                        {
+                          backgroundColor: isDark ? kindMeta.tintDark : kindMeta.tintLight,
+                          borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)',
+                        },
+                      ]}
+                    >
+                      <Text style={[addSymbolStyles.symbolKindText, { color: kindMeta.accent }]}>
+                        {kindMeta.label}
+                      </Text>
+                    </View>
                   </View>
+
+                  {/* Description line, for example "Euro vs US Dollar". */}
+                  <Text style={[addSymbolStyles.symbolDescription, { color: T.textMuted }]} numberOfLines={1}>
+                    {describeMarketSymbol(item)}
+                  </Text>
                 </View>
 
-                {/* Right: an "added / total" pill and an arrow. */}
-                <View style={addSymbolStyles.folderRight}>
-                  <View
-                    style={[
-                      addSymbolStyles.folderCountPill,
-                      { backgroundColor: addPalette.chipBg, borderColor: addPalette.chipBorder },
-                    ]}
-                  >
-                    <Text style={[addSymbolStyles.folderCount, { color: addPalette.chipText }]}>
-                      {added}/{item.symbols.length}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={18} color={addPalette.mutedText} />
+                {/* Right: a round button, a green check mark when added, otherwise a plus. */}
+                <View
+                  style={[
+                    addSymbolStyles.symbolActionButton,
+                    {
+                      backgroundColor: alreadyAdded ? addPalette.actionAddedBg : addPalette.actionBg,
+                      borderColor: alreadyAdded ? T.trading.profit : addPalette.chipBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={alreadyAdded ? 'checkmark' : 'add'}
+                    size={20}
+                    color={alreadyAdded ? T.trading.profit : addPalette.actionText}
+                  />
                 </View>
               </Pressable>
             );
-          }
+          }}
 
-          // A symbol row: is it already added, and which colored tag does it get?
-          const alreadyAdded = isSymbolAdded(item);
-          const kind = classifyMarketSymbol(item);
-          const kindMeta = SYMBOL_KIND_META[kind];
-
-          return (
-            // Tapping adds the symbol. Added symbols are faded and cannot be tapped.
-            <Pressable
-              onPress={() => {
-                if (!alreadyAdded) onAdd(item);
-              }}
-              activateOnPressIn
-              latencyLabel={`quotes.addSymbol.asset.${item}`}
-              unstable_pressDelay={0}
-              disabled={alreadyAdded}
-
-              // Row look: faded when already added, a darker background while pressed.
-              style={({ pressed }) => [
-                addSymbolStyles.symbolRow,
-                {
-                  backgroundColor: addPalette.rowBg,
-                  borderColor: addPalette.rowBorder,
-                  opacity: alreadyAdded ? 0.72 : 1,
-                },
-                pressed && !alreadyAdded && { backgroundColor: addPalette.rowPressed },
+          // Shown when nothing is in the list: "Fetching markets..." while loading, else "no match".
+          ListEmptyComponent={
+            <View
+              style={[
+                addSymbolStyles.emptyCard,
+                { backgroundColor: addPalette.rowBg, borderColor: addPalette.rowBorder },
               ]}
             >
-              {/* Left: symbol name with its kind tag, and the description line under it. */}
-              <View style={addSymbolStyles.symbolTextCol}>
-                <View style={addSymbolStyles.symbolNameRow}>
-                  <Text style={[addSymbolStyles.symbolName, { color: T.text }]}>{fmt.symbol(item)}</Text>
-
-                  {/* The kind tag (FX, METAL, CRYPTO, ...). */}
-                  <View
-                    style={[
-                      addSymbolStyles.symbolKindPill,
-                      {
-                        backgroundColor: isDark ? kindMeta.tintDark : kindMeta.tintLight,
-                        borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)',
-                      },
-                    ]}
-                  >
-                    <Text style={[addSymbolStyles.symbolKindText, { color: kindMeta.accent }]}>
-                      {kindMeta.label}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Description line, for example "Euro vs US Dollar". */}
-                <Text style={[addSymbolStyles.symbolDescription, { color: T.textMuted }]} numberOfLines={1}>
-                  {describeMarketSymbol(item)}
-                </Text>
-              </View>
-
-              {/* Right: a round button, a green check mark when added, otherwise a plus. */}
-              <View
-                style={[
-                  addSymbolStyles.symbolActionButton,
-                  {
-                    backgroundColor: alreadyAdded ? addPalette.actionAddedBg : addPalette.actionBg,
-                    borderColor: alreadyAdded ? T.trading.profit : addPalette.chipBorder,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={alreadyAdded ? 'checkmark' : 'add'}
-                  size={20}
-                  color={alreadyAdded ? T.trading.profit : addPalette.actionText}
-                />
-              </View>
-            </Pressable>
-          );
-        }}
-
-        // Shown when nothing is in the list: "Fetching markets..." while loading, else "no match".
-        ListEmptyComponent={
-          <View
-            style={[
-              addSymbolStyles.emptyCard,
-              { backgroundColor: addPalette.rowBg, borderColor: addPalette.rowBorder },
-            ]}
-          >
-            <Ionicons name="search-outline" size={28} color={addPalette.mutedText} />
-            <Text style={[addSymbolStyles.emptyText, { color: T.textMuted }]}>
-              {isLoading && allSymbols.length === 0 ? t('Fetching markets...') : t('No matching assets available.')}
-            </Text>
-          </View>
-        }
-      />
+              <Ionicons name="search-outline" size={28} color={addPalette.mutedText} />
+              <Text style={[addSymbolStyles.emptyText, { color: T.textMuted }]}>
+                {isLoading && allSymbols.length === 0 ? t('Fetching markets...') : t('No matching assets available.')}
+              </Text>
+            </View>
+          }
+        />
       </Animated.View>
     </Animated.View>
   );
@@ -3518,7 +3518,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     setQuoteSymbols(buildDefaultQuoteWatchlist(feedAwareSymbols));
     setHasSetInitialSymbols(true);
 
-  // The values that make this effect run again.
+    // The values that make this effect run again.
   }, [
     feedAwareSymbols,
     serverWatchlist,
@@ -3812,7 +3812,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
           }
 
-        // Opening failed: remove the placeholder again.
+          // Opening failed: remove the placeholder again.
         } catch {
           hideQuoteInfoLaunch(launchRevision);
         }
@@ -3853,7 +3853,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             router.push('/(tabs)/chart');
           }
 
-        // The fast flip is not possible: just open the Chart route.
+          // The fast flip is not possible: just open the Chart route.
         } else {
           router.push('/(tabs)/chart');
         }
@@ -3903,7 +3903,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // The real order ticket screen, told that it was opened from Quotes.
           router.push({ pathname: '/trade/order-ticket', params: { symbol: sym, origin: 'quotes' } });
 
-        // Opening failed: remove the placeholder again.
+          // Opening failed: remove the placeholder again.
         } catch {
           hideOrderTicketLaunch(launchRevision);
         }
@@ -3949,29 +3949,33 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // Logged in: New Order. Guests: Create Demo Account and Login instead.
           ...(isLoggedIn
             ? [
-                // Opens a new trade ticket for this symbol.
-                {
-                  label: t('New Order'),
-                  activateOnPressIn: true,
-                  onPress: () => openOrderTicketForSymbol(sym),
-                },
-              ]
+              // Opens a new trade ticket for this symbol.
+              {
+                label: t('New Order'),
+                icon: 'add-circle-outline' as const,
+                activateOnPressIn: true,
+                onPress: () => openOrderTicketForSymbol(sym),
+              },
+            ]
             : [
-                {
-                  label: t('Create Demo Account'),
-                  activateOnPressIn: true,
-                  onPress: () => openGuestAccountEntryForSymbol('demo'),
-                },
-                {
-                  label: t('Login'),
-                  activateOnPressIn: true,
-                  onPress: () => openGuestAccountEntryForSymbol('login'),
-                },
-              ]),
+              {
+                label: t('Create Demo Account'),
+                icon: 'person-add-outline' as const,
+                activateOnPressIn: true,
+                onPress: () => openGuestAccountEntryForSymbol('demo'),
+              },
+              {
+                label: t('Login'),
+                icon: 'log-in-outline' as const,
+                activateOnPressIn: true,
+                onPress: () => openGuestAccountEntryForSymbol('login'),
+              },
+            ]),
 
           // Switches to the ready Chart tab and shows this symbol.
           {
             label: t('Chart'),
+            icon: 'stats-chart-outline' as const,
             activateOnPressIn: true,
             onPress: () => openChartTabForSymbol(sym),
           },
@@ -3979,6 +3983,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // Opens this symbol's price details and contract settings.
           {
             label: t('Properties'),
+            icon: 'document-text-outline' as const,
             activateOnPressIn: true,
             onPress: () => goDetail(sym),
           },
@@ -3986,6 +3991,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // Opens live spread, price-change, high/low, and session statistics.
           {
             label: t('Market Statistics'),
+            icon: 'pulse-outline' as const,
             activateOnPressIn: true,
             onPress: () => openMarketStatisticsForSymbol(sym),
           },
@@ -3996,6 +4002,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // Toggles the watchlist layout to Simple mode (less data density, table view).
           {
             label: t('Simple view mode'),
+            icon: 'list-outline' as const,
             activateOnPressIn: true,
             selected: quoteViewMode === 'table',
             onPress: () => {
@@ -4009,6 +4016,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // Toggles the watchlist layout to Advanced mode (high data density, list view showing spread, high/low, etc.).
           {
             label: t('Advanced view mode'),
+            icon: 'grid-outline' as const,
             activateOnPressIn: true,
             selected: quoteViewMode === 'list',
             onPress: () => {
@@ -4024,7 +4032,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     // A map from symbol to its sheet.
     return configs;
 
-  // Rebuilt only when the watchlist, the view mode, the login or the language changes.
+    // Rebuilt only when the watchlist, the view mode, the login or the language changes.
   }, [goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
 
   // The shorter menu for a long press on a row: Chart, Properties and Hide.
@@ -4050,16 +4058,18 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           // Switches to the Chart tab and loads this specific symbol's chart data.
           {
             label: t('Chart'),
+            icon: 'stats-chart-outline' as const,
             activateOnPressIn: true,
             onPress: () => openChartTabForSymbol(sym),
           },
 
           // Properties: the symbol details screen.
-          { label: t('Properties'), activateOnPressIn: true, onPress: () => goDetail(sym) },
+          { label: t('Properties'), activateOnPressIn: true, onPress: () => goDetail(sym), icon: 'document-text-outline' as const },
 
           // Hide (shown in red): removes the symbol from the watchlist, here and on the server.
           {
             label: t('Hide'),
+            icon: 'eye-off-outline' as const,
             danger: true,
             activateOnPressIn: true,
             onPress: () => {
@@ -4104,7 +4114,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // but only after the dedicated sheet has visibly settled.
       if (prefetchChartHistory) {
         const { chartTimeframe } = useUserPreferences.getState(); const targetSymbol = quoteFeedSymbolByDisplay.get(sym) ?? sym; void prefetchChartSelectionHistory(targetSymbol, chartTimeframe);
-  
+
       }
 
       // Get the order ticket and the info placeholders ready for this symbol.
@@ -4416,7 +4426,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       />
     );
 
-  // Every value the row drawing uses. When one changes, the rows are drawn again.
+    // Every value the row drawing uses. When one changes, the rows are drawn again.
   }, [
     rowT,
     animatedCardBackground,

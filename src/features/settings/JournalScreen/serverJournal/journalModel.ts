@@ -236,7 +236,12 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
     throw new Error('Invalid Journal API response');
   }
 
-  const logs = payload.logs.filter(isPlainObject).map((log): JournalLogEntry => {
+  const rawLogs = payload.logs;
+  const logs: JournalLogEntry[] = [];
+  for (let i = 0; i < rawLogs.length; i += 1) {
+    const log = rawLogs[i];
+    if (!isPlainObject(log)) continue;
+
     const typeText = text(log.type_text);
     const source = text(log.source);
     const message = text(log.message);
@@ -262,14 +267,7 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
         ? fractionalDatetimeMs
         : (Number.isFinite(parsedCreatedAtMs) && parsedCreatedAtMs > 0 ? parsedCreatedAtMs : undefined));
 
-    return {
-      ...optId('id', log.id),
-      ...(latency !== undefined ? { latency_ms: latency } : {}),
-      ...(datetimeMs !== undefined ? { datetime_ms: datetimeMs } : {}),
-      ...optId('client_order_id', log.client_order_id),
-      ...optId('request_id', log.request_id),
-      ...optId('order_ticket', log.order_ticket),
-      ...optId('position_ticket', log.position_ticket),
+    const entry: JournalLogEntry = {
       code: num(log.code),
       code_text: text(log.code_text),
       type: num(log.type),
@@ -280,7 +278,22 @@ export function normalizeJournalResponse(raw: unknown): JournalResponse {
       // The suffix is removed even when the canonical latency won.
       message: gateway?.message ?? stripRestatedLatency(message, canonicalLatency),
     };
-  });
+
+    const idVal = optId('id', log.id).id;
+    if (idVal !== undefined) entry.id = idVal;
+    if (latency !== undefined) entry.latency_ms = latency;
+    if (datetimeMs !== undefined) entry.datetime_ms = datetimeMs;
+    const clientOrderId = optId('client_order_id', log.client_order_id).client_order_id;
+    if (clientOrderId !== undefined) entry.client_order_id = clientOrderId;
+    const requestId = optId('request_id', log.request_id).request_id;
+    if (requestId !== undefined) entry.request_id = requestId;
+    const orderTicket = optId('order_ticket', log.order_ticket).order_ticket;
+    if (orderTicket !== undefined) entry.order_ticket = orderTicket;
+    const positionTicket = optId('position_ticket', log.position_ticket).position_ticket;
+    if (positionTicket !== undefined) entry.position_ticket = positionTicket;
+
+    logs.push(entry);
+  }
 
   const count = Number(payload.count);
 
@@ -543,47 +556,97 @@ export function mergeTerminalTradeJournalLogs(
     ? scopedPlacementTerminalSamples(samples, sessionScope)
     : samples;
 
-  const merged = serverLogs.map((log) => ({ ...log }));
+  // Fast path: when there are no local trade samples to reconcile, avoid cloning
+  // every server row and skip O(N log N) sorting if already descending-sorted.
+  if (scoped.length === 0) {
+    let alreadySorted = true;
+    for (let i = 1; i < serverLogs.length; i += 1) {
+      const prevMs = serverLogs[i - 1].datetime_ms ?? serverLogs[i - 1].datetime * 1000;
+      const currMs = serverLogs[i].datetime_ms ?? serverLogs[i].datetime * 1000;
+      if (prevMs < currMs) {
+        alreadySorted = false;
+        break;
+      }
+    }
+
+    const copy = serverLogs.slice();
+    if (!alreadySorted) {
+      copy.sort((a, b) => (b.datetime_ms ?? b.datetime * 1000) - (a.datetime_ms ?? a.datetime * 1000));
+    }
+
+    return copy;
+  }
+
+  const merged = serverLogs.slice();
   const claimed = new Set<number>();
   const local: JournalLogEntry[] = [];
+
+  // Index terminal server rows by client_order_id for O(1) Pass 1 lookup.
+  const indicesByClientOrderId = new Map<string, number[]>();
+  const terminalStatusCache = new Array<ReturnType<typeof serverTerminalStatus> | undefined>(merged.length);
+  const getTerminalStatus = (idx: number) => {
+    let cached = terminalStatusCache[idx];
+    if (cached === undefined) {
+      cached = serverTerminalStatus(merged[idx]);
+      terminalStatusCache[idx] = cached;
+    }
+
+    return cached;
+  };
+
+  for (let i = 0; i < merged.length; i += 1) {
+    const rawCid = merged[i].client_order_id;
+    if (rawCid !== undefined) {
+      const cid = String(rawCid).trim();
+      if (cid !== '' && getTerminalStatus(i) !== null) {
+        const list = indicesByClientOrderId.get(cid);
+        if (list) list.push(i);
+        else indicesByClientOrderId.set(cid, [i]);
+      }
+    }
+  }
 
   for (const sample of scoped) {
     let index = -1;
     if (sample.clientOrderId) {
-      index = merged.findIndex(
-        (log, idx) =>
-          !claimed.has(idx) &&
-          log.client_order_id !== undefined &&
-          String(log.client_order_id).trim() === sample.clientOrderId &&
-          serverTerminalStatus(log) !== null,
-      );
+      const candidates = indicesByClientOrderId.get(sample.clientOrderId);
+      if (candidates) {
+        for (let c = 0; c < candidates.length; c += 1) {
+          if (!claimed.has(candidates[c])) {
+            index = candidates[c];
+            break;
+          }
+        }
+      }
     }
 
     if (index < 0 && sample.symbol && sample.side) {
       const sampleSeconds = Math.floor(sample.recordedAtEpochMs / 1000);
       const targetSymbol = sample.symbol.trim().toUpperCase();
-      index = merged.findIndex((log, idx) => {
-        if (claimed.has(idx)) return false;
+      for (let idx = 0; idx < merged.length; idx += 1) {
+        if (claimed.has(idx)) continue;
+        const log = merged[idx];
         if (log.client_order_id !== undefined && String(log.client_order_id).trim() !== '') {
-          return false;
+          continue;
         }
 
-        const status = serverTerminalStatus(log);
-        if (!status || status !== sample.terminalStatus) return false;
-        if (Math.abs(log.datetime - sampleSeconds) > HEURISTIC_MATCH_WINDOW_SECONDS) return false;
+        const status = getTerminalStatus(idx);
+        if (!status || status !== sample.terminalStatus) continue;
+        if (Math.abs(log.datetime - sampleSeconds) > HEURISTIC_MATCH_WINDOW_SECONDS) continue;
         const descriptor = parseServerTradeJournalDescriptor(log);
-        if (!descriptor) return false;
-        if (descriptor.side !== sample.side || descriptor.symbol !== targetSymbol) return false;
+        if (!descriptor) continue;
+        if (descriptor.side !== sample.side || descriptor.symbol !== targetSymbol) continue;
         if (
           typeof sample.volume === 'number' &&
           typeof descriptor.volume === 'number' &&
           Math.abs(sample.volume - descriptor.volume) > 1e-6
         ) {
-          return false;
+          continue;
         }
 
-        return true;
-      });
+        index = idx;
+        break;
+      }
     }
 
     if (index < 0) {
@@ -594,7 +657,7 @@ export function mergeTerminalTradeJournalLogs(
     claimed.add(index);
     if (
       merged[index].latency_ms === undefined &&
-      serverTerminalStatus(merged[index]) === sample.terminalStatus
+      getTerminalStatus(index) === sample.terminalStatus
     ) {
       merged[index] = { ...merged[index], latency_ms: resolveOrderSampleLatencyMs(sample) };
     }

@@ -58,11 +58,10 @@ function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Re
   };
 }
 
-// Formats a live Bid/Ask reference quote to the symbol's decimal places, or an em-dash if unset.
-function formatDisplayPrice(value: number | undefined, rules: PendingPriceRules): string {
+// Formats a live Bid/Ask reference quote to 2 decimal places, or an em-dash if unset.
+function formatDisplayPrice(value: number | undefined, _rules: PendingPriceRules): string {
   if (!value || !Number.isFinite(value) || value <= 0) return '—';
-  const digits = typeof rules.digits === 'number' && rules.digits >= 0 ? rules.digits : 2;
-  return value.toFixed(digits);
+  return value.toFixed(2);
 }
 
 // Price input row with -/+ tick steppers, decimal keyboard entry, and optional clear button.

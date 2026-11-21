@@ -291,5 +291,8 @@ export const buildPendingOrderLabel = (order: LoginOrder): string => {
       ? upperType
       : `${side} ${upperType || 'ORDER'}`;
 
-  return `#${order.ticket} ${typeLabel} ${formatPositionVolumeLabel(Number(order.volume))} @ ${order.price_open}`.trim();
+  const parsedOpenPrice = Number(order.price_open);
+  const priceLabel = Number.isFinite(parsedOpenPrice) ? parsedOpenPrice.toFixed(2) : String(order.price_open);
+
+  return `#${order.ticket} ${typeLabel} ${formatPositionVolumeLabel(Number(order.volume))} @ ${priceLabel}`.trim();
 };

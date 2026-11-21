@@ -1296,6 +1296,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const BLUE = T.trading.buy.primary;
   const TEXT_MUTED = T.textMuted;
   const HEADER_CONTROL_COLOR = T.text;
+  const RADIAL_MENU_RING_COLOR = isDark ? T.bgSecondary : T.bg;
 
   // Open positions as last seen, and a short signature of their "shape" (ticket, symbol, side,
   // prices). These let the hidden chart reuse old values instead of reworking them on every price
@@ -5583,9 +5584,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? null
         : resolveSingleChartPositionStopTarget();
 
-    // Use the position's side and open price, or the order type's side and a fresh entry price.
+    // Use the position's side and live closing price (Bid for BUY, Ask for SELL), falling back to open price.
     const side = positionTarget?.side ?? getChartOrderSide(orderType);
-    const entryPrice = positionTarget ? roundTradePrice(Number(positionTarget.openPrice)) : resolveChartTradeEntryPrice(orderType);
+    const positionLiveClosePrice = positionTarget
+      ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+      : NaN;
+    const entryPrice = positionTarget
+      ? roundTradePrice(
+        Number.isFinite(positionLiveClosePrice) && positionLiveClosePrice > 0
+          ? positionLiveClosePrice
+          : Number(positionTarget.openPrice),
+      )
+      : resolveChartTradeEntryPrice(orderType);
 
     // Does the position already have an SL or TP?
     const positionSl = Number(positionTarget?.sl);
@@ -5614,6 +5624,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setChartTradeComment('');
     setChartTradeCommentFocused(false);
   }, [
+    chartLiveQuote,
     chartStopLimitOffset,
     chartStopOffset,
     chartTradeOrderType,
@@ -6103,15 +6114,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 
   // Sends the trade sheet's SL/TP for an existing position. Not used for pending orders.
+  // If validation rejects the change (e.g. wrong side), immediately restores the sheet
+  // fields and WebView lines back to the position's real broker SL/TP.
   const commitChartTradeSheetStopsForPosition = useCallback(
-    (position: typeof chartTradePositionStopTarget, nextSl: number, nextTp: number) => {
+    (position: typeof chartTradePositionStopTarget, nextSl: number, nextTp: number): boolean => {
       if (!position || isPendingChartOrderType(chartTradeOrderType)) {
-        return;
+        return true;
       }
 
-      commitChartPositionStopLevels(position.id, nextSl, nextTp);
+      const accepted = commitChartPositionStopLevels(position.id, nextSl, nextTp);
+      if (!accepted) {
+        const latestPosition = usePositionsState.getState().positions.find(
+          (row) => String(row.id) === String(position.id),
+        ) ?? position;
+        const brokerSl = Number(latestPosition.sl) > 0 ? roundTradePrice(Number(latestPosition.sl)) : 0;
+        const brokerTp = Number(latestPosition.tp) > 0 ? roundTradePrice(Number(latestPosition.tp)) : 0;
+        setChartTradeSlPrice(brokerSl);
+        setChartTradeSlEnabled(brokerSl > 0);
+        setChartTradeTpPrice(brokerTp);
+        setChartTradeTpEnabled(brokerTp > 0);
+        if (webViewRef.current) {
+          try {
+            webViewRef.current.injectJavaScript(`
+              if (typeof window.revertOverlayPositionStopDragLine === 'function') {
+                window.revertOverlayPositionStopDragLine(${JSON.stringify(buildChartPositionStopDragKey(position.id, 'sl'))}, ${brokerSl});
+                window.revertOverlayPositionStopDragLine(${JSON.stringify(buildChartPositionStopDragKey(position.id, 'tp'))}, ${brokerTp});
+              }
+              true;
+            `);
+          } catch (_e) { }
+        }
+      }
+
+      return accepted;
     },
-    [chartTradeOrderType, commitChartPositionStopLevels],
+    [chartTradeOrderType, commitChartPositionStopLevels, roundTradePrice],
   );
 
   // The "add SL/TP" button in the trade sheet: turn on both SL and TP lines.
@@ -6986,11 +7023,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           ? null
           : resolveSingleChartPositionStopTarget();
 
-      // Measure from the pending price, the position's open price or the market price.
+      // Measure from the pending price, the position's live closing price (Bid for BUY, Ask for SELL), or the market price.
+      const positionLiveClosePrice = positionTarget
+        ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+        : NaN;
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
         : positionTarget
-          ? roundTradePrice(Number(positionTarget.openPrice))
+          ? roundTradePrice(
+            Number.isFinite(positionLiveClosePrice) && positionLiveClosePrice > 0
+              ? positionLiveClosePrice
+              : Number(positionTarget.openPrice),
+          )
           : resolveChartTradeEntryPrice(chartTradeOrderType);
 
       const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
@@ -7008,6 +7052,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     runImmediateAction(`chart.tradeSheet.stepper.${kind}`, () => setChartStepperEditor({ kind }));
   }, [
     chartDirectProtectionActive,
+    chartLiveQuote,
     chartTradeOrderType,
     chartTradePrice,
     chartTradeStopLimitPrice,
@@ -7048,15 +7093,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const currentPrice = kind === 'sl' ? chartTradeSlPrice : chartTradeTpPrice;
 
     // Size of one step: the broker tick size, or 10 points, or 0.1 as a last fallback.
-    const step = chartProtectionTickSize > 0 ? chartProtectionTickSize : (chartPointSize > 0 ? chartPointSize * 10 : 0.1);
+    const step =
+      typeof chartProtectionTickSize === 'number' && Number.isFinite(chartProtectionTickSize) && chartProtectionTickSize > 0
+        ? chartProtectionTickSize
+        : (typeof chartPointSize === 'number' && Number.isFinite(chartPointSize) && chartPointSize > 0 ? chartPointSize * 10 : 0.1);
     let nextPrice: number;
 
-    // The level was not set: the first tap places it at a start price near the entry.
+    // The level was not set: the first tap places it at a start price near the live closing price.
     if (!enabled || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+      const positionLiveClosePrice = positionTarget
+        ? Number(positionTarget.side === 'buy' ? chartLiveQuote?.bid : chartLiveQuote?.ask)
+        : NaN;
       const baseEntry = isPendingChartOrderType(chartTradeOrderType)
         ? pendingEntryPrice(normalizePendingOrderType(chartTradeOrderType) ?? '', chartTradePrice, chartTradeStopLimitPrice)
         : positionTarget
-          ? roundTradePrice(Number(positionTarget.openPrice))
+          ? roundTradePrice(
+            Number.isFinite(positionLiveClosePrice) && positionLiveClosePrice > 0
+              ? positionLiveClosePrice
+              : Number(positionTarget.openPrice),
+          )
           : resolveChartTradeEntryPrice(chartTradeOrderType);
 
       const side = positionTarget?.side ?? getChartOrderSide(chartTradeOrderType);
@@ -7096,6 +7151,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Inputs of the step handler; it is rebuilt when one of them changes.
   }, [
     chartDirectProtectionActive,
+    chartLiveQuote,
     chartPointSize,
     chartProtectionTickSize,
     chartTradeOrderType,
@@ -7957,6 +8013,29 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, []);
 
+  // Immediately restores or removes a rejected/cancelled position SL/TP line inside the WebView
+  // so a wrong-side or broker-rejected drag never stays visually stuck behind the error popup.
+  const revertChartPositionStopOverlayInWebView = useCallback((dragKey: string) => {
+    const target = parseChartPositionStopDragKey(dragKey);
+    if (!target || !webViewRef.current) return;
+    const latestPosition = usePositionsState.getState().positions.find(
+      (row) => String(row.id) === target.positionId,
+    );
+    const brokerLevel = latestPosition
+      ? (Number(target.kind === 'sl' ? latestPosition.sl : latestPosition.tp) || 0)
+      : 0;
+    try {
+      webViewRef.current.injectJavaScript(`
+        if (typeof window.revertOverlayPositionStopDragLine === 'function') {
+          window.revertOverlayPositionStopDragLine(${JSON.stringify(dragKey)}, ${brokerLevel});
+        }
+        true;
+      `);
+    } catch (_e) {
+      /* WebView may have been disposed */
+    }
+  }, []);
+
   // The user let go of an open position's SL or TP line after dragging it. Sends the new level to
   // the server; the other level stays as it is.
   const commitChartPositionStopDrag = useCallback(
@@ -7964,9 +8043,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       const dragKey = buildChartPositionStopDragKey(target.positionId, target.kind);
       const nextPrice = roundTradePrice(rawPrice);
 
-      // Bad price: just drop the preview.
+      // Bad price: just drop the preview and revert the chart line immediately.
       if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
         clearChartPositionStopDragPreview(dragKey);
+        revertChartPositionStopOverlayInWebView(dragKey);
         return;
       }
 
@@ -7983,6 +8063,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
         setTradeFeedback({ visible: true, type: 'error', title: feedback.title, message: feedback.message });
         clearChartPositionStopDragPreview(dragKey);
+        revertChartPositionStopOverlayInWebView(dragKey);
 
         return;
       }
@@ -7994,22 +8075,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       const requestedTp = target.kind === 'tp' ? nextPrice : previousTp;
 
       // Send the change. When the request finishes, the preview is removed and the real level from
-      // the broker shows. If the request was not even started, remove it now.
+      // the broker shows. If the request was rejected locally, revert the chart line immediately.
       const accepted = commitChartPositionStopLevels(
         position.id,
         requestedSl,
         requestedTp,
-        () => clearChartPositionStopDragPreview(dragKey, nextPrice),
+        () => {
+          clearChartPositionStopDragPreview(dragKey, nextPrice);
+          revertChartPositionStopOverlayInWebView(dragKey);
+        },
       );
 
       if (!accepted) {
         clearChartPositionStopDragPreview(dragKey, nextPrice);
+        revertChartPositionStopOverlayInWebView(dragKey);
       }
     },
     [
       clearChartPositionStopDragPreview,
       commitChartPositionStopLevels,
       positions,
+      revertChartPositionStopOverlayInWebView,
       roundTradePrice,
     ],
   );
@@ -8044,9 +8130,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       const phase = msg?.phase;
 
-      // Drag cancelled: drop the preview.
+      // Drag cancelled: drop the preview and snap the WebView line back.
       if (phase === 'cancel') {
-        clearChartPositionStopDragPreview(buildChartPositionStopDragKey(target.positionId, target.kind));
+        const cancelKey = buildChartPositionStopDragKey(target.positionId, target.kind);
+        clearChartPositionStopDragPreview(cancelKey);
+        revertChartPositionStopOverlayInWebView(cancelKey);
         return true;
       }
 
@@ -8102,6 +8190,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       commitChartPositionStopDrag,
       existingPositionModifyBackendLocked,
       handleSelectChartPositionTicket,
+      revertChartPositionStopOverlayInWebView,
       roundTradePrice,
       selectedChartPositionTicket,
     ],
@@ -11551,6 +11640,45 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // "No market data": no candles, not loading, no error, and the 10 s limit has passed.
   const isError = hasChartDataError;
   const isNoMarketData = !candlesAvailable && !isLoading && !isError && loadingFallback;
+
+  // Keep a visible right-side price scale column even when a symbol/timeframe has no candle data.
+  const noMarketDataPriceScaleLabels = useMemo(() => {
+    if (!isNoMarketData) {
+      return [] as string[];
+    }
+    const refPrice =
+      (typeof overlayLiveBid === 'number' && Number.isFinite(overlayLiveBid) && overlayLiveBid > 0
+        ? overlayLiveBid
+        : null) ??
+      (typeof overlayLiveAsk === 'number' && Number.isFinite(overlayLiveAsk) && overlayLiveAsk > 0
+        ? overlayLiveAsk
+        : null) ??
+      (chartTradeFooterFallbackBid > 0 ? chartTradeFooterFallbackBid : null) ??
+      (chartTradeFooterFallbackAsk > 0 ? chartTradeFooterFallbackAsk : null);
+    const count = 13;
+    if (refPrice === null) {
+      return Array.from({ length: count }, () => '--');
+    }
+    const pad = Math.max(
+      Math.abs(refPrice) * 0.002,
+      Math.pow(10, -Math.max(2, Math.min(8, displayDecimals))) * 10,
+      0.01,
+    );
+    const top = refPrice + pad;
+    const bottom = Math.max(0, refPrice - pad);
+    const step = (top - bottom) / Math.max(1, count - 1);
+    const labelDecimals = step > 0 && step < 0.01
+      ? Math.max(2, Math.min(8, Math.ceil(-Math.log10(step) - 1e-9)))
+      : 2;
+    return Array.from({ length: count }, (_, index) => (top - step * index).toFixed(labelDecimals));
+  }, [
+    chartTradeFooterFallbackAsk,
+    chartTradeFooterFallbackBid,
+    displayDecimals,
+    isNoMarketData,
+    overlayLiveAsk,
+    overlayLiveBid,
+  ]);
 
   // Which symbol/timeframe was already reported to the Journal.
   // Field diagnostics: a chart that still has no drawable history after the
@@ -16477,6 +16605,38 @@ return (
                         <Text style={styles.overlayActionText}>{t('Select Symbol')}</Text>
                       </Pressable>
                     </View>
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                        width: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
+                        backgroundColor: resolvedChartColors.background,
+                        borderLeftWidth: 1,
+                        borderLeftColor: chartAxisBorderColor,
+                        justifyContent: 'space-between',
+                        paddingVertical: 10,
+                        paddingHorizontal: 4,
+                      }}
+                    >
+                      {noMarketDataPriceScaleLabels.map((label, idx) => (
+                        <Text
+                          key={idx}
+                          numberOfLines={1}
+                          style={{
+                            color: resolvedChartColors.foreground,
+                            fontSize: 12,
+                            fontWeight: '500',
+                            textAlign: 'right',
+                            fontVariant: ['tabular-nums'],
+                          }}
+                        >
+                          {label}
+                        </Text>
+                      ))}
+                    </View>
                   </View>
                 )}
 
@@ -17726,8 +17886,8 @@ return (
                   ref={chartTapRadialMenuRef}
                   bounds={chartTapMenuBounds}
                   activeTimeframe={chartTimeframe}
-                  accentColor={BLUE}
-                  mutedColor="#FFFFFF"
+                  accentColor={RADIAL_MENU_RING_COLOR}
+                  mutedColor={T.text}
                   isDark={isDark}
 
                   // What each menu item opens.

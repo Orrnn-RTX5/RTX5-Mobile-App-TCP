@@ -52,22 +52,8 @@ const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
 // Allowed half-cent difference when checking if our unrounded P/L agrees with the broker's rounded P/L.
 export const BACKEND_PROFIT_ROUNDING_TOLERANCE = 0.005 + 1e-9;
 
-// Picks how many decimal places to display for a live P/L value so tiny profits
-// (like +0.00420) stay readable while large profits stay compact (+125.40).
-export function resolveLivePositionPnlDecimals(value: number): number {
-  const absValue = Math.abs(Number.isFinite(value) ? value : 0);
-  if (absValue < 1) {
-    return 5;
-  }
-
-  if (absValue < 10) {
-    return 4;
-  }
-
-  if (absValue < 100) {
-    return 3;
-  }
-
+// Always displays 2 decimal places for live changing P/L values across all magnitudes.
+export function resolveLivePositionPnlDecimals(_value: number): number {
   return 2;
 }
 
@@ -500,7 +486,7 @@ export const formatPositionProfitDisplay = (
     return '';
   }
 
-  const digits = resolved.precise ? Math.max(baseDigits, 4) : baseDigits;
+  const digits = 2;
 
   return formatAccountAmount(resolved.value, digits, options?.showSign ?? true);
 };

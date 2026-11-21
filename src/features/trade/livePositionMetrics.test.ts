@@ -8,12 +8,12 @@ import {
   sumLivePositionPnl,
 } from './livePositionMetrics.ts';
 
-test('formatLivePositionPnl preserves the Trade row precision at every value size', () => {
-  assert.equal(formatLivePositionPnl(0.123456), '+0.12346');
-  assert.equal(formatLivePositionPnl(-1.23456), '-1.2346');
-  assert.equal(formatLivePositionPnl(12.3456), '+12.346');
+test('formatLivePositionPnl shows strictly two decimal places at every value size', () => {
+  assert.equal(formatLivePositionPnl(0.123456), '+0.12');
+  assert.equal(formatLivePositionPnl(-1.23456), '-1.23');
+  assert.equal(formatLivePositionPnl(12.3456), '+12.35');
   assert.equal(formatLivePositionPnl(123.456), '+123.46');
-  assert.equal(formatLivePositionPnl(-0), '+0.00000');
+  assert.equal(formatLivePositionPnl(-0), '+0.00');
 });
 
 test('resolveLivePositionPrice uses bid for buys and ask for sells', () => {

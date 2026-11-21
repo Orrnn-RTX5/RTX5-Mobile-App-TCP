@@ -337,7 +337,7 @@ export function useChartPositionControls(inputs: Inputs) {
         // and let the user share it with another app. No account ids are included.
         if (action === 'share') {
           const profit = positionProfitDisplay(position, latest.current.quote);
-          const data = `${position.symbol} ${position.side.toUpperCase()} ${formatPositionLots(position.volume, latest.current.volumeBounds.stepVolume)} lots\nEntry ${position.openPrice.toFixed(latest.current.priceDigits)}\nFloating P/L ${profit.estimated ? '≈' : ''}${profit.value === null ? 'Unavailable' : formatLivePositionPnl(profit.value)} ${latest.current.currency || '(currency unavailable)'}`;
+          const data = `${position.symbol} ${position.side.toUpperCase()} ${formatPositionLots(position.volume, latest.current.volumeBounds.stepVolume)} lots\nEntry ${position.openPrice.toFixed(2)}\nFloating P/L ${profit.estimated ? '≈' : ''}${profit.value === null ? 'Unavailable' : formatLivePositionPnl(profit.value)} ${latest.current.currency || '(currency unavailable)'}`;
 
           // Explicit preview contains display data only, never session/account identifiers.
           await new Promise<void>((resolvePreview) => Alert.alert('Share position preview', data, [
@@ -427,8 +427,8 @@ export function useChartPositionControls(inputs: Inputs) {
         useUIState.getState().showChartActionSheet({
           title: `Position actions · ${position.symbol} · ${position.side.toUpperCase()} ${formatPositionLots(position.volume, owner.volumeBounds.stepVolume)} · ${position.id}${estimateDetails}`,
           detent: 'adaptive', runActionAfterClose: true,
-          actions: [row('tp', 'Take profit', modifyDisabled, position.tp ? position.tp.toFixed(owner.priceDigits) : 'Add take profit'),
-          row('sl', 'Stop loss', modifyDisabled, position.sl ? position.sl.toFixed(owner.priceDigits) : 'Add stop loss'),
+          actions: [row('tp', 'Take profit', modifyDisabled, position.tp ? position.tp.toFixed(2) : 'Add take profit'),
+          row('sl', 'Stop loss', modifyDisabled, position.sl ? position.sl.toFixed(2) : 'Add stop loss'),
           row('close', 'Close position', tradingReason), row('share', 'Share position'),
           row('add', 'Add same volume', addDisabled, 'Submit one additional market order'),
           row('reverse', 'Reverse position', addDisabled, 'Confirmed close, then opposite market order')],
@@ -460,7 +460,7 @@ export function useChartPositionControls(inputs: Inputs) {
 
           return {
             label: `${row.side.toUpperCase()} ${formatPositionLots(row.volume, owner.volumeBounds.stepVolume)} · ${profit.estimated ? '≈' : ''}${profit.value === null ? '—' : formatLivePositionPnl(profit.value)} ${owner.currency || ''}`,
-            subtitle: `Position ${row.id} · Entry ${row.openPrice.toFixed(owner.priceDigits)}`,
+            subtitle: `Position ${row.id} · Entry ${row.openPrice.toFixed(2)}`,
 
             // Picking a row selects that position and opens its action menu.
             onPress: () => { selectedId = row.id; selectedSymbol = row.symbol; openDetails(); }

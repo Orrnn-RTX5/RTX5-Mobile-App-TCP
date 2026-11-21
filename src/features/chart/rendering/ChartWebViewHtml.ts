@@ -1526,9 +1526,30 @@ export const CH_HTML = `
         return Math.round(price * factor) / factor;
       }
 
+      function resolveRightPriceScaleFallbackLabelDecimals(rawStep) {
+        if (typeof rawStep !== 'number' || !isFinite(rawStep) || rawStep <= 0) {
+          return 2;
+        }
+        if (rawStep >= 0.01) {
+          return 2;
+        }
+        var neededDecimals = Math.ceil(-Math.log(rawStep) / Math.LN10 - 1e-9);
+        return Math.max(2, Math.min(8, neededDecimals));
+      }
+
       function formatRightPriceScaleFallbackLabel(price, decimals) {
-        var resolvedDecimals = resolveRightPriceScaleFallbackDecimals(decimals);
-        return formatChartBrokerPrice(price);
+        var numeric = Number(price);
+        if (!isFinite(numeric)) {
+          return '--';
+        }
+        var resolvedDecimals =
+          typeof decimals === 'number' && isFinite(decimals)
+            ? Math.max(2, Math.min(8, Math.round(decimals)))
+            : 2;
+        if (resolvedDecimals <= 2) {
+          return formatChartBrokerPrice(numeric);
+        }
+        return numeric.toFixed(resolvedDecimals);
       }
 
       function resolveRightPriceScaleFallbackStepDecimals(step) {
@@ -1675,12 +1696,32 @@ export const CH_HTML = `
         }
         var range = resolveRightPriceScaleFallbackRange();
         if (!isValidPriceRange(range)) {
-          return [];
+          var fallbackBar = lastRawSeriesData[lastRawSeriesData.length - 1];
+          var fallbackCenter = fallbackBar
+            ? Number(
+                typeof fallbackBar.close === 'number'
+                  ? fallbackBar.close
+                  : (typeof fallbackBar.value === 'number' ? fallbackBar.value : fallbackBar.open)
+              )
+            : NaN;
+          if (!isFinite(fallbackCenter)) {
+            return [];
+          }
+          var fallbackConfigured = resolveRightPriceScaleFallbackDecimals();
+          var fallbackMinPad = Math.pow(10, -Math.max(2, Math.min(8, fallbackConfigured))) * 10;
+          var fallbackPad = Math.max(Math.abs(fallbackCenter) * 0.0005, fallbackMinPad, 0.01);
+          range = { from: fallbackCenter - fallbackPad, to: fallbackCenter + fallbackPad };
         }
         range = normalizePriceRange(range);
         var span = getPriceRangeSpan(range);
         if (!(span > 0)) {
-          return [];
+          var centerPrice = range && isFinite(range.from) ? range.from : NaN;
+          if (!isFinite(centerPrice)) {
+            return [];
+          }
+          var zeroSpanPad = Math.max(Math.abs(centerPrice) * 0.0005, 0.01);
+          range = { from: centerPrice - zeroSpanPad, to: centerPrice + zeroSpanPad };
+          span = getPriceRangeSpan(range);
         }
         var labelCount = resolveRightPriceScaleFallbackLabelCount(metrics);
         var priceScaleApi = getRightPriceScaleApi();
@@ -1700,13 +1741,18 @@ export const CH_HTML = `
         var seenLabels = Object.create(null);
         var decimals = resolveRightPriceScaleFallbackDecimals();
         var intervals = Math.max(1, labelCount - 1);
+        var rawStep = span / intervals;
+        var labelDecimals = resolveRightPriceScaleFallbackLabelDecimals(rawStep);
+        if (labelDecimals > decimals) {
+          decimals = labelDecimals;
+        }
         var topPrice = invertScale ? range.from : range.to;
         var bottomPrice = invertScale ? range.to : range.from;
         var appendInterpolatedTick = function(price, y) {
           if (typeof price !== 'number' || !isFinite(price) || typeof y !== 'number' || !isFinite(y)) {
             return false;
           }
-          var text = formatRightPriceScaleFallbackLabel(price, decimals);
+          var text = formatRightPriceScaleFallbackLabel(price, labelDecimals);
           if (seenLabels[text]) {
             return false;
           }
@@ -1723,13 +1769,13 @@ export const CH_HTML = `
         // ticks here; otherwise only the top/bottom endpoint labels change
         // during vertical movement and the middle of the scale looks frozen.
         var minMove = decimals > 0 ? Math.pow(10, -decimals) : 1;
-        var rawStep = span / intervals;
         var stepDirection = bottomPrice < topPrice ? -1 : 1;
         var isAutoScaleDefaultCap =
           !manualPriceScaleRangeActive &&
           !isManualVerticalPanRangeLocked() &&
           !verticalPricePanGestureActive &&
-          rawStep >= DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP * 0.96;
+          rawStep >= DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP * 0.96 &&
+          rawStep <= DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP * 1.08;
         if (rawStep <= minMove * 1.06) {
           var midIndex = Math.floor(intervals / 2);
           var midTickPrice = roundRightPriceScaleFallbackPrice((topPrice + bottomPrice) / 2, decimals);
@@ -3477,6 +3523,46 @@ export const CH_HTML = `
         }
         var maxCoordinateSpan = DEFAULT_MAX_RIGHT_PRICE_SCALE_LABEL_GAP * intervals;
         var maxVisibleSpan = maxCoordinateSpan / projectionRatio;
+        var anchorPrice = resolveDefaultPriceScaleAnchorPrice(normalized, visibleBars);
+        if (typeof anchorPrice !== 'number' || !isFinite(anchorPrice)) {
+          anchorPrice = (normalized.from + normalized.to) / 2;
+        }
+        var actualCandleRange = null;
+        if (Array.isArray(visibleBars) && visibleBars.length > 0) {
+          var barMin = Infinity;
+          var barMax = -Infinity;
+          for (var bIdx = 0; bIdx < visibleBars.length; bIdx += 1) {
+            var bar = visibleBars[bIdx];
+            if (!bar) continue;
+            var lowVal = typeof bar.low === 'number' && isFinite(bar.low) ? bar.low : (typeof bar.value === 'number' && isFinite(bar.value) ? bar.value : bar.close);
+            var highVal = typeof bar.high === 'number' && isFinite(bar.high) ? bar.high : (typeof bar.value === 'number' && isFinite(bar.value) ? bar.value : bar.close);
+            if (typeof lowVal === 'number' && isFinite(lowVal) && lowVal < barMin) barMin = lowVal;
+            if (typeof highVal === 'number' && isFinite(highVal) && highVal > barMax) barMax = highVal;
+          }
+          if (isFinite(barMin) && isFinite(barMax) && barMax > barMin) {
+            actualCandleRange = { from: barMin, to: barMax };
+          }
+        } else if (typeof resolveVisibleCandleDataPriceRange === 'function') {
+          actualCandleRange = resolveVisibleCandleDataPriceRange();
+        }
+        var actualCandleSpan = isValidPriceRange(actualCandleRange)
+          ? getPriceRangeSpan(actualCandleRange)
+          : 0;
+        // High-priced instruments (e.g. BTCUSD ~55k-100k, US30, NAS100) and wide
+        // multi-hour/daily candle spans naturally exceed the 5-unit right-axis tick cap.
+        // Never crush their visible candle range down to 5/tick.
+        var isHighPricedInstrument =
+          typeof anchorPrice === 'number' && isFinite(anchorPrice) && anchorPrice > 6000;
+        var visibleCandlesExceedCap =
+          actualCandleSpan > 0 && maxVisibleSpan > 0 && actualCandleSpan * 1.15 > maxVisibleSpan;
+        if (isHighPricedInstrument || visibleCandlesExceedCap) {
+          lastCappedDefaultPriceRange = {
+            from: normalized.from,
+            to: normalized.to,
+          };
+          lastCappedDefaultMaxVisibleSpan = currentSpan;
+          return normalized;
+        }
         var rawTargetSpan =
           maxVisibleSpan > 0 && currentSpan > maxVisibleSpan
             ? maxVisibleSpan
@@ -3490,10 +3576,6 @@ export const CH_HTML = `
           Math.abs(rawTargetSpan - lastCappedDefaultMaxVisibleSpan) <= lastCappedDefaultMaxVisibleSpan * 0.12
         ) {
           effectiveSpan = lastCappedDefaultMaxVisibleSpan;
-        }
-        var anchorPrice = resolveDefaultPriceScaleAnchorPrice(normalized, visibleBars);
-        if (typeof anchorPrice !== 'number' || !isFinite(anchorPrice)) {
-          anchorPrice = (normalized.from + normalized.to) / 2;
         }
         var liveBadgePrice =
           typeof lastLivePrice === 'number' &&
@@ -4325,8 +4407,19 @@ export const CH_HTML = `
       }
 
       function resetChartVerticalScale() {
+        clearFreshSeriesVerticalCenterState();
         clearManualPriceScaleState();
         enableRightPriceAutoScale();
+        var resetRange = normalizePriceRange(
+          capDefaultPriceRangeToMaxLabelGap(
+            expandPriceRangeForMarketPriceBadges(resolvePriceRangeFromVisibleData(false))
+          )
+        );
+        if (resetRange) {
+          setRecoveredRightPriceRange(resetRange);
+          syntheticRightPriceScaleFallbackRange = resetRange;
+          renderFallbackRightPriceScaleLabels();
+        }
         scheduleOverlayPriceScaleLock(true);
         schedulePriceScaleHealthCheck('manual_vertical_scale_reset', true, 3);
         scheduleOverlayDomRefresh();
@@ -6303,6 +6396,20 @@ export const CH_HTML = `
             updateDraggedOverlayLinePreview(drag.dragKey, drag.startPrice);
           }
 
+          var committedDragPrice = roundOverlayDragPrice(drag.lastPrice) || drag.lastPrice;
+          if (
+            !cancelled &&
+            typeof isWrongSidePositionStopDrag === 'function' &&
+            isWrongSidePositionStopDrag(drag.dragKey, committedDragPrice) &&
+            typeof drag.startPrice === 'number' &&
+            isFinite(drag.startPrice) &&
+            drag.startPrice > 0
+          ) {
+            // Immediately snap the WebView line back to its valid pre-drag price so the
+            // SL/TP line never stays rendered on the wrong side while the error popup shows.
+            updateDraggedOverlayLinePreview(drag.dragKey, drag.startPrice);
+          }
+
           cancelChartTradeLineDragMove();
           keepTradeLineDragPriceScaleLocked(drag.priceScaleRangeLock);
           if (isValidPriceRange(drag.manualRangeBeforeDrag)) {
@@ -6317,7 +6424,7 @@ export const CH_HTML = `
             // Keep Auto-scale OFF after release so vertical chart movement resumes.
             disableRightPriceAutoScaleForCurrentRange();
           }
-          postChartTradeLineDrag(cancelled ? 'cancel' : 'end', drag.dragKey, roundOverlayDragPrice(drag.lastPrice) || drag.lastPrice);
+          postChartTradeLineDrag(cancelled ? 'cancel' : 'end', drag.dragKey, committedDragPrice);
           pendingPointerTap = null;
           scheduleTradeLineDragDomRefresh();
           stopChartEvent(event);
@@ -7829,7 +7936,7 @@ export const CH_HTML = `
 
       function formatChartBrokerPrice(value) {
         var price = Number(value);
-        return isFinite(price) ? price.toFixed(Math.max(0, Math.min(10, lastDisplayDecimals))) : '--';
+        return isFinite(price) ? price.toFixed(2) : '--';
       }
 
       var lastBrokerPriceStep = 0;
@@ -9924,6 +10031,7 @@ export const CH_HTML = `
               didPrependHistory || didReplaceVisibleSeries ? 5 : 1
             );
           }
+          scheduleRightPriceScaleFallbackRefresh();
           scheduleRightPriceScaleLayoutRecovery(
             priceScaleReason,
             didPrependHistory || didReplaceVisibleSeries ? RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS : 3
@@ -11896,6 +12004,7 @@ export const CH_HTML = `
                 isOpenPosition ? openPositionLabelLane : anchoredLabelLane
               );
               if (isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0) applyPendingOrderDraftLabelLayout(labelNode);
+              if (isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0) applyPendingOrderDraftLabelLayout(labelNode);
               labelNode.style.visibility = visibility;
             }
             if (labelNode || isOpenPosition) {
@@ -12273,6 +12382,124 @@ export const CH_HTML = `
           }
         }
         return entryPrice;
+      }
+
+      function isWrongSidePositionStopDrag(dragKey, price) {
+        if (typeof dragKey !== 'string' || typeof price !== 'number' || !isFinite(price) || price <= 0) {
+          return false;
+        }
+        var match = /^position-stop:(sl|tp):(.+)$/.exec(dragKey);
+        if (!match) {
+          return false;
+        }
+        var role = match[1];
+        var positionId = match[2];
+        var lines = Array.isArray(_overlayPayload && _overlayPayload.priceLines)
+          ? _overlayPayload.priceLines
+          : (Array.isArray(_appliedOverlayPayload && _appliedOverlayPayload.priceLines)
+            ? _appliedOverlayPayload.priceLines
+            : []);
+        var openLine = null;
+        var openId = 'open-' + positionId;
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i] && lines[i].id === openId) {
+            openLine = lines[i];
+            break;
+          }
+        }
+        if (!openLine) {
+          return false;
+        }
+        var isSell =
+          openLine.positionSide === 'sell' ||
+          openLine.positionSide === 'SELL' ||
+          /^SELL\\b/i.test(String(openLine.labelSideText || ''));
+        var referencePrice = null;
+        if (isSell) {
+          if (typeof lastAskPrice === 'number' && isFinite(lastAskPrice) && lastAskPrice > 0) {
+            referencePrice = lastAskPrice;
+          } else {
+            for (var a = 0; a < lines.length; a++) {
+              var askCandidate = lines[a];
+              if (askCandidate && askCandidate.id === 'live-ask' && typeof askCandidate.price === 'number' && isFinite(askCandidate.price) && askCandidate.price > 0) {
+                referencePrice = askCandidate.price;
+                break;
+              }
+            }
+            if (!(referencePrice > 0) && typeof openLine.positionLiveAsk === 'number' && isFinite(openLine.positionLiveAsk) && openLine.positionLiveAsk > 0) {
+              referencePrice = openLine.positionLiveAsk;
+            }
+          }
+        }
+        if (!(referencePrice > 0) && typeof lastLivePrice === 'number' && isFinite(lastLivePrice) && lastLivePrice > 0) {
+          referencePrice = lastLivePrice;
+        }
+        if (!(referencePrice > 0) && !isSell && typeof openLine.positionLiveBid === 'number' && isFinite(openLine.positionLiveBid) && openLine.positionLiveBid > 0) {
+          referencePrice = openLine.positionLiveBid;
+        }
+        if (!(referencePrice > 0) && typeof openLine.price === 'number' && isFinite(openLine.price) && openLine.price > 0) {
+          referencePrice = openLine.price;
+        }
+        if (!(referencePrice > 0)) {
+          return false;
+        }
+        if (isSell) {
+          return role === 'sl' ? price <= referencePrice : price >= referencePrice;
+        }
+        return role === 'sl' ? price >= referencePrice : price <= referencePrice;
+      }
+
+      function revertOverlayPositionStopDragLine(dragKey, fallbackPrice) {
+        if (typeof dragKey !== 'string' || !dragKey) {
+          return false;
+        }
+        if (activeTradeLineDrag && activeTradeLineDrag.dragKey === dragKey) {
+          activeTradeLineDrag = null;
+        }
+        var hasValidFallback =
+          typeof fallbackPrice === 'number' && isFinite(fallbackPrice) && fallbackPrice > 0;
+        var entry = _overlayPriceLinesByDragKey ? _overlayPriceLinesByDragKey[dragKey] : null;
+        if (hasValidFallback) {
+          if (typeof syncOverlayPayloadDragLinePrice === 'function') {
+            syncOverlayPayloadDragLinePrice(dragKey, fallbackPrice);
+          }
+          if (entry && entry.line) {
+            entry.line.price = fallbackPrice;
+          }
+          if (entry && entry.handle && typeof entry.handle.applyOptions === 'function') {
+            try { entry.handle.applyOptions({ price: fallbackPrice }); } catch (_revertApplyErr) {}
+          }
+        } else {
+          if (_overlayPayload && Array.isArray(_overlayPayload.priceLines)) {
+            _overlayPayload = Object.assign({}, _overlayPayload, {
+              priceLines: _overlayPayload.priceLines.filter(function(ln) {
+                return !(ln && ln.dragKey === dragKey);
+              }),
+            });
+          }
+          if (_appliedOverlayPayload && Array.isArray(_appliedOverlayPayload.priceLines)) {
+            _appliedOverlayPayload = Object.assign({}, _appliedOverlayPayload, {
+              priceLines: _appliedOverlayPayload.priceLines.filter(function(ln) {
+                return !(ln && ln.dragKey === dragKey);
+              }),
+            });
+          }
+          if (entry && entry.handle && series && typeof series.removePriceLine === 'function') {
+            try { series.removePriceLine(entry.handle); } catch (_revertRemoveErr) {}
+          }
+          if (entry && entry.handle && typeof _positionLinesArr !== 'undefined' && Array.isArray(_positionLinesArr)) {
+            _positionLinesArr = _positionLinesArr.filter(function(handle) {
+              return handle !== entry.handle;
+            });
+          }
+          if (_overlayPriceLinesByDragKey && Object.prototype.hasOwnProperty.call(_overlayPriceLinesByDragKey, dragKey)) {
+            delete _overlayPriceLinesByDragKey[dragKey];
+          }
+        }
+        if (typeof refreshOverlayDomLabels === 'function') {
+          refreshOverlayDomLabels(_overlayPayload);
+        }
+        return true;
       }
 
       function pickOpenPositionOverlayLineAtY(y) {
@@ -12923,6 +13150,10 @@ export const CH_HTML = `
         var text = String(sideText || '').trim();
         var match = /^(BUY|SELL)\\s+([0-9]+(?:\\.[0-9]+)?)/i.exec(text);
         var parsedSide = match ? match[1].toUpperCase() : '';
+        if (!parsedSide) {
+          var sideOnlyMatch = /^(BUY|SELL)\\b/i.exec(text);
+          if (sideOnlyMatch) parsedSide = sideOnlyMatch[1].toUpperCase();
+        }
         var parsedLots = match ? parseFloat(match[2]) : 0;
         var resolvedSide =
           explicitSide === 'buy' || explicitSide === 'BUY'
@@ -13068,7 +13299,7 @@ export const CH_HTML = `
               ? ('BUY ' + lotLabel + ' (×' + count + ')')
               : (allSell
                 ? ('SELL ' + lotLabel + ' (×' + count + ')')
-                : (count + ' TRADES ' + lotLabel));
+                : (totalLots > 0 ? (lotLabel + ' (×' + count + ')') : ('(×' + count + ')')));
             var valueText = validPnlCount > 0
               ? formatOverlayClusterPnl(totalPnl, currency)
               : (items[leaderIdx].labelValueText || '');
@@ -13517,11 +13748,7 @@ export const CH_HTML = `
       }
 
       function formatMoveDirectionOverlayBadgeLabel(value) {
-        var decimals =
-          typeof lastDisplayDecimals === 'number' && isFinite(lastDisplayDecimals) && lastDisplayDecimals >= 0
-            ? Math.min(10, Math.max(0, Math.floor(lastDisplayDecimals)))
-            : resolveOverlayDisplayDecimals();
-        var rounded = Number(value).toFixed(decimals);
+        var rounded = Number(value).toFixed(2);
         if (value > 0) {
           return '+' + rounded;
         }
@@ -13907,9 +14134,7 @@ export const CH_HTML = `
           // ten trades at the same displayed price, and shares the exact raw
           // price row used by its label and horizontal connector line. Close
           // prices intentionally overlap until the user zooms the scale.
-          var boxDecimals = (typeof lastDisplayDecimals === 'number' && isFinite(lastDisplayDecimals) && lastDisplayDecimals >= 0)
-            ? Math.min(8, Math.max(0, Math.floor(lastDisplayDecimals)))
-            : 2;
+          var boxDecimals = 2;
           var seenBoxLevels = Object.create(null);
           var openPositionBoxes = [];
           var positionBoxes = [];
@@ -14718,6 +14943,7 @@ export const CH_HTML = `
       window.zoomChart = zoomChart;
       window.setChartOverlays = setChartOverlays;
       window.removeClosedPositionOverlays = removeClosedPositionOverlays;
+      window.revertOverlayPositionStopDragLine = revertOverlayPositionStopDragLine;
       window.updateOverlayTradeLabelValues = updateOverlayTradeLabelValues;
       window.updateOverlayTradeLabels = updateOverlayTradeLabels;
       window.setPriceLines = setPriceLines;

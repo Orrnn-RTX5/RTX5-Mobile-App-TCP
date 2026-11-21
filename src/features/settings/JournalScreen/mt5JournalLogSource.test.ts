@@ -20,7 +20,7 @@ test('server journal panel: focused refresh, abortable latest-wins loads, clipbo
   const hook = readSource('src/features/settings/JournalScreen/serverJournal/useServerJournal.ts');
   const api = readSource('src/api/journal.ts');
 
-  assert.match(hook, /JOURNAL_AUTO_REFRESH_MS = 15_000/);
+  assert.match(hook, /JOURNAL_AUTO_REFRESH_MS = 5_000/);
   assert.match(hook, /setInterval/);
   assert.match(hook, /if \(!active\) \{\s*return undefined;\s*\}/);
   assert.match(hook, /if \(disposed \|\| controller\.signal\.aborted \|\| sequence !== requestSequenceRef\.current\) return;/);

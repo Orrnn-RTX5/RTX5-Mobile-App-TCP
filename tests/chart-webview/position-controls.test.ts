@@ -341,7 +341,7 @@ test('broker formatter and every main-scale series use instrument precision and 
   const runtime=runInNewContext(`function formatChartBrokerPrice(value){${body}}function makePriceFormat(displayDecimals){${make}}({formatChartBrokerPrice,makePriceFormat})`,context);
   for(const [price,digits,step]of [[1.10017,5,0.00001],[149.123,3,0.001],[2711.123,3,0.001],[31.1234,4,0.0001],[61000.12,2,0.01],[42001.5,1,0.5],[0.0000011234,10,1e-10]]){
     context.lastDisplayDecimals=digits;context.lastBrokerPriceStep=step;
-    assert.equal(runtime.formatChartBrokerPrice(price),price.toFixed(digits));assert.equal(runtime.makePriceFormat(digits).minMove,step);
+    assert.equal(runtime.formatChartBrokerPrice(price),price.toFixed(2));assert.equal(runtime.makePriceFormat(digits).minMove,step);
   }
 
   assert.doesNotMatch(source,/formatter: formatValueBasedPrice/);

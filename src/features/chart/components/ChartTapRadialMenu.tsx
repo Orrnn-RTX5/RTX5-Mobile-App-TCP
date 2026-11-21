@@ -310,6 +310,34 @@ const createStyles = (isDark: boolean) =>
       borderRadius: CHART_TAP_MENU_SIZE / 2,
       borderWidth: CHART_TAP_RING_WIDTH,
       backgroundColor: 'transparent',
+      shadowColor: '#000000',
+      shadowOpacity: isDark ? 0.42 : 0.16,
+      shadowOffset: { width: 0, height: 3 },
+      shadowRadius: isDark ? 10 : 8,
+    },
+
+    // Subtle 1px outer and inner edge hairlines so the app-themed ring stays
+    // crisp against both dark and light chart canvases.
+    ringOuterBorder: {
+      position: 'absolute',
+      width: CHART_TAP_MENU_SIZE,
+      height: CHART_TAP_MENU_SIZE,
+      borderRadius: CHART_TAP_MENU_SIZE / 2,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)',
+      backgroundColor: 'transparent',
+    },
+
+    ringInnerBorder: {
+      position: 'absolute',
+      width: CHART_TAP_MENU_SIZE - CHART_TAP_RING_WIDTH * 2,
+      height: CHART_TAP_MENU_SIZE - CHART_TAP_RING_WIDTH * 2,
+      top: CHART_TAP_RING_WIDTH,
+      left: CHART_TAP_RING_WIDTH,
+      borderRadius: (CHART_TAP_MENU_SIZE - CHART_TAP_RING_WIDTH * 2) / 2,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)',
+      backgroundColor: 'transparent',
     },
 
     // One timeframe label box on the ring.
@@ -324,29 +352,30 @@ const createStyles = (isDark: boolean) =>
       elevation: 16,
     },
 
-    // White timeframe text with a light shadow so it reads well on the ring color.
+    // Theme-contrasted timeframe text so it reads clearly on the app-colored ring.
     timeframeText: {
-      color: '#FFFFFF',
+      color: isDark ? '#FFFFFF' : '#111827',
       fontSize: 13,
       lineHeight: 14,
       fontWeight: '600',
       letterSpacing: 0,
-      opacity: 0.95,
+      opacity: 0.82,
       textAlign: 'center',
       includeFontPadding: false,
       textAlignVertical: 'center',
       minWidth: '100%',
-      textShadowColor: 'rgba(0,0,0,0.18)',
+      textShadowColor: isDark ? 'rgba(0,0,0,0.18)' : 'transparent',
       textShadowOffset: { width: 0, height: 1 },
-      textShadowRadius: 1,
+      textShadowRadius: isDark ? 1 : 0,
 
       // Text must not compete for the press responder.
       pointerEvents: 'none',
     },
 
-    // The current timeframe is shown fully opaque.
+    // The current timeframe is emphasized at full opacity and bolder weight.
     timeframeTextActive: {
       opacity: 1,
+      fontWeight: '800',
     },
 
     // One icon box on the ring.
@@ -360,7 +389,7 @@ const createStyles = (isDark: boolean) =>
       elevation: 14,
     },
 
-    // A big round blue button style for the middle of the ring, with its label style below.
+    // A big round app-themed button style for the middle of the ring, with its label style below.
     centerAction: {
       position: 'absolute',
       width: 66,
@@ -368,9 +397,9 @@ const createStyles = (isDark: boolean) =>
       borderRadius: 33,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: '#2962FF',
+      backgroundColor: isDark ? '#1E1E1E' : '#F2F4F8',
       borderWidth: 2,
-      borderColor: '#2962FF',
+      borderColor: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.14)',
       shadowColor: '#000000',
       shadowOpacity: isDark ? 0.26 : 0.18,
       shadowOffset: { width: 0, height: 8 },
@@ -380,7 +409,7 @@ const createStyles = (isDark: boolean) =>
     },
 
     centerActionLabel: {
-      color: '#FFFFFF',
+      color: isDark ? '#FFFFFF' : '#111827',
       fontSize: 10,
       fontWeight: '600',
       letterSpacing: 0.4,
@@ -995,8 +1024,10 @@ function ChartTapRadialMenuComponent({
             },
           ]}
         >
-          {/* The colored ring in the accent color. */}
+          {/* The colored ring in the application theme color, framed by crisp hairlines. */}
           <View style={[styles.ring, { borderColor: accentColor }]} />
+          <View pointerEvents="none" style={styles.ringOuterBorder} />
+          <View pointerEvents="none" style={styles.ringInnerBorder} />
 
           {/* The empty middle of the ring. */}
           {/* Tapping inside the empty inner circle dismisses the menu. Without
@@ -1050,6 +1081,7 @@ function ChartTapRadialMenuComponent({
                 <Text
                   style={[
                     styles.timeframeText,
+                    { color: mutedColor },
                     isActive && styles.timeframeTextActive,
                   ]}
                 >

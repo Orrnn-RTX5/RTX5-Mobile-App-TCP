@@ -68,11 +68,39 @@ export const buildJournalRequestKey = (
   filter = '',
 ) => JSON.stringify([sessionScope, mode, type, filter.trim()]);
 
-export const JOURNAL_AUTO_REFRESH_MS = 15_000;
+export const JOURNAL_AUTO_REFRESH_MS = 5_000;
 
 // The retained Journal waits this long after it is built (or after an account
 // change) before its single hidden load, so it never competes with startup.
 export const JOURNAL_HIDDEN_PREWARM_DELAY_MS = 8_000;
+
+// Fast structural equality check so refreshes with unchanged server rows reuse
+// the previous array reference and avoid rebuilding/re-sorting the entire table.
+function areJournalLogListsEquivalent(
+  previous: readonly JournalLogEntry[],
+  next: readonly JournalLogEntry[],
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let i = 0; i < previous.length; i += 1) {
+    const a = previous[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.datetime !== b.datetime ||
+      a.datetime_ms !== b.datetime_ms ||
+      a.code !== b.code ||
+      a.type !== b.type ||
+      a.source !== b.source ||
+      a.message !== b.message ||
+      a.latency_ms !== b.latency_ms
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
 
 /**
  * Server journal load lifecycle: loads on focus, filter/session changes,
@@ -187,21 +215,50 @@ export function useServerJournal({
         const data = await getJournalLogs({ mode, type, filter }, { signal: controller.signal });
         if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
         hasSuccessful = true;
-        cacheRef.current.set(requestKey, data.logs);
         loadedScopeRef.current = sessionScope;
-        setState((previous) => ({
-          ...previous,
-          serverLogs: data.logs,
-          hasLoaded: true,
-          loadedRequestKey: requestKey,
-          loadedSessionScope: sessionScope,
-          fetchError: null,
-          errorRequestKey: null,
-        }));
+        let committedLogs = data.logs;
+        setState((previous) => {
+          const sameScope = previous.loadedSessionScope === sessionScope && previous.loadedRequestKey === requestKey;
+          const nextLogs = sameScope && areJournalLogListsEquivalent(previous.serverLogs, data.logs)
+            ? previous.serverLogs
+            : data.logs;
+          committedLogs = nextLogs;
+          if (
+            previous.serverLogs === nextLogs &&
+            previous.hasLoaded &&
+            previous.loadedRequestKey === requestKey &&
+            previous.loadedSessionScope === sessionScope &&
+            !previous.isLoading &&
+            !previous.isRefreshing &&
+            previous.fetchError === null &&
+            previous.errorRequestKey === null
+          ) {
+            return previous;
+          }
+
+          return {
+            ...previous,
+            serverLogs: nextLogs,
+            hasLoaded: true,
+            loadedRequestKey: requestKey,
+            loadedSessionScope: sessionScope,
+            isLoading: false,
+            isRefreshing: false,
+            fetchError: null,
+            errorRequestKey: null,
+          };
+        });
+        cacheRef.current.set(requestKey, committedLogs);
       } catch (error) {
         if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
         const message = error instanceof Error && error.message ? error.message : 'Failed to load journal';
-        setState((previous) => ({ ...previous, fetchError: message, errorRequestKey: requestKey }));
+        setState((previous) => ({
+          ...previous,
+          isLoading: false,
+          isRefreshing: false,
+          fetchError: message,
+          errorRequestKey: requestKey,
+        }));
       } finally {
         if (sequence === requestSequenceRef.current) {
           requestInFlight = false;
@@ -209,7 +266,11 @@ export function useServerJournal({
         }
 
         if (!disposed && sequence === requestSequenceRef.current) {
-          setState((previous) => ({ ...previous, isLoading: false, isRefreshing: false }));
+          setState((previous) => (
+            previous.isLoading || previous.isRefreshing
+              ? { ...previous, isLoading: false, isRefreshing: false }
+              : previous
+          ));
         }
       }
     };

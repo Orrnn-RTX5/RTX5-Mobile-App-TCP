@@ -37,7 +37,7 @@ test('trade bulk launcher opens through the shared Quotes-style action sheet pat
   assert.match(source, /const TRADE_BULK_ACTION_ICON_LIGHT = '#4F535C'/);
   assert.match(source, /const TRADE_BULK_ACTION_ICON_DARK = '#EEF1F5'/);
   assert.match(source, /const bulkActionIconColor = isDark \? TRADE_BULK_ACTION_ICON_DARK : TRADE_BULK_ACTION_ICON_LIGHT/);
-  const bulkConfigStart = source.indexOf('const bulkActionSheetConfig = useMemo');
+  const bulkConfigStart = source.indexOf('const buildBulkActionSheetConfig = useCallback');
   const bulkConfigEnd = source.indexOf('const showBulkSheet = useCallback', bulkConfigStart);
   const bulkConfigSource = source.slice(bulkConfigStart, bulkConfigEnd);
 
@@ -47,16 +47,17 @@ test('trade bulk launcher opens through the shared Quotes-style action sheet pat
   assert.match(bulkConfigSource, /color=\{bulkActionIconColor\}/);
   assert.doesNotMatch(bulkConfigSource, /color=\{T\.trading\.sell\.primary\}/);
   assert.match(source, /label: t\('Close All Positions'\)/);
-  assert.match(source, /label: t\('Close Profitable Positions'\)/);
-  assert.match(source, /label: t\('Close Losing Positions'\)/);
-  assert.match(source, /label: t\('Close Buy Positions'\)/);
-  assert.match(source, /label: t\('Close Sell Positions'\),\s*onPress: \(\) => navigateToBulkMode\('sell'\)/);
+  assert.match(source, /label: t\('Close Profitable Positions'\),\s*disabled: !hasProfitablePositions/);
+  assert.match(source, /label: t\('Close Losing Positions'\),\s*disabled: !hasLosingPositions/);
+  assert.match(source, /label: t\('Close Buy Positions'\),\s*disabled: !hasBuyPositions/);
+  assert.match(source, /label: t\('Close Sell Positions'\),\s*disabled: !hasSellPositionsOption,\s*onPress: \(\) => navigateToBulkMode\('sell'\)/);
   assert.doesNotMatch(source, /uniqueBulkSymbols/);
   assert.doesNotMatch(source, /navigateToBulkMode\(`symbol:\$\{symbol\}`\)/);
   assert.match(
     source,
-    /const showBulkSheet = useCallback\(\(\) => \{[\s\S]*runImmediateAction\('trade\.bulkSheet\.open', \(\) => showTradeActionSheet\(bulkActionSheetConfig\)\)/,
+    /const showBulkSheet = useCallback\(\(\) => \{[\s\S]*filterPositionsForBulk\(livePositions, 'profitable', liveQuotes\)[\s\S]*filterPositionsForBulk\(livePositions, 'losing', liveQuotes\)[\s\S]*filterPositionsForBulk\(livePositions, 'buy', liveQuotes\)[\s\S]*filterPositionsForBulk\(livePositions, 'sell', liveQuotes\)[\s\S]*runImmediateAction\('trade\.bulkSheet\.open', \(\) => showTradeActionSheet\(config\)\)/,
   );
+  assert.match(source, /closeSellDisabled=\{!hasSellPositions\}/);
 
   assert.match(summarySource, /latencyLabel="trade\.bulk\.open"[\s\S]*activateOnTouchStart/);
   assert.doesNotMatch(source, /requestAnimationFrame\(showBulkSheet\)/);

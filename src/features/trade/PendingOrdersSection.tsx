@@ -43,6 +43,7 @@ import { runImmediateAction } from '../../utils/actionLatency';
 import { useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent } from '../../state/activeBrokerSession';
 import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from './pendingBulkCancel';
+import { cancelBulkPendingOrdersImmediately } from './pendingBulkFlow';
 import { useTranslation } from '../../i18n/useTranslation';
 
 // Formats a symbol string into clean uppercase display format (e.g. "EUR/USD" -> "EURUSD").
@@ -233,7 +234,7 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
         </View>
 
         {/* Take Profit Cell */}
-        <View style={styles.protectionCell}>
+        <View style={[styles.protectionCell, !hasStopLimit && styles.protectionCellRight]}>
           <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('TP')}</Text>
           <Text
             numberOfLines={1}
@@ -248,20 +249,13 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
 
         {/* Optional Stop-Limit Trigger Price Cell (only shown for buy_stop_limit / sell_stop_limit orders) */}
         {hasStopLimit ? (
-          <View style={styles.protectionCell}>
+          <View style={[styles.protectionCell, styles.protectionCellRight]}>
             <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
             <Text numberOfLines={1} style={[styles.detailValue, { color: T.text }]}>
               {formatPendingPrice(order.priceLimit)}
             </Text>
           </View>
-        ) : (
-          <View style={[styles.protectionCell, styles.protectionCellRight]}>
-            <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Order Price')}</Text>
-            <Text numberOfLines={1} style={[styles.detailValue, { color: T.text }]}>
-              {formatPendingPrice(order.price)}
-            </Text>
-          </View>
-        )}
+        ) : null}
       </View>
     </FastPressable>
   );
@@ -332,7 +326,11 @@ export function PendingOrdersSection({
 
           openingRoute.current = true;
           dismissOwnedSheet();
-          router.push({ pathname: '/trade/pending-bulk', params: { mode: option.mode, accountScope: owner.cacheNamespace } });
+          void cancelBulkPendingOrdersImmediately(option.mode, {
+            orders: data,
+            owner,
+            translate: t,
+          });
         },
       })),
     };

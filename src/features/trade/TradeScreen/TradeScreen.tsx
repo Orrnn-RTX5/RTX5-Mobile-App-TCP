@@ -46,7 +46,8 @@ import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
 import { showTradePositionAction } from '../tradePositionActionHostController';
 import { closeBulkPositionsImmediately, closePositionImmediately } from '../closePositionFlow';
-import { getLatestLiveSymbolQuote } from '../../../query/websocket';
+import { filterPositionsForBulk } from '../tradeFlow';
+import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes } from '../../../query/websocket';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
 import { TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
@@ -67,6 +68,7 @@ import { useResponsiveLayout } from '../../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../summaryViewport';
 import { PendingOrdersSection } from '../PendingOrdersSection';
 import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from '../pendingBulkCancel';
+import { cancelBulkPendingOrdersImmediately } from '../pendingBulkFlow';
 import { usePendingOrdersQuery } from '../../../query/pendingOrders';
 import { AccountPageGate } from '../../auth/AccountPageGate';
 
@@ -280,9 +282,6 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     enabled: tradeFetchActive && !!accountLoginString,
   });
 
-  // Account leverage (for example 100 means 1:100) is used to estimate required margin on each position row.
-  const accountLeverage = typeof accountSummary?.leverage === 'number' && Number.isFinite(accountSummary.leverage) && accountSummary.leverage > 0 ? accountSummary.leverage : null;
-
   const pnlCurrency = useTradingState((state: any) => state.account?.currency) || accountSummary?.currency || 'USD';
 
   // Filter out invalid/unrenderable symbols and deduplicate by ticket ID before rendering the positions list.
@@ -294,6 +293,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   // Sum up total open trade size in lots across all visible positions for the section summary.
   const totalVolume = useMemo(
     () => renderablePositions.reduce((sum, p) => sum + (p.volume || 0), 0),
+    [renderablePositions],
+  );
+
+  // Whether at least one open Sell position exists (used to disable row-level Close Sell quick action when all open trades are Buy).
+  const hasSellPositions = useMemo(
+    () => renderablePositions.some((position) => position.side === 'sell'),
     [renderablePositions],
   );
 
@@ -309,15 +314,15 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   // Bundled metadata telling the virtualized list when it must refresh rendered rows or header values.
   const flatListExtraData = useMemo(
     () => ({
-      accountLeverage,
       activeSection,
+      hasSellPositions,
       isDark,
       pendingOrdersCount: pendingOrders.length,
       rowActivationKey,
       positionsListSignature,
       positionCount: renderablePositions.length,
     }),
-    [accountLeverage, activeSection, isDark, pendingOrders.length, rowActivationKey, positionsListSignature, renderablePositions.length],
+    [activeSection, hasSellPositions, isDark, pendingOrders.length, rowActivationKey, positionsListSignature, renderablePositions.length],
   );
 
   /**
@@ -345,8 +350,16 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     });
   }, [accountLoginString, t]);
 
-  // Pre-builds the bottom action sheet menu listing every bulk-close filter option for open positions.
-  const bulkActionSheetConfig = useMemo<Parameters<typeof showTradeActionSheet>[0]>(() => {
+  // Builds the bottom action sheet menu listing every bulk-close filter option for open positions,
+  // conditionally disabling "Close Profitable Positions", "Close Losing Positions",
+  // "Close Buy Positions", and "Close Sell Positions" whenever no matching open positions exist.
+  const buildBulkActionSheetConfig = useCallback((
+    hasProfitablePositions: boolean,
+    hasLosingPositions: boolean,
+    hasBuyPositions: boolean,
+    hasSellPositionsOption: boolean,
+  ): Parameters<typeof showTradeActionSheet>[0] => {
+    const disabledIconColor = isDark ? T.textMuted : '#CDD1D8';
     const actions: Parameters<typeof showTradeActionSheet>[0]['actions'] = [
       {
         icon: <Ionicons name="close-circle-outline" size={20} color={bulkActionIconColor} />,
@@ -354,23 +367,27 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         onPress: () => navigateToBulkMode('all'),
       },
       {
-        icon: <Ionicons name="trending-up-outline" size={20} color={bulkActionIconColor} />,
+        icon: <Ionicons name="trending-up-outline" size={20} color={hasProfitablePositions ? bulkActionIconColor : disabledIconColor} />,
         label: t('Close Profitable Positions'),
+        disabled: !hasProfitablePositions,
         onPress: () => navigateToBulkMode('profitable'),
       },
       {
-        icon: <Ionicons name="trending-down-outline" size={20} color={bulkActionIconColor} />,
+        icon: <Ionicons name="trending-down-outline" size={20} color={hasLosingPositions ? bulkActionIconColor : disabledIconColor} />,
         label: t('Close Losing Positions'),
+        disabled: !hasLosingPositions,
         onPress: () => navigateToBulkMode('losing'),
       },
       {
-        icon: <Ionicons name="arrow-up-circle-outline" size={20} color={bulkActionIconColor} />,
+        icon: <Ionicons name="arrow-up-circle-outline" size={20} color={hasBuyPositions ? bulkActionIconColor : disabledIconColor} />,
         label: t('Close Buy Positions'),
+        disabled: !hasBuyPositions,
         onPress: () => navigateToBulkMode('buy'),
       },
       {
-        icon: <Ionicons name="arrow-down-circle-outline" size={20} color={bulkActionIconColor} />,
+        icon: <Ionicons name="arrow-down-circle-outline" size={20} color={hasSellPositionsOption ? bulkActionIconColor : disabledIconColor} />,
         label: t('Close Sell Positions'),
+        disabled: !hasSellPositionsOption,
         onPress: () => navigateToBulkMode('sell'),
       },
     ];
@@ -384,31 +401,59 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       runActionAfterClose: false,
       actions,
     };
-  }, [bulkActionIconColor, navigateToBulkMode, showTradeActionSheet, t]);
+  }, [T.textMuted, bulkActionIconColor, isDark, navigateToBulkMode, t]);
+
+  // Pre-builds the default bulk action sheet config for stable ref access.
+  const bulkActionSheetConfig = useMemo<Parameters<typeof showTradeActionSheet>[0]>(
+    () => buildBulkActionSheetConfig(true, true, true, true),
+    [buildBulkActionSheetConfig],
+  );
 
   // Stores latest theme colors and sheet config in a ref so row callbacks stay stable without rebuilding every row on theme change.
   const themeSheetRefs = useRef({
     textMuted: T.textMuted,
     positionCloseActionColor,
     bulkActionSheetConfig,
+    buildBulkActionSheetConfig,
   });
 
   themeSheetRefs.current.textMuted = T.textMuted;
   themeSheetRefs.current.positionCloseActionColor = positionCloseActionColor;
   themeSheetRefs.current.bulkActionSheetConfig = bulkActionSheetConfig;
+  themeSheetRefs.current.buildBulkActionSheetConfig = buildBulkActionSheetConfig;
 
-  // Opens the bulk-close menu for open positions (prompts for user password on investor logins).
+  // Opens the bulk-close menu for open positions (prompts for user password on investor logins),
+  // evaluating live profit/loss and buy/sell sides per position so non-applicable actions disable accurately.
   const showBulkSheet = useCallback(() => {
     if (blockInvestorTradeAction(t)) return;
-    if (renderablePositions.length === 0) return;
-    runImmediateAction('trade.bulkSheet.open', () => showTradeActionSheet(themeSheetRefs.current.bulkActionSheetConfig));
-  }, [renderablePositions.length, showTradeActionSheet, t]);
+    const livePositions = usePositionsState
+      .getState()
+      .positions.filter((position) => isRenderablePositionSymbol(position.symbol));
+    if (livePositions.length === 0) return;
 
-  // Opens the bulk-cancel menu for pending orders, tagging the action with the current broker account stamp to prevent cross-account accidents.
+    const allSymbols = Array.from(new Set(livePositions.map((position) => position.symbol)));
+    const liveQuotes = getLatestLiveSymbolQuotes(allSymbols);
+    const hasProfitablePositions = filterPositionsForBulk(livePositions, 'profitable', liveQuotes).length > 0;
+    const hasLosingPositions = filterPositionsForBulk(livePositions, 'losing', liveQuotes).length > 0;
+    const hasBuyPositions = filterPositionsForBulk(livePositions, 'buy', liveQuotes).length > 0;
+    const hasSellPositionsOption = filterPositionsForBulk(livePositions, 'sell', liveQuotes).length > 0;
+    const config = themeSheetRefs.current.buildBulkActionSheetConfig(
+      hasProfitablePositions,
+      hasLosingPositions,
+      hasBuyPositions,
+      hasSellPositionsOption,
+    );
+
+    runImmediateAction('trade.bulkSheet.open', () => showTradeActionSheet(config));
+  }, [showTradeActionSheet, t]);
+
+  // Opens the bulk-cancel menu for pending orders, executing the selected deletion immediately
+  // without opening a confirmation screen (matching open-position bulk operations).
   const showPendingBulkSheet = useCallback(() => {
     if (blockInvestorTradeAction(t)) return;
     const owner = captureActiveBrokerSessionOwnerStamp();
     if (!tradeFetchActive || !owner || pendingOrders.length === 0) return;
+    const disabledIconColor = isDark ? T.textMuted : '#CDD1D8';
     const config: Parameters<typeof showTradeActionSheet>[0] = {
       presentation: 'mt5Plain',
       showActionIcons: true,
@@ -416,31 +461,35 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       instantOpen: true,
       entryMotion: 'mt5Slide',
       runActionAfterClose: false,
-      actions: PENDING_BULK_OPTIONS.map((option) => ({
-        label: t(option.label),
-        icon: <Ionicons name={option.icon} size={20} color={bulkActionIconColor} />,
-        disabled: selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0,
-        onPress: () => {
-          if (blockInvestorTradeAction(t)) return;
-          if (
-            !tradeFetchActive ||
-            !isActiveBrokerSessionOwnerStampCurrent(owner) ||
-            selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0
-          ) {
-            return;
-          }
+      actions: PENDING_BULK_OPTIONS.map((option) => {
+        const optionDisabled = selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0;
+        return {
+          label: t(option.label),
+          icon: <Ionicons name={option.icon} size={20} color={optionDisabled ? disabledIconColor : bulkActionIconColor} />,
+          disabled: optionDisabled,
+          onPress: () => {
+            if (blockInvestorTradeAction(t)) return;
+            if (
+              !tradeFetchActive ||
+              !isActiveBrokerSessionOwnerStampCurrent(owner) ||
+              selectPendingOrdersForBulk(pendingOrders, option.mode, owner.accountLogin).length === 0
+            ) {
+              return;
+            }
 
-          useUIState.getState().hideTradeActionSheet();
-          router.push({
-            pathname: '/trade/pending-bulk',
-            params: { mode: option.mode, accountScope: owner.cacheNamespace },
-          });
-        },
-      })),
+            useUIState.getState().hideTradeActionSheet();
+            void cancelBulkPendingOrdersImmediately(option.mode, {
+              orders: pendingOrders,
+              owner,
+              translate: t,
+            });
+          },
+        };
+      }),
     };
 
     runImmediateAction('trade.pendingBulk.open', () => showTradeActionSheet(config));
-  }, [bulkActionIconColor, pendingOrders, showTradeActionSheet, t, tradeFetchActive]);
+  }, [T.textMuted, bulkActionIconColor, isDark, pendingOrders, showTradeActionSheet, t, tradeFetchActive]);
 
   // Routes the "Bulk" header button to either pending-order bulk cancellation or open-position bulk close depending on the active tab.
   const handleBulkPress = useCallback(() => {
@@ -459,6 +508,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   // Quick-action shortcut passed to rows for jumping straight to closing all Sell positions.
   const showCloseSellPositions = useCallback(() => {
     if (blockInvestorTradeAction(t)) return;
+    const livePositions = usePositionsState
+      .getState()
+      .positions.filter((position) => isRenderablePositionSymbol(position.symbol));
+    if (filterPositionsForBulk(livePositions, 'sell').length === 0) return;
     navigateToBulkMode('sell');
   }, [navigateToBulkMode, t]);
 
@@ -590,9 +643,9 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       // quote subscriptions after FlatList reports that they are coming on screen.
       const rowActive = positionRowsActive && (index < TRADE_INITIAL_POSITION_RENDER_COUNT || viewablePositionIds.has(String(item.id)));
 
-      return <TradePositionRow item={item} onPress={showPositionSheet} onLongPress={showPositionSheet} onBulkPress={showBulkSheet} onCloseSellPress={showCloseSellPositions} pnlCurrency={pnlCurrency} active={rowActive} accountLeverage={accountLeverage} />;
+      return <TradePositionRow item={item} onPress={showPositionSheet} onLongPress={showPositionSheet} onBulkPress={showBulkSheet} onCloseSellPress={showCloseSellPositions} closeSellDisabled={!hasSellPositions} pnlCurrency={pnlCurrency} active={rowActive} />;
     },
-    [accountLeverage, pnlCurrency, positionRowsActive, showBulkSheet, showCloseSellPositions, showPositionSheet, viewablePositionIds],
+    [hasSellPositions, pnlCurrency, positionRowsActive, showBulkSheet, showCloseSellPositions, showPositionSheet, viewablePositionIds],
   );
 
   return (

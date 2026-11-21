@@ -175,6 +175,12 @@ test('Trade Hide/Show keeps the live P/L label, signed value, currency, and togg
         toggle.props.onPress();
       }
     }
+
+    // With no open positions, Floating Profit/Loss renders explicit 0.00 on the right side.
+    const flatNode: Element = render({ account: { floating: 0, currency: 'EUR' }, s: {},
+      T: { text: 'neutral', up: 'positive', down: 'negative' }, isDark, detailsVisible: visible,
+      hasOpenPositions: false, onToggleDetails: () => { visible = !visible; } });
+    assert.equal(text(flatNode), 'Floating Profit/Loss0.00 EUR');
   }
 });
 

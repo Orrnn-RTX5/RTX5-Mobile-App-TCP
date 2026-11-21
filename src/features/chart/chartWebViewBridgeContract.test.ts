@@ -1736,8 +1736,8 @@ test('webview bridge: setLivePriceLine hides native market badges and paints one
   assertSourceContains(badgeFormatterBody, /return formatChartBrokerPrice\(price\)/, 'custom market price badges must use broker display precision');
   assertSourceContains(
     extractFunctionBody(chartWebViewHtmlSource, 'formatChartBrokerPrice'),
-    /isFinite\(price\) \? price\.toFixed\(Math\.max\(0, Math\.min\(10, lastDisplayDecimals\)\)\) : '--'/,
-    'broker display precision must stay bounded and invalid prices must remain unavailable',
+    /isFinite\(price\) \? price\.toFixed\(2\) : '--'/,
+    'broker display precision must consistently show two decimals and invalid prices must remain unavailable',
   );
 
   // The badge price row sits at the real price with the countdown below; it is drawn white on

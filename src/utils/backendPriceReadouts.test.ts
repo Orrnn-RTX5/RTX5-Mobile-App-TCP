@@ -21,11 +21,11 @@ import { fmt } from './format';
 import { normalizeHistoryCandle } from '../domain/candles/normalization/candleNormalizer';
 import { convertCandlesForChart } from '../domain/candles/normalization/chartAdapter';
 
-// Verify that live quote snapshots preserve exact numeric bid/ask values while `formatBackendPrice` applies integer-digit readout rules.
-test('live readouts follow integer-digit rules regardless of symbol, broker suffix and scale digits', () => {
+// Verify that live quote snapshots preserve exact numeric bid/ask values while `formatBackendPrice` applies 2-decimal readout formatting across all symbols.
+test('live readouts format to two decimals regardless of symbol, broker suffix and scale digits', () => {
   const cases = [
-    { symbol: 'EURUSD', digits: 5, bid: 1.11854, ask: 1.11867, text: ['1.1185', '1.1187'] },
-    { symbol: 'EURUSD.PRO', digits: 5, bid: 1.1184800000000001, ask: 1.11867, text: ['1.1185', '1.1187'] },
+    { symbol: 'EURUSD', digits: 5, bid: 1.11854, ask: 1.11867, text: ['1.12', '1.12'] },
+    { symbol: 'EURUSD.PRO', digits: 5, bid: 1.1184800000000001, ask: 1.11867, text: ['1.12', '1.12'] },
     { symbol: 'EURJPY', digits: 3, bid: 176.985, ask: 177.009, text: ['176.99', '177.01'] },
     { symbol: 'USDJPY', digits: 5, bid: 158.23, ask: 158.23899999999998, text: ['158.23', '158.24'] },
     { symbol: 'XAGUSD', digits: 2, bid: 58.872, ask: 58.931, text: ['58.87', '58.93'] },
@@ -34,7 +34,7 @@ test('live readouts follow integer-digit rules regardless of symbol, broker suff
     { symbol: 'XAUUSD', digits: 5, bid: 4122.237, ask: 4122.459, text: ['4122.24', '4122.46'] },
     { symbol: 'US30', digits: 1, bid: 50685, ask: 50700.2, text: ['50685.00', '50700.20'] },
     { symbol: 'WHOLE', digits: 0, bid: 123, ask: 124, text: ['123.00', '124.00'] },
-    { symbol: 'FINE', digits: 12, bid: 1.234567891234, ask: 1.234567891235, text: ['1.2346', '1.2346'] },
+    { symbol: 'FINE', digits: 12, bid: 1.234567891234, ask: 1.234567891235, text: ['1.23', '1.23'] },
   ];
 
   for (const payload of cases) {
@@ -65,7 +65,7 @@ test('price scales keep broker precision independently of readout rules', () => 
   const forexScaleDigits = resolveChartDisplayDecimals({ instrumentDigits: 5, liveQuoteBid: 1.11854, liveQuoteAsk: 1.11867 });
   assert.equal(forexScaleDigits, 5);
   assert.equal(fmt.price(1.11854, forexScaleDigits), '1.11854');
-  assert.equal(formatBackendPrice(1.11854), '1.1185');
+  assert.equal(formatBackendPrice(1.11854), '1.12');
 });
 
 // Verify that candle objects keep exact floating-point numbers for chart plotting while OHLC text readouts round cleanly.

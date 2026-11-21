@@ -264,10 +264,81 @@ test('Android split-axis labels use value-based decimals even when broker metada
   assert.ok(labels.length > 0);
   for (const label of labels) assert.match(label.textContent, /^\d+\.\d{2}$/);
 
-  // Shift prices down to around 1 and refresh.
+  // Shift prices down to around 1 and refresh — wide span still uses strictly 2 decimal places.
   harness.setPriceOffset(-199);
   harness.window.schedulePreviewRightPriceAxisRefresh();
   harness.flush();
-  assert.match(labels[0].textContent, /^-?\d\.\d{4}$/);
+  assert.match(labels[0].textContent, /^-?\d\.\d{2}$/);
+});
+
+test('split right price axis keeps all labels distinct on tight Forex spans (e.g. AUDCAD M1)', () => {
+  const chartHost = new FakeElement();
+  const callbacks: Array<() => void> = [];
+  let nextRaf = 1;
+  const priceScale = {
+    getVisibleRange: () => ({ from: 0.9498, to: 0.9532 }),
+    options: () => ({ invertScale: false }),
+    width: () => 62,
+  };
+  const timeScale = {
+    height: () => 20,
+    subscribeVisibleLogicalRangeChange: () => {},
+    unsubscribeVisibleLogicalRangeChange: () => {},
+  };
+  const chart = {
+    options: () => ({
+      layout: { background: { color: '#FFFFFF' }, textColor: '#0F172A' },
+    }),
+    priceScale: () => priceScale,
+    timeScale: () => timeScale,
+  };
+  const series = {
+    coordinateToPrice: (coordinate: number) => 0.9532 - (coordinate / 280) * (0.9532 - 0.9498),
+  };
+  const windowObject: Record<string, any> = {
+    _fullChartParity: true,
+    _lastChartData: [{ time: 1, open: 0.951, high: 0.953, low: 0.95, close: 0.9515 }],
+    _previewDisplayDecimals: 5,
+  };
+  const sandbox: Record<string, any> = {
+    Math,
+    Number,
+    Object,
+    String,
+    cancelAnimationFrame: () => {},
+    chart,
+    chartHost,
+    document: { createElement: () => new FakeElement() },
+    getPreviewRightPriceScaleApi: () => priceScale,
+    isFinite,
+    normalizePreviewPriceScaleRange: (range: { from: number; to: number } | null) =>
+      range && Number.isFinite(range.from) && Number.isFinite(range.to)
+        ? (range.from < range.to ? range : { from: range.to, to: range.from })
+        : null,
+    requestAnimationFrame: (callback: () => void) => {
+      callbacks.push(callback);
+      return nextRaf++;
+    },
+    resolvePreviewPriceScaleHostMetrics: () => ({
+      axisLeft: 338,
+      axisRight: 400,
+      axisWidth: 62,
+      height: 300,
+      left: 0,
+      top: 0,
+      width: 400,
+    }),
+    series,
+    window: windowObject,
+  };
+  vm.runInNewContext(LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT, sandbox);
+  windowObject.installPreviewRightPriceAxis();
+  while (callbacks.length > 0) callbacks.shift()?.();
+
+  const layer = chartHost.children[0];
+  const labels = layer.children.filter(child => child.className === 'rtx5-preview-right-price-axis-label');
+  const uniqueTexts = new Set(labels.map(label => label.textContent));
+  assert.ok(labels.length >= 7, `expected full split price scale, got ${labels.length}`);
+  assert.equal(uniqueTexts.size, labels.length, 'tight Forex span must not repeat 0.95 on every row');
 });
 

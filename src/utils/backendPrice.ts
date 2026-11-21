@@ -3,11 +3,9 @@
 // ============================================================================
 //
 // WHAT THIS FILE DOES (in simple words):
-//   Formats backend market prices for visual readouts based on the magnitude
-//   of the number's integer part:
-//   - 1 integer digit (`|price| < 10`, e.g. EURUSD `1.1185`): 4 decimal places.
-//   - 2 or more integer digits (`|price| >= 10`, e.g. XAUUSD `4122.24` or
-//     BTCUSD `82535.65`): 2 decimal places.
+//   Formats backend market prices for visual readouts across all symbols with
+//   strictly 2 decimal places (e.g. EURUSD `1.12`, XAUUSD `4122.24`, BTCUSD
+//   `82535.65`).
 //   Also exports `VALUE_BASED_PRICE_WEBVIEW_JS` so the Chart WebView formats
 //   crosshair, OHLC, and price-line labels identically to native React Native views.
 //
@@ -18,10 +16,8 @@
 // ============================================================================
 
 /**
- * Format price readouts by the received value's integer part: one digit
- * (including zero) uses four decimals; two or more digits use two decimals.
- * The sign does not count as a digit. These rules do not use symbol/scale precision;
- * Tick sizing and order validation keep their existing rules.
+ * Format price readouts with strictly two decimal places across all symbols
+ * and magnitudes. Tick sizing and order validation keep their existing rules.
  */
 export function formatBackendPrice(value: unknown, placeholder = '--'): string {
   let numeric: number;
@@ -38,11 +34,11 @@ export function formatBackendPrice(value: unknown, placeholder = '--'): string {
     return placeholder;
   }
 
-  // Reject NaN and +/-Infinity so invalid prices never display as '0.0000'.
+  // Reject NaN and +/-Infinity so invalid prices never display as '0.00'.
   if (!Number.isFinite(numeric)) return placeholder;
 
-  // Use 4 decimal places when the integer part has 1 digit (`|numeric| < 10`), otherwise 2 decimal places.
-  const decimals = Math.abs(numeric) < 10 ? 4 : 2;
+  // Always show exactly 2 decimal places after the decimal point for all symbols.
+  const decimals = 2;
   const text = numeric.toFixed(decimals);
 
   // Check whether `toFixed` returned scientific notation (which JS does for numbers >= 1e21).
@@ -70,7 +66,7 @@ export const VALUE_BASED_PRICE_WEBVIEW_JS = String.raw`
     if (typeof value === 'string' && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return fallback;
     var numeric = Number(value);
     if (!isFinite(numeric)) return fallback;
-    var text = numeric.toFixed(Math.abs(numeric) < 10 ? 4 : 2);
+    var text = numeric.toFixed(2);
     var match = /^(-?)(\d+)(?:\.(\d+))?e([+-]?\d+)$/i.exec(text);
     if (!match) return text;
     var sign = match[1], whole = match[2], fraction = match[3] || '';

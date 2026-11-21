@@ -34,19 +34,19 @@ test('trade summary keeps equity in expanded details, not the floating pnl heade
   assert.match(details, /\{t\('Equity'\)\}[\s\S]*\{fmt\.decimal\(safeEquity\)\}/);
 });
 
-test('trade floating pnl readout remains visible when collapsed and is blank with no open positions', () => {
+test('trade floating pnl readout remains visible when collapsed and shows 0.00 with no open positions', () => {
   const { hero, summarySource } = summaryHeaderHalves();
 
   const gateStart = hero.indexOf('{hasOpenPositions ? (');
   const valueIndex = hero.indexOf('{fmt.pnlPrecise(safeFloating)} {accountCurrency}');
-  const gateEnd = hero.indexOf(') : null}', valueIndex);
+  const zeroIndex = hero.indexOf('0.00 {accountCurrency}', valueIndex);
 
   assert.notEqual(gateStart, -1);
   assert.notEqual(valueIndex, -1);
-  assert.notEqual(gateEnd, -1);
+  assert.notEqual(zeroIndex, -1);
   assert.ok(
-    gateStart < valueIndex && valueIndex < gateEnd,
-    'the floating P/L value and currency depend only on having open positions',
+    gateStart < valueIndex && valueIndex < zeroIndex,
+    'the floating P/L shows live value when open and 0.00 when flat',
   );
 
   assert.match(hero, /hasOpenPositions: boolean/);

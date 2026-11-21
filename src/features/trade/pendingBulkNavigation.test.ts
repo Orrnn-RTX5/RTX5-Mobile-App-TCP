@@ -95,6 +95,24 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     '../../ui/theme/useTheme': { useTheme: () => ({ text: '#fff', down: '#f00', border: '#333' }) },
     '../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
     '../../utils/navigation': { safeRouterBack }, './pendingBulkCancel': bulk,
+    './pendingBulkFlow': {
+      cancelBulkPendingOrdersImmediately: (mode: bulk.PendingBulkMode, flowOptions?: { orders?: readonly PendingOrderReadModel[]; owner?: typeof owner }) => {
+        const flowOwner = flowOptions?.owner ?? owner;
+        if (readOnly || flowOwner !== owner) return Promise.resolve(false);
+        const targets = bulk.selectPendingOrdersForBulk(flowOptions?.orders ?? rows, mode, flowOwner.accountLogin);
+        if (targets.length === 0) return Promise.resolve(false);
+        return bulk.runBulkPendingCancellation(targets, {
+          namespace: flowOwner.cacheNamespace,
+          accountLogin: flowOwner.accountLogin,
+          assertCurrent: () => { if (flowOwner !== owner) throw Object.assign(new Error('stale'), { name: 'StaleBrokerSessionError' }); },
+          getPendingOrders: () => rows,
+          cancel: (ticket: number) => (modules['../../api/orders/pendingOrders'] as any).cancelPendingOrder(ticket),
+        }).then((summary) => {
+          if (flowOwner === owner) invalidations++;
+          return summary.cancelled > 0;
+        });
+      },
+    },
     '../quotes/useLiveQuotes': { useLiveQuoteSubscription() {}, useLiveQuoteSnapshot: () => undefined },
   };
 
@@ -120,9 +138,9 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
 
 // Runs the core bulk-menu and review-execution checks on both iOS and Android
 for (const platform of ['ios', 'android'] as const) {
-  // Checks that tapping a bulk option opens the sheet and navigates to the review screen once without sending deletes
-  test(`${platform}: Pending Orders Bulk opens the positions-style sheet and routes to review without deleting`, () => {
-    for (const mode of ['all', 'buy', 'sell']) {
+  // Checks that tapping a bulk option executes the selected pending subset immediately without opening a confirmation screen
+  test(`${platform}: Pending Orders Bulk opens the positions-style sheet and cancels immediately without confirmation screen`, async () => {
+    for (const [mode, expected] of [['all', [1, 2, 3]], ['buy', [1, 3]], ['sell', [2]]] as const) {
       const screen = mount('PendingOrdersSection', { platform });
       screen.find('Pending order bulk options').props.onPress();
       const sheet = screen.sheet(); assert.equal(sheet.visible, true); assert.equal(sheet.presentation, 'mt5Plain');
@@ -130,9 +148,10 @@ for (const platform of ['ios', 'android'] as const) {
       assert.equal(sheet.entryMotion, 'mt5Slide'); assert.equal(sheet.runActionAfterClose, false);
       const action = sheet.actions.find((row: { label: string }) => row.label === bulk.PENDING_BULK_OPTIONS.find(option => option.mode === mode)!.label);
       action.onPress(); action.onPress();
-      assert.deepEqual(screen.attempted, []);
-      assert.equal(screen.navigations.length, 1); assert.equal(screen.navigations[0].pathname, '/trade/pending-bulk');
-      assert.equal(screen.navigations[0].params.mode, mode); assert.equal(screen.navigations[0].params.accountScope, screen.namespace);
+      await screen.flush();
+      assert.deepEqual(screen.attempted, expected);
+      assert.equal(screen.navigations.length, 0, 'pending bulk delete must execute immediately without confirmation screen');
+      assert.equal(screen.invalidations(), 1);
     }
   });
 
@@ -211,4 +230,14 @@ test('pending cleanup preserves a newer Positions menu in the same shared Trade 
   const positionSheet = screen.replaceWithPositionSheet();
   screen.leave(); screen.unmount();
   assert.equal(screen.sharedSheet(), positionSheet);
+});
+
+// Checks that pending order rows no longer render the redundant Order Price cell in the bottom-right strip
+test('pending order row omits redundant Order Price label from the bottom protection strip', () => {
+  const screen = mount('PendingOrdersSection');
+  const texts = descendants(screen.render())
+    .filter(node => node.type === 'Text')
+    .flatMap(node => node.children)
+    .map(String);
+  assert.ok(!texts.includes('Order Price'), 'PendingOrderRow must not show Order Price in the bottom strip');
 });

@@ -159,7 +159,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const [cachedAt, setCachedAt] = useState(getEconomicCalendarCacheTime);
   const dataEventsCountRef = useRef(initialEvents.length);
   const prewarmCompletedRef = useRef(false);
-  const refreshRef = useRef<() => void>(() => {});
+  const refreshRef = useRef<() => void>(() => { });
 
   // Keep the latest event count accessible to refs without recreating fetch callbacks.
   useEffect(() => {
@@ -226,7 +226,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
 
     return () => {
       disposed = true;
-      refreshRef.current = () => {};
+      refreshRef.current = () => { };
       clearInterval(interval);
     };
   }, [appForeground, isScreenFocused, loadData]);
@@ -333,174 +333,174 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       </View>
 
       {routeBodyReady ? <>
-      {/* Sticky filter header card: title, filter-sheet button, Today/Tomorrow/This Week tabs, currency chips */}
-      <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
-        <View style={[styles.heroCard, { marginBottom: 0 }]}>
-          <View style={styles.heroContent}>
-            <View style={styles.heroTitleRow}>
-              <View style={styles.heroIconWrap}>
-                <Ionicons name="calendar-outline" size={30} color={isDark ? T.accent : '#4F46E5'} />
+        {/* Sticky filter header card: title, filter-sheet button, Today/Tomorrow/This Week tabs, currency chips */}
+        <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
+          <View style={[styles.heroCard, { marginBottom: 0 }]}>
+            <View style={styles.heroContent}>
+              <View style={styles.heroTitleRow}>
+                <View style={styles.heroIconWrap}>
+                  <Ionicons name="calendar-outline" size={30} color={isDark ? T.accent : '#4F46E5'} />
+                </View>
+                <View style={{ flex: 1, marginLeft: 6 }}>
+                  <Text style={styles.heroTitle}>{t('Economic Calendar')}</Text>
+                  <Text style={styles.heroSub}>{t('Market events calendar')}</Text>
+                </View>
+                <Pressable
+                  style={styles.filterBtn}
+                  onPress={openEventFilters}
+                  activateOnPressIn
+                  activateOnTouchStart
+                  latencyLabel="economicCalendar.filters.open"
+                  unstable_pressDelay={0}
+                >
+                  <Ionicons name="options-outline" size={16} color={isDark ? T.accent : '#4F46E5'} />
+                </Pressable>
               </View>
-              <View style={{ flex: 1, marginLeft: 6 }}>
-                <Text style={styles.heroTitle}>{t('Economic Calendar')}</Text>
-                <Text style={styles.heroSub}>{t('Market events calendar')}</Text>
+
+              {/* Date range segmented control (Today, Tomorrow, This Week) */}
+              <View style={styles.segmentRow}>
+                {DATE_TABS.map((tab) => {
+                  const isActive = activeTab === tab;
+
+                  return (
+                    <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => setActiveTab(tab)}>
+                      {isActive && (
+                        <LinearGradient
+                          colors={isDark ? darkSegmentGradientColors : ECON_SEGMENT_GRADIENT_LIGHT}
+                          start={ECON_SEGMENT_GRADIENT_START} end={ECON_SEGMENT_GRADIENT_END}
+                          style={[StyleSheet.absoluteFillObject, { borderRadius: 10 }]}
+                        />
+                      )}
+                      <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>{t(tab)}</Text>
+                    </Pressable>
+                  );
+                })}
               </View>
-              <Pressable
-                style={styles.filterBtn}
-                onPress={openEventFilters}
-                activateOnPressIn
-                activateOnTouchStart
-                latencyLabel="economicCalendar.filters.open"
-                unstable_pressDelay={0}
-              >
-                <Ionicons name="options-outline" size={16} color={isDark ? T.accent : '#4F46E5'} />
-              </Pressable>
-            </View>
 
-            {/* Date range segmented control (Today, Tomorrow, This Week) */}
-            <View style={styles.segmentRow}>
-              {DATE_TABS.map((tab) => {
-                const isActive = activeTab === tab;
-
-                return (
-                  <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => setActiveTab(tab)}>
-                    {isActive && (
-                      <LinearGradient
-                        colors={isDark ? darkSegmentGradientColors : ECON_SEGMENT_GRADIENT_LIGHT}
-                        start={ECON_SEGMENT_GRADIENT_START} end={ECON_SEGMENT_GRADIENT_END}
-                        style={[StyleSheet.absoluteFillObject, { borderRadius: 10 }]}
-                      />
-                    )}
-                    <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>{t(tab)}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {/* Horizontally scrollable currency filter pills (All, USD, EUR, GBP, ...) */}
-            {Platform.OS === 'web' && (
-              <style>{`
+              {/* Horizontally scrollable currency filter pills (All, USD, EUR, GBP, ...) */}
+              {Platform.OS === 'web' && (
+                <style>{`
                 [data-scroll="chips"]::-webkit-scrollbar { height: 4px; }
                 [data-scroll="chips"]::-webkit-scrollbar-track { background: transparent; }
                 [data-scroll="chips"]::-webkit-scrollbar-thumb { background: ${isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.15)'}; border-radius: 4px; }
                 [data-scroll="chips"]::-webkit-scrollbar-thumb:hover { background: ${isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.25)'}; }
               `}</style>
-            )}
-            <ScrollView
-              keyboardShouldPersistTaps="always"
-              horizontal
-              showsHorizontalScrollIndicator={true}
-              indicatorStyle={isDark ? 'white' : 'black'}
-              {...({ dataSet: { scroll: 'chips' } } as any)}
-              style={styles.chipScroll}
-              contentContainerStyle={styles.chipScrollContent}
-            >
-              {CURRENCY_FILTERS.map((cur) => {
-                const isActive = selectedCurrency === cur;
+              )}
+              <ScrollView
+                keyboardShouldPersistTaps="always"
+                horizontal
+                showsHorizontalScrollIndicator={true}
+                indicatorStyle={isDark ? 'white' : 'black'}
+                {...({ dataSet: { scroll: 'chips' } } as any)}
+                style={styles.chipScroll}
+                contentContainerStyle={styles.chipScrollContent}
+              >
+                {CURRENCY_FILTERS.map((cur) => {
+                  const isActive = selectedCurrency === cur;
 
-                return (
-                  <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>
-                    <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
-                      {cur === 'All' ? `● ${t('All')}` : cur}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+                  return (
+                    <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>
+                      <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
+                        {cur === 'All' ? `● ${t('All')}` : cur}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
           </View>
         </View>
-      </View>
 
-      {/* Scrollable list of grouped economic event sections plus cached/loading/error/empty states */}
-      <ScrollView
-        ref={eventListRef}
-        keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={[styles.content, { paddingTop: 20 }]} showsVerticalScrollIndicator={false}>
+        {/* Scrollable list of grouped economic event sections plus cached/loading/error/empty states */}
+        <ScrollView
+          ref={eventListRef}
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={[styles.content, { paddingTop: 20 }]} showsVerticalScrollIndicator={false}>
 
-        {/* Non-blocking warning banner when refresh failed but cached events are still available */}
-        {fetchError && dataEvents.length > 0 ? (
-          <View style={{ padding: 12, gap: 8 }} accessibilityLiveRegion="polite">
-            <Text style={{ color: T.textSub }}>{t('Could not refresh events. Showing cached data.')}{cachedAt ? ` ${t('Updated')}: ${new Date(cachedAt).toLocaleString()}` : ''}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={() => refreshRef.current()}>
-              <Text style={{ color: T.accent }}>{t('Retry')}</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {/* Primary feed state: initial spinner, offline error state, empty filter match, or day sections */}
-        {loading && dataEvents.length === 0 ? (
-          <View style={styles.emptyState} accessibilityLiveRegion="polite">
-            <ActivityIndicator color={T.accent} />
-            <Text style={styles.emptySub}>{t('Loading events...')}</Text>
-          </View>
-        ) : fetchError && dataEvents.length === 0 ? (
-          <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}>
-              <Ionicons name="cloud-offline-outline" size={32} color={isDark ? '#EF4444' : '#DC2626'} />
+          {/* Non-blocking warning banner when refresh failed but cached events are still available */}
+          {fetchError && dataEvents.length > 0 ? (
+            <View style={{ padding: 12, gap: 8 }} accessibilityLiveRegion="polite">
+              <Text style={{ color: T.textSub }}>{t('Could not refresh events. Showing cached data.')}{cachedAt ? ` ${t('Updated')}: ${new Date(cachedAt).toLocaleString()}` : ''}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={() => refreshRef.current()}>
+                <Text style={{ color: T.accent }}>{t('Retry')}</Text>
+              </Pressable>
             </View>
-            <Text style={styles.emptyTitle}>{t('Unable to load events')}</Text>
-            <Text style={styles.emptySub}>{t('Check your internet connection and try again')}</Text>
-            <Pressable style={[styles.emptyResetBtn, { backgroundColor: isDark ? T.glass3 : 'rgba(79,70,229,0.1)' }]} onPress={() => refreshRef.current()}>
-              <Text style={styles.emptyResetText}>{t('Retry')}</Text>
-            </Pressable>
-          </View>
-        ) : sections.length === 0 ? (
-          <View style={styles.emptyState}>
-            <View style={styles.emptyIcon}>
-              <Ionicons name="search" size={32} color={isDark ? T.textMuted : '#CBD5E1'} />
+          ) : null}
+
+          {/* Primary feed state: initial spinner, offline error state, empty filter match, or day sections */}
+          {loading && dataEvents.length === 0 ? (
+            <View style={styles.emptyState} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={T.accent} />
+              <Text style={styles.emptySub}>{t('Loading events...')}</Text>
             </View>
-            <Text style={styles.emptyTitle}>{t('No events found')}</Text>
-            <Text style={styles.emptySub}>{t('Try adjusting your filters or date range')}</Text>
-            <Pressable style={styles.emptyResetBtn} onPress={() => { setSelectedCurrency('All'); setSelectedImpacts(new Set(['high', 'medium', 'low', 'holiday'])); }}>
-              <Text style={styles.emptyResetText}>{t('Reset All Filters')}</Text>
-            </Pressable>
-          </View>
-        ) : (
-          visibleSections.map((section) => (
-            <View key={section.date} style={styles.daySection}>
-              <View style={styles.dayHeader}>
-                <View style={styles.dayHeaderLeft}>
-                  <View style={styles.dayHeaderDot} />
-                  <View>
-                    <Text style={styles.dayHeaderTitle}>{section.date}</Text>
+          ) : fetchError && dataEvents.length === 0 ? (
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIcon}>
+                <Ionicons name="cloud-offline-outline" size={32} color={isDark ? '#EF4444' : '#DC2626'} />
+              </View>
+              <Text style={styles.emptyTitle}>{t('Unable to load events')}</Text>
+              <Text style={styles.emptySub}>{t('Check your internet connection and try again')}</Text>
+              <Pressable style={[styles.emptyResetBtn, { backgroundColor: isDark ? T.glass3 : 'rgba(79,70,229,0.1)' }]} onPress={() => refreshRef.current()}>
+                <Text style={styles.emptyResetText}>{t('Retry')}</Text>
+              </Pressable>
+            </View>
+          ) : sections.length === 0 ? (
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIcon}>
+                <Ionicons name="search" size={32} color={isDark ? T.textMuted : '#CBD5E1'} />
+              </View>
+              <Text style={styles.emptyTitle}>{t('No events found')}</Text>
+              <Text style={styles.emptySub}>{t('Try adjusting your filters or date range')}</Text>
+              <Pressable style={styles.emptyResetBtn} onPress={() => { setSelectedCurrency('All'); setSelectedImpacts(new Set(['high', 'medium', 'low', 'holiday'])); }}>
+                <Text style={styles.emptyResetText}>{t('Reset All Filters')}</Text>
+              </Pressable>
+            </View>
+          ) : (
+            visibleSections.map((section) => (
+              <View key={section.date} style={styles.daySection}>
+                <View style={styles.dayHeader}>
+                  <View style={styles.dayHeaderLeft}>
+                    <View style={styles.dayHeaderDot} />
+                    <View>
+                      <Text style={styles.dayHeaderTitle}>{section.date}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.dayHeaderBadge}>
+                    <Text style={styles.dayHeaderBadgeText}>{section.totalEvents} {t('events')}</Text>
                   </View>
                 </View>
-                <View style={styles.dayHeaderBadge}>
-                  <Text style={styles.dayHeaderBadgeText}>{section.totalEvents} {t('events')}</Text>
+
+                <View style={styles.eventsGroup}>
+                  {section.events.map((event, idx) => (
+                    <EconomicEventRow
+                      key={event.id}
+                      event={event}
+                      isFirst={idx === 0}
+                      isLast={idx === section.totalEvents - 1}
+                      expanded={expandedEventId === event.id}
+                      pulseActive={isScreenFocused && expandedEventId === event.id}
+                      styles={styles}
+                      T={T}
+                      isDark={isDark}
+                      t={t}
+                      onExpand={expandEvent}
+                      onCollapse={collapseEvent}
+                    />
+                  ))}
                 </View>
               </View>
+            ))
+          )}
 
-              <View style={styles.eventsGroup}>
-                {section.events.map((event, idx) => (
-                  <EconomicEventRow
-                    key={event.id}
-                    event={event}
-                    isFirst={idx === 0}
-                    isLast={idx === section.totalEvents - 1}
-                    expanded={expandedEventId === event.id}
-                    pulseActive={isScreenFocused && expandedEventId === event.id}
-                    styles={styles}
-                    T={T}
-                    isDark={isDark}
-                    t={t}
-                    onExpand={expandEvent}
-                    onCollapse={collapseEvent}
-                  />
-                ))}
-              </View>
-            </View>
-          ))
-        )}
+          <View style={{ height: 36 }} />
+        </ScrollView>
 
-        <View style={{ height: 36 }} />
-      </ScrollView>
-
-      {/* Retained slide-up Event Filters bottom sheet */}
-      <EconomicEventFiltersSheet
-        ref={eventFiltersSheetRef}
-        selectedImpacts={selectedImpacts}
-        onApply={applyEventFilters}
-      />
+        {/* Retained slide-up Event Filters bottom sheet */}
+        <EconomicEventFiltersSheet
+          ref={eventFiltersSheetRef}
+          selectedImpacts={selectedImpacts}
+          onApply={applyEventFilters}
+        />
       </> : <View style={styles.scroll} />}
     </Screen>
   );

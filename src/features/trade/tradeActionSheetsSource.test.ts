@@ -8,7 +8,7 @@ const readSource = (relativePath: string) =>
 
 test('trade bulk action sheet uses the MT5 plain icon action contract', () => {
   const source = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
-  const bulkConfigStart = source.indexOf('const bulkActionSheetConfig = useMemo');
+  const bulkConfigStart = source.indexOf('const buildBulkActionSheetConfig = useCallback');
   const bulkConfigEnd = source.indexOf('const showBulkSheet = useCallback', bulkConfigStart);
   const bulkConfigSource = source.slice(bulkConfigStart, bulkConfigEnd);
 
@@ -136,7 +136,7 @@ test('trade rows and summary use direct live websocket quote listeners', () => {
   assert.doesNotMatch(summaryHeaderSource, /liveQuotes: Record<string, Partial<QuoteItem> \| undefined>/);
 });
 
-test('trade expanded position row shows backend point metadata and backend account leverage', () => {
+test('trade expanded position row shows Limits, OPEN, Swap, and Ticket without Point size or Leverage', () => {
   const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
   const expandedStart = rowSource.indexOf('{expanded && (');
@@ -148,17 +148,14 @@ test('trade expanded position row shows backend point metadata and backend accou
   assert.match(tradeScreenSource, /import \{ useAccountSummary \} from '..\/..\/..\/query\/account'/);
   assert.match(tradeScreenSource, /const accountLoginString = resolvedLogin !== undefined \? String\(resolvedLogin\) : undefined/);
   assert.match(tradeScreenSource, /useAccountSummary\(accountLoginString, \{[\s\S]*enabled: tradeFetchActive && !!accountLoginString/);
-  assert.match(tradeScreenSource, /const accountLeverage = typeof accountSummary\?\.leverage === 'number'[\s\S]*\? accountSummary\.leverage[\s\S]*: null/);
-  assert.match(tradeScreenSource, /accountLeverage=\{accountLeverage\}/);
-  assert.match(tradeScreenSource, /const flatListExtraData = useMemo\([\s\S]*accountLeverage[\s\S]*rowActivationKey/);
-  assert.match(rowSource, /import \{ useInstrumentMeta \} from '..\/..\/..\/query\/instruments'/);
-  assert.match(rowSource, /accountLeverage\?: number \| null/);
-  assert.match(rowSource, /const \{ data: instrumentMeta \} = useInstrumentMeta\(item\.symbol, active\)/);
-  assert.match(rowSource, /const pointValue = resolveTradePositionPointValue\(\{ instrumentMeta, liveQuote \}\)/);
-  assert.match(rowSource, /const pointText = formatPointSize\(pointValue\)/);
-  assert.match(rowSource, /const leverageText = formatTradeLeverage\(accountLeverage\)/);
-  assert.match(expandedSource, />Point size<\/Text>[\s\S]*\{pointText\}/);
-  assert.match(expandedSource, />Leverage<\/Text>[\s\S]*\{leverageText\}/);
+  assert.doesNotMatch(tradeScreenSource, /accountLeverage=\{accountLeverage\}/);
+  assert.doesNotMatch(rowSource, /useInstrumentMeta|accountLeverage|formatPointSize|resolveTradePositionPointValue|formatTradeLeverage/);
+
+  assert.match(expandedSource, />Limits<\/Text>[\s\S]*\{limitsText\}/);
+  assert.match(expandedSource, />OPEN<\/Text>[\s\S]*formatBackendPrice\(item\.openPrice\)/);
+  assert.match(expandedSource, />Swap<\/Text>[\s\S]*item\.swap\.toFixed\(2\)/);
+  assert.match(expandedSource, />Ticket<\/Text>[\s\S]*#\{item\.id\}/);
+  assert.doesNotMatch(expandedSource, />Point size<\/Text>|>Leverage<\/Text>|pointText|leverageText/);
 
   // The Limits value is the single intentional tap target, and it must fire on
   // press RELEASE (never touch-down) so the row's swipe pan can cancel it when
@@ -166,11 +163,4 @@ test('trade expanded position row shows backend point metadata and backend accou
   const expandedPressHandlers = expandedSource.match(/onPress(?:In)?=\{[^}]+\}/g) ?? [];
   assert.deepEqual(expandedPressHandlers, ['onPress={navigateToModifyPosition}']);
   assert.doesNotMatch(expandedSource, /ActionSheet|Select/);
-});
-
-test('trade expanded point display never guesses from symbol classes or tick size', () => {
-  const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
-
-  assert.doesNotMatch(rowSource, /resolveSymbolPointFallback|FIAT_SYMBOL_CODES|instrumentMeta\?\.tickSize|liveQuote\?\.tickSize/);
-  assert.match(rowSource, /from '\.\.\/\.\.\/\.\.\/utils\/pricePoint'/);
 });

@@ -114,14 +114,17 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
             {t('Floating Profit/Loss')}
           </Text>
           <View style={s.summaryHeadlineRight}>
-            {/* With nothing open there is no floating P/L yet — leave the readout
-                blank rather than advertising a settled 0.00. The headline stays
-                visible when only the account details are collapsed. */}
+            {/* Show live floating P/L when positions are open, and 0.00 when flat.
+                The headline stays visible when only the account details are collapsed. */}
             {hasOpenPositions ? (
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[s.summaryHeadlineValue, { color: safeFloating >= 0 ? T.up : T.down }]}>
                 {fmt.pnlPrecise(safeFloating)} {accountCurrency}
               </Text>
-            ) : null}
+            ) : (
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[s.summaryHeadlineValue, { color: T.text }]}>
+                0.00 {accountCurrency}
+              </Text>
+            )}
           </View>
         </View>
       </FastPressable>

@@ -40,6 +40,7 @@
 
 // The app's quick-response tappable area, used in place of the normal one.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../../../ui/overlayModalProps';
 
 // Icons, navigation, React, React Native parts, app state stores, theme, translation, navigation
 // helpers, the launch controller, and the drawing helpers and editors from this folder.
@@ -2332,6 +2333,7 @@ export function ObjectsScreen() {
         animationType="fade"
         onRequestClose={handleCloseRenameDialog}
         statusBarTranslucent
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       >
         {/* On iPhone the card moves up so the keyboard does not cover it. */}
         <KeyboardAvoidingView

@@ -34,15 +34,15 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
       return slots[slot];
     },
     useMemo: (factory: () => unknown) => factory(),
-    useEffect: () => {},
+    useEffect: () => { },
   };
 
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
     'react-native': {
       ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView',
-      Text: 'Text', TextInput: 'TextInput', View: 'View', Keyboard: { dismiss() {} },
-      Linking: { openURL() {} }, Platform: { OS: platform }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+      Text: 'Text', TextInput: 'TextInput', View: 'View', Keyboard: { dismiss() { } },
+      Linking: { openURL() { } }, Platform: { OS: platform }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
@@ -69,10 +69,11 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
   let tree: Element;
   const submitted: ReturnType<typeof demoRegistrationBody>[] = [];
   const props = {
-    name: 'Test Trader', email: 'test@example.com', investorPassword: 'Investor123', password: 'Password123', confirmation: '',
+    name: 'Test Trader', email: 'test@example.com', phone: '+19876543210', investorPassword: '', password: 'Password123', confirmation: '',
     brokerId: 'test', brokerOptions: [], brokerName: 'Test Broker', busy: false, disabled: false,
     onNameChange: (value: string) => { props.name = value; },
     onEmailChange: (value: string) => { props.email = value; },
+    onPhoneChange: (value: string) => { props.phone = value; },
     onPasswordChange: (value: string) => { props.password = value; },
     onInvestorPasswordChange: (value: string) => { props.investorPassword = value; },
     onConfirmationChange: (value: string) => { props.confirmation = value; },
@@ -184,12 +185,12 @@ for (const platform of ['android', 'ios'] as const) {
     }
   });
 
-  test(`${platform}: one Master Password follows Investor Password and validates, toggles and submits exactly`, () => {
+  test(`${platform}: mandatory API fields validate strictly, investor password stays optional, and Initial balance hides unless API provides it`, () => {
     const form = createForm(platform);
     const input = (label: string) => form.find(element => element.type === 'TextInput' && element.props.accessibilityLabel === label).props;
     const register = () => form.find(element => element.props.accessibilityLabel === 'Register demo account').props.onPress();
     assert.equal(form.labels().filter(label => label === 'Master password').length, 1);
-    assert.ok(form.labels().indexOf('Investor password') < form.labels().indexOf('Master password'));
+    assert.equal(form.labels().includes('Initial balance'), false, 'Initial balance must stay hidden when API does not return one');
     assert.equal(input('Investor password').editable, true);
     assert.equal(input('Investor password').secureTextEntry, true);
     assert.equal(input('Investor password').autoComplete, 'new-password');
@@ -202,38 +203,65 @@ for (const platform of ['android', 'ios'] as const) {
     form.find(element => element.props.accessibilityLabel === 'Hide investor password').props.onPress(); form.render();
     assert.equal(input('Master password').secureTextEntry, true);
     assert.equal(input('Master password').autoComplete, 'new-password');
-    form.find(element => element.props.accessibilityLabel === 'Show password').props.onPress(); form.render();
+    form.find(element => element.props.accessibilityLabel === 'Show master password').props.onPress(); form.render();
     assert.equal(input('Master password').secureTextEntry, false);
     assert.equal(input('Investor password').secureTextEntry, true);
-    form.find(element => element.props.accessibilityLabel === 'Hide password').props.onPress(); form.render();
+    form.find(element => element.props.accessibilityLabel === 'Hide master password').props.onPress(); form.render();
     assert.equal(input('Master password').secureTextEntry, true);
     form.find(element => element.props.accessibilityRole === 'checkbox').props.onPress();
-    input('Investor password').onChangeText(''); form.render(); register(); form.render();
+
+    // Phone and Last name are required by Manager API
+    input('Mobile number').onChangeText(''); form.render(); register(); form.render();
     assert.equal(form.submitted.length, 0);
-    assert.ok(form.labels().includes('Enter an investor password.'));
+    assert.ok(form.labels().includes('Enter your phone number.'));
+    input('Mobile number').onChangeText('9876543210'); form.render();
+
+    input('Last name').onChangeText(''); form.render(); register(); form.render();
+    assert.equal(form.submitted.length, 0);
+    assert.ok(form.labels().includes('Enter your last name.'));
+    input('Last name').onChangeText('Trader'); form.render();
+
+    // Master password + confirmation validation
+    input('Master password').onChangeText('short'); form.render(); register(); form.render();
+    assert.equal(form.submitted.length, 0);
+    assert.ok(form.labels().includes('Master password: use at least 8 characters, including a letter and a number.'));
+    input('Master password').onChangeText(' Secret123! '); register(); form.render();
+    input('Confirm master password').onChangeText('Secret123!'); form.render(); register(); form.render();
+    assert.equal(form.submitted.length, 0);
+    assert.ok(form.labels().includes('Master passwords must match exactly.'));
+    input('Confirm master password').onChangeText(' Secret123! '); form.render();
+
+    // Optional investor password rejects weak non-empty values, accepts blank
     for (const invalid of ['short', 'abcdefgh', '12345678']) {
       input('Investor password').onChangeText(invalid); register(); form.render();
       assert.equal(form.submitted.length, 0);
       assert.ok(form.labels().includes('Investor password: use at least 8 characters, including a letter and a number.'));
     }
 
-    input('Investor password').onChangeText('Investor123'); form.render();
-    input('Master password').onChangeText('short'); form.render(); register(); form.render();
-    assert.equal(form.submitted.length, 0);
-    assert.ok(form.labels().includes('Use at least 8 characters, including a letter and a number.'));
-    input('Master password').onChangeText(' Secret123! '); register(); form.render();
-    input('Confirm password').onChangeText('Secret123!'); form.render(); register(); form.render();
-    assert.equal(form.submitted.length, 0);
-    assert.ok(form.labels().includes('Passwords must match exactly.'));
+    // Submitting without optional investor password succeeds and sends formatted phone
+    input('Investor password').onChangeText(''); form.render(); register();
+    assert.deepEqual(form.submitted, [{
+      name: 'Test Trader', first_name: 'Test', last_name: 'Trader', email: 'test@example.com', username: 'test@example.com',
+      phone: '+19876543210', password: ' Secret123! ', broker_id: 'test',
+    }]);
+
+    // Submitting with optional investor password includes investor_pass
     input('Investor password').onChangeText(' Investor456! ');
-    input('Confirm password').onChangeText(' Secret123! '); register();
-    assert.deepEqual(form.submitted, [{ name: 'Test Trader', email: 'test@example.com', username: 'test@example.com', investor_pass: ' Investor456! ', password: ' Secret123! ', broker_id: 'test' }]);
+    register();
+    assert.equal(form.submitted.length, 2);
+    assert.equal((form.submitted[1] as any).investor_pass, ' Investor456! ');
+
     form.props.busy = true; form.render();
     assert.equal(input('Master password').editable, false);
     assert.equal(input('Investor password').editable, false);
     assert.equal(form.find(element => element.props.accessibilityLabel === 'Show investor password').props.disabled, true);
-    assert.equal(input('Confirm password').editable, false);
-    register(); assert.equal(form.submitted.length, 1);
+    assert.equal(input('Confirm master password').editable, false);
+    register(); assert.equal(form.submitted.length, 2);
+
+    // When API supplies an initialBalance, the UI renders it
+    const withBalance = createForm(platform, { initialBalance: 10000 });
+    assert.equal(withBalance.labels().includes('Initial balance'), true);
+    assert.equal(withBalance.labels().includes('10000'), true);
   });
 }
 

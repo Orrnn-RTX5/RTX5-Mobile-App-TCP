@@ -375,7 +375,7 @@ test('the launch cover mirrors the demo dialog first frame and is released when 
     assert.deepEqual(dialogForm[prop], cover[prop], `${prop} must match between the copy and the dialog`);
   }
 
-  for (const emptyField of ['name', 'email', 'password', 'confirmation', 'investorPassword']) {
+  for (const emptyField of ['name', 'email', 'phone', 'password', 'confirmation', 'investorPassword']) {
     assert.equal(dialogForm[emptyField], '', `${emptyField} starts empty, as the copy shows it`);
   }
 

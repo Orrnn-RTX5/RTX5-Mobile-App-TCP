@@ -32,6 +32,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
 import { resolveSymbolDescription } from '../../utils/symbolDescription';
@@ -1132,6 +1133,7 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
       animationType="slide"
       transparent
       onRequestClose={onClose}
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
     >
       <SafeAreaView style={styles.backdrop}>
         <View style={styles.dialogContainer} testID="symbol-specification-dialog">

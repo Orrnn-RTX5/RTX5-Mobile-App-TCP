@@ -188,7 +188,14 @@ export function PendingOrderScreen() {
   const { quote, getCurrentAvailability } = useExecutableQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
   const displayBid = liveQuote?.bid && liveQuote.bid > 0 ? liveQuote.bid : quote?.bid;
   const displayAsk = liveQuote?.ask && liveQuote.ask > 0 ? liveQuote.ask : quote?.ask;
-  const displayTickTimestamp = liveQuote?.timestamp ?? quote?.timestamp ?? null;
+  const displayTickTimestamp =
+    liveQuote?.feedTickAt ??
+    liveQuote?.lastTickAt ??
+    liveQuote?.lastReceivedAt ??
+    quote?.feedTickAt ??
+    quote?.lastTickAt ??
+    quote?.lastReceivedAt ??
+    null;
 
   // Editable form state (trigger price, stop limit price, SL/TP, lot volume, expiration) and drag/hold refs.
   const queryClient = useQueryClient();
@@ -621,14 +628,14 @@ export function PendingOrderScreen() {
           >
             {/* Visual filled progress bar and draggable circular thumb for the volume slider. */}
             <View pointerEvents="none" style={styles.sliderTrack}>
-              <View style={[styles.sliderFill, { width: `${(volumeSliderRatio * 100).toFixed(2)}%`, backgroundColor: buyColor }]} />
+              <View style={[styles.sliderFill, { width: `${Number((volumeSliderRatio * 100).toFixed(2))}%`, backgroundColor: buyColor }]} />
             </View>
             <View
               pointerEvents="none"
               style={[
                 styles.sliderThumb,
                 {
-                  left: `${(volumeSliderRatio * 93.5).toFixed(2)}%`,
+                  left: `${Number((volumeSliderRatio * 93.5).toFixed(2))}%`,
                   backgroundColor: buyColor,
                   transform: [{ scale: sliderDragging ? 1.18 : 1 }],
                 },

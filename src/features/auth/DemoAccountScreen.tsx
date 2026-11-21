@@ -51,8 +51,8 @@ type Field = 'firstName' | 'lastName' | 'email' | 'phone' | 'investorPassword' |
 // All form values, broker metadata, and callbacks passed in by GuestFlowHost
 // (or dummy values when rendered inside DemoAccountLaunchCover).
 type Props = {
-  name: string; email: string; investorPassword: string; password: string; confirmation: string;
-  onNameChange: (value: string) => void; onEmailChange: (value: string) => void;
+  name: string; email: string; phone: string; investorPassword: string; password: string; confirmation: string;
+  onNameChange: (value: string) => void; onEmailChange: (value: string) => void; onPhoneChange: (value: string) => void;
   onPasswordChange: (value: string) => void; onConfirmationChange: (value: string) => void;
   onInvestorPasswordChange: (value: string) => void;
   brokerName: string; leverage?: number; initialBalance?: number | string; currency?: string; explanation?: string; error?: string; retryMessage?: string;
@@ -96,14 +96,28 @@ export function DemoAccountScreen(props: Props) {
   // Split full name into first/last boxes and track local checkbox, error, and picker sheet state.
   const [firstName, setFirstName] = useState(() => props.name.split(/\s+/)[0] ?? '');
   const [lastName, setLastName] = useState(() => props.name.split(/\s+/).slice(1).join(' '));
+  const firstNameValue = useRef(firstName);
+  const lastNameValue = useRef(lastName);
+  firstNameValue.current = firstName;
+  lastNameValue.current = lastName;
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [formError, setFormError] = useState('');
   const [brokerPickerOpen, setBrokerPickerOpen] = useState(false);
   const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [phoneCountry, setPhoneCountry] = useState(DEFAULT_PHONE_COUNTRY);
 
-  // The public registration DTO accepts identity fields only; phone stays in this form.
-  const [phoneNumber, setPhoneNumber] = useState('');
+  // Format dial code + local mobile digits into a single phone string sent to the API.
+  const formatSubmittedPhone = (dialCode: string, numberText: string) => {
+    const trimmed = numberText.trim();
+    if (!trimmed) return '';
+    return trimmed.startsWith('+') ? trimmed : `${dialCode}${trimmed}`;
+  };
+
+  const [phoneNumber, setPhoneNumber] = useState(() => props.phone || '');
+  const phoneValue = useRef(props.phone || '');
+  if (!phoneNumber && props.phone) {
+    phoneValue.current = props.phone;
+  }
   const scroll = useRef<ScrollView | null>(null);
   const fieldPositions = useRef<Partial<Record<Field, number>>>({});
   const focusedField = useRef<Field | null>(null);
@@ -139,7 +153,16 @@ export function DemoAccountScreen(props: Props) {
   // Validate all registration inputs locally before asking GuestFlowHost to call the server.
   const requestRegistration = () => {
     if (props.busy || props.disabled || !termsAccepted) return;
-    const error = validateDemoForm({ name: props.name, email: props.email, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current });
+    const error = validateDemoForm({
+      name: `${firstNameValue.current} ${lastNameValue.current}`.trim() || props.name,
+      firstName: firstNameValue.current,
+      lastName: lastNameValue.current,
+      email: props.email,
+      phone: phoneValue.current,
+      investorPassword: investorPasswordValue.current,
+      password: passwordValue.current,
+      confirmation: confirmationValue.current,
+    });
     if (error) { setFormError(error); return; }
     setFormError('');
     props.onSubmit();
@@ -178,8 +201,13 @@ export function DemoAccountScreen(props: Props) {
     countrySearch: { names: [country.name, t(country.name)], isoCode: country.code, callingCodes: country.dialCodes },
     selected: country.code === phoneCountry.code,
     disabled: props.busy || !country.dialCodes.length,
-    onPress: () => setPhoneCountry(country),
-  })), [phoneCountry.code, props.busy, props.preview, t]);
+    onPress: () => {
+      setPhoneCountry(country);
+      const nextPhone = formatSubmittedPhone(country.dialCodes[0] ?? '', phoneNumber);
+      phoneValue.current = nextPhone;
+      props.onPhoneChange(nextPhone);
+    },
+  })), [phoneCountry.code, phoneNumber, props.busy, props.onPhoneChange, props.preview, t]);
 
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;
@@ -215,7 +243,7 @@ export function DemoAccountScreen(props: Props) {
         fieldPositions.current[key] = event.nativeEvent.layout.y;
         if (keyboardVisible && focusedField.current === key) revealFocusedField();
       }}>
-        <Text style={styles.inputLabel}>{t(label)}{key === 'lastName' ? <Text style={styles.inputOptionalLabel}> ({t('optional')})</Text> : null}</Text>
+        <Text style={styles.inputLabel}>{t(label)}{key === 'investorPassword' ? <Text style={styles.inputOptionalLabel}> ({t('optional')})</Text> : null}</Text>
         <View style={styles.inputShell}>
           <Ionicons name={icon} size={21} color={iconColor} style={styles.inputRowIcon} />
           <TextInput
@@ -280,8 +308,8 @@ export function DemoAccountScreen(props: Props) {
       <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} showsVerticalScrollIndicator keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
         <View style={styles.formContainer}>
           {props.explanation ? <Text style={[styles.passwordStrengthText, { marginBottom: 14 }]}>{props.explanation}</Text> : null}
-          {field('firstName', 'First name', 'Enter first name', firstName, value => { if (formError) setFormError(''); setFirstName(value); props.onNameChange(`${value} ${lastName}`.trim()); }, 'person-outline')}
-          {field('lastName', 'Last name', 'Enter last name', lastName, value => { if (formError) setFormError(''); setLastName(value); props.onNameChange(`${firstName} ${value}`.trim()); }, 'id-card-outline')}
+          {field('firstName', 'First name', 'Enter first name', firstName, value => { if (formError) setFormError(''); firstNameValue.current = value; setFirstName(value); props.onNameChange(`${value} ${lastNameValue.current}`.trim()); }, 'person-outline')}
+          {field('lastName', 'Last name', 'Enter last name', lastName, value => { if (formError) setFormError(''); lastNameValue.current = value; setLastName(value); props.onNameChange(`${firstNameValue.current} ${value}`.trim()); }, 'id-card-outline')}
           {field('email', 'Email', 'Enter email address', props.email, props.onEmailChange, 'mail-outline')}
           <View style={styles.inputRow} onLayout={event => {
             fieldPositions.current.phone = event.nativeEvent.layout.y;
@@ -295,7 +323,13 @@ export function DemoAccountScreen(props: Props) {
                 <Ionicons name="chevron-down" size={14} color={iconColor} />
               </Pressable>
               <View style={styles.phoneCodeDivider} />
-              <TextInput style={styles.input} accessibilityLabel={t('Mobile number')} value={phoneNumber} onChangeText={setPhoneNumber} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
+              <TextInput style={styles.input} accessibilityLabel={t('Mobile number')} placeholder={t('Enter phone number')} placeholderTextColor={T.textMuted} value={phoneNumber} onChangeText={value => {
+                if (formError) setFormError('');
+                setPhoneNumber(value);
+                const nextPhone = formatSubmittedPhone(phoneCountry.dialCodes[0] ?? '', value);
+                phoneValue.current = nextPhone;
+                props.onPhoneChange(nextPhone);
+              }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
                 keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel-national" autoCorrect={false} spellCheck={false} autoCapitalize="none" disableFullscreenUI
                 onFocus={() => focusField('phone')} onBlur={() => { if (focusedField.current === 'phone') focusedField.current = null; }}
                 selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent" />
@@ -308,7 +342,7 @@ export function DemoAccountScreen(props: Props) {
             {policyField('Currency', 'cash-outline', props.currency || '--', true)}
             {policyField('Leverage', 'speedometer-outline', props.leverage === undefined ? '--' : `1:${props.leverage}`, true)}
           </View>
-          {policyField('Initial balance', 'wallet-outline', props.initialBalance === undefined ? '--' : String(props.initialBalance))}
+          {props.initialBalance !== undefined ? policyField('Initial balance', 'wallet-outline', String(props.initialBalance)) : null}
           <View style={styles.inputRow}>
             <Text style={styles.inputLabel}>{t('Origin broker')}</Text>
             <Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} accessibilityState={{ expanded: brokerPickerOpen, disabled: props.busy }} disabled={props.busy} onPress={() => { Keyboard.dismiss(); setBrokerPickerOpen(true); }}>

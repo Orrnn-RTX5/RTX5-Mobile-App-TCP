@@ -43,6 +43,7 @@ import {
 import { useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { useTranslation } from '../../i18n/useTranslation';
 import { subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
@@ -374,7 +375,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     </KeyboardAvoidingView>}
 
     {/* Full-screen attachment review popup so users inspect images or scrubbed text logs before sending */}
-    <Modal visible={!!previewFile && active} onRequestClose={() => setPreview(undefined)} animationType="none">
+    <Modal visible={!!previewFile && active} onRequestClose={() => setPreview(undefined)} animationType="none" supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       <View style={[styles.screen, { paddingTop: Math.max(insetsTop, 0) + 8, paddingBottom: Math.max(insetsBottom, 12) }]}>
         <View style={styles.header}><Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="middle">{previewFile?.name}</Text><FastPressable onPress={() => setPreview(undefined)} style={styles.back} accessibilityLabel={t('Close preview')}><Ionicons name="close" size={24} color={styles.help.color} /></FastPressable></View>
         <Text style={[styles.help, { padding: 16 }]}>{t('Check the complete file for sensitive information. Remove it if you cannot safely share it.')}</Text>
@@ -405,7 +406,7 @@ function Options({ label, items, value, onChange, error, disabled, active, style
     <FastPressable disabled={disabled} onPress={() => { Keyboard.dismiss(); setOpen(true); }} style={[styles.selectorRow, disabled && styles.disabled]} accessibilityRole="button" accessibilityLabel={`${label}: ${selected?.label ?? ''}`} accessibilityState={{ disabled, expanded: open }}>
       <Text style={styles.selectorLabel}>{label}</Text><Text style={[styles.selectorValue, styles.flex]} numberOfLines={1}>{selected?.label ?? t('Select')}</Text><Ionicons name="chevron-down" size={16} color={styles.help.color} />
     </FastPressable>{error ? <Text style={styles.selectorError}>{error}</Text> : null}
-    <Modal visible={active && open && !disabled} transparent animationType="none" onRequestClose={() => setOpen(false)}>
+    <Modal visible={active && open && !disabled} transparent animationType="none" onRequestClose={() => setOpen(false)} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       <View style={[styles.modal, { paddingTop: insets.top + 12 }]}>
         <FastPressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} accessibilityLabel={t('Close selection')} />
         <View style={[styles.sheet, { maxHeight: height - insets.top - 12, paddingBottom: Math.max(insets.bottom, 16) }]} accessibilityViewIsModal>

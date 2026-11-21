@@ -30,7 +30,7 @@ import { publicBrokerFixture } from '../testFixtures/publicBroker';
 import { resolveDemoAccountPolicy } from '../features/auth/demoAccountPolicy';
 
 // Valid demo account registration form fixture
-const form = { name: '  Demo User  ', email: ' trader@example.com ', investorPassword: ' Investor123! ', password: ' Abcdefg1 ', confirmation: ' Abcdefg1 ' };
+const form = { name: '  Demo User  ', email: ' trader@example.com ', phone: '+91 98765 43210', investorPassword: ' Investor123! ', password: ' Abcdefg1 ', confirmation: ' Abcdefg1 ' };
 
 // Verify `isDemoRegistrationEnabled` against public broker capability flags
 test('public capability flags disable only demo registration', () => {
@@ -50,18 +50,24 @@ test('existing login uses the same verified extended origin and retains non-JSON
   await assert.rejects(authenticateGuest(context, 'login', loginRequestBody('10001', 'password', 'Nexa'), new AbortController().signal), error => error instanceof Error && 'status' in error && error.status === 429 && 'retryAt' in error && Number(error.retryAt) > Date.now());
 });
 
-// Verify that `demoRegistrationBody` allowlists fields, preserves exact password whitespace, and validates form rules
-test('demo payload allowlists identity and password fields and preserves both passwords exactly', () => {
-  assert.deepEqual(demoRegistrationBody({ ...form, group: 'tampered', initial_balance: 999, phone: '+919876543210', country_code: 'IN' } as any, 'Nexa'), {
-    name: 'Demo User', email: 'trader@example.com', username: 'trader@example.com', investor_pass: ' Investor123! ', password: ' Abcdefg1 ', broker_id: 'Nexa',
+// Verify that `demoRegistrationBody` allowlists fields, preserves exact password whitespace, requires phone & first/last name, and treats investor password as optional
+test('demo payload allowlists required API fields, keeps investor password optional, and preserves exact passwords', () => {
+  assert.deepEqual(demoRegistrationBody({ ...form, group: 'tampered', initial_balance: 999, country_code: 'IN' } as any, 'Nexa'), {
+    name: 'Demo User', first_name: 'Demo', last_name: 'User', email: 'trader@example.com', username: 'trader@example.com', phone: '+919876543210', investor_pass: ' Investor123! ', password: ' Abcdefg1 ', broker_id: 'Nexa',
   });
 
-  for (const invalid of [{ name: ' ' }, { email: 'bad' }, { password: '12345678' }, { password: 'abcdefgh' }, { password: 'Abcd1' }, { confirmation: 'Abcdefg1' }, { investorPassword: '' }, { investorPassword: '12345678' }, { investorPassword: 'abcdefgh' }, { investorPassword: 'Abcd1' }]) {
+  // Blank investorPassword is allowed (optional in Manager API) and omitted from payload
+  assert.deepEqual(demoRegistrationBody({ ...form, investorPassword: '' }, 'Nexa'), {
+    name: 'Demo User', first_name: 'Demo', last_name: 'User', email: 'trader@example.com', username: 'trader@example.com', phone: '+919876543210', password: ' Abcdefg1 ', broker_id: 'Nexa',
+  });
+
+  for (const invalid of [{ name: ' ' }, { name: 'OnlyFirst' }, { email: 'bad' }, { phone: '' }, { phone: '123' }, { password: '12345678' }, { password: 'abcdefgh' }, { password: 'Abcd1' }, { confirmation: 'Abcdefg1' }, { investorPassword: '12345678' }, { investorPassword: 'abcdefgh' }, { investorPassword: 'Abcd1' }]) {
     assert.ok(validateDemoForm({ ...form, ...invalid }));
     assert.throws(() => demoRegistrationBody({ ...form, ...invalid }, 'Nexa'));
   }
 
   assert.equal(validateDemoForm(form), null);
+  assert.equal(validateDemoForm({ ...form, investorPassword: '' }), null);
 });
 
 // Verify that numeric logins use raw BigInt JSON serialization while non-numeric identities use `username`
@@ -267,6 +273,7 @@ test('TCP bridge demo registration provisions via Manager /api/v1/public/demo-ac
 
   assert.equal(calls[2].body.first_name, 'Demo');
   assert.equal(calls[2].body.last_name, 'User');
+  assert.equal(calls[2].body.phone, '+919876543210');
   assert.equal(calls[2].body.group, 'demo/STD');
   assert.equal('leverage' in calls[2].body, false);
   assert.equal('initial_balance' in calls[2].body, false);

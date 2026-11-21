@@ -198,11 +198,13 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
             preview
             name=""
             email=""
+            phone=""
             investorPassword=""
             password=""
             confirmation=""
             onNameChange={ignore}
             onEmailChange={ignore}
+            onPhoneChange={ignore}
             onPasswordChange={ignore}
             onConfirmationChange={ignore}
             onInvestorPasswordChange={ignore}

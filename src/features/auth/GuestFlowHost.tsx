@@ -35,6 +35,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Keyboard, Modal } from 'react-native';
+const GUEST_MODAL_ORIENTATIONS: Array<'portrait' | 'portrait-upside-down' | 'landscape' | 'landscape-left' | 'landscape-right'> = ['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right'];
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { router, usePathname } from 'expo-router';
 import { useBrokerDirectory } from '../../query/broker';
@@ -107,6 +108,7 @@ export function GuestFlowHost() {
   // Form inputs (backed by immediate refs for instant autofill), broker config,
   // error messages, rate-limit retry timer, and broker-picker sheet visibility.
   const [name, setName, nameValue] = useImmediateField(''); const [identity, setIdentity, identityValue] = useImmediateField('');
+  const [phone, setPhone, phoneValue] = useImmediateField('');
   const [password, setPassword, passwordValue] = useImmediateField(''); const [confirmation, setConfirmation, confirmationValue] = useImmediateField('');
   const [investorPassword, setInvestorPassword, investorPasswordValue] = useImmediateField('');
   const [brokerConfig, setBrokerConfig] = useState<{ context: PublicBrokerContext; payload: any } | null>(null);
@@ -143,7 +145,7 @@ export function GuestFlowHost() {
     authorization.current = null;
     committedNamespace.current = null;
     submitting.current = null;
-    setName(''); setIdentity(''); setPassword(''); setConfirmation('');
+    setName(''); setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
     setInvestorPassword('');
     setLocalError(''); setAmbiguous(false);
     setRegisteredAccount(null);
@@ -227,7 +229,7 @@ export function GuestFlowHost() {
     const retainLoginFields = currentFlow.screen === 'login' && currentFlow.form === 'login' && currentFlow.context === context;
     setBrokerConfig(null); setRegisteredAccount(null); setConfirmation(''); setRetryAt(0); setAmbiguous(false);
     setInvestorPassword('');
-    if (!retainLoginFields) { setPassword(''); setName(''); setIdentity(''); }
+    if (!retainLoginFields) { setPassword(''); setName(''); setIdentity(''); setPhone(''); }
     if (!context) return;
     setLocalError('');
   }, [context]);
@@ -240,7 +242,7 @@ export function GuestFlowHost() {
     const isLocalTcp = context.apiBase.includes('127.0.0.1:18404');
     if (!isLocalTcp) {
       void publicBrokerFetch('/broker/config?broker_id=' + encodeURIComponent(context.brokerId), controller.signal).then(response => { if (!response.ok) throw new Error(); return response.json(); })
-        .then(payload => { if (isPublicBrokerContextCurrent(context)) setBrokerConfig({ context, payload: payload?.data ?? payload }); }).catch(() => {});
+        .then(payload => { if (isPublicBrokerContextCurrent(context)) setBrokerConfig({ context, payload: payload?.data ?? payload }); }).catch(() => { });
 
       return () => controller.abort();
     }
@@ -268,7 +270,7 @@ export function GuestFlowHost() {
       const groupBalance =
         Number(preferredGroup?.initial_balance ?? preferredGroup?.default_balance ?? preferredGroup?.balance) ||
         Number(baseCfg?.initial_balance ?? baseCfg?.demo_initial_balance ?? baseCfg?.default_balance) ||
-        (preferredGroup ? 10000 : 0);
+        0;
 
       const groupCurrency =
         typeof preferredGroup?.currency === 'string' && preferredGroup.currency.trim()
@@ -283,7 +285,7 @@ export function GuestFlowHost() {
       };
 
       if (Object.keys(mergedCfg).length > 0) setBrokerConfig({ context, payload: mergedCfg });
-    }).catch(() => {});
+    }).catch(() => { });
 
     return () => controller.abort();
   }, [context, shouldFetchBrokerConfig]);
@@ -302,8 +304,8 @@ export function GuestFlowHost() {
       const quotedSet = new Set(
         Array.isArray(catalog.quotes)
           ? catalog.quotes
-              .filter(row => row.has_quote !== false && (typeof row.bid === 'number' || typeof row.ask === 'number'))
-              .map(row => String(row.symbol))
+            .filter(row => row.has_quote !== false && (typeof row.bid === 'number' || typeof row.ask === 'number'))
+            .map(row => String(row.symbol))
           : [],
       );
 
@@ -326,7 +328,7 @@ export function GuestFlowHost() {
       failedGuestBrokersRef.current.add(context.brokerId.trim().toLowerCase());
       const fallback = directory.data ? resolveStartupGuestBroker(directory.data.selectableServers, failedGuestBrokersRef.current) : null;
       if (fallback && fallback.broker_id !== context.brokerId) {
-        void selectGuestBroker(fallback).catch(() => {});
+        void selectGuestBroker(fallback).catch(() => { });
       }
     });
 
@@ -366,7 +368,7 @@ export function GuestFlowHost() {
     }
 
     // Build and validate the request payload using immediate input refs.
-    try { body = currentFlow.form === 'demo' ? demoRegistrationBody({ name: nameValue.current, email: identityValue.current, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current }, currentFlow.context.brokerId) : loginRequestBody(identityValue.current, passwordValue.current, currentFlow.context.brokerId); }
+    try { body = currentFlow.form === 'demo' ? demoRegistrationBody({ name: nameValue.current, email: identityValue.current, phone: phoneValue.current, investorPassword: investorPasswordValue.current, password: passwordValue.current, confirmation: confirmationValue.current }, currentFlow.context.brokerId) : loginRequestBody(identityValue.current, passwordValue.current, currentFlow.context.brokerId); }
     catch (error) { setLocalError((error as Error).message); return; }
 
     // Transition the auth flow into "submitting" and lock a unique attempt token.
@@ -408,7 +410,7 @@ export function GuestFlowHost() {
           // authenticated render underneath the still-visible login dialog.
           if (completeAuthenticatedLogin(attempt)) {
             didNavigate = true;
-            committedNamespace.current = null; setPassword(''); setConfirmation('');
+            committedNamespace.current = null; setPhone(''); setPassword(''); setConfirmation('');
             setInvestorPassword('');
             hideBrokersLaunch();
             router.dismissTo('/(tabs)/quotes');
@@ -456,7 +458,7 @@ export function GuestFlowHost() {
       const investor = captureActiveBrokerSession()?.session.investor === true;
       const intent = completeAuthenticatedFlow(attempt, true, investor);
       if (__DEV__) console.info('[AuthTiming] authentication ready', Date.now() - authStartedAt);
-      committedNamespace.current = null; setPassword(''); setConfirmation('');
+      committedNamespace.current = null; setPhone(''); setPassword(''); setConfirmation('');
       setInvestorPassword('');
       hideBrokersLaunch();
       if (intent?.symbol && intent.side && !investor) {
@@ -599,49 +601,49 @@ export function GuestFlowHost() {
     {/* Pre-built copy of the broker Login page, revealed in the tap that picks
         a broker on the Brokers screen and released the same way. */}
     <LoginAccountLaunchCover directory={directory.data} remember={remember} />
-    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent
+    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent supportedOrientations={GUEST_MODAL_ORIENTATIONS}
       onShow={releaseLaunchCoversAfterPresented}>
       {/* This native modal extends behind system bars; its insets differ from the tab navigator's. */}
       <SafeAreaProvider style={{ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }}>
-      {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={close} selectionError={localError}
-        onSelectBroker={row => {
-          const attempt = flow.attempt;
-          if (!isAuthAttemptCurrent(attempt)) return;
-          failedGuestBrokersRef.current.delete(row.broker_id.trim().toLowerCase());
-          void selectGuestBroker(row).catch(error => {
-            if (isAuthAttemptCurrent(attempt)) setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.');
-          });
-        }} /> : visible && context ? flow.form === 'demo' && flow.screen !== 'choice' ? <DemoAccountScreen
-        key={flow.context?.cacheNamespace}
-        name={name} email={identity} investorPassword={investorPassword} password={password} confirmation={confirmation}
-        onNameChange={setName} onEmailChange={setIdentity} onPasswordChange={setPassword} onConfirmationChange={setConfirmation}
-        onInvestorPasswordChange={setInvestorPassword}
-        brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} initialBalance={dialogInitialBalance} currency={dialogCurrency} explanation={explanation}
-        brokerId={flow.context?.brokerId ?? ''} brokerOptions={demoBrokerOptions} onSelectBroker={selectDemoBroker}
-        error={localError || flow.error || (directory.data && !selectedDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '')}
-        retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
-        busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'demo' || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
-        termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url}
-        onSubmit={() => { void submit(); }} onBack={close}
-        onLogin={() => { setInvestorPassword(''); showAuthForm('login'); setAmbiguous(false); setLocalError(''); }}
-        onChangeBroker={changeBroker}
-      /> : <LoginAccountScreen
-        key="login" variant={loginVariant.current}
-        choicePopup={isTradeChoicePopup}
-        onChooseLogin={() => { showAuthForm('login'); setLocalError(''); }}
-        brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
-        serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
-        identity={identity} password={password} remember={remember}
-        onIdentityChange={setIdentity} onPasswordChange={setPassword} onRememberChange={setRemember}
-        explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
-        retryMessage={retryAt > now && rateForm === 'login' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
-        busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'login'} demoAllowed={demoAllowed}
-        onSubmit={() => { if (flow.screen === 'choice') showAuthForm('login'); void submit(); }}
-        onDemo={() => { showAuthForm('demo'); setLocalError(''); }} onBack={close} onChangeBroker={changeBroker}
-      /> : null}
-      <ActionSheet visible={brokerPickerVisible} onClose={closeBrokerPicker} title="Select Broker"
-        actions={brokerPickerActions} searchable searchPlaceholder="Search brokers..." detent="large"
-        instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} />
+        {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={close} selectionError={localError}
+          onSelectBroker={row => {
+            const attempt = flow.attempt;
+            if (!isAuthAttemptCurrent(attempt)) return;
+            failedGuestBrokersRef.current.delete(row.broker_id.trim().toLowerCase());
+            void selectGuestBroker(row).catch(error => {
+              if (isAuthAttemptCurrent(attempt)) setLocalError(error instanceof Error ? error.message : 'Broker selection could not be completed.');
+            });
+          }} /> : visible && context ? flow.form === 'demo' && flow.screen !== 'choice' ? <DemoAccountScreen
+            key={flow.context?.cacheNamespace}
+            name={name} email={identity} phone={phone} investorPassword={investorPassword} password={password} confirmation={confirmation}
+            onNameChange={setName} onEmailChange={setIdentity} onPhoneChange={setPhone} onPasswordChange={setPassword} onConfirmationChange={setConfirmation}
+            onInvestorPasswordChange={setInvestorPassword}
+            brokerName={selectedDemoBroker?.name ?? ''} leverage={demoPolicy.leverage} initialBalance={dialogInitialBalance} currency={dialogCurrency} explanation={explanation}
+            brokerId={flow.context?.brokerId ?? ''} brokerOptions={demoBrokerOptions} onSelectBroker={selectDemoBroker}
+            error={localError || flow.error || (directory.data && !selectedDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '')}
+            retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
+            busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'demo' || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
+            termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url}
+            onSubmit={() => { void submit(); }} onBack={close}
+            onLogin={() => { setInvestorPassword(''); showAuthForm('login'); setAmbiguous(false); setLocalError(''); }}
+            onChangeBroker={changeBroker}
+          /> : <LoginAccountScreen
+            key="login" variant={loginVariant.current}
+            choicePopup={isTradeChoicePopup}
+            onChooseLogin={() => { showAuthForm('login'); setLocalError(''); }}
+            brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
+            serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
+            identity={identity} password={password} remember={remember}
+            onIdentityChange={setIdentity} onPasswordChange={setPassword} onRememberChange={setRemember}
+            explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
+            retryMessage={retryAt > now && rateForm === 'login' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
+            busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'login'} demoAllowed={demoAllowed}
+            onSubmit={() => { if (flow.screen === 'choice') showAuthForm('login'); void submit(); }}
+            onDemo={() => { showAuthForm('demo'); setLocalError(''); }} onBack={close} onChangeBroker={changeBroker}
+          /> : null}
+        <ActionSheet visible={brokerPickerVisible} onClose={closeBrokerPicker} title="Select Broker"
+          actions={brokerPickerActions} searchable searchPlaceholder="Search brokers..." detent="large"
+          instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} />
       </SafeAreaProvider>
     </Modal>
   </>;

@@ -44,9 +44,9 @@ export function useSymbolSpecification(
 ): UseSymbolSpecificationResult {
   const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
   const isLoggedIn = useUserPreferences(state => state.isLoggedIn);
-  const selectedBrokerId = useUserPreferences(state => state.selectedBrokerId);
-  const selectedBrokerServerUrl = useUserPreferences(state => state.selectedBrokerServerUrl);
-  const activeAccountLogin = useUserPreferences(state => state.activeAccountLogin);
+  const selectedBrokerId = useUserPreferences(state => state.brokerId);
+  const selectedBrokerServerUrl = useUserPreferences(state => state.brokerServerUrl);
+  const activeAccountLogin = useUserPreferences(state => state.accountDetails?.id ?? null);
   const session = useActiveBrokerQuerySession();
 
   const accountLogin = session?.accountLogin || activeAccountLogin || null;

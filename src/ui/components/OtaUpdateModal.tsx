@@ -40,6 +40,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 // Import the controller state/callbacks contract from the OTA update manager.
 import type { OtaUpdatePromptController } from '../../utils/otaUpdates';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../overlayModalProps';
 
 // Props for `OtaUpdateModal` match the `OtaUpdatePromptController` state and action callbacks.
 type OtaUpdateModalProps = OtaUpdatePromptController;
@@ -118,6 +119,9 @@ export function OtaUpdateModal({
 
       // Keep the underlying view hierarchy mounted beneath the full-screen modal on iOS.
       presentationStyle="overFullScreen"
+
+      // Allow iPhone & iPad portrait and landscape rotation while the update prompt is displayed.
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
 
       // Keep above any crashed error UI / absolute overlays.
       hardwareAccelerated

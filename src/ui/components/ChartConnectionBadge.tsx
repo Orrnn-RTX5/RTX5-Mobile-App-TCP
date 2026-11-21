@@ -41,6 +41,7 @@ import {
   resolveDisplayedRttMs,
 } from '../../utils/rttFormat';
 import { useTheme } from '../theme/useTheme';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../overlayModalProps';
 import { FastPressable } from './FastPressable';
 
 export interface ChartConnectionBadgeProps {
@@ -204,6 +205,7 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
         transparent
         animationType="fade"
         onRequestClose={handleCloseSheet}
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       >
         <Pressable style={styles.backdrop} onPress={handleCloseSheet}>
           <Pressable

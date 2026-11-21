@@ -27,6 +27,7 @@ import {
   View,
 } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../../../ui/overlayModalProps';
 
 /**
  * What the WebView asks to edit: which drawing (its id) and its current text.
@@ -145,7 +146,7 @@ export function TextLevelEditOverlay({
 
   return (
     // A see-through pop-up that fades in. The Android back button cancels.
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={cancel}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={cancel} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       {/* Moves the card up when the keyboard opens (on iPhone by adding space below). The dimmed
           background fills the screen. */}
       <KeyboardAvoidingView

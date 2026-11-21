@@ -12,11 +12,25 @@
 
 import type { ModalProps } from 'react-native';
 
+// Allows modals to rotate smoothly across all iPhone and iPad orientations (portrait + landscape)
+// matching `app.json` ("orientation": "default", "ios.supportsTablet": true).
+export const MODAL_SUPPORTED_ORIENTATIONS: NonNullable<ModalProps['supportedOrientations']> = [
+  'portrait',
+  'portrait-upside-down',
+  'landscape',
+  'landscape-left',
+  'landscape-right',
+];
+
 // Shared React Native `<Modal {...OVERLAY_MODAL_PROPS}>` configuration that ensures
 // full-screen dialog overlays and translucent backdrops render edge-to-edge without flicker.
 export const OVERLAY_MODAL_PROPS: Pick<
   ModalProps,
-  'hardwareAccelerated' | 'navigationBarTranslucent' | 'presentationStyle' | 'statusBarTranslucent'
+  | 'hardwareAccelerated'
+  | 'navigationBarTranslucent'
+  | 'presentationStyle'
+  | 'statusBarTranslucent'
+  | 'supportedOrientations'
 > = {
   // Renders the Android modal window on the GPU hardware layer for smooth backdrop fade/slide animations
   hardwareAccelerated: true,
@@ -29,4 +43,7 @@ export const OVERLAY_MODAL_PROPS: Pick<
 
   // Extends the modal backdrop behind the top Android status bar to prevent layout jumps or opaque status bar strips
   statusBarTranslucent: true,
+
+  // Keeps iOS iPhone & iPad modals aligned with both portrait and landscape device orientations
+  supportedOrientations: MODAL_SUPPORTED_ORIENTATIONS,
 };

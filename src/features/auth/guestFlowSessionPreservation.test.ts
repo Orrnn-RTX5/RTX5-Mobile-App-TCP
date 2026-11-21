@@ -27,7 +27,7 @@ test('the host submits the latest investor password independently of Master Pass
     exports, __DEV__: false, submitting, retryAt: 0, ambiguous: false, rateForm: 'demo', demoAllowed: true,
     getAuthFlowState: () => ({ context, form: 'demo', screen: 'demo' }),
     demoBrokerOptions: [{ brokerId: 'B', server: {} }],
-    nameValue: { current: ' Trader ' }, identityValue: { current: ' trader@example.com ' },
+    nameValue: { current: ' Test Trader ' }, identityValue: { current: ' trader@example.com ' }, phoneValue: { current: '+919876543210' },
     investorPasswordValue: { current: ' Investor456! ' }, passwordValue: { current: ' Master123! ' }, confirmationValue: { current: ' Master123! ' },
     rememberValue: { current: true }, demoRegistrationBody, beginAuthSubmission: () => operation,
     setLocalError: () => {}, Keyboard: { dismiss() {} }, authorization: { current: null }, authorizeBrokerSessionCommit: () => null,
@@ -36,7 +36,7 @@ test('the host submits the latest investor password independently of Master Pass
   });
 
   await exports.submit!();
-  assert.deepEqual(requests, [{ name: 'Trader', email: 'trader@example.com', username: 'trader@example.com', investor_pass: ' Investor456! ', password: ' Master123! ', broker_id: 'B' }]);
+  assert.deepEqual(requests, [{ name: 'Test Trader', first_name: 'Test', last_name: 'Trader', email: 'trader@example.com', username: 'trader@example.com', phone: '+919876543210', investor_pass: ' Investor456! ', password: ' Master123! ', broker_id: 'B' }]);
   assert.equal(submitting.current, null);
 });
 

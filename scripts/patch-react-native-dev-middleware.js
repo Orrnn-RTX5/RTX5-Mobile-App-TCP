@@ -2,7 +2,7 @@
  * FILE: scripts/patch-react-native-dev-middleware.js
  *
  * WHAT THIS SCRIPT DOES (in simple words):
- *   Comprehensive postinstall patcher that applies 10 idempotent compatibility,
+ *   Comprehensive postinstall patcher that applies 11 idempotent compatibility,
  *   startup, and tunnel-reliability fixes inside `node_modules/` right after
  *   dependencies are installed:
  *     1. React Native DevTools browser launcher (`DefaultBrowserLauncher.js`)
@@ -20,6 +20,9 @@
  *        redirects
  *    10. Forces Metro single-bundle mode (`lazy: false`) across parser, options,
  *        serializer, and async-require so Expo Go never triggers split-bundle storms
+ *    11. Makes `expo-asset` (`ExpoAsset.js`) and `expo/winter` (`runtime.native.js`)
+ *        resolve native modules lazily with safe fallbacks so local iOS / Expo Go
+ *        launches never fail at boot with `Cannot find native module 'ExpoAsset'`
  *
  * HOW TO RUN IT / WHEN IT RUNS:
  *   - Automatically runs after `npm install` via `package.json` `postinstall`.
@@ -1643,6 +1646,205 @@ if (fs.existsSync(asyncRequireModulePath)) {
     console.log('[postinstall] Patched expo/build/async-require/asyncRequireModule.js to resolve in-bundle modules synchronously.');
   }
 }
+
+// ---------------------------------------------------------------------------
+// PATCH 11: Safe lazy native-module resolution for `expo-asset` and `expo/winter`
+// Stock `expo-asset/build/ExpoAsset.js` calls `requireNativeModule('ExpoAsset')`
+// eagerly at top-level import time (pulled in by `import 'expo'` -> `Expo.fx.js`
+// before `renderRootComponent` runs). When opening the app locally on an iPhone
+// whose runtime / Expo Go client does not register `'ExpoAsset'`, that throws
+// `[runtime not ready]: Error: Cannot find native module 'ExpoAsset'`.
+// Making the lookup lazy with FileSystem / ExponentFileSystem fallbacks keeps
+// native `ExpoAsset` behavior unchanged where present and prevents boot crashes
+// where absent.
+// ---------------------------------------------------------------------------
+const expoAssetJsPath = path.join(nodeModulesDir, 'expo-asset', 'build', 'ExpoAsset.js');
+if (fs.existsSync(expoAssetJsPath)) {
+  const expoAssetSrc = fs.readFileSync(expoAssetJsPath, 'utf8');
+  const expoAssetMarker = '// RTX5 safe lazy ExpoAsset resolution';
+  const nextExpoAssetSrc = `${expoAssetMarker}
+import { requireOptionalNativeModule } from 'expo-modules-core';
+
+let cachedAssetModule;
+function getAssetModule() {
+    if (cachedAssetModule === undefined) {
+        const mod =
+            requireOptionalNativeModule('ExpoAsset') ??
+            requireOptionalNativeModule('expoAsset');
+        if (mod && typeof mod.downloadAsync === 'function') {
+            cachedAssetModule = mod;
+        } else {
+            // Do not permanently cache null so a late-registered native module can still be picked up.
+            return null;
+        }
+    }
+    return cachedAssetModule;
+}
+
+function hashAssetKey(value) {
+    let h1 = 0x811c9dc5;
+    let h2 = 5381;
+    const str = String(value ?? '');
+    for (let i = 0; i < str.length; i++) {
+        const ch = str.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 = Math.imul(h2, 33) ^ ch;
+    }
+    return \`\${(h1 >>> 0).toString(16).padStart(8, '0')}\${(h2 >>> 0).toString(16).padStart(8, '0')}\`;
+}
+
+function joinCacheUri(cacheDir, fileName) {
+    if (typeof cacheDir !== 'string' || !cacheDir) {
+        return null;
+    }
+    const normalizedDir = cacheDir.startsWith('file://')
+        ? cacheDir
+        : \`file://\${cacheDir.startsWith('/') ? '' : '/'}\${cacheDir}\`;
+    return normalizedDir.endsWith('/')
+        ? \`\${normalizedDir}\${fileName}\`
+        : \`\${normalizedDir}/\${fileName}\`;
+}
+
+/**
+ * Downloads the asset from the given URL to a local cache and returns the local URL of the cached
+ * file.
+ *
+ * If there is already a locally cached file and its MD5 hash matches the given \`md5Hash\` parameter,
+ * if present, the remote asset is not downloaded. The \`hash\` property is included in Metro's asset
+ * metadata objects when this module's \`hashAssetFiles\` plugin is used, which is the typical way the
+ * \`md5Hash\` parameter of this function is provided.
+ */
+export async function downloadAsync(url, md5Hash, type) {
+    const assetModule = getAssetModule();
+    if (assetModule) {
+        return assetModule.downloadAsync(url, md5Hash, type);
+    }
+
+    if (typeof url === 'string' && url.startsWith('file://')) {
+        return url;
+    }
+
+    const sanitizedHash =
+        typeof md5Hash === 'string'
+            ? md5Hash.trim().replace(/[^a-zA-Z0-9_-]/g, '')
+            : '';
+    const cacheFileId = sanitizedHash || hashAssetKey(url);
+    const sanitizedExt =
+        typeof type === 'string'
+            ? type.trim().replace(/^\\.+/, '').replace(/[^a-zA-Z0-9_-]/g, '')
+            : '';
+    const fileName = sanitizedExt
+        ? \`ExponentAsset-\${cacheFileId}.\${sanitizedExt}\`
+        : \`ExponentAsset-\${cacheFileId}\`;
+
+    // Fallback 1: Modern \`expo-file-system\` native module (\`FileSystem\`)
+    const modernFs = requireOptionalNativeModule('FileSystem');
+    if (
+        modernFs &&
+        typeof modernFs.downloadFileAsync === 'function' &&
+        typeof modernFs.FileSystemFile === 'function'
+    ) {
+        const targetUri = joinCacheUri(modernFs.cacheDirectory, fileName);
+        if (targetUri) {
+            try {
+                const targetFile = new modernFs.FileSystemFile(targetUri);
+                if (targetFile.exists) {
+                    const existingMd5 =
+                        typeof targetFile.md5 === 'string' ? targetFile.md5.toLowerCase() : null;
+                    if (!sanitizedHash || existingMd5 === sanitizedHash.toLowerCase()) {
+                        return targetFile.uri || targetUri;
+                    }
+                }
+                let downloadedUri;
+                try {
+                    downloadedUri = await modernFs.downloadFileAsync(
+                        url,
+                        targetFile,
+                        { idempotent: true },
+                    );
+                } catch {
+                    downloadedUri = await modernFs.downloadFileAsync(
+                        url,
+                        targetFile,
+                        { idempotent: true },
+                        undefined,
+                    );
+                }
+                if (typeof downloadedUri === 'string' && downloadedUri) {
+                    return downloadedUri;
+                }
+                return targetFile.uri || targetUri;
+            } catch {}
+        }
+    }
+
+    // Fallback 2: Legacy \`expo-file-system\` native module (\`ExponentFileSystem\`)
+    const legacyFs = requireOptionalNativeModule('ExponentFileSystem');
+    if (legacyFs && typeof legacyFs.downloadAsync === 'function') {
+        const targetUri = joinCacheUri(legacyFs.cacheDirectory, fileName);
+        if (targetUri) {
+            try {
+                if (typeof legacyFs.getInfoAsync === 'function') {
+                    const info = await legacyFs.getInfoAsync(targetUri, {
+                        md5: Boolean(sanitizedHash),
+                    });
+                    if (info && info.exists) {
+                        const existingMd5 =
+                            typeof info.md5 === 'string' ? info.md5.toLowerCase() : null;
+                        if (!sanitizedHash || existingMd5 === sanitizedHash.toLowerCase()) {
+                            return info.uri || targetUri;
+                        }
+                    }
+                }
+            } catch {}
+            try {
+                const result = await legacyFs.downloadAsync(url, targetUri, { md5: false });
+                if (typeof result === 'string' && result) {
+                    return result;
+                }
+                if (result && typeof result.uri === 'string' && result.uri) {
+                    return result.uri;
+                }
+                return targetUri;
+            } catch {}
+        }
+    }
+
+    // Final fallback: keep app bootable even if no native file downloader is registered.
+    return url;
+}
+
+//# sourceMappingURL=ExpoAsset.js.map
+`;
+  if (expoAssetSrc !== nextExpoAssetSrc) {
+    fs.writeFileSync(expoAssetJsPath, nextExpoAssetSrc);
+    console.log('[postinstall] Patched expo-asset/build/ExpoAsset.js for safe lazy native-module resolution.');
+  }
+}
+
+// 11b. Fall back to React Native's built-in fetch if `ExpoFetchModule` is missing on an older local iOS runtime.
+const winterRuntimeNativePath = path.join(nodeModulesDir, 'expo', 'build', 'winter', 'runtime.native.js');
+if (fs.existsSync(winterRuntimeNativePath)) {
+  const winterSrc = fs.readFileSync(winterRuntimeNativePath, 'utf8');
+  const origInstallFetch = "    install('fetch', ()=>require('./fetch').fetch);";
+  const patchedInstallFetch = `    const rtx5RnFetchFallback = typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined;
+    install('fetch', ()=>{
+        try {
+            return require('./fetch').fetch;
+        } catch (err) {
+            if (typeof rtx5RnFetchFallback === 'function') {
+                return rtx5RnFetchFallback;
+            }
+            throw err;
+        }
+    });`;
+  if (!winterSrc.includes('rtx5RnFetchFallback') && winterSrc.includes(origInstallFetch)) {
+    fs.writeFileSync(winterRuntimeNativePath, winterSrc.replace(origInstallFetch, patchedInstallFetch));
+    console.log('[postinstall] Patched expo/build/winter/runtime.native.js with safe RN fetch fallback.');
+  }
+}
+
 
 
 

@@ -262,3 +262,139 @@ test('iOS live feed, rapid burst trading, and trade close pipelines stay warm ac
     assert.match(src, /createFeedWebSocket\(/, `${socketFile} must open WebSockets via Origin-safe createFeedWebSocket`);
   }
 });
+
+test('expo-asset resolves ExpoAsset lazily with FileSystem/ExponentFileSystem fallbacks and winter fetch falls back safely', async () => {
+  const patchScript = readSource('scripts/patch-react-native-dev-middleware.js');
+  assert.match(patchScript, /\/\/ RTX5 safe lazy ExpoAsset resolution/);
+  assert.match(patchScript, /rtx5RnFetchFallback/);
+
+  const expoAssetPath = resolve(process.cwd(), 'node_modules/expo-asset/build/ExpoAsset.js');
+  const winterRuntimePath = resolve(process.cwd(), 'node_modules/expo/build/winter/runtime.native.js');
+
+  assert.ok(existsSync(expoAssetPath), 'node_modules/expo-asset/build/ExpoAsset.js must exist');
+  const expoAssetSrc = readFileSync(expoAssetPath, 'utf8');
+  assert.match(expoAssetSrc, /\/\/ RTX5 safe lazy ExpoAsset resolution/);
+  assert.doesNotMatch(expoAssetSrc, /requireNativeModule\s*\(/);
+
+  if (existsSync(winterRuntimePath)) {
+    const winterSrc = readFileSync(winterRuntimePath, 'utf8');
+    assert.match(winterSrc, /rtx5RnFetchFallback/);
+  }
+
+  const instantiateExpoAsset = (
+    requireOptionalNativeModule: (name: string) => unknown,
+  ): { downloadAsync: (url: string, md5Hash: string | null, type: string) => Promise<string> } => {
+    const body = expoAssetSrc
+      .replace(/import\s+\{\s*requireOptionalNativeModule\s*\}\s+from\s+['"]expo-modules-core['"];?/, '')
+      .replace(/export\s+async\s+function\s+downloadAsync/, 'async function downloadAsync')
+      .concat('\nreturn { downloadAsync };');
+    const factory = new Function('requireOptionalNativeModule', body) as (
+      loader: (name: string) => unknown,
+    ) => { downloadAsync: (url: string, md5Hash: string | null, type: string) => Promise<string> };
+    return factory(requireOptionalNativeModule);
+  };
+
+  // 1. Evaluating module must NOT look up ExpoAsset eagerly on import.
+  const eagerLookups: string[] = [];
+  const modAbsent = instantiateExpoAsset((name) => {
+    eagerLookups.push(name);
+    return null;
+  });
+  assert.deepEqual(eagerLookups, [], 'ExpoAsset.js must not probe native modules at import time');
+
+  // 2. When no native downloader is present, file:// and remote URLs resolve safely without crashing.
+  assert.equal(await modAbsent.downloadAsync('file:///local/font.ttf', null, 'ttf'), 'file:///local/font.ttf');
+  assert.equal(await modAbsent.downloadAsync('https://example.com/font.ttf', 'abc123', 'ttf'), 'https://example.com/font.ttf');
+
+  // 3. When native ExpoAsset is present, delegate directly with identical arguments.
+  const nativeCalls: Array<[string, string | null, string]> = [];
+  const modNative = instantiateExpoAsset((name) =>
+    name === 'ExpoAsset'
+      ? {
+          downloadAsync: async (url: string, md5Hash: string | null, type: string) => {
+            nativeCalls.push([url, md5Hash, type]);
+            return 'file:///caches/ExponentAsset-native.ttf';
+          },
+        }
+      : null,
+  );
+  assert.equal(
+    await modNative.downloadAsync('https://example.com/Ionicons.ttf', 'deadbeef', 'ttf'),
+    'file:///caches/ExponentAsset-native.ttf',
+  );
+  assert.deepEqual(nativeCalls, [['https://example.com/Ionicons.ttf', 'deadbeef', 'ttf']]);
+
+  // 4. Late registration of ExpoAsset is picked up instead of permanently caching null.
+  let lateRegistered = false;
+  const modLate = instantiateExpoAsset((name) =>
+    lateRegistered && name === 'ExpoAsset'
+      ? { downloadAsync: async () => 'file:///caches/late.ttf' }
+      : null,
+  );
+  assert.equal(await modLate.downloadAsync('https://example.com/a.ttf', null, 'ttf'), 'https://example.com/a.ttf');
+  lateRegistered = true;
+  assert.equal(await modLate.downloadAsync('https://example.com/a.ttf', null, 'ttf'), 'file:///caches/late.ttf');
+
+  // 5. Fallback 1: Modern FileSystem module downloads idempotently (with 4-arg retry) and respects MD5 cache hit.
+  let modernDownloadArgsCount = 0;
+  let existingFile = false;
+  class MockFileSystemFile {
+    uri: string;
+    exists: boolean;
+    md5: string | null;
+    constructor(uri: string) {
+      this.uri = uri;
+      this.exists = existingFile;
+      this.md5 = existingFile ? 'CAFEBABE' : null;
+    }
+  }
+  const modModernFs = instantiateExpoAsset((name) =>
+    name === 'FileSystem'
+      ? {
+          cacheDirectory: 'file:///var/mobile/Caches/',
+          FileSystemFile: MockFileSystemFile,
+          downloadFileAsync: async (...args: unknown[]) => {
+            modernDownloadArgsCount = args.length;
+            if (args.length === 3) {
+              throw new Error('requires 4 args');
+            }
+            const target = args[1] as MockFileSystemFile;
+            return target.uri;
+          },
+        }
+      : null,
+  );
+  assert.equal(
+    await modModernFs.downloadAsync('https://example.com/Ionicons.ttf', 'cafebabe', 'ttf'),
+    'file:///var/mobile/Caches/ExponentAsset-cafebabe.ttf',
+  );
+  assert.equal(modernDownloadArgsCount, 4);
+
+  existingFile = true;
+  modernDownloadArgsCount = 0;
+  assert.equal(
+    await modModernFs.downloadAsync('https://example.com/Ionicons.ttf', 'cafebabe', 'ttf'),
+    'file:///var/mobile/Caches/ExponentAsset-cafebabe.ttf',
+  );
+  assert.equal(modernDownloadArgsCount, 0, 'Matching cached MD5 must skip re-downloading');
+
+  // 6. Fallback 2: Legacy ExponentFileSystem module downloads into cacheDirectory.
+  let legacyDownloadCalled = false;
+  const modLegacyFs = instantiateExpoAsset((name) =>
+    name === 'ExponentFileSystem'
+      ? {
+          cacheDirectory: '/var/mobile/Caches',
+          getInfoAsync: async () => ({ exists: false }),
+          downloadAsync: async (_url: string, targetUri: string) => {
+            legacyDownloadCalled = true;
+            return { uri: targetUri };
+          },
+        }
+      : null,
+  );
+  assert.equal(
+    await modLegacyFs.downloadAsync('https://example.com/Material.ttf', 'feed1234', '.ttf'),
+    'file:///var/mobile/Caches/ExponentAsset-feed1234.ttf',
+  );
+  assert.equal(legacyDownloadCalled, true);
+});

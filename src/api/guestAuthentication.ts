@@ -39,6 +39,9 @@ import { redactSensitiveString } from '../utils/securityRedaction';
 // Import helper to switch the local Binary TCP bridge (`127.0.0.1:18404`) before authenticating
 import { switchTcpBroker } from './broker';
 
+// Import phone format validator so demo registration enforces required phone numbers before submitting
+import { isValidPhoneNumber } from '../utils/contactValidation';
+
 // Normalized session credentials and metadata returned after guest login or demo registration
 export type GuestSession = Readonly<{
   accessToken: string; refreshToken: string; expiresAt: string; accountLogin: string;
@@ -81,30 +84,77 @@ export function normalizeGuestSession(payload: any, brokerId: string, operation:
     metadata: Object.fromEntries(['name', 'broker_name', 'group', 'server', 'leverage', 'currency', 'balance'].filter(key => payload[key] !== undefined).map(key => [key, payload[key]])) });
 }
 
-// Form fields entered by the user on the Demo Account Registration screen
-export type DemoForm = { name: string; email: string; investorPassword: string; password: string; confirmation: string };
+// Form fields entered by the user on the Demo Account Registration screen.
+// Required by Manager `/api/v1/public/demo-account`: firstName, lastName, email, phone, password (+ confirmation).
+// Optional: investorPassword (not required by Manager and ignored by Gateway `/auth/register`).
+export type DemoForm = {
+  name: string;
+  firstName?: string;
+  lastName?: string;
+  email: string;
+  phone: string;
+  investorPassword?: string;
+  password: string;
+  confirmation: string;
+};
 
 // Returns true unless the broker config explicitly disables demo or general registration
 export const isDemoRegistrationEnabled = (config: any): boolean => config?.demo_registration_enabled !== false && config?.registration_enabled !== false && config?.capabilities?.demo_registration_enabled !== false;
 
+function resolveDemoNameParts(form: DemoForm): { firstName: string; lastName: string } {
+  if (form.firstName !== undefined || form.lastName !== undefined) {
+    return {
+      firstName: (form.firstName ?? '').trim(),
+      lastName: (form.lastName ?? '').trim(),
+    };
+  }
+
+  const parts = form.name.trim().split(/\s+/).filter(Boolean);
+  return {
+    firstName: parts[0] ?? '',
+    lastName: parts.slice(1).join(' '),
+  };
+}
+
 // Validates the demo registration form and returns a user-facing error message or `null` when valid
 export function validateDemoForm(form: DemoForm): string | null {
-  if (!form.name.trim()) return 'Enter your full name.';
+  const { firstName, lastName } = resolveDemoNameParts(form);
+  if (!firstName) return 'Enter your first name.';
+  if (!lastName) return 'Enter your last name.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return 'Enter a valid email address.';
+  const trimmedPhone = (form.phone ?? '').trim();
+  if (!trimmedPhone) return 'Enter your phone number.';
+  if (!isValidPhoneNumber(trimmedPhone)) return 'Enter a valid phone number (7–15 digits).';
   if (!form.password) return 'Enter a master password.';
   if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password)) return 'Master password: use at least 8 characters, including a letter and a number.';
   if (!form.confirmation) return 'Confirm your master password.';
   if (form.password !== form.confirmation) return 'Master passwords must match exactly.';
-  if (!form.investorPassword) return 'Enter an investor password.';
-  if (form.investorPassword.length < 8 || !/[A-Za-z]/.test(form.investorPassword) || !/[0-9]/.test(form.investorPassword)) return 'Investor password: use at least 8 characters, including a letter and a number.';
+  const investorPassword = form.investorPassword ?? '';
+  if (investorPassword && (investorPassword.length < 8 || !/[A-Za-z]/.test(investorPassword) || !/[0-9]/.test(investorPassword))) {
+    return 'Investor password: use at least 8 characters, including a letter and a number.';
+  }
 
   return null;
 }
 
-// Builds the allowlisted request body for `POST /auth/register` after validating `form`
+// Builds the allowlisted request body for demo registration after validating `form`
 export function demoRegistrationBody(form: DemoForm, brokerId: string) {
   const error = validateDemoForm(form); if (error) throw new GuestAuthError(error, 400, 'INVALID_INPUT');
-  return { name: form.name.trim(), email: form.email.trim(), username: form.email.trim(), investor_pass: form.investorPassword, password: form.password, broker_id: brokerId };
+  const { firstName, lastName } = resolveDemoNameParts(form);
+  const fullName = `${firstName} ${lastName}`.trim();
+  const phone = form.phone.trim().replace(/[\s\-().]/g, '');
+  const investorPassword = form.investorPassword ?? '';
+  return {
+    name: fullName,
+    first_name: firstName,
+    last_name: lastName,
+    email: form.email.trim(),
+    username: form.email.trim(),
+    phone,
+    ...(investorPassword ? { investor_pass: investorPassword } : {}),
+    password: form.password,
+    broker_id: brokerId,
+  };
 }
 
 // Serializes the request body for `POST /auth/login`, preserving exact integer precision for numeric logins
@@ -256,10 +306,12 @@ async function registerPublicDemoViaManager(
   const email = String(record.email ?? record.username ?? '').trim();
   const password = String(record.password ?? record.master_pass ?? '');
   const investorPass = typeof record.investor_pass === 'string' ? record.investor_pass : '';
+  const rawFirstName = typeof record.first_name === 'string' ? record.first_name.trim() : '';
+  const rawLastName = typeof record.last_name === 'string' ? record.last_name.trim() : '';
   const rawName = typeof record.name === 'string' ? record.name.trim() : '';
   const nameParts = rawName.split(/\s+/).filter(Boolean);
-  const firstName = nameParts[0] || 'Trader';
-  const lastName = nameParts.slice(1).join(' ') || 'Trader';
+  const firstName = rawFirstName || nameParts[0] || 'Trader';
+  const lastName = rawLastName || nameParts.slice(1).join(' ') || 'Trader';
   const rawPhone = typeof record.phone === 'string' ? record.phone.trim() : '';
   const phone = rawPhone || '+12025550100';
   const origin = new URL(context.extendedApiBase).origin;

@@ -381,7 +381,7 @@ const buildVolumeDatum = (
 ) => {
   const rawValue = getDisplayVolume(candle, options?.volumeSettings);
   const value = typeof minValue === 'number' && rawValue > 0 ? Math.max(minValue, rawValue) : rawValue;
-  const resolvedVisual = resolveVolumeBarColors(colors, options?.chartType ?? 'candles');
+  const resolvedVisual = resolveVolumeBarColors(colors ?? {}, options?.chartType ?? 'candles');
   const isUp = Number(candle.close) >= Number(candle.open);
 
   return {
@@ -547,12 +547,14 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
 
     // Build the market order (account, symbol, side, volume in lots) with a unique id for this
     // tap, so the server can spot accidental duplicates.
-    const payload = { ...buildChartMarketOrderPayload({
-      accountLogin: tradingLogin,
-      symbol,
-      side: action.side,
-      volume: Number(lotSize),
-    }), frontendIntentId: createMarketOrderIntentId() };
+    const payload = {
+      ...buildChartMarketOrderPayload({
+        accountLogin: tradingLogin,
+        symbol,
+        side: action.side,
+        volume: Number(lotSize),
+      }), frontendIntentId: createMarketOrderIntentId()
+    };
 
     // Send the order. The receipt card on the chart shows its progress; it is tied to the session
     // snapshot so a result from an old session is never shown.
@@ -1153,7 +1155,7 @@ export function ChartScreen() {
       candlePrices: latestChartPrecisionPrices,
     });
 
-  // Recalculate when any of these symbol or quote details change.
+    // Recalculate when any of these symbol or quote details change.
   }, [
     chartInstrumentMeta?.digits,
     chartInstrumentMeta?.point,
@@ -1213,7 +1215,7 @@ export function ChartScreen() {
       candles: sourceCandles,
     });
 
-  // Rebuild this function when the account, symbol, timeframe or price step changes.
+    // Rebuild this function when the account, symbol, timeframe or price step changes.
   }, [
     activeBrokerQuerySession?.cacheNamespace,
     chartSymbol,
@@ -1397,7 +1399,7 @@ export function ChartScreen() {
     void refetchAlerts();
     void refetchAccountSummary();
 
-  // Rebuild when the account or any reload function changes.
+    // Rebuild when the account or any reload function changes.
   }, [
     accountLogin,
     refreshPositions,
@@ -1768,7 +1770,7 @@ export function ChartScreen() {
           volumeSeries.setData([] as any);
           lastVolumePointRef.current = null;
         }
-      } catch (_volToggleErr) {}
+      } catch (_volToggleErr) { }
     }
 
     try {
@@ -1777,7 +1779,7 @@ export function ChartScreen() {
           ? { ...CHART_MAIN_PRICE_SCALE_MARGINS_WITH_VOLUME }
           : { top: 0.05, bottom: 0.05 },
       });
-    } catch (_scaleErr) {}
+    } catch (_scaleErr) { }
   }, [
     chartDisplay.showRealVolumes,
     chartDisplay.showTickVolumes,
@@ -2198,8 +2200,10 @@ export function ChartScreen() {
       // Optional dashed Ask line (the buy price), when the user turned it on and a live ask
       // exists.
       if (chartDisplay.showAskPriceLine && hasLiveChartQuote && overlayLiveAsk !== null && overlayLiveAsk > 0) {
-        nextPayload.priceLines = [...nextPayload.priceLines, { id: 'live-ask', price: overlayLiveAsk, color: RED,
-          lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line', title: `ASK @ ${overlayLiveAsk}` }];
+        nextPayload.priceLines = [...nextPayload.priceLines, {
+          id: 'live-ask', price: overlayLiveAsk, color: RED,
+          lineWidth: 1, lineStyle: 2, axisLabelVisible: false, labelPlacement: 'line', title: `ASK @ ${overlayLiveAsk}`
+        }];
       }
 
       // Renko bricks do not have real candle times, so markers cannot be placed; keep only the

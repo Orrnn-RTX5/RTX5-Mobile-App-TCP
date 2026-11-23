@@ -181,7 +181,7 @@ function safeTimeStr(timestamp?: number | string | Date): string {
 
     return formatted;
 
-  // Formatting failed (bad data): show "--" instead of crashing the screen.
+    // Formatting failed (bad data): show "--" instead of crashing the screen.
   } catch {
     return '--';
   }
@@ -1195,7 +1195,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       </>
     );
 
-  // Values that make the screen body rebuild when they change.
+    // Values that make the screen body rebuild when they change.
   }, [
     accountLoginStr,
     balance,
@@ -1359,7 +1359,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
                 {profit >= 0 ? '+' : ''}{profit.toFixed(2)}
               </Text>
 
-            // Without a profit: show just the clock time.
+              // Without a profit: show just the clock time.
             ) : (
               <Text style={[rStyles.timeOnly, { color: T.textSub }]}>{shortTime(item.time)}</Text>
             )}
@@ -1377,7 +1377,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
               <Text style={[rStyles.priceTrack, { color: T.text, fontWeight: '500' }]}>{item.line2.split('→')[1].trim()}</Text>
             </View>
 
-          // Plain price text (for example "market at 1.08500").
+            // Plain price text (for example "market at 1.08500").
           ) : (
             <Text style={[rStyles.priceTrack, { color: T.textSub }]}>{item.line2}</Text>
           )}
@@ -1754,7 +1754,7 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     list: { flex: 1, overflow: 'hidden', zIndex: 0 },
 
     // Space under the last row (extra iOS room clears the floating Liquid Glass tab bar).
-    listContent: { paddingBottom: Platform.OS === 'ios' ? 116 : 32 },
+    listContent: { paddingBottom: Platform?.OS === 'ios' ? 116 : 32 },
     headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 },
     menuBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: T.glass1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
 

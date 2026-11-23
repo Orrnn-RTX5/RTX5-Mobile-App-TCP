@@ -41,7 +41,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   // --- Screen Shell, Search Bar & Card Elevation ---
   screen: { flex: 1, backgroundColor: settingsBackground },
   container: { flex: 1, backgroundColor: settingsBackground },
-  content: { paddingBottom: Platform.OS === 'ios' ? 116 : 20 },
+  content: { paddingBottom: Platform?.OS === 'ios' ? 116 : 20 },
 
   headerWrap: {
     backgroundColor: settingsBackground,

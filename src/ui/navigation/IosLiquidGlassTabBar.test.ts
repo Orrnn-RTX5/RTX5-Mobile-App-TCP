@@ -6,7 +6,8 @@
 //   1. Rubber-band edge resistance when scrubbing past the left/right edges.
 //   2. Accurate slot index resolution across all 5 tabs.
 //   3. Bounded fluid jelly velocity deformation (`scaleX`, `scaleY`).
-//   4. Strict iOS-only gating so Android & Web stay 100% untouched.
+//   4. Crash-free capture-phase iOS `PanResponder` (zero RNGH worklet/runOnJS),
+//      ASCII-safe SVG gradient IDs, and strict iOS-only gating.
 // ============================================================================
 
 import assert from 'node:assert/strict';
@@ -63,18 +64,26 @@ test('computeLiquidJellyScale applies smooth bounded horizontal stretch and vert
   assert.equal(Number(reverse.scaleY.toFixed(2)), 0.96);
 });
 
-test('floating Liquid Glass tab bar is strictly gated to iOS and preserves Android tab bar and BlurTargetView contracts', () => {
+test('floating Liquid Glass tab bar uses crash-safe capture-phase PanResponder on iOS and keeps Android untouched', () => {
   // FastTabNavigator delegates ONLY Platform.OS === 'ios' to IosLiquidGlassTabBar.
   assert.match(navigatorSource, /if \(Platform\.OS === 'ios'\)\s*\{\s*return \(\s*<IosLiquidGlassTabBar/);
 
   // IosLiquidGlassTabBar itself also guards Platform.OS !== 'ios'.
   assert.match(iosBarSource, /if \(Platform\.OS !== 'ios' \|\| isHiddenByOption\)/);
 
-  // Uses native BlurView, LinearGradient, SVG Fresnel/prismatic rims, and Reanimated + RNGH scrub gesture.
+  // Uses capture-phase PanResponder (not RNGH Gesture.Pan/runOnJS worklets) so iOS swipes never crash.
+  assert.match(iosBarSource, /PanResponder\.create\(/);
+  assert.match(iosBarSource, /onStartShouldSetPanResponderCapture:\s*\(\)\s*=>\s*true/);
+  assert.match(iosBarSource, /onMoveShouldSetPanResponderCapture:\s*\(\)\s*=>\s*true/);
+  assert.doesNotMatch(iosBarSource, /react-native-gesture-handler|runOnJS/);
+
+  // Uses pure ASCII SVG gradient IDs (never raw React 19 useId() guillemets).
+  assert.doesNotMatch(iosBarSource, /\buseId\b/);
+  assert.match(iosBarSource, /ioslg\$\{nextSvgGradientInstanceId\}/);
+
+  // Uses native BlurView, LinearGradient, dual prismatic SVG rims, and resting/magnifying lens layers.
   assert.match(iosBarSource, /<BlurView/);
   assert.match(iosBarSource, /<LinearGradient/);
-  assert.match(iosBarSource, /Gesture\.Pan\(\)/);
-  assert.match(iosBarSource, /Gesture\.LongPress\(\)/);
   assert.match(iosBarSource, /testID="ios-liquid-glass-lens"/);
   assert.match(iosBarSource, /testID="ios-liquid-glass-resting-pill"/);
 

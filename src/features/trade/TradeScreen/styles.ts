@@ -55,7 +55,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     list: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
 
     // `flexGrow: 1` allows touch-scrolling even when few items are open; extra iOS bottom room clears the floating Liquid Glass tab bar.
-    listContent: { flexGrow: 1, paddingBottom: Platform.OS === 'ios' ? 116 : 96 },
+    listContent: { flexGrow: 1, paddingBottom: Platform?.OS === 'ios' ? 116 : 96 },
 
     // --- Live Market Feed Health Banner (stale or offline quote warning) ---
 

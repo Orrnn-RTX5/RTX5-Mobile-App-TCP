@@ -2,12 +2,12 @@
 // FILE: src/ui/navigation/iosLiquidGlassMath.ts
 // ============================================================================
 //
-// Pure, zero-dependency worklet-compatible physics & geometry helpers for the
-// iOS-only Floating Centered Liquid Glass tab bar (`IosLiquidGlassTabBar.tsx`).
+// Pure, zero-dependency physics & geometry helpers for the iOS-only Floating
+// Centered Liquid Glass tab bar (`IosLiquidGlassTabBar.tsx`).
 // ============================================================================
 
 // Maximum horizontal rubber-band overshoot (pt) when dragging past the first or last tab.
-export const LENS_MAX_OVERSHOOT_PX = 18;
+export const LENS_MAX_OVERSHOOT_PX = 20;
 
 /**
  * Maps a raw horizontal touch `x` inside the floating pill track to a smooth
@@ -19,16 +19,15 @@ export function computeRubberBandCenterX(
   maxCenterX: number,
   maxOvershoot: number = LENS_MAX_OVERSHOOT_PX,
 ): number {
-  'worklet';
   if (!Number.isFinite(rawX)) return minCenterX;
   if (maxCenterX <= minCenterX) return minCenterX;
   if (rawX < minCenterX) {
     const delta = minCenterX - rawX;
-    return minCenterX - (delta * maxOvershoot) / (delta + maxOvershoot * 1.8);
+    return minCenterX - (delta * maxOvershoot) / (delta + maxOvershoot * 1.65);
   }
   if (rawX > maxCenterX) {
     const delta = rawX - maxCenterX;
-    return maxCenterX + (delta * maxOvershoot) / (delta + maxOvershoot * 1.8);
+    return maxCenterX + (delta * maxOvershoot) / (delta + maxOvershoot * 1.65);
   }
   return rawX;
 }
@@ -42,7 +41,6 @@ export function resolveTabIndexForTrackX(
   trackWidth: number,
   tabCount: number,
 ): number {
-  'worklet';
   if (tabCount <= 1 || trackWidth <= 0 || !Number.isFinite(x)) {
     return 0;
   }
@@ -55,10 +53,9 @@ export function resolveTabIndexForTrackX(
 
 /**
  * Computes fluid horizontal stretch and subtle vertical compression from pan
- * velocity for authentic iOS 26 Liquid Glass droplet inertia.
+ * velocity (px/s) for authentic iOS 26 Liquid Glass droplet inertia.
  */
 export function computeLiquidJellyScale(velocityX: number): { scaleX: number; scaleY: number } {
-  'worklet';
   const speed = Math.abs(Number.isFinite(velocityX) ? velocityX : 0);
   const normalized = Math.min(1, speed / 2200);
   return {

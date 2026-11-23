@@ -189,7 +189,7 @@ test('History Hide/Show keeps the balance label, cents, currency, and toggle', (
     let visible = true;
     for (let press = 0; press < 3; press++) {
       const node = expression('src/features/history/HistoryScreen.tsx', 'historySummaryHeader', {
-        styles: {}, T: {}, t: (value: string) => value, balance, currency: 'EUR',
+        styles: {}, T: {}, listT: {}, t: (value: string) => value, balance, currency: 'EUR',
         historySummaryDetailsVisible: visible,
         toggleHistorySummaryDetails: () => { visible = !visible; },
       });

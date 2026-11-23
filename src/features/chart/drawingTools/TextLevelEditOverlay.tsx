@@ -144,6 +144,10 @@ export function TextLevelEditOverlay({
     onCancel(request.recordId);
   };
 
+  if (!visible) {
+    return null;
+  }
+
   return (
     // A see-through pop-up that fades in. The Android back button cancels.
     <Modal visible={visible} transparent animationType="fade" onRequestClose={cancel} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
@@ -151,6 +155,7 @@ export function TextLevelEditOverlay({
           background fills the screen. */}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        enabled={Platform.OS === 'ios'}
         style={[styles.host, { backgroundColor: colors.backdrop }]}
       >
         {/* An invisible full-screen button behind the card: tapping outside the card cancels. */}

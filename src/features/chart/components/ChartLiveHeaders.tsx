@@ -27,6 +27,7 @@ import {
 import { useTranslation } from '../../../i18n/useTranslation';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../../utils/backendDailyChange';
+import { isAndroidKeyboardGlidePaused } from '../../../ui/components/androidKeyboardGlideState';
 
 
 
@@ -81,7 +82,7 @@ export const LivePriceHeader = React.memo(({ styles, displayDecimals, priceSourc
 
       {/* The big price on one line; the text shrinks to fit. */}
       <Text style={styles.livePriceText} numberOfLines={1} adjustsFontSizeToFit>
-        {formatBackendPrice(currentPrice)}
+        {formatBackendPrice(currentPrice, '--', displayDecimals)}
       </Text>
 
       {/* The daily change in percent, in the up / down color. */}
@@ -121,7 +122,7 @@ export const LiveQuotePairHeader = React.memo(({ bid, ask, changePct, styles, di
           numberOfLines={1}
           adjustsFontSizeToFit
         >
-          {hasBid ? formatBackendPrice(bid) : '---'}
+          {hasBid ? formatBackendPrice(bid, '---', displayDecimals) : '---'}
         </Text>
 
         {/* Ask price, or a gray "---" when there is none. */}
@@ -130,7 +131,7 @@ export const LiveQuotePairHeader = React.memo(({ bid, ask, changePct, styles, di
           numberOfLines={1}
           adjustsFontSizeToFit
         >
-          {hasAsk ? formatBackendPrice(ask) : '---'}
+          {hasAsk ? formatBackendPrice(ask, '---', displayDecimals) : '---'}
         </Text>
       </View>
     </View>
@@ -175,9 +176,12 @@ export const LiveClock = React.memo(({ styles, active = true }: { styles: Record
       setTimeStr(`${hh}:${mm}:${ss} (${offsetStr})`);
     };
 
-    // Show the time at once, then update it every second.
+    // Show the time at once, then update it every second (skipping active Android keyboard glides).
     updateClock();
-    const interval = setInterval(updateClock, 1000);
+    const interval = setInterval(() => {
+      if (isAndroidKeyboardGlidePaused()) return;
+      updateClock();
+    }, 1000);
 
     return () => clearInterval(interval);
   }, [active]);

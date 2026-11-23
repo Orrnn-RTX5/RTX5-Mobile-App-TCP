@@ -115,6 +115,8 @@ export const isSameSeries = (left: readonly Candle[], right: readonly Candle[]):
       a.low !== b.low ||
       a.close !== b.close ||
       (a.volume ?? 0) !== (b.volume ?? 0) ||
+      a.tickVolume !== b.tickVolume ||
+      a.realVolume !== b.realVolume ||
       !isSameCandleMetadata(a, b)
     ) {
       return false;

@@ -51,38 +51,38 @@ test('native chart grid uses dotted MT5 guides behind candles', () => {
 
   assert.match(
     constantsSource,
-    /export const CHART_GRID_HORIZONTAL_LINE_COUNT = 13;/,
-    'native WebView grid must add midpoint horizontal guides between the original rows',
+    /export const CHART_GRID_HORIZONTAL_LINE_COUNT = 32;/,
+    'native WebView grid must provide enough horizontal guides to fill tall phone/tablet charts',
   );
 
   assert.match(
     constantsSource,
-    /export const CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET = 118;/,
-    'native WebView grid must keep the measured first interior horizontal guide offset',
+    /export const CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET = 28;/,
+    'native WebView grid must start horizontal guides cleanly from the top like MT5',
   );
 
   assert.match(
     constantsSource,
-    /export const CHART_GRID_HORIZONTAL_SPACING = 75;/,
-    'native WebView grid must keep the midpoint horizontal guide cadence',
+    /export const CHART_GRID_HORIZONTAL_SPACING = 28;/,
+    'native WebView grid must match the measured MT5 horizontal row cadence',
   );
 
   assert.match(
     constantsSource,
-    /export const CHART_GRID_VERTICAL_SPACING = 56;/,
-    'native WebView grid must keep MT5-style vertical spacing',
+    /export const CHART_GRID_VERTICAL_SPACING = 32;/,
+    'native WebView grid must match the measured MT5 vertical spacing',
   );
 
   assert.match(
     constantsSource,
-    /export const CHART_GRID_DASH_PATTERN = '7 5';/,
+    /export const CHART_GRID_DASH_PATTERN = '4 3';/,
     'native grid layer must render measured MT5 dash cadence',
   );
 
   assert.match(
     constantsSource,
-    /export const CHART_GRID_STROKE_WIDTH = 0\.5;/,
-    'native grid stroke must stay thinner than a full WebView CSS pixel',
+    /export const CHART_GRID_STROKE_WIDTH = 0\.85;/,
+    'native grid stroke must match MT5 crisp hairline thickness',
   );
 
   assert.match(

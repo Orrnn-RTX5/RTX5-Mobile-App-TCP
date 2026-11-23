@@ -23,6 +23,13 @@ import { bucketCandle } from '../core/candleUtils';
 import { materializeCandleMap, sortAndDedupeCandles } from './candleSeriesMerger';
 import { areCandlePricesCoherent, isPriceCoherentWithCandle } from './priceCoherence';
 
+const mergeOptionalMaxVolume = (left?: number, right?: number): number | undefined => {
+  const hasLeft = typeof left === 'number' && Number.isFinite(left);
+  const hasRight = typeof right === 'number' && Number.isFinite(right);
+  if (!hasLeft && !hasRight) return undefined;
+  return Math.max(hasLeft ? left! : 0, hasRight ? right! : 0);
+};
+
 const putHistoryCandle = (
   map: Map<number, MutableCandle>,
   candle: Candle,
@@ -39,12 +46,16 @@ const putHistoryCandle = (
     return;
   }
 
+  const mergedTickVolume = mergeOptionalMaxVolume(existing.tickVolume, bucketed.tickVolume);
+  const mergedRealVolume = mergeOptionalMaxVolume(existing.realVolume, bucketed.realVolume);
   map.set(bucketed.time, {
     ...existing,
     high: Math.max(existing.high, bucketed.high),
     low: Math.min(existing.low, bucketed.low),
     close: bucketed.close,
     volume: Math.max(existing.volume ?? 0, bucketed.volume ?? 0),
+    ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+    ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
     source: 'history',
     closed: true,
   });
@@ -90,6 +101,8 @@ const putLiveCandle = (
     return;
   }
 
+  const mergedTickVolume = mergeOptionalMaxVolume(existing.tickVolume, bucketed.tickVolume);
+  const mergedRealVolume = mergeOptionalMaxVolume(existing.realVolume, bucketed.realVolume);
   map.set(bucketed.time, {
     ...existing,
     ...bucketed,
@@ -98,8 +111,10 @@ const putLiveCandle = (
     high: Math.max(existing.high, bucketed.high, bucketed.open, bucketed.close),
     low: Math.min(existing.low, bucketed.low, bucketed.open, bucketed.close),
     volume: Math.max(existing.volume ?? 0, bucketed.volume ?? 0),
+    ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+    ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
     source: 'live_candle',
-    closed: false,
+    closed: bucketed.closed === true || existing.closed === true,
   });
 };
 

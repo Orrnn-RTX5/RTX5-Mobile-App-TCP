@@ -118,7 +118,7 @@ import { OrderTicketLaunchHost } from '../../src/features/trade/OrderTicketLaunc
 // Import the live floating P/L label component and its context provider for the "Trade" tab button.
 import { TradeTabFloatingPnl, TradeTabFloatingPnlProvider } from '../../src/features/trade/TradeTabFloatingPnl';
 
-// Import the dedicated action sheet host and Android blur target ref shown when tapping a symbol row on the Quotes screen.
+// Import the dedicated action sheet host and Android blur target ref.
 import { BlurTargetView } from 'expo-blur';
 import {
   QuotesSymbolActionSheetHost,
@@ -188,7 +188,7 @@ import {
   type FastTabRouteName,
 } from '../../src/ui/navigation/fastTabVisualController';
 
-// Map each non-chart tab route name to its corresponding Ionicons icon name.
+// Map each non-chart tab route name to its corresponding Ionicons outline icon name (Android default + iOS inactive state).
 const icons = {
   // Double vertical arrows icon for the Quotes watchlist tab.
   quotes: 'swap-vertical-outline',
@@ -201,6 +201,14 @@ const icons = {
 
   // Gear outline icon for the Settings tab.
   settings: 'settings-outline',
+} as const;
+
+// Native iPhone UITabBar filled active glyphs (used on iOS only; Android keeps outline icons unchanged).
+const iosActiveIcons = {
+  quotes: 'swap-vertical',
+  trade: 'trending-up',
+  history: 'time',
+  settings: 'settings',
 } as const;
 
 // Map each tab route name to its translation key for localized display labels.
@@ -278,19 +286,30 @@ type FastTabVisualItemProps = {
   initiallyActive: boolean;
 };
 
-// Helper function that renders the appropriate vector icon for a given tab route and tint color.
-const renderTabIcon = (routeName: FastTabRouteName, color: string) => routeName === 'chart'
+// Helper function that renders the appropriate vector icon for a given tab route, tint color, and iOS active state.
+const renderPlatformTabIcon = (
+  routeName: FastTabRouteName,
+  color: string,
+  activeOnIos = false,
+) => {
+  const isIos = Platform.OS === 'ios';
+  if (routeName === 'chart') {
+    // Use candlestick chart icon (24pt Apple HIG size on iOS, 27px on Android).
+    return <MaterialIcons name="candlestick-chart" size={isIos ? 24 : 27} color={color} />;
+  }
 
-  // Use MaterialIcons' candlestick chart icon specifically for the 'chart' tab.
-  ? <MaterialIcons name="candlestick-chart" size={27} color={color} />
-  : (
-    // Use Ionicons for Quotes, Trade, History, and Settings (with 'ellipse-outline' as a safe fallback).
+  const iconName = isIos && activeOnIos
+    ? (iosActiveIcons[routeName as keyof typeof iosActiveIcons] ?? 'ellipse')
+    : (icons[routeName as keyof typeof icons] ?? 'ellipse-outline');
+
+  return (
     <Ionicons
-      name={icons[routeName as keyof typeof icons] ?? 'ellipse-outline'}
-      size={25}
+      name={iconName}
+      size={isIos ? 23 : 25}
       color={color}
     />
   );
+};
 
 /**
  * Keeps each tab's icon and label inside the same native opacity layer.
@@ -366,11 +385,16 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
     return registerFastTabSidebarChromeApplier(applyVisualRoute);
   }, [applyVisualRoute, initiallyActive]);
 
+  // Platform-aware icon renderer bound to this tab's active tint so iOS switches
+  // cleanly between outline (inactive) and filled (active) glyphs while Android stays unchanged.
+  const renderTabIcon = (name: FastTabRouteName, color: string) =>
+    renderPlatformTabIcon(name, color, Platform.OS === 'ios' && color === activeColor);
+
   // Helper that builds the inner icon + label JSX for either the active color or the inactive color.
   const renderPresentation = (color: string) => (
     <>
       {/* Fixed-size box that centers the tab icon. */}
-      <View style={styles.tabIconSlot}>
+      <View style={[styles.tabIconSlot, Platform.OS === 'ios' && styles.tabIconSlotIos]}>
         {renderTabIcon(routeName, color)}
       </View>
 
@@ -396,6 +420,7 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
             styles.tabLabel,
             inlineLabels && styles.tabLabelLandscape,
             { color },
+            Platform.OS === 'ios' && styles.tabLabelIos,
           ]}
         >
           {label}
@@ -989,6 +1014,7 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     isLandscape,
     viewportHeight: height,
     fontScale,
+    platform: Platform.OS,
   });
 
   // Extract the computed total height of the bottom tab bar.
@@ -1022,6 +1048,20 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
 
   // Use the primary trading blue color (`T.trading.buy.primary`) for the active tab icon and label.
   const bottomTabActiveColor = T.trading.buy.primary;
+
+  // On iOS, the floating Liquid Glass tab bar overlays scrollable list tabs edge-to-edge so
+  // rows blur organically behind the glass; only the Chart tab reserves `tabBarHeight` beneath
+  // its bottom Sell/Lot/Buy dock (cleared to 0 in fullscreen) so buttons never overlap the pill.
+  const chartSceneStyle = useMemo(
+    () =>
+      Platform.OS === 'ios' && !shouldHideMenu
+        ? {
+            paddingBottom: tabBarHeight,
+            backgroundColor: isDark ? T.bg : '#ffffff',
+          }
+        : undefined,
+    [T.bg, isDark, shouldHideMenu, tabBarHeight],
+  );
 
   // Pre-warm action routes once in the background after the tab navigator mounts.
   useEffect(() => warmActionRoutes(), []);
@@ -1105,6 +1145,7 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
         options={{
           title: t('Chart'),
           lazy: false,
+          sceneStyle: chartSceneStyle,
         }}
       />
 
@@ -1184,12 +1225,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
 
-  // Absolute-fill layer used by both the active and inactive icon+label pairs in portrait mode (stacked vertically).
+  // Absolute-fill layer used by both the active and inactive icon+label pairs in portrait mode (centered inside the iOS floating glass pill, top-aligned on Android).
   tabVisualItemLayer: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     flexDirection: 'column',
-    justifyContent: 'flex-start',
+    justifyContent: Platform.OS === 'ios' ? 'center' : 'flex-start',
   },
 
   // Additional style applied in wide landscape mode to place the icon and label side-by-side horizontally.
@@ -1208,6 +1249,12 @@ const styles = StyleSheet.create({
     width: 31,
   },
 
+  // Apple HIG compact iPhone UITabBar icon slot (25pt height).
+  tabIconSlotIos: {
+    height: 25,
+    width: 28,
+  },
+
   // Base typography and alignment for the tab label text in portrait mode.
   tabLabel: {
     alignSelf: 'stretch',
@@ -1220,6 +1267,15 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
+  // Native iPhone UITabBar 10pt label typography.
+  tabLabelIos: {
+    fontSize: 10,
+    lineHeight: 13,
+    marginTop: 1,
+    marginBottom: 0,
+    letterSpacing: -0.1,
+  },
+
   // Modifier style for the tab label text when rendered inline in wide landscape mode.
   tabLabelLandscape: {
     alignSelf: 'center',
@@ -1230,10 +1286,14 @@ const styles = StyleSheet.create({
 });
 
 // Pre-allocated style array for `TradeTabFloatingPnl` in portrait orientation (avoids creating a new array on every render).
-const TAB_LABEL_STYLE_PORTRAIT = [styles.tabLabel];
+const TAB_LABEL_STYLE_PORTRAIT = Platform.OS === 'ios'
+  ? [styles.tabLabel, styles.tabLabelIos]
+  : [styles.tabLabel];
 
 // Pre-allocated style array for `TradeTabFloatingPnl` in wide landscape orientation.
-const TAB_LABEL_STYLE_LANDSCAPE = [
-  styles.tabLabel,
-  styles.tabLabelLandscape,
-];
+const TAB_LABEL_STYLE_LANDSCAPE = Platform.OS === 'ios'
+  ? [styles.tabLabel, styles.tabLabelLandscape, styles.tabLabelIos]
+  : [
+    styles.tabLabel,
+    styles.tabLabelLandscape,
+  ];

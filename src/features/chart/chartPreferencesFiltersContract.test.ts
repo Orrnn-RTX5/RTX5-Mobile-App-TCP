@@ -42,6 +42,8 @@ test('every Chart Preferences display filter is listed and wired into the native
     'showLivePriceLine',
     'showLastPriceLine',
     'showGrid',
+    'showTickVolumes',
+    'showRealVolumes',
     'periodSeparators',
     'showObjectDescriptions',
     'showTradeLevels',
@@ -65,6 +67,10 @@ test('every Chart Preferences display filter is listed and wired into the native
   assert.match(nativeSource, /chartDisplay\.showLivePriceLine/);
   assert.match(nativeSource, /chartDisplay\.showLastPriceLine/);
   assert.match(nativeSource, /chartDisplay\.showGrid/);
+  assert.match(nativeSource, /chartDisplay\.showTickVolumes/);
+  assert.match(nativeSource, /chartDisplay\.showRealVolumes/);
+  assert.match(nativeSource, /setChartVolumeConfig\(/);
+  assert.match(htmlSource, /function setChartVolumeConfig\(/);
   assert.match(nativeSource, /chartDisplay\.periodSeparators/);
   assert.match(nativeSource, /chartDisplay\.showObjectDescriptions/);
   assert.match(nativeSource, /setShowObjectDescriptions\(/);

@@ -259,3 +259,31 @@ test('chart color resolver keeps preset hollow body values following the app the
 
   assert.equal(lightColors.hollowBody, CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.hollowBody);
 });
+
+// Test 11: Default preset and migrated legacy green_on_black installs use exact MT5 candle & grid colors.
+test('default chart preset uses MT5 candle (#26A69A / #EF5350) and grid (#3B4047) colors and upgrades legacy defaults', () => {
+  assert.equal(DEFAULT_CHART_COLORS.candlesUptrend, '#26A69A');
+  assert.equal(DEFAULT_CHART_COLORS.candlesDowntrend, '#EF5350');
+  assert.equal(DEFAULT_CHART_COLORS.grid, '#3B4047');
+
+  // Persisted legacy default colors from earlier installs auto-upgrade under green_on_black.
+  const upgraded = resolveChartColorsForTheme(
+    {
+      ...DEFAULT_CHART_COLORS,
+      candlesUptrend: '#10B981',
+      candlesDowntrend: '#EF4444',
+      barsUptrend: '#10B981',
+      barsDowntrend: '#EF4444',
+      lineBody: '#10B981',
+      grid: 'rgba(255,255,255,0.18)',
+    },
+    'green_on_black',
+    true,
+  );
+  assert.equal(upgraded.candlesUptrend, '#26A69A');
+  assert.equal(upgraded.candlesDowntrend, '#EF5350');
+  assert.equal(upgraded.barsUptrend, '#26A69A');
+  assert.equal(upgraded.barsDowntrend, '#EF5350');
+  assert.equal(upgraded.lineBody, '#26A69A');
+  assert.equal(upgraded.grid, '#3B4047');
+});

@@ -164,6 +164,9 @@ import { LIGHTWEIGHT_CHARTS_JS } from "./lightweightChartsBundle";
 // Our own candle drawing code, so wicks and bodies stay sharp and centred on phone screens.
 import { RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS } from "../../../domain/candles/rendering/customCandlestickSeriesWebView";
 
+// Our own chart volume renderer (`columns` 50% opacity for candles, `spikes` 100% solid for bar/line).
+import { RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS } from "../../../domain/candles/rendering/customVolumeSeriesWebView";
+
 // The drawing tools (trend lines, Fibonacci, text and more) and their manager.
 import { ENHANCED_DRAWING_TOOLS_JS } from "../plugins/enhancedDrawingToolsString";
 
@@ -205,6 +208,7 @@ export const CH_HTML = `
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
+    <script>${RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS}</script>
 
     <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
     <style>
@@ -417,14 +421,16 @@ export const CH_HTML = `
       var lastLiveTickWallClockMs = 0;
       var frozenCandleCountdownRemainingSeconds = null;
       var CANDLE_COUNTDOWN_FIXED_SECONDS = ${JSON.stringify(CHART_CANDLE_COUNTDOWN_FIXED_SECONDS)};
-      // Price-movement histogram shown below the candles. Bar height equals
-      // |close − open| for that bar (the magnitude of the candle's move),
-      // coloured green when the candle closed up, red when it closed down.
-      // It IS NOT traded volume — it's a direct visual echo of the candle's
-      // own size, so the bar grows and shrinks in sync with the candle.
-      var moveBarsSeries = null;
-      var moveUpColor = 'rgba(38,166,154,0.85)';
-      var moveDownColor = 'rgba(239,83,80,0.85)';
+      // Built-in chart volume series rendered behind candlesticks/bars/line in
+      // the bottom 13% of the chart area using its own hidden auto-scaled Y-axis.
+      var volumeSeries = null;
+      var volumeUpColor = '#26a69a';
+      var volumeDownColor = '#ef5350';
+      var volumeBarStyle = 'columns';
+      var volumeBarOpacity = 0.5;
+      var volumeConfig = { showTickVolumes: false, showRealVolumes: false };
+      var lastVolumeCustomColors = null;
+      var moveBarsSeries = null; // Legacy alias kept null; volumeSeries owns the lower strip.
       // Captured from the active candle series so the bid line + last-price
       // line can tint themselves to match the live candle's direction.
       var barUpColor = '#2962FF';
@@ -1542,11 +1548,15 @@ export const CH_HTML = `
         if (!isFinite(numeric)) {
           return '--';
         }
+        var brokerDecimals =
+          typeof lastDisplayDecimals === 'number' && isFinite(lastDisplayDecimals) && lastDisplayDecimals >= 0
+            ? Math.max(0, Math.min(10, Math.round(lastDisplayDecimals)))
+            : 2;
         var resolvedDecimals =
           typeof decimals === 'number' && isFinite(decimals)
-            ? Math.max(2, Math.min(8, Math.round(decimals)))
-            : 2;
-        if (resolvedDecimals <= 2) {
+            ? Math.max(brokerDecimals, Math.min(8, Math.round(decimals)))
+            : brokerDecimals;
+        if (resolvedDecimals === brokerDecimals) {
           return formatChartBrokerPrice(numeric);
         }
         return numeric.toFixed(resolvedDecimals);
@@ -2593,9 +2603,10 @@ export const CH_HTML = `
 
       function resolveMovingGridYPositions(metrics) {
         var positions = [];
-        var lineCount = Math.max(1, Math.round(MOVING_GRID_HORIZONTAL_LINE_COUNT));
-        var spacing = Math.max(24, MOVING_GRID_HORIZONTAL_SPACING);
+        var spacing = Math.max(20, MOVING_GRID_HORIZONTAL_SPACING);
         var firstInteriorLine = MOVING_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET;
+        var dynamicCount = Math.ceil(Math.max(0, metrics.paneHeight - firstInteriorLine) / spacing) + 1;
+        var lineCount = Math.max(1, Math.round(MOVING_GRID_HORIZONTAL_LINE_COUNT), dynamicCount);
         for (var index = 0; index < lineCount; index++) {
           var y = firstInteriorLine + index * spacing;
           if (y > 0 && y < metrics.paneHeight - 1) {
@@ -7936,7 +7947,7 @@ export const CH_HTML = `
 
       function formatChartBrokerPrice(value) {
         var price = Number(value);
-        return isFinite(price) ? price.toFixed(2) : '--';
+        return isFinite(price) ? price.toFixed(Math.max(0, Math.min(10, lastDisplayDecimals))) : '--';
       }
 
       var lastBrokerPriceStep = 0;
@@ -7966,10 +7977,7 @@ export const CH_HTML = `
           if (series && typeof series.applyOptions === 'function') {
             try { series.applyOptions({ priceFormat: priceFormat }); } catch (_seriesFormatErr) {}
           }
-          if (moveBarsSeries && typeof moveBarsSeries.applyOptions === 'function') {
-            try { moveBarsSeries.applyOptions({ priceFormat: priceFormat }); } catch (_moveFormatErr) {}
-          }
-          ensureMoveBarsSeries(decimals);
+          syncVolumeSeriesPresentation();
           if (isManualVerticalPanRangeLocked()) {
             applyManualVerticalPanLockedRange();
           }
@@ -8216,6 +8224,10 @@ export const CH_HTML = `
           applyMovingVerticalGridColor(customColors.grid);
           applyChartAxisDividerColor(customColors.axisDivider);
           applyPeriodSeparatorOptions(safeOpts.periodSeparators || {});
+          if (customColors && typeof customColors === 'object') {
+            lastVolumeCustomColors = Object.assign({}, lastVolumeCustomColors || {}, customColors);
+          }
+          syncVolumeSeriesPresentation();
           updateChartPaneBackgroundLayer();
 
           // Recolor the mounted SVG and fallback nodes in this task. The
@@ -8564,6 +8576,7 @@ export const CH_HTML = `
           try { chart.remove(); } catch (_e) {}
           chart = null;
           series = null;
+          volumeSeries = null;
           moveBarsSeries = null;
           bidPriceLine = null;
           askPriceLine = null;
@@ -8667,6 +8680,20 @@ export const CH_HTML = `
         var customCols = safeOpts.customColors;
         var customCrosshairConfig = safeOpts.customCrosshair || {};
         var customPeriodSeparatorConfig = safeOpts.periodSeparators || {};
+        var customVolumeConfig = safeOpts.volumeConfig;
+        if (customVolumeConfig && typeof customVolumeConfig === 'object') {
+          volumeConfig = {
+            showTickVolumes: customVolumeConfig.showTickVolumes === true,
+            showRealVolumes: customVolumeConfig.showRealVolumes === true,
+          };
+        } else {
+          volumeConfig = {
+            showTickVolumes: shouldShowLowerPane === true,
+            showRealVolumes: false,
+          };
+        }
+        shouldShowLowerPane = !!(volumeConfig.showTickVolumes || volumeConfig.showRealVolumes);
+        lastVolumeCustomColors = customCols ? Object.assign({}, customCols) : {};
         applyMovingVerticalGridColor(customCols && customCols.grid);
         applyChartAxisDividerColor(customCols && customCols.axisDivider);
         applyPeriodSeparatorOptions(customPeriodSeparatorConfig);
@@ -8674,6 +8701,7 @@ export const CH_HTML = `
         if (safeOpts.customCrosshair) { delete safeOpts.customCrosshair; }
         if (safeOpts.areaViewport) { delete safeOpts.areaViewport; }
         if (safeOpts.periodSeparators) { delete safeOpts.periodSeparators; }
+        if (safeOpts.volumeConfig) { delete safeOpts.volumeConfig; }
         if (!safeOpts.timeScale) {
           safeOpts.timeScale = {};
         }
@@ -8751,12 +8779,34 @@ export const CH_HTML = `
         var colors = pickSeriesColors({ customColors: customCols }, seriesType);
         barUpColor = colors.up;
         barDownColor = colors.down;
-        moveUpColor = hexToRgba(colors.up, 0.85);
-        moveDownColor = hexToRgba(colors.down, 0.85);
         areaNeutralColor = (customCols && customCols.lineBody) || colors.up;
         lastPriceLineDirection = null;
-        setPrimaryPriceScaleMargins(shouldUseMoveBarsPane());
+        resolveActiveVolumePresentation();
+        setPrimaryPriceScaleMargins(shouldUseVolumeSeries());
         updateChartPaneBackgroundLayer();
+
+        // Add the custom volume series BEFORE the main price series so volume
+        // always renders behind candlesticks, bars, and lines (even when toggled
+        // on later without rebuilding the chart). Hidden completely on Area/Renko.
+        if (
+          seriesType !== 'area' &&
+          seriesType !== 'renko' &&
+          typeof window.addRTX5CustomVolumeSeries === 'function'
+        ) {
+          try {
+            volumeSeries = window.addRTX5CustomVolumeSeries(chart, {
+              visible: shouldUseVolumeSeries(),
+              volumeStyle: volumeBarStyle === 'spikes' ? 'spikes' : 'columns',
+              opacity: volumeBarOpacity,
+              defaultColor: volumeUpColor,
+              color: volumeUpColor,
+            });
+          } catch (_volInitErr) {
+            volumeSeries = null;
+          }
+        } else {
+          volumeSeries = null;
+        }
 
         // We render our own direction-coloured price line via
         // directionPriceLine (created post-data-load), so the series'
@@ -8827,7 +8877,7 @@ export const CH_HTML = `
           });
         }
 
-        ensureMoveBarsSeries(lastDisplayDecimals);
+        syncVolumeSeriesPresentation();
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
           rememberManualVerticalPanRange(retainedManualPriceScaleRange);
           manualPriceScaleReferenceSpan = retainedManualPriceScaleReferenceSpan ||
@@ -8869,20 +8919,20 @@ export const CH_HTML = `
               high: lastSeed.high,
               low: lastSeed.low,
               close: lastSeed.close,
+              volume: lastSeed.volume,
+              tickVolume: lastSeed.tickVolume,
+              realVolume: lastSeed.realVolume,
+              closed: lastSeed.closed,
             };
             _liveBarHasObservedRealtimeUpdate = false;
           }
-          ensureMoveBarsSeries(lastDisplayDecimals);
-          if (moveBarsSeries) {
-            try { moveBarsSeries.setData(mapMoveBarsData(lastRawSeriesData)); } catch (_mb) {}
-          }
+          syncVolumeSeriesPresentation();
           applyRecentViewport(currentSeriesLength);
           scheduleOverlayPriceScaleLock(!isValidPriceRange(retainedManualPriceScaleRange));
           if (!isValidPriceRange(retainedManualPriceScaleRange)) {
             scheduleFreshSeriesVerticalCenter('init_data', true);
           }
           ensureDirectionPriceLine();
-          ensureMoveDirectionPriceLine();
         }
 
         // Initialize the drawing tools manager — this wires up all
@@ -9055,7 +9105,7 @@ export const CH_HTML = `
           if (chart) {
             chart.resize(w, h);
             updateChartPaneBackgroundLayer();
-            ensureMoveBarsSeries(lastDisplayDecimals);
+            syncVolumeSeriesPresentation();
             schedulePeriodSeparatorsUpdate();
             schedulePriceScaleHealthCheck('resize', false);
             scheduleRightPriceScaleLayoutRecovery('resize', 4);
@@ -9115,7 +9165,7 @@ export const CH_HTML = `
 
           chart.resize(w, h);
           updateChartPaneBackgroundLayer();
-          ensureMoveBarsSeries(lastDisplayDecimals);
+          syncVolumeSeriesPresentation();
           var recoveryManualRange = isManualVerticalPanRangeLocked()
             ? normalizePriceRange(manualVerticalPanLockedRange)
             : null;
@@ -9143,14 +9193,16 @@ export const CH_HTML = `
                   high: lastSeed.high,
                   low: lastSeed.low,
                   close: lastSeed.close,
+                  volume: lastSeed.volume,
+                  tickVolume: lastSeed.tickVolume,
+                  realVolume: lastSeed.realVolume,
+                  closed: lastSeed.closed,
                 };
                 _liveBarHasObservedRealtimeUpdate = false;
               }
             }
 
-            if (moveBarsSeries) {
-              try { moveBarsSeries.setData(mapMoveBarsData(lastRawSeriesData)); } catch (_moveRecoverErr) {}
-            }
+            syncVolumeSeriesPresentation();
           }
 
           // Same series: its trade lines survive setData, so take them off before the rebuild
@@ -9166,8 +9218,6 @@ export const CH_HTML = `
           setLivePriceLine(lastLivePrice);
           ensureDirectionPriceLine();
           refreshDirectionPriceLine();
-          ensureMoveDirectionPriceLine();
-          refreshMoveDirectionPriceLine();
           schedulePeriodSeparatorsUpdate();
           if (isValidPriceRange(recoveryManualRange)) {
             rememberManualVerticalPanRange(recoveryManualRange);
@@ -9213,7 +9263,7 @@ export const CH_HTML = `
               try {
                 chart.resize(w, h);
                 updateChartPaneBackgroundLayer();
-                ensureMoveBarsSeries(lastDisplayDecimals);
+                syncVolumeSeriesPresentation();
                 schedulePeriodSeparatorsUpdate();
                 schedulePriceScaleHealthCheck('resize_observer', false);
                 scheduleRightPriceScaleLayoutRecovery('resize_observer', 4);
@@ -9243,20 +9293,48 @@ export const CH_HTML = `
         }
       }
 
-      function shouldUseMoveBarsPane() {
-        // The lower pane visualizes timed candle movement. Line/Area are
-        // close-only, while Renko bricks are price-driven, so all three use the
-        // full main pane instead of reserving misleading lower-pane space.
-        return shouldShowLowerPane
-          && seriesType !== 'line'
+      function resolveActiveVolumePresentation() {
+        var palette = Object.assign({}, lastVolumeCustomColors || {}, {
+          background: lastChartBackgroundColor,
+          foreground: lastChartTextColor,
+        });
+        if (window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.resolveVolumeBarColors === 'function') {
+          var resolved = window.RTX5VolumeUtils.resolveVolumeBarColors(palette, seriesType);
+          volumeUpColor = resolved.upColor;
+          volumeDownColor = resolved.downColor;
+          volumeBarStyle = resolved.style;
+          volumeBarOpacity = resolved.opacity;
+          return resolved;
+        }
+        volumeUpColor = barUpColor;
+        volumeDownColor = barDownColor;
+        volumeBarStyle = seriesType === 'bars' || seriesType === 'line' ? 'spikes' : (seriesType === 'area' || seriesType === 'renko' ? 'hidden' : 'columns');
+        volumeBarOpacity = volumeBarStyle === 'columns' ? 0.5 : 1;
+        return {
+          upColor: volumeUpColor,
+          downColor: volumeDownColor,
+          style: volumeBarStyle,
+          opacity: volumeBarOpacity,
+        };
+      }
+
+      function shouldUseVolumeSeries() {
+        if (window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.shouldShowChartVolume === 'function') {
+          return window.RTX5VolumeUtils.shouldShowChartVolume(volumeConfig, seriesType);
+        }
+        return !!(volumeConfig.showTickVolumes || volumeConfig.showRealVolumes)
           && seriesType !== 'area'
           && seriesType !== 'renko';
       }
 
+      function shouldUseMoveBarsPane() {
+        return shouldUseVolumeSeries();
+      }
+
       function resolvePrimaryPriceScaleMargins(hasLowerPane) {
         return {
-          top: 0,
-          bottom: hasLowerPane ? 0.34 : 0,
+          top: hasLowerPane ? 0.05 : 0,
+          bottom: hasLowerPane ? 0.28 : 0,
         };
       }
 
@@ -9273,79 +9351,72 @@ export const CH_HTML = `
         updateChartPaneBackgroundLayer();
       }
 
-      function removeMoveBarsSeries() {
-        if (moveDirectionPriceLine && moveBarsSeries) {
-          try { moveBarsSeries.removePriceLine(moveDirectionPriceLine); } catch (_rmp) {}
-        }
-        moveDirectionPriceLine = null;
-        if (moveBarsSeries && chart) {
-          try { chart.removeSeries(moveBarsSeries); } catch (_rms) {}
-        }
-        moveBarsSeries = null;
-        setPrimaryPriceScaleMargins(false);
-      }
-
-      function ensureMoveBarsSeries(displayDecimals) {
+      function syncVolumeSeriesPresentation() {
         if (!chart) return false;
-        if (!shouldUseMoveBarsPane()) {
-          removeMoveBarsSeries();
-          return false;
+        resolveActiveVolumePresentation();
+        var visible = shouldUseVolumeSeries();
+        if (volumeSeries) {
+          try {
+            volumeSeries.applyOptions({
+              visible: visible,
+              volumeStyle: volumeBarStyle === 'spikes' ? 'spikes' : 'columns',
+              opacity: volumeBarOpacity,
+              defaultColor: volumeUpColor,
+              color: volumeUpColor,
+              lastValueVisible: false,
+              priceLineVisible: false,
+            });
+          } catch (_volOptErr) {}
+          try {
+            volumeSeries.priceScale().applyOptions({
+              visible: false,
+              ticksVisible: false,
+              borderVisible: false,
+              entireTextOnly: false,
+              scaleMargins: { top: 0.87, bottom: 0 },
+            });
+          } catch (_volScaleErr) {}
+          try {
+            if (visible && lastRawSeriesData && lastRawSeriesData.length > 0) {
+              volumeSeries.setData(mapVolumeSeriesData(lastRawSeriesData));
+            } else {
+              volumeSeries.setData([]);
+            }
+          } catch (_volDataErr) {}
         }
-        if (moveBarsSeries) {
-          setPrimaryPriceScaleMargins(true);
-          return true;
-        }
-        try {
-          var precision =
-            typeof displayDecimals === 'number' && isFinite(displayDecimals) && displayDecimals >= 0
-              ? displayDecimals
-              : lastDisplayDecimals;
-          moveBarsSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
-            priceFormat: {
-              type: 'price',
-              precision: precision,
-              minMove: 1 / Math.pow(10, precision),
-            },
-            priceScaleId: 'move',
-            lastValueVisible: false,
-            priceLineVisible: false,
-            color: moveUpColor,
-          });
-          chart.priceScale('move').applyOptions({
-            visible: false,
-            ticksVisible: false,
-            borderVisible: false,
-            entireTextOnly: false,
-            scaleMargins: { top: 0.82, bottom: 0.02 },
-          });
-          if (lastRawSeriesData && lastRawSeriesData.length > 0) {
-            try { moveBarsSeries.setData(mapMoveBarsData(lastRawSeriesData)); } catch (_mbSet) {}
-          }
-          setPrimaryPriceScaleMargins(true);
-          refreshMoveDirectionPriceLine();
-          return true;
-        } catch (_mb) {
-          moveBarsSeries = null;
-          moveDirectionPriceLine = null;
-          setPrimaryPriceScaleMargins(false);
-          return false;
-        }
+        setPrimaryPriceScaleMargins(visible);
+        return visible;
       }
 
-      function setVolumePaneVisible(visible) {
-        shouldShowLowerPane = visible !== false;
+      function setChartVolumeConfig(config) {
+        var nextShowTick = !!(config && config.showTickVolumes === true);
+        var nextShowReal = !!(config && config.showRealVolumes === true);
+        volumeConfig = {
+          showTickVolumes: nextShowTick,
+          showRealVolumes: nextShowReal,
+        };
+        shouldShowLowerPane = !!(nextShowTick || nextShowReal);
         lastInitShowLowerPane = shouldShowLowerPane;
-        if (!chart) return false;
-        if (shouldUseMoveBarsPane()) {
-          ensureMoveBarsSeries(lastDisplayDecimals);
-        } else {
-          removeMoveBarsSeries();
+        if (lastInitHostOptions && typeof lastInitHostOptions === 'object') {
+          lastInitHostOptions.volumeConfig = {
+            showTickVolumes: nextShowTick,
+            showRealVolumes: nextShowReal,
+          };
         }
+        if (!chart) return false;
+        syncVolumeSeriesPresentation();
         scheduleRightPriceScaleFallbackRefresh();
         scheduleOverlayDomRefresh();
         scheduleMarketPriceScaleDomOnly();
         postChartGeometry();
         return true;
+      }
+
+      function setVolumePaneVisible(visible) {
+        return setChartVolumeConfig({
+          showTickVolumes: visible !== false,
+          showRealVolumes: false,
+        });
       }
 
       function mapForSeries(data) {
@@ -9445,8 +9516,12 @@ export const CH_HTML = `
         // source candle and use fractional synthetic seconds to remain ordered.
         var time = item.time;
         var volume = isFiniteNumber(item.volume) && item.volume >= 0 ? item.volume : 0;
+        var hasTickVolume = isFiniteNumber(item.tickVolume) && item.tickVolume >= 0;
+        var hasRealVolume = isFiniteNumber(item.realVolume) && item.realVolume >= 0;
+        var hasClosed = typeof item.closed === 'boolean';
         // Normalize Line/Area to their rendered close value. Preserve any
-        // supplied OHLC fields and fill missing ones from that same value.
+        // supplied OHLC and volume fields so Line volume spikes and crosshair
+        // readouts retain candle direction and tick/real volume values.
         if (seriesType === 'line' || seriesType === 'area') {
           var value = isFiniteNumber(item.value) ? item.value : item.close;
           if (!isFiniteNumber(value)) {
@@ -9461,6 +9536,9 @@ export const CH_HTML = `
             close: isFiniteNumber(item.close) ? item.close : value,
             volume: volume,
           };
+          if (hasTickVolume) normalized.tickVolume = item.tickVolume;
+          if (hasRealVolume) normalized.realVolume = item.realVolume;
+          if (hasClosed) normalized.closed = item.closed;
           return normalized;
         }
 
@@ -9497,6 +9575,9 @@ export const CH_HTML = `
           close: close,
           volume: volume,
         };
+        if (hasTickVolume) normalized.tickVolume = item.tickVolume;
+        if (hasRealVolume) normalized.realVolume = item.realVolume;
+        if (hasClosed) normalized.closed = item.closed;
         return normalized;
       }
 
@@ -9510,6 +9591,13 @@ export const CH_HTML = `
         var close = typeof incoming.close === 'number'
           ? incoming.close
           : (typeof incoming.value === 'number' ? incoming.value : existing.close);
+        var incomingClosed = incoming.closed === true;
+        var mergedVolume = incomingClosed
+          ? (isFiniteNumber(incoming.volume) ? incoming.volume : (isFiniteNumber(existing.volume) ? existing.volume : 0))
+          : Math.max(
+              isFiniteNumber(existing.volume) ? existing.volume : 0,
+              isFiniteNumber(incoming.volume) ? incoming.volume : 0
+            );
         // The host candle stream is already canonical. A duplicate timestamp
         // reaching the WebView should not stitch two OHLC regimes into one
         // giant wick; keep the incoming backend/live bar authoritative.
@@ -9519,10 +9607,27 @@ export const CH_HTML = `
           high: typeof incoming.high === 'number' ? incoming.high : Math.max(incoming.open, close),
           low: typeof incoming.low === 'number' ? incoming.low : Math.min(incoming.open, close),
           close: close,
-          volume: typeof incoming.volume === 'number'
-            ? incoming.volume
-            : (typeof existing.volume === 'number' ? existing.volume : 0),
+          volume: mergedVolume,
         };
+        if (isFiniteNumber(existing.tickVolume) || isFiniteNumber(incoming.tickVolume)) {
+          merged.tickVolume = incomingClosed
+            ? (isFiniteNumber(incoming.tickVolume) ? incoming.tickVolume : existing.tickVolume)
+            : Math.max(
+                isFiniteNumber(existing.tickVolume) ? existing.tickVolume : 0,
+                isFiniteNumber(incoming.tickVolume) ? incoming.tickVolume : 0
+              );
+        }
+        if (isFiniteNumber(existing.realVolume) || isFiniteNumber(incoming.realVolume)) {
+          merged.realVolume = incomingClosed
+            ? (isFiniteNumber(incoming.realVolume) ? incoming.realVolume : existing.realVolume)
+            : Math.max(
+                isFiniteNumber(existing.realVolume) ? existing.realVolume : 0,
+                isFiniteNumber(incoming.realVolume) ? incoming.realVolume : 0
+              );
+        }
+        if (typeof incoming.closed === 'boolean' || typeof existing.closed === 'boolean') {
+          merged.closed = incomingClosed || existing.closed === true;
+        }
         // Duplicate-time merges must keep the visible Line/Area value equal to
         // the same accepted close stored in the retained raw data.
         if (seriesType === 'line' || seriesType === 'area') {
@@ -9725,32 +9830,54 @@ export const CH_HTML = `
         return normalized;
       }
 
-      // One histogram point per bar: |close − open|, coloured by direction.
-      function mapMoveBarsData(data) {
+      function getRawSeriesCandleByTime(time) {
+        if (!Array.isArray(lastRawSeriesData) || lastRawSeriesData.length === 0 || !isFiniteNumber(time)) {
+          return null;
+        }
+        // Binary search on ascending candle timestamps.
+        var low = 0;
+        var high = lastRawSeriesData.length - 1;
+        while (low <= high) {
+          var mid = (low + high) >> 1;
+          var candidate = lastRawSeriesData[mid];
+          if (!candidate) return null;
+          if (candidate.time === time) return candidate;
+          if (candidate.time < time) {
+            low = mid + 1;
+          } else {
+            high = mid - 1;
+          }
+        }
+        return null;
+      }
+
+      // One volume bar point per candle using active tick/real volume settings.
+      // Candles with volume <= 0 emit whitespace { time } so no fake bar renders.
+      function makeVolumeBarPoint(bar) {
+        var displayVolume =
+          window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.getDisplayVolume === 'function'
+            ? window.RTX5VolumeUtils.getDisplayVolume(bar, volumeConfig)
+            : (isFiniteNumber(bar && bar.volume) && bar.volume > 0 ? bar.volume : 0);
+        if (!isFiniteNumber(displayVolume) || displayVolume <= 0) {
+          return { time: bar.time };
+        }
+        var open = isFiniteNumber(bar.open) ? bar.open : bar.close;
+        var close = isFiniteNumber(bar.close) ? bar.close : (isFiniteNumber(bar.value) ? bar.value : open);
+        var up = close >= open;
+        return {
+          time: bar.time,
+          value: displayVolume,
+          color: up ? volumeUpColor : volumeDownColor,
+        };
+      }
+
+      function mapVolumeSeriesData(data) {
         if (!data || data.length === 0) return [];
         var out = new Array(data.length);
         for (var i = 0; i < data.length; i++) {
-          var d = data[i];
-          var open = typeof d.open === 'number' ? d.open : d.close;
-          var close = typeof d.close === 'number' ? d.close : (typeof d.value === 'number' ? d.value : open);
-          var up = close >= open;
-          out[i] = {
-            time: d.time,
-            value: Math.abs(close - open),
-            color: up ? moveUpColor : moveDownColor,
-          };
+          out[i] = makeVolumeBarPoint(data[i]);
         }
         return out;
-      }
-
-      // One histogram point derived from the current live bar state.
-      function makeMoveBarPoint(bar) {
-        var up = bar.close >= bar.open;
-        return {
-          time: bar.time,
-          value: Math.abs(bar.close - bar.open),
-          color: up ? moveUpColor : moveDownColor,
-        };
       }
 
       function readChartDataReplacementContext(options) {
@@ -10036,10 +10163,7 @@ export const CH_HTML = `
             priceScaleReason,
             didPrependHistory || didReplaceVisibleSeries ? RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS : 3
           );
-          ensureMoveBarsSeries(lastDisplayDecimals);
-          if (moveBarsSeries) {
-            try { moveBarsSeries.setData(mapMoveBarsData(lastRawSeriesData)); } catch (_mb) {}
-          }
+          syncVolumeSeriesPresentation();
 
           // Rebuild the trade overlay lines right after the new data. Lightweight Charts 5 keeps
           // price lines through setData, so the lines drawn so far are taken off the series first:
@@ -10078,18 +10202,21 @@ export const CH_HTML = `
                 high: lastSeed.high,
                 low: lastSeed.low,
                 close: lastSeed.close,
+                volume: lastSeed.volume,
+                tickVolume: lastSeed.tickVolume,
+                realVolume: lastSeed.realVolume,
+                closed: lastSeed.closed,
               };
               _liveBarHasObservedRealtimeUpdate = false;
             }
-            // Symbol / timeframe switch: reposition both direction lines to
-            // the new dataset's last close + move magnitude so they don't
-            // linger at the previous symbol's price.
             refreshDirectionPriceLine();
-            refreshMoveDirectionPriceLine();
           } else {
             lastBarTime = 0;
             _liveBar = null;
             _liveBarHasObservedRealtimeUpdate = false;
+            if (volumeSeries) {
+              try { volumeSeries.setData([]); } catch (_volClearErr) {}
+            }
           }
           scheduleMarketPriceScaleDomOnly();
           return true;
@@ -10102,7 +10229,10 @@ export const CH_HTML = `
       function clearChartContextPresentationForActivation() {
         // A cached candle swap happens before native commits the target symbol's
         // overlays and drawings. Remove every old-context decoration first so
-        // B's positions, Bid badge, or drawings can never flash on A.
+        // B's positions, Bid badge, volume bars, or drawings can never flash on A.
+        if (volumeSeries) {
+          try { volumeSeries.setData([]); } catch (_volContextClearErr) {}
+        }
         lastLivePrice = null;
         lastBidPrice = null;
         lastAskPrice = null;
@@ -10149,6 +10279,11 @@ export const CH_HTML = `
       // to bar times (trade markers and trade-history arrows) and the drawings (native filters
       // them per timeframe) are removed; native sends the new timeframe's set after the switch.
       function clearChartTimeframePresentationForActivation() {
+        // Immediately clear stale volume bars before switching timeframes so old
+        // timeframe volume never flashes on the incoming chart.
+        if (volumeSeries) {
+          try { volumeSeries.setData([]); } catch (_volTfClearErr) {}
+        }
         frozenCandleCountdownRemainingSeconds = null;
         pendingHorizontalOverlayApply = false;
         pendingVerticalOverlayApply = false;
@@ -10356,8 +10491,18 @@ export const CH_HTML = `
             close: normalizedTick.close,
           };
         }
-        // Sync internal accumulator with full OHLC from host
-        _liveBar = { time: normalizedTick.time, open: normalizedTick.open, high: normalizedTick.high, low: normalizedTick.low, close: normalizedTick.close };
+        // Sync internal accumulator with full OHLCV from host
+        _liveBar = {
+          time: normalizedTick.time,
+          open: normalizedTick.open,
+          high: normalizedTick.high,
+          low: normalizedTick.low,
+          close: normalizedTick.close,
+          volume: normalizedTick.volume,
+          tickVolume: normalizedTick.tickVolume,
+          realVolume: normalizedTick.realVolume,
+          closed: normalizedTick.closed,
+        };
         _liveBarHasObservedRealtimeUpdate = true;
         lastLiveTickWallClockMs = Date.now();
         candleCountdownLiveDataActive = true;
@@ -10389,15 +10534,12 @@ export const CH_HTML = `
           lastBarTime = normalizedTick.time;
         }
         scheduleMarketPriceScaleDomOnly();
-        ensureMoveBarsSeries(lastDisplayDecimals);
-        // The auxiliary movement series accepts OHLC bars only. It is never
-        // created for Line/Area, and Renko is excluded by shouldUseMoveBarsPane.
-        if (moveBarsSeries && seriesType !== 'line' && seriesType !== 'area') {
-          try { moveBarsSeries.update(makeMoveBarPoint(_liveBar)); } catch (_mb) {}
+        // Incrementally update live volume bar for candlestick, hollow, bar, and line charts.
+        if (volumeSeries && shouldUseVolumeSeries()) {
+          try { volumeSeries.update(makeVolumeBarPoint(normalizedTick)); } catch (_volTickErr) {}
         }
         refreshBidPriceLineColor();
         refreshDirectionPriceLine();
-        refreshMoveDirectionPriceLine();
         refreshOverlayDomLabelsWhenIdle(_overlayPayload);
         return true;
       }
@@ -10668,34 +10810,14 @@ export const CH_HTML = `
         };
       }
 
-      // Create the move-bars pane's direction line the first time we have a
-      // live bar. Scoped to the move-bars series so it renders on the move
-      // price scale ('move'), not the main candle scale.
+      // Volume uses its own hidden Y-axis with NO horizontal price line and NO
+      // right-side axis value badge.
       function ensureMoveDirectionPriceLine() {
-        try {
-          if (moveDirectionPriceLine || !moveBarsSeries) return;
-          if (!_liveBar || typeof _liveBar.close !== 'number') return;
-          moveDirectionPriceLine = moveBarsSeries.createPriceLine(makeMoveDirectionPriceLineOptions());
-        } catch (_e) {
-          moveDirectionPriceLine = null;
-        }
+        moveDirectionPriceLine = null;
       }
 
-      // Re-price + re-tint the move-bars direction line every tick. Again,
-      // only touches the price-line instance — move-bars series itself stays
-      // untouched. Same teardown-recovery trick: null the ref on failure so
-      // the next call recreates rather than re-throwing forever.
       function refreshMoveDirectionPriceLine() {
-        if (!moveBarsSeries || !_liveBar) return;
-        if (!moveDirectionPriceLine) {
-          ensureMoveDirectionPriceLine();
-          return;
-        }
-        try {
-          moveDirectionPriceLine.applyOptions(makeMoveDirectionPriceLineOptions());
-        } catch (_e) {
-          moveDirectionPriceLine = null;
-        }
+        moveDirectionPriceLine = null;
       }
 
       function trackMarketPriceLine(line) {
@@ -13756,75 +13878,15 @@ export const CH_HTML = `
       }
 
       function renderMoveDirectionOverlayBadge(layer, liveKeys) {
-        if (!layer || !moveBarsSeries || !series || !_liveBar || !shouldUseMoveBarsPane()) {
-          if (_overlayDomNodesByKey && _overlayDomNodesByKey['move-badge']) {
-            var staleMoveBadge = _overlayDomNodesByKey['move-badge'];
-            if (staleMoveBadge.parentNode) {
-              try { staleMoveBadge.parentNode.removeChild(staleMoveBadge); } catch (_rmb) {}
-            }
-            delete _overlayDomNodesByKey['move-badge'];
+        // Volume uses a hidden Y-axis with no right-side value badge. Ensure
+        // any stale legacy node is removed.
+        if (_overlayDomNodesByKey && _overlayDomNodesByKey['move-badge']) {
+          var staleMoveBadge = _overlayDomNodesByKey['move-badge'];
+          if (staleMoveBadge.parentNode) {
+            try { staleMoveBadge.parentNode.removeChild(staleMoveBadge); } catch (_rmb) {}
           }
-          return;
+          delete _overlayDomNodesByKey['move-badge'];
         }
-        if (typeof moveBarsSeries.priceToCoordinate !== 'function') {
-          return;
-        }
-
-        var value = pickLiveSignedMoveValue();
-        if (typeof value !== 'number' || !isFinite(value)) {
-          return;
-        }
-
-        // Anchor the highlight at the TOP of the live volume bar (its |close −
-        // open| magnitude on the move scale), so the up/down value sits right
-        // at the bar it describes in the bottom region — not in the candle area.
-        var y = moveBarsSeries.priceToCoordinate(pickLiveMoveValue());
-        if (typeof y !== 'number' || !isFinite(y)) {
-          return;
-        }
-
-        var axisMetrics = resolveMarketPriceScaleAxisMetrics(layer);
-        if (!axisMetrics) {
-          return;
-        }
-
-        // The badge sits ON the right price-scale axis, like the bid/ask
-        // badges. Clamp to the FULL pane height (not the 66% candle plot) so it
-        // can land in the move/volume region at the bottom of the scale.
-        var paneMetrics = resolvePrimaryPaneMetrics();
-        var paneBottom = Math.max(
-          axisMetrics.plotBottom,
-          Math.round(paneMetrics.paneHeight || 0)
-        );
-        var minTop = axisMetrics.plotTop;
-        var maxTop = Math.max(minTop, paneBottom - MARKET_PRICE_SCALE_BADGE_HEIGHT);
-        var top = Math.max(minTop, Math.min(maxTop, Math.round(y - MARKET_PRICE_SCALE_BADGE_HEIGHT / 2)));
-
-        var el = upsertOverlayDomNode(layer, 'move-badge', 'rtx5-move-overlay-badge');
-        if (!el) return;
-        if (liveKeys) liveKeys.push('move-badge');
-        el.setAttribute('data-rtx5-role', 'move-overlay-value');
-        el.textContent = formatMoveDirectionOverlayBadgeLabel(value);
-        el.style.position = 'absolute';
-        el.style.left = axisMetrics.axisLeft + 'px';
-        el.style.top = top + 'px';
-        el.style.width = axisMetrics.axisWidth + 'px';
-        el.style.height = MARKET_PRICE_SCALE_BADGE_HEIGHT + 'px';
-        el.style.lineHeight = MARKET_PRICE_SCALE_BADGE_HEIGHT + 'px';
-        el.style.boxSizing = 'border-box';
-        el.style.padding = '0 ' + MARKET_PRICE_SCALE_BADGE_PADDING_X + 'px';
-        el.style.background = pickLivePriceColor();
-        el.style.color = '#FFFFFF';
-        el.style.borderRadius = '2px';
-        el.style.fontSize = '12px';
-        el.style.fontWeight = '700';
-        el.style.fontVariantNumeric = 'tabular-nums';
-        el.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
-        el.style.textAlign = 'right';
-        el.style.whiteSpace = 'nowrap';
-        el.style.overflow = 'hidden';
-        el.style.pointerEvents = 'none';
-        el.style.zIndex = '14';
       }
 
       ${POSITION_CONTROLS_WEBVIEW_JS}
@@ -14923,6 +14985,8 @@ export const CH_HTML = `
       window.setCandleCountdownActive = setCandleCountdownActive;
       window.setCandleCountdownLiveDataActive = setCandleCountdownLiveDataActive;
       window.setVolumePaneVisible = setVolumePaneVisible;
+      window.setChartVolumeConfig = setChartVolumeConfig;
+      window.__rtx5GetRawSeriesCandleByTime = getRawSeriesCandleByTime;
       window.setChartWindowSplitMode = setChartWindowSplitMode;
       window.setLastPriceLineVisible = setLastPriceLineVisible;
       window.setDrawingTool = setDrawingTool;

@@ -2033,8 +2033,11 @@ export function ActionSheet({
   }, [activeInstantOpen, activeVisualKey, visible]);
 
   // Subscribes to Android (and full-height searchable) keyboard show/hide events so searchable sheets stay above the software keyboard.
+  // Skip subscribing while the sheet is hidden (`!visible`): retained searchable hosts
+  // (e.g. ChartSymbolPickerSheetHost) stay mounted offscreen and must never trigger
+  // React ShadowTree commits mid-glide when another screen opens the keyboard.
   useEffect(() => {
-    if ((Platform.OS !== 'android' && !activeKeepFullHeightOnKeyboard) || !activeSearchable) {
+    if (!visible || (Platform.OS !== 'android' && !activeKeepFullHeightOnKeyboard) || !activeSearchable) {
       setKeyboardHeight(0);
       return;
     }
@@ -2069,7 +2072,7 @@ export function ActionSheet({
       showSub.remove();
       hideSub.remove();
     };
-  }, [activeKeepFullHeightOnKeyboard, activeSearchable, insets.bottom]);
+  }, [activeKeepFullHeightOnKeyboard, activeSearchable, insets.bottom, visible]);
 
   // Cancels any pending frame timers if the `ActionSheet` component ever unmounts.
   useEffect(() => {

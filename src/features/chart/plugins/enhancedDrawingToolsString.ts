@@ -450,14 +450,31 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   }
 
   function formatCrosshairVolume(value) {
-    if (!isFiniteNumber(value)) {
+    if (!isFiniteNumber(value) || value < 0) {
       return '';
     }
-    var abs = Math.abs(value);
-    if (abs >= 1000000000) return (value / 1000000000).toFixed(2) + 'B';
-    if (abs >= 1000000) return (value / 1000000).toFixed(2) + 'M';
-    if (abs >= 1000) return (value / 1000).toFixed(2) + 'K';
-    return String(Math.round(value));
+    return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function resolveCrosshairDisplayVolume(candle, config) {
+    if (!candle) {
+      return null;
+    }
+    var showTick = !!(config && config.showTickVolumes);
+    var showReal = !!(config && config.showRealVolumes);
+    if (showReal && !showTick) {
+      return isFiniteNumber(candle.realVolume) && candle.realVolume >= 0 ? candle.realVolume : 0;
+    }
+    if (isFiniteNumber(candle.tickVolume) && candle.tickVolume >= 0) {
+      return candle.tickVolume;
+    }
+    if (isFiniteNumber(candle.volume) && candle.volume >= 0) {
+      return candle.volume;
+    }
+    if (isFiniteNumber(candle.realVolume) && candle.realVolume >= 0) {
+      return candle.realVolume;
+    }
+    return null;
   }
 
   function roundRectPath(ctx, x, y, width, height, radius) {
@@ -2460,8 +2477,30 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       index = Math.max(0, Math.min(data.length - 1, Math.round(data.length - 1)));
     }
 
+    var resolvedCandle = data[index] || null;
+    if (
+      resolvedCandle &&
+      typeof window !== 'undefined' &&
+      typeof window.__rtx5GetRawSeriesCandleByTime === 'function'
+    ) {
+      try {
+        var rawCandle = window.__rtx5GetRawSeriesCandleByTime(resolvedCandle.time);
+        if (rawCandle && typeof rawCandle === 'object') {
+          resolvedCandle = Object.assign({}, rawCandle, resolvedCandle, {
+            open: isFiniteNumber(resolvedCandle.open) ? resolvedCandle.open : rawCandle.open,
+            high: isFiniteNumber(resolvedCandle.high) ? resolvedCandle.high : rawCandle.high,
+            low: isFiniteNumber(resolvedCandle.low) ? resolvedCandle.low : rawCandle.low,
+            close: isFiniteNumber(resolvedCandle.close) ? resolvedCandle.close : rawCandle.close,
+            volume: isFiniteNumber(rawCandle.volume) ? rawCandle.volume : resolvedCandle.volume,
+            tickVolume: isFiniteNumber(rawCandle.tickVolume) ? rawCandle.tickVolume : resolvedCandle.tickVolume,
+            realVolume: isFiniteNumber(rawCandle.realVolume) ? rawCandle.realVolume : resolvedCandle.realVolume
+          });
+        }
+      } catch (_rawLookupError) {}
+    }
+
     return {
-      candle: data[index] || null,
+      candle: resolvedCandle,
       index: index
     };
   };
@@ -2671,7 +2710,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       ['L', formatCrosshairPrice(this._series, low)],
       ['C', formatCrosshairPrice(this._series, close)]
     ];
-    var volume = formatCrosshairVolume(candle.volume);
+    var displayVolume = resolveCrosshairDisplayVolume(candle, this._crosshairConfig);
+    var volume = displayVolume !== null ? formatCrosshairVolume(displayVolume) : '';
     if (volume) {
       rows.push(['Vol', volume]);
     }
@@ -2704,14 +2744,21 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
 
     var candle = state.candle;
+    var displayVolume = resolveCrosshairDisplayVolume(candle, this._crosshairConfig);
     var payloadCandle = {
       time: isFiniteNumber(candle.time) ? candle.time : null,
       open: isFiniteNumber(candle.open) ? candle.open : (isFiniteNumber(candle.value) ? candle.value : null),
       high: isFiniteNumber(candle.high) ? candle.high : (isFiniteNumber(candle.value) ? candle.value : null),
       low: isFiniteNumber(candle.low) ? candle.low : (isFiniteNumber(candle.value) ? candle.value : null),
       close: isFiniteNumber(candle.close) ? candle.close : (isFiniteNumber(candle.value) ? candle.value : null),
-      volume: isFiniteNumber(candle.volume) ? candle.volume : null
+      volume: displayVolume !== null ? displayVolume : (isFiniteNumber(candle.volume) ? candle.volume : null)
     };
+    if (isFiniteNumber(candle.tickVolume)) {
+      payloadCandle.tickVolume = candle.tickVolume;
+    }
+    if (isFiniteNumber(candle.realVolume)) {
+      payloadCandle.realVolume = candle.realVolume;
+    }
     var signature = [
       state.dataIndex,
       payloadCandle.time,
@@ -2720,6 +2767,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       payloadCandle.low,
       payloadCandle.close,
       payloadCandle.volume,
+      payloadCandle.tickVolume === undefined ? '' : payloadCandle.tickVolume,
+      payloadCandle.realVolume === undefined ? '' : payloadCandle.realVolume,
       state.locked ? 'locked' : 'free'
     ].join('|');
     if (signature === this._lastNotifiedCrosshairSignature) {
@@ -3325,6 +3374,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       upColor: typeof config.upColor === 'string' ? config.upColor : this._crosshairConfig.upColor,
       downColor: typeof config.downColor === 'string' ? config.downColor : this._crosshairConfig.downColor,
       areaSeriesInspector: typeof config.areaSeriesInspector === 'boolean' ? config.areaSeriesInspector : this._crosshairConfig.areaSeriesInspector,
+      showTickVolumes: typeof config.showTickVolumes === 'boolean' ? config.showTickVolumes : this._crosshairConfig.showTickVolumes,
+      showRealVolumes: typeof config.showRealVolumes === 'boolean' ? config.showRealVolumes : this._crosshairConfig.showRealVolumes,
       pointSize: nextPointSize,
       snapEnabled: snapEnabled === true,
       snapType: snapType,

@@ -139,6 +139,17 @@ import {
   mapCandlesToRTX5CustomCandlestickData,
 } from '../../domain/candles/rendering/customCandlestickSeries';
 import {
+  buildRTX5CustomVolumeSeriesOptions,
+  createRTX5CustomVolumePaneView,
+} from '../../domain/candles/rendering/customVolumeSeries';
+import {
+  CHART_MAIN_PRICE_SCALE_MARGINS_WITH_VOLUME,
+  CHART_VOLUME_SCALE_MARGINS,
+  getDisplayVolume,
+  resolveVolumeBarColors,
+  shouldShowChartVolume,
+} from '../../domain/candles/rendering/chartVolume';
+import {
   buildRenkoBricks,
   resolveRenkoMinimumPriceIncrement,
 } from '../../domain/candles/renko';
@@ -284,6 +295,9 @@ type VolumeSourceCandle = {
   open: number;
   close: number;
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
+  closed?: boolean;
 };
 
 // Returns the same color with a new see-through level (alpha, 0 = invisible, 1 = solid). Works
@@ -346,22 +360,34 @@ const getVolumeBarColor = (
   return withAlpha(baseColor, isActive ? 0.78 : 0.32);
 };
 
-// Builds one volume bar for the chart: time, height and color. An optional minimum height keeps
-// tiny bars visible.
+// Builds one volume bar for the chart: time, display volume value, and contrast-safe direction color.
 const buildVolumeDatum = (
   candle: VolumeSourceCandle,
-  colors: { candlesUptrend?: string; candlesDowntrend?: string } | null | undefined,
-  isActive: boolean = false,
+  colors: {
+    candlesUptrend?: string;
+    candlesDowntrend?: string;
+    barUp?: string;
+    barDown?: string;
+    hollowBody?: string;
+    background?: string;
+    foreground?: string;
+  } | null | undefined,
+  _isActive: boolean = false,
   minValue?: number,
+  options?: {
+    volumeSettings?: { showTickVolumes?: boolean; showRealVolumes?: boolean } | null;
+    chartType?: string | null;
+  },
 ) => {
-  // Volume is never negative; apply the minimum height when one is given.
-  const rawValue = Math.max(Number(candle.volume ?? 0), 0);
-  const value = typeof minValue === 'number' ? Math.max(minValue, rawValue) : rawValue;
+  const rawValue = getDisplayVolume(candle, options?.volumeSettings);
+  const value = typeof minValue === 'number' && rawValue > 0 ? Math.max(minValue, rawValue) : rawValue;
+  const resolvedVisual = resolveVolumeBarColors(colors, options?.chartType ?? 'candles');
+  const isUp = Number(candle.close) >= Number(candle.open);
 
   return {
     time: candle.time,
     value,
-    color: getVolumeBarColor(candle, colors, isActive),
+    color: isUp ? resolvedVisual.upColor : resolvedVisual.downColor,
   };
 };
 
@@ -986,7 +1012,7 @@ export function ChartScreen() {
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<any>(null);
   const overlayMarkersRef = useRef<{ detach: () => void } | null>(null);
-  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<any> | null>(null);
   const lastVolumePointRef = useRef<{ time: number; value: number } | null>(null);
   const lastCandleLengthRef = useRef(0);
   const lastRenderedCandleSignatureRef = useRef('');
@@ -1591,6 +1617,30 @@ export function ChartScreen() {
       volumeSeriesRef.current = null;
     }
 
+    // Add custom volume series BEFORE the main price series so volume always
+    // renders behind candlesticks, bars, and lines inside the bottom 13%.
+    const initialShowVolume = shouldShowChartVolume(chartDisplay, chartType);
+    if (chartType !== 'area' && chartType !== 'renko') {
+      const volumeVisual = resolveVolumeBarColors(resolvedChartColors, chartType);
+      const nextVolumeSeries = chart.addCustomSeries(
+        createRTX5CustomVolumePaneView(),
+        buildRTX5CustomVolumeSeriesOptions({
+          volumeStyle: volumeVisual.style === 'spikes' ? 'spikes' : 'columns',
+          opacity: volumeVisual.opacity,
+          defaultColor: volumeVisual.upColor,
+          visible: initialShowVolume,
+        }) as any,
+      );
+      volumeSeriesRef.current = nextVolumeSeries;
+
+      nextVolumeSeries.priceScale().applyOptions({
+        scaleMargins: { ...CHART_VOLUME_SCALE_MARGINS },
+        visible: false,
+        ticksVisible: false,
+        borderVisible: false,
+      } as any);
+    }
+
     let series: ISeriesApi<any>;
 
     // Candles, Hollow, and Renko share the custom OHLC body renderer. Renko is
@@ -1658,31 +1708,11 @@ export function ChartScreen() {
       drawingToolsRef.current = new DrawingToolsManager(chart, series as any);
     } catch (e) { }
 
-    // Synthetic bricks do not represent source-period volume. Omit that pane
-    // and return its vertical space to the main Renko price scale.
-    if (chartType !== 'renko') {
-      // Volume bars on their own hidden scale.
-      volumeSeriesRef.current = chart.addSeries(HistogramSeries, {
-        color: withAlpha(UP_COLOR, 0.32),
-        priceFormat: { type: 'volume' },
-        priceScaleId: 'volume',
-        priceLineVisible: false,
-        lastValueVisible: false,
-      });
-
-      // Volume bars only use the bottom part of the chart (from 84% down).
-      chart.priceScale('volume').applyOptions({
-        scaleMargins: { top: 0.84, bottom: 0.02 },
-        visible: false,
-      });
-    }
-
-    // Keep room at the bottom for volume bars; Renko has no volume, so it uses the full height.
+    // Keep room at the bottom for volume bars when visible (top 5%, bottom 28%).
     chart.priceScale('right').applyOptions({
-      scaleMargins: {
-        top: 0.08,
-        bottom: chartType === 'renko' ? 0.08 : 0.25,
-      },
+      scaleMargins: initialShowVolume
+        ? { ...CHART_MAIN_PRICE_SCALE_MARGINS_WITH_VOLUME }
+        : { top: 0.05, bottom: 0.05 },
     });
 
     lastVolumePointRef.current = null;
@@ -1698,6 +1728,62 @@ export function ChartScreen() {
     setOverlayRevision((prev) => prev + 1);
 
   }, [chartType, isDark, BLUE, RED, displayDecimals, resolvedChartColors]);
+
+  // Keep latest candles in a ref so toggling tick/real volume redraws only the
+  // volume layer without firing setData on every live price tick.
+  const latestVolumeSourceCandlesRef = useRef(sanitizedCandles);
+  latestVolumeSourceCandlesRef.current = sanitizedCandles;
+
+  // Instantly toggle or switch built-in chart volume (tick vs real) without rebuilding the chart.
+  useEffect(() => {
+    const chart = chartRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!chart) return;
+
+    const showVolumeNow = shouldShowChartVolume(chartDisplay, chartType);
+    const volumeVisual = resolveVolumeBarColors(resolvedChartColors, chartType);
+    if (volumeSeries) {
+      try {
+        volumeSeries.applyOptions({
+          visible: showVolumeNow,
+          volumeStyle: volumeVisual.style === 'spikes' ? 'spikes' : 'columns',
+          opacity: volumeVisual.opacity,
+          defaultColor: volumeVisual.upColor,
+        } as any);
+        if (showVolumeNow) {
+          const sourceCandles = latestVolumeSourceCandlesRef.current;
+          const volData = sourceCandles.map((item, index) =>
+            buildVolumeDatum(item, resolvedChartColors, index === sourceCandles.length - 1, undefined, {
+              volumeSettings: chartDisplay,
+              chartType,
+            }),
+          );
+          volumeSeries.setData(volData as any);
+          const lastVolPoint = volData[volData.length - 1];
+          lastVolumePointRef.current =
+            lastVolPoint && typeof lastVolPoint.value === 'number'
+              ? { time: lastVolPoint.time, value: lastVolPoint.value }
+              : null;
+        } else {
+          volumeSeries.setData([] as any);
+          lastVolumePointRef.current = null;
+        }
+      } catch (_volToggleErr) {}
+    }
+
+    try {
+      chart.priceScale('right').applyOptions({
+        scaleMargins: showVolumeNow
+          ? { ...CHART_MAIN_PRICE_SCALE_MARGINS_WITH_VOLUME }
+          : { top: 0.05, bottom: 0.05 },
+      });
+    } catch (_scaleErr) {}
+  }, [
+    chartDisplay.showRealVolumes,
+    chartDisplay.showTickVolumes,
+    chartType,
+    resolvedChartColors,
+  ]);
 
   // Area chart: change the area color when the price direction changes, without rebuilding it.
   useEffect(() => {
@@ -1935,17 +2021,28 @@ export function ChartScreen() {
           ?? mapWebChartData(safeCandles, chartType, resolvedChartColors);
         seriesRef.current.setData(mappedData as any);
 
-        // Rebuild all volume bars and remember the last one.
+        // Rebuild all volume bars using active tick/real volume settings.
         if (volumeSeriesRef.current) {
-          const volumeCandles = (renkoMappedData ?? safeCandles) as typeof safeCandles;
-          const volData = volumeCandles.map((item, index) =>
-            buildVolumeDatum(item, resolvedChartColors, index === volumeCandles.length - 1),
-          );
+          const showVolumeNow = shouldShowChartVolume(chartDisplay, chartType);
+          if (showVolumeNow) {
+            const volumeCandles = (renkoMappedData ?? safeCandles) as typeof safeCandles;
+            const volData = volumeCandles.map((item, index) =>
+              buildVolumeDatum(item, resolvedChartColors, index === volumeCandles.length - 1, undefined, {
+                volumeSettings: chartDisplay,
+                chartType,
+              }),
+            );
 
-          volumeSeriesRef.current.setData(volData as any);
-          lastVolumePointRef.current = volData.length > 0
-            ? { time: volData[volData.length - 1].time, value: volData[volData.length - 1].value }
-            : null;
+            volumeSeriesRef.current.setData(volData as any);
+            const lastVolPoint = volData[volData.length - 1];
+            lastVolumePointRef.current =
+              lastVolPoint && typeof lastVolPoint.value === 'number'
+                ? { time: lastVolPoint.time, value: lastVolPoint.value }
+                : null;
+          } else {
+            volumeSeriesRef.current.setData([] as any);
+            lastVolumePointRef.current = null;
+          }
         }
       } else {
         // Small update: only send the newest bar (or newest Renko brick) and its volume bar.
@@ -1962,16 +2059,24 @@ export function ChartScreen() {
         // Update or add the newest bar.
         seriesRef.current.update(mappedTick as any);
 
-        // Update the newest volume bar (Renko uses the brick itself).
-        if (volumeSeriesRef.current) {
+        // Update the newest volume bar incrementally when volume is enabled.
+        if (volumeSeriesRef.current && shouldShowChartVolume(chartDisplay, chartType)) {
           const volumePoint = buildVolumeDatum(
             (renkoMappedData ? mappedTick : lastCandle) as typeof lastCandle,
             resolvedChartColors,
             true,
+            undefined,
+            {
+              volumeSettings: chartDisplay,
+              chartType,
+            },
           );
 
           volumeSeriesRef.current.update(volumePoint as any);
-          lastVolumePointRef.current = { time: volumePoint.time, value: volumePoint.value };
+          lastVolumePointRef.current =
+            typeof volumePoint.value === 'number'
+              ? { time: volumePoint.time, value: volumePoint.value }
+              : null;
         }
       }
 

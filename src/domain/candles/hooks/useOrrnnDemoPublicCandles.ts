@@ -38,6 +38,7 @@ import {
 import type { CandleParams } from '../stream/liveCandleStream';
 import { ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE } from '../../../config/orrnnDemoPublicMarket';
 import { mergePublicBars } from '../series/publicCandleMerge';
+import { deferUntilAndroidKeyboardGlideSettled } from '../../../ui/components/androidKeyboardGlideState';
 
 const EMPTY_PUBLIC_CANDLES = Object.freeze([]) as readonly CandleParams[];
 
@@ -151,9 +152,13 @@ export function useOrrnnDemoPublicCandles(
     const pendingIncoming = new Map<number, CandleParams>();
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let lastFlushAt = 0;
-    const flushPendingCandles = () => {
+    const flushPendingCandles = (force = false) => {
       flushTimer = null;
       if (cancelled || pendingIncoming.size === 0) {
+        return;
+      }
+
+      if (!force && deferUntilAndroidKeyboardGlideSettled(() => flushPendingCandles(false))) {
         return;
       }
 
@@ -209,7 +214,7 @@ export function useOrrnnDemoPublicCandles(
       // A re-run for the same context (REST refetch, refresh, pagination)
       // must not drop coalesced bar updates; a different context discards
       // them via the contextKey check on the next run.
-      flushPendingCandles();
+      flushPendingCandles(true);
       cancelled = true;
       unsubscribe();
     };

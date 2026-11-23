@@ -1,4 +1,4 @@
-﻿// =============================================================================
+// =============================================================================
 // FILE: app/register.tsx
 //
 // What this file does (in simple words):
@@ -98,6 +98,9 @@ import { invalidateSessionQueryRoots } from '../src/query/authenticatedQueryScop
 
 // Import `useTranslation` hook (`t`) for localizing all form labels, placeholders, and error alerts.
 import { useTranslation } from '../src/i18n/useTranslation';
+
+// Import helper that clears OS autofill highlight tints after saved-password/credential autofill.
+import { useAutofillHighlightReset } from '../src/features/auth/autofillHighlightReset';
 
 // Import helper consuming any pending trade intent (e.g. opening Order Ticket) that triggered authentication.
 import { consumePendingTradeAuthIntent } from '../src/features/trade/tradeAuthGate';
@@ -428,6 +431,19 @@ function LegacyRegisterScreen() {
     controller: AbortController;
   } | null>(null);
 
+  // Refs for credential inputs so OS autofill highlight resets can blur and remount them cleanly.
+  const emailInputRef = React.useRef<TextInput>(null);
+  const passwordInputRef = React.useRef<TextInput>(null);
+  const autofillReset = useAutofillHighlightReset<'email' | 'password'>({
+    fields: ['email', 'password'],
+    values: { email, password },
+    disabled: isLoading || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android',
+    blurField: (field) => {
+      (field === 'password' ? passwordInputRef : emailInputRef).current?.blur();
+    },
+  });
+
   // Ref to the form's ScrollView so focused lower inputs can scroll above the software keyboard.
   const scrollViewRef = React.useRef<React.ElementRef<typeof ScrollView> | null>(null);
 
@@ -639,6 +655,10 @@ function LegacyRegisterScreen() {
 
   // Triggered when a TextInput receives focus: waits briefly for keyboard animation, then scrolls the field into view.
   const handleFieldFocus = React.useCallback((field: RegisterFieldKey) => {
+    if (field === 'email' || field === 'password') {
+      autofillReset.handleFieldFocus(field);
+    }
+
     if (fieldFocusTimerRef.current) {
       clearTimeout(fieldFocusTimerRef.current);
     }
@@ -646,7 +666,7 @@ function LegacyRegisterScreen() {
     fieldFocusTimerRef.current = setTimeout(() => {
       scrollFieldAboveKeyboard(field);
     }, REGISTER_FIELD_FOCUS_DELAY_MS);
-  }, [scrollFieldAboveKeyboard]);
+  }, [autofillReset.handleFieldFocus, scrollFieldAboveKeyboard]);
 
   // Opens the verified Privacy Policy HTTPS link in the device browser (or shows the URL in an Alert if opening fails).
   const handleOpenPrivacyPolicy = React.useCallback(() => {
@@ -1024,10 +1044,10 @@ function LegacyRegisterScreen() {
   const passwordStrengthLabel = !password
     ? ''
     : passwordStrengthScore >= 3
-    ? t('Strong')
-    : passwordStrengthScore >= 2
-      ? t('Medium')
-      : t('Weak');
+      ? t('Strong')
+      : passwordStrengthScore >= 2
+        ? t('Medium')
+        : t('Weak');
 
   // Bar/text color matching password strength: green for Strong, amber for Medium, red for Weak, slate when empty.
   const passwordStrengthColor = !password
@@ -1246,25 +1266,41 @@ function LegacyRegisterScreen() {
                 <Text style={styles.inputLabel}>{t('Email')}</Text>
                 <View style={styles.inputShell}>
                   <Ionicons name="mail-outline" size={21} color={fieldIconColor} style={styles.inputRowIcon} />
-                  <TextInput
-                    style={[styles.input, { outlineStyle: 'none', outlineWidth: 0 }] as any}
-                    value={email}
-                    placeholder={t('Enter email address')}
-                    placeholderTextColor={fieldPlaceholderColor}
-                    onChangeText={setEmail}
-                    onFocus={() => handleFieldFocus('email')}
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    selectionColor={fieldAccentColor}
-                    cursorColor={fieldAccentColor}
-                    underlineColorAndroid="transparent"
-                    importantForAutofill={"no" as any}
-                    autoComplete="email"
-                    textContentType="emailAddress"
-                    spellCheck={false}
-                    autoCorrect={false}
-                    disableFullscreenUI={true}
-                  />
+                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                    {autofillReset.isFieldShielded('email') ? (
+                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: fieldPlaceholderColor, fontSize: 16, fontWeight: '500' }}>
+                        {t('Enter email address')}
+                      </Text>
+                    ) : null}
+                    {autofillReset.showFieldFallbackCaret('email') ? (
+                      <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: fieldAccentColor }} />
+                    ) : null}
+                    <TextInput
+                      key={autofillReset.getFieldKey('email')}
+                      ref={emailInputRef}
+                      style={[styles.input, { outlineStyle: 'none', outlineWidth: 0 }, autofillReset.getFieldShieldStyle('email')] as any}
+                      value={email}
+                      placeholder={t('Enter email address')}
+                      placeholderTextColor={fieldPlaceholderColor}
+                      onChangeText={(next) => {
+                        setEmail(next);
+                        autofillReset.handleFieldChange('email', next);
+                      }}
+                      onFocus={() => handleFieldFocus('email')}
+                      onBlur={() => autofillReset.handleFieldBlur('email')}
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      selectionColor={fieldAccentColor}
+                      cursorColor={fieldAccentColor}
+                      underlineColorAndroid="transparent"
+                      importantForAutofill={"no" as any}
+                      autoComplete="email"
+                      textContentType="emailAddress"
+                      spellCheck={false}
+                      autoCorrect={false}
+                      disableFullscreenUI={true}
+                    />
+                  </View>
                 </View>
               </View>
 
@@ -1321,23 +1357,34 @@ function LegacyRegisterScreen() {
                 <Text style={styles.inputLabel}>{t('Master password')}</Text>
                 <View style={styles.inputShell}>
                   <Ionicons name="lock-closed-outline" size={21} color={fieldIconColor} style={styles.inputRowIcon} />
-                  <TextInput
-                    style={[styles.input, { outlineStyle: 'none', outlineWidth: 0 }] as any}
-                    value={password}
-                    onChangeText={setPassword}
-                    onFocus={() => handleFieldFocus('password')}
-                    autoCapitalize="none"
-                    secureTextEntry={!showPassword}
-                    selectionColor={fieldAccentColor}
-                    cursorColor={fieldAccentColor}
-                    underlineColorAndroid="transparent"
-                    importantForAutofill={"no" as any}
-                    autoComplete="off"
-                    textContentType="none"
-                    spellCheck={false}
-                    autoCorrect={false}
-                    disableFullscreenUI={true}
-                  />
+                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                    {autofillReset.showFieldFallbackCaret('password') ? (
+                      <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: fieldAccentColor }} />
+                    ) : null}
+                    <TextInput
+                      key={autofillReset.getFieldKey('password')}
+                      ref={passwordInputRef}
+                      style={[styles.input, { outlineStyle: 'none', outlineWidth: 0 }, autofillReset.getFieldShieldStyle('password')] as any}
+                      value={password}
+                      onChangeText={(next) => {
+                        setPassword(next);
+                        autofillReset.handleFieldChange('password', next);
+                      }}
+                      onFocus={() => handleFieldFocus('password')}
+                      onBlur={() => autofillReset.handleFieldBlur('password')}
+                      autoCapitalize="none"
+                      secureTextEntry={!showPassword}
+                      selectionColor={fieldAccentColor}
+                      cursorColor={fieldAccentColor}
+                      underlineColorAndroid="transparent"
+                      importantForAutofill={"no" as any}
+                      autoComplete="off"
+                      textContentType="none"
+                      spellCheck={false}
+                      autoCorrect={false}
+                      disableFullscreenUI={true}
+                    />
+                  </View>
 
                   {/* Eye button toggling plain-text vs. masked password visibility. */}
                   <Pressable onPress={() => setShowPassword(!showPassword)} hitSlop={15} style={styles.eyeIconBtn}>
@@ -1508,7 +1555,7 @@ function LegacyRegisterScreen() {
                   )}
                 </LinearGradient>
               </Pressable>
-              </View>
+            </View>
 
           </ScrollView>
         </KeyboardAvoidingView>

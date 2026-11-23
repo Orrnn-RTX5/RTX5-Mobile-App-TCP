@@ -430,4 +430,32 @@ test('normalizeQuoteTickPayload resolves backend volume aliases and prefers posi
   if (shortAlias.ok) {
     assert.equal(shortAlias.update.volume, 912);
   }
+
+  const tickCountAndReal = normalizeQuoteTickPayload({
+    symbol: 'EURUSD',
+    bid: 1.0845,
+    ask: 1.0847,
+    tick_count: 340,
+    REAL_VOLUME: 12500,
+  });
+
+  assert.equal(tickCountAndReal.ok, true);
+  if (tickCountAndReal.ok) {
+    assert.equal(tickCountAndReal.update.tickVolume, 340);
+    assert.equal(tickCountAndReal.update.realVolume, 12500);
+    assert.equal(tickCountAndReal.update.volume, 340);
+  }
+
+  const ticksOnly = normalizeQuoteTickPayload({
+    symbol: 'GBPUSD',
+    bid: 1.261,
+    ask: 1.2612,
+    ticks: 89,
+  });
+
+  assert.equal(ticksOnly.ok, true);
+  if (ticksOnly.ok) {
+    assert.equal(ticksOnly.update.tickVolume, 89);
+    assert.equal(ticksOnly.update.volume, 89);
+  }
 });

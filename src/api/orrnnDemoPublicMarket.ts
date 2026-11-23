@@ -69,7 +69,7 @@ export function publicRows(payload: unknown, key: 'instruments' | 'quotes' | 'ca
     for (const [entryKey, entryVal] of Object.entries(record)) {
       if (entryVal && typeof entryVal === 'object' && !Array.isArray(entryVal)) {
         const entryRecord = entryVal as Record<string, unknown>;
-        if ('bid' in entryRecord || 'ask' in entryRecord || 'Bid' in entryRecord || 'Ask' in entryRecord || 'volume' in entryRecord || 'tick_volume' in entryRecord) {
+        if ('bid' in entryRecord || 'ask' in entryRecord || 'Bid' in entryRecord || 'Ask' in entryRecord || 'volume' in entryRecord || 'tick_volume' in entryRecord || 'tickVolume' in entryRecord || 'tick_count' in entryRecord || 'tickCount' in entryRecord || 'ticks' in entryRecord || 'real_volume' in entryRecord || 'realVolume' in entryRecord) {
           mapped.push({ symbol: entryKey, ...entryRecord });
         }
       }

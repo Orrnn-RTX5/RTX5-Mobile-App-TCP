@@ -168,10 +168,10 @@ test('divided panes use normal chart scale margins, controls, and recent viewpor
     /handleScale: fullChartParity \? \{[\s\S]*pinch: true,[\s\S]*axisPressedMouseMove: \{ time: true, price: false \}/,
   );
 
-  // Margins: no extra top margin in divided mode, and room at the bottom for the volume pane.
+  // Margins: reserve 28% bottom margin when volume is visible so candles stay above volume bars.
   assert.match(
     previewSource,
-    /top: fullChartParity \? 0 : 0\.08,[\s\S]*previewShowsVolumePane \? 0\.34 : 0/,
+    /top: previewShowsVolumePane \? 0\.05 : \(fullChartParity \? 0 : 0\.08\),[\s\S]*previewShowsVolumePane \? 0\.28 : \(fullChartParity \? 0 : 0\.08\)/,
   );
 
   // Divided mode opens on the most recent candles; a stand-alone preview fits all candles.
@@ -278,14 +278,15 @@ test('divided live price color and lower pane follow the normal chart candle con
 
   assert.doesNotMatch(previewSource, /lines\[0\]\?\.color/);
 
-  // Divided mode: volume bar size comes from the candle body, and the volume area uses the bottom
-  // part of the pane.
-  assert.match(
-    previewSource,
-    /window\._fullChartParity[\s\S]*Math\.abs\(Number\(item && item\.close\) - Number\(item && item\.open\)\)/,
+  // Volume bars use the shared custom volume renderer (columns/spikes) inside the bottom 13%
+  // behind the main price series, reading real tick/real display volume.
+  const volumeWebViewSource = readSource(
+    'src/domain/candles/rendering/customVolumeSeriesWebView.ts',
   );
-
-  assert.match(previewSource, /\? \{ top: 0\.82, bottom: 0\.02 \}/);
+  assert.match(previewSource, /RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS/);
+  assert.match(previewSource, /addRTX5CustomVolumeSeries/);
+  assert.match(previewSource, /getDisplayVolume/);
+  assert.match(volumeWebViewSource, /scaleMargins: \{ top: 0\.87, bottom: 0 \}/);
 });
 
 // The time label functions are given to the chart when it is created. Intraday labels show day,

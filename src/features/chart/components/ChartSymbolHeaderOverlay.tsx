@@ -52,6 +52,7 @@ export type ChartSymbolHeaderOverlayProps = Readonly<{
 export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
   symbol,
   candle,
+  displayDecimals,
   isDark,
   showTicker,
   showOHLC,
@@ -77,7 +78,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
 
   // Turns a price into display text in the same format the server uses.
   const formatValue = (value: number | null | undefined) => (
-    formatBackendPrice(value)
+    formatBackendPrice(value, '--', displayDecimals)
   );
 
   // The four values to show, each with its letter and color: Open and Close in the normal text

@@ -54,6 +54,16 @@ import {
   buildRTX5CustomCandlestickSeriesOptions,
   createRTX5CustomCandlestickPaneView,
 } from '../../../domain/candles/rendering/customCandlestickSeries';
+import {
+  buildRTX5CustomVolumeSeriesOptions,
+  createRTX5CustomVolumePaneView,
+} from '../../../domain/candles/rendering/customVolumeSeries';
+import {
+  CHART_MAIN_PRICE_SCALE_MARGINS_WITH_VOLUME,
+  CHART_VOLUME_SCALE_MARGINS,
+  resolveVolumeBarColors,
+  shouldShowChartVolume,
+} from '../../../domain/candles/rendering/chartVolume';
 import { resolveChartDisplayDecimals } from '../chartPricePrecision';
 import { useActiveBrokerQuerySession } from '../../../query/authenticatedQueryScope';
 import { ORRNN_DEMO_PUBLIC_CACHE_NAMESPACE } from '../../../config/orrnnDemoPublicMarket';
@@ -335,17 +345,13 @@ export default function LiveChartPreviewWeb({
     },
 
     // Price axis: scale automatically. Leave room at the bottom for volume bars when they are
-    // shown.
+    // shown (bottom 28% / top 5%).
     rightPriceScale: {
       borderColor: display.showGrid ? colors.grid : 'transparent',
       autoScale: true,
-      scaleMargins: {
-        top: 0.08,
-
-        // Renko has no source-candle volume pane, so it keeps the price plot's
-        // normal bottom margin instead of reserving empty histogram space.
-        bottom: chartType !== 'renko' && (display.showTickVolumes || display.showRealVolumes) ? 0.25 : 0.08,
-      },
+      scaleMargins: shouldShowChartVolume(display, chartType)
+        ? { ...CHART_MAIN_PRICE_SCALE_MARGINS_WITH_VOLUME }
+        : { top: 0.08, bottom: 0.08 },
     },
   }), [chartType, colors, display]);
 
@@ -378,6 +384,30 @@ export default function LiveChartPreviewWeb({
       precision: displayDecimals,
       minMove: 1 / Math.pow(10, displayDecimals),
     };
+
+    // Add custom volume series BEFORE the main price series so volume always
+    // renders behind candles/bars/line inside the bottom 13% (hidden on Area/Renko).
+    if (shouldShowChartVolume(display, chartType)) {
+      const volumeVisual = resolveVolumeBarColors(colors, chartType);
+      volumeSeriesRef.current = chart.addCustomSeries(
+        createRTX5CustomVolumePaneView(),
+        buildRTX5CustomVolumeSeriesOptions({
+          volumeStyle: volumeVisual.style === 'spikes' ? 'spikes' : 'columns',
+          opacity: volumeVisual.opacity,
+          defaultColor: volumeVisual.upColor,
+          visible: true,
+        }) as any,
+      );
+
+      volumeSeriesRef.current.priceScale().applyOptions({
+        scaleMargins: { ...CHART_VOLUME_SCALE_MARGINS },
+        visible: false,
+        ticksVisible: false,
+        borderVisible: false,
+      } as any);
+    } else {
+      volumeSeriesRef.current = null;
+    }
 
     // Candles, hollow candles and Renko use the app's custom candle renderer. Hollow candles use
     // the hollow body color; Renko hides wicks.
@@ -436,31 +466,6 @@ export default function LiveChartPreviewWeb({
         priceLineVisible: showLastPriceLine,
         priceFormat: priceFormatInfo,
       });
-    }
-
-    // Volume bars, when the user turned volumes on (never for Renko, whose bricks have made-up
-    // times). They use their own hidden scale in the bottom part of the chart.
-    // Do not attach source-candle volume to synthetic Renko brick timestamps.
-    if (chartType !== 'renko' && (display.showTickVolumes || display.showRealVolumes)) {
-      volumeSeriesRef.current = chart.addSeries(HistogramSeries, {
-        color: buildVolumeDatum(
-          { time: 0, open: 0, close: 1, volume: 0 },
-          colors,
-        ).color,
-        priceFormat: { type: 'volume' as any },
-        priceScaleId: 'volume',
-        priceLineVisible: false,
-        lastValueVisible: false,
-      } as any);
-
-      chart.priceScale('volume' as any).applyOptions({
-        scaleMargins: { top: 0.84, bottom: 0.02 },
-        visible: false,
-      } as any);
-
-    // No volume bars.
-    } else {
-      volumeSeriesRef.current = null;
     }
 
     // Resize the chart when the browser window changes size.
@@ -522,16 +527,20 @@ export default function LiveChartPreviewWeb({
     // tail; slicing source candles first would rebuild a different chart.
     seriesRef.current.setData((chartType === 'renko' ? mappedData.slice(-50) : mappedData) as any);
 
-    // Fill the volume bars; the newest one is drawn stronger. Remember the last bar.
+    // Fill the volume bars using active tick/real volume settings.
     if (volumeSeriesRef.current) {
       const volumeData = previewCandles.map((candle, index) =>
-        buildVolumeDatum(candle, colors, index === previewCandles.length - 1),
+        buildVolumeDatum(candle, colors, index === previewCandles.length - 1, undefined, {
+          volumeSettings: display,
+          chartType,
+        }),
       );
 
       volumeSeriesRef.current.setData(volumeData as any);
+      const lastPoint = volumeData[volumeData.length - 1];
       lastVolumePointRef.current =
-        volumeData.length > 0
-          ? { time: volumeData[volumeData.length - 1].time, value: volumeData[volumeData.length - 1].value }
+        lastPoint && typeof lastPoint.value === 'number'
+          ? { time: lastPoint.time, value: lastPoint.value }
           : null;
     } else {
       lastVolumePointRef.current = null;
@@ -662,13 +671,17 @@ export default function LiveChartPreviewWeb({
       // Refill the volume bars too and remember the last one.
       if (volumeSeriesRef.current) {
         const volumeData = sourceCandles.map((candle, index) =>
-          buildVolumeDatum(candle, colors, index === sourceCandles.length - 1),
+          buildVolumeDatum(candle, colors, index === sourceCandles.length - 1, undefined, {
+            volumeSettings: display,
+            chartType,
+          }),
         );
 
         volumeSeriesRef.current.setData(volumeData as any);
+        const lastPoint = volumeData[volumeData.length - 1];
         lastVolumePointRef.current =
-          volumeData.length > 0
-            ? { time: volumeData[volumeData.length - 1].time, value: volumeData[volumeData.length - 1].value }
+          lastPoint && typeof lastPoint.value === 'number'
+            ? { time: lastPoint.time, value: lastPoint.value }
             : null;
       }
 

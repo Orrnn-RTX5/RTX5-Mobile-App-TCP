@@ -129,6 +129,7 @@ import {
 } from '../ChartScreen.constants';
 import { useAreaChartHistoryExpansion } from '../useAreaChartHistoryExpansion';
 import { RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS } from '../../../domain/candles/rendering/customCandlestickSeriesWebView';
+import { RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS } from '../../../domain/candles/rendering/customVolumeSeriesWebView';
 import { ENHANCED_DRAWING_TOOLS_JS } from '../plugins/enhancedDrawingToolsString';
 import type { PersistedChartDrawing } from '../drawingPersistence';
 import {
@@ -148,6 +149,7 @@ const CH_HTML = `
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
+    <script>${RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS}</script>
     <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; touch-action: none !important; user-select: none; -webkit-user-select: none; }
@@ -291,31 +293,55 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         return trimmed;
       }
 
-      function getVolumeBarColor(item, isActive) {
+      function resolvePreviewVolumePresentation() {
         var customCols = window._customColors || {};
-        var up = customCols.candlesUptrend || '#2962FF';
-        var down = customCols.candlesDowntrend || '#EF5350';
-        var alpha = window._fullChartParity ? 0.85 : (isActive ? 0.78 : 0.32);
-        return hexToRgba(item.close >= item.open ? up : down, alpha);
+        var palette = Object.assign({}, customCols, {
+          background: window._previewBackgroundColor || customCols.background || '#000000',
+          foreground: window._previewForegroundColor || customCols.foreground || '#D1D4DC',
+        });
+        if (window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.resolveVolumeBarColors === 'function') {
+          return window.RTX5VolumeUtils.resolveVolumeBarColors(palette, window._chartType || 'candles');
+        }
+        return {
+          upColor: customCols.candlesUptrend || '#2962FF',
+          downColor: customCols.candlesDowntrend || '#EF5350',
+          opacity: window._chartType === 'bars' || window._chartType === 'line' ? 1 : 0.5,
+          style: window._chartType === 'bars' || window._chartType === 'line' ? 'spikes' : 'columns',
+        };
       }
 
-      function buildVolumeDatum(item, isActive, minValue) {
-        var rawValue = window._fullChartParity
-          ? Math.abs(Number(item && item.close) - Number(item && item.open))
+      function getPreviewVolumeConfig() {
+        var displaySettings = window._displaySettings || {};
+        var showTick = displaySettings.showTickVolumes === true;
+        var showReal = displaySettings.showRealVolumes === true;
+        if (!showTick && !showReal && window._fullChartParity && window._showVolumePane === true) {
+          showTick = true;
+        }
+        return { showTickVolumes: showTick, showRealVolumes: showReal };
+      }
+
+      function buildVolumeDatum(item) {
+        var volConfig = getPreviewVolumeConfig();
+        var rawValue = window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.getDisplayVolume === 'function'
+          ? window.RTX5VolumeUtils.getDisplayVolume(item, volConfig)
           : Math.max(Number(item && item.volume ? item.volume : 0), 0);
-        if (!isFinite(rawValue)) rawValue = 0;
-        var safeValue = window._fullChartParity
-          ? rawValue
-          : (typeof minValue === 'number' ? Math.max(minValue, rawValue) : rawValue);
+        if (!isFinite(rawValue) || rawValue <= 0) {
+          return { time: item.time };
+        }
+        var presentation = resolvePreviewVolumePresentation();
+        var open = typeof item.open === 'number' && isFinite(item.open) ? item.open : item.close;
+        var close = typeof item.close === 'number' && isFinite(item.close) ? item.close : item.value;
         return {
           time: item.time,
-          value: safeValue,
-          color: getVolumeBarColor(item, isActive)
+          value: rawValue,
+          color: close >= open ? presentation.upColor : presentation.downColor
         };
       }
 
       function syncLastVolumePoint(point) {
-        window._lastVolumePoint = point ? { time: point.time, value: point.value } : null;
+        window._lastVolumePoint = point && typeof point.value === 'number'
+          ? { time: point.time, value: point.value }
+          : null;
       }
 
       function upsertLastChartDataPoint(tick) {
@@ -334,8 +360,17 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
       function setVolumeSeriesData(data) {
         if (!volumeSeries) return;
         var source = Array.isArray(data) ? data : [];
-        var volData = source.map(function(item, index) {
-          return buildVolumeDatum(item, index === source.length - 1);
+        var presentation = resolvePreviewVolumePresentation();
+        try {
+          volumeSeries.applyOptions({
+            volumeStyle: presentation.style === 'spikes' ? 'spikes' : 'columns',
+            opacity: presentation.opacity,
+            defaultColor: presentation.upColor,
+            color: presentation.upColor,
+          });
+        } catch (_volOptErr) {}
+        var volData = source.map(function(item) {
+          return buildVolumeDatum(item);
         });
         volumeSeries.setData(volData);
         syncLastVolumePoint(volData.length > 0 ? volData[volData.length - 1] : null);
@@ -343,10 +378,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 
       function updateVolumeSeriesTick(tick) {
         if (!volumeSeries || !tick) return;
-        var minValue = window._lastVolumePoint && window._lastVolumePoint.time === tick.time
-          ? window._lastVolumePoint.value
-          : undefined;
-        var point = buildVolumeDatum(tick, true, minValue);
+        var point = buildVolumeDatum(tick);
         volumeSeries.update(point);
         syncLastVolumePoint(point);
       }
@@ -456,7 +488,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           window._customColors = customColors || {};
           window._displaySettings = displaySettings || {};
           window._fullChartParity = fullChartParity === true;
+          window._showVolumePane = showVolumePane === true;
           window._previewDisplayDecimals = displayDecimals;
+          window._previewBackgroundColor = (opts && opts.layout && opts.layout.background && opts.layout.background.color) || '#000000';
+          window._previewForegroundColor = (opts && opts.layout && opts.layout.textColor) || '#D1D4DC';
           var areaViewportConfig = opts && opts.areaViewport ? opts.areaViewport : {};
           var requestedAreaVisibleBars = Number(areaViewportConfig.visibleBars);
           window._areaVisibleBarTarget =
@@ -469,14 +504,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           if (opts && opts.areaViewport) delete opts.areaViewport;
 
           var showLastPriceLine = !!(window._displaySettings && window._displaySettings.showLastPriceLine);
-          // Line and Area are close-only surfaces, while Renko volume cannot be
-          // assigned truthfully when one source candle creates many bricks.
-          var showVolumes = window._fullChartParity
-            ? showVolumePane === true
-              && chartType !== 'line'
-              && chartType !== 'area'
-              && chartType !== 'renko'
-            : chartType !== 'renko' && !!(window._displaySettings && (window._displaySettings.showTickVolumes || window._displaySettings.showRealVolumes));
+          var previewVolConfig = getPreviewVolumeConfig();
+          var showVolumes = window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.shouldShowChartVolume === 'function'
+            ? window.RTX5VolumeUtils.shouldShowChartVolume(previewVolConfig, chartType)
+            : chartType !== 'area' && chartType !== 'renko' && !!(previewVolConfig.showTickVolumes || previewVolConfig.showRealVolumes);
           var hasCustomQuoteLine = !!(window._displaySettings && (window._displaySettings.showBidPriceLine || window._displaySettings.showAskPriceLine));
           var showLastValueLabel = !hasCustomQuoteLine;
           var cUp = window._customColors.candlesUptrend || '#2962FF';
@@ -523,6 +554,21 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             precision: displayDecimals,
             minMove: 1 / Math.pow(10, displayDecimals)
           };
+
+          // Add custom volume series BEFORE the main price series so volume bars
+          // render behind candlesticks, bars, and lines inside the bottom 13%.
+          if (showVolumes && typeof window.addRTX5CustomVolumeSeries === 'function') {
+            var volumeVisual = resolvePreviewVolumePresentation();
+            volumeSeries = window.addRTX5CustomVolumeSeries(chart, {
+              visible: true,
+              volumeStyle: volumeVisual.style === 'spikes' ? 'spikes' : 'columns',
+              opacity: volumeVisual.opacity,
+              defaultColor: volumeVisual.upColor,
+              color: volumeVisual.upColor,
+            });
+          } else {
+            volumeSeries = null;
+          }
 
           if (chartType === 'candles' || chartType === 'hollow' || chartType === 'renko') {
             // Split panes use the exact renderer and presentation constants as
@@ -573,22 +619,6 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
               lastValueVisible: showLastValueLabel,
               priceLineVisible: showLastPriceLine,
               priceFormat: priceFormatInfo,
-            });
-          }
-
-          if (showVolumes) {
-            volumeSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
-              color: hexToRgba(cUp, 0.32),
-              priceFormat: { type: 'volume' },
-              priceScaleId: 'volume',
-              priceLineVisible: false,
-              lastValueVisible: false,
-            });
-            chart.priceScale('volume').applyOptions({
-              scaleMargins: window._fullChartParity
-                ? { top: 0.82, bottom: 0.02 }
-                : { top: 0.84, bottom: 0.02 },
-              visible: false,
             });
           }
 
@@ -763,6 +793,8 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           var lineColor = window._customColors.lineBody || '#2962FF';
 
           if (opts && opts.layout && opts.layout.background) {
+            window._previewBackgroundColor = opts.layout.background.color || window._previewBackgroundColor;
+            window._previewForegroundColor = opts.layout.textColor || window._previewForegroundColor;
             opts.layout.background = { type: 'solid', color: opts.layout.background.color };
             if (opts.grid) {
               opts.grid.vertLines.style = LightweightCharts.LineStyle.SparseDotted;
@@ -1129,16 +1161,15 @@ export default function LiveChartPreviewNative({
   const liveQuoteDigitsSource = (liveQuote as { digitsSource?: string } | undefined)?.digitsSource;
   const hasLivePreviewQuote = hasLiveQuoteFeedData(liveQuote);
 
-  // Whether volume bars are shown. In full-chart mode: only when asked and not for line, area or
-  // Renko. Otherwise: when the user turned volumes on, except for Renko.
-  // Match the renderer rule above when reserving vertical space: modes without
-  // a truthful lower volume pane must keep the full price plot height.
-  const previewShowsVolumePane = fullChartParity
-    ? showVolumePane === true
-      && chartType !== 'line'
-      && chartType !== 'area'
-      && chartType !== 'renko'
-    : chartType !== 'renko' && (display.showTickVolumes || display.showRealVolumes);
+  // Volume is visible when tick or real volumes (or split-pane volume flag) are active,
+  // and hidden completely for Area and synthetic Renko charts.
+  const previewShowsVolumePane =
+    chartType !== 'area'
+    && chartType !== 'renko'
+    && (
+      Boolean(display.showTickVolumes || display.showRealVolumes)
+      || (fullChartParity && showVolumePane === true)
+    );
 
   // Text "fingerprints" of what the page shows now (look, data), used to send only what changed.
   const chartSignatureRef = useRef('');
@@ -1249,10 +1280,8 @@ export default function LiveChartPreviewNative({
       entireTextOnly: false,
       minimumWidth: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
       scaleMargins: {
-        top: fullChartParity ? 0 : 0.08,
-        bottom: fullChartParity
-          ? (previewShowsVolumePane ? 0.34 : 0)
-          : (previewShowsVolumePane ? 0.25 : 0.08),
+        top: previewShowsVolumePane ? 0.05 : (fullChartParity ? 0 : 0.08),
+        bottom: previewShowsVolumePane ? 0.28 : (fullChartParity ? 0 : 0.08),
       },
     },
 

@@ -39,6 +39,9 @@ export type RenderableChartCandle = {
   low: number;
   close: number;
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
+  closed?: boolean;
 };
 
 /**
@@ -129,7 +132,7 @@ const buildCandleSignature = (candle: RenderableChartCandle | undefined): string
     return '';
   }
 
-  return `${candle.time}:${candle.open}:${candle.high}:${candle.low}:${candle.close}:${candle.volume ?? 0}`;
+  return `${candle.time}:${candle.open}:${candle.high}:${candle.low}:${candle.close}:${candle.volume ?? 0}:${candle.tickVolume ?? ''}:${candle.realVolume ?? ''}`;
 };
 
 // Tells if a candle time sits exactly on the start of a time step of this timeframe (for example

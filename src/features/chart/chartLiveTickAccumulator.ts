@@ -98,25 +98,56 @@ const getQuoteCandleTimeMs = (quote: ExactChartQuoteSnapshot): number | null => 
   return receivedAtMs ?? feedTickAtMs;
 };
 
-// A new candle made from one price: open, high, low and close are all that price.
+const mergeOptionalMaxVolume = (left?: number, right?: number): number | undefined => {
+  const hasLeft = typeof left === 'number' && Number.isFinite(left);
+  const hasRight = typeof right === 'number' && Number.isFinite(right);
+  if (!hasLeft && !hasRight) return undefined;
+  return Math.max(hasLeft ? left! : 0, hasRight ? right! : 0);
+};
+
+// A new candle made from one live price tick: starts with volume=1, tickVolume=1, closed=false.
 const makeTickCandle = (time: number, bid: number): Candle => ({
   time,
   open: bid,
   high: bid,
   low: bid,
   close: bid,
-  volume: 0,
+  volume: 1,
+  tickVolume: 1,
+  closed: false,
 });
 
-// Adds one bid to a candle: the bid becomes the close and may raise the high or lower the low. If
-// the stored newest candle has the same time, its open, high, low and volume are also used.
+// Adds one live bid tick to a forming candle: updates high, low, close and increments
+// volume & tickVolume by +1 (unless starting a fresh bucket which already starts at 1).
+// Never lets a delayed server candle shrink the forming candle's volume.
 const mergeBidIntoCandle = (
   base: Candle,
   bid: number,
   canonicalTail?: Candle | null,
+  incrementVolume: boolean = true,
 ): Candle => {
   // The stored candle, only when it is for the same time slot.
   const sameBucketTail = canonicalTail?.time === base.time ? canonicalTail : null;
+  if (sameBucketTail?.closed === true) {
+    return sameBucketTail;
+  }
+
+  const delta = incrementVolume ? 1 : 0;
+  const nextLocalVolume = (base.volume ?? 0) + delta;
+  const baseTickVolume =
+    typeof base.tickVolume === 'number' && Number.isFinite(base.tickVolume)
+      ? base.tickVolume
+      : (base.volume ?? 0);
+  const nextLocalTickVolume = baseTickVolume + delta;
+  const mergedVolume = Math.max(nextLocalVolume, sameBucketTail?.volume ?? 0);
+  const mergedTickVolume = mergeOptionalMaxVolume(
+    nextLocalTickVolume,
+    sameBucketTail?.tickVolume,
+  );
+  const mergedRealVolume = mergeOptionalMaxVolume(
+    base.realVolume,
+    sameBucketTail?.realVolume,
+  );
 
   return {
     time: base.time,
@@ -128,7 +159,10 @@ const mergeBidIntoCandle = (
     high: Math.max(base.high, sameBucketTail?.high ?? base.high, bid),
     low: Math.min(base.low, sameBucketTail?.low ?? base.low, bid),
     close: bid,
-    volume: Math.max(base.volume ?? 0, sameBucketTail?.volume ?? 0),
+    volume: mergedVolume,
+    ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+    ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
+    closed: false,
   };
 };
 
@@ -243,12 +277,14 @@ export const accumulateChartBidTick = (
   // Pick the candle to add the price to: the accumulator's candle (same slot), the stored newest
   // candle (same slot), or a new candle started from this price.
   let base: Candle;
+  let isNewBucketCandle = false;
   if (sameContext && previous?.candle.time === bucketTime) {
     base = previous.candle;
   } else if (input.canonicalTail?.time === bucketTime) {
     base = input.canonicalTail;
   } else {
     base = makeTickCandle(bucketTime, bid);
+    isNewBucketCandle = true;
   }
 
   // The new accumulator with the price merged in.
@@ -257,7 +293,7 @@ export const accumulateChartBidTick = (
     timeframe,
     quoteOrderMs,
     quoteMonotonicOrderMs,
-    candle: mergeBidIntoCandle(base, bid, input.canonicalTail),
+    candle: mergeBidIntoCandle(base, bid, input.canonicalTail, !isNewBucketCandle),
     bid,
   };
 };
@@ -301,14 +337,24 @@ export const projectChartLiveTickCandles = (
     return { candles, activeCandle: tail, usedAccumulator: false, quoteOnlyBootstrap: false };
   }
 
-  // A new slot started that the store does not have yet: add the forming candle at the end.
+  // A new slot started that the store does not have yet: mark the prior candle closed
+  // and append the newly forming candle at the end.
   if (tail.time < accumulated.time) {
-    const candles = [...canonicalCandles, accumulated];
+    const closedTail: Candle = tail.closed === true ? tail : { ...tail, closed: true };
+    const candles = [...canonicalCandles.slice(0, -1), closedTail, accumulated];
     return { candles, activeCandle: accumulated, usedAccumulator: true, quoteOnlyBootstrap: false };
   }
 
-  // Same slot: replace the newest stored candle with a merge of both. The stored open is kept,
-  // high and low cover both, and the last bid is the close.
+  // If the canonical server candle is already finalized (`closed: true`), trust its final values.
+  if (tail.closed === true) {
+    const candles = canonicalCandles as Candle[];
+    return { candles, activeCandle: tail, usedAccumulator: false, quoteOnlyBootstrap: false };
+  }
+
+  // Same forming slot: replace the newest stored candle with a merge of both. Keep the
+  // stored open, expand high/low, set close to latest bid, and keep Math.max for volume fields.
+  const mergedTickVolume = mergeOptionalMaxVolume(accumulated.tickVolume, tail.tickVolume);
+  const mergedRealVolume = mergeOptionalMaxVolume(accumulated.realVolume, tail.realVolume);
   const merged: Candle = {
     time: accumulated.time,
     open: tail.open,
@@ -316,6 +362,9 @@ export const projectChartLiveTickCandles = (
     low: Math.min(accumulated.low, tail.low, accumulator.bid),
     close: accumulator.bid,
     volume: Math.max(accumulated.volume ?? 0, tail.volume ?? 0),
+    ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+    ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
+    closed: false,
   };
 
   const candles = [...canonicalCandles.slice(0, -1), merged];

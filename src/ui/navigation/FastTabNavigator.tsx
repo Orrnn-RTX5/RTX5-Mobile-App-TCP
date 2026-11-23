@@ -49,9 +49,12 @@ import {
 
 // Import core navigator factory, router, actions, and builder hooks from `@react-navigation/native`.
 import {
+  CommonActions,
   createNavigatorFactory,
+  NavigationProvider,
   StackActions,
   TabRouter,
+  useLinkBuilder,
   type NavigatorTypeBagBase,
   type ParamListBase,
   type StaticConfig,
@@ -75,6 +78,7 @@ import {
   forwardRef,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -86,11 +90,13 @@ import {
 
 // Import React Native core components, styling utilities, platform info, and window dimension hook.
 import {
+  Keyboard,
   Platform,
   Pressable,
   StyleSheet,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -100,6 +106,8 @@ import {
   SafeAreaInsetsContext,
   type EdgeInsets,
 } from 'react-native-safe-area-context';
+import { AndroidAnimatedTabBarLift } from '../components/AndroidKeyboardInsetHost';
+import { IosLiquidGlassTabBar } from './IosLiquidGlassTabBar';
 
 // Import fast-tab visual controller constants, hooks, and registration helpers.
 import {
@@ -161,9 +169,163 @@ type SceneLayerProps = {
 // Props accepted by `SceneContent` (omits `visualFocused` and `layerRef` so visual flips don't re-render screen content).
 type SceneContentProps = Omit<SceneLayerProps, 'visualFocused' | 'layerRef'>;
 
-// Default fallback function that renders React Navigation's standard `BottomTabBar`.
+// Lightweight bottom tab bar used on Android and iOS when every tab provides a
+// custom `tabBarButton` (our 5-tab `FastTabBarButton` chrome). Unlike React
+// Navigation's built-in `BottomTabBar`, which calls `useIsKeyboardShown()`
+// unconditionally and forces a React ShadowTree commit on every keyboard
+// show/hide (even when `tabBarHideOnKeyboard` is false), this component ONLY
+// subscribes to Keyboard events when `tabBarHideOnKeyboard === true`. That
+// eliminates mid-glide TabBar commits during Android and iOS Chart footer lot
+// editing so Reanimated's Fabric commit hook never skips frames.
+function FastAndroidBottomTabBar(props: BottomTabBarProps) {
+  const { state, navigation, descriptors } = props;
+  const { buildHref } = useLinkBuilder();
+  const onHeightChange = useContext(BottomTabBarHeightCallbackContext);
+  const focusedRoute = state.routes[state.index];
+  const focusedOptions = descriptors[focusedRoute.key].options;
+  const {
+    tabBarPosition = 'bottom',
+    tabBarHideOnKeyboard = false,
+    tabBarStyle,
+    tabBarBackground,
+  } = focusedOptions;
+
+  const canRenderCustomFastBar =
+    (Platform.OS === 'android' || Platform.OS === 'ios') &&
+    tabBarPosition === 'bottom' &&
+    state.routes.every((route) => typeof descriptors[route.key]?.options.tabBarButton === 'function');
+
+  const [isKeyboardShown, setIsKeyboardShown] = useState(false);
+
+  useEffect(() => {
+    if (!canRenderCustomFastBar || !tabBarHideOnKeyboard) {
+      setIsKeyboardShown(false);
+      return;
+    }
+
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setIsKeyboardShown(true);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setIsKeyboardShown(false);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [canRenderCustomFastBar, tabBarHideOnKeyboard]);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const nextHeight = event.nativeEvent.layout.height;
+      if (nextHeight > 0) {
+        onHeightChange?.(nextHeight);
+      }
+    },
+    [onHeightChange],
+  );
+
+  if (!canRenderCustomFastBar) {
+    return <BottomTabBar {...props} />;
+  }
+
+  const hiddenForKeyboard = tabBarHideOnKeyboard && isKeyboardShown;
+
+  // On iOS, render the floating centered Liquid Glass capsule tab bar with
+  // real-time frosted blur, spring-gliding selection pill, and interactive
+  // drag-to-scrub prismatic magnifying lens. Android stays 100% unchanged below.
+  if (Platform.OS === 'ios') {
+    return (
+      <IosLiquidGlassTabBar
+        state={state}
+        navigation={navigation}
+        descriptors={descriptors}
+        buildHref={buildHref}
+        onHeightChange={onHeightChange}
+        hiddenForKeyboard={hiddenForKeyboard}
+        tabBarStyle={tabBarStyle as StyleProp<ViewStyle>}
+      />
+    );
+  }
+
+  const renderedBackground = tabBarBackground?.();
+
+  return (
+    <View
+      style={[
+        styles.fastBottomTabBar,
+        tabBarStyle as StyleProp<ViewStyle>,
+        hiddenForKeyboard && styles.fastBottomTabBarHiddenForKeyboard,
+      ]}
+      pointerEvents={hiddenForKeyboard ? 'none' : 'auto'}
+      onLayout={handleLayout}
+    >
+      {renderedBackground ? (
+        <View pointerEvents="none" style={styles.fastBottomTabBarBackground}>
+          {renderedBackground}
+        </View>
+      ) : null}
+      <View role="tablist" style={styles.fastBottomTabBarContent}>
+        {state.routes.map((route, index) => {
+          const focused = index === state.index;
+          const descriptor = descriptors[route.key];
+          const { options } = descriptor;
+          const renderTabButton = options.tabBarButton!;
+
+          const handlePress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+
+            if (!focused && !event.defaultPrevented) {
+              navigation.dispatch({
+                ...CommonActions.navigate(route.name, route.params),
+                target: state.key,
+              });
+            }
+          };
+
+          const handleLongPress = () => {
+            navigation.emit({
+              type: 'tabLongPress',
+              target: route.key,
+            });
+          };
+
+          return (
+            <NavigationProvider
+              key={route.key}
+              route={route}
+              navigation={descriptor.navigation}
+            >
+              {renderTabButton({
+                href: buildHref(route.name, route.params),
+                onPress: handlePress,
+                onLongPress: handleLongPress,
+                accessibilityRole: 'tab',
+                accessibilityState: { selected: focused },
+                'aria-selected': focused,
+                accessibilityLabel: options.tabBarAccessibilityLabel,
+                testID: options.tabBarButtonTestID,
+                style: [styles.fastBottomTabBarItem, options.tabBarItemStyle],
+                children: null,
+              })}
+            </NavigationProvider>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+// Default fallback function that renders our zero-keyboard-churn Android tab bar (or React Navigation's `BottomTabBar`).
 const renderDefaultTabBar = (props: BottomTabBarProps) => (
-  <BottomTabBar {...props} />
+  <FastAndroidBottomTabBar {...props} />
 );
 
 // Default fallback function that renders React Navigation's standard screen `Header`.
@@ -541,7 +703,7 @@ export function FastTabView({
       style={[
         styles.container,
         (tabBarPosition === 'left' || tabBarPosition === 'right') &&
-          styles.horizontalContainer,
+        styles.horizontalContainer,
       ]}
     >
       {(tabBarPosition === 'top' || tabBarPosition === 'left') &&
@@ -574,8 +736,13 @@ export function FastTabView({
         })}
       </View>
 
-      {(tabBarPosition === 'bottom' || tabBarPosition === 'right') &&
-        tabBarElement}
+      {(tabBarPosition === 'bottom' || tabBarPosition === 'right') && (
+        tabBarPosition === 'bottom' ? (
+          <AndroidAnimatedTabBarLift>{tabBarElement}</AndroidAnimatedTabBarLift>
+        ) : (
+          tabBarElement
+        )
+      )}
     </SafeAreaProviderCompat>
   );
 }
@@ -788,5 +955,31 @@ const styles = StyleSheet.create({
   sceneLayerHidden: {
     opacity: 0,
     zIndex: 0,
+  },
+
+  fastBottomTabBar: {
+    left: 0,
+    right: 0,
+    bottom: 0,
+    elevation: Platform.OS === 'android' ? 8 : 0,
+  },
+
+  fastBottomTabBarBackground: {
+    ...StyleSheet.absoluteFillObject,
+    overflow: 'hidden',
+  },
+
+  fastBottomTabBarHiddenForKeyboard: {
+    position: 'absolute',
+    opacity: 0,
+  },
+
+  fastBottomTabBarContent: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+
+  fastBottomTabBarItem: {
+    flex: 1,
   },
 });

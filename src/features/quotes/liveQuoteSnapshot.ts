@@ -162,6 +162,14 @@ export const buildInitialLiveQuoteSnapshot = (
 
   // Keep the volume only if it is a real value from the server.
   const volume = resolveBackendQuoteVolume({ incoming: liveQuote?.volume, previous: liveQuote });
+  const tickVolume = resolveBackendQuoteVolume({
+    incoming: liveQuote?.tickVolume,
+    previous: liveQuote?.volumeSource === 'backend' ? { volume: liveQuote.tickVolume, volumeSource: 'backend' } : undefined,
+  });
+  const realVolume = resolveBackendQuoteVolume({
+    incoming: liveQuote?.realVolume,
+    previous: liveQuote?.volumeSource === 'backend' ? { volume: liveQuote.realVolume, volumeSource: 'backend' } : undefined,
+  });
 
   // The finished snapshot. The volume source is marked "backend" only when a volume is present,
   // and the spread is only set when it could be calculated.
@@ -169,6 +177,8 @@ export const buildInitialLiveQuoteSnapshot = (
     ...merged,
     digits,
     volume,
+    ...(tickVolume === undefined ? {} : { tickVolume }),
+    ...(realVolume === undefined ? {} : { realVolume }),
     volumeSource: volume === undefined ? undefined : 'backend',
     ...(spread === undefined ? {} : { spread }),
   };
@@ -252,6 +262,14 @@ export const applyLiveQuoteTickToSnapshot = (
   // Live tick volume is optional. If the feed omits it, keep only a previous
   // backend-sourced value; never replace it with built-in quote defaults.
   const volume = resolveBackendQuoteVolume({ incoming: tick.volume, previous: base });
+  const tickVolume = resolveBackendQuoteVolume({
+    incoming: tick.tickVolume,
+    previous: base?.volumeSource === 'backend' ? { volume: base.tickVolume, volumeSource: 'backend' } : undefined,
+  });
+  const realVolume = resolveBackendQuoteVolume({
+    incoming: tick.realVolume,
+    previous: base?.volumeSource === 'backend' ? { volume: base.realVolume, volumeSource: 'backend' } : undefined,
+  });
 
   // Spread in points, calculated from the new bid and ask (falls back to the previous spread, then
   // 0).
@@ -277,6 +295,8 @@ export const applyLiveQuoteTickToSnapshot = (
     // The last traded price, else the previous one.
     close: toFiniteNumber(tick.last) ?? base?.close,
     volume,
+    ...(tickVolume === undefined ? {} : { tickVolume }),
+    ...(realVolume === undefined ? {} : { realVolume }),
 
     // Mark the volume as server data only when there is a volume.
     volumeSource: volume === undefined ? undefined : 'backend',

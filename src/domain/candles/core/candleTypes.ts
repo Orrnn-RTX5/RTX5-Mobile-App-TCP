@@ -62,6 +62,15 @@ export type Candle = {
 
   // Non-negative tick or trade volume accumulated during the timeframe bucket.
   volume: number;
+
+  // Optional tick volume count accumulated during the timeframe bucket.
+  tickVolume?: number;
+
+  // Optional exchange/real volume accumulated during the timeframe bucket.
+  realVolume?: number;
+
+  // Optional boolean flag indicating whether this candle bucket is finalized/closed.
+  closed?: boolean;
 };
 
 // Extended internal candle record used by the live aggregator and series merger to track update timestamps and provenance.

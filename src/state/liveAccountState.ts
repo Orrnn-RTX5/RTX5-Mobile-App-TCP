@@ -180,7 +180,24 @@ type LiveAccountState = LiveAccountData & {
    * `metrics_update` frame): present metrics are updated, and server-calculated
    * metrics that are missing keep their last value and are marked stale.
    */
-  applyMetricsSnapshot: (data: Partial<LiveAccountData>) => void;
+  applyMetricsSnapshot: (
+    data: Partial<LiveAccountData>,
+    options?: { forceAuthoritative?: boolean },
+  ) => void;
+
+  /**
+   * Immediately reflects realized P/L from an optimistic or broker-confirmed
+   * position close into Balance (and settled Equity/Free Margin when flat) so
+   * the Trade summary updates live on frame 0 without waiting for a poll.
+   */
+  applyOptimisticCloseBalanceDelta: (
+    delta: number,
+    options?: {
+      remainingOpenPositions?: number;
+      fallbackBalance?: number;
+      fallbackCredit?: number;
+    },
+  ) => void;
 
   /**
    * Resets the account metrics to their default (zero) state.
@@ -271,7 +288,12 @@ function hasAnyMetric(flags: LiveAccountMetricFlags): boolean {
 }
 
 // Pure reducer that merges `data` into `state` (with optional full-`snapshot` staleness marking).
-function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, snapshot = false) {
+function mergeMetrics(
+  state: LiveAccountState,
+  data: Partial<LiveAccountData>,
+  snapshot = false,
+  forceAuthoritative = false,
+) {
   // Detect whether `data` belongs to a different account login than `state.login`.
   const loginChanged = data.login !== undefined && data.login !== state.login;
   const baseState = loginChanged ? initialState : state;
@@ -313,7 +335,7 @@ function mergeMetrics(state: LiveAccountState, data: Partial<LiveAccountData>, s
   const incomingTokenRaw = data.publication_token;
   const incomingToken = isValidPublicationToken(incomingTokenRaw) ? incomingTokenRaw : undefined;
 
-  if (currentToken) {
+  if (currentToken && !forceAuthoritative) {
     if (incomingTokenRaw === undefined) {
       // Untokenized response after a tokenized snapshot:
       // Do NOT overwrite any financial metric; only merge profile metadata if present.
@@ -414,7 +436,64 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
     updateMetrics: (data) => set(state => mergeMetrics(state, data)),
 
     // Full-snapshot entry point (updates present fields and marks missing server-calculated fields stale).
-    applyMetricsSnapshot: (data) => set(state => mergeMetrics(state, data, true)),
+    applyMetricsSnapshot: (data, options) => set(state => mergeMetrics(state, data, true, options?.forceAuthoritative === true)),
+
+    // Optimistic realized-P/L settlement right when a position closes so Balance updates immediately.
+    applyOptimisticCloseBalanceDelta: (delta, options) => set((state) => {
+      if (!Number.isFinite(delta)) return state;
+      const hasStateBalance =
+        state.metricFlags.balance || (Number.isFinite(state.balance) && state.balance !== 0);
+      const hasFallbackBalance =
+        typeof options?.fallbackBalance === 'number' && Number.isFinite(options.fallbackBalance);
+      const baseBalance = hasStateBalance
+        ? (state.balance !== 0 || !hasFallbackBalance ? state.balance : options!.fallbackBalance!)
+        : hasFallbackBalance
+          ? options!.fallbackBalance!
+          : undefined;
+
+      // Never fabricate a 0 or (0 + delta) balance when live/fallback balance has not hydrated yet.
+      if (baseBalance === undefined) return state;
+
+      const nextBalance = Math.round((baseBalance + delta) * 100) / 100;
+      const isFlat = options?.remainingOpenPositions === 0;
+      const credit =
+        Number.isFinite(state.credit) && state.credit !== undefined
+          ? state.credit
+          : (typeof options?.fallbackCredit === 'number' && Number.isFinite(options.fallbackCredit)
+              ? options.fallbackCredit
+              : 0);
+      const settledEquity = Math.round((nextBalance + credit) * 100) / 100;
+
+      const nextMetricFlags = buildMetricFlags(
+        {
+          balance: nextBalance,
+          ...(isFlat ? { equity: settledEquity, margin: 0, margin_free: settledEquity, margin_level: 0, floating: 0 } : {}),
+        },
+        state.metricFlags,
+      );
+      const nextStaleFlags = clearStaleFlags(
+        {
+          balance: nextBalance,
+          ...(isFlat ? { equity: settledEquity, margin: 0, margin_free: settledEquity, margin_level: 0, floating: 0 } : {}),
+        },
+        state.staleMetricFlags,
+      );
+
+      return {
+        ...state,
+        balance: nextBalance,
+        ...(isFlat ? {
+          equity: settledEquity,
+          margin: 0,
+          margin_free: settledEquity,
+          margin_level: 0,
+          floating: 0,
+        } : {}),
+        hasMetrics: true,
+        metricFlags: nextMetricFlags,
+        staleMetricFlags: nextStaleFlags,
+      };
+    }),
 
     // Resets all financial numbers and flags back to initial zero/false defaults.
     resetMetrics: () => set({

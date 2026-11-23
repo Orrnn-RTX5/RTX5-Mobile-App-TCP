@@ -557,10 +557,11 @@ export function SymbolDetailsInteractiveContent({
     return baseOpen;
   }, [dailyRangeCandle, q.bid, q.close, q.open]);
 
-  // The day's volume: from the daily candle when known, else the quote's volume.
+  // The day's volume: from the daily candle when positive (or when quote volume is absent),
+  // else the quote's backend volume.
   const dynVol = useMemo(() => {
     let baseVol = q.volume;
-    if (dailyRangeCandle) {
+    if (dailyRangeCandle && (dailyRangeCandle.volume > 0 || baseVol === undefined)) {
       baseVol = dailyRangeCandle.volume;
     }
 
@@ -648,7 +649,7 @@ export function SymbolDetailsInteractiveContent({
       // Open the share menu.
       await Share.share({ message, title: `${displayName} - Live Quote` });
 
-    // The user closed the menu or sharing failed: nothing to do.
+      // The user closed the menu or sharing failed: nothing to do.
     } catch (_err) {
       // User cancelled or share failed silently
     }

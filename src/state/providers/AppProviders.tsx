@@ -33,8 +33,8 @@
 //     floating glass banner over any active screen.
 // ============================================================================
 
-// TanStack React Query focus controller, cache client class, and React context provider.
-import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+// TanStack React Query focus controller, cache client class, notification scheduler, and React context provider.
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // React `PropsWithChildren` type for wrapper components and `useEffect` hook for lifecycle setup.
 import { PropsWithChildren, useEffect } from 'react';
@@ -56,6 +56,22 @@ import { bindNativeInteractionLifecycle } from '../../utils/interactionLifecycle
 
 // Floating top UI alert banner that shows triggered/cancelled pending order notifications.
 import { PendingOrderEventBanner } from '../../ui/components/PendingOrderEventBanner';
+
+// Smooth frame-by-frame Android IME inset host (replaces legacy 1-frame adjustResize snap).
+import { AndroidKeyboardInsetHost } from '../../ui/components/AndroidKeyboardInsetHost';
+import { deferUntilAndroidKeyboardGlideSettled } from '../../ui/components/androidKeyboardGlideState';
+
+// On Android and iOS, defer TanStack Query observer notifications across active
+// keyboard open/close glides so background REST polls (positions, orders,
+// account, candles) never trigger mid-glide Fabric ShadowTree commits.
+if (Platform.OS === 'android' || Platform.OS === 'ios') {
+  notifyManager.setScheduler((callback) => {
+    if (deferUntilAndroidKeyboardGlideSettled(callback)) {
+      return;
+    }
+    setTimeout(callback, 0);
+  });
+}
 
 // Pure logic helper: extracts a numeric HTTP status code from an unknown error object, or `undefined` if none exists.
 function getQueryErrorStatus(error: unknown): number | undefined {
@@ -145,8 +161,11 @@ export function AppProviders({ children }: PropsWithChildren) {
     <GestureHandlerRootView style={{ flex: 1 }}>
       {/* Provides notch/status-bar/home-indicator safe-area insets immediately from frame 0 to prevent UI layout jumps. */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-        {/* Supplies `appQueryClient` to all screens and renders the floating `<PendingOrderEventBanner />` overlay at the top of the UI. */}
-        <QueryClientProvider client={appQueryClient}>{children}<PendingOrderEventBanner /></QueryClientProvider>
+        {/* Smoothly syncs Android root bottom padding with IME open/close animations on the UI thread. */}
+        <AndroidKeyboardInsetHost>
+          {/* Supplies `appQueryClient` to all screens and renders the floating `<PendingOrderEventBanner />` overlay at the top of the UI. */}
+          <QueryClientProvider client={appQueryClient}>{children}<PendingOrderEventBanner /></QueryClientProvider>
+        </AndroidKeyboardInsetHost>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

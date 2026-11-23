@@ -12,9 +12,9 @@
 //     where prices must be displayed at the instrument's exact tick precision.
 // ============================================================================
 
-/** Trading price displays always render 2 decimal places, preserving trailing zeros. */
+/** Trading price values follow the active instrument's backend decimal digits, including trailing zeros. */
 export function formatBrokerPrice(value: number, digits: number, placeholder = '—'): string {
-  // Format with `toFixed(2)` when `value` is finite and `digits` is an integer in [0, 10]; otherwise return `placeholder`.
+  // Format with `toFixed(digits)` when `value` is finite and `digits` is an integer in [0, 10]; otherwise return `placeholder`.
   return Number.isFinite(value) && Number.isInteger(digits) && digits >= 0 && digits <= 10
-    ? value.toFixed(2) : placeholder;
+    ? value.toFixed(digits) : placeholder;
 }

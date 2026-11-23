@@ -20,7 +20,7 @@
 //    the "Bulk" operations button.
 // =============================================================================
 
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { spacing } from '../../../ui/theme/index';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
@@ -54,8 +54,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     // `minHeight: 0` ensures the flex child FlatList shrinks to viewport height so vertical scrolling always works.
     list: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
 
-    // `flexGrow: 1` allows touch-scrolling even when few items are open; `paddingBottom: 96` clears the bottom tab bar.
-    listContent: { flexGrow: 1, paddingBottom: 96 },
+    // `flexGrow: 1` allows touch-scrolling even when few items are open; extra iOS bottom room clears the floating Liquid Glass tab bar.
+    listContent: { flexGrow: 1, paddingBottom: Platform.OS === 'ios' ? 116 : 96 },
 
     // --- Live Market Feed Health Banner (stale or offline quote warning) ---
 
@@ -134,6 +134,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     summaryDetailsCardScrolling: { marginTop: 0, paddingTop: 0 },
+    summaryDetailsCardStandalone: {
+      marginTop: spacing.md,
+      paddingTop: 0,
+      borderTopWidth: 1,
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
+    },
     summaryBlock: {
       marginTop: spacing.md,
       marginHorizontal: spacing.md,

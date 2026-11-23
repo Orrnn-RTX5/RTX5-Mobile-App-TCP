@@ -34,20 +34,23 @@ test('trade summary keeps equity in expanded details, not the floating pnl heade
   assert.match(details, /\{t\('Equity'\)\}[\s\S]*\{fmt\.decimal\(safeEquity\)\}/);
 });
 
-test('trade floating pnl readout remains visible when collapsed and shows 0.00 with no open positions', () => {
+test('trade floating pnl hero hides completely when flat and remains visible when collapsed with open positions', () => {
   const { hero, summarySource } = summaryHeaderHalves();
+
+  assert.match(hero, /if \(!hasOpenPositions\) \{\s*return null;\s*\}/);
 
   const gateStart = hero.indexOf('{hasOpenPositions ? (');
   const valueIndex = hero.indexOf('{fmt.pnlPrecise(safeFloating)} {accountCurrency}');
-  const zeroIndex = hero.indexOf('0.00 {accountCurrency}', valueIndex);
+  const gateEnd = hero.indexOf(') : null}', valueIndex);
 
   assert.notEqual(gateStart, -1);
   assert.notEqual(valueIndex, -1);
-  assert.notEqual(zeroIndex, -1);
+  assert.notEqual(gateEnd, -1);
   assert.ok(
-    gateStart < valueIndex && valueIndex < zeroIndex,
-    'the floating P/L shows live value when open and 0.00 when flat',
+    gateStart < valueIndex && valueIndex < gateEnd,
+    'the floating P/L shows live value only when positions are open and never renders 0.00 when flat',
   );
+  assert.doesNotMatch(hero, /0\.00 \{accountCurrency\}/);
 
   assert.match(hero, /hasOpenPositions: boolean/);
   assert.match(summarySource, /hasOpenPositions=\{positions\.length > 0\}/);
@@ -91,7 +94,7 @@ test('trade pins its hero when space permits and scrolls account details and pos
   assert.doesNotMatch(summarySource, /t\('Hide'\)|t\('Details'\)|expand-outline|chevron-up/);
 
   // The scrolling half holds the details card and the Positions/Bulk header.
-  assert.match(details, /detailsVisible \? \(/);
+  assert.match(details, /showSummaryDetails \? \(/);
   assert.match(details, /s\.summaryDetailsCard[\s\S]*s\.positionsHeader/);
   assert.match(details, /latencyLabel="trade\.bulk\.open"[\s\S]*activateOnTouchStart/);
 

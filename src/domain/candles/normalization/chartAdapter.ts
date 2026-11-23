@@ -42,6 +42,9 @@ export type ChartCandle = {
   low: number;
   close: number;
   volume: number;
+  tickVolume?: number;
+  realVolume?: number;
+  closed?: boolean;
 };
 
 // UI: Single `{ time, value }` point passed to the Chart WebView for Line and Area chart rendering.
@@ -232,6 +235,13 @@ export const convertCandlesForChart = (candles: readonly Candle[]): ChartCandle[
     low: candle.low,
     close: candle.close,
     volume: candle.volume ?? 0,
+    ...(typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume)
+      ? { tickVolume: candle.tickVolume }
+      : {}),
+    ...(typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume)
+      ? { realVolume: candle.realVolume }
+      : {}),
+    ...(typeof candle.closed === 'boolean' ? { closed: candle.closed } : {}),
   }));
 
 // UI: Projects a sanitized `Candle[]` series into `{ time, value: close }` points for Line and Area chart rendering.

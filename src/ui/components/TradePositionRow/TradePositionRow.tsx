@@ -65,6 +65,7 @@ import { fmt } from '../../../utils/format';
 
 // Formatter that renders backend prices with exact instrument decimal precision.
 import { formatBackendPrice } from '../../../utils/backendPrice';
+import { resolveQuoteDisplayDigits } from '../../../utils/quoteSpread';
 
 // Formatter that converts broker timestamps into readable date/time strings.
 import { formatBrokerTime } from '../../../utils/brokerTime';
@@ -428,6 +429,14 @@ function TradePositionRowComponent({
   // Resolve the current live mark price for the position (`Bid` for buy, `Ask` for sell, or backend `currentPrice`).
   const livePrice = resolveLivePositionPrice(livePosition, liveQuote);
 
+  // Resolve exact backend/LP price digits for this symbol so FX/JPY/metal/crypto prices never truncate to 2 decimals.
+  const priceDigits = resolveQuoteDisplayDigits(
+    item.symbol,
+    Number.isFinite(livePrice) && livePrice > 0 ? livePrice : item.openPrice,
+    liveQuote?.digits,
+    liveQuote?.point,
+  );
+
   // Format the position's Stop Loss and Take Profit into `"SL ... / TP ..."` for the expanded `Limits` cell.
   const limitsText = formatTradeLimits(item);
 
@@ -595,9 +604,9 @@ function TradePositionRowComponent({
 
               {/* Line 3: Entry price -> Live market price progression. */}
               <View style={styles.priceLeft}>
-                {/* Position open price formatted to instrument decimals. */}
+                {/* Position open price formatted to exact backend/LP instrument decimals. */}
                 <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
-                  {Number.isFinite(item.openPrice) ? formatBackendPrice(item.openPrice) : '---'}
+                  {Number.isFinite(item.openPrice) ? formatBackendPrice(item.openPrice, '---', priceDigits) : '---'}
                 </Text>
 
                 {/* Right-pointing arrow icon separating open price from live price. */}
@@ -605,7 +614,7 @@ function TradePositionRowComponent({
 
                 {/* Live mark price updating on every symbol tick. */}
                 <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
-                  {Number.isFinite(livePrice) ? formatBackendPrice(livePrice) : '---'}
+                  {Number.isFinite(livePrice) ? formatBackendPrice(livePrice, '---', priceDigits) : '---'}
                 </Text>
               </View>
             </View>

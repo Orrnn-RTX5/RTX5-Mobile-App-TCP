@@ -830,6 +830,8 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
     // The spread and the volume, as the server sent them.
     spread: normalizedUpdate.spread,
     volume: normalizedUpdate.volume,
+    ...(normalizedUpdate.tickVolume === undefined ? {} : { tickVolume: normalizedUpdate.tickVolume }),
+    ...(normalizedUpdate.realVolume === undefined ? {} : { realVolume: normalizedUpdate.realVolume }),
 
     // Facts about the symbol: digits to show, point size, smallest price step.
     digits: normalizedUpdate.digits,
@@ -991,6 +993,8 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
     // The volume is always set. The flush decides what to keep when it is
     // missing (it keeps an older server volume).
     volume: normalizedUpdate.volume,
+    ...(normalizedUpdate.tickVolume === undefined ? {} : { tickVolume: normalizedUpdate.tickVolume }),
+    ...(normalizedUpdate.realVolume === undefined ? {} : { realVolume: normalizedUpdate.realVolume }),
 
     // Mark that the volume came from the server, only when there is one.
     ...(normalizedUpdate.volume === undefined ? {} : { volumeSource: 'backend' }),

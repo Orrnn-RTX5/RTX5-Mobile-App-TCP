@@ -274,13 +274,16 @@ test('first real flat no-volume quote opens the next bucket for every supported 
     assert.equal(boundaryQuote.ignored, false, `${timeframe} boundary quote must be accepted`);
     assert.equal(boundaryQuote.changed, true, `${timeframe} boundary quote must create a candle`);
     assert.equal(candleMap.has(nextBucket), true, `${timeframe} next market bucket must exist`);
+    assert.equal(candleMap.get(bucket)?.closed, true, `${timeframe} rolled-over prior bucket must be marked closed`);
+    assert.equal(candleMap.get(nextBucket)?.closed, false, `${timeframe} newly opened bucket must start unclosed`);
     assert.deepEqual(boundaryQuote.candle, {
       time: nextBucket,
       open: 4175.6,
       high: 4175.6,
       low: 4175.6,
       close: 4175.6,
-      volume: 0,
+      volume: 1,
+      tickVolume: 1,
     });
   }
 });
@@ -317,18 +320,20 @@ test('untrusted flat receipt heartbeat cannot open a bucket but a moved Bid stil
 
   assert.equal(movedBid.ignored, false);
   assert.equal(movedBid.changed, true);
+  assert.equal(candleMap.get(nextBucket)?.closed, false);
   assert.deepEqual(movedBid.candle, {
     time: nextBucket,
     open: 4175.7,
     high: 4175.7,
     low: 4175.7,
     close: 4175.7,
-    volume: 0,
+    volume: 1,
+    tickVolume: 1,
   });
 });
 
-// Confirm a duplicate same-price heartbeat in the active bucket marks changed=false to avoid pointless redraws
-test('identical same-bucket tick without explicit volume leaves candle values unchanged', () => {
+// Confirm a valid same-bucket live tick increments volume and tickVolume by +1 while keeping OHLC intact
+test('identical same-bucket tick increments volume and tickVolume by +1 while keeping OHLC unchanged', () => {
   const candleMap = buildEmptyMap();
   const first = applyQuoteTickExtensionToCandleMap(
     candleMap,
@@ -348,14 +353,15 @@ test('identical same-bucket tick without explicit volume leaves candle values un
 
   assert.equal(first.changed, true);
   assert.equal(heartbeat.ignored, false);
-  assert.equal(heartbeat.changed, false);
+  assert.equal(heartbeat.changed, true);
   assert.deepEqual(heartbeat.candle, {
     time: BUCKET,
     open: 4175.6,
     high: 4175.6,
     low: 4175.6,
     close: 4175.6,
-    volume: 0,
+    volume: 2,
+    tickVolume: 2,
   });
 
   assert.deepEqual(
@@ -365,13 +371,15 @@ test('identical same-bucket tick without explicit volume leaves candle values un
       low: candleMap.get(BUCKET)?.low,
       close: candleMap.get(BUCKET)?.close,
       volume: candleMap.get(BUCKET)?.volume,
+      tickVolume: candleMap.get(BUCKET)?.tickVolume,
     },
     {
       open: beforeHeartbeat.open,
       high: beforeHeartbeat.high,
       low: beforeHeartbeat.low,
       close: beforeHeartbeat.close,
-      volume: beforeHeartbeat.volume,
+      volume: (beforeHeartbeat.volume ?? 0) + 1,
+      tickVolume: (beforeHeartbeat.tickVolume ?? 0) + 1,
     },
   );
 });
@@ -460,6 +468,7 @@ test('stale non-closing server candle cannot overwrite fresher quote-driven acti
     low: 1.0818,
     close: 1.0818,
     volume: 1,
+    tickVolume: 1,
   });
 });
 

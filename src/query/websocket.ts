@@ -151,6 +151,7 @@ import { SymbolQuoteBatch } from './symbolQuoteBatch';
 // Import visual-frame scheduler (`requestAnimationFrame` + post-paint scheduling) for smooth 60fps UI updates
 import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
+import { deferUntilAndroidKeyboardGlideSettled } from '../ui/components/androidKeyboardGlideState';
 
 // Maximum age in milliseconds for a quote snapshot to be considered fresh
 const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
@@ -383,7 +384,7 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
         .filter(([, entryVal]) => {
           if (!entryVal || typeof entryVal !== 'object' || Array.isArray(entryVal)) return false;
           const candidate = entryVal as Record<string, unknown>;
-          return 'bid' in candidate || 'ask' in candidate || 'Bid' in candidate || 'Ask' in candidate || 'volume' in candidate || 'tick_volume' in candidate;
+          return 'bid' in candidate || 'ask' in candidate || 'Bid' in candidate || 'Ask' in candidate || 'volume' in candidate || 'tick_volume' in candidate || 'tickVolume' in candidate || 'tick_count' in candidate || 'tickCount' in candidate || 'ticks' in candidate || 'real_volume' in candidate || 'realVolume' in candidate;
         })
         .map(([entryKey, entryVal]) => ({ symbol: entryKey, ...(entryVal as Record<string, unknown>) }));
       if (mapEntries.length > 0) {
@@ -411,6 +412,8 @@ const publishQuoteTickToSharedStores = (tick: QuoteTickEvent): void => {
     ...(tick.open !== undefined ? { open: tick.open } : {}),
     ...(tick.spread !== undefined ? { spread: tick.spread } : {}),
     ...(tick.volume !== undefined ? { volume: tick.volume, volumeSource: 'backend' as const } : {}),
+    ...(tick.tickVolume !== undefined ? { tickVolume: tick.tickVolume } : {}),
+    ...(tick.realVolume !== undefined ? { realVolume: tick.realVolume } : {}),
     ...(tick.digits !== undefined ? { digits: tick.digits } : {}),
     ...(tick.digits !== undefined ? { digitsSource: 'backend' as const } : {}),
     ...(tick.point !== undefined ? { point: tick.point } : {}),
@@ -1051,6 +1054,9 @@ function useOrrnnDemoPublicLiveSymbolQuote(
     // Commits the latest ref snapshot into React state if it differs from the current state
     const commit = () => {
       commitTimerRef.current = null;
+      if (deferUntilAndroidKeyboardGlideSettled(commit)) {
+        return;
+      }
       const next = quoteRef.current;
       setQuote((current) =>
         areQuoteSnapshotsEqual(current, next) ? current : next,
@@ -1185,6 +1191,14 @@ export function useLiveSymbolQuote(
       if (typeof isMarketOrderBurstActive === 'function' && isMarketOrderBurstActive()) {
         quoteCommitTimerRef.current = setTimeout(commit, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
         (quoteCommitTimerRef.current as { unref?: () => void }).unref?.();
+        return;
+      }
+
+      if (deferUntilAndroidKeyboardGlideSettled(() => {
+        if (scheduledCommitProvenanceRef.current !== null) {
+          commit();
+        }
+      })) {
         return;
       }
 
@@ -1428,6 +1442,14 @@ export function useLiveSymbolQuotes(
       if (typeof isMarketOrderBurstActive === 'function' && isMarketOrderBurstActive()) {
         commitTimerRef.current = setTimeout(commit, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
         (commitTimerRef.current as { unref?: () => void }).unref?.();
+        return;
+      }
+
+      if (deferUntilAndroidKeyboardGlideSettled(() => {
+        if (scheduledCommitProvenanceRef.current !== null) {
+          commit();
+        }
+      })) {
         return;
       }
 

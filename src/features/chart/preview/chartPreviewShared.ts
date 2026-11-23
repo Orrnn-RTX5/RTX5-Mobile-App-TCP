@@ -20,6 +20,11 @@
 import { isStructurallyValidCandle } from '../../../domain/candles/core/candles';
 import { ChartColorsConfig, type ChartVisualType } from '../../../state/userPreferences';
 import { mapCandlesToRTX5CustomCandlestickData } from '../../../domain/candles/rendering/customCandlestickSeries';
+import {
+  getDisplayVolume,
+  resolveVolumeBarColors,
+  type ChartVolumeSettings,
+} from '../../../domain/candles/rendering/chartVolume';
 import { buildRenkoBricks } from '../../../domain/candles/renko';
 
 // The chart type of a preview: the same list the main chart uses (candles, hollow, line, area,
@@ -44,6 +49,9 @@ export type PreviewSourceCandle = {
   low: number;
   close: number;
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
+  closed?: boolean;
 };
 
 /**
@@ -99,23 +107,32 @@ export const withAlpha = (color: string | undefined, alpha: number): string => {
  * minValue gives tiny volumes a minimum height so they stay visible.
  */
 export const buildVolumeDatum = (
-  candle: Pick<PreviewSourceCandle, 'time' | 'open' | 'close' | 'volume'>,
-  colors: Pick<ChartColorsConfig, 'candlesUptrend' | 'candlesDowntrend'>,
-  isActive: boolean = false,
+  candle: Pick<PreviewSourceCandle, 'time' | 'open' | 'close' | 'volume' | 'tickVolume' | 'realVolume'>,
+  colors: Partial<ChartColorsConfig> & Pick<ChartColorsConfig, 'candlesUptrend' | 'candlesDowntrend'>,
+  _isActive: boolean = false,
   minValue?: number,
+  options?: {
+    volumeSettings?: Partial<ChartVolumeSettings>;
+    chartType?: PreviewChartType | string;
+  },
 ) => {
-  // Volume of the candle; missing or negative counts as 0.
-  const rawValue = Math.max(Number(candle.volume ?? 0), 0);
+  const rawValue = options?.volumeSettings
+    ? getDisplayVolume(candle, options.volumeSettings)
+    : getDisplayVolume(candle, { showTickVolumes: true, showRealVolumes: false });
   const value = typeof minValue === 'number' ? Math.max(minValue, rawValue) : rawValue;
 
-  // A candle that closed at or above its open counts as rising.
+  if (!Number.isFinite(value) || value <= 0) {
+    return { time: candle.time } as { time: number; value?: number; color?: string };
+  }
+
+  const resolvedColors = resolveVolumeBarColors(colors, options?.chartType ?? 'candles');
   const baseColor =
-    candle.close >= candle.open ? colors.candlesUptrend : colors.candlesDowntrend;
+    candle.close >= candle.open ? resolvedColors.upColor : resolvedColors.downColor;
 
   return {
     time: candle.time,
     value,
-    color: withAlpha(baseColor, isActive ? 0.78 : 0.32),
+    color: baseColor,
   };
 };
 
@@ -158,8 +175,17 @@ export const mapPreviewCandles = (
       time: item.time,
       value: item.close,
       open: item.open,
+      high: item.high,
+      low: item.low,
       close: item.close,
-      volume: item.volume,
+      volume: item.volume ?? 0,
+      ...('tickVolume' in item && typeof item.tickVolume === 'number' && Number.isFinite(item.tickVolume)
+        ? { tickVolume: item.tickVolume }
+        : {}),
+      ...('realVolume' in item && typeof item.realVolume === 'number' && Number.isFinite(item.realVolume)
+        ? { realVolume: item.realVolume }
+        : {}),
+      ...('closed' in item && typeof item.closed === 'boolean' ? { closed: item.closed } : {}),
     }));
   }
 
@@ -199,5 +225,7 @@ export const getLastPreviewCandleSignature = (candles: PreviewSourceCandle[]) =>
     last.low,
     last.close,
     last.volume ?? 0,
+    last.tickVolume ?? '',
+    last.realVolume ?? '',
   ].join('|');
 };

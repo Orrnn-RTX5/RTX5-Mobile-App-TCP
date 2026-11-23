@@ -38,7 +38,8 @@ import type {
 
 // Built-in chart color scheme presets selectable in the "Schema & Colors" UI screen.
 export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custom'>, { label: string; colors: ChartColorsConfig }> = {
-  // Preset 1: Classic dark terminal palette with emerald green uptrend and red downtrend candles.
+  // Preset 1: MT5-matched default terminal palette with MT5 teal-green uptrend (`#26A69A`),
+  // coral-red downtrend (`#EF5350`), and MT5 slate-gray dashed grid (`#3B4047`).
   green_on_black: {
     // Human-readable title rendered on the preset card in the Schema & Colors screen.
     label: 'Green on Black',
@@ -49,26 +50,26 @@ export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custo
       // UI: White price-scale, time-scale, and crosshair label text (`#FFFFFF`).
       foreground: '#FFFFFF',
 
-      // UI: Subtle translucent white grid lines on the dark chart canvas.
-      grid: 'rgba(255,255,255,0.18)',
+      // UI: MT5-matched slate-gray dashed grid lines (`#3B4047`) on the dark chart canvas.
+      grid: '#3B4047',
 
-      // UI: Bullish (up) candle body & border color (emerald green `#10B981`).
-      candlesUptrend: '#10B981',
+      // UI: Bullish (up) candle body & border color (MT5 teal-green `#26A69A`).
+      candlesUptrend: '#26A69A',
 
-      // UI: Bearish (down) candle body & border color (red `#EF4444`).
-      candlesDowntrend: '#EF4444',
+      // UI: Bearish (down) candle body & border color (MT5 coral-red `#EF5350`).
+      candlesDowntrend: '#EF5350',
 
       // UI: Inner fill color of hollow candles (matches the dark `#121212` canvas).
       hollowBody: '#121212',
 
       // UI: Bullish OHLC bar color (linked to `candlesUptrend`).
-      barsUptrend: '#10B981',
+      barsUptrend: '#26A69A',
 
       // UI: Bearish OHLC bar color (linked to `candlesDowntrend`).
-      barsDowntrend: '#EF4444',
+      barsDowntrend: '#EF5350',
 
-      // UI: Line and Area chart stroke color (`#10B981`).
-      lineBody: '#10B981',
+      // UI: Line and Area chart stroke color (`#26A69A`).
+      lineBody: '#26A69A',
     },
   },
 
@@ -83,8 +84,8 @@ export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custo
       // UI: Deep slate axis text and crosshair labels (`#0F172A`).
       foreground: '#0F172A',
 
-      // UI: Soft dark grid lines (`rgba(0,0,0,0.09)`) visible against a white canvas.
-      grid: 'rgba(0,0,0,0.09)',
+      // UI: Crisp MT5-style light grid lines (`rgba(100,116,139,0.28)`) visible against a white canvas.
+      grid: 'rgba(100,116,139,0.28)',
 
       // UI: Bullish (up) candle body & border color (royal blue `#2563EB`).
       candlesUptrend: '#2563EB',
@@ -117,8 +118,8 @@ export const CHART_COLOR_SCHEME_PRESETS: Record<Exclude<ChartColorScheme, 'custo
       // UI: White axis text and crosshair labels (`#FFFFFF`).
       foreground: '#FFFFFF',
 
-      // UI: Subtle translucent white grid lines on the dark chart canvas.
-      grid: 'rgba(255,255,255,0.18)',
+      // UI: MT5-matched slate-gray dashed grid lines (`#3B4047`) on the dark chart canvas.
+      grid: '#3B4047',
 
       // UI: Bullish (up) candle body & border color (bright yellow `#FACC15`).
       candlesUptrend: '#FACC15',
@@ -332,8 +333,11 @@ const BUILTIN_STRUCTURAL_VALUES: Record<keyof StructuralChartColors, Set<string>
     'rgba(255,255,255,0.06)',
     'rgba(255,255,255,0.15)',
     'rgba(255,255,255,0.18)',
+    'rgba(0,0,0,0.09)',
+    'rgba(100,116,139,0.28)',
     'rgba(15,23,42,0.12)',
     'rgba(15,23,42,0.16)',
+    '#3B4047',
     DEFAULT_CHART_COLORS.grid,
     CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.grid,
     CHART_COLOR_SCHEME_PRESETS.black_on_white.colors.grid,
@@ -365,6 +369,27 @@ export function resolveChartColorsForTheme(
 
   // Clone into a mutable result object.
   const resolvedColors = { ...mergedColors };
+
+  // Auto-upgrade legacy persisted default `green_on_black` candle/bar/line colors
+  // (`#10B981` / `#EF4444`) to MT5's exact default palette (`#26A69A` / `#EF5350`)
+  // so existing installs get MT5 candles immediately over OTA without altering custom picks.
+  if (!chartColorScheme || chartColorScheme === 'green_on_black') {
+    if (normalizeStructuralChartColor(resolvedColors.candlesUptrend) === '#10b981') {
+      resolvedColors.candlesUptrend = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.candlesUptrend;
+    }
+    if (normalizeStructuralChartColor(resolvedColors.candlesDowntrend) === '#ef4444') {
+      resolvedColors.candlesDowntrend = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.candlesDowntrend;
+    }
+    if (normalizeStructuralChartColor(resolvedColors.barsUptrend) === '#10b981') {
+      resolvedColors.barsUptrend = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.barsUptrend;
+    }
+    if (normalizeStructuralChartColor(resolvedColors.barsDowntrend) === '#ef4444') {
+      resolvedColors.barsDowntrend = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.barsDowntrend;
+    }
+    if (normalizeStructuralChartColor(resolvedColors.lineBody) === '#10b981') {
+      resolvedColors.lineBody = CHART_COLOR_SCHEME_PRESETS.green_on_black.colors.lineBody;
+    }
+  }
 
   // Existing installations retain the former default in saved preferences.
   // Default TP/SL accents follow the app theme; other custom picks stay intact.
@@ -455,8 +480,8 @@ export const DEFAULT_CHART_DISPLAY_SETTINGS: ChartDisplaySettings = {
   // UI: Render vertical dashed session/period boundary lines on the chart canvas.
   periodSeparators: true,
 
-  // UI: Render tick-volume histogram bars at the bottom of the chart when the volume pane is enabled.
-  showTickVolumes: true,
+  // UI: Hide tick-volume histogram bars by default until enabled in Chart Preferences, Quick Menu, or Indicators.
+  showTickVolumes: false,
 
   // UI: Hide real exchange volume histogram by default (most FX symbols use tick volume).
   showRealVolumes: false,

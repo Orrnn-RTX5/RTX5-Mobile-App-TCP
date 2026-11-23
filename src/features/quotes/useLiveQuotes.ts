@@ -36,7 +36,11 @@
 // diagnostics, and the snapshot helpers from the files next to this one.
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { apiClient } from '../../api/apiClient';
-import { extractBackendQuoteVolume, normalizeQuoteTickPayload } from '../../api/ws/quoteTickNormalizer';
+import {
+  extractBackendQuoteVolume,
+  extractBackendQuoteVolumeFields,
+  normalizeQuoteTickPayload,
+} from '../../api/ws/quoteTickNormalizer';
 import { quotesWsService, type QuoteTickEvent } from '../../api/ws/quotesSocket';
 import { orrnnDemoPublicMarketSocket } from '../../api/ws/orrnnDemoPublicMarketSocket';
 import {
@@ -64,6 +68,7 @@ import { subscribeQuoteSnapshotReconcile } from '../../market/quoteSnapshotRecon
 import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { subscribePublicQuoteInvalidation } from '../../state/publicQuoteAvailability';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
+import { deferUntilAndroidKeyboardGlideSettled, isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
 import { registerExecutionQuoteReader } from '../../market/executionQuoteSource';
 import { markQuoteSnapshotUnavailable, QuoteSnapshotContinuity } from './quoteSnapshotContinuity';
 import {
@@ -116,7 +121,13 @@ const pauseResumeListeners = new Set<() => void>();
 
 // Memory-only, session-scoped backend volumes received before a symbol's first priced tick lands.
 // Cleared immediately on scope/session change or runtime reset.
-const pendingBackendVolumeBySymbol = new Map<string, number>();
+type PendingBackendVolume = {
+  volume: number;
+  tickVolume?: number;
+  realVolume?: number;
+};
+
+const pendingBackendVolumeBySymbol = new Map<string, PendingBackendVolume>();
 
 // Wait about one screen frame (16 ms) before telling screens, so many ticks become one redraw.
 const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 16;
@@ -335,7 +346,10 @@ const flushPendingNotifications = (): void => {
   }
 
   // A pause is active: keep the list and wait until the pause ends.
-  if (snapshotNotificationPauseDepth > 0) {
+  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
+    if (isAndroidKeyboardGlidePaused()) {
+      deferUntilAndroidKeyboardGlideSettled(flushPendingNotifications);
+    }
     return;
   }
 
@@ -440,8 +454,11 @@ subscribePublicQuoteInvalidation(symbol => {
 // timer.
 const scheduleSymbolNotification = (symbol: string, immediate = false): void => {
   // A pause is active: just remember the symbol. It is announced when the pause ends.
-  if (snapshotNotificationPauseDepth > 0) {
+  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
     pendingNotifySymbols.add(symbol);
+    if (isAndroidKeyboardGlidePaused()) {
+      deferUntilAndroidKeyboardGlideSettled(flushPendingNotifications);
+    }
     return;
   }
 
@@ -642,7 +659,12 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
       .find((value) => value !== undefined);
 
     if (pendingVol !== undefined) {
-      effectiveTick = { ...tick, volume: pendingVol };
+      effectiveTick = {
+        ...tick,
+        volume: pendingVol.volume,
+        ...(pendingVol.tickVolume === undefined ? {} : { tickVolume: pendingVol.tickVolume }),
+        ...(pendingVol.realVolume === undefined ? {} : { realVolume: pendingVol.realVolume }),
+      };
       for (const key of getSnapshotKeys(symbol)) {
         const candidateScoped = scopeQuoteSnapshotKey(key);
         if (candidateScoped) pendingBackendVolumeBySymbol.delete(candidateScoped);
@@ -728,6 +750,8 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
       changePct: update.changePct,
       spread: update.spread,
       volume: update.volume,
+      ...(update.tickVolume !== undefined ? { tickVolume: update.tickVolume } : {}),
+      ...(update.realVolume !== undefined ? { realVolume: update.realVolume } : {}),
       digits: update.digits,
 
       // Mark it as REST data that may not be used to place an order, and as lower quality.
@@ -759,6 +783,8 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
 
     // Volume is marked as coming from the server, which is the only trusted source of volume.
     ...(update.volume !== undefined ? { volume: update.volume, volumeSource: 'backend' as const } : {}),
+    ...(update.tickVolume !== undefined ? { tickVolume: update.tickVolume } : {}),
+    ...(update.realVolume !== undefined ? { realVolume: update.realVolume } : {}),
     ...(update.digits !== undefined ? { digits: update.digits } : {}),
 
     // The same "REST, not tradable, lower quality" flags in the shared trading state.
@@ -789,8 +815,15 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   );
 
   // Extract backend volume even when a volume-only REST row omits bid/ask.
+  const extractedFields = extractBackendQuoteVolumeFields(payload);
   const volume = normalizeQuoteVolume(
-    normalized.ok ? normalized.update.volume : extractBackendQuoteVolume(payload),
+    normalized.ok ? normalized.update.volume : (extractedFields.volume ?? extractBackendQuoteVolume(payload)),
+  );
+  const tickVolume = normalizeQuoteVolume(
+    normalized.ok ? normalized.update.tickVolume : extractedFields.tickVolume,
+  );
+  const realVolume = normalizeQuoteVolume(
+    normalized.ok ? normalized.update.realVolume : extractedFields.realVolume,
   );
   if (volume === undefined) {
     return;
@@ -829,10 +862,15 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   // If no priced snapshot exists yet, stash this exact session-scoped volume so the
   // next live tick for this symbol adopts it immediately.
   if (!previous) {
+    const pendingEntry: PendingBackendVolume = {
+      volume,
+      ...(tickVolume === undefined ? {} : { tickVolume }),
+      ...(realVolume === undefined ? {} : { realVolume }),
+    };
     for (const key of candidateKeys) {
       const candidateScoped = scopeQuoteSnapshotKey(key);
       if (candidateScoped) {
-        pendingBackendVolumeBySymbol.set(candidateScoped, volume);
+        pendingBackendVolumeBySymbol.set(candidateScoped, pendingEntry);
       }
     }
 
@@ -840,7 +878,12 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   }
 
   // The same server volume is already shown: skip, so the row does not redraw for nothing.
-  if (previous.volumeSource === 'backend' && normalizeQuoteVolume(previous.volume) === volume) {
+  if (
+    previous.volumeSource === 'backend' &&
+    normalizeQuoteVolume(previous.volume) === volume &&
+    (tickVolume === undefined || normalizeQuoteVolume(previous.tickVolume) === tickVolume) &&
+    (realVolume === undefined || normalizeQuoteVolume(previous.realVolume) === realVolume)
+  ) {
     return;
   }
 
@@ -849,6 +892,8 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   const nextSnapshot: LiveQuoteSnapshot = {
     ...previous,
     volume,
+    ...(tickVolume === undefined ? {} : { tickVolume }),
+    ...(realVolume === undefined ? {} : { realVolume }),
     volumeSource: 'backend',
     updateSeq: ++updateSeq,
   };
@@ -862,8 +907,92 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   // but never create a price-less quote from a volume-only update.
   const stateSymbol = normalized.ok ? (normalized.update.rawSymbol || normalized.update.symbol) : targetKey;
   if (useTradingState.getState().quotes[normalizeSymbol(stateSymbol)]) {
-    useTradingState.getState().setQuote(stateSymbol, { volume });
+    useTradingState.getState().setQuote(stateSymbol, {
+      volume,
+      ...(tickVolume === undefined ? {} : { tickVolume }),
+      ...(realVolume === undefined ? {} : { realVolume }),
+    });
   }
+};
+
+/**
+ * Applies a backend-sourced volume reading (e.g. from today's D1 candle or a
+ * session candle backfill) onto an existing session-scoped live quote snapshot
+ * without disturbing bid/ask prices or inventing prices for unquoted symbols.
+ */
+export const ingestLiveQuoteVolumeUpdate = (
+  requestedSymbol: string,
+  payload: { volume?: number; tickVolume?: number; realVolume?: number },
+  options?: { preferHigher?: boolean; allowReplacePositive?: boolean },
+): void => {
+  const tickVolume = normalizeQuoteVolume(payload.tickVolume);
+  const realVolume = normalizeQuoteVolume(payload.realVolume);
+  const directVolume = normalizeQuoteVolume(payload.volume);
+  const resolvedVolume =
+    (tickVolume !== undefined && tickVolume > 0 ? tickVolume : undefined) ??
+    (directVolume !== undefined && directVolume > 0 ? directVolume : undefined) ??
+    (realVolume !== undefined && realVolume > 0 ? realVolume : undefined) ??
+    tickVolume ??
+    directVolume ??
+    realVolume;
+
+  if (resolvedVolume === undefined) {
+    return;
+  }
+
+  const candidateKeys = getSnapshotKeys(requestedSymbol);
+  if (candidateKeys.length === 0) {
+    return;
+  }
+
+  let existing: LiveQuoteSnapshot | undefined;
+  for (const key of candidateKeys) {
+    const snap = ensureSnapshot(key);
+    if (snap) {
+      existing = snap;
+      break;
+    }
+  }
+
+  const prevVolume =
+    existing?.volumeSource === 'backend' ? normalizeQuoteVolume(existing.volume) : undefined;
+
+  if (
+    prevVolume !== undefined &&
+    prevVolume > 0 &&
+    !options?.allowReplacePositive &&
+    !options?.preferHigher
+  ) {
+    return;
+  }
+
+  const nextVolume =
+    options?.preferHigher && prevVolume !== undefined
+      ? Math.max(prevVolume, resolvedVolume)
+      : resolvedVolume;
+  const prevTickVolume =
+    existing?.volumeSource === 'backend' ? normalizeQuoteVolume(existing.tickVolume) : undefined;
+  const prevRealVolume =
+    existing?.volumeSource === 'backend' ? normalizeQuoteVolume(existing.realVolume) : undefined;
+  const nextTickVolume =
+    tickVolume === undefined
+      ? prevTickVolume
+      : options?.preferHigher
+        ? Math.max(prevTickVolume ?? prevVolume ?? 0, tickVolume)
+        : tickVolume;
+  const nextRealVolume =
+    realVolume === undefined
+      ? prevRealVolume
+      : options?.preferHigher
+        ? Math.max(prevRealVolume ?? 0, realVolume)
+        : realVolume;
+
+  ingestRestQuoteVolumeOnly(requestedSymbol, {
+    symbol: requestedSymbol,
+    volume: nextVolume,
+    ...(nextTickVolume === undefined ? {} : { tick_volume: nextTickVolume }),
+    ...(nextRealVolume === undefined ? {} : { real_volume: nextRealVolume }),
+  });
 };
 
 // The /quotes answer has come in several shapes over time. This turns any of them into a plain
@@ -907,7 +1036,7 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
         .filter(([, entryVal]) => {
           if (!entryVal || typeof entryVal !== 'object' || Array.isArray(entryVal)) return false;
           const candidate = entryVal as Record<string, unknown>;
-          return 'bid' in candidate || 'ask' in candidate || 'Bid' in candidate || 'Ask' in candidate || 'volume' in candidate || 'tick_volume' in candidate;
+          return 'bid' in candidate || 'ask' in candidate || 'Bid' in candidate || 'Ask' in candidate || 'volume' in candidate || 'tick_volume' in candidate || 'tickVolume' in candidate || 'tick_count' in candidate || 'tickCount' in candidate || 'ticks' in candidate || 'real_volume' in candidate || 'realVolume' in candidate;
         })
         .map(([entryKey, entryVal]) => ({ symbol: entryKey, ...(entryVal as Record<string, unknown>) }));
       if (mapEntries.length > 0) {
@@ -1408,6 +1537,18 @@ export function useLiveQuoteSnapshot(
 
           if (isMarketOrderBurstActive()) {
             notifyAtRenderCadence();
+            return;
+          }
+
+          if (deferUntilAndroidKeyboardGlideSettled(() => {
+            if (!cancelled) {
+              renderSnapshotRef.current = {
+                scopeKey: renderScopeKey,
+                value: resolveSnapshot(normalizedSymbol),
+              };
+              listener();
+            }
+          })) {
             return;
           }
 

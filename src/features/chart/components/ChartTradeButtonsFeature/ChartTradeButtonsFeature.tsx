@@ -34,7 +34,7 @@ import { resolveTradingLoginString } from '../../../../state/tradingLogin';
 import { useUserPreferences } from '../../../../state/userPreferences';
 import { preloadDeferredRouteModule } from '../../../../ui/components/DeferredRouteMount';
 import { prefetchOrderTicketData } from '../../../../utils/navigationPrefetch';
-import { formatTradeVolume, type TradeVolumeBounds } from '../../../../utils/tradeVolume';
+import { formatTradeVolume, sanitizeTradeVolumeDraft, type TradeVolumeBounds } from '../../../../utils/tradeVolume';
 import type { TradeSide } from '../../../../domain/tradeSide';
 import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
@@ -180,6 +180,369 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
   );
 });
 
+// Isolated, memoized center lot cell (down arrow, persistent numeric editor /
+// value button, up arrow, and committed visual overlay). Keeping this outside
+// `ChartTradeButtonsSessionScoped` prevents 60 fps live bid/ask quote commits
+// from re-rendering the focused lot TextInput while the user is typing.
+type ChartTradeLotSlotContentProps = {
+  isDark: boolean;
+  compactPane: boolean;
+  isLotEditing: boolean;
+  hasLotValueEditor: boolean;
+  hasLotPicker: boolean;
+  canUseDecreaseLotControl: boolean;
+  canUseIncreaseLotControl: boolean;
+  tradeControlsDisabled: boolean;
+  lotDraft?: string;
+  lotDisplayText: string;
+  lotInvalid: boolean;
+  lotInputRef?: React.RefObject<TextInput | null>;
+  onEditLot?: () => void;
+  handleLotCenterPress?: () => void;
+  handleLotCenterLongPress?: () => void;
+  handleDecreaseLotPress?: () => void;
+  handleIncreaseLotPress?: () => void;
+  onLotDraftChange?: (text: string) => void;
+  onLotDraftBlur?: () => void;
+  onLotDraftEndEditing?: (event: any) => void;
+  onLotDraftSubmit?: (event?: any) => void;
+  handleLotAccessoryApply: () => void;
+};
+
+const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
+  isDark,
+  compactPane,
+  isLotEditing,
+  hasLotValueEditor,
+  hasLotPicker,
+  canUseDecreaseLotControl,
+  canUseIncreaseLotControl,
+  tradeControlsDisabled,
+  lotDraft,
+  lotDisplayText,
+  lotInvalid,
+  lotInputRef,
+  onEditLot,
+  handleLotCenterPress,
+  handleLotCenterLongPress,
+  handleDecreaseLotPress,
+  handleIncreaseLotPress,
+  onLotDraftChange,
+  onLotDraftBlur,
+  onLotDraftEndEditing,
+  onLotDraftSubmit,
+  handleLotAccessoryApply,
+}: ChartTradeLotSlotContentProps) {
+  const themeStyles = isDark ? darkStyles : lightStyles;
+  const keepPersistentAndroidInput =
+    (Platform.OS === 'android' || Platform.OS === 'ios') && hasLotValueEditor;
+
+  // Keep native typing draft local to this memoized cell (<0.5ms per keystroke)
+  // on both Android and iOS so typing digits never triggers 42ms re-renders of
+  // 19k-line ChartScreen that would spill into the close glide when Done/Apply/Chart is tapped.
+  const [localAndroidDraft, setLocalAndroidDraft] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isLotEditing) {
+      setLocalAndroidDraft(null);
+    }
+  }, [isLotEditing, lotDisplayText]);
+
+  const handleAndroidDraftChange = React.useCallback(
+    (text: string) => {
+      const sanitized = sanitizeTradeVolumeDraft(text);
+      setLocalAndroidDraft(sanitized);
+      onLotDraftChange?.(sanitized);
+    },
+    [onLotDraftChange],
+  );
+
+  const androidInputValue =
+    localAndroidDraft !== null
+      ? localAndroidDraft
+      : isLotEditing
+        ? (lotDraft ?? lotDisplayText)
+        : lotDisplayText;
+
+  const inputStyle = React.useMemo(
+    () => [textBaseStyles.actionLotInput, themeStyles.actionLotInput],
+    [themeStyles.actionLotInput],
+  );
+
+  const androidInputStyle = React.useMemo(
+    () => [
+      textBaseStyles.actionLotInput,
+      themeStyles.actionLotInput,
+      lotInvalid && !isLotEditing && { color: INVALID_LOT_COLOR },
+    ],
+    [isLotEditing, lotInvalid, themeStyles.actionLotInput],
+  );
+
+  return (
+    <>
+      {/* Box with a border; blue bottom line while typing; picker border color when a picker exists. */}
+      <View
+        style={[
+          baseStyles.actionLotControl,
+          themeStyles.actionLotControl,
+          isLotEditing && baseStyles.actionLotControlEditing,
+          hasLotPicker && themeStyles.actionLotControlPicker,
+        ]}
+      >
+        {/* Down arrow button: smaller lot. Dimmed and disabled when it cannot be used. */}
+        <Pressable
+          style={[
+            baseStyles.actionLotAdjustButton,
+            compactPane && baseStyles.actionLotAdjustButtonCompact,
+            (!canUseDecreaseLotControl || tradeControlsDisabled) && baseStyles.actionLotAdjustButtonDisabled,
+          ]}
+          onPress={handleDecreaseLotPress}
+          disabled={!canUseDecreaseLotControl || tradeControlsDisabled}
+          accessibilityState={{ disabled: !canUseDecreaseLotControl || tradeControlsDisabled }}
+          accessibilityLabel="Decrease lot"
+          testID="chart-trade-lot-decrease-button"
+          hitSlop={LOT_ADJUST_HIT_SLOP}
+          activateOnPressIn
+        >
+          {/* Down arrow icon. Kept permanently visible on Android (zero mount/unmount during IME glide);
+              hidden on iOS when not typing because the committed overlay draws it on top. */}
+          <Ionicons
+            name="chevron-down"
+            size={12}
+            style={[
+              themeStyles.actionLotAdjustIcon,
+              { marginLeft: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
+              (!canUseDecreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
+              !keepPersistentAndroidInput && !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
+            ]}
+          />
+        </Pressable>
+
+        {/* Center lot value / inline numeric editor. On Android, keep the
+            decimal-pad TextInput persistently mounted and ALWAYS visible
+            (opacity 1, caretHidden=false) under a transparent tap/long-press
+            overlay so tapping focuses synchronously on frame 0 with ZERO React
+            setState, ZERO Fabric ShadowTree commits mid-glide, ZERO duplicate
+            showSoftInput(), and ZERO IME detachment on close (no QWERTY flash). */}
+        {keepPersistentAndroidInput ? (
+          <View style={baseStyles.actionLotCenterSlot}>
+            <View style={baseStyles.actionLotInputWrap}>
+              <TextInput
+                ref={lotInputRef}
+                style={androidInputStyle}
+                value={androidInputValue}
+                onFocus={onEditLot}
+                onChangeText={handleAndroidDraftChange}
+                onBlur={onLotDraftBlur}
+                onEndEditing={onLotDraftEndEditing}
+                keyboardType="decimal-pad"
+                keyboardAppearance={isDark ? 'dark' : 'light'}
+                returnKeyType="done"
+                blurOnSubmit={false}
+                autoFocus={Platform.OS === 'ios' && isLotEditing}
+                selectTextOnFocus
+                showSoftInputOnFocus
+                caretHidden={false}
+                underlineColorAndroid="transparent"
+                importantForAutofill="no"
+                autoComplete="off"
+                autoCorrect={false}
+                spellCheck={false}
+                onSubmitEditing={onLotDraftSubmit}
+                inputAccessoryViewID={Platform.OS === 'ios' ? IOS_LOT_INPUT_ACCESSORY_ID : undefined}
+                placeholder=""
+              />
+            </View>
+
+            {/* iPhone & iPad: persistently register the native Apply accessory bar above the decimal pad so frame-0 focus attaches it immediately. */}
+            {Platform.OS === 'ios' ? (
+              <InputAccessoryView nativeID={IOS_LOT_INPUT_ACCESSORY_ID}>
+                <View style={[baseStyles.actionLotKeyboardAccessory, themeStyles.actionLotKeyboardAccessory]}>
+                  <Pressable
+                    style={baseStyles.actionLotKeyboardAccessoryButton}
+                    onPress={handleLotAccessoryApply}
+                    accessibilityRole="button"
+                    accessibilityLabel="Apply lot"
+                    testID="chart-trade-lot-ios-apply-button"
+                  >
+                    <Text style={textBaseStyles.actionLotKeyboardAccessoryButtonText}>Apply</Text>
+                  </Pressable>
+                </View>
+              </InputAccessoryView>
+            ) : null}
+
+            <View
+              pointerEvents={isLotEditing ? 'none' : 'auto'}
+              style={baseStyles.actionLotPillOverlay}
+            >
+              <Pressable
+                style={baseStyles.actionLotPill}
+                onPress={handleLotCenterPress}
+                onLongPress={handleLotCenterLongPress}
+                disabled={tradeControlsDisabled || isLotEditing}
+                accessibilityState={{ disabled: tradeControlsDisabled || isLotEditing }}
+                accessibilityLabel="Edit lot"
+                testID="chart-trade-lot-value-button"
+                hitSlop={LOT_VALUE_HIT_SLOP}
+                activateOnPressIn
+              />
+            </View>
+          </View>
+        ) : isLotEditing ? (
+          <>
+            <View style={baseStyles.actionLotInputWrap}>
+              {/* Lot text field: decimal keyboard, selects all text and opens the keyboard at once. */}
+              <TextInput
+                ref={lotInputRef}
+                style={inputStyle}
+                value={lotDraft}
+                onChangeText={onLotDraftChange}
+                onBlur={onLotDraftBlur}
+                onEndEditing={onLotDraftEndEditing}
+                keyboardType="decimal-pad"
+                returnKeyType="done"
+                selectTextOnFocus
+                autoFocus
+                showSoftInputOnFocus
+                caretHidden={false}
+                onSubmitEditing={onLotDraftSubmit}
+
+                // On iPhone, link the field to the "Apply" bar below.
+                inputAccessoryViewID={Platform.OS === 'ios' ? IOS_LOT_INPUT_ACCESSORY_ID : undefined}
+                placeholder=""
+              />
+            </View>
+
+            {/* iPhone only: a bar above the keyboard with an "Apply" button (the number keyboard has
+                no Done key). */}
+            {Platform.OS === 'ios' ? (
+              <InputAccessoryView nativeID={IOS_LOT_INPUT_ACCESSORY_ID}>
+                <View style={[baseStyles.actionLotKeyboardAccessory, themeStyles.actionLotKeyboardAccessory]}>
+                  <Pressable
+                    style={baseStyles.actionLotKeyboardAccessoryButton}
+                    onPress={handleLotAccessoryApply}
+                    accessibilityRole="button"
+                    accessibilityLabel="Apply lot"
+                    testID="chart-trade-lot-ios-apply-button"
+                  >
+                    <Text style={textBaseStyles.actionLotKeyboardAccessoryButtonText}>Apply</Text>
+                  </Pressable>
+                </View>
+              </InputAccessoryView>
+            ) : null}
+          </>
+        ) : (
+          <Pressable
+            style={baseStyles.actionLotPill}
+            onPress={handleLotCenterPress}
+            onLongPress={handleLotCenterLongPress}
+            disabled={tradeControlsDisabled}
+            accessibilityState={{ disabled: tradeControlsDisabled }}
+            accessibilityLabel="Edit lot"
+            testID="chart-trade-lot-value-button"
+            hitSlop={LOT_VALUE_HIT_SLOP}
+            activateOnPressIn
+          >
+            {/* Lot value text; red when the typed lot is invalid. */}
+            <Text
+              style={[
+                textBaseStyles.actionLotValue,
+                themeStyles.actionLotValue,
+                lotInvalid && { color: INVALID_LOT_COLOR },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {lotDisplayText}
+            </Text>
+          </Pressable>
+        )}
+
+        {/* Up arrow button: bigger lot. Dimmed and disabled when it cannot be used. */}
+        <Pressable
+          style={[
+            baseStyles.actionLotAdjustButton,
+            compactPane && baseStyles.actionLotAdjustButtonCompact,
+            (!canUseIncreaseLotControl || tradeControlsDisabled) && baseStyles.actionLotAdjustButtonDisabled,
+          ]}
+          onPress={handleIncreaseLotPress}
+          disabled={!canUseIncreaseLotControl || tradeControlsDisabled}
+          accessibilityState={{ disabled: !canUseIncreaseLotControl || tradeControlsDisabled }}
+          accessibilityLabel="Increase lot"
+          testID="chart-trade-lot-increase-button"
+          hitSlop={LOT_ADJUST_HIT_SLOP}
+          activateOnPressIn
+        >
+          {/* Up arrow icon, kept visible on Android (zero mount/unmount mid-glide); hidden on iOS when not typing. */}
+          <Ionicons
+            name="chevron-up"
+            size={12}
+            style={[
+              themeStyles.actionLotAdjustIcon,
+              { marginRight: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
+              (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
+              !keepPersistentAndroidInput && !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
+            ]}
+          />
+        </Pressable>
+      </View>
+
+      {/* When not typing (non-Android), draw the arrows and lot value again on top, as a picture only (it
+          ignores touches; the real buttons are underneath). On Android, the persistent TextInput and
+          chevrons stay visible permanently so opening/closing never mounts or unmounts 6 Fabric views. */}
+      {!keepPersistentAndroidInput && !isLotEditing ? (
+        <View
+          pointerEvents="none"
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          style={baseStyles.actionLotCommittedOverlay}
+        >
+          {/* Left part of the overlay: the down arrow, dimmed when it cannot be used. */}
+          <View style={[
+            baseStyles.actionLotCommittedIconBox,
+            compactPane && baseStyles.actionLotCommittedIconBoxCompact,
+          ]}>
+            <Ionicons
+              name="chevron-down"
+              size={12}
+              style={[
+                themeStyles.actionLotAdjustIcon,
+                { marginLeft: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
+                (!canUseDecreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
+              ]}
+            />
+          </View>
+
+          {/* The lot value; red when invalid. */}
+          <Text
+            style={[textBaseStyles.actionLotValue, baseStyles.actionLotCommittedValue, themeStyles.actionLotValue, lotInvalid && { color: INVALID_LOT_COLOR }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {lotDisplayText}
+          </Text>
+
+          {/* Right part of the overlay: the up arrow, dimmed when it cannot be used. */}
+          <View style={[
+            baseStyles.actionLotCommittedIconBox,
+            compactPane && baseStyles.actionLotCommittedIconBoxCompact,
+          ]}>
+            <Ionicons
+              name="chevron-up"
+              size={12}
+              style={[
+                themeStyles.actionLotAdjustIcon,
+                { marginRight: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
+                (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
+              ]}
+            />
+          </View>
+        </View>
+      ) : null}
+    </>
+  );
+});
+
 /**
  * The chart Buy / Sell bar (see the file note above). Buy/Sell buttons stay
  * visible even for read-only (investor) logins — tapping Buy or Sell triggers
@@ -212,6 +575,7 @@ export const ChartTradeButtons = React.memo(function ChartTradeButtons(
 // The real trade bar for one account and symbol.
 const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSessionScoped({
   symbol,
+  displayDecimals,
   lotSize,
   volumeBounds,
   onTradeResult,
@@ -366,8 +730,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // Price texts; "---" when there is no price at all.
   const hasDisplayBid = Number.isFinite(displayBid) && displayBid > 0;
   const hasDisplayAsk = Number.isFinite(displayAsk) && displayAsk > 0;
-  const formattedBid = hasDisplayBid ? formatBackendPrice(displayBid) : '---';
-  const formattedAsk = hasDisplayAsk ? formatBackendPrice(displayAsk) : '---';
+  const formattedBid = hasDisplayBid ? formatBackendPrice(displayBid, '---', displayDecimals) : '---';
+  const formattedAsk = hasDisplayAsk ? formatBackendPrice(displayAsk, '---', displayDecimals) : '---';
 
   // Lot text. An invalid typed lot is shown as the user typed it (in red, below).
   const formattedLotSize = formatTradeVolume(lotSize, volumeBounds);
@@ -404,9 +768,15 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const canUseIncreaseLotControl = canOpenIncreaseLotPicker || canIncreaseLot;
 
   // Tap on the lot value: edit it, or open the picker to type a value. A long press opens the
-  // picker.
+  // picker. Memoized so 60 fps bid/ask ticks do not re-render ChartTradeLotSlotContent.
+  const handleLotCenterFallbackPicker = React.useMemo(
+    () => (lotPickerAction ? () => lotPickerAction('absolute') : undefined),
+    [lotPickerAction],
+  );
   const handleLotCenterPress = lotEditorAction ?? (lotPickerAction ? () => lotPickerAction('absolute') : undefined);
-  const handleLotCenterLongPress = lotPickerAction ? () => lotPickerAction('absolute') : undefined;
+  const memoizedLotCenterPress = lotEditorAction ?? handleLotCenterFallbackPicker;
+  const handleLotCenterLongPress = handleLotCenterFallbackPicker;
+  void handleLotCenterPress;
 
   // What the down arrow does on tap: step down, open the picker in "smaller" mode, or nothing.
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
@@ -484,151 +854,6 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   // red and Buy is always blue.
   const sellTileColor = sellColor;
   const buyTileColor = buyColor;
-
-  // The lot box: down arrow, the lot value (or a text field while typing), up arrow. It is built
-  // once here and placed in the layout below.
-  const lotControl = (
-    // Box with a border; blue bottom line while typing; picker border color when a picker exists.
-    <View
-      style={[
-        baseStyles.actionLotControl,
-        themeStyles.actionLotControl,
-        isLotEditing && baseStyles.actionLotControlEditing,
-        typeof lotPickerAction === 'function' && themeStyles.actionLotControlPicker,
-      ]}
-    >
-      {/* Down arrow button: smaller lot. Dimmed and disabled when it cannot be used. */}
-      <Pressable
-        style={[
-          baseStyles.actionLotAdjustButton,
-          compactPane && baseStyles.actionLotAdjustButtonCompact,
-          (!canUseDecreaseLotControl || tradeControlsDisabled) && baseStyles.actionLotAdjustButtonDisabled,
-        ]}
-        onPress={handleDecreaseLotPress}
-        disabled={!canUseDecreaseLotControl || tradeControlsDisabled}
-        accessibilityState={{ disabled: !canUseDecreaseLotControl || tradeControlsDisabled }}
-        accessibilityLabel="Decrease lot"
-        testID="chart-trade-lot-decrease-button"
-        hitSlop={LOT_ADJUST_HIT_SLOP}
-        activateOnPressIn
-      >
-        {/* Down arrow icon. It is hidden here when not typing, because a copy is drawn in the
-            overlay further below. */}
-        <Ionicons
-          name="chevron-down"
-          size={12}
-          style={[
-            themeStyles.actionLotAdjustIcon,
-            { marginLeft: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
-            (!canUseDecreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-            !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
-          ]}
-        />
-      </Pressable>
-
-      {/* While typing a lot size: a number field and, on iPhone, an "Apply" bar over the keyboard. */}
-      {isLotEditing ? (
-        <>
-          <View style={baseStyles.actionLotInputWrap}>
-            {/* Lot text field: decimal keyboard, selects all text and opens the keyboard at once. */}
-            <TextInput
-              ref={lotInputRef}
-              style={[textBaseStyles.actionLotInput, themeStyles.actionLotInput]}
-              value={lotDraft}
-              onChangeText={onLotDraftChange}
-              onBlur={onLotDraftBlur}
-              onEndEditing={onLotDraftEndEditing}
-              keyboardType="decimal-pad"
-              returnKeyType="done"
-              selectTextOnFocus
-              autoFocus
-              showSoftInputOnFocus
-              caretHidden={false}
-              onSubmitEditing={onLotDraftSubmit}
-
-              // On iPhone, link the field to the "Apply" bar below.
-              inputAccessoryViewID={Platform.OS === 'ios' ? IOS_LOT_INPUT_ACCESSORY_ID : undefined}
-              placeholder={formattedLotSize}
-              placeholderTextColor="#94A3B8"
-            />
-          </View>
-
-          {/* iPhone only: a bar above the keyboard with an "Apply" button (the number keyboard has
-              no Done key). */}
-          {Platform.OS === 'ios' ? (
-            <InputAccessoryView nativeID={IOS_LOT_INPUT_ACCESSORY_ID}>
-              <View style={[baseStyles.actionLotKeyboardAccessory, themeStyles.actionLotKeyboardAccessory]}>
-                <Pressable
-                  style={baseStyles.actionLotKeyboardAccessoryButton}
-                  onPress={handleLotAccessoryApply}
-                  accessibilityRole="button"
-                  accessibilityLabel="Apply lot"
-                  testID="chart-trade-lot-ios-apply-button"
-                >
-                  <Text style={textBaseStyles.actionLotKeyboardAccessoryButtonText}>Apply</Text>
-                </Pressable>
-              </View>
-            </InputAccessoryView>
-          ) : null}
-        </>
-
-      // Not typing: the lot value as a button (tap to edit, long press to open the picker).
-      ) : (
-        <Pressable
-          style={baseStyles.actionLotPill}
-          onPress={handleLotCenterPress}
-          onLongPress={handleLotCenterLongPress}
-          disabled={tradeControlsDisabled}
-          accessibilityState={{ disabled: tradeControlsDisabled }}
-          accessibilityLabel="Edit lot"
-          testID="chart-trade-lot-value-button"
-          hitSlop={LOT_VALUE_HIT_SLOP}
-          activateOnPressIn
-        >
-          {/* Lot value text; red when the typed lot is invalid. */}
-          <Text
-            style={[
-              textBaseStyles.actionLotValue,
-              themeStyles.actionLotValue,
-              lotInvalid && { color: INVALID_LOT_COLOR },
-            ]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-                >
-            {lotDisplayText}
-          </Text>
-        </Pressable>
-      )}
-
-      {/* Up arrow button: bigger lot. Dimmed and disabled when it cannot be used. */}
-      <Pressable
-        style={[
-          baseStyles.actionLotAdjustButton,
-          compactPane && baseStyles.actionLotAdjustButtonCompact,
-          (!canUseIncreaseLotControl || tradeControlsDisabled) && baseStyles.actionLotAdjustButtonDisabled,
-        ]}
-        onPress={handleIncreaseLotPress}
-        disabled={!canUseIncreaseLotControl || tradeControlsDisabled}
-        accessibilityState={{ disabled: !canUseIncreaseLotControl || tradeControlsDisabled }}
-        accessibilityLabel="Increase lot"
-        testID="chart-trade-lot-increase-button"
-        hitSlop={LOT_ADJUST_HIT_SLOP}
-        activateOnPressIn
-      >
-        {/* Up arrow icon, hidden here when not typing (the overlay copy is shown instead). */}
-        <Ionicons
-          name="chevron-up"
-          size={12}
-          style={[
-            themeStyles.actionLotAdjustIcon,
-            { marginRight: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
-            (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-            !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
-          ]}
-        />
-      </Pressable>
-    </View>
-  );
 
   // A side is "busy" while its order is on its way; the tile then gets a light border.
   // Keep labels, prices and touch targets stable during direct market dispatch.
@@ -748,62 +973,32 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
         </Pressable>
       </View>
 
-      {/* Lot box slot in the middle (narrower in compact mode). */}
+      {/* Lot box slot in the middle (narrower in compact mode). Memoized so 60 fps quote ticks never re-render the focused TextInput. */}
       <View style={[baseStyles.actionLotSlot, compactPane && baseStyles.actionLotSlotCompact, themeStyles.actionLotSlot, { height: footerRowHeight }]}>
-        {lotControl}
-
-        {/* When not typing, draw the arrows and lot value again on top, as a picture only (it
-            ignores touches; the real buttons are underneath). This keeps the text centered and
-            stable. */}
-        {!isLotEditing ? (
-          <View
-            pointerEvents="none"
-            accessible={false}
-            importantForAccessibility="no-hide-descendants"
-            style={baseStyles.actionLotCommittedOverlay}
-          >
-            {/* Left part of the overlay: the down arrow, dimmed when it cannot be used. */}
-            <View style={[
-              baseStyles.actionLotCommittedIconBox,
-              compactPane && baseStyles.actionLotCommittedIconBoxCompact,
-            ]}>
-              <Ionicons
-                name="chevron-down"
-                size={12}
-                style={[
-                  themeStyles.actionLotAdjustIcon,
-                  { marginLeft: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
-                  (!canUseDecreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-                ]}
-              />
-            </View>
-
-            {/* The lot value; red when invalid. */}
-            <Text
-              style={[textBaseStyles.actionLotValue, baseStyles.actionLotCommittedValue, themeStyles.actionLotValue, lotInvalid && { color: INVALID_LOT_COLOR }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-                    >
-              {lotDisplayText}
-            </Text>
-
-            {/* Right part of the overlay: the up arrow, dimmed when it cannot be used. */}
-            <View style={[
-              baseStyles.actionLotCommittedIconBox,
-              compactPane && baseStyles.actionLotCommittedIconBoxCompact,
-            ]}>
-              <Ionicons
-                name="chevron-up"
-                size={12}
-                style={[
-                  themeStyles.actionLotAdjustIcon,
-                  { marginRight: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
-                  (!canUseIncreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-                ]}
-              />
-            </View>
-          </View>
-        ) : null}
+        <ChartTradeLotSlotContent
+          isDark={isDark}
+          compactPane={compactPane}
+          isLotEditing={isLotEditing}
+          hasLotValueEditor={hasLotValueEditor}
+          hasLotPicker={typeof lotPickerAction === 'function'}
+          canUseDecreaseLotControl={canUseDecreaseLotControl}
+          canUseIncreaseLotControl={canUseIncreaseLotControl}
+          tradeControlsDisabled={tradeControlsDisabled}
+          lotDraft={lotDraft}
+          lotDisplayText={lotDisplayText}
+          lotInvalid={lotInvalid}
+          lotInputRef={lotInputRef}
+          onEditLot={onEditLot}
+          handleLotCenterPress={memoizedLotCenterPress}
+          handleLotCenterLongPress={handleLotCenterLongPress}
+          handleDecreaseLotPress={handleDecreaseLotPress}
+          handleIncreaseLotPress={handleIncreaseLotPress}
+          onLotDraftChange={onLotDraftChange}
+          onLotDraftBlur={onLotDraftBlur}
+          onLotDraftEndEditing={onLotDraftEndEditing}
+          onLotDraftSubmit={onLotDraftSubmit}
+          handleLotAccessoryApply={handleLotAccessoryApply}
+        />
       </View>
 
       {/* BUY tile slot. */}

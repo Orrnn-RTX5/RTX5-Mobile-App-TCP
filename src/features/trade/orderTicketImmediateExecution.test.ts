@@ -176,7 +176,7 @@ test('margin/status previews cannot delay a valid ticket Buy/Sell request', asyn
     assert.equal(h.feedback[0].type, 'error', 'the broker still rejects invalid market/margin conditions');
   }
 
-  const availability = source.slice(source.indexOf('const tradePolicyErrors ='), source.indexOf('const pricePanelActionUnavailable'));
+  const availability = source.slice(source.indexOf('const tradePolicyErrors ='), source.indexOf('const tradeButtonActions:'));
   assert.doesNotMatch(availability, /marginFetching|marginReady|serverMargin|marketStatus|marketSymbols/);
   assert.doesNotMatch(handler!.getText(file), /marginReady|policyReady|setTimeout|calculateMargin|useMarketStatus/);
 });
@@ -248,12 +248,10 @@ test('one rejected request does not cancel or relabel the other concurrent order
 
 // Verify Buy/Sell pressables on OrderTicketScreen activate immediately on touch-start with zero press delay
 test('ticket market buttons activate on touch-down with no press delay', () => {
-  for (const action of ['sellTradeAction.side', 'buyTradeAction.side', 'action.side']) {
-    const start = source.indexOf(`onPress={() => { void handlePlaceOrder(${action}); }}`);
-    assert.ok(start > 0);
-    const props = source.slice(start, source.indexOf('latencyLabel=', start));
-    assert.match(props, /activateOnPressIn/);
-    assert.match(props, /activateOnTouchStart/);
-    assert.match(props, /unstable_pressDelay=\{0\}/);
-  }
+  const start = source.indexOf('onPress={() => { void handlePlaceOrder(action.side); }}');
+  assert.ok(start > 0);
+  const props = source.slice(start, source.indexOf('latencyLabel=', start));
+  assert.match(props, /activateOnPressIn/);
+  assert.match(props, /activateOnTouchStart/);
+  assert.match(props, /unstable_pressDelay=\{0\}/);
 });

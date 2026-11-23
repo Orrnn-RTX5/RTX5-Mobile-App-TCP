@@ -32,6 +32,7 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeLoginAccountStyles } from './loginAccountStyles';
 import { makeBrokerAccountStyles } from './brokerAccountStyles';
+import { useAutofillHighlightReset } from './autofillHighlightReset';
 
 // Inputs, visual mode flags, and action callbacks supplied by GuestFlowHost
 // (or by LoginAccountLaunchCover when rendered in display-only preview mode).
@@ -62,9 +63,16 @@ export function LoginAccountScreen(props: Props) {
 
   // Local UI state for password masking, broken-logo fallback, and scroll position tracking.
   const [showPassword, setShowPassword] = useState(false); const [logoFailed, setLogoFailed] = useState(false);
-  const scroll = useRef<ScrollView>(null); const passwordInput = useRef<TextInput>(null);
+  const scroll = useRef<ScrollView>(null); const identityInput = useRef<TextInput>(null); const passwordInput = useRef<TextInput>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const positions = useRef<Record<string, number>>({});
+  const autofillReset = useAutofillHighlightReset<'identity' | 'password'>({
+    fields: ['identity', 'password'],
+    values: { identity: props.identity, password: props.password },
+    disabled: props.busy || props.preview || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android' && !props.preview,
+    blurField: field => { (field === 'password' ? passwordInput : identityInput).current?.blur(); },
+  });
 
   // Clear any pending scroll delay timer when unmounting, and retry logo image if broker URL changes.
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
@@ -118,10 +126,37 @@ export function LoginAccountScreen(props: Props) {
     <Ionicons name={props.remember ? 'checkbox' : 'square-outline'} size={24} color={props.remember ? T.trading.buy.primary : T.textSub} /><Text style={styles.checkboxText}>{t(label)}</Text>
   </Pressable>;
 
-  const input = (key: 'identity' | 'password', style: any) => <TextInput ref={key === 'password' ? passwordInput : undefined} style={style} value={key === 'identity' ? props.identity : props.password} onChangeText={key === 'identity' ? props.onIdentityChange : props.onPasswordChange}
-    accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill="no" autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
-    secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
-    onFocus={() => focus(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />;
+  const input = (key: 'identity' | 'password', style: any) => {
+    const fieldValue = key === 'identity' ? props.identity : props.password;
+    const shieldStyle = autofillReset.getFieldShieldStyle(key);
+    const showFallbackCaret = autofillReset.showFieldFallbackCaret(key);
+
+    return <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+      {showFallbackCaret ? <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: T.accent }} /> : null}
+      <TextInput key={autofillReset.getFieldKey(key)} ref={key === 'password' ? passwordInput : identityInput} style={shieldStyle ? [style, shieldStyle] : style} value={fieldValue} onChangeText={next => {
+        if (key === 'identity') props.onIdentityChange(next); else props.onPasswordChange(next);
+        autofillReset.handleFieldChange(key, next);
+      }}
+        accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill="no" autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
+        secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
+        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => autofillReset.handleFieldBlur(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
+    </View>;
+  };
+
+  const webAutofillBg = props.variant === 'broker' ? (isDark ? T.glass2 : '#F8FAFC') : (isDark ? T.glass1 : '#FFFFFF');
+  const webAutofillStyle = Platform.OS === 'web' ? (
+    // @ts-ignore - Web only CSS override to remove browser autofill yellow/blue inset shadow
+    <style>{`
+      input:-webkit-autofill,
+      input:-webkit-autofill:hover,
+      input:-webkit-autofill:focus,
+      input:-webkit-autofill:active {
+        -webkit-box-shadow: 0 0 0 1000px ${webAutofillBg} inset !important;
+        -webkit-text-fill-color: ${T.text} !important;
+        transition: background-color 5000s ease-in-out 0s;
+      }
+    `}</style>
+  ) : null;
 
   // Layout 1: "Trading Account Required" bottom choice sheet shown when a guest
   // taps Buy/Sell, offering Create Demo Account, Login, or Keep without login.
@@ -171,6 +206,7 @@ export function LoginAccountScreen(props: Props) {
     const styles = brokerStyles;
 
     return <Screen><View style={styles.page}>
+      {webAutofillStyle}
       <View style={styles.header}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.iconBtn} onPress={props.onBack} hitSlop={15}><Ionicons name="arrow-back" size={26} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>{props.brokerName}</Text></View>
       <KeyboardAvoidingView style={styles.container} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
         <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
@@ -203,6 +239,7 @@ export function LoginAccountScreen(props: Props) {
   const styles = loginStyles;
 
   return <KeyboardAvoidingView style={styles.bg} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+    {webAutofillStyle}
     <View style={styles.headerRow}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.backBtn} onPress={props.onBack}><Ionicons name="arrow-back" size={24} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle}>{t('Login Account')}</Text></View>
     <ScrollView ref={scroll} style={styles.container} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
       <View style={styles.sectionTitleContainer}><Text style={styles.sectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.72}>{t('Sign in to your trading account')}</Text><Text style={styles.sectionSubtitle}>{t('Secure access to your broker workspace')}</Text></View>

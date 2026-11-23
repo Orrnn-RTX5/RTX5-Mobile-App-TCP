@@ -44,6 +44,7 @@ import {
   subscribeFeedHealth,
 } from '../market/feedHealthRuntime';
 import { interactionLifecycle } from '../utils/interactionLifecycle';
+import { deferUntilAndroidKeyboardGlideSettled } from '../ui/components/androidKeyboardGlideState';
 import {
   TCP_STATUS_FETCH_TIMEOUT_MS,
   TCP_STATUS_POLL_INTERVAL_MS,
@@ -324,6 +325,9 @@ let currentSnapshot: ConnectionLatencySnapshot = Object.freeze({
 });
 
 const notifyListeners = (): void => {
+  if (deferUntilAndroidKeyboardGlideSettled(notifyListeners)) {
+    return;
+  }
   listeners.forEach((listener) => {
     try {
       listener();

@@ -321,6 +321,46 @@ test('applyLiveQuoteTickToSnapshot uses backend volume only and does not invent 
 
   assert.equal(carriedBackendVolume?.volume, 0);
   assert.equal(carriedBackendVolume?.volumeSource, 'backend');
+
+  // Tick carrying tickVolume and realVolume preserves both across subsequent ticks omitting them.
+  const withSplitVolumes = applyLiveQuoteTickToSnapshot(
+    'EURUSD',
+    carriedBackendVolume,
+    {
+      symbol: 'EURUSD',
+      bid: 1.16348,
+      ask: 1.16368,
+      volume: 420,
+      tickVolume: 420,
+      realVolume: 18500,
+      digits: 5,
+      timestamp: 1777410004,
+      receivedAt: 1777410006000,
+    },
+    4,
+  );
+
+  assert.equal(withSplitVolumes?.volume, 420);
+  assert.equal(withSplitVolumes?.tickVolume, 420);
+  assert.equal(withSplitVolumes?.realVolume, 18500);
+
+  const carriedSplitVolumes = applyLiveQuoteTickToSnapshot(
+    'EURUSD',
+    withSplitVolumes,
+    {
+      symbol: 'EURUSD',
+      bid: 1.16349,
+      ask: 1.16369,
+      digits: 5,
+      timestamp: 1777410005,
+      receivedAt: 1777410007000,
+    },
+    5,
+  );
+
+  assert.equal(carriedSplitVolumes?.volume, 420);
+  assert.equal(carriedSplitVolumes?.tickVolume, 420);
+  assert.equal(carriedSplitVolumes?.realVolume, 18500);
 });
 
 // A price received 46 seconds ago is no longer "fresh", but it can still be shown on screen.

@@ -58,6 +58,12 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
+import { resolveQuoteDisplayDigits } from '../../utils/quoteSpread';
+import {
+  applyImmediateCloseBalanceDelta,
+  syncAuthoritativeAccountSummaryAfterClose,
+} from './closePositionFlow';
+import { isRenderablePositionSymbol } from '../../state/positionsMapper';
 import { safeRouterBack } from '../../utils/navigation';
 import { useTranslation } from '../../i18n/useTranslation';
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency';
@@ -400,6 +406,15 @@ export function ClosePositionScreen({
     });
 
     initialState.beginOptimisticClose(ticketId);
+    const optimisticDelta = typeof fallbackProfit === 'number' && Number.isFinite(fallbackProfit) ? fallbackProfit : 0;
+    const remainingAfterClose = usePositionsState
+      .getState()
+      .positions.filter((item) => isRenderablePositionSymbol(item.symbol)).length;
+    applyImmediateCloseBalanceDelta(optimisticDelta, {
+      remainingOpenPositions: remainingAfterClose,
+      cacheNamespace: actionProvenance.cacheNamespace,
+      accountLogin: resolvedLogin,
+    });
     setSubmitted(true);
     leaveScreen();
 
@@ -416,6 +431,24 @@ export function ClosePositionScreen({
         });
 
         state.finishOptimisticClose(ticketId);
+        if (typeof response?.profit === 'number' && Number.isFinite(response.profit)) {
+          const brokerSettledPnl =
+            response.profit +
+            (Number.isFinite(closeSnapshot.swap) ? closeSnapshot.swap : 0) +
+            (Number.isFinite(closeSnapshot.commission) ? (closeSnapshot.commission ?? 0) : 0);
+          const diff = brokerSettledPnl - optimisticDelta;
+          if (Math.abs(diff) >= 0.005) {
+            const remainingNow = usePositionsState
+              .getState()
+              .positions.filter((item) => isRenderablePositionSymbol(item.symbol)).length;
+            applyImmediateCloseBalanceDelta(diff, {
+              remainingOpenPositions: remainingNow,
+              cacheNamespace: actionProvenance.cacheNamespace,
+              accountLogin: resolvedLogin,
+            });
+          }
+        }
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin);
 
         // Invalidate cached queries right away and once more after 1.2s so delayed history/deal replicas catch up.
         void invalidateSessionQueryRoots(
@@ -426,6 +459,7 @@ export function ClosePositionScreen({
 
         setTimeout(() => {
           if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
+          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin);
           void invalidateSessionQueryRoots(
             appQueryClient,
             actionProvenance.cacheNamespace,
@@ -441,6 +475,15 @@ export function ClosePositionScreen({
         if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
         const feedback = classifyTradingError(error, { action: 'close-position' });
         usePositionsState.getState().rollbackOptimisticClose(closeSnapshot);
+        const remainingNow = usePositionsState
+          .getState()
+          .positions.filter((item) => isRenderablePositionSymbol(item.symbol)).length;
+        applyImmediateCloseBalanceDelta(-optimisticDelta, {
+          remainingOpenPositions: remainingNow,
+          cacheNamespace: actionProvenance.cacheNamespace,
+          accountLogin: resolvedLogin,
+        });
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin);
         setCloseError(formatTradingErrorFeedback(feedback));
         Alert.alert(feedback.title, feedback.message);
       })
@@ -526,8 +569,25 @@ export function ClosePositionScreen({
 
           <View style={styles.divider} />
 
-          <MetricRow label={t('Open Price')} value={formatBackendPrice(position.openPrice)} styles={styles} muted />
-          <MetricRow label={t('Current Price')} value={formatBackendPrice(livePrice)} styles={styles} />
+          <MetricRow
+            label={t('Open Price')}
+            value={formatBackendPrice(
+              position.openPrice,
+              '--',
+              resolveQuoteDisplayDigits(position.symbol, livePrice || position.openPrice, executableQuote?.digits, executableQuote?.point),
+            )}
+            styles={styles}
+            muted
+          />
+          <MetricRow
+            label={t('Current Price')}
+            value={formatBackendPrice(
+              livePrice,
+              '--',
+              resolveQuoteDisplayDigits(position.symbol, livePrice || position.openPrice, executableQuote?.digits, executableQuote?.point),
+            )}
+            styles={styles}
+          />
           <View style={styles.pnlBlock}>
             <Text style={styles.pnlLabel}>{t('Floating P/L')}</Text>
             <Text style={[styles.pnlValue, livePnl < 0 ? styles.negative : livePnl > 0 ? styles.positive : null]}>

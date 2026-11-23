@@ -15,6 +15,7 @@
 // =============================================================================
 
 import { create } from 'zustand';
+import { installAndroidKeyboardGlideCoalescedSubscribe } from './storeBurstCoalescer';
 import {
   captureActiveBrokerSession,
   subscribeActiveBrokerSession,
@@ -62,131 +63,134 @@ export interface ConnectionTelemetryState {
   resetBrokerTelemetry: () => void;
 }
 
-export const useConnectionTelemetryStore = create<ConnectionTelemetryState>((set) => ({
-  connectionState: 'disconnected',
-  isStale: false,
-  isOnline: true,
+export const useConnectionTelemetryStore = create<ConnectionTelemetryState>((set, _get, api) => (
+  installAndroidKeyboardGlideCoalescedSubscribe(api),
+  {
+    connectionState: 'disconnected',
+    isStale: false,
+    isOnline: true,
 
-  tcpStatus: null,
-  tcpStatusFetchedAt: null,
+    tcpStatus: null,
+    tcpStatusFetchedAt: null,
 
-  wsLastLatencyMs: 0,
-  wsAverageLatencyMs: 0,
-  wsLatencyMeasuredAt: null,
-  wsLatencySamples: [],
+    wsLastLatencyMs: 0,
+    wsAverageLatencyMs: 0,
+    wsLatencyMeasuredAt: null,
+    wsLatencySamples: [],
 
-  tradeApiState: 'ready',
-  accountStreamState: 'polling',
+    tradeApiState: 'ready',
+    accountStreamState: 'polling',
 
-  setConnectionState: (connectionState) =>
-    set((prev) => {
-      const effectiveState: ConnectionState = prev.isOnline ? connectionState : 'offline';
-      if (prev.connectionState === effectiveState) return prev;
-      return { connectionState: effectiveState };
-    }),
+    setConnectionState: (connectionState) =>
+      set((prev) => {
+        const effectiveState: ConnectionState = prev.isOnline ? connectionState : 'offline';
+        if (prev.connectionState === effectiveState) return prev;
+        return { connectionState: effectiveState };
+      }),
 
-  setStale: (isStale) =>
-    set((prev) => (prev.isStale === isStale ? prev : { isStale })),
+    setStale: (isStale) =>
+      set((prev) => (prev.isStale === isStale ? prev : { isStale })),
 
-  setOnline: (isOnline) =>
-    set((prev) => {
-      if (prev.isOnline === isOnline) {
-        if (!isOnline && prev.connectionState !== 'offline') {
-          return { connectionState: 'offline', tcpStatus: null, tcpStatusFetchedAt: null };
+    setOnline: (isOnline) =>
+      set((prev) => {
+        if (prev.isOnline === isOnline) {
+          if (!isOnline && prev.connectionState !== 'offline') {
+            return { connectionState: 'offline', tcpStatus: null, tcpStatusFetchedAt: null };
+          }
+          return prev;
         }
-        return prev;
-      }
 
-      if (!isOnline) {
-        // Immediately hide any frozen RTT when device goes offline.
+        if (!isOnline) {
+          // Immediately hide any frozen RTT when device goes offline.
+          return {
+            isOnline: false,
+            connectionState: 'offline',
+            isStale: false,
+            tcpStatus: null,
+            tcpStatusFetchedAt: null,
+            wsLastLatencyMs: 0,
+            wsAverageLatencyMs: 0,
+            wsLatencyMeasuredAt: null,
+            wsLatencySamples: [],
+          };
+        }
+
         return {
-          isOnline: false,
-          connectionState: 'offline',
-          isStale: false,
-          tcpStatus: null,
-          tcpStatusFetchedAt: null,
-          wsLastLatencyMs: 0,
-          wsAverageLatencyMs: 0,
-          wsLatencyMeasuredAt: null,
-          wsLatencySamples: [],
+          isOnline: true,
+          connectionState: prev.connectionState === 'offline' ? 'reconnecting' : prev.connectionState,
         };
-      }
+      }),
 
-      return {
-        isOnline: true,
-        connectionState: prev.connectionState === 'offline' ? 'reconnecting' : prev.connectionState,
-      };
-    }),
+    setTcpStatus: (tcpStatus, fetchedAt = Date.now()) =>
+      set((prev) => {
+        if (!prev.isOnline) return prev;
+        const connected = tcpStatus.connected !== false;
+        const nextConnectionState: ConnectionState =
+          connected && (prev.connectionState === 'disconnected' || prev.connectionState === 'connecting')
+            ? 'connected'
+            : prev.connectionState;
 
-  setTcpStatus: (tcpStatus, fetchedAt = Date.now()) =>
-    set((prev) => {
-      if (!prev.isOnline) return prev;
-      const connected = tcpStatus.connected !== false;
-      const nextConnectionState: ConnectionState =
-        connected && (prev.connectionState === 'disconnected' || prev.connectionState === 'connecting')
-          ? 'connected'
-          : prev.connectionState;
+        return {
+          tcpStatus,
+          tcpStatusFetchedAt: fetchedAt,
+          connectionState: nextConnectionState,
+        };
+      }),
 
-      return {
-        tcpStatus,
-        tcpStatusFetchedAt: fetchedAt,
-        connectionState: nextConnectionState,
-      };
-    }),
+    clearTcpStatus: () =>
+      set((prev) => (
+        prev.tcpStatus === null && prev.tcpStatusFetchedAt === null
+          ? prev
+          : { tcpStatus: null, tcpStatusFetchedAt: null }
+      )),
 
-  clearTcpStatus: () =>
-    set((prev) => (
-      prev.tcpStatus === null && prev.tcpStatusFetchedAt === null
-        ? prev
-        : { tcpStatus: null, tcpStatusFetchedAt: null }
-    )),
+    recordWsLatency: (latencyMs, measuredAt = Date.now()) =>
+      set((prev) => {
+        if (!prev.isOnline || !Number.isFinite(latencyMs) || latencyMs < 0) return prev;
+        const clampedMs = Math.max(0.1, Number(latencyMs.toFixed(2)));
+        const samples = [...prev.wsLatencySamples, clampedMs].slice(-MAX_WS_LATENCY_SAMPLES);
+        const avg = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+        return {
+          wsLastLatencyMs: clampedMs,
+          wsAverageLatencyMs: Number(avg.toFixed(2)),
+          wsLatencyMeasuredAt: measuredAt,
+          wsLatencySamples: samples,
+          connectionState: prev.connectionState === 'offline' ? 'offline' : 'connected',
+        };
+      }),
 
-  recordWsLatency: (latencyMs, measuredAt = Date.now()) =>
-    set((prev) => {
-      if (!prev.isOnline || !Number.isFinite(latencyMs) || latencyMs < 0) return prev;
-      const clampedMs = Math.max(0.1, Number(latencyMs.toFixed(2)));
-      const samples = [...prev.wsLatencySamples, clampedMs].slice(-MAX_WS_LATENCY_SAMPLES);
-      const avg = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-      return {
-        wsLastLatencyMs: clampedMs,
-        wsAverageLatencyMs: Number(avg.toFixed(2)),
-        wsLatencyMeasuredAt: measuredAt,
-        wsLatencySamples: samples,
-        connectionState: prev.connectionState === 'offline' ? 'offline' : 'connected',
-      };
-    }),
+    resetWsLatency: () =>
+      set((prev) => (
+        prev.wsLastLatencyMs === 0 && prev.wsLatencyMeasuredAt === null && prev.wsLatencySamples.length === 0
+          ? prev
+          : {
+            wsLastLatencyMs: 0,
+            wsAverageLatencyMs: 0,
+            wsLatencyMeasuredAt: null,
+            wsLatencySamples: [],
+          }
+      )),
 
-  resetWsLatency: () =>
-    set((prev) => (
-      prev.wsLastLatencyMs === 0 && prev.wsLatencyMeasuredAt === null && prev.wsLatencySamples.length === 0
-        ? prev
-        : {
-          wsLastLatencyMs: 0,
-          wsAverageLatencyMs: 0,
-          wsLatencyMeasuredAt: null,
-          wsLatencySamples: [],
-        }
-    )),
+    setTradeApiState: (tradeApiState) =>
+      set((prev) => (prev.tradeApiState === tradeApiState ? prev : { tradeApiState })),
 
-  setTradeApiState: (tradeApiState) =>
-    set((prev) => (prev.tradeApiState === tradeApiState ? prev : { tradeApiState })),
+    setAccountStreamState: (accountStreamState) =>
+      set((prev) => (prev.accountStreamState === accountStreamState ? prev : { accountStreamState })),
 
-  setAccountStreamState: (accountStreamState) =>
-    set((prev) => (prev.accountStreamState === accountStreamState ? prev : { accountStreamState })),
-
-  resetBrokerTelemetry: () =>
-    set((prev) => ({
-      connectionState: prev.isOnline ? 'connecting' : 'offline',
-      isStale: false,
-      tcpStatus: null,
-      tcpStatusFetchedAt: null,
-      wsLastLatencyMs: 0,
-      wsAverageLatencyMs: 0,
-      wsLatencyMeasuredAt: null,
-      wsLatencySamples: [],
-      accountStreamState: 'polling',
-    })),
-}));
+    resetBrokerTelemetry: () =>
+      set((prev) => ({
+        connectionState: prev.isOnline ? 'connecting' : 'offline',
+        isStale: false,
+        tcpStatus: null,
+        tcpStatusFetchedAt: null,
+        wsLastLatencyMs: 0,
+        wsAverageLatencyMs: 0,
+        wsLatencyMeasuredAt: null,
+        wsLatencySamples: [],
+        accountStreamState: 'polling',
+      })),
+  }
+));
 
 // Keep broker/account isolation automatic: switching broker, switching account,
 // or logging out immediately clears stored TCP wire status & WS latency.

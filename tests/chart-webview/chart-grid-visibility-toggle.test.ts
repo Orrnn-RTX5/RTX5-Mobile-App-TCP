@@ -239,8 +239,8 @@ test('the WebView grid layer hides and restores in place', () => {
   assert.equal(h.context.movingVerticalGridVisible, true);
   assert.equal(h.gridLayer.style.display, 'block');
 
-  // 360px / 56px vertical guides + the measured horizontal guide rows.
-  assert.equal(h.gridLines().length, 14);
+  // 360px / 32px vertical guides + dynamic 28px horizontal guide rows starting at 28px.
+  assert.equal(h.gridLines().length, 33);
   assert.ok(h.gridLines().every((line) => line.attributes.stroke === DARK_GRID));
 
   // Hide Grid: the layer is emptied synchronously, with no frame of delay.
@@ -255,7 +255,7 @@ test('the WebView grid layer hides and restores in place', () => {
   h.runtime.applyMovingVerticalGridColor(LIGHT_GRID);
   h.flushFrames();
   assert.equal(h.gridLayer.style.display, 'block');
-  assert.equal(h.gridLines().length, 14);
+  assert.equal(h.gridLines().length, 33);
   assert.ok(h.gridLines().every((line) => line.attributes.stroke === LIGHT_GRID));
 });
 
@@ -263,7 +263,7 @@ test('the visual-theme bridge toggles the grid without rebuilding the chart', ()
   const h = harness();
   h.runtime.applyMovingVerticalGridColor(DARK_GRID);
   h.flushFrames();
-  assert.equal(h.gridLines().length, 14);
+  assert.equal(h.gridLines().length, 33);
 
   assert.equal(h.runtime.applyChartVisualTheme(themePayload('transparent')), true);
   h.flushFrames();
@@ -281,7 +281,7 @@ test('the visual-theme bridge toggles the grid without rebuilding the chart', ()
   h.flushFrames();
   assert.deepEqual(h.errors, []);
   assert.equal(h.context.movingVerticalGridVisible, true);
-  assert.equal(h.gridLines().length, 14);
+  assert.equal(h.gridLines().length, 33);
   assert.ok(h.gridLines().every((line) => line.attributes.stroke === DARK_GRID));
   assert.deepEqual(h.rebuilds, [], 'showing the grid must not tear down or re-initialize the chart');
   assert.equal(h.context.lastInitHostOptions.customColors.grid, DARK_GRID);

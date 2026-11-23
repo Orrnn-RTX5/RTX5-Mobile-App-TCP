@@ -56,16 +56,39 @@ export const CANDLE_LOW_KEYS = ['low', 'Low', 'LOW', 'l', 'L'] as const;
 // Candidate property names inspected when extracting a candle's `close` price.
 export const CANDLE_CLOSE_KEYS = ['close', 'Close', 'CLOSE', 'c', 'C'] as const;
 
-// Candidate property names inspected when extracting a candle's tick/trade `volume`.
-export const CANDLE_VOLUME_KEYS = [
+// Candidate property names inspected when extracting a candle's `tickVolume`.
+export const CANDLE_TICK_VOLUME_KEYS = [
+  'tick_volume',
+  'tickVolume',
+  'tick_count',
+  'tickCount',
+  'ticks',
+  'TICK_VOLUME',
+  'TICK_COUNT',
+] as const;
+
+// Candidate property names inspected when extracting a candle's `realVolume`.
+export const CANDLE_REAL_VOLUME_KEYS = [
+  'real_volume',
+  'realVolume',
+  'REAL_VOLUME',
+] as const;
+
+// Candidate property names inspected when extracting a candle's legacy `volume`.
+export const CANDLE_LEGACY_VOLUME_KEYS = [
   'volume',
   'Volume',
   'VOLUME',
   'vol',
-  'tickVolume',
-  'tick_volume',
   'v',
   'V',
+] as const;
+
+// Candidate property names inspected when extracting any candle volume field.
+export const CANDLE_VOLUME_KEYS = [
+  ...CANDLE_TICK_VOLUME_KEYS,
+  ...CANDLE_LEGACY_VOLUME_KEYS,
+  ...CANDLE_REAL_VOLUME_KEYS,
 ] as const;
 
 // Candidate property names inspected when extracting a candle payload's instrument symbol.
@@ -239,8 +262,238 @@ export const pickNormalizedTimeframe = (
   record: ObjectRecord | null | undefined,
 ): Timeframe | null => normalizeTimeframeStrict(pickFirst(record, CANDLE_TIMEFRAME_KEYS));
 
-// Extracts and coerces the primitive OHLCV and timestamp fields from a raw candle record.
-export const extractCandlePrimitiveFields = (record: ObjectRecord) => {
+// Resolves canonical `volume`, `tickVolume`, and `realVolume` from candidate numeric inputs.
+// Sets `volume` to the first finite number > 0 in `[tickVolume, legacyVolume, realVolume]`,
+// otherwise `tickVolume ?? legacyVolume ?? realVolume ?? 0`.
+export const resolveCandleVolumeFields = (
+  tickVolumeCandidate: unknown,
+  legacyVolumeCandidate: unknown,
+  realVolumeCandidate: unknown,
+): { volume: number; tickVolume?: number; realVolume?: number } => {
+  const tickVolume = toNonNegativeFiniteNumber(tickVolumeCandidate) ?? undefined;
+  const legacyVolume = toNonNegativeFiniteNumber(legacyVolumeCandidate) ?? undefined;
+  const realVolume = toNonNegativeFiniteNumber(realVolumeCandidate) ?? undefined;
+
+  let volume: number | undefined;
+  for (const candidate of [tickVolume, legacyVolume, realVolume]) {
+    if (candidate !== undefined && Number.isFinite(candidate) && candidate > 0) {
+      volume = candidate;
+      break;
+    }
+  }
+
+  if (volume === undefined) {
+    volume = tickVolume ?? legacyVolume ?? realVolume ?? 0;
+  }
+
+  return {
+    volume,
+    ...(tickVolume !== undefined ? { tickVolume } : {}),
+    ...(realVolume !== undefined ? { realVolume } : {}),
+  };
+};
+
+// Extracts `volume`, `tickVolume`, and `realVolume` from either a record or an array tuple.
+// For array tuples: index 5 is `volume` / `tick_volume`, and index 7 is `real_volume`.
+export const extractCandleVolumeFields = (
+  source: ObjectRecord | readonly unknown[],
+): { volume: number; tickVolume?: number; realVolume?: number } => {
+  if (Array.isArray(source)) {
+    const tupleTickOrLegacy = source.length > 5 ? source[5] : undefined;
+    const tupleReal = source.length > 7 ? source[7] : undefined;
+    return resolveCandleVolumeFields(tupleTickOrLegacy, tupleTickOrLegacy, tupleReal);
+  }
+
+  const record = source as ObjectRecord;
+  return resolveCandleVolumeFields(
+    pickFirst(record, CANDLE_TICK_VOLUME_KEYS),
+    pickFirst(record, CANDLE_LEGACY_VOLUME_KEYS),
+    pickFirst(record, CANDLE_REAL_VOLUME_KEYS),
+  );
+};
+
+// Decodes 64-byte little-endian binary candle records.
+// Layout per 64-byte record:
+//   [0..7]   timestamp (Int64LE or Float64LE — seconds or ms)
+//   [8..15]  open (Float64LE)
+//   [16..23] high (Float64LE)
+//   [24..31] low (Float64LE)
+//   [32..39] close (Float64LE)
+//   [40..47] realVolume / volume (Float64LE)
+//   [48..55] reserved / spread / extra (Float64LE)
+//   [56..59] tickVolume (Uint32LE)
+//   [60]     flags (bit 0 = closed: `(bytes[offset + 60] & 0x01) !== 0`)
+export const BINARY_CANDLE_RECORD_BYTES = 64;
+
+const readBinaryInt64LE = (view: DataView, offset: number): number => {
+  if (typeof view.getBigInt64 === 'function') {
+    return Number(view.getBigInt64(offset, true));
+  }
+
+  const lo = view.getUint32(offset, true);
+  const hi = view.getInt32(offset + 4, true);
+  return lo + hi * 4294967296;
+};
+
+export const decodeBinaryCandle64At = (
+  bytes: Uint8Array,
+  offset: number,
+): Candle | null => {
+  if (offset < 0 || offset + BINARY_CANDLE_RECORD_BYTES > bytes.byteLength) {
+    return null;
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset + offset, BINARY_CANDLE_RECORD_BYTES);
+  const rawInt64Time = readBinaryInt64LE(view, 0);
+  const rawFloat64Time = view.getFloat64(0, true);
+  const time =
+    normalizeTimestampToSeconds(rawInt64Time) ??
+    normalizeTimestampToSeconds(rawFloat64Time);
+
+  const open = view.getFloat64(8, true);
+  const high = view.getFloat64(16, true);
+  const low = view.getFloat64(24, true);
+  const close = view.getFloat64(32, true);
+  const rawRealOrLegacyVolume = view.getFloat64(40, true);
+  const tickVolume = view.getUint32(56, true);
+  const closed = (bytes[offset + 60] & 0x01) !== 0;
+
+  const realVolume =
+    Number.isFinite(rawRealOrLegacyVolume) && rawRealOrLegacyVolume >= 0
+      ? rawRealOrLegacyVolume
+      : undefined;
+  const resolvedVolumes = resolveCandleVolumeFields(tickVolume, realVolume, realVolume);
+
+  return createSanitizedCandle({
+    time,
+    open: Number.isFinite(open) ? open : null,
+    high: Number.isFinite(high) ? high : null,
+    low: Number.isFinite(low) ? low : null,
+    close: Number.isFinite(close) ? close : null,
+    volume: resolvedVolumes.volume,
+    tickVolume: resolvedVolumes.tickVolume,
+    realVolume: resolvedVolumes.realVolume,
+    closed,
+  });
+};
+
+export const decodeBinaryCandles64 = (
+  buffer: ArrayBuffer | Uint8Array,
+): Candle[] => {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  const count = Math.floor(bytes.byteLength / BINARY_CANDLE_RECORD_BYTES);
+  const candles: Candle[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const candle = decodeBinaryCandle64At(bytes, index * BINARY_CANDLE_RECORD_BYTES);
+    if (candle) {
+      candles.push(candle);
+    }
+  }
+
+  return candles;
+};
+
+// Aggregates lower-timeframe candles (e.g. M1) into a target higher timeframe (e.g. M5, M15, H1),
+// summing `volume`, `tickVolume`, and `realVolume` across all source candles in each bucket.
+export const aggregateCandlesToTimeframe = (
+  candles: readonly Candle[],
+  targetTimeframe: string,
+): Candle[] => {
+  const normalizedTarget = normalizeTimeframeStrict(targetTimeframe);
+  if (!normalizedTarget || candles.length === 0) {
+    return [];
+  }
+
+  const sorted = candles
+    .filter(validateCandle)
+    .slice()
+    .sort((left, right) => left.time - right.time);
+
+  const buckets = new Map<number, Candle>();
+  for (const source of sorted) {
+    const bucketTime = getBucketStart(source.time, normalizedTarget);
+    if (bucketTime === null) {
+      continue;
+    }
+
+    const existing = buckets.get(bucketTime);
+    if (!existing) {
+      buckets.set(bucketTime, {
+        time: bucketTime,
+        open: source.open,
+        high: source.high,
+        low: source.low,
+        close: source.close,
+        volume: Number.isFinite(source.volume) ? Math.max(0, source.volume) : 0,
+        ...(typeof source.tickVolume === 'number' && Number.isFinite(source.tickVolume)
+          ? { tickVolume: Math.max(0, source.tickVolume) }
+          : {}),
+        ...(typeof source.realVolume === 'number' && Number.isFinite(source.realVolume)
+          ? { realVolume: Math.max(0, source.realVolume) }
+          : {}),
+        ...(typeof source.closed === 'boolean' ? { closed: source.closed } : {}),
+      });
+      continue;
+    }
+
+    const nextVolume =
+      (Number.isFinite(existing.volume) ? existing.volume : 0) +
+      (Number.isFinite(source.volume) ? Math.max(0, source.volume) : 0);
+    const hasTickVolume =
+      typeof existing.tickVolume === 'number' || typeof source.tickVolume === 'number';
+    const nextTickVolume = hasTickVolume
+      ? (existing.tickVolume ?? 0) + (source.tickVolume ?? 0)
+      : undefined;
+    const hasRealVolume =
+      typeof existing.realVolume === 'number' || typeof source.realVolume === 'number';
+    const nextRealVolume = hasRealVolume
+      ? (existing.realVolume ?? 0) + (source.realVolume ?? 0)
+      : undefined;
+    const nextClosed =
+      typeof existing.closed === 'boolean' || typeof source.closed === 'boolean'
+        ? Boolean(existing.closed !== false && source.closed === true)
+        : undefined;
+
+    buckets.set(bucketTime, {
+      time: bucketTime,
+      open: existing.open,
+      high: Math.max(existing.high, source.high),
+      low: Math.min(existing.low, source.low),
+      close: source.close,
+      volume: nextVolume,
+      ...(nextTickVolume !== undefined ? { tickVolume: nextTickVolume } : {}),
+      ...(nextRealVolume !== undefined ? { realVolume: nextRealVolume } : {}),
+      ...(nextClosed !== undefined ? { closed: nextClosed } : {}),
+    });
+  }
+
+  return Array.from(buckets.values()).sort((left, right) => left.time - right.time);
+};
+
+// Extracts and coerces the primitive OHLCV and timestamp fields from a raw candle record or array tuple.
+export const extractCandlePrimitiveFields = (source: ObjectRecord | readonly unknown[]) => {
+  if (Array.isArray(source)) {
+    const time = normalizeTimestampToSeconds(source[0]);
+    const open = toFiniteNumber(source[1]);
+    const high = toFiniteNumber(source[2]);
+    const low = toFiniteNumber(source[3]);
+    const close = toFiniteNumber(source[4]);
+    const volumes = extractCandleVolumeFields(source);
+
+    return {
+      time,
+      open,
+      high,
+      low,
+      close,
+      volume: volumes.volume,
+      ...(volumes.tickVolume !== undefined ? { tickVolume: volumes.tickVolume } : {}),
+      ...(volumes.realVolume !== undefined ? { realVolume: volumes.realVolume } : {}),
+    };
+  }
+
+  const record = source as ObjectRecord;
+
   // Normalize timestamp to Unix seconds.
   const time = normalizeTimestampToSeconds(pickFirst(record, CANDLE_TIME_KEYS));
 
@@ -250,10 +503,19 @@ export const extractCandlePrimitiveFields = (record: ObjectRecord) => {
   const low = toFiniteNumber(pickFirst(record, CANDLE_LOW_KEYS));
   const close = toFiniteNumber(pickFirst(record, CANDLE_CLOSE_KEYS));
 
-  // Parse volume as a non-negative finite number, defaulting to `0` when omitted.
-  const volume = toNonNegativeFiniteNumber(pickFirst(record, CANDLE_VOLUME_KEYS)) ?? 0;
+  // Resolve tickVolume, realVolume, and legacy volume according to canonical priority.
+  const volumes = extractCandleVolumeFields(record);
 
-  return { time, open, high, low, close, volume };
+  return {
+    time,
+    open,
+    high,
+    low,
+    close,
+    volume: volumes.volume,
+    ...(volumes.tickVolume !== undefined ? { tickVolume: volumes.tickVolume } : {}),
+    ...(volumes.realVolume !== undefined ? { realVolume: volumes.realVolume } : {}),
+  };
 };
 
 // Constructs a validated `Candle` from candidate numeric fields, returning `null` if any required field is null or violates OHLC geometry.
@@ -265,6 +527,9 @@ export const createSanitizedCandle = (
     low: number | null;
     close: number | null;
     volume?: number | null;
+    tickVolume?: number | null;
+    realVolume?: number | null;
+    closed?: boolean;
   },
 ): Candle | null => {
   const { time, open, high, low, close } = fields;
@@ -286,16 +551,27 @@ export const createSanitizedCandle = (
     return null;
   }
 
-  // Assemble the canonical `Candle` object with a finite numeric `volume` (defaulting to `0`).
+  // Assemble the canonical `Candle` object with finite volume fields.
+  const tickVolume =
+    typeof fields.tickVolume === 'number' && Number.isFinite(fields.tickVolume) && fields.tickVolume >= 0
+      ? fields.tickVolume
+      : undefined;
+  const realVolume =
+    typeof fields.realVolume === 'number' && Number.isFinite(fields.realVolume) && fields.realVolume >= 0
+      ? fields.realVolume
+      : undefined;
   const candle: Candle = {
     time,
     open,
     high,
     low,
     close,
-    volume: fields.volume !== null && fields.volume !== undefined && Number.isFinite(fields.volume)
+    volume: fields.volume !== null && fields.volume !== undefined && Number.isFinite(fields.volume) && fields.volume >= 0
       ? fields.volume
       : 0,
+    ...(tickVolume !== undefined ? { tickVolume } : {}),
+    ...(realVolume !== undefined ? { realVolume } : {}),
+    ...(typeof fields.closed === 'boolean' ? { closed: fields.closed } : {}),
   };
 
   // Run final `validateCandle` check (ensuring `time > 0` and all fields are finite).
@@ -326,30 +602,43 @@ export const bucketCandle = (
     low: candle.low,
     close: candle.close,
     volume: Number.isFinite(candle.volume) ? candle.volume : 0,
+    tickVolume: candle.tickVolume,
+    realVolume: candle.realVolume,
+    closed: candle.closed,
   });
 };
 
-// Projects a `MutableCandle` or `Candle` down to the 6 public OHLCV properties (`time`, `open`, `high`, `low`, `close`, `volume`).
-export const toPublicCandle = (candle: Pick<MutableCandle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'>): Candle => ({
+// Projects a `MutableCandle` or `Candle` down to its public OHLCV properties (`time`, `open`, `high`, `low`, `close`, `volume`, plus optional `tickVolume` / `realVolume`).
+export const toPublicCandle = (
+  candle: Pick<MutableCandle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume' | 'tickVolume' | 'realVolume'>,
+): Candle => ({
   time: candle.time,
   open: candle.open,
   high: candle.high,
   low: candle.low,
   close: candle.close,
   volume: Number.isFinite(candle.volume) ? candle.volume : 0,
+  ...(typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume)
+    ? { tickVolume: candle.tickVolume }
+    : {}),
+  ...(typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume)
+    ? { realVolume: candle.realVolume }
+    : {}),
 });
 
-// Compares two candles for exact value equality across `time`, `open`, `high`, `low`, `close`, and `volume`.
+// Compares two candles for exact value equality across `time`, `open`, `high`, `low`, `close`, `volume`, `tickVolume`, and `realVolume`.
 export const areCandleValuesEqual = (
-  left: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'>,
-  right: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'>,
+  left: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume' | 'tickVolume' | 'realVolume'>,
+  right: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume' | 'tickVolume' | 'realVolume'>,
 ): boolean =>
   left.time === right.time &&
   left.open === right.open &&
   left.high === right.high &&
   left.low === right.low &&
   left.close === right.close &&
-  (left.volume ?? 0) === (right.volume ?? 0);
+  (left.volume ?? 0) === (right.volume ?? 0) &&
+  left.tickVolume === right.tickVolume &&
+  left.realVolume === right.realVolume;
 
 // Creates a shallow clone of a `Candle` (or subtype `TCandle`).
 export const cloneCandle = <TCandle extends Candle>(candle: TCandle): TCandle => ({ ...candle });

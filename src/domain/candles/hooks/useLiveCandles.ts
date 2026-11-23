@@ -28,6 +28,7 @@ import {
   isOrrnnDemoPublicMarketSelection,
 } from '../../../api/orrnnDemoPublicMarket';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../../api/orders/marketOrderInFlight';
+import { deferUntilAndroidKeyboardGlideSettled } from '../../../ui/components/androidKeyboardGlideState';
 import { useOrrnnDemoPublicCandles } from './useOrrnnDemoPublicCandles';
 
 // Cache the empty-snapshot reference for useSyncExternalStore. Returning a new
@@ -174,6 +175,7 @@ export function useLiveCandles(
       );
 
       const unsubscribeQuoteDemand = quotesWsService.subscribeToSymbol(symbol, () => { });
+      let disposed = false;
       let lastNotificationAt = 0;
       let notificationTimer: ReturnType<typeof setTimeout> | null = null;
       const readLoadStateKey = () => {
@@ -183,15 +185,23 @@ export function useLiveCandles(
 
       let lastNotifiedLoadStateKey = readLoadStateKey();
       const notifyReact = () => {
+        if (disposed) {
+          return;
+        }
         if (notificationTimer !== null) {
           clearTimeout(notificationTimer);
         }
 
         notificationTimer = null;
-        if (safeCommitIntervalMs > 0 && readLoadStateKey() === lastNotifiedLoadStateKey && isMarketOrderBurstActive()) {
-          notificationTimer = setTimeout(notifyReact, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
-          (notificationTimer as { unref?: () => void }).unref?.();
-          return;
+        if (safeCommitIntervalMs > 0 && readLoadStateKey() === lastNotifiedLoadStateKey) {
+          if (isMarketOrderBurstActive()) {
+            notificationTimer = setTimeout(notifyReact, Math.max(40, getMarketOrderBurstRemainingMs() + 16));
+            (notificationTimer as { unref?: () => void }).unref?.();
+            return;
+          }
+          if (deferUntilAndroidKeyboardGlideSettled(notifyReact)) {
+            return;
+          }
         }
 
         lastNotificationAt = Date.now();
@@ -239,6 +249,7 @@ export function useLiveCandles(
       );
 
       return () => {
+        disposed = true;
         if (notificationTimer !== null) {
           clearTimeout(notificationTimer);
           notificationTimer = null;

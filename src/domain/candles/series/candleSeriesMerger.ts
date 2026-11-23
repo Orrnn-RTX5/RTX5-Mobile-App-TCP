@@ -58,6 +58,33 @@ const resolveMergedVolume = (
   }
 };
 
+const resolveMergedOptionalVolume = (
+  existing: number | undefined,
+  incoming: number | undefined,
+  strategy: CandleVolumeMergeStrategy,
+): number | undefined => {
+  const hasExisting = typeof existing === 'number' && Number.isFinite(existing);
+  const hasIncoming = typeof incoming === 'number' && Number.isFinite(incoming);
+  if (!hasExisting && !hasIncoming) {
+    return undefined;
+  }
+
+  const existingValue = hasExisting ? existing! : 0;
+  const incomingValue = hasIncoming ? incoming! : 0;
+
+  switch (strategy) {
+    case 'incoming':
+      return hasIncoming ? incomingValue : existingValue;
+    case 'existing':
+      return hasExisting ? existingValue : incomingValue;
+    case 'max':
+      return Math.max(existingValue, incomingValue);
+    case 'sum':
+    default:
+      return existingValue + incomingValue;
+  }
+};
+
 export const areCandleValuesEqual = areCandleValuesEqualBase;
 
 // Combines two candle snapshots sharing the same timestamp (keeps original open,
@@ -69,6 +96,16 @@ export const mergeCandleByTimestamp = <TCandle extends Candle>(
 ): TCandle => {
   const closeSource = options.closeSource ?? 'incoming';
   const volumeStrategy = options.volumeStrategy ?? 'sum';
+  const mergedTickVolume = resolveMergedOptionalVolume(
+    existing.tickVolume,
+    incoming.tickVolume,
+    volumeStrategy,
+  );
+  const mergedRealVolume = resolveMergedOptionalVolume(
+    existing.realVolume,
+    incoming.realVolume,
+    volumeStrategy,
+  );
   const next = {
     ...existing,
     ...incoming,
@@ -78,6 +115,8 @@ export const mergeCandleByTimestamp = <TCandle extends Candle>(
     low: Math.min(existing.low, incoming.low),
     close: closeSource === 'existing' ? existing.close : incoming.close,
     volume: resolveMergedVolume(existing, incoming, volumeStrategy),
+    ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+    ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
   };
 
   return next as TCandle;
@@ -173,13 +212,19 @@ const materializeMapCandle = (
   candle: MutableCandle,
   options: MaterializeCandleMapOptions,
 ): Candle => {
-  const publicCandle = {
+  const publicCandle: Candle = {
     time: candle.time,
     open: candle.open,
     high: candle.high,
     low: candle.low,
     close: candle.close,
     volume: candle.volume ?? 0,
+    ...(typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume)
+      ? { tickVolume: candle.tickVolume }
+      : {}),
+    ...(typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume)
+      ? { realVolume: candle.realVolume }
+      : {}),
   };
 
   if (!options.preserveMetadata) {

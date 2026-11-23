@@ -63,6 +63,11 @@ import { useChartPositionControls } from './useChartPositionControls';
 import { positionControlKey } from './chartPositionControls';
 import { validatePositionLevelChange } from '../trade/positionLevelValidation';
 import { allowLocalChartNavigation, parseChartBridgeMessage } from './chartWebViewBoundary';
+import {
+  formatVolumeValue,
+  getDisplayVolume,
+  shouldShowChartVolume,
+} from '../../domain/candles/rendering/chartVolume';
 import { GDark, GLight } from '../../ui/theme/glass';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
@@ -167,6 +172,14 @@ import {
 // translations.
 import { LiveOrderTickExecutionGraph } from '../trade/OrderTickExecutionGraph';
 import { Screen } from '../../ui/components/Screen';
+import {
+  isAndroidAnimatedKeyboardInsetActive,
+  pauseAndroidKeyboardGlideLiveWork,
+  resumeAndroidKeyboardGlideLiveWork,
+  subscribeAndroidChartFooterLotKeyboardSettled,
+  useAndroidChartFooterLotKeyboardSync,
+} from '../../ui/components/AndroidKeyboardInsetHost';
+import { deferUntilAndroidKeyboardGlideSettled, isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
 import { BrokerFeedHealthBanner } from '../../market/BrokerFeedHealthBanner';
 import {
   cancelRetainedActionSheetPreview,
@@ -310,6 +323,7 @@ import { WebView } from 'react-native-webview';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../query/websocket';
 import {
   getCurrentLiveQuoteSnapshot,
+  ingestLiveQuoteVolumeUpdate,
   useLiveQuoteSnapshot,
   useWatchlistLiveQuotes,
 } from '../quotes/useLiveQuotes';
@@ -688,6 +702,8 @@ const CHART_SCALE_DISPLAY_ITEMS: Array<{
     { key: 'showLastPriceLine', label: 'Show last price line', icon: 'ellipse-outline' },
     { key: 'showGrid', label: 'Show grid', icon: 'grid-outline' },
     { key: 'periodSeparators', label: 'Period separators', icon: 'reorder-three-outline' },
+    { key: 'showTickVolumes', label: 'Show tick volumes', icon: 'bar-chart-outline' },
+    { key: 'showRealVolumes', label: 'Show real volumes', icon: 'podium-outline' },
     { key: 'showObjectDescriptions', label: 'Show object descriptions', icon: 'text-outline' },
     { key: 'showTradeLevels', label: 'Show trade levels', icon: 'shield-checkmark-outline' },
     { key: 'showTradeHistory', label: 'Show trade history', icon: 'git-compare-outline' },
@@ -706,7 +722,7 @@ type ChartLiveQuoteTickFields = {
   t?: unknown;
 };
 
-// One live candle for the O/H/L/C row, and the type of a function that wants to hear about it.
+// One live candle for the O/H/L/C/V row, and the type of a function that wants to hear about it.
 type ChartLiveOhlcCandle = Readonly<{
   time: number;
   open: number;
@@ -714,19 +730,25 @@ type ChartLiveOhlcCandle = Readonly<{
   low: number;
   close: number;
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
 }>;
 
 type ChartLiveOhlcListener = (candle: ChartLiveOhlcCandle | null) => void;
 
 /**
- * The small "O: H: L: C:" text row under the symbol name. It listens to live candle updates by
- * itself, so new prices redraw only this row and not the whole chart screen. React.memo = skip
- * redrawing when the props did not change.
+ * The small "O: H: L: C: V:" text row under the symbol name. It listens to live candle and
+ * crosshair scrub updates by itself, so new prices or crosshair movement redraw only this row
+ * and not the whole chart screen. React.memo = skip redrawing when the props did not change.
  */
 const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   contextKey,
   fallbackCandle,
   subscribe,
+  subscribeCrosshair,
+  showVolume = false,
+  showTickVolumes = false,
+  showRealVolumes = false,
   displayDecimals,
   neutralColor,
   isDark,
@@ -735,12 +757,13 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   labelStyle,
   valueStyle,
 }: {
-  // Props: a key for the chart on screen (account, symbol, timeframe), the last history candle to
-  // show until a live one comes, the function to start listening, colors and styles. The decimals
-  // value is passed in but this row does not use it.
   contextKey: string;
   fallbackCandle: ChartLiveOhlcCandle | null;
   subscribe: (listener: ChartLiveOhlcListener) => () => void;
+  subscribeCrosshair?: (listener: ChartLiveOhlcListener) => () => void;
+  showVolume?: boolean;
+  showTickVolumes?: boolean;
+  showRealVolumes?: boolean;
   displayDecimals: number;
   neutralColor: string;
   isDark: boolean;
@@ -749,33 +772,41 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   labelStyle: any;
   valueStyle: any;
 }) {
-  // useState = a value the component remembers; changing it redraws the component. Here it holds
-  // the newest live candle.
   const [liveCandle, setLiveCandle] = useState<ChartLiveOhlcCandle | null>(null);
+  const [crosshairCandle, setCrosshairCandle] = useState<ChartLiveOhlcCandle | null>(null);
 
-  // useEffect = runs after drawing and again when the listed values change; the function it
-  // returns cleans up. When the chart (symbol or timeframe) changes, forget the old candle and
-  // start listening again. The returned unsubscribe stops listening.
   useEffect(() => {
     setLiveCandle(null);
     return subscribe(setLiveCandle);
   }, [contextKey, subscribe]);
 
-  // Use the live candle unless the fallback candle from history is newer.
-  const candle =
-    liveCandle && (!fallbackCandle || liveCandle.time >= fallbackCandle.time)
+  useEffect(() => {
+    setCrosshairCandle(null);
+    if (!subscribeCrosshair) return undefined;
+    return subscribeCrosshair(setCrosshairCandle);
+  }, [contextKey, subscribeCrosshair]);
+
+  // Show the touched candle while scrubbing with the crosshair; revert to the
+  // latest live candle (or history fallback) when released.
+  const candle = crosshairCandle
+    ? crosshairCandle
+    : liveCandle && (!fallbackCandle || liveCandle.time >= fallbackCandle.time)
       ? liveCandle
       : fallbackCandle;
 
   const formatValue = (value: number | null | undefined) =>
-    formatBackendPrice(value);
+    formatBackendPrice(value, '--', displayDecimals);
 
-  // The four values with their colors.
+  const formattedVolume = candle
+    ? formatVolumeValue(getDisplayVolume(candle, { showTickVolumes, showRealVolumes }))
+    : '--';
+
   const items = [
     { label: 'O', value: formatValue(candle?.open), color: neutralColor },
     { label: 'H', value: formatValue(candle?.high), color: isDark ? CHART_OHLC_HIGH_COLOR : GLight.trading.profit },
     { label: 'L', value: formatValue(candle?.low), color: CHART_OHLC_LOW_COLOR },
     { label: 'C', value: formatValue(candle?.close), color: neutralColor },
+    ...(showVolume ? [{ label: 'V', value: formattedVolume, color: neutralColor }] : []),
   ];
 
   // A soft shadow so the text stays readable over the chart lines.
@@ -786,9 +817,13 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
     textShadowRadius: 2,
   };
 
-  // One label and value pair per price. Screen readers hear the full sentence instead.
+  // One label and value pair per price (plus volume when active).
   return (
-    <View style={rowStyle} accessible accessibilityLabel={`Open ${formatValue(candle?.open)}, High ${formatValue(candle?.high)}, Low ${formatValue(candle?.low)}, Close ${formatValue(candle?.close)}`}>
+    <View
+      style={rowStyle}
+      accessible
+      accessibilityLabel={`Open ${formatValue(candle?.open)}, High ${formatValue(candle?.high)}, Low ${formatValue(candle?.low)}, Close ${formatValue(candle?.close)}${showVolume ? `, Volume ${formattedVolume}` : ''}`}
+    >
       {items.map((item) => (
         <View key={item.label} style={pairStyle}>
           <Text style={[labelStyle, textShadow]}>{item.label}:</Text>
@@ -806,23 +841,52 @@ type ChartManualPriceScaleSnapshot = ChartVisiblePriceRange & {
 
 // Turns a candle into the shape the chart page expects for one live update.
 const buildChartTickPayload = (
-  candle: { time: number; open: number; high: number; low: number; close: number; volume?: number },
+  candle: {
+    time: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume?: number;
+    tickVolume?: number;
+    realVolume?: number;
+    closed?: boolean;
+  },
   chartType: ChartVisualType,
 ) => {
-  // Line and Area accept a single closing-price value. Every OHLC-shaped type,
-  // including already-built Renko bricks, uses the shared candle payload below.
+  const volumeFields = {
+    volume: candle.volume ?? 0,
+    ...(typeof candle.tickVolume === 'number' && Number.isFinite(candle.tickVolume)
+      ? { tickVolume: candle.tickVolume }
+      : {}),
+    ...(typeof candle.realVolume === 'number' && Number.isFinite(candle.realVolume)
+      ? { realVolume: candle.realVolume }
+      : {}),
+    ...(typeof candle.closed === 'boolean' ? { closed: candle.closed } : {}),
+  };
+
+  // Line and Area carry `{ time, value }` for the main price series while also
+  // preserving OHLC and volume fields so Line volume spikes and crosshair stay exact.
   if (chartType === 'line' || chartType === 'area') {
-    return { time: candle.time, value: candle.close };
+    return {
+      time: candle.time,
+      value: candle.close,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+      ...volumeFields,
+    };
   }
 
-  // Candle-type charts (candles, bars, Renko ...) get all four prices and the volume.
+  // Candle-type charts (candles, hollow, bars, Renko ...) get all four prices and volume fields.
   return {
     time: candle.time,
     open: candle.open,
     high: candle.high,
     low: candle.low,
     close: candle.close,
-    volume: candle.volume ?? 0,
+    ...volumeFields,
   };
 };
 
@@ -1040,7 +1104,7 @@ const CHART_TIMEFRAME_PRELOAD_DOWNLOAD_GAP_MS = 400;
 const CHART_CONTEXT_ACTIVATION_TIMEOUT_MS = 1_500;
 
 // Grid line color in light mode, close to the MetaTrader 5 (MT5) look.
-const MT5_LIGHT_GRID_COLOR = 'rgba(0,0,0,0.09)';
+const MT5_LIGHT_GRID_COLOR = 'rgba(100,116,139,0.28)';
 
 /**
  * The whole chart screen. This one component holds almost all chart logic: it is many thousands of
@@ -1167,6 +1231,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (!chartRuntimeActive || !accountLogin) return;
     refreshPositions(String(accountLogin));
     const interval = setInterval(() => {
+      if (isAndroidKeyboardGlidePaused()) return;
       refreshPositions(String(accountLogin));
     }, 2000);
 
@@ -1745,6 +1810,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // + reflows once (the visible "jump"). This ref flips true the instant the lot
   // editor opens so onLayout can freeze the very first shrink.
   const footerLotEditorActiveRef = useRef(false);
+  const footerLotKeyboardSeenOpenRef = useRef(false);
+  const pendingAndroidHideCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAndroidOpenCommitRef = useRef(false);
+  const pendingAndroidOpenCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingAndroidCloseDraftRef = useRef<string | null>(null);
+  const pendingAndroidCloseCommitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const androidFooterLotKeyboardSync = useAndroidChartFooterLotKeyboardSync();
+  const androidFooterLotFallbackZero = useSharedValue(0);
+  const androidFooterLotLiftShared =
+    androidFooterLotKeyboardSync?.lift ?? androidFooterLotFallbackZero;
+  const androidFooterLotKeyboardHeightShared =
+    androidFooterLotKeyboardSync?.keyboardHeight ?? androidFooterLotFallbackZero;
+  const androidFooterLotTranslateModeShared =
+    androidFooterLotKeyboardSync?.chartFooterLotTranslateMode ?? androidFooterLotFallbackZero;
+  const canUseAndroidFooterLotTranslateRef = useRef(false);
 
   // State for the volume field inside the trade sheet: focus and the text typed.
   const [chartTradeVolumeInputFocused, setChartTradeVolumeInputFocused] = useState(false);
@@ -1989,15 +2069,41 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     updateTradeVolume(nextDraft);
   }, [resolveFooterLotCommitDraft, setFooterLotDraft, tradeVolumeBounds, updateTradeVolume]);
 
+  const clearPendingAndroidFooterLotGlideTimers = useCallback(() => {
+    if (pendingAndroidHideCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidHideCommitTimerRef.current);
+      pendingAndroidHideCommitTimerRef.current = null;
+    }
+    if (pendingAndroidOpenCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidOpenCommitTimerRef.current);
+      pendingAndroidOpenCommitTimerRef.current = null;
+    }
+    if (pendingAndroidCloseCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidCloseCommitTimerRef.current);
+      pendingAndroidCloseCommitTimerRef.current = null;
+    }
+  }, []);
+
   // Opens (or closes, when tapped again) the lot picker list. Saves the typed text first and hides
   // the keyboard.
   const handleOpenFooterLotPicker = useCallback((mode: FooterLotPickerMode = 'absolute') => {
-    commitLotDraft();
+    clearPendingAndroidFooterLotGlideTimers();
+    pendingAndroidOpenCommitRef.current = false;
+    const pendingDraft = pendingAndroidCloseDraftRef.current;
+    pendingAndroidCloseDraftRef.current = null;
+    resumeAndroidKeyboardGlideLiveWork();
+    commitLotDraft(pendingDraft ?? undefined);
+    footerLotEditorActiveRef.current = false;
+    footerLotKeyboardSeenOpenRef.current = false;
+    if (androidFooterLotKeyboardSync) {
+      androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+    }
+    footerLotEditorInputRef.current?.blur();
     setFooterLotEditorFocused(false);
     setFooterLotEditorOpening(false);
     Keyboard.dismiss();
     setFooterLotPickerMode((current) => (current === mode ? null : mode));
-  }, [commitLotDraft]);
+  }, [androidFooterLotKeyboardSync, clearPendingAndroidFooterLotGlideTimers, commitLotDraft]);
 
   // Closes the lot picker.
   const handleCloseFooterLotPicker = useCallback(() => {
@@ -2015,7 +2121,20 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // The user types in the lot field: keep only characters that can form a number.
   const handleFooterLotDraftChange = useCallback((text: string) => {
-    setFooterLotDraft(sanitizeTradeVolumeDraft(text));
+    const sanitized = sanitizeTradeVolumeDraft(text);
+    // On Android GPU-translate mode, ChartTradeLotSlotContent holds the live
+    // typed draft locally (<0.5 ms per keystroke) while footerLotDraftRef keeps
+    // the authoritative value for commit — preventing 42 ms ChartScreen commits
+    // on every keystroke from spilling into an immediate Done/Enter/Chart close.
+    if (
+      (Platform.OS === 'android' || Platform.OS === 'ios') &&
+      (pendingAndroidOpenCommitRef.current ||
+        (canUseAndroidFooterLotTranslateRef.current && isAndroidAnimatedKeyboardInsetActive()))
+    ) {
+      footerLotDraftRef.current = sanitized;
+      return;
+    }
+    setFooterLotDraft(sanitized);
   }, [setFooterLotDraft]);
 
   // Until this time, a "lost focus" event on the lot field is ignored (see the iOS note above).
@@ -2025,10 +2144,70 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Sell/Lot/Buy dock never stays above the keyboard.
   const suppressFooterLotBlurUntilRef = useRef(0);
 
+  // Commits the deferred Android open state once Gboard settles at KeyboardState.OPEN.
+  const flushPendingAndroidOpenCommit = useCallback(() => {
+    if (pendingAndroidOpenCommitTimerRef.current !== null) {
+      clearTimeout(pendingAndroidOpenCommitTimerRef.current);
+      pendingAndroidOpenCommitTimerRef.current = null;
+    }
+    if (!pendingAndroidOpenCommitRef.current) {
+      return;
+    }
+    pendingAndroidOpenCommitRef.current = false;
+    if (!footerLotEditorActiveRef.current) {
+      return;
+    }
+    setFooterLotPickerMode(null);
+    setFooterLotDraft(footerLotDraftRef.current);
+    setFooterLotEditorOpening(false);
+    setFooterLotEditorFocused(true);
+  }, [setFooterLotDraft]);
+
+  const flushPendingAndroidOpenCommitRef = useRef(flushPendingAndroidOpenCommit);
+  flushPendingAndroidOpenCommitRef.current = flushPendingAndroidOpenCommit;
+
   // The lot field got focus: the editing session starts.
   const handleFocusFooterLotEditor = useCallback(() => {
+    // Ignore duplicate focus callbacks once the editing session is already active
+    // (including the native onFocus emitted ~2ms after synchronous .focus() on Android).
+    if (footerLotEditorActiveRef.current) {
+      return;
+    }
+
+    clearPendingAndroidFooterLotGlideTimers();
+    pendingAndroidCloseDraftRef.current = null;
+
     // Engage the chart freeze synchronously (before the keyboard resize lands).
     footerLotEditorActiveRef.current = true;
+    footerLotKeyboardSeenOpenRef.current = false;
+
+    const initialDraft = footerLotInvalid
+      ? footerLotInvalidDisplay
+      : formatTradeVolume(tradeVolume, tradeVolumeBounds);
+
+    // Android bottom single-chart GPU-translate path:
+    // Pause live quote commits, flip UI-thread translate mode + focus synchronously
+    // on frame 0, and defer ChartScreen's heavy React commit until Gboard finishes
+    // rising (~210 ms). ChartTradeLotSlotContent already shows the focused editor
+    // locally in <0.5 ms, so Reanimated never skips a single frame mid-glide.
+    if (
+      (Platform.OS === 'android' || Platform.OS === 'ios') &&
+      androidFooterLotKeyboardSync &&
+      canUseAndroidFooterLotTranslateRef.current &&
+      isAndroidAnimatedKeyboardInsetActive()
+    ) {
+      pauseAndroidKeyboardGlideLiveWork(700);
+      footerLotDraftRef.current = initialDraft;
+      pendingAndroidOpenCommitRef.current = true;
+      androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 1;
+      androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 1;
+      footerLotEditorInputRef.current?.focus();
+      pendingAndroidOpenCommitTimerRef.current = setTimeout(() => {
+        pendingAndroidOpenCommitTimerRef.current = null;
+        flushPendingAndroidOpenCommitRef.current();
+      }, 650);
+      return;
+    }
 
     // On iOS, ignore "lost focus" for 0.9 s while the field moves into the floating dock.
     if (Platform.OS === 'ios') {
@@ -2037,24 +2216,91 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Close the picker and put the saved lot (or the wrong text still on show) into the field.
     setFooterLotPickerMode(null);
-    setFooterLotDraft(
-      footerLotInvalid ? footerLotInvalidDisplay : formatTradeVolume(tradeVolume, tradeVolumeBounds),
-    );
+    setFooterLotDraft(initialDraft);
 
     // On Android, mark the editor as "opening" until the keyboard has settled.
     setFooterLotEditorOpening(Platform.OS === 'android');
     setFooterLotEditorFocused(true);
-  }, [footerLotInvalid, footerLotInvalidDisplay, setFooterLotDraft, tradeVolume, tradeVolumeBounds]);
+
+    if (Platform.OS === 'android') {
+      footerLotEditorInputRef.current?.focus();
+    }
+  }, [
+    androidFooterLotKeyboardSync,
+    clearPendingAndroidFooterLotGlideTimers,
+    footerLotInvalid,
+    footerLotInvalidDisplay,
+    setFooterLotDraft,
+    tradeVolume,
+    tradeVolumeBounds,
+  ]);
 
   // Ends the lot editing session: save the text and reset all editing flags.
   const finishFooterLotEditor = useCallback((draftOverride?: string) => {
-    // Always prefer the ref (latest typed value) when no explicit override given
-    commitLotDraft(draftOverride ?? footerLotDraftRef.current);
+    clearPendingAndroidFooterLotGlideTimers();
+    pendingAndroidOpenCommitRef.current = false;
+    const pendingDraft = pendingAndroidCloseDraftRef.current;
+    pendingAndroidCloseDraftRef.current = null;
+
+    // Always prefer explicit override, then pending deferred draft, then latest ref.
+    commitLotDraft(draftOverride ?? pendingDraft ?? footerLotDraftRef.current);
     footerLotEditorActiveRef.current = false;
+    footerLotKeyboardSeenOpenRef.current = false;
     suppressFooterLotBlurUntilRef.current = 0;
+    if (androidFooterLotKeyboardSync) {
+      androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+    }
+    footerLotEditorInputRef.current?.blur();
     setFooterLotEditorOpening(false);
     setFooterLotEditorFocused(false);
-  }, [commitLotDraft]);
+  }, [androidFooterLotKeyboardSync, clearPendingAndroidFooterLotGlideTimers, commitLotDraft]);
+
+  const finishFooterLotEditorRef = useRef(finishFooterLotEditor);
+  finishFooterLotEditorRef.current = finishFooterLotEditor;
+
+  // Starts a zero-React-commit Android close glide on Done / Enter / Chart tap:
+  // pauses live quote ticks and blurs the native TextInput immediately so Gboard
+  // slides down at full 60/120 fps with zero Fabric ShadowTree commits mid-glide,
+  // then commits volume + unfocused state the instant KeyboardState.CLOSED lands.
+  const dismissAndroidFooterLotSmoothly = useCallback((draftOverride?: string) => {
+    const canDeferCommit =
+      (Platform.OS === 'android' || Platform.OS === 'ios') &&
+      androidFooterLotKeyboardSync != null &&
+      isAndroidAnimatedKeyboardInsetActive() &&
+      androidFooterLotTranslateModeShared.value === 1;
+
+    if (!canDeferCommit) {
+      finishFooterLotEditor(draftOverride);
+      Keyboard.dismiss();
+      return;
+    }
+
+    clearPendingAndroidFooterLotGlideTimers();
+    pendingAndroidOpenCommitRef.current = false;
+    pauseAndroidKeyboardGlideLiveWork(700);
+
+    pendingAndroidCloseDraftRef.current = draftOverride ?? footerLotDraftRef.current;
+    footerLotEditorActiveRef.current = false;
+    footerLotKeyboardSeenOpenRef.current = false;
+    suppressFooterLotBlurUntilRef.current = 0;
+    androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+    footerLotEditorInputRef.current?.blur();
+
+    pendingAndroidCloseCommitTimerRef.current = setTimeout(() => {
+      pendingAndroidCloseCommitTimerRef.current = null;
+      const draft = pendingAndroidCloseDraftRef.current;
+      pendingAndroidCloseDraftRef.current = null;
+      resumeAndroidKeyboardGlideLiveWork();
+      setKeyboardVisibleHeight(0);
+      setKeyboardDockOffset(0);
+      finishFooterLotEditorRef.current(draft ?? undefined);
+    }, 650);
+  }, [
+    androidFooterLotKeyboardSync,
+    androidFooterLotTranslateModeShared,
+    clearPendingAndroidFooterLotGlideTimers,
+    finishFooterLotEditor,
+  ]);
 
   // The lot field lost focus.
   const handleBlurFooterLotEditor = useCallback(() => {
@@ -2086,24 +2332,33 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       if (footerLotEditorActiveRef.current) {
-        finishFooterLotEditor();
+        dismissAndroidFooterLotSmoothly();
       }
     });
-  }, [finishFooterLotEditor]);
+  }, [dismissAndroidFooterLotSmoothly]);
 
   // Editing ended by the system: save the final text.
   const handleEndFooterLotEditor = useCallback((event: TextInputCommitEvent) => {
-    finishFooterLotEditor(event.nativeEvent.text);
-  }, [finishFooterLotEditor]);
+    if (!footerLotEditorActiveRef.current) {
+      return;
+    }
+
+    dismissAndroidFooterLotSmoothly(event.nativeEvent.text);
+  }, [dismissAndroidFooterLotSmoothly]);
 
   // The user pressed Done on the keyboard: save and hide the keyboard.
   const handleSubmitFooterLotEditor = useCallback((event?: TextInputCommitEvent) => {
-    finishFooterLotEditor(event?.nativeEvent.text);
-    Keyboard.dismiss();
-  }, [finishFooterLotEditor]);
+    dismissAndroidFooterLotSmoothly(event?.nativeEvent.text);
+  }, [dismissAndroidFooterLotSmoothly]);
 
   // The small up/down arrows: one lot step up or down.
   const handleStepFooterLotEditor = useCallback((direction: -1 | 1) => {
+    if (pendingAndroidCloseDraftRef.current !== null) {
+      const draft = pendingAndroidCloseDraftRef.current;
+      pendingAndroidCloseDraftRef.current = null;
+      clearPendingAndroidFooterLotGlideTimers();
+      commitLotDraft(draft);
+    }
     // Read the latest committed lot from the store rather than the closure's
     // captured `tradeVolume`. Without this, two rapid chevron presses both
     // compute the next value off the same stale lot — the second press
@@ -2111,7 +2366,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const latestVolume = useUserPreferences.getState().tradeVolume;
     const nextVolume = incrementTradeVolume(latestVolume, direction, tradeVolumeBounds);
     updateTradeVolume(nextVolume);
-  }, [tradeVolumeBounds, updateTradeVolume]);
+  }, [clearPendingAndroidFooterLotGlideTimers, commitLotDraft, tradeVolumeBounds, updateTradeVolume]);
+
+  const handleDecreaseFooterLot = useCallback(
+    () => handleStepFooterLotEditor(-1),
+    [handleStepFooterLotEditor],
+  );
+
+  const handleIncreaseFooterLot = useCallback(
+    () => handleStepFooterLotEditor(1),
+    [handleStepFooterLotEditor],
+  );
 
   // The lot text shown when not editing. While editing, show the typed text instead.
   const committedLotDisplay = useMemo(
@@ -2460,6 +2725,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Android only: true when the system already made the screen shorter for the keyboard while the
   // user edits the lot. Then the app must not lift the footer a second time.
   const androidFooterHostResizedForKeyboard = useMemo(() => {
+    if (Platform.OS === 'android' && isAndroidAnimatedKeyboardInsetActive()) {
+      return true;
+    }
+
     return resolveKeyboardResizesHost({
       platform: Platform.OS,
       footerLotEditorFocused,
@@ -2509,9 +2778,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       viewportHeight: screenHeight,
       fontScale,
       isLandscape: screenWidth > screenHeight,
+      platform: Platform.OS,
     }),
     [safeInsets.bottom, screenHeight, screenWidth, fontScale],
   );
+  const chartBottomTabBarHeightShared = useSharedValue(chartBottomTabBarHeight);
+  useEffect(() => {
+    chartBottomTabBarHeightShared.value = chartBottomTabBarHeight;
+  }, [chartBottomTabBarHeight, chartBottomTabBarHeightShared]);
 
   // Total lift for the footer: the keyboard lift plus the tab bar height (0 when there is no
   // lift).
@@ -3182,7 +3456,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // The user was busy with the lot field or picker: this tap only closes it, so block the tap
     // menu for a short time.
-    if (footerLotEditorFocused || footerLotEditorOpening || footerLotPickerMode !== null) {
+    if (footerLotEditorFocused || footerLotEditorActiveRef.current || footerLotEditorOpening || footerLotPickerMode !== null) {
       chartTapMenuSuppressUntilRef.current = Date.now() + CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS;
       setChartTapMenuAnchor(null);
     }
@@ -3194,15 +3468,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         setFooterLotPickerMode(null);
       }
 
-      if (footerLotEditorFocused) {
-        finishFooterLotEditor();
-        Keyboard.dismiss();
+      if (footerLotEditorFocused || footerLotEditorActiveRef.current) {
+        dismissAndroidFooterLotSmoothly();
       }
     }
 
     // Mark the touch as active.
     chartViewportTouchActiveRef.current = true;
-  }, [finishFooterLotEditor, footerLotEditorFocused, footerLotEditorOpening, footerLotPickerMode, showChartTradeSheet]);
+  }, [dismissAndroidFooterLotSmoothly, footerLotEditorFocused, footerLotEditorOpening, footerLotPickerMode, showChartTradeSheet]);
 
   // The finger left the chart.
   const handleChartViewportTouchEnd = useCallback(() => {
@@ -3762,6 +4035,42 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 
   const chartDrawingSignature = useMemo(() => JSON.stringify(chartDrawingRecords), [chartDrawingRecords]);
+
+  // Mirror the latest candle's backend volume onto the shared Quotes snapshot so
+  // the Quotes screen ("Vol: <value>") immediately displays real volume too.
+  const latestChartCandleForQuoteVolume =
+    sanitizedBackendCandles.length > 0
+      ? sanitizedBackendCandles[sanitizedBackendCandles.length - 1]
+      : null;
+  useEffect(() => {
+    if (!chartRuntimeActive || !chartSymbol || !latestChartCandleForQuoteVolume) {
+      return;
+    }
+
+    const { volume, tickVolume, realVolume } = latestChartCandleForQuoteVolume;
+    if (
+      (typeof volume !== 'number' || !Number.isFinite(volume) || volume <= 0) &&
+      (typeof tickVolume !== 'number' || !Number.isFinite(tickVolume) || tickVolume <= 0) &&
+      (typeof realVolume !== 'number' || !Number.isFinite(realVolume) || realVolume <= 0)
+    ) {
+      return;
+    }
+
+    const isDailyTimeframe = chartTimeframe === 'D1';
+    ingestLiveQuoteVolumeUpdate(
+      chartSymbol,
+      { volume, tickVolume, realVolume },
+      { preferHigher: isDailyTimeframe, allowReplacePositive: isDailyTimeframe },
+    );
+  }, [
+    chartRuntimeActive,
+    chartSymbol,
+    chartTimeframe,
+    latestChartCandleForQuoteVolume?.time,
+    latestChartCandleForQuoteVolume?.volume,
+    latestChartCandleForQuoteVolume?.tickVolume,
+    latestChartCandleForQuoteVolume?.realVolume,
+  ]);
 
   // The selected drawing and whether undo / redo are possible (both reported by the chart page).
   // In split mode, undo / redo history is kept here per pane.
@@ -7290,9 +7599,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // The keyboard is opening.
     const showSub = Keyboard.addListener(showEvent, (event) => {
-      // Let the keyboard layout animation run on iOS so keyboard-driven resize glides.
-      // On Android, keyboardDidShow fires after the IME transition completes.
-      if (Platform.OS === 'ios') {
+      const isNativeChartFooterGpuGlide =
+        (Platform.OS === 'android' || Platform.OS === 'ios') &&
+        isAndroidAnimatedKeyboardInsetActive() &&
+        androidFooterLotTranslateModeShared.value === 1;
+
+      // Let the keyboard layout animation run on iOS for non-GPU-translate flows
+      // (trade sheet / split / top dock); skip when Reanimated owns GPU translateY
+      // so UIKit LayoutAnimation never fights the 60/120Hz keyboard frame sync.
+      if (Platform.OS === 'ios' && !isNativeChartFooterGpuGlide) {
         scheduleKeyboardLayoutAnimation?.(event);
       }
 
@@ -7319,8 +7634,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         screenY: typeof event.endCoordinates.screenY === 'number' ? event.endCoordinates.screenY : null,
       };
 
+      if (pendingAndroidHideCommitTimerRef.current !== null) {
+        clearTimeout(pendingAndroidHideCommitTimerRef.current);
+        pendingAndroidHideCommitTimerRef.current = null;
+      }
+
       // Save the height, then measure where the trade row sits and work out how far it must move
       // up to sit just above the keyboard.
+      if (footerLotEditorActiveRef.current && nextHeight > 0) {
+        footerLotKeyboardSeenOpenRef.current = true;
+      }
+
+      // In native Android/iOS Chart footer GPU-translate mode, Reanimated drives lift
+      // directly on the UI thread; avoid triggering a ChartScreen setState/layout cycle here.
+      if (isNativeChartFooterGpuGlide) {
+        return;
+      }
+
       setKeyboardVisibleHeight(nextHeight);
       measureKeyboardDockAnchors(() => {
         setFooterLotEditorOpening(false);
@@ -7330,22 +7660,100 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // The keyboard is closing: reset the height and the offset so the layout goes back.
     const hideSub = Keyboard.addListener(hideEvent, (event) => {
-      if (event && Platform.OS === 'ios') {
+      const isAndroidChartFooterGpuGlide =
+        (Platform.OS === 'android' || Platform.OS === 'ios') &&
+        isAndroidAnimatedKeyboardInsetActive() &&
+        androidFooterLotTranslateModeShared.value === 1;
+
+      if (event && Platform.OS === 'ios' && !isAndroidChartFooterGpuGlide) {
         scheduleKeyboardLayoutAnimation?.(event);
       }
 
+      const shouldFinishAndroidFooterLotOnKeyboardHide =
+        (Platform.OS === 'android' || Platform.OS === 'ios') &&
+        footerLotEditorActiveRef.current &&
+        footerLotKeyboardSeenOpenRef.current;
+
       keyboardFrameRef.current = { height: 0, screenY: null };
+
+      if (isAndroidChartFooterGpuGlide) {
+        // Post-glide commits are triggered deterministically by
+        // subscribeAndroidChartFooterLotKeyboardSettled('closed'); keep a
+        // safety timer only in case the OS skips a settle callback.
+        if (pendingAndroidHideCommitTimerRef.current !== null) {
+          clearTimeout(pendingAndroidHideCommitTimerRef.current);
+        }
+        pendingAndroidHideCommitTimerRef.current = setTimeout(() => {
+          pendingAndroidHideCommitTimerRef.current = null;
+          setKeyboardVisibleHeight(0);
+          setKeyboardDockOffset(0);
+          setFooterLotEditorOpening(false);
+          if (shouldFinishAndroidFooterLotOnKeyboardHide && footerLotEditorActiveRef.current) {
+            finishFooterLotEditorRef.current();
+          }
+        }, 650);
+        return;
+      }
+
       setKeyboardVisibleHeight(0);
       setKeyboardDockOffset(0);
       setFooterLotEditorOpening(false);
+
+      if (shouldFinishAndroidFooterLotOnKeyboardHide) {
+        finishFooterLotEditorRef.current();
+      }
     });
 
-    // Remove both listeners when the screen goes away.
+    const unsubscribeAndroidSettled =
+      (Platform.OS === 'android' || Platform.OS === 'ios')
+        ? subscribeAndroidChartFooterLotKeyboardSettled((settledState) => {
+            if (settledState === 'open') {
+              if (footerLotEditorActiveRef.current) {
+                footerLotKeyboardSeenOpenRef.current = true;
+              }
+              flushPendingAndroidOpenCommitRef.current();
+              return;
+            }
+
+            // settledState === 'closed': Gboard finished landing; commit cleanly.
+            if (pendingAndroidHideCommitTimerRef.current !== null) {
+              clearTimeout(pendingAndroidHideCommitTimerRef.current);
+              pendingAndroidHideCommitTimerRef.current = null;
+            }
+            if (pendingAndroidCloseCommitTimerRef.current !== null) {
+              clearTimeout(pendingAndroidCloseCommitTimerRef.current);
+              pendingAndroidCloseCommitTimerRef.current = null;
+            }
+            const pendingDraft = pendingAndroidCloseDraftRef.current;
+            pendingAndroidCloseDraftRef.current = null;
+            setKeyboardVisibleHeight(0);
+            setKeyboardDockOffset(0);
+            setFooterLotEditorOpening(false);
+            if (pendingDraft !== null || footerLotEditorActiveRef.current) {
+              finishFooterLotEditorRef.current(pendingDraft ?? undefined);
+            }
+          })
+        : null;
+
+    // Remove listeners when the screen goes away.
     return () => {
+      if (pendingAndroidHideCommitTimerRef.current !== null) {
+        clearTimeout(pendingAndroidHideCommitTimerRef.current);
+        pendingAndroidHideCommitTimerRef.current = null;
+      }
+      if (pendingAndroidOpenCommitTimerRef.current !== null) {
+        clearTimeout(pendingAndroidOpenCommitTimerRef.current);
+        pendingAndroidOpenCommitTimerRef.current = null;
+      }
+      if (pendingAndroidCloseCommitTimerRef.current !== null) {
+        clearTimeout(pendingAndroidCloseCommitTimerRef.current);
+        pendingAndroidCloseCommitTimerRef.current = null;
+      }
+      unsubscribeAndroidSettled?.();
       showSub.remove();
       hideSub.remove();
     };
-  }, [measureKeyboardDockAnchors, recomputeKeyboardDockOffset]);
+  }, [androidFooterLotTranslateModeShared, measureKeyboardDockAnchors, recomputeKeyboardDockOffset]);
 
   // When the comment box should have focus and the trade sheet is open, focus it. It waits two
   // frames so the sheet has finished its layout first.
@@ -7382,33 +7790,53 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // One focus attempt.
     const focusLotInput = () => {
-      if (cancelled) {
+      if (cancelled || !footerLotEditorActiveRef.current) {
         return;
       }
 
       const input = footerLotEditorInputRef.current;
+      const isAndroidGpuGlideMode =
+        (Platform.OS === 'android' || Platform.OS === 'ios') &&
+        isAndroidAnimatedKeyboardInsetActive() &&
+        androidFooterLotTranslateModeShared.value === 1;
 
-      // Already focused: just read the keyboard size and stop.
+      // Already focused: just read the keyboard size (skipped in Android GPU-translate mode) and stop.
       if (input?.isFocused?.()) {
-        syncKeyboardHeightFromMetrics();
+        if (!isAndroidGpuGlideMode) {
+          syncKeyboardHeightFromMetrics();
+        }
         return;
       }
 
       // Try to focus and read the keyboard size.
       attempts += 1;
       input?.focus();
-      syncKeyboardHeightFromMetrics();
+      if (!isAndroidGpuGlideMode) {
+        syncKeyboardHeightFromMetrics();
+      }
 
       // Still not focused: try again a bit later.
-      if (attempts < maxAttempts && !input?.isFocused?.()) {
+      if (attempts < maxAttempts && !input?.isFocused?.() && footerLotEditorActiveRef.current) {
         timeoutId = setTimeout(focusLotInput, 80);
       }
     };
 
-    // First attempt after two frames, when the editor is on the screen.
-    frame = requestAnimationFrame(() => {
-      requestAnimationFrame(focusLotInput);
-    });
+    // On Android, synchronous focus() already ran on frame 0 against the
+    // persistently mounted TextInput; wait briefly before fallback retries so
+    // we never fire a duplicate showSoftInput() while the IME runner is starting.
+    if (
+      Platform.OS === 'android' ||
+      (Platform.OS === 'ios' &&
+        canUseAndroidFooterLotTranslateRef.current &&
+        isAndroidAnimatedKeyboardInsetActive())
+    ) {
+      timeoutId = setTimeout(focusLotInput, 140);
+    } else {
+      // First attempt after two frames, when the editor is on the screen.
+      frame = requestAnimationFrame(() => {
+        requestAnimationFrame(focusLotInput);
+      });
+    }
 
     // Stop all pending retries.
     return () => {
@@ -7446,6 +7874,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // row has not been moved above the keyboard yet.
     if (
       Platform.OS !== 'android' ||
+      isAndroidAnimatedKeyboardInsetActive() ||
       !footerLotEditorFocused ||
       showChartTradeSheet ||
       keyboardDockOffset > 0
@@ -7493,6 +7922,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // already visible and has moved the row.
     if (
       Platform.OS !== 'android' ||
+      isAndroidAnimatedKeyboardInsetActive() ||
       !footerLotEditorFocused ||
       showChartTradeSheet ||
       keyboardVisibleHeight <= 0 ||
@@ -7563,6 +7993,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   useEffect(() => {
     // Sheet opened: close the footer lot tools so only one editor is active.
     if (showChartTradeSheet) {
+      footerLotEditorActiveRef.current = false;
+      footerLotKeyboardSeenOpenRef.current = false;
+      if (androidFooterLotKeyboardSync) {
+        androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+        androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+      }
+      footerLotEditorInputRef.current?.blur();
       setFooterLotPickerMode(null);
       setFooterLotEditorFocused(false);
       setFooterLotEditorOpening(false);
@@ -7573,7 +8010,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Sheet closed: the comment box is no longer active.
     setChartTradeCommentFocused(false);
     chartTradeCommentSubmitIntentRef.current = false;
-  }, [showChartTradeSheet]);
+  }, [androidFooterLotKeyboardSync, showChartTradeSheet]);
+
+  // Leaving the Chart tab releases Android GPU footer-lot translate mode so
+  // other screens/tabs keep standard root keyboard avoidance.
+  useEffect(() => {
+    if (!isScreenFocused && androidFooterLotKeyboardSync) {
+      androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+      androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+    }
+  }, [androidFooterLotKeyboardSync, isScreenFocused]);
 
   // Every time the trade sheet opens, scroll its content back to the top.
   useEffect(() => {
@@ -8325,6 +8771,57 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     minHeight: floatingFooterTradeReserveHeight.value,
   }));
 
+  // On Android and iOS bottom single-chart mode, keep the inline footer row
+  // persistently mounted and translate it purely on the GPU (zero floating-dock
+  // unmount/remount or synthetic blur handoff).
+  const useNativeGpuInlineFooterLot =
+    (Platform.OS === 'android' || Platform.OS === 'ios') &&
+    isAndroidAnimatedKeyboardInsetActive() &&
+    !showChartTradeSheet &&
+    !chartWindows.isSplit &&
+    chartOneClickPanelAtBottom &&
+    !isChartExpanded;
+  const effectiveMountFloatingFooterTradeRow = useNativeGpuInlineFooterLot
+    ? false
+    : shouldMountFloatingFooterTradeRow;
+  const effectiveFloatingFooterTradeRowVisible = useNativeGpuInlineFooterLot
+    ? false
+    : isFloatingFooterTradeRowVisible;
+
+  // Bottom inline trade row style: pure transform-only GPU translateY on both
+  // Android and iOS while the footer lot editor is active so SELL/LOT/BUY glides
+  // locked 1-to-1 with the keyboard (and iOS Apply bar) across all 60/120Hz devices.
+  const bottomFooterTradeAnimatedStyle = useAnimatedStyle(() => {
+    if (Platform.OS === 'android') {
+      const translateY =
+        androidFooterLotTranslateModeShared.value === 1
+          ? -androidFooterLotLiftShared.value
+          : 0;
+
+      return {
+        transform: [{ translateY }],
+      };
+    }
+
+    if (Platform.OS === 'ios') {
+      const translateY =
+        androidFooterLotTranslateModeShared.value === 1
+          ? -Math.max(
+            0,
+            androidFooterLotKeyboardHeightShared.value - chartBottomTabBarHeightShared.value,
+          )
+          : 0;
+
+      return {
+        transform: [{ translateY }],
+      };
+    }
+
+    return {
+      minHeight: floatingFooterTradeReserveHeight.value,
+    };
+  });
+
   // While the footer lot editor is in use, keep the chart area at its last measured height.
   const frozenFooterLotChartViewportStyle =
     shouldFreezeFooterLotChartViewport && chartTapMenuBounds.height > 0
@@ -9026,7 +9523,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // candle. Renko hides it because a price brick does not represent one
   // source timeframe's open/high/low/close values.
   const showChartMetaRow = chartDisplay.showOHLC && chartType !== 'renko';
-  const showChartVolumePane = chartViewportShowVolumePane;
+  const showTickVolumes = Boolean(chartDisplay.showTickVolumes);
+  const showRealVolumes = Boolean(chartDisplay.showRealVolumes);
+  const hasChartVolumeEnabled = showTickVolumes || showRealVolumes || chartViewportShowVolumePane;
+  const showChartVolumePane = shouldShowChartVolume(
+    { showTickVolumes, showRealVolumes },
+    chartType,
+  );
   const showChartDrawingToolbar = isChartExpanded && chartViewportShowDrawingToolbar;
 
   // Candles used to place markers on the chart (trade arrows, patterns): server candles first,
@@ -9186,6 +9689,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // opens.
   const resetChartActionSheetContext = useCallback(() => {
     closeChartTapMenu();
+    footerLotEditorActiveRef.current = false;
+    footerLotKeyboardSeenOpenRef.current = false;
+    if (androidFooterLotKeyboardSync) {
+      androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+      androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+    }
+    footerLotEditorInputRef.current?.blur();
     setFooterLotPickerMode(null);
     setFooterLotEditorFocused(false);
     setChartTradeCommentFocused(false);
@@ -9193,7 +9703,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Keyboard.dismiss() is a native bridge call that can take 10-50ms on
     // Android. Defer it so it never blocks showActionSheet on the same frame.
     setTimeout(() => Keyboard.dismiss(), 0);
-  }, [closeChartTapMenu]);
+  }, [androidFooterLotKeyboardSync, closeChartTapMenu]);
 
   // Same clean-up, but after the next frame is drawn, so the menu opens first.
   const scheduleChartActionSheetContextReset = useCallback(() => {
@@ -10644,11 +11154,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         },
       },
 
-      // Toggles the visibility of the volume histogram pane at the bottom of the chart
+      // Quick Volumes toggle: sets showTickVolumes = !(showTickVolumes || showRealVolumes)
+      // and showRealVolumes = false atomically via store action.
       {
-        label: t(showChartVolumePane ? 'Hide Volume Bar' : 'Show Volume Bar'),
-        icon: <Ionicons name={showChartVolumePane ? 'eye-off-outline' : 'bar-chart-outline'} size={20} color={TEXT_MUTED} />,
-        onPress: () => setChartViewportShowVolumePane(!showChartVolumePane),
+        label: t(hasChartVolumeEnabled ? 'Hide Volume Bar' : 'Show Volume Bar'),
+        icon: <Ionicons name={hasChartVolumeEnabled ? 'eye-off-outline' : 'bar-chart-outline'} size={20} color={TEXT_MUTED} />,
+        onPress: () => setChartViewportShowVolumePane(!hasChartVolumeEnabled),
       },
 
       // Chart without grid: hides or restores the dotted grid lines. Uses the
@@ -10759,7 +11270,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       isChartExpanded,
       setChartViewportShowDrawingToolbar,
       setChartViewportShowVolumePane,
-      showChartVolumePane,
+      hasChartVolumeEnabled,
       t,
     ],
   );
@@ -11156,21 +11667,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       entireTextOnly: false,
       minimumWidth: CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
 
-      // Space at the bottom of the price area. When the volume pane is shown (not for line, area
-      // or renko), the lower 32% is kept free for volume bars.
+      // Space at the bottom of the price area. When chart volume is shown (candlestick, hollow,
+      // bar, or line — hidden on Area/Renko), keep top=5% and bottom=28% so price candles sit
+      // comfortably above the bottom 13% volume strip.
       scaleMargins: {
-        top: 0,
-
-        // Close-only Line/Area and price-only Renko do not use the lower
-        // movement/volume pane, so their main price series receives full height.
-        bottom:
-          showChartVolumePane
-            && chartType !== 'line'
-            && chartType !== 'area'
-            && chartType !== 'renko'
-            ? 0.32
-            : 0,
+        top: showChartVolumePane ? 0.05 : 0,
+        bottom: showChartVolumePane ? 0.28 : 0,
       },
+    },
+
+    // Built-in chart volume configuration (Tick Volumes & Real Volumes).
+    volumeConfig: {
+      showTickVolumes,
+      showRealVolumes,
     },
 
     // Colours for candles, bars and line, grid (transparent when the grid is hidden) and the axis
@@ -11194,6 +11703,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       timeframe: chartTimeframe,
       pointSize: chartCrosshairPointSize,
       areaSeriesInspector: chartType === 'area',
+      showTickVolumes,
+      showRealVolumes,
       lineColor: isDark ? 'rgba(148, 163, 184, 0.64)' : 'rgba(71, 85, 105, 0.58)',
       labelBackground: isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(15, 23, 42, 0.94)',
       labelText: '#FFFFFF',
@@ -11230,6 +11741,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     periodSeparatorOptions,
     resolvedChartColors,
     showChartVolumePane,
+    showRealVolumes,
+    showTickVolumes,
   ]);
 
   // The crosshair part alone; it is pushed to the WebView separately (see below).
@@ -11248,6 +11761,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         textColor: nextColors.foreground,
       },
       customColors: {
+        candlesUptrend: nextColors.candlesUptrend,
+        candlesDowntrend: nextColors.candlesDowntrend,
+        hollowBody: nextColors.hollowBody,
+        barsUptrend: nextColors.barsUptrend,
+        barsDowntrend: nextColors.barsDowntrend,
+        lineBody: nextColors.lineBody,
         grid: chartDisplay.showGrid
           ? (nextIsDark ? nextColors.grid : MT5_LIGHT_GRID_COLOR)
           : 'transparent',
@@ -12040,6 +12559,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   const chartLiveOhlcListenersRef = useRef(new Map<string, Set<ChartLiveOhlcListener>>());
 
+  const chartCrosshairOhlcSnapshotRef = useRef<{
+    contextKey: string;
+    candle: ChartLiveOhlcCandle | null;
+  }>({ contextKey: '', candle: null });
+
+  const chartCrosshairOhlcListenersRef = useRef(new Map<string, Set<ChartLiveOhlcListener>>());
+
   // Renko bricks from another symbol, timeframe or chart style must not be compared with the new
   // ones, so forget them when the key changes.
   const renderedRenkoSeriesKey = `${chartDataContextSig}:${chartType}`;
@@ -12062,6 +12588,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartLiveTickAccumulatorRef.current = null;
     historylessBootstrapViewportRef.current = EMPTY_HISTORYLESS_BOOTSTRAP_VIEWPORT;
     chartLiveOhlcSnapshotRef.current = { contextKey: chartDataContextSig, candle: null };
+    chartCrosshairOhlcSnapshotRef.current = { contextKey: chartDataContextSig, candle: null };
   }
 
   // Remember these candles as the latest ones for the current context.
@@ -12095,6 +12622,34 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       listeners?.delete(listener);
       if (listeners?.size === 0) {
         chartLiveOhlcListenersRef.current.delete(chartDataContextSig);
+      }
+    };
+  }, [chartDataContextSig]);
+
+  // Publishes the touched crosshair candle to ChartLiveOhlcRow (or null when released)
+  // without re-rendering the entire ChartScreen.
+  const publishChartCrosshairOhlc = useCallback((candle: ChartLiveOhlcCandle | null) => {
+    chartCrosshairOhlcSnapshotRef.current = { contextKey: chartDataContextSig, candle };
+    chartCrosshairOhlcListenersRef.current.get(chartDataContextSig)?.forEach((listener) => {
+      listener(candle);
+    });
+  }, [chartDataContextSig]);
+
+  const subscribeChartCrosshairOhlc = useCallback((listener: ChartLiveOhlcListener) => {
+    let listeners = chartCrosshairOhlcListenersRef.current.get(chartDataContextSig);
+    if (!listeners) {
+      listeners = new Set<ChartLiveOhlcListener>();
+      chartCrosshairOhlcListenersRef.current.set(chartDataContextSig, listeners);
+    }
+
+    listeners.add(listener);
+    const snapshot = chartCrosshairOhlcSnapshotRef.current;
+    listener(snapshot.contextKey === chartDataContextSig ? snapshot.candle : null);
+
+    return () => {
+      listeners?.delete(listener);
+      if (listeners?.size === 0) {
+        chartCrosshairOhlcListenersRef.current.delete(chartDataContextSig);
       }
     };
   }, [chartDataContextSig]);
@@ -12616,13 +13171,31 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     for (let i = 0; i < renderedCandles.length; i++) {
       const c = renderedCandles[i];
 
-      // Line and area charts need only the time and the close price.
-      // Lightweight Charts' LineSeries and AreaSeries require `{time, value}`;
-      // candle, hollow, bars, and transformed Renko retain the OHLC shape.
-      if (chartType === 'line' || chartType === 'area') {
-        result.push({ time: c.time, value: c.close });
+      const volumeFields = {
+        volume: c.volume ?? 0,
+        ...('tickVolume' in c && typeof c.tickVolume === 'number' && Number.isFinite(c.tickVolume)
+          ? { tickVolume: c.tickVolume }
+          : {}),
+        ...('realVolume' in c && typeof c.realVolume === 'number' && Number.isFinite(c.realVolume)
+          ? { realVolume: c.realVolume }
+          : {}),
+        ...('closed' in c && typeof c.closed === 'boolean' ? { closed: c.closed } : {}),
+      };
 
-        // Candles, hollow candles, bars and Renko need open, high, low, close and volume.
+      // Line and area charts carry `{ time, value }` for the main price series while
+      // retaining OHLC and volume fields so Line volume spikes and crosshair stay exact.
+      if (chartType === 'line' || chartType === 'area') {
+        result.push({
+          time: c.time,
+          value: c.close,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          ...volumeFields,
+        });
+
+        // Candles, hollow candles, bars and Renko need open, high, low, close and volume fields.
       } else {
         result.push({
           time: c.time,
@@ -12630,7 +13203,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           high: c.high,
           low: c.low,
           close: c.close,
-          volume: c.volume ?? 0,
+          ...volumeFields,
         });
       }
 
@@ -13531,17 +14104,24 @@ useEffect(() => {
   }
 }, [chartCanvasReady, chartReadyEpoch, displayDecimals]);
 
-// Show or hide the volume pane (small bars under the candles) when the setting changes or the
-// chart was rebuilt.
+// Instantly update the built-in volume layer (tick / real volumes) without
+// re-fetching candle history or rebuilding the chart.
 useEffect(() => {
-  // Chart not built yet: the init already carries this flag.
+  // Chart not built yet: initChart already carries the initial volumeConfig.
   if (!webViewRef.current || !webViewReady || !chartInitializedRef.current || !chartCanvasReady) {
     return;
   }
 
+  const nextVolumeConfig = {
+    showTickVolumes,
+    showRealVolumes,
+  };
+
   try {
     webViewRef.current.injectJavaScript(`
-        if (typeof setVolumePaneVisible === 'function') {
+        if (typeof setChartVolumeConfig === 'function') {
+          setChartVolumeConfig(${JSON.stringify(nextVolumeConfig)});
+        } else if (typeof setVolumePaneVisible === 'function') {
           setVolumePaneVisible(${showChartVolumePane});
         }
         true;
@@ -13549,7 +14129,7 @@ useEffect(() => {
   } catch (_e) {
     /* WebView may have been disposed */
   }
-}, [chartCanvasReady, chartReadyEpoch, showChartVolumePane, webViewReady]);
+}, [chartCanvasReady, chartReadyEpoch, showChartVolumePane, showRealVolumes, showTickVolumes, webViewReady]);
 
 // Live price painter (see the important note below). It listens to live prices ("quotes") and
 // live candle changes for the selected symbol, and sends the forming candle and the live Bid
@@ -16121,8 +16701,8 @@ const chartTradeOverlayLayer = (
       onLotDraftSubmit: handleSubmitFooterLotEditor,
 
       // Minus and plus buttons change the lot by one step.
-      onDecreaseLot: () => handleStepFooterLotEditor(-1),
-      onIncreaseLot: () => handleStepFooterLotEditor(1),
+      onDecreaseLot: handleDecreaseFooterLot,
+      onIncreaseLot: handleIncreaseFooterLot,
       onCloseFooterLotPicker: handleCloseFooterLotPicker,
       onSelectFooterLot: handleSelectFooterLot,
     }}
@@ -16170,6 +16750,13 @@ const auxiliaryTradeReceiptViewportStyle = auxiliaryTradeReceiptViewportReady
     height: Math.round(auxiliaryChartPaneViewport.height),
   }
   : null;
+
+canUseAndroidFooterLotTranslateRef.current =
+  Platform.OS === 'android' &&
+  !showChartTradeSheet &&
+  !chartWindows.isSplit &&
+  chartOneClickPanelAtBottom &&
+  !isChartExpanded;
 
 // What the chart screen draws, from top to bottom: the header (menu button and toolbar), a
 // broker feed warning, then the chart area. The chart area holds the inline Sell / lot / Buy
@@ -16250,6 +16837,24 @@ return (
 
       // Measure this area. The trade sheet and the keyboard handling need its height.
       onLayout={(event) => {
+        // When AndroidKeyboardInsetHost animates root paddingBottom at 60 fps
+        // during footer lot editing, skip intermediate React state updates on
+        // this heavy screen so the glide stays 100% on the UI thread with zero
+        // JS-thread re-render jank.
+        if (
+          Platform.OS === 'android' &&
+          isAndroidAnimatedKeyboardInsetActive() &&
+          !showChartTradeSheet &&
+          (
+            footerLotEditorActiveRef.current ||
+            footerLotEditorFocused ||
+            footerLotEditorOpening ||
+            keyboardVisibleHeight > 0
+          )
+        ) {
+          return;
+        }
+
         const nextHeight = Math.max(0, Math.round(event.nativeEvent.layout.height));
 
         // On Android the area shrinks when the keyboard opens. Remember its height only while no
@@ -16372,8 +16977,8 @@ return (
             onLotDraftBlur={handleBlurFooterLotEditor}
             onLotDraftEndEditing={handleEndFooterLotEditor}
             onLotDraftSubmit={handleSubmitFooterLotEditor}
-            onDecreaseLot={() => handleStepFooterLotEditor(-1)}
-            onIncreaseLot={() => handleStepFooterLotEditor(1)}
+            onDecreaseLot={handleDecreaseFooterLot}
+            onIncreaseLot={handleIncreaseFooterLot}
 
             // Shows the lot as invalid (for example outside the broker's limits).
             lotInvalid={footerLotInvalid}
@@ -16438,8 +17043,8 @@ return (
           onTradeResult={handleChartTradeExecutionResult}
           onTradeQueueEvent={handleChartTradeQueueEvent}
           onOpenLotEditor={handleOpenFooterLotPicker}
-          onDecreaseLot={() => handleStepFooterLotEditor(-1)}
-          onIncreaseLot={() => handleStepFooterLotEditor(1)}
+          onDecreaseLot={handleDecreaseFooterLot}
+          onIncreaseLot={handleIncreaseFooterLot}
         >
           {/* Box of the main chart. In full screen it gets a minimum height; while the lot editor
                 is open its height is fixed so the chart does not jump. */}
@@ -17728,6 +18333,47 @@ return (
                             return nextPlotArea;
                           });
 
+                        } else if (msg.type === 'CHART_CROSSHAIR_CANDLE') {
+                          const rawCandle =
+                            msg.active === true && msg.candle && typeof msg.candle === 'object'
+                              ? (msg.candle as Record<string, unknown>)
+                              : null;
+                          if (
+                            rawCandle &&
+                            typeof rawCandle.time === 'number' &&
+                            Number.isFinite(rawCandle.time) &&
+                            typeof rawCandle.open === 'number' &&
+                            Number.isFinite(rawCandle.open) &&
+                            typeof rawCandle.high === 'number' &&
+                            Number.isFinite(rawCandle.high) &&
+                            typeof rawCandle.low === 'number' &&
+                            Number.isFinite(rawCandle.low) &&
+                            typeof rawCandle.close === 'number' &&
+                            Number.isFinite(rawCandle.close)
+                          ) {
+                            publishChartCrosshairOhlc({
+                              time: rawCandle.time,
+                              open: rawCandle.open,
+                              high: rawCandle.high,
+                              low: rawCandle.low,
+                              close: rawCandle.close,
+                              volume:
+                                typeof rawCandle.volume === 'number' && Number.isFinite(rawCandle.volume)
+                                  ? rawCandle.volume
+                                  : undefined,
+                              tickVolume:
+                                typeof rawCandle.tickVolume === 'number' && Number.isFinite(rawCandle.tickVolume)
+                                  ? rawCandle.tickVolume
+                                  : undefined,
+                              realVolume:
+                                typeof rawCandle.realVolume === 'number' && Number.isFinite(rawCandle.realVolume)
+                                  ? rawCandle.realVolume
+                                  : undefined,
+                            });
+                          } else {
+                            publishChartCrosshairOhlc(null);
+                          }
+
                           // The chart page reported an error.
                         } else if (msg.type === 'ERROR') {
                           // Recoverable: the watchdog auto-retries, so this is a
@@ -17865,6 +18511,10 @@ return (
                               pairStyle={styles.symbolOhlcPair}
                               labelStyle={styles.symbolOhlcLabel}
                               valueStyle={styles.symbolOhlcValue}
+                              subscribeCrosshair={subscribeChartCrosshairOhlc}
+                              showVolume={showChartVolumePane}
+                              showTickVolumes={showTickVolumes}
+                              showRealVolumes={showRealVolumes}
                             />
                           )}
                         </View>
@@ -18626,7 +19276,7 @@ return (
 
               // With split windows there is no floating copy above the keyboard, so these
               // keyboard helpers are switched off.
-              animatedStyle={chartWindows.isSplit ? undefined : floatingFooterTradeReserveAnimatedStyle}
+              animatedStyle={chartWindows.isSplit ? undefined : bottomFooterTradeAnimatedStyle}
               containerRef={footerTradeRowAnchorRef}
               isDark={isDark}
               buyColor={BLUE}
@@ -18661,8 +19311,8 @@ return (
               onLotDraftBlur={handleBlurFooterLotEditor}
               onLotDraftEndEditing={handleEndFooterLotEditor}
               onLotDraftSubmit={handleSubmitFooterLotEditor}
-              onDecreaseLot={() => handleStepFooterLotEditor(-1)}
-              onIncreaseLot={() => handleStepFooterLotEditor(1)}
+              onDecreaseLot={handleDecreaseFooterLot}
+              onIncreaseLot={handleIncreaseFooterLot}
 
               // Invalid lot display, live price listening and fallback prices.
               lotInvalid={footerLotInvalid}
@@ -18727,8 +19377,8 @@ return (
               onLotDraftBlur={handleBlurFooterLotEditor}
               onLotDraftEndEditing={handleEndFooterLotEditor}
               onLotDraftSubmit={handleSubmitFooterLotEditor}
-              onDecreaseLot={() => handleStepFooterLotEditor(-1)}
-              onIncreaseLot={() => handleStepFooterLotEditor(1)}
+              onDecreaseLot={handleDecreaseFooterLot}
+              onIncreaseLot={handleIncreaseFooterLot}
               lotInvalid={footerLotInvalid}
               invalidLotDisplay={footerLotInvalidDisplay}
 

@@ -147,6 +147,27 @@ export const baseStyles = StyleSheet.create({
     position: 'relative', zIndex: 3, elevation: 3,
   },
 
+  // Center slot between the down/up chevrons when Android keeps the numeric
+  // TextInput persistently mounted under the display button.
+  actionLotCenterSlot: {
+    flex: 1, minWidth: 0, height: '100%', position: 'relative',
+  },
+
+  // Keeps the persistent Android decimal-pad TextInput hidden when not editing
+  // so dismissing never detaches the IME (avoiding QWERTY flash) and opening
+  // focuses synchronously on frame 0.
+  actionLotInputHidden: {
+    opacity: 0,
+  },
+
+  // Overlay button placed over the persistently mounted Android TextInput when
+  // not editing, preserving tap-to-edit and long-press-for-picker behavior.
+  actionLotPillOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 5,
+    elevation: 5,
+  },
+
   // The iPhone bar above the keyboard, and its "Apply" button on the right.
   actionLotKeyboardAccessory: {
     minHeight: 44,

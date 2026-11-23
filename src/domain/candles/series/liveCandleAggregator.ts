@@ -53,7 +53,10 @@ export type ApplyCandleResult = {
 
 export type ApplyQuoteTickExtensionOptions = {
   historyCutoffTime?: number | null;
-  latestHistoryCandle?: Pick<Candle, 'time' | 'open' | 'high' | 'low' | 'close' | 'volume'> | null;
+  latestHistoryCandle?: Pick<
+    Candle,
+    'time' | 'open' | 'high' | 'low' | 'close' | 'volume' | 'tickVolume' | 'realVolume' | 'closed'
+  > | null;
 
   /** False when receipt-time fallback cannot prove that a flat boundary quote is fresh. */
   allowFlatNewBucket?: boolean;
@@ -118,6 +121,30 @@ const getLastRealtimeUpdateTime = (candle: MutableCandle | undefined): number | 
   return Math.max(backendTime, quoteTime);
 };
 
+const mergeOptionalMaxVolume = (left?: number, right?: number): number | undefined => {
+  const hasLeft = typeof left === 'number' && Number.isFinite(left);
+  const hasRight = typeof right === 'number' && Number.isFinite(right);
+  if (!hasLeft && !hasRight) {
+    return undefined;
+  }
+
+  return Math.max(hasLeft ? left! : 0, hasRight ? right! : 0);
+};
+
+const closeEarlierFormingCandles = (
+  candleMap: Map<number, MutableCandle>,
+  newBucketTime: number,
+): void => {
+  for (const [time, candidate] of candleMap.entries()) {
+    if (time < newBucketTime && candidate.closed !== true) {
+      candleMap.set(time, {
+        ...candidate,
+        closed: true,
+      });
+    }
+  }
+};
+
 const seedFromTick = (bucketStart: number, price: number): MutableCandle => ({
   time: bucketStart,
   open: price,
@@ -125,13 +152,17 @@ const seedFromTick = (bucketStart: number, price: number): MutableCandle => ({
   low: price,
   close: price,
   volume: 0,
+  tickVolume: 0,
   source: 'live_candle',
   closed: false,
 });
 
 const seedFromHistoryBucket = (
   bucketStart: number,
-  historyCandle: Pick<Candle, 'open' | 'high' | 'low' | 'close' | 'volume'>,
+  historyCandle: Pick<
+    Candle,
+    'open' | 'high' | 'low' | 'close' | 'volume' | 'tickVolume' | 'realVolume'
+  >,
   price: number,
 ): MutableCandle => ({
   time: bucketStart,
@@ -140,6 +171,12 @@ const seedFromHistoryBucket = (
   low: Math.min(historyCandle.low, historyCandle.open, historyCandle.close, price),
   close: price,
   volume: historyCandle.volume ?? 0,
+  ...(typeof historyCandle.tickVolume === 'number' && Number.isFinite(historyCandle.tickVolume)
+    ? { tickVolume: historyCandle.tickVolume }
+    : {}),
+  ...(typeof historyCandle.realVolume === 'number' && Number.isFinite(historyCandle.realVolume)
+    ? { realVolume: historyCandle.realVolume }
+    : {}),
   source: 'live_candle',
   closed: false,
 });
@@ -230,6 +267,8 @@ export const applyLiveCandleToCandleMap = (
       lastQuoteTime: existing?.lastQuoteTime,
     };
   } else if (outOfOrderSameBucket) {
+    const mergedTickVolume = mergeOptionalMaxVolume(existing.tickVolume, incoming.tickVolume);
+    const mergedRealVolume = mergeOptionalMaxVolume(existing.realVolume, incoming.realVolume);
     next = {
       time: incoming.time,
       open: existing.open,
@@ -237,6 +276,8 @@ export const applyLiveCandleToCandleMap = (
       low: Math.min(existing.low, incoming.low, incoming.open, incoming.close, existing.open, existing.close),
       close: existing.close,
       volume: Math.max(existing.volume ?? 0, incoming.volume ?? 0),
+      ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+      ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
       source: 'live_candle',
       closed: existing.closed ?? false,
       firstUpdateTime: Math.min(existing.firstUpdateTime ?? eventTime, eventTime),
@@ -245,8 +286,15 @@ export const applyLiveCandleToCandleMap = (
       lastQuoteTime: existing.lastQuoteTime,
     };
   } else {
+    // While the candle is still forming (not closed), never let a delayed or
+    // partial server update shrink the accumulated volume.
+    const mergedTickVolume = mergeOptionalMaxVolume(existing.tickVolume, incoming.tickVolume);
+    const mergedRealVolume = mergeOptionalMaxVolume(existing.realVolume, incoming.realVolume);
     next = {
       ...incoming,
+      volume: Math.max(existing.volume ?? 0, incoming.volume ?? 0),
+      ...(mergedTickVolume !== undefined ? { tickVolume: mergedTickVolume } : {}),
+      ...(mergedRealVolume !== undefined ? { realVolume: mergedRealVolume } : {}),
       source: 'live_candle',
       closed: false,
       firstUpdateTime: Math.min(existing.firstUpdateTime ?? eventTime, eventTime),
@@ -258,6 +306,10 @@ export const applyLiveCandleToCandleMap = (
 
   if (!validateCandle(next)) {
     return { candle: null, changed: false, ignored: true, reason: 'invalid_ohlc_after_live_candle' };
+  }
+
+  if (!existing) {
+    closeEarlierFormingCandles(candleMap, incoming.time);
   }
 
   candleMap.set(incoming.time, next);
@@ -388,9 +440,9 @@ export const applyQuoteTickExtensionToCandleMap = (
           : 'tick_older_than_live_tail',
       };
     } else if (latestKnownBucket !== null && bucketStart === getExpectedNextCandleTime(latestKnownBucket, timeframe)) {
-      // A timeframe boundary does not itself create price movement. The first
-      // accepted tick owns the new candle's open, matching standard tick-built
-      // OHLC semantics: O=H=L=C=tick price until a later Bid tick moves it.
+      // New candle rollover: mark any previous forming candle closed and start
+      // the new bucket at the first accepted tick's price.
+      closeEarlierFormingCandles(candleMap, bucketStart);
       existing = seedFromTick(bucketStart, tick.price);
       existing = {
         ...existing,
@@ -405,9 +457,9 @@ export const applyQuoteTickExtensionToCandleMap = (
         low: tickLow,
       };
     } else {
-      // The backend candle channel may be behind the quote feed by several
-      // buckets. Do not fabricate the missing buckets; open only the current
-      // tick bucket so the chart keeps forming live while preserving the gap.
+      // Rollover past one or more buckets: mark earlier forming candles closed
+      // and open only the current tick bucket so backend gaps are preserved.
+      closeEarlierFormingCandles(candleMap, bucketStart);
       existing = {
         ...seedFromTick(bucketStart, tick.price),
         high: tickHigh,
@@ -416,16 +468,22 @@ export const applyQuoteTickExtensionToCandleMap = (
     }
   }
 
-  // Do not invent tick volume when the broker did not send volume. Besides
-  // being synthetic data, a fabricated +1 made identical Bid heartbeats report
-  // a candle change and schedule a paint even though OHLC had not moved.
-  const volumeContribution = hasPositiveTickVolume ? tick.volume as number : 0;
+  // Every valid live price tick on the active forming candle increments both
+  // `volume` and `tickVolume` by +1 (or by explicit positive tick volume if provided).
+  const volumeContribution = hasPositiveTickVolume ? (tick.volume as number) : 1;
+  const baseVolume = existing.volume ?? 0;
+  const baseTickVolume =
+    typeof existing.tickVolume === 'number' && Number.isFinite(existing.tickVolume)
+      ? existing.tickVolume
+      : baseVolume;
+
   const next: MutableCandle = {
     ...existing,
     high: Math.max(existing.high, tickHigh, tick.price),
     low: Math.min(existing.low, tickLow, tick.price),
     close: tick.price,
-    volume: (existing.volume ?? 0) + volumeContribution,
+    volume: baseVolume + volumeContribution,
+    tickVolume: baseTickVolume + volumeContribution,
     source: 'live_candle',
     closed: false,
     firstUpdateTime:
@@ -448,7 +506,8 @@ export const applyQuoteTickExtensionToCandleMap = (
       next.high !== existing.high ||
       next.low !== existing.low ||
       next.close !== existing.close ||
-      next.volume !== existing.volume,
+      next.volume !== existing.volume ||
+      next.tickVolume !== existing.tickVolume,
     ignored: false,
   };
 };

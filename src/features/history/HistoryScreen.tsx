@@ -45,7 +45,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { Screen } from '../../ui/components/Screen';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -1753,8 +1753,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     // Clip the details bleed so expanding the grid cannot cover the balance.
     list: { flex: 1, overflow: 'hidden', zIndex: 0 },
 
-    // Space under the last row; then some older styles that are not used on this screen any more.
-    listContent: { paddingBottom: 32 },
+    // Space under the last row (extra iOS room clears the floating Liquid Glass tab bar).
+    listContent: { paddingBottom: Platform.OS === 'ios' ? 116 : 32 },
     headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 },
     menuBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: T.glass1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
 

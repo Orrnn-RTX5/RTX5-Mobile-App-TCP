@@ -592,8 +592,8 @@ export function ChartPropertiesScreen({
   const previewDisplay = useMemo(
     () => ({
       ...chartDisplay,
-      showTickVolumes: chartViewportShowVolumePane,
-      showRealVolumes: false,
+      showTickVolumes: Boolean(chartDisplay.showTickVolumes || (chartViewportShowVolumePane && !chartDisplay.showRealVolumes)),
+      showRealVolumes: Boolean(chartDisplay.showRealVolumes),
     }),
     [chartDisplay, chartViewportShowVolumePane],
   );

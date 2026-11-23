@@ -139,7 +139,8 @@ test('first accepted tick seeds the next contiguous live bucket with O=H=L=C=tic
     high: 1.115,
     low: 1.115,
     close: 1.115,
-    volume: 0,
+    volume: 1,
+    tickVolume: 1,
   });
 });
 
@@ -206,7 +207,8 @@ test('quote tick falls back to tick-open candle when same-bucket REST geometry i
       high: 81_224.54,
       low: 81_224.54,
       close: 81_224.54,
-      volume: 0,
+      volume: 1,
+      tickVolume: 1,
     },
   ]);
 });
@@ -297,7 +299,7 @@ test('quote tick with invalid timestamp is dropped without mutating the map', ()
   assert.equal(active.close, 1.106);
 });
 
-test('repeated identical same-bucket ticks without explicit volume leave candle values unchanged', () => {
+test('repeated valid same-bucket ticks increment volume and tickVolume by +1 per tick', () => {
   const map = createCandleMap();
   applyLiveCandleToCandleMap(
     map,
@@ -305,7 +307,7 @@ test('repeated identical same-bucket ticks without explicit volume leave candle 
     'M1',
   );
 
-  // This tick is identical to the backend candle and carries no broker volume.
+  // Each valid live price tick on the forming candle increments volume & tickVolume by +1.
   const first = applyQuoteTickExtensionToCandleMap(
     map,
     { price: 1.106, time: t1001 + 5 },
@@ -313,9 +315,8 @@ test('repeated identical same-bucket ticks without explicit volume leave candle 
   );
 
   assert.equal(first.ignored, false);
-  assert.equal(first.changed, false);
+  assert.equal(first.changed, true);
 
-  // Subsequent no-volume heartbeats also avoid scheduling a candle repaint.
   for (let i = 0; i < 5; i += 1) {
     const result = applyQuoteTickExtensionToCandleMap(
       map,
@@ -324,7 +325,7 @@ test('repeated identical same-bucket ticks without explicit volume leave candle 
     );
 
     assert.equal(result.ignored, false);
-    assert.equal(result.changed, false);
+    assert.equal(result.changed, true);
   }
 
   const active = materializeCandleMap(map).find((candle) => candle.time === t1001);
@@ -333,7 +334,8 @@ test('repeated identical same-bucket ticks without explicit volume leave candle 
   assert.equal(active.high, 1.106);
   assert.equal(active.low, 1.104);
   assert.equal(active.close, 1.106);
-  assert.equal(active.volume, 10);
+  assert.equal(active.volume, 16);
+  assert.equal(active.tickVolume, 16);
 });
 
 test('identical same-bucket tick with explicit positive volume updates only volume', () => {
@@ -365,6 +367,7 @@ test('identical same-bucket tick with explicit positive volume updates only volu
     low: 1.104,
     close: 1.106,
     volume: 13,
+    tickVolume: 13,
   });
 });
 
@@ -460,7 +463,8 @@ test('quote tick reaching the next live-tail bucket keeps visible candles genera
     high: 1.11,
     low: 1.11,
     close: 1.11,
-    volume: 0,
+    volume: 1,
+    tickVolume: 1,
   });
 });
 
@@ -484,7 +488,8 @@ test('quote tick far ahead opens only the current bucket and preserves backend g
     high: 1.11,
     low: 1.11,
     close: 1.11,
-    volume: 0,
+    volume: 1,
+    tickVolume: 1,
   });
 });
 

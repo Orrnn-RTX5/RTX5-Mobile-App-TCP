@@ -2546,6 +2546,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingTop: 0,
       paddingBottom: 0,
       overflow: 'visible',
+      zIndex: 20,
       borderTopWidth: 0,
       borderTopColor: T.border,
     },

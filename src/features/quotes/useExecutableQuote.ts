@@ -38,6 +38,7 @@ import {
   useLiveQuoteSnapshot,
   useLiveQuoteSubscription,
 } from './useLiveQuotes';
+import { isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
 import type { LiveQuoteSnapshot } from './liveQuoteSnapshot';
 
 // Turns a value into a positive price number, or undefined when it is not a usable price.
@@ -134,7 +135,10 @@ export function useExecutableQuote(
   useEffect(() => {
     // Hidden screen: no clock.
     if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    const timer = setInterval(() => {
+      if (isAndroidKeyboardGlidePaused()) return;
+      setNow(Date.now());
+    }, 1_000);
     return () => clearInterval(timer);
   }, [active]);
 

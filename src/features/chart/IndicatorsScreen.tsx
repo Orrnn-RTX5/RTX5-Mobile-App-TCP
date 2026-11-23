@@ -33,6 +33,7 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
+import { useUserPreferences } from '../../state/userPreferences';
 import { safeRouterBack } from '../../utils/navigation';
 import { INDICATOR_ID_BY_NAME } from './indicatorRegistry';
 import {
@@ -148,11 +149,21 @@ export function IndicatorsScreen() {
   }, [removeLaunchCopyIfReady]);
 
   // Opens the settings screen for the tapped indicator, passing its id.
+  // Selecting built-in "Volumes" enables chart tick volumes directly instead of
+  // opening a duplicate sub-pane.
   const handleSelectIndicator = useCallback((name: string) => {
     const id = INDICATOR_ID_BY_NAME[name];
 
     // The name has no matching indicator id (not built yet): do nothing.
     if (!id) return;
+    if (id === 'volumes') {
+      const prefs = useUserPreferences.getState();
+      prefs.setChartDisplaySetting('showTickVolumes', true);
+      prefs.setChartDisplaySetting('showRealVolumes', false);
+      safeRouterBack(router, '/(tabs)/chart');
+      return;
+    }
+
     router.push({ pathname: '/chart/indicator-config', params: { id } });
   }, []);
 

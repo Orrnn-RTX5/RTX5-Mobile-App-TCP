@@ -44,6 +44,7 @@ import { useMemo, useRef, useState } from 'react';
 import { changePasswordAPI } from '../../api/auth';
 import { setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
 import { useUserPreferences } from '../../state/userPreferences';
+import { useAutofillHighlightReset } from '../auth/autofillHighlightReset';
 
 // Maximum allowed password length enforced by the trading server.
 const MAX_PASSWORD_LENGTH = 15;
@@ -105,6 +106,17 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const [showOldPassword, setShowOldPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const oldPasswordInputRef = useRef<TextInput>(null);
+  const newPasswordInputRef = useRef<TextInput>(null);
+  const autofillReset = useAutofillHighlightReset<'oldPassword' | 'newPassword'>({
+    fields: ['oldPassword', 'newPassword'],
+    values: { oldPassword: oldPasswordValue, newPassword: newPasswordValue },
+    disabled: isPending || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android',
+    blurField: (field) => {
+      (field === 'oldPassword' ? oldPasswordInputRef : newPasswordInputRef).current?.blur();
+    },
+  });
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
@@ -147,8 +159,8 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
   };
 
   return (
-    <KeyboardAvoidingView 
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={[styles.container, { maxHeight: Math.max(0, height - insets.top - 12) }]}
     >
       <ScrollView
@@ -158,115 +170,165 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         canCancelContentTouches={Platform.OS === 'ios'}
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       >
-      {/* Sheet title bar, account warning copy, and optional server error banner */}
-      <View style={styles.sheetHeader}>
-        <Text style={styles.title}>Change {type === 'master' ? 'Master' : 'Investor'} Password</Text>
-        <Pressable hitSlop={15} onPress={onClose} style={styles.closeBtn}>
-          <Ionicons name="close" size={24} color={T.textSub} />
-        </Pressable>
-      </View>
-
-      <Text style={styles.subtitle}>
-        For account #{loginId}. After a successful change, your old {type} password will stop working immediately.
-      </Text>
-
-      {errors.root?.serverError && (
-        <View style={styles.errorBox}>
-          <Ionicons name="alert-circle" size={16} color={T.down} />
-          <Text style={styles.errorText}>{errors.root.serverError.message}</Text>
-        </View>
-      )}
-
-      {/* Password rotation form: current password, new password + live checklist, and submit button */}
-      <View style={styles.form}>
-        <View style={styles.field}>
-          <Text style={styles.label}>Current password</Text>
-          <View style={styles.inputWrapper}>
-            <Controller
-              control={control}
-              name="oldPassword"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  style={[styles.input, errors.oldPassword && styles.inputError]}
-                  autoCapitalize="none"
-                  secureTextEntry={!showOldPassword}
-                  placeholder="Enter current password"
-                  placeholderTextColor={T.textMuted}
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                />
-              )}
-            />
-            <Pressable onPress={() => setShowOldPassword(!showOldPassword)} hitSlop={15} style={styles.eyeBtn}>
-              <Ionicons name={showOldPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
-            </Pressable>
-          </View>
-          {errors.oldPassword && <Text style={styles.fieldError}>{errors.oldPassword.message}</Text>}
+        {/* Sheet title bar, account warning copy, and optional server error banner */}
+        <View style={styles.sheetHeader}>
+          <Text style={styles.title}>Change {type === 'master' ? 'Master' : 'Investor'} Password</Text>
+          <Pressable hitSlop={15} onPress={onClose} style={styles.closeBtn}>
+            <Ionicons name="close" size={24} color={T.textSub} />
+          </Pressable>
         </View>
 
-        <View style={styles.field}>
-          <Text style={styles.label}>New password</Text>
-          <View style={styles.inputWrapper}>
-            <Controller
-              control={control}
-              name="newPassword"
-              render={({ field: { onChange, onBlur, value } }) => (
-                <TextInput
-                  style={[styles.input, errors.newPassword && styles.inputError]}
-                  autoCapitalize="none"
-                  secureTextEntry={!showNewPassword}
-                  maxLength={MAX_PASSWORD_LENGTH}
-                  placeholder="Enter new password"
-                  placeholderTextColor={T.textMuted}
-                  onBlur={onBlur}
-                  onChangeText={onChange}
-                  value={value}
-                />
-              )}
-            />
-            <Pressable onPress={() => setShowNewPassword(!showNewPassword)} hitSlop={15} style={styles.eyeBtn}>
-              <Ionicons name={showNewPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
-            </Pressable>
+        <Text style={styles.subtitle}>
+          For account #{loginId}. After a successful change, your old {type} password will stop working immediately.
+        </Text>
+
+        {errors.root?.serverError && (
+          <View style={styles.errorBox}>
+            <Ionicons name="alert-circle" size={16} color={T.down} />
+            <Text style={styles.errorText}>{errors.root.serverError.message}</Text>
+          </View>
+        )}
+
+        {/* Password rotation form: current password, new password + live checklist, and submit button */}
+        <View style={styles.form}>
+          <View style={styles.field}>
+            <Text style={styles.label}>Current password</Text>
+            <View style={styles.inputWrapper}>
+              <Controller
+                control={control}
+                name="oldPassword"
+                render={({ field: { onChange, onBlur, value } }) => (
+                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                    {autofillReset.isFieldShielded('oldPassword') ? (
+                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: 15 }}>
+                        Enter current password
+                      </Text>
+                    ) : null}
+                    {autofillReset.showFieldFallbackCaret('oldPassword') ? (
+                      <View pointerEvents="none" style={{ position: 'absolute', left: 17, width: 2, height: 20, borderRadius: 1, backgroundColor: T.accent }} />
+                    ) : null}
+                    <TextInput
+                      key={autofillReset.getFieldKey('oldPassword')}
+                      ref={oldPasswordInputRef}
+                      style={[styles.input, errors.oldPassword && styles.inputError, autofillReset.getFieldShieldStyle('oldPassword')]}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      spellCheck={false}
+                      importantForAutofill="no"
+                      autoComplete="off"
+                      textContentType="none"
+                      underlineColorAndroid="transparent"
+                      secureTextEntry={!showOldPassword}
+                      placeholder="Enter current password"
+                      placeholderTextColor={T.textMuted}
+                      onFocus={() => autofillReset.handleFieldFocus('oldPassword')}
+                      onBlur={() => {
+                        onBlur();
+                        autofillReset.handleFieldBlur('oldPassword');
+                      }}
+                      onChangeText={(next) => {
+                        onChange(next);
+                        autofillReset.handleFieldChange('oldPassword', next);
+                      }}
+                      value={value}
+                    />
+                  </View>
+                )}
+              />
+              <Pressable onPress={() => setShowOldPassword(!showOldPassword)} hitSlop={15} style={styles.eyeBtn}>
+                <Ionicons name={showOldPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
+              </Pressable>
+            </View>
+            {errors.oldPassword && <Text style={styles.fieldError}>{errors.oldPassword.message}</Text>}
           </View>
 
-          {/* Live pass/fail indicator list showing each password strength requirement */}
-          <View style={styles.requirementsList}>
-            {PASSWORD_REQUIREMENTS.map((req) => {
-              const met = req.test(newPasswordValue);
+          <View style={styles.field}>
+            <Text style={styles.label}>New password</Text>
+            <View style={styles.inputWrapper}>
+              <Controller
+                control={control}
+                name="newPassword"
+                render={({ field: { onChange, onBlur, value } }) => (
+                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                    {autofillReset.isFieldShielded('newPassword') ? (
+                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: 15 }}>
+                        Enter new password
+                      </Text>
+                    ) : null}
+                    {autofillReset.showFieldFallbackCaret('newPassword') ? (
+                      <View pointerEvents="none" style={{ position: 'absolute', left: 17, width: 2, height: 20, borderRadius: 1, backgroundColor: T.accent }} />
+                    ) : null}
+                    <TextInput
+                      key={autofillReset.getFieldKey('newPassword')}
+                      ref={newPasswordInputRef}
+                      style={[styles.input, errors.newPassword && styles.inputError, autofillReset.getFieldShieldStyle('newPassword')]}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      spellCheck={false}
+                      importantForAutofill="no"
+                      autoComplete="off"
+                      textContentType="none"
+                      underlineColorAndroid="transparent"
+                      secureTextEntry={!showNewPassword}
+                      maxLength={MAX_PASSWORD_LENGTH}
+                      placeholder="Enter new password"
+                      placeholderTextColor={T.textMuted}
+                      onFocus={() => autofillReset.handleFieldFocus('newPassword')}
+                      onBlur={() => {
+                        onBlur();
+                        autofillReset.handleFieldBlur('newPassword');
+                      }}
+                      onChangeText={(next) => {
+                        onChange(next);
+                        autofillReset.handleFieldChange('newPassword', next);
+                      }}
+                      value={value}
+                    />
+                  </View>
+                )}
+              />
+              <Pressable onPress={() => setShowNewPassword(!showNewPassword)} hitSlop={15} style={styles.eyeBtn}>
+                <Ionicons name={showNewPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
+              </Pressable>
+            </View>
 
-              // Highlight unmet rules in red once the user has typed something (or
-              // tried to submit), neutral grey before they start.
-              const showFailed = !met && (newPasswordValue.length > 0 || !!errors.newPassword);
-              const color = met ? T.up : showFailed ? T.down : T.textMuted;
+            {/* Live pass/fail indicator list showing each password strength requirement */}
+            <View style={styles.requirementsList}>
+              {PASSWORD_REQUIREMENTS.map((req) => {
+                const met = req.test(newPasswordValue);
 
-              return (
-                <View key={req.key} style={styles.requirementRow}>
-                  <Ionicons
-                    name={met ? 'checkmark-circle' : showFailed ? 'close-circle' : 'ellipse-outline'}
-                    size={15}
-                    color={color}
-                  />
-                  <Text style={[styles.requirementText, { color }]}>{req.label}</Text>
-                </View>
-              );
-            })}
+                // Highlight unmet rules in red once the user has typed something (or
+                // tried to submit), neutral grey before they start.
+                const showFailed = !met && (newPasswordValue.length > 0 || !!errors.newPassword);
+                const color = met ? T.up : showFailed ? T.down : T.textMuted;
+
+                return (
+                  <View key={req.key} style={styles.requirementRow}>
+                    <Ionicons
+                      name={met ? 'checkmark-circle' : showFailed ? 'close-circle' : 'ellipse-outline'}
+                      size={15}
+                      color={color}
+                    />
+                    <Text style={[styles.requirementText, { color }]}>{req.label}</Text>
+                  </View>
+                );
+              })}
+            </View>
           </View>
+
+          {/* Primary submit button (disabled until all requirements and current password are satisfied) */}
+          <Pressable
+            style={[styles.submitBtn, (isPending || !canSubmit) && styles.submitBtnDisabled]}
+            onPress={handleSubmit(onSubmit)}
+            disabled={isPending || !canSubmit}
+          >
+            {isPending ? (
+              <ActivityIndicator size="small" color="#fff" />
+            ) : (
+              <Text style={styles.submitBtnText}>Change Password</Text>
+            )}
+          </Pressable>
         </View>
-
-        {/* Primary submit button (disabled until all requirements and current password are satisfied) */}
-        <Pressable
-          style={[styles.submitBtn, (isPending || !canSubmit) && styles.submitBtnDisabled]}
-          onPress={handleSubmit(onSubmit)}
-          disabled={isPending || !canSubmit}
-        >
-          {isPending ? (
-            <ActivityIndicator size="small" color="#fff" />
-          ) : (
-            <Text style={styles.submitBtnText}>Change Password</Text>
-          )}
-        </Pressable>
-      </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -349,6 +411,11 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     fontSize: 15,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderColor: 'transparent',
+    shadowOpacity: 0,
+    elevation: 0,
   },
 
   eyeBtn: {

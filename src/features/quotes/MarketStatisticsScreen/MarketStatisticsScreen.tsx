@@ -335,7 +335,13 @@ export function MarketStatisticsInteractiveContent({
   const q = useMemo<QuoteItem>(() => {
     // The live quote for this symbol, and its bid and ask.
     const live = liveQuotes[symbol] as Partial<QuoteItem> | undefined;
-    const resolvedVolume = live?.volume ?? liveSnapshot?.volume;
+    const rawQuoteVolume = live?.volume ?? liveSnapshot?.volume;
+    const resolvedVolume =
+      rawQuoteVolume !== undefined && rawQuoteVolume > 0
+        ? rawQuoteVolume
+        : dailyRangeCandle && (dailyRangeCandle.volume > 0 || rawQuoteVolume === undefined)
+          ? dailyRangeCandle.volume
+          : rawQuoteVolume;
     const resolvedVolumeSource = live?.volume !== undefined ? live.volumeSource : liveSnapshot?.volumeSource;
     const bid = finiteOr(live?.bid ?? liveSnapshot?.bid, Number.NaN);
     const ask = finiteOr(live?.ask ?? liveSnapshot?.ask, Number.NaN);
@@ -381,7 +387,7 @@ export function MarketStatisticsInteractiveContent({
     }
 
     return base;
-  }, [liveQuotes, liveSnapshot, symbol, remoteMeta]);
+  }, [dailyRangeCandle, liveQuotes, liveSnapshot, symbol, remoteMeta]);
 
   // The day's high and low, where the price sits in that range, and the buyers/sellers split.
   const sentiment = useMemo(

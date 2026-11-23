@@ -159,18 +159,11 @@ import { markTradeIntent } from '../../utils/tradeIntent';
 import { createOrderTicketReceiptAnchor, type OrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
 
 /* Main screen */
-// A single action model keeps BUY and SELL button behavior consistent across
-// the top price panel and the lower execution buttons.
+// Action model driving the lower market execution BUY and SELL buttons.
 type OrderTicketTradeAction = {
   side: TradeSide;
-  displayLabel: 'BUY' | 'SELL';
   marketLabel: 'BUY' | 'SELL';
-  priceLabel: 'ASK' | 'BID';
-  price: number;
-  color: string;
-  backgroundColor: string;
   execStyle: object;
-  priceTestID: string;
   execTestID: string;
 };
 
@@ -443,9 +436,7 @@ function OrderTicketInteractiveContent() {
   }, [routeInitialSymbol]);
 
   const SELL_C = T.trading.sell.primary;
-  const SELL_BG = isDark ? 'rgba(255,59,48,0.08)' : 'rgba(220,38,38,0.06)';
   const BUY_C = T.trading.buy.primary;
-  const BUY_BG = isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.08)';
 
   // The order type decides whether this ticket submits immediately or prepares
   // a pending order with an editable trigger price.
@@ -971,44 +962,25 @@ function OrderTicketInteractiveContent() {
     || (!investorReadOnly && Boolean(tradePolicyErrors.buy && tradePolicyErrors.sell));
   const tradeActionDisabled = tradeActionUnavailable
     || (!isMarketExecution && (pendingSide !== null || tradeActionLocked));
-  const pricePanelActionUnavailable = !isMarketExecution;
   const isTradeActionPending = (side: TradeSide) => isMarketExecution
     ? marketPendingCounts[side] > 0 : pendingSide === side;
   const isSideActionDisabled = (side: TradeSide) => tradeActionDisabled || (!investorReadOnly && Boolean(tradePolicyErrors[side]));
-  const isPricePanelActionDisabled = (side: TradeSide) => pricePanelActionUnavailable || isSideActionDisabled(side);
-  const getPricePanelActionOpacity = (side: TradeSide) =>
-    pricePanelActionUnavailable || isSideActionDisabled(side) ? 0.5 : 1;
 
-  // Precomputed descriptors shared by both the top BID/ASK price tiles and the bottom SELL/BUY execution buttons.
+  // Precomputed descriptors for the bottom SELL/BUY execution buttons.
   const tradeButtonActions: readonly OrderTicketTradeAction[] = [
     {
       side: TRADE_SIDE.sell,
-      displayLabel: 'SELL',
       marketLabel: 'SELL',
-      priceLabel: 'BID',
-      price: BID,
-      color: SELL_C,
-      backgroundColor: SELL_BG,
       execStyle: styles.execSell,
-      priceTestID: 'order-ticket-sell-price-button',
       execTestID: 'order-ticket-sell-market-button',
     },
     {
       side: TRADE_SIDE.buy,
-      displayLabel: 'BUY',
       marketLabel: 'BUY',
-      priceLabel: 'ASK',
-      price: ASK,
-      color: BUY_C,
-      backgroundColor: BUY_BG,
       execStyle: styles.execBuy,
-      priceTestID: 'order-ticket-buy-price-button',
       execTestID: 'order-ticket-buy-market-button',
     },
   ];
-
-  const sellTradeAction = tradeButtonActions[0];
-  const buyTradeAction = tradeButtonActions[1];
 
   // Submit a market order. This path validates account context, builds the API
   // payload, handles backend rejection, and updates the positions list.
@@ -1705,62 +1677,6 @@ function OrderTicketInteractiveContent() {
         keyboardShouldPersistTaps="always"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       >
-      {/* Price panel: large BID/ASK tap targets for one-click market execution. */}
-      <View style={styles.pricePanel}>
-        <FastPressable
-          style={({ pressed }) => [
-            styles.priceHalf,
-            { backgroundColor: sellTradeAction.backgroundColor, opacity: getPricePanelActionOpacity(sellTradeAction.side) },
-            pressed && styles.priceHalfPressed,
-          ]}
-          android_ripple={{ color: 'rgba(255, 255, 255, 0.28)', foreground: true }}
-          disabled={isPricePanelActionDisabled(sellTradeAction.side)}
-          accessibilityState={{ disabled: isPricePanelActionDisabled(sellTradeAction.side), busy: isTradeActionPending(sellTradeAction.side) }}
-          onPress={() => { void handlePlaceOrder(sellTradeAction.side); }}
-          activateOnPressIn
-          activateOnTouchStart
-          unstable_pressDelay={0}
-          latencyLabel={`orderTicket.pricePanel.${sellTradeAction.side}`}
-          latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-          accessibilityRole="button"
-          accessibilityLabel={sellTradeAction.displayLabel}
-          testID={sellTradeAction.priceTestID}
-        >
-          <Text style={[styles.priceTag, { color: sellTradeAction.color }]}>{sellTradeAction.priceLabel}</Text>
-          <Text style={styles.priceMain} numberOfLines={1} adjustsFontSizeToFit>{sellTradeAction.price > 0 ? formatBackendPrice(sellTradeAction.price) : '--'}</Text>
-        </FastPressable>
-
-        {/* Spread pillar: shows the current difference between ASK and BID. */}
-        <View style={styles.spreadCenter}>
-          <Ionicons name="swap-horizontal" size={11} color={T.textSub} />
-          <Text style={styles.spreadVal}>{spread}</Text>
-          <Text style={styles.spreadUnit}>pts</Text>
-        </View>
-
-        <FastPressable
-          style={({ pressed }) => [
-            styles.priceHalf,
-            { backgroundColor: buyTradeAction.backgroundColor, opacity: getPricePanelActionOpacity(buyTradeAction.side) },
-            pressed && styles.priceHalfPressed,
-          ]}
-          android_ripple={{ color: 'rgba(255, 255, 255, 0.28)', foreground: true }}
-          disabled={isPricePanelActionDisabled(buyTradeAction.side)}
-          accessibilityState={{ disabled: isPricePanelActionDisabled(buyTradeAction.side), busy: isTradeActionPending(buyTradeAction.side) }}
-          onPress={() => { void handlePlaceOrder(buyTradeAction.side); }}
-          activateOnPressIn
-          activateOnTouchStart
-          unstable_pressDelay={0}
-          latencyLabel={`orderTicket.pricePanel.${buyTradeAction.side}`}
-          latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-          accessibilityRole="button"
-          accessibilityLabel={buyTradeAction.displayLabel}
-          testID={buyTradeAction.priceTestID}
-        >
-          <Text style={[styles.priceTag, { color: buyTradeAction.color }]}>{buyTradeAction.priceLabel}</Text>
-          <Text style={styles.priceMain} numberOfLines={1} adjustsFontSizeToFit>{buyTradeAction.price > 0 ? formatBackendPrice(buyTradeAction.price) : '--'}</Text>
-        </FastPressable>
-      </View>
-
       {/* Order type, volume, risk controls, graph, market data, and submit controls. */}
         {/* 
  * Order type tabs: 
@@ -2185,21 +2101,6 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
       borderColor: T.border,
     },
-
-    // Top split BID / ASK quick-trade price panel with centered spread pillar.
-    pricePanel: {
-      flexDirection: 'row', direction: 'ltr', alignItems: 'center', marginHorizontal: -4, marginBottom: 12, borderRadius: 12, overflow: 'hidden',
-      backgroundColor: SURFACE, borderWidth: 1, borderColor: T.border,
-      shadowColor: isDark ? '#000' : '#64748B', shadowOffset: { width: 0, height: 8 }, shadowOpacity: isDark ? 0.3 : 0.08, shadowRadius: 24, elevation: 4
-    },
-
-    priceHalf: { flex: 1, minWidth: 0, alignItems: 'center', paddingVertical: 10 },
-    priceHalfPressed: { transform: [{ scale: 0.985 }] },
-    priceTag: { fontSize: 10, fontWeight: '600', letterSpacing: 1.2 },
-    priceMain: { width: '100%', textAlign: 'center', color: WHITE, fontSize: 24, fontWeight: '600', fontVariant: ['tabular-nums'], padding: 8, letterSpacing: 0 },
-    spreadCenter: { width: 40, alignItems: 'center', justifyContent: 'center' },
-    spreadVal: { color: WHITE, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 1 },
-    spreadUnit: { color: T.textSub, fontSize: 8, fontWeight: '600' },
 
     scroll: { flex: 1 },
     scrollContent: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16 },

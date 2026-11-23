@@ -11,7 +11,12 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveBottomTabBarHeight, resolveBottomTabBarLayout } from './bottomTabBar';
+import {
+  IOS_FLOATING_TAB_BAR_MAX_WIDTH,
+  resolveBottomTabBarHeight,
+  resolveBottomTabBarLayout,
+  resolveIosFloatingTabBarMetrics,
+} from './bottomTabBar';
 
 // Checks that the tab bar respects bottom safe areas and keeps usable touch height across phone and tablet sizes
 test('tab bar preserves the bottom safe area on small phones and tablets', () => {
@@ -93,4 +98,80 @@ test('chart dock and navigation can reserve exactly the same height after rotati
 
   assert.equal(resolveBottomTabBarLayout(input).height, resolveBottomTabBarHeight({ ...input, isChartTab: true }));
   assert.equal(resolveBottomTabBarHeight({ safeAreaBottom: -5 }), 86);
+});
+
+// Checks iOS-only floating centered Liquid Glass capsule metrics across iPhone SE, Face ID iPhone, iPhone landscape, iPad, and Dynamic Type without altering Android.
+test('iOS floating centered Liquid Glass tab bar uses centered capsule geometry without altering Android', () => {
+  // Face ID iPhone portrait (e.g. iPhone 15/16 Pro): 62pt pill + 22pt Home Indicator clearance = 84pt.
+  const iphoneFaceId = resolveBottomTabBarLayout({
+    availableWidth: 393,
+    viewportHeight: 852,
+    safeAreaBottom: 34,
+    isLandscape: false,
+    platform: 'ios',
+  });
+  assert.equal(iphoneFaceId.height, 84);
+  assert.equal(iphoneFaceId.iosFloating?.pillHeight, 62);
+  assert.equal(iphoneFaceId.iosFloating?.bottomOffset, 22);
+  assert.equal(iphoneFaceId.iosFloating?.pillWidth, 393 - 32);
+  assert.equal(iphoneFaceId.iosFloating?.pillRadius, 31);
+
+  // Non-notched iPhone SE portrait: 62pt pill + 10pt bottom float = 72pt.
+  const iphoneSe = resolveBottomTabBarLayout({
+    availableWidth: 375,
+    viewportHeight: 667,
+    safeAreaBottom: 0,
+    isLandscape: false,
+    platform: 'ios',
+  });
+  assert.equal(iphoneSe.height, 72);
+  assert.equal(iphoneSe.iosFloating?.pillHeight, 62);
+  assert.equal(iphoneSe.iosFloating?.bottomOffset, 10);
+
+  // iPhone landscape: 52pt compact pill + 10pt clearance = 62pt, capped centered width <= 420pt.
+  const iphoneLandscape = resolveBottomTabBarLayout({
+    availableWidth: 734,
+    viewportHeight: 393,
+    safeAreaBottom: 21,
+    isLandscape: true,
+    platform: 'ios',
+  });
+  assert.equal(iphoneLandscape.height, 62);
+  assert.equal(iphoneLandscape.iosFloating?.pillHeight, 52);
+  assert.equal(iphoneLandscape.iosFloating?.bottomOffset, 10);
+  assert.equal(iphoneLandscape.iosFloating?.pillWidth, IOS_FLOATING_TAB_BAR_MAX_WIDTH);
+
+  // iPad portrait (20pt bottom safe area): 62pt pill + 14pt clearance = 76pt, centered at 420pt max width.
+  const ipad = resolveBottomTabBarLayout({
+    availableWidth: 768,
+    viewportHeight: 1024,
+    safeAreaBottom: 20,
+    isLandscape: false,
+    platform: 'ios',
+  });
+  assert.equal(ipad.height, 76);
+  assert.equal(ipad.iosFloating?.pillWidth, IOS_FLOATING_TAB_BAR_MAX_WIDTH);
+
+  // Large iOS Dynamic Type expands capsule height cleanly to avoid label clipping.
+  const iphoneLargeFont = resolveIosFloatingTabBarMetrics({
+    availableWidth: 393,
+    viewportHeight: 852,
+    safeAreaBottom: 34,
+    isLandscape: false,
+    fontScale: 1.6,
+  });
+  assert.ok(iphoneLargeFont.pillHeight > 62);
+  assert.ok(iphoneLargeFont.height > iphoneFaceId.height);
+
+  // Chart dock height matches layout height on iOS too.
+  assert.equal(
+    resolveBottomTabBarHeight({ safeAreaBottom: 34, viewportHeight: 852, platform: 'ios', isChartTab: true }),
+    iphoneFaceId.height,
+  );
+
+  // Android portrait height stays 100% unchanged (84 + 24 + 2 = 110).
+  assert.equal(
+    resolveBottomTabBarHeight({ safeAreaBottom: 24, viewportHeight: 852, platform: 'android' }),
+    110,
+  );
 });

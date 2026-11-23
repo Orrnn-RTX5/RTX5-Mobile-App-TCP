@@ -3,13 +3,11 @@
 // ============================================================================
 //
 // WHAT THIS FILE DOES (in simple words):
-//   Unit tests for `src/utils/backendPrice.ts`. It verifies the value-based
-//   price formatting rule (`|price| < 10` -> 4 decimals; `|price| >= 10` -> 2
-//   decimals), scientific notation expansion for huge numbers (`>= 1e21`),
-//   placeholder fallback (`--`) for invalid inputs, and 100% parity between
-//   native `formatBackendPrice` and the injected WebView script
-//   `VALUE_BASED_PRICE_WEBVIEW_JS`.
-//   Note: This is a pure Node test file and does not directly render UI.
+//   Unit tests for `src/utils/backendPrice.ts`. Verifies that market prices
+//   preserve exact backend/LP precision (both with explicit instrument `digits`
+//   and without `digits`, stripping IEEE-754 floating-point noise), expand
+//   scientific notation cleanly, return placeholders for invalid inputs, and
+//   keep 100% parity with `VALUE_BASED_PRICE_WEBVIEW_JS`.
 // ============================================================================
 
 import assert from 'node:assert/strict';
@@ -18,82 +16,77 @@ import { formatBackendPrice, VALUE_BASED_PRICE_WEBVIEW_JS } from './backendPrice
 import vm from 'node:vm';
 import { fmt } from './format';
 
-// Verify that prices with a single integer digit (`|value| < 10`, including 0) round to 2 decimal places.
-test('one integer digit, including zero, uses two rounded decimal places', () => {
-  const cases: [unknown, string][] = [
-    [1.11854, '1.12'], [1.1184800000000001, '1.12'],
-    [9.87656, '9.88'], [0.2501, '0.25'], [0.5, '0.50'],
-    [1, '1.00'], [0, '0.00'], [-1.23456789, '-1.23'],
-    ['  1.12345678901234567890  ', '1.12'], ['.5', '0.50'],
-    [1.234567891e-9, '0.00'], ['1.20e-9', '0.00'],
-  ];
-
-  for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
+test('explicit instrument digits preserve exact broker/LP decimals including trailing zeros', () => {
+  assert.equal(formatBackendPrice(1.11854, '--', 5), '1.11854');
+  assert.equal(formatBackendPrice(1.1185, '--', 5), '1.11850');
+  assert.equal(formatBackendPrice(1.1, '--', 5), '1.10000');
+  assert.equal(formatBackendPrice(159.053, '--', 3), '159.053');
+  assert.equal(formatBackendPrice(159.05, '--', 3), '159.050');
+  assert.equal(formatBackendPrice(3621.34, '--', 2), '3621.34');
+  assert.equal(formatBackendPrice(50685, '--', 1), '50685.0');
+  assert.equal(formatBackendPrice(123, '--', 0), '123');
 });
 
-// Verify that prices with 3 or 4 integer digits round to 2 decimal places.
-test('three and four integer digits use two rounded decimal places', () => {
+test('without explicit digits, backend numbers preserve LP decimals without IEEE-754 noise', () => {
   const cases: [unknown, string][] = [
-    [176.985, '176.99'], [114.252, '114.25'], [158.23899999999998, '158.24'],
-    [4122.237, '4122.24'], [100, '100.00'], [1000, '1000.00'],
-    [-1234.567, '-1234.57'], ['158.23000', '158.23'], ['00123.456', '123.46'],
+    [1.11854, '1.11854'],
+    [1.1184800000000001, '1.11848'],
+    [9.87656, '9.87656'],
+    [0.2501, '0.2501'],
+    [0.5, '0.5'],
+    [1, '1'],
+    [0, '0'],
+    [-1.23456789, '-1.23456789'],
+    [176.985, '176.985'],
+    [114.252, '114.252'],
+    [158.23899999999998, '158.239'],
+    [4122.237, '4122.237'],
+    [58.870999999999995, '58.871'],
+    [82535.65000000001, '82535.65'],
+    [82558.15000000001, '82558.15'],
+    ['  1.10540  ', '1.10540'],
+    ['158.23000', '158.23000'],
+    ['00123.456', '123.456'],
+    ['.5', '0.5'],
+    ['42', '42'],
+    ['1.20e5', '120000'],
+    [1.2e-9, '0.0000000012'],
   ];
 
   for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
-});
 
-// Verify that prices with 2 or 5+ integer digits round to 2 decimals and expand scientific notation (`1e21+`).
-test('two and five or more integer digits use two decimals without floating-point tails', () => {
-  const cases: [unknown, string][] = [
-    [58.871, '58.87'], [58.870999999999995, '58.87'], [82669.5, '82669.50'],
-    [82535.65000000001, '82535.65'], [82558.15000000001, '82558.15'],
-    [123456.7890123, '123456.79'], ['  58.87100  ', '58.87'],
-    ['42', '42.00'], ['82669.50000', '82669.50'], ['1.20e5', '120000.00'],
-  ];
-
-  for (const [value, expected] of cases) assert.equal(formatBackendPrice(value), expected);
-  assert.equal(formatBackendPrice(1.23456789e21), '1234567890000000000000.00');
+  assert.equal(formatBackendPrice(1.23456789e21), '1234567890000000000000');
   for (const price of [Number.MAX_VALUE, 1e21]) {
     assert.equal(Number(formatBackendPrice(price)), price);
     assert.doesNotMatch(formatBackendPrice(price), /e/i);
   }
 });
 
-// Verify that boundary prices consistently format with 2 decimal places.
-test('all price magnitudes round consistently to two decimal places across boundaries', () => {
-  assert.equal(formatBackendPrice(9.99999), '10.00');
-  assert.equal(formatBackendPrice(10), '10.00');
-  assert.equal(formatBackendPrice(99.99999), '100.00');
-  assert.equal(formatBackendPrice(100), '100.00');
-  assert.equal(formatBackendPrice(9999.999), '10000.00');
-  assert.equal(formatBackendPrice(10000.12345), '10000.12');
-});
-
-// Verify that non-numeric or non-finite values return the placeholder ('--' or custom) and never coerce to '0.00'.
 test('unavailable prices keep placeholders and never manufacture zero', () => {
   for (const value of [undefined, null, NaN, Infinity, -Infinity, '', ' ', 'NaN', 'Infinity', '0x10', {}, true]) {
     assert.equal(formatBackendPrice(value), '--');
     assert.equal(formatBackendPrice(value, '---'), '---');
+    assert.equal(formatBackendPrice(value, '---', 5), '---');
   }
 });
 
-// Verify that `fmt.price` and `fmt.pnl` retain their own explicit decimal rules alongside `formatBackendPrice`.
-test('readout rules leave fixed money and scale formatting unchanged', () => {
-  assert.equal(formatBackendPrice(1.11854), '1.12');
-  assert.equal(fmt.price(1.11854), '1.12');
+test('readout rules leave fixed 2-decimal P/L formatting unchanged', () => {
+  assert.equal(formatBackendPrice(1.11854, '--', 5), '1.11854');
   assert.equal(fmt.price(1.11854, 5), '1.11854');
   assert.equal(fmt.pnl(1.11854), '+1.12');
+  assert.equal(fmt.pnlPrecise(-1.7042), '-1.70');
 });
 
-// Verify that `VALUE_BASED_PRICE_WEBVIEW_JS` produces identical strings to `formatBackendPrice` inside a VM context.
-test('Android WebView labels use the same two-decimal rounding and trailing zeros as native readouts', () => {
+test('Android WebView labels match formatBackendPrice both with and without digits', () => {
   const formatWebViewPrice = vm.runInNewContext(VALUE_BASED_PRICE_WEBVIEW_JS + '\nformatValueBasedPrice;');
-  for (const value of [1.1, 0.5, 10.1, 100.1, 1000.1, 82535.65000000001,
+  for (const value of [1.1, 1.11854, 1.1184800000000001, 0.5, 10.1, 158.23899999999998, 1000.1, 82535.65000000001,
     82558.15000000001, -1.2, -100.1, 1.23456789e21, Number.MAX_VALUE,
-    '1.1', '100.1', '  42  ', '0x10', '', null, undefined, NaN, Infinity]) {
+    '1.10540', '100.1', '  42  ', '0x10', '', null, undefined, NaN, Infinity]) {
     assert.equal(formatWebViewPrice(value), formatBackendPrice(value));
+    assert.equal(formatWebViewPrice(value, '--', 5), formatBackendPrice(value, '--', 5));
+    assert.equal(formatWebViewPrice(value, '--', 2), formatBackendPrice(value, '--', 2));
   }
 
-  assert.equal(formatWebViewPrice(1.1), '1.10');
-  assert.equal(formatWebViewPrice(100.1), '100.10');
+  assert.equal(formatWebViewPrice(1.1054, '--', 5), '1.10540');
+  assert.equal(formatWebViewPrice(159.053, '--', 3), '159.053');
 });

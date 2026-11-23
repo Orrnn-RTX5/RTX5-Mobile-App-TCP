@@ -102,8 +102,8 @@ test('custom candle renderers lower main-chart contrast without changing saved s
 
   assertSourceContains(
     chartConstantsSource,
-    /export const CHART_CANDLE_RENDER_OPACITY = 0\.56[\s\S]*export const CHART_BEARISH_CANDLE_RENDER_OPACITY = 0\.58/,
-    'native and web main charts must keep green opacity stable and give red candles a tiny contrast increase',
+    /export const CHART_CANDLE_RENDER_OPACITY = 1[\s\S]*export const CHART_BEARISH_CANDLE_RENDER_OPACITY = 1/,
+    'native and web main charts must render solid MT5-matched candle opacity',
   );
 
   // Web candle code: opacity values are limited to 0 to 1 and each side (up or down) gets its own
@@ -1077,74 +1077,48 @@ test('closed-market chart intent warms a deeper exact history window without bro
   );
 });
 
-// Rule: the lower bars (how much each candle moved, coloured up or down) have a hidden price
-// scale. The live amount is shown by a custom badge with a plus or minus sign on the main right
-// axis, so the chart keeps only one visible price scale.
-test('webview bridge: lower move bars show the current amount without a separate volume price scale', () => {
-  // Cut out the WebView functions for the move bars, their guide line and their badge.
-  const mapMoveBarsBody = extractFunctionBody(chartWebViewHtmlSource, 'mapMoveBarsData');
-  const optionsBody = extractFunctionBody(chartWebViewHtmlSource, 'makeMoveDirectionPriceLineOptions');
-  const ensureBody = extractFunctionBody(chartWebViewHtmlSource, 'ensureMoveDirectionPriceLine');
-  const refreshBody = extractFunctionBody(chartWebViewHtmlSource, 'refreshMoveDirectionPriceLine');
-  const ensureMoveBarsBody = extractFunctionBody(chartWebViewHtmlSource, 'ensureMoveBarsSeries');
-  const moveBadgeBody = extractFunctionBody(chartWebViewHtmlSource, 'renderMoveDirectionOverlayBadge');
-  const moveBadgeLabelBody = extractFunctionBody(chartWebViewHtmlSource, 'formatMoveDirectionOverlayBadgeLabel');
+// Rule: Chart Volume (Tick Volumes & Real Volumes) renders behind the main price series inside the
+// bottom 13% (`{ top: 0.87, bottom: 0 }`) with its own hidden Y-axis (no price labels, no
+// horizontal price line, no right-side value badge), using custom columns/spikes rendering and
+// instant toggle updates via `setChartVolumeConfig`.
+test('webview bridge: chart volume renders behind price series in bottom 13% without a visible volume axis or badge', () => {
+  const ensureVolumeBody = extractFunctionBody(chartWebViewHtmlSource, 'ensureVolumeSeries');
+  const mapVolumeBody = extractFunctionBody(chartWebViewHtmlSource, 'mapVolumeSeriesData');
+  const syncVolumeBody = extractFunctionBody(chartWebViewHtmlSource, 'syncVolumeSeriesPresentation');
+  const setConfigBody = extractFunctionBody(chartWebViewHtmlSource, 'setChartVolumeConfig');
 
-  // Move bars keep their size and colour; their own scale and library badge stay hidden.
+  // Custom volume series uses the empty overlay price scale constrained to bottom 13% with no labels/lines.
   assertSourceContains(
-    mapMoveBarsBody,
-    /value: Math\.abs\(close - open\)[\s\S]*color: up \? moveUpColor : moveDownColor/,
-    'lower bars must keep plotting the candle move magnitude and direction color',
+    ensureVolumeBody,
+    /addRTX5CustomVolumeSeries\(chart,[\s\S]*priceScaleId: ''[\s\S]*scaleMargins: \{ top: 0\.87, bottom: 0 \}[\s\S]*visible: false,[\s\S]*ticksVisible: false,[\s\S]*borderVisible: false/,
+    'chart volume series must live on a hidden overlay scale inside the bottom 13%',
+  );
+
+  // Volume bars read display volume (tick/real) and contrast-safe colors, skipping zero/invalid values.
+  assertSourceContains(
+    mapVolumeBody,
+    /makeVolumeBarPoint\(rawList\[i\]\)/,
+    'chart volume mapping must build each point from the candle display volume',
+  );
+
+  // Volume layer toggles instantly via setChartVolumeConfig without reloading history or rebuilding the chart.
+  assertSourceContains(
+    setConfigBody,
+    /syncVolumeSeriesPresentation\(\)/,
+    'toggling tick/real volumes must update only the volume layer immediately',
   );
 
   assertSourceContains(
-    optionsBody,
-    /price: pickLiveMoveValue\(\)[\s\S]*axisLabelVisible: false[\s\S]*title: ''/,
-    'lower move direction line must not show a native volume price-scale badge',
+    syncVolumeBody,
+    /shouldShowChartVolume[\s\S]*scaleMargins: showVol[\s\S]*top: 0\.05, bottom: 0\.28/,
+    'visible chart volume must reserve bottom 28% margin on the main price scale so candles stay above volume bars',
   );
 
-  // The guide line is made once and only updated on ticks.
-  assertSourceContains(
-    ensureMoveBarsBody,
-    /chart\.priceScale\('move'\)\.applyOptions\(\{[\s\S]*visible: false,[\s\S]*ticksVisible: false,[\s\S]*borderVisible: false,[\s\S]*entireTextOnly: false/,
-    'lower move price scale must stay hidden so the chart keeps one visible symbol price scale',
-  );
-
-  assertSourceContains(
-    ensureBody,
-    /moveBarsSeries\.createPriceLine\(makeMoveDirectionPriceLineOptions\(\)\)/,
-    'lower move guide line must still be created on the move-bars series',
-  );
-
-  assertSourceContains(
-    refreshBody,
-    /moveDirectionPriceLine\.applyOptions\(makeMoveDirectionPriceLineOptions\(\)\)/,
-    'live ticks must refresh the lower move guide line without rebuilding the histogram series',
-  );
-
-  // The custom badge shows the signed live amount on the right axis in the live price colour.
-  assertSourceContains(
-    moveBadgeBody,
-    /var value = pickLiveSignedMoveValue\(\)[\s\S]*moveBarsSeries\.priceToCoordinate\(pickLiveMoveValue\(\)\)[\s\S]*upsertOverlayDomNode\(layer, 'move-badge', 'rtx5-move-overlay-badge'\)[\s\S]*left = axisMetrics\.axisLeft \+ 'px'[\s\S]*width = axisMetrics\.axisWidth[\s\S]*background = pickLivePriceColor\(\)/,
-    'custom lower move badge must highlight the live volume bar amount on the right price-scale axis',
-  );
-
-  assertSourceContains(
-    moveBadgeLabelBody,
-    /if \(value > 0\)[\s\S]*return '\+' \+ rounded/,
-    'custom lower move badge must show signed up/down movement',
-  );
-
+  // No old fake move-bars horizontal price line or right-side value badge.
   assert.doesNotMatch(
-    moveBadgeBody,
-    /rtx5-move-price-scale-badge|data-rtx5-role', 'move-price-scale'/,
-    'lower move amount must stay a custom overlay badge, never a second native price scale',
-  );
-
-  assertSourceContains(
     chartWebViewHtmlSource,
-    /function refreshOverlayDomLabels\(payload\)[\s\S]*refreshMarketPriceScaleDom\(\)[\s\S]*renderMoveDirectionOverlayBadge\(layer, liveOverlayKeys\)/,
-    'overlay refresh must repaint the custom lower move amount without adding a price-scale badge',
+    /rtx5-move-overlay-badge|renderMoveDirectionOverlayBadge|moveDirectionPriceLine/,
+    'chart volume must not render a horizontal volume price line or right-side value badge',
   );
 });
 

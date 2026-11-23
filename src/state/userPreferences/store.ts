@@ -644,6 +644,21 @@ export function normalizePersistedUserPreferencesState(
     nextChartDisplay.showTradeHistory = legacyShowOnChartState.showClosedPositions;
   }
 
+  // Synchronize legacy `chartViewportShowVolumePane` with `chartDisplay.showTickVolumes`
+  // / `chartDisplay.showRealVolumes` so all volume toggles share one persisted source of truth.
+  const persistedShowVolumePane = asBoolean(state.chartViewportShowVolumePane, false);
+  const hasPersistedTickVolumes = typeof persistedChartDisplay.showTickVolumes === 'boolean';
+  const hasPersistedRealVolumes = typeof persistedChartDisplay.showRealVolumes === 'boolean';
+  if (persistedShowVolumePane && !nextChartDisplay.showTickVolumes && !nextChartDisplay.showRealVolumes) {
+    nextChartDisplay.showTickVolumes = true;
+  } else if (!hasPersistedTickVolumes && !hasPersistedRealVolumes) {
+    nextChartDisplay.showTickVolumes = persistedShowVolumePane;
+    nextChartDisplay.showRealVolumes = false;
+  }
+  const nextChartViewportShowVolumePane = Boolean(
+    nextChartDisplay.showTickVolumes || nextChartDisplay.showRealVolumes,
+  );
+
   // Return the fully normalized persisted state ready to merge into `useUserPreferences`.
   return {
     themeMode: isThemeMode(state.themeMode) ? state.themeMode : 'dark',
@@ -656,7 +671,7 @@ export function normalizePersistedUserPreferencesState(
       ? state.chartTradeVolumeDisplayMode
       : 'lots',
     chartVisualType: normalizeChartVisualType(state.chartVisualType),
-    chartViewportShowVolumePane: asBoolean(state.chartViewportShowVolumePane, false),
+    chartViewportShowVolumePane: nextChartViewportShowVolumePane,
     chartViewportShowDrawingToolbar: asBoolean(state.chartViewportShowDrawingToolbar, false),
     chartOneClickPanelAtBottom: asBoolean(state.chartOneClickPanelAtBottom, true),
     chartVerticalScrollingLocked: asBoolean(state.chartVerticalScrollingLocked, false),
@@ -1247,8 +1262,17 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI Action: Updates the Chart series rendering type (normalizing retired `'bars'` to `'candles'`).
       setChartVisualType: (chartType) => set({ chartVisualType: normalizeChartVisualType(chartType) }),
 
-      // UI Action: Shows or hides the lower Volume pane on the Chart screen.
-      setChartViewportShowVolumePane: (visible) => set({ chartViewportShowVolumePane: visible }),
+      // UI Action: Quick Volumes toggle — turns chart volume on/off by setting
+      // `showTickVolumes = visible` and `showRealVolumes = false` atomically.
+      setChartViewportShowVolumePane: (visible) =>
+        set((state) => ({
+          chartViewportShowVolumePane: visible,
+          chartDisplay: {
+            ...state.chartDisplay,
+            showTickVolumes: visible,
+            showRealVolumes: false,
+          },
+        })),
 
       // UI Action: Shows or hides the floating Drawing Toolbar on the Chart screen.
       setChartViewportShowDrawingToolbar: (visible) => set({ chartViewportShowDrawingToolbar: visible }),
@@ -1438,11 +1462,22 @@ export const useUserPreferences = create<UserPreferencesState>()(
           chartColors: { ...state.chartColors, [key]: color },
         })),
 
-      // UI Action: Updates a single boolean property inside `chartDisplay`.
+      // UI Action: Updates a single boolean property inside `chartDisplay`, keeping
+      // `chartViewportShowVolumePane` synchronized with tick/real volume toggles.
       setChartDisplaySetting: (key, value) =>
-        set((state) => ({
-          chartDisplay: { ...state.chartDisplay, [key]: value },
-        })),
+        set((state) => {
+          const nextChartDisplay = { ...state.chartDisplay, [key]: value };
+          return {
+            chartDisplay: nextChartDisplay,
+            ...(key === 'showTickVolumes' || key === 'showRealVolumes'
+              ? {
+                  chartViewportShowVolumePane: Boolean(
+                    nextChartDisplay.showTickVolumes || nextChartDisplay.showRealVolumes,
+                  ),
+                }
+              : {}),
+          };
+        }),
 
       // Action: Updates the `hasHydrated` readiness flag.
       setHasHydrated: (hydrated) => set({ hasHydrated: hydrated }),

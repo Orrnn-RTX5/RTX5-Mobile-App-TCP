@@ -121,7 +121,12 @@ export type PublicMarketSocketRuntime = {
 import { getOrrnnDemoPublicMarketCatalog, getOrrnnDemoPublicCandles, getOrrnnDemoPublicQuotePayloads, resolvePublicWireSymbol, resolveOrrnnDemoPublicCandleTimeframe, type OrrnnDemoPublicCatalog } from '../orrnnDemoPublicMarket';
 
 // Cleans one raw price message into one standard shape, and that shape.
-import { extractBackendQuoteVolume, normalizeQuoteTickPayload, type QuoteTickEvent } from './quoteTickNormalizer';
+import {
+  extractBackendQuoteVolume,
+  extractBackendQuoteVolumeFields,
+  normalizeQuoteTickPayload,
+  type QuoteTickEvent,
+} from './quoteTickNormalizer';
 
 // Turns any price time (seconds, ms, ...) into milliseconds.
 import { normalizeQuoteTickTimestampToMs } from './quoteTimestamp';
@@ -713,9 +718,15 @@ export class PublicMarketSocketService {
     // volume and the catalog snapshot carries one, backfill ONLY the volume.
     if (transport === 'rest_snapshot' && retained) {
       if (retained.volumeSource !== 'backend' || retained.volume === undefined) {
-        const snapshotVolume = extractBackendQuoteVolume(row);
+        const snapshotVolumeFields = extractBackendQuoteVolumeFields(row);
+        const snapshotVolume = snapshotVolumeFields.volume ?? extractBackendQuoteVolume(row);
         if (snapshotVolume !== undefined) {
-          useTradingState.getState().setQuote(raw, { volume: snapshotVolume, volumeSource: 'backend' });
+          useTradingState.getState().setQuote(raw, {
+            volume: snapshotVolume,
+            ...(snapshotVolumeFields.tickVolume === undefined ? {} : { tickVolume: snapshotVolumeFields.tickVolume }),
+            ...(snapshotVolumeFields.realVolume === undefined ? {} : { realVolume: snapshotVolumeFields.realVolume }),
+            volumeSource: 'backend',
+          });
           if (typeof retained.bid === 'number' && typeof retained.ask === 'number') {
             const volumeBackfillTick: QuoteTickEvent = {
               symbol: normalizeSymbol(raw),
@@ -723,6 +734,8 @@ export class PublicMarketSocketService {
               bid: retained.bid,
               ask: retained.ask,
               volume: snapshotVolume,
+              ...(snapshotVolumeFields.tickVolume === undefined ? {} : { tickVolume: snapshotVolumeFields.tickVolume }),
+              ...(snapshotVolumeFields.realVolume === undefined ? {} : { realVolume: snapshotVolumeFields.realVolume }),
               digits: retained.digits,
               point: retained.point,
               tickSize: retained.tickSize,
@@ -801,6 +814,8 @@ export class PublicMarketSocketService {
       ...(tick.changePct !== undefined ? { changePct: tick.changePct } : {}),
       ...(tick.spread !== undefined ? { spread: tick.spread } : {}),
       ...(tick.volume !== undefined ? { volume: tick.volume, volumeSource: 'backend' as const } : {}),
+      ...(tick.tickVolume !== undefined ? { tickVolume: tick.tickVolume } : {}),
+      ...(tick.realVolume !== undefined ? { realVolume: tick.realVolume } : {}),
       digits: tick.digits, digitsSource: tick.digits === undefined ? undefined : 'backend', point: tick.point, tickSize: tick.tickSize, sequence: tick.sequence,
       stale: tick.stale, tradable: tick.tradable, degraded: tick.degraded, marketState: tick.marketState, transport
     });

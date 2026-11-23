@@ -110,35 +110,30 @@ export const CHART_TIME_SCALE_FIX_RIGHT_EDGE = false;
 // Older docs (and v4 typings in some bundles) listed the enum in a
 // different order, which is why this used to read "= 3 // Dotted". v5's
 // canonical enum has Dotted = 1; see lightweight-charts.standalone.production.js.
-// The custom native WebView grid is drawn as faint MT5-mobile guides behind
-// candles, matching the measured 720x1640 reference recording.
+// The custom native WebView grid matches the measured 720x1640 reference recording
+// (and live 1080x2400 MT5 mobile capture): uniform crisp 32x28 CSS px cells, 4px dash / 3px gap,
+// 0.85px stroke, starting right from the top of the plot and spanning full height.
 export const CHART_GRID_LINE_STYLE = 4;
-export const CHART_GRID_HORIZONTAL_LINE_COUNT = 13;
-export const CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET = 118;
-export const CHART_GRID_HORIZONTAL_SPACING = 75;
+export const CHART_GRID_HORIZONTAL_LINE_COUNT = 32;
+export const CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET = 28;
+export const CHART_GRID_HORIZONTAL_SPACING = 28;
 
-// Space between vertical grid lines and the dash pattern (7 pixels line, 5 pixels gap).
+// Space between vertical grid lines and the dash pattern (4px dash, 3px gap, matching MT5 mobile).
 // WebView vertical guides keep this measured visual spacing while anchoring
 // their phase to LightweightCharts logical coordinates, so they pan with candles.
-export const CHART_GRID_VERTICAL_SPACING = 56;
-export const CHART_GRID_DASH_PATTERN = '7 5';
+export const CHART_GRID_VERTICAL_SPACING = 32;
+export const CHART_GRID_DASH_PATTERN = '4 3';
 
 // Grid line thickness, and the line between the chart and its axes (thickness and colour for dark
 // and light mode).
-// SVG uses CSS pixels inside the Android WebView. A full 1px stroke reads
-// heavier than the MT5 mobile capture after compositing behind the candle
-// canvas, so use a fractional stroke while preserving the measured cadence.
-export const CHART_GRID_STROKE_WIDTH = 0.5;
+export const CHART_GRID_STROKE_WIDTH = 0.85;
 export const CHART_AXIS_DIVIDER_STROKE_WIDTH = 1;
 export const CHART_AXIS_DIVIDER_DARK_COLOR = 'rgba(148,163,184,0.38)';
 export const CHART_AXIS_DIVIDER_LIGHT_COLOR = '#CBD5E1';
 
-// How solid the candles are drawn (1 = fully solid). Falling candles are a little more solid.
-// Main-chart candles stay readable while yielding visual priority to live
-// trade P/L labels drawn over the same price area. Stored/custom hues remain
-// untouched; this alpha is applied only inside the candle renderer.
-export const CHART_CANDLE_RENDER_OPACITY = 0.56;
-export const CHART_BEARISH_CANDLE_RENDER_OPACITY = 0.58;
+// How solid the candles are drawn (1 = fully solid MT5-matched `#26A69A` / `#EF5350`).
+export const CHART_CANDLE_RENDER_OPACITY = 1;
+export const CHART_BEARISH_CANDLE_RENDER_OPACITY = 1;
 
 // The menu that opens when the user taps the chart keeps 10 pixels from the edges. When the user
 // touches the chart while the lot size editor is open, the tap menu stays closed for 450 ms, so

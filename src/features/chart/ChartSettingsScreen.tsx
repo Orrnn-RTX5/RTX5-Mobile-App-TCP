@@ -99,6 +99,8 @@ const CHART_SETTINGS_DISPLAY_ITEMS: Array<{
   { key: 'showLastPriceLine', label: 'Show last price line', description: 'Show the last price marker on the chart', icon: 'ellipse-outline' },
   { key: 'showGrid', label: 'Show grid', description: 'Show the chart grid lines', icon: 'grid-outline' },
   { key: 'periodSeparators', label: 'Period separators', description: 'Show period separator lines', icon: 'reorder-three-outline' },
+  { key: 'showTickVolumes', label: 'Show tick volumes', description: 'Show tick volume bars at the bottom of the chart', icon: 'bar-chart-outline' },
+  { key: 'showRealVolumes', label: 'Show real volumes', description: 'Show real exchange volume bars at the bottom of the chart', icon: 'podium-outline' },
   { key: 'showObjectDescriptions', label: 'Show object descriptions', description: 'Show labels for chart objects', icon: 'text-outline' },
   { key: 'showTradeLevels', label: 'Show trade levels', description: 'Show trade level lines on the chart', icon: 'shield-checkmark-outline' },
   {

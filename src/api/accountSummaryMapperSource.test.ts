@@ -141,6 +141,15 @@ test('missing server metrics keep the last known values and are marked stale', (
   assert.equal(next.profit, 0.15);
   assert.deepEqual([...next.staleMetrics].sort(), ['equity', 'freeMargin', 'margin', 'marginLevel', 'profit']);
 
+  // Partial `/metrics`-only response omitting `balance` and `credit` preserves previous settled balance instead of zeroing it.
+  const metricsOnly = mapAccountSummaryApiResponse(
+    { equity: 10005, used_margin: 0, free_margin: 10005, margin_level: 0, floating_pnl: 0 } as unknown as AccountSummaryApiResponse,
+    next,
+  );
+  assert.equal(metricsOnly.balance, 10005);
+  assert.equal(metricsOnly.equity, 10005);
+  assert.equal(metricsOnly.freeMargin, 10005);
+
   // First load with no earlier value: placeholder 0, flagged stale, not recomputed.
   const first = mapAccountSummaryApiResponse(
     { ...failedCalculation, balance: 10005, credit: 25 } as unknown as AccountSummaryApiResponse,

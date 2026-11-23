@@ -289,11 +289,17 @@ export function mapAccountSummaryApiResponse(
   raw: AccountSummaryApiResponse,
   previous?: AccountSummary | null,
 ): AccountSummary {
-  // Parse settled balance (defaults to 0 if missing)
-  const balance = toFiniteNumber(raw.balance);
+  // Parse settled balance, retaining the previous account balance if a partial `/metrics` payload omits `balance`.
+  const parsedBalance = parseFiniteNumber(raw.balance);
+  const balance =
+    parsedBalance ??
+    (previous && Number.isFinite(previous.balance) ? previous.balance : 0);
 
-  // Parse credit amount (defaults to 0 if missing)
-  const credit = toFiniteNumber(raw.credit);
+  // Parse credit amount, retaining the previous account credit if omitted.
+  const parsedCredit = parseFiniteNumber(raw.credit);
+  const credit =
+    parsedCredit ??
+    (previous && Number.isFinite(previous.credit) ? previous.credit : 0);
 
   // Resolve floating P/L from canonical `floating_pnl` or legacy aliases, keeping previous value if omitted
   const profit = resolveServerMetric(
@@ -416,6 +422,7 @@ function syncLiveAccountStoresFromSummaryResponse(
   raw: unknown,
   accountLogin: string,
   summary: AccountSummary,
+  forceAuthoritative = false,
 ): void {
   // Record the current timestamp as the latest sync time for this login
   lastAccountSummarySyncAtByLogin.set(accountLogin.trim(), Date.now());
@@ -437,11 +444,21 @@ function syncLiveAccountStoresFromSummaryResponse(
   // Convert `staleMetrics` into a Set so we only push fresh server metrics into the live stores
   const staleSet = new Set(summary.staleMetrics);
 
+  // Only overwrite balance/credit in live stores when the payload actually carried them
+  // (or when a non-zero settled value was preserved from previous), so `/metrics`-only
+  // responses that omit `balance` can never zero out Balance, Equity, or Free Margin.
+  const hasExplicitBalance =
+    parseFiniteNumber(record?.balance) !== undefined ||
+    parsedMetrics.balance !== undefined;
+  const hasExplicitCredit =
+    parseFiniteNumber(record?.credit) !== undefined ||
+    parsedMetrics.credit !== undefined;
+
   // Build the payload for `useLiveAccountState` (omitting stale metrics so live WS values aren't overwritten by placeholders)
   const liveMetrics = {
     ...(login !== undefined ? { login } : {}),
-    balance: summary.balance,
-    credit: summary.credit,
+    ...(hasExplicitBalance || summary.balance !== 0 ? { balance: summary.balance } : {}),
+    ...(hasExplicitCredit || summary.credit !== 0 ? { credit: summary.credit } : {}),
     currency: summary.currency,
     ...(summary.currencyDigits !== undefined ? { currency_digits: summary.currencyDigits } : {}),
     ...(summary.publicationToken ? { publication_token: summary.publicationToken } : {}),
@@ -453,13 +470,13 @@ function syncLiveAccountStoresFromSummaryResponse(
     ...(!staleSet.has('profit') ? { floating: summary.profit } : {}),
   };
 
-  // Apply the snapshot to `useLiveAccountState` (respects publication token ordering)
-  useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics);
+  // Apply the snapshot to `useLiveAccountState` (respects publication token ordering unless force-synced post-close)
+  useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics, { forceAuthoritative });
 
   // Also synchronize the general `useTradingState` store for components reading from tradingState
   useTradingState.getState().setAccount({
-    balance: summary.balance,
-    credit: summary.credit,
+    ...(hasExplicitBalance || summary.balance !== 0 ? { balance: summary.balance } : {}),
+    ...(hasExplicitCredit || summary.credit !== 0 ? { credit: summary.credit } : {}),
     currency: summary.currency,
     ...(!staleSet.has('equity') ? { equity: summary.equity } : {}),
     ...(!staleSet.has('margin') ? { margin: summary.margin } : {}),
@@ -524,6 +541,7 @@ export async function getAccountSummary(
 export async function getAccountSummaryWithMetrics(
   login?: string,
   previous?: AccountSummary | null,
+  options?: { forceAuthoritative?: boolean },
 ): Promise<AccountSummary> {
   // Trim the login string
   const accountLogin = login?.trim() ?? '';
@@ -558,7 +576,7 @@ export async function getAccountSummaryWithMetrics(
     const summary = mapAccountSummaryApiResponse(unwrapped as AccountSummaryApiResponse, previous);
 
     // Push fresh values into `useLiveAccountState` and `useTradingState`
-    syncLiveAccountStoresFromSummaryResponse(unwrapped, accountLogin, summary);
+    syncLiveAccountStoresFromSummaryResponse(unwrapped, accountLogin, summary, options?.forceAuthoritative === true);
 
     return summary;
   });

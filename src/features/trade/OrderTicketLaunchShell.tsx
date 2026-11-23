@@ -28,7 +28,6 @@ import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useTranslation } from '../../i18n/useTranslation';
-import { formatBackendPrice } from '../../utils/backendPrice';
 import { hasDisplayableLiveQuotePrice } from '../quotes/liveQuoteSnapshot';
 import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 
@@ -70,28 +69,17 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const sellColor = T.trading.sell.primary;
   const buyColor = T.trading.buy.primary;
-  const sellBackground = isDark ? 'rgba(255,59,48,0.08)' : 'rgba(220,38,38,0.06)';
-  const buyBackground = isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.08)';
 
-  // Read cached Bid/Ask/Spread prices without triggering any extra network requests.
+  // Read cached spread without triggering any extra network requests.
   const liveQuote = useLiveQuoteSnapshot(normalizedSymbol, active);
   const displayable = hasDisplayableLiveQuotePrice(liveQuote);
-  const bidText = displayable && typeof liveQuote?.bid === 'number'
-    ? formatBackendPrice(liveQuote.bid)
-    : '--';
-
-  const askText = displayable && typeof liveQuote?.ask === 'number'
-    ? formatBackendPrice(liveQuote.ask)
-    : '--';
-
   const spreadText = displayable && typeof liveQuote?.spread === 'number'
     ? parseFloat(Number(liveQuote.spread).toFixed(1)).toString()
     : '--';
 
   // Render the look-alike Order Ticket layout so the handoff to the real ticket looks seamless:
   // 1. Header with interactive Back button and symbol name
-  // 2. Live SELL (Bid) / Spread / BUY (Ask) price banner
-  // 3. Non-interactive placeholders matching Order Type, Volume, SL/TP, Execution Graph, Metrics, and SELL/BUY CTAs
+  // 2. Non-interactive placeholders matching Order Type, Volume, SL/TP, Execution Graph, Metrics, and SELL/BUY CTAs
   return (
     <View
       style={[styles.root, { paddingBottom: insets.bottom }]}
@@ -119,24 +107,6 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
 
         <View style={styles.symbolButton}>
           <Ionicons name="logo-usd" size={20} color={T.accent} />
-        </View>
-      </View>
-
-      <View style={styles.pricePanel}>
-        <View style={[styles.priceHalf, { backgroundColor: sellBackground }]}>
-          <Text style={[styles.priceTag, { color: sellColor }]}>SELL</Text>
-          <Text style={styles.priceMain} numberOfLines={1} adjustsFontSizeToFit>{bidText}</Text>
-          <Text style={styles.priceLabel}>BID</Text>
-        </View>
-        <View style={styles.spreadCenter}>
-          <Ionicons name="swap-horizontal" size={11} color={T.textSub} />
-          <Text style={styles.spreadValue}>{spreadText}</Text>
-          <Text style={styles.spreadUnit}>pts</Text>
-        </View>
-        <View style={[styles.priceHalf, { backgroundColor: buyBackground }]}>
-          <Text style={[styles.priceTag, { color: buyColor }]}>BUY</Text>
-          <Text style={styles.priceMain} numberOfLines={1} adjustsFontSizeToFit>{askText}</Text>
-          <Text style={styles.priceLabel}>ASK</Text>
         </View>
       </View>
 
@@ -278,72 +248,6 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : 'rgba(37,99,235,0.08)',
       borderWidth: 1,
       borderColor: T.border,
-    },
-
-    pricePanel: {
-      flexDirection: 'row',
-      direction: 'ltr',
-      alignItems: 'center',
-      marginHorizontal: 12,
-      marginBottom: 12,
-      borderRadius: 12,
-      overflow: 'hidden',
-      backgroundColor: T.glass2,
-      borderWidth: 1,
-      borderColor: T.border,
-      shadowColor: isDark ? '#000' : '#64748B',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0.3 : 0.08,
-      shadowRadius: 24,
-      elevation: 4,
-    },
-
-    priceHalf: {
-      flex: 1,
-      alignItems: 'center',
-      paddingVertical: 10,
-    },
-
-    priceTag: {
-      fontSize: 10,
-      fontWeight: '600',
-      letterSpacing: 1.2,
-    },
-
-    priceMain: {
-      color: T.text,
-      fontSize: 24,
-      fontWeight: '600',
-      fontVariant: ['tabular-nums'],
-      padding: 8,
-    },
-
-    priceLabel: {
-      color: T.textSub,
-      fontSize: 10,
-      fontWeight: '600',
-      letterSpacing: 0.8,
-      marginTop: 2,
-    },
-
-    spreadCenter: {
-      width: 40,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-
-    spreadValue: {
-      color: T.text,
-      fontSize: 12,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'],
-      marginTop: 1,
-    },
-
-    spreadUnit: {
-      color: T.textSub,
-      fontSize: 8,
-      fontWeight: '600',
     },
 
     body: {

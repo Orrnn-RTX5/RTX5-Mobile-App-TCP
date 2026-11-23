@@ -55,6 +55,16 @@ import {
   SUPPORTED_TIMEFRAMES,
 } from './timeframeUtils';
 
+// Import low-level volume parsing, binary candle decoding, and timeframe aggregation helpers.
+import {
+  aggregateCandlesToTimeframe,
+  BINARY_CANDLE_RECORD_BYTES,
+  decodeBinaryCandle64At,
+  decodeBinaryCandles64,
+  extractCandleVolumeFields,
+  resolveCandleVolumeFields,
+} from './candleUtils';
+
 // Import the canonical `Candle` type.
 import type { Candle } from './candleTypes';
 
@@ -63,10 +73,15 @@ export type { Candle } from './candleTypes';
 export type { CandleValidationContext } from './candleValidator';
 
 export {
+  aggregateCandlesToTimeframe,
+  BINARY_CANDLE_RECORD_BYTES,
   CANDLE_HISTORY_TIMEFRAMES,
   BRIDGE_CANDLE_TIMEFRAMES,
   type BridgeCandleTimeframe,
   createCandleStreamKey,
+  decodeBinaryCandle64At,
+  decodeBinaryCandles64,
+  extractCandleVolumeFields,
   getBucketGapCount,
   getExpectedNextCandleTime,
   getTimeframeSeconds,
@@ -78,6 +93,7 @@ export {
   normalizeTimeframe,
   normalizeTimeframeStrict,
   normalizeTimestampToSeconds,
+  resolveCandleVolumeFields,
   toBridgeCandleTf,
   toRestCandleTf,
   logCandleSeriesDiagnosticsInDevelopment,

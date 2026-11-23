@@ -190,3 +190,57 @@ test('account metric subscribers coalesce during active burst window while getSt
   assert.deepEqual(seenBalances, [9996]);
   unsubscribe();
 });
+
+// Test 8: Optimistic close balance settlement updates Balance immediately and pins settled Equity/Free Margin when flat.
+test('applyOptimisticCloseBalanceDelta updates balance immediately and zeroes open-trade metrics when flat', () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    equity: 9990,
+    margin: 250,
+    margin_free: 9740,
+    margin_level: 3996,
+    floating: -10,
+    publication_token: '00000000000000000100',
+  });
+
+  // Closing the last trade with -10.25 realized P/L immediately settles Balance/Equity/Free Margin.
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(-10.25, { remainingOpenPositions: 0 });
+  let state = useLiveAccountState.getState();
+  assert.equal(state.balance, 9989.75);
+  assert.equal(state.equity, 9989.75);
+  assert.equal(state.margin, 0);
+  assert.equal(state.margin_free, 9989.75);
+  assert.equal(state.margin_level, 0);
+  assert.equal(state.floating, 0);
+
+  // An authoritative post-close REST snapshot without publication_token still updates cleanly.
+  useLiveAccountState.getState().applyMetricsSnapshot(
+    { login: 200082, balance: 9989.70, equity: 9989.70, margin: 0, margin_free: 9989.70, margin_level: 0, floating: 0 },
+    { forceAuthoritative: true },
+  );
+  state = useLiveAccountState.getState();
+  assert.equal(state.balance, 9989.70);
+  assert.equal(state.equity, 9989.70);
+
+  // When liveAccountState has not hydrated yet (balance=0, metricFlags.balance=false),
+  // closing a trade with no fallbackBalance never fabricates 0 + delta, and with fallbackBalance
+  // preserves the full account balance/equity/free margin cleanly.
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(-7.80, { remainingOpenPositions: 0 });
+  state = useLiveAccountState.getState();
+  assert.equal(state.balance, 0);
+  assert.equal(state.metricFlags.balance, false);
+
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(-7.80, {
+    remainingOpenPositions: 0,
+    fallbackBalance: 243553.45,
+  });
+  state = useLiveAccountState.getState();
+  assert.equal(state.balance, 243545.65);
+  assert.equal(state.equity, 243545.65);
+  assert.equal(state.margin_free, 243545.65);
+  assert.equal(state.margin, 0);
+  assert.equal(state.floating, 0);
+});

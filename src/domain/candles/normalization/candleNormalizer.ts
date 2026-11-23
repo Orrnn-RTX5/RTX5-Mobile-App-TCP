@@ -96,22 +96,23 @@ const hasOhlcRangeViolation = (fields: {
  * @returns A strictly validated Candle, or null if the payload is corrupted.
  */
 const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
-  // Unwrap any outer `{ candle | bar | data }` envelope; reject if not an object.
-  const record = getNestedCandleRecord(raw);
-  if (!record) {
+  // Support array tuple payloads: `[time, open, high, low, close, volume/tickVolume, ?, realVolume]`.
+  const isTuple = Array.isArray(raw) && raw.length >= 5;
+  const record = isTuple ? null : getNestedCandleRecord(raw);
+  if (!isTuple && !record) {
     logInvalidCandleInDevelopment(`${label}:missing_record`, raw);
     return null;
   }
 
-  // Extract primitive `time`, `open`, `high`, `low`, `close`, and `volume` fields plus optional `closed` flag.
-  const fields = extractCandlePrimitiveFields(record);
-  const closed = pickClosedFlag(record);
+  // Extract primitive `time`, `open`, `high`, `low`, `close`, and volume fields plus optional `closed` flag.
+  const fields = extractCandlePrimitiveFields(isTuple ? (raw as readonly unknown[]) : record!);
+  const closed = record ? pickClosedFlag(record) : null;
 
   // Reject and log if all numeric fields exist but violate `low <= open, close <= high`.
   if (hasOhlcRangeViolation(fields)) {
     logInvalidCandleInDevelopment(`${label}:invalid_ohlc_range`, {
-      symbol: pickNormalizedSymbol(record),
-      timeframe: pickNormalizedTimeframe(record),
+      symbol: record ? pickNormalizedSymbol(record) : null,
+      timeframe: record ? pickNormalizedTimeframe(record) : null,
       timestamp: fields.time,
       raw,
     });
@@ -120,7 +121,10 @@ const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
   }
 
   // Construct a sanitized `Candle`; reject and log if any required OHLC or time field was null/missing.
-  const candle = createSanitizedCandle(fields);
+  const candle = createSanitizedCandle({
+    ...fields,
+    ...(closed !== null ? { closed } : {}),
+  });
   if (!candle) {
     logInvalidCandleInDevelopment(`${label}:missing_ohlc`, raw);
     return null;
@@ -132,8 +136,7 @@ const normalizeBackendCandle = (raw: unknown, label: string): Candle | null => {
     return null;
   }
 
-  // Attach the explicit boolean `closed` flag when present on the wire payload.
-  return closed === null ? candle : ({ ...candle, closed } as Candle);
+  return candle;
 };
 
 /**
@@ -148,6 +151,11 @@ export const normalizeHistoryCandle = (raw: unknown): Candle | null =>
  * Optionally preserves inline symbol and timeframe tags which are common in multiplexed streams.
  */
 export const normalizeLiveCandle = (raw: unknown): LiveCandle | null => {
+  // Support direct array tuple live payloads as well as nested object envelopes.
+  if (Array.isArray(raw)) {
+    return normalizeBackendCandle(raw, 'live_candle');
+  }
+
   // Unwrap nested candle record and normalize its core OHLCV + `closed` fields.
   const record = getNestedCandleRecord(raw);
   const candle = normalizeBackendCandle(record ?? raw, 'live_candle');

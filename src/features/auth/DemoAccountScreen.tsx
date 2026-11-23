@@ -43,6 +43,10 @@ import { validateDemoForm } from '../../api/guestAuthentication';
 import { ActionSheet } from '../../ui/components/ActionSheet';
 import type { DemoBrokerOption } from './demoBrokerOptions';
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneCountrySearchDetails } from './phoneCountries';
+import { useAutofillHighlightReset } from './autofillHighlightReset';
+
+const DEMO_AUTOFILL_FIELDS = ['email', 'password', 'confirmation', 'investorPassword'] as const;
+type DemoAutofillField = (typeof DEMO_AUTOFILL_FIELDS)[number];
 
 // Identifiers for each text input on the form, used to track scroll positions
 // so the active field stays visible when the on-screen keyboard opens.
@@ -122,6 +126,19 @@ export function DemoAccountScreen(props: Props) {
   const fieldPositions = useRef<Partial<Record<Field, number>>>({});
   const focusedField = useRef<Field | null>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const credentialInputRefs = useRef<Partial<Record<DemoAutofillField, TextInput | null>>>({});
+  const autofillReset = useAutofillHighlightReset<DemoAutofillField>({
+    fields: DEMO_AUTOFILL_FIELDS,
+    values: {
+      email: props.email,
+      password: props.password,
+      confirmation: props.confirmation,
+      investorPassword: props.investorPassword,
+    },
+    disabled: props.busy || props.preview || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android' && !props.preview,
+    blurField: fieldKey => { credentialInputRefs.current[fieldKey]?.blur(); },
+  });
 
   // Scrolls the form so the currently focused input stays comfortably above the keyboard.
   const revealFocusedField = () => {
@@ -238,6 +255,9 @@ export function DemoAccountScreen(props: Props) {
     const passwordValid = value.length >= 8 && /[A-Za-z]/.test(value) && /[0-9]/.test(value);
     const strengthColor = !strength ? '#64748B' : passwordValid ? '#22C55E' : strength >= 2 ? '#F59E0B' : '#EF4444';
 
+    const isCredentialField =
+      key === 'email' || key === 'password' || key === 'confirmation' || key === 'investorPassword';
+
     return (
       <View style={styles.inputRow} onLayout={event => {
         fieldPositions.current[key] = event.nativeEvent.layout.y;
@@ -246,25 +266,44 @@ export function DemoAccountScreen(props: Props) {
         <Text style={styles.inputLabel}>{t(label)}{key === 'investorPassword' ? <Text style={styles.inputOptionalLabel}> ({t('optional')})</Text> : null}</Text>
         <View style={styles.inputShell}>
           <Ionicons name={icon} size={21} color={iconColor} style={styles.inputRowIcon} />
-          <TextInput
-            accessibilityLabel={t(label)} style={styles.input} value={value} placeholder={t(placeholder)}
-            placeholderTextColor={T.textMuted} onChangeText={value => {
-              // Match the host's immediate fields: autofill followed by Register
-              // must validate the latest text before React commits a new render.
-              if (key === 'password') passwordValue.current = value;
-              if (key === 'investorPassword') investorPasswordValue.current = value;
-              if (key === 'confirmation') confirmationValue.current = value;
-              if (formError) setFormError('');
-              change(value);
-            }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
-            onFocus={() => focusField(key)} autoCapitalize={key === 'firstName' || key === 'lastName' ? 'words' : 'none'}
-            onBlur={() => { if (focusedField.current === key) focusedField.current = null; }}
-            autoCorrect={false} spellCheck={false} disableFullscreenUI secureTextEntry={secure && !visible}
-            keyboardType={key === 'email' ? 'email-address' : 'default'}
-            textContentType={secure ? 'newPassword' : key === 'email' ? 'emailAddress' : 'name'}
-            autoComplete={secure ? 'new-password' : key === 'email' ? 'email' : 'name'}
-            selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent"
-          />
+          <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+            {isCredentialField && autofillReset.isFieldShielded(key) ? (
+              <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: 16, fontWeight: '500' }}>
+                {t(placeholder)}
+              </Text>
+            ) : null}
+            {isCredentialField && autofillReset.showFieldFallbackCaret(key) ? (
+              <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: accentColor }} />
+            ) : null}
+            <TextInput
+              key={isCredentialField ? autofillReset.getFieldKey(key) : undefined}
+              ref={isCredentialField ? node => { credentialInputRefs.current[key] = node; } : undefined}
+              accessibilityLabel={t(label)} style={isCredentialField ? [styles.input, autofillReset.getFieldShieldStyle(key)] : styles.input} value={value} placeholder={t(placeholder)}
+              placeholderTextColor={T.textMuted} onChangeText={value => {
+                // Match the host's immediate fields: autofill followed by Register
+                // must validate the latest text before React commits a new render.
+                if (key === 'password') passwordValue.current = value;
+                if (key === 'investorPassword') investorPasswordValue.current = value;
+                if (key === 'confirmation') confirmationValue.current = value;
+                if (formError) setFormError('');
+                change(value);
+                if (isCredentialField) autofillReset.handleFieldChange(key, value);
+              }} editable={!props.busy && !props.preview} importantForAutofill={props.preview ? 'no' : undefined}
+              onFocus={() => {
+                if (isCredentialField) autofillReset.handleFieldFocus(key);
+                focusField(key);
+              }} autoCapitalize={key === 'firstName' || key === 'lastName' ? 'words' : 'none'}
+              onBlur={() => {
+                if (focusedField.current === key) focusedField.current = null;
+                if (isCredentialField) autofillReset.handleFieldBlur(key);
+              }}
+              autoCorrect={false} spellCheck={false} disableFullscreenUI secureTextEntry={secure && !visible}
+              keyboardType={key === 'email' ? 'email-address' : 'default'}
+              textContentType={secure ? 'newPassword' : key === 'email' ? 'emailAddress' : 'name'}
+              autoComplete={secure ? 'new-password' : key === 'email' ? 'email' : 'name'}
+              selectionColor={accentColor} cursorColor={accentColor} underlineColorAndroid="transparent"
+            />
+          </View>
           {secure ? <Pressable accessibilityRole="button" accessibilityLabel={t(visibilityLabel)} accessibilityState={{ disabled: props.busy }} disabled={props.busy} onPress={() => toggleVisibility(value => !value)} hitSlop={15} style={styles.eyeIconBtn}>
             <Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} size={21} color={iconColor} />
           </Pressable> : null}

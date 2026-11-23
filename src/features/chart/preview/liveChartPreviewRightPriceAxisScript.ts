@@ -248,9 +248,7 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
           var ratio = index / intervals;
           var price = topPrice + (bottomPrice - topPrice) * ratio;
           var y = labelTop + (labelBottom - labelTop) * ratio;
-          label.textContent = axisDecimals <= 2
-            ? formatValueBasedPrice(price)
-            : (isFinite(price) ? Number(price).toFixed(axisDecimals) : '--');
+          label.textContent = formatValueBasedPrice(price, '--', axisDecimals);
           label.style.position = 'absolute';
           label.style.boxSizing = 'border-box';
           label.style.left = Math.round(metrics.axisLeft + 3) + 'px';

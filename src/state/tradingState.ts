@@ -18,6 +18,7 @@
 // ============================================================================
 
 import { create } from 'zustand';
+import { installAndroidKeyboardGlideCoalescedSubscribe } from './storeBurstCoalescer';
 import type { QuoteItem } from '../domain/tradingModels';
 import type { Candle } from '../domain/candles/core/candleTypes';
 import {
@@ -91,7 +92,7 @@ type TradingState = {
   quotes: Record<string, QuoteItem>;
 
   /** UI: Primitive counter — increments on every live price-changing tick for reliable React 19 re-renders */
-  tickCount: number; 
+  tickCount: number;
 
   /** UI: Current account summary snapshot */
   account: AccountSummary | null;
@@ -101,7 +102,7 @@ type TradingState = {
    * This must remain the healed/merged series the chart can safely render on remount,
    * not a raw REST-history-only buffer.
    */
-  candles: Record<string, Candle[]>; 
+  candles: Record<string, Candle[]>;
 
   /** UI: Updates or merges live quote data for a specific symbol */
   setQuote: (symbol: string, data: Partial<QuoteItem>) => void;
@@ -124,61 +125,127 @@ type TradingState = {
 
 
 // UI: Global reactive market-data store consumed by Quotes, Chart, and Trade screens.
-export const useTradingState = create<TradingState>((set) => ({
-  quotes: {},
-  tickCount: 0,
-  account: null,
-  candles: {},
+export const useTradingState = create<TradingState>((set, _get, api) => (
+  installAndroidKeyboardGlideCoalescedSubscribe(api),
+  {
+    quotes: {},
+    tickCount: 0,
+    account: null,
+    candles: {},
 
-  // UI: Merges an incoming WebSocket or REST quote tick into `state.quotes[normalizedSymbol]`.
-  setQuote: (symbol, data) =>
-    set((state) => {
-      // Normalize symbol name (trim + uppercase); ignore empty symbols.
-      const normalizedSymbol = normalizeSymbol(symbol);
-      if (!normalizedSymbol) {
-        return state;
-      }
-
-      // Look up any existing quote entry for this symbol.
-      const existing = state.quotes[normalizedSymbol];
-
-      // Normalize the upstream broker/feed tick timestamp into epoch milliseconds.
-      const feedTickAt = normalizeTimestampToMs(
-        data.feedTickAt ?? data.lastTickAt ?? (data as Record<string, unknown>).timestamp ?? (data as Record<string, unknown>).time ?? (data as Record<string, unknown>).t,
-      );
-
-      // Resolve local receipt timestamp in epoch milliseconds.
-      const lastReceivedAt =
-        normalizeTimestampToMs(data.lastReceivedAt ?? (data as Record<string, unknown>).receivedAt) ??
-        (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : existing?.lastReceivedAt);
-
-      // Check whether either `bid` or `ask` actually changed compared to `existing`.
-      const priceChanged = hasQuotePriceChange(existing, data);
-
-      // Update `lastPriceChangedAt` only when a price change occurred; otherwise keep the previous timestamp.
-      const lastPriceChangedAt = priceChanged
-        ? lastReceivedAt
-        : existing?.lastPriceChangedAt;
-
-      // Branch 1: First time seeing this symbol in the store.
-      if (!existing) {
-        const bid = Number(data.bid);
-        const ask = Number(data.ask);
-
-        // Volume/metadata repairs must never manufacture a price-less quote.
-        if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask < bid) {
+    // UI: Merges an incoming WebSocket or REST quote tick into `state.quotes[normalizedSymbol]`.
+    setQuote: (symbol, data) =>
+      set((state) => {
+        // Normalize symbol name (trim + uppercase); ignore empty symbols.
+        const normalizedSymbol = normalizeSymbol(symbol);
+        if (!normalizedSymbol) {
           return state;
         }
 
-        // Resolve display decimal precision (`digits`) and backend tick volume.
-        const digits = resolveQuoteDisplayDigits(normalizedSymbol, bid, data.digits, data.point);
-        const volume = resolveBackendQuoteVolume({ incoming: data.volume });
+        // Look up any existing quote entry for this symbol.
+        const existing = state.quotes[normalizedSymbol];
+
+        // Normalize the upstream broker/feed tick timestamp into epoch milliseconds.
+        const feedTickAt = normalizeTimestampToMs(
+          data.feedTickAt ?? data.lastTickAt ?? (data as Record<string, unknown>).timestamp ?? (data as Record<string, unknown>).time ?? (data as Record<string, unknown>).t,
+        );
+
+        // Resolve local receipt timestamp in epoch milliseconds.
+        const lastReceivedAt =
+          normalizeTimestampToMs(data.lastReceivedAt ?? (data as Record<string, unknown>).receivedAt) ??
+          (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : existing?.lastReceivedAt);
+
+        // Check whether either `bid` or `ask` actually changed compared to `existing`.
+        const priceChanged = hasQuotePriceChange(existing, data);
+
+        // Update `lastPriceChangedAt` only when a price change occurred; otherwise keep the previous timestamp.
+        const lastPriceChangedAt = priceChanged
+          ? lastReceivedAt
+          : existing?.lastPriceChangedAt;
+
+        // Branch 1: First time seeing this symbol in the store.
+        if (!existing) {
+          const bid = Number(data.bid);
+          const ask = Number(data.ask);
+
+          // Volume/metadata repairs must never manufacture a price-less quote.
+          if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask < bid) {
+            return state;
+          }
+
+          // Resolve display decimal precision (`digits`) and backend tick volume.
+          const digits = resolveQuoteDisplayDigits(normalizedSymbol, bid, data.digits, data.point);
+          const volume = resolveBackendQuoteVolume({ incoming: data.volume });
+          const lastTickAt =
+            feedTickAt ??
+            (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : undefined);
+
+          // Construct the initial `QuoteItem` record.
+          const newQuote = {
+            ...data,
+            symbol: normalizedSymbol,
+            ...(digits === undefined ? {} : { digits }),
+            feedTickAt: feedTickAt ?? undefined,
+            lastTickAt,
+            lastReceivedAt,
+            lastPriceChangedAt,
+          } as QuoteItem;
+
+          // Do not seed live quote volume from static specs; volume is meaningful
+          // only when the backend sends it for this quote stream.
+          if (volume === undefined) {
+            delete newQuote.volume;
+            delete newQuote.volumeSource;
+          } else {
+            newQuote.volume = volume;
+            newQuote.volumeSource = 'backend';
+          }
+
+          // UI: Compute integer spread in points for display in the Quotes row.
+          const spread = calculateQuoteSpreadPoints(newQuote.bid, newQuote.ask, digits);
+          if (spread !== undefined) {
+            newQuote.spread = spread;
+          }
+
+          return {
+            quotes: {
+              ...state.quotes,
+              [normalizedSymbol]: newQuote,
+            },
+            tickCount: state.tickCount + (priceChanged ? 1 : 0),
+          };
+        }
+
+        // Branch 2: Updating an existing quote entry.
+        // Because they send identical bids/asks over WS often without changing ticks, compute delta:
+        const incomingBid = data.bid;
+        const incomingAsk = data.ask;
+
+        // UI: Preserve the prior distinct `bid` and `ask` in `prevBid`/`prevAsk` so the UI can color-code uptick (blue/green) vs. downtick (red).
+        const prevBidState = Number.isFinite(incomingBid) && incomingBid !== existing.bid ? existing.bid : existing.prevBid;
+        const prevAskState = Number.isFinite(incomingAsk) && incomingAsk !== existing.ask ? existing.ask : existing.prevAsk;
+
+        // Resolve updated display decimal precision (`digits`) preferring incoming backend digits.
+        const digits = resolveQuoteDisplayDigits(
+          normalizedSymbol,
+          data.bid ?? existing.bid,
+          data.digits ?? existing.digits,
+          data.point ?? existing.point,
+        );
+
+        // Resolve backend volume, retaining previous backend volume when omitted on a partial tick.
+        const volume = resolveBackendQuoteVolume({ incoming: data.volume, previous: existing });
         const lastTickAt =
           feedTickAt ??
-          (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : undefined);
+          (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : existing.lastTickAt);
 
-        // Construct the initial `QuoteItem` record.
-        const newQuote = {
+        // UI: Recompute integer spread in points from the latest bid/ask/digits.
+        const spread =
+          calculateQuoteSpreadPoints(data.bid ?? existing.bid, data.ask ?? existing.ask, digits) ??
+          existing.spread;
+
+        const updatedQuote = {
+          ...existing,
           ...data,
           symbol: normalizedSymbol,
           ...(digits === undefined ? {} : { digits }),
@@ -186,148 +253,85 @@ export const useTradingState = create<TradingState>((set) => ({
           lastTickAt,
           lastReceivedAt,
           lastPriceChangedAt,
+          spread,
+
+          // Track previous prices
+          prevBid: prevBidState,
+          prevAsk: prevAskState,
         } as QuoteItem;
 
-        // Do not seed live quote volume from static specs; volume is meaningful
-        // only when the backend sends it for this quote stream.
+        // Keep an old backend volume if the next tick omits it, but remove any
+        // value that came from static/default data.
         if (volume === undefined) {
-          delete newQuote.volume;
-          delete newQuote.volumeSource;
+          delete updatedQuote.volume;
+          delete updatedQuote.volumeSource;
         } else {
-          newQuote.volume = volume;
-          newQuote.volumeSource = 'backend';
-        }
-        
-        // UI: Compute integer spread in points for display in the Quotes row.
-        const spread = calculateQuoteSpreadPoints(newQuote.bid, newQuote.ask, digits);
-        if (spread !== undefined) {
-          newQuote.spread = spread;
+          updatedQuote.volume = volume;
+          updatedQuote.volumeSource = 'backend';
         }
 
         return {
           quotes: {
             ...state.quotes,
-            [normalizedSymbol]: newQuote,
+            [normalizedSymbol]: updatedQuote,
           },
           tickCount: state.tickCount + (priceChanged ? 1 : 0),
         };
-      }
-      
-      // Branch 2: Updating an existing quote entry.
-      // Because they send identical bids/asks over WS often without changing ticks, compute delta:
-      const incomingBid = data.bid;
-      const incomingAsk = data.ask;
-      
-      // UI: Preserve the prior distinct `bid` and `ask` in `prevBid`/`prevAsk` so the UI can color-code uptick (blue/green) vs. downtick (red).
-      const prevBidState = Number.isFinite(incomingBid) && incomingBid !== existing.bid ? existing.bid : existing.prevBid;
-      const prevAskState = Number.isFinite(incomingAsk) && incomingAsk !== existing.ask ? existing.ask : existing.prevAsk;
+      }),
 
-      // Resolve updated display decimal precision (`digits`) preferring incoming backend digits.
-      const digits = resolveQuoteDisplayDigits(
-        normalizedSymbol,
-        data.bid ?? existing.bid,
-        data.digits ?? existing.digits,
-        data.point ?? existing.point,
-      );
+    // UI: Merges partial account summary fields, returning the existing state reference if every supplied field is unchanged.
+    setAccount: (data) =>
+      set((state) => {
+        if (state.account && (Object.keys(data) as Array<keyof AccountSummary>)
+          .every(key => Object.is(state.account![key], data[key]))) return state;
 
-      // Resolve backend volume, retaining previous backend volume when omitted on a partial tick.
-      const volume = resolveBackendQuoteVolume({ incoming: data.volume, previous: existing });
-      const lastTickAt =
-        feedTickAt ??
-        (Number.isFinite(data.bid) && Number.isFinite(data.ask) ? Date.now() : existing.lastTickAt);
+        return { account: state.account ? { ...state.account, ...data } : (data as AccountSummary) };
+      }),
 
-      // UI: Recompute integer spread in points from the latest bid/ask/digits.
-      const spread =
-        calculateQuoteSpreadPoints(data.bid ?? existing.bid, data.ask ?? existing.ask, digits) ??
-        existing.spread;
+    // UI: Sanitizes, truncates to `MAX_CANDLE_SERIES_LENGTH`, and stores a canonical candle series for `SYMBOL.TIMEFRAME`.
+    setCandleHistory: (symbol, timeframe, history) =>
+      set((state) => {
+        const normalizedSymbol = normalizeSymbol(symbol);
+        const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
+        if (!normalizedSymbol || !normalizedTimeframe) {
+          return state;
+        }
 
-      const updatedQuote = {
-        ...existing,
-        ...data,
-        symbol: normalizedSymbol,
-        ...(digits === undefined ? {} : { digits }),
-        feedTickAt: feedTickAt ?? undefined,
-        lastTickAt,
-        lastReceivedAt,
-        lastPriceChangedAt,
-        spread,
+        const key = `${normalizedSymbol}.${normalizedTimeframe}`;
 
-        // Track previous prices
-        prevBid: prevBidState,
-        prevAsk: prevAskState,
-      } as QuoteItem;
+        // Sanitize candles for chart rendering and cap series length.
+        const normalizedHistory = sanitizeCandlesForChart(history).slice(-MAX_CANDLE_SERIES_LENGTH);
 
-      // Keep an old backend volume if the next tick omits it, but remove any
-      // value that came from static/default data.
-      if (volume === undefined) {
-        delete updatedQuote.volume;
-        delete updatedQuote.volumeSource;
-      } else {
-        updatedQuote.volume = volume;
-        updatedQuote.volumeSource = 'backend';
-      }
+        // Move `key` to the newest insertion position in `nextCandles`.
+        const nextCandles: Record<string, Candle[]> = {
+          ...Object.fromEntries(Object.entries(state.candles).filter(([entryKey]) => entryKey !== key)),
+          [key]: normalizedHistory,
+        };
 
-      return {
-        quotes: {
-          ...state.quotes,
-          [normalizedSymbol]: updatedQuote,
-        },
-        tickCount: state.tickCount + (priceChanged ? 1 : 0),
-      };
-    }),
+        // Trim oldest cached symbol/timeframe entries if over `MAX_CANDLE_CACHE_ENTRIES`.
+        return {
+          candles: trimCandleCacheEntries(nextCandles, key),
+        };
+      }),
 
-  // UI: Merges partial account summary fields, returning the existing state reference if every supplied field is unchanged.
-  setAccount: (data) =>
-    set((state) => {
-      if (state.account && (Object.keys(data) as Array<keyof AccountSummary>)
-        .every(key => Object.is(state.account![key], data[key]))) return state;
+    // Clears live quotes and tick counter without discarding cached candles or account summary.
+    resetQuoteMarketData: () =>
+      set({
+        quotes: {},
+        tickCount: 0,
+      }),
 
-      return { account: state.account ? { ...state.account, ...data } : (data as AccountSummary) };
-    }),
+    // Atomically resets all quotes, candles, account summary, and tick counter on logout/account switch.
+    resetSessionMarketData: () =>
+      set({
+        quotes: {},
+        candles: {},
+        account: null,
+        tickCount: 0,
+      }),
 
-  // UI: Sanitizes, truncates to `MAX_CANDLE_SERIES_LENGTH`, and stores a canonical candle series for `SYMBOL.TIMEFRAME`.
-  setCandleHistory: (symbol, timeframe, history) =>
-    set((state) => {
-      const normalizedSymbol = normalizeSymbol(symbol);
-      const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
-      if (!normalizedSymbol || !normalizedTimeframe) {
-        return state;
-      }
-
-      const key = `${normalizedSymbol}.${normalizedTimeframe}`;
-
-      // Sanitize candles for chart rendering and cap series length.
-      const normalizedHistory = sanitizeCandlesForChart(history).slice(-MAX_CANDLE_SERIES_LENGTH);
-
-      // Move `key` to the newest insertion position in `nextCandles`.
-      const nextCandles: Record<string, Candle[]> = {
-        ...Object.fromEntries(Object.entries(state.candles).filter(([entryKey]) => entryKey !== key)),
-        [key]: normalizedHistory,
-      };
-
-      // Trim oldest cached symbol/timeframe entries if over `MAX_CANDLE_CACHE_ENTRIES`.
-      return {
-        candles: trimCandleCacheEntries(nextCandles, key),
-      };
-    }),
-
-  // Clears live quotes and tick counter without discarding cached candles or account summary.
-  resetQuoteMarketData: () =>
-    set({
-      quotes: {},
-      tickCount: 0,
-    }),
-
-  // Atomically resets all quotes, candles, account summary, and tick counter on logout/account switch.
-  resetSessionMarketData: () =>
-    set({
-      quotes: {},
-      candles: {},
-      account: null,
-      tickCount: 0,
-    }),
-
-}));
+  }
+));
 
 /** Public coordinator seam for atomic logout/account-switch teardown. */
 export const resetSessionMarketData = (): void => {
@@ -351,7 +355,7 @@ export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
     const quotes = Object.fromEntries(Object.entries(state.quotes).map(([candidate, quote]) => {
       // Leave quotes for other symbols or quotes already marked stale/non-tradable/degraded untouched.
       if ((key !== undefined && normalizeSymbol(candidate) !== key) ||
-          (quote.stale === true && quote.tradable === false && quote.degraded === true)) {
+        (quote.stale === true && quote.tradable === false && quote.degraded === true)) {
         return [candidate, quote];
       }
 

@@ -26,6 +26,7 @@
 
 // Zustand store factory.
 import { create } from 'zustand';
+import { installAndroidKeyboardGlideCoalescedSubscribe } from './storeBurstCoalescer';
 
 // Normalized read model for a single pending order.
 import type { PendingOrderReadModel } from '../api/orders/pendingOrders';
@@ -49,9 +50,12 @@ type PendingOrdersState = {
 };
 
 // Global Zustand store for active pending orders.
-export const usePendingOrdersState = create<PendingOrdersState>(() => ({
-  cacheNamespace: '', orders: EMPTY_PENDING_ORDERS, revision: 0,
-}));
+export const usePendingOrdersState = create<PendingOrdersState>((_set, _get, api) => (
+  installAndroidKeyboardGlideCoalescedSubscribe(api),
+  {
+    cacheNamespace: '', orders: EMPTY_PENDING_ORDERS, revision: 0,
+  }
+));
 
 // Per-namespace tombstone map of tickets that have been cancelled, filled, or expired.
 const terminalTickets = new Map<string, Set<number>>();

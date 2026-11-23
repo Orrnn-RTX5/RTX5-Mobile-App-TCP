@@ -35,6 +35,7 @@ import { Screen } from '../../../ui/components/Screen';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { useTheme } from '../../../ui/theme/useTheme';
+import { useUserPreferences } from '../../../state/userPreferences';
 import { safeRouterBack } from '../../../utils/navigation';
 import { useIndicatorEditState } from '../indicatorEditState';
 import { getIndicatorMeta } from '../indicatorRegistry';
@@ -113,8 +114,13 @@ export function IndicatorConfigScreen() {
       insets={insets}
       T={T}
 
-      // Done / back: empty the edit store and go back to the chart.
+      // Done / back: enable built-in chart volume for `'volumes'`, clear edit store, and return.
       onDone={() => {
+        if (meta.id === 'volumes') {
+          const prefs = useUserPreferences.getState();
+          prefs.setChartDisplaySetting('showTickVolumes', true);
+          prefs.setChartDisplaySetting('showRealVolumes', false);
+        }
         clear();
         safeRouterBack(router, '/(tabs)/chart');
       }}

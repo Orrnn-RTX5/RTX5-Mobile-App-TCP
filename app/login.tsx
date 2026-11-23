@@ -25,6 +25,7 @@
 
 // Import the unified AuthEntryScreen used by the default "/login" route export at the bottom of this file.
 import { AuthEntryScreen } from '../src/features/auth/AuthEntryScreen';
+import { useAutofillHighlightReset } from '../src/features/auth/autofillHighlightReset';
 
 // Import FastPressable (aliased as Pressable) so buttons react on the very first touch frame without delay.
 import { FastPressable as Pressable } from '../src/ui/components/FastPressable';
@@ -511,6 +512,17 @@ export function AccountLoginScreen() {
 
   // Ref to the Password field wrapper View for measuring its screen position.
   const passwordFieldRef = useRef<View>(null);
+  const accountIdInputRef = useRef<TextInput>(null);
+  const passwordInputRef = useRef<TextInput>(null);
+  const autofillReset = useAutofillHighlightReset<'accountId' | 'password'>({
+    fields: ['accountId', 'password'],
+    values: { accountId, password },
+    disabled: isLoading || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android',
+    blurField: (field) => {
+      (field === 'password' ? passwordInputRef : accountIdInputRef).current?.blur();
+    },
+  });
 
   // Ref pointing to whichever field View currently has keyboard focus (or null if none).
   const focusedFieldRef = useRef<View | null>(null);
@@ -940,12 +952,14 @@ export function AccountLoginScreen() {
   const updateAccountId = (value: string) => {
     accountIdValueRef.current = value;
     setAccountId(value);
+    autofillReset.handleFieldChange('accountId', value);
   };
 
   // Updates both the synchronous ref and React state whenever the Password TextInput changes.
   const updatePassword = (value: string) => {
     passwordValueRef.current = value;
     setPassword(value);
+    autofillReset.handleFieldChange('password', value);
   };
 
   // Captures any final native IME/keyboard text committed when the Broker Server TextInput loses focus.
@@ -1318,7 +1332,7 @@ export function AccountLoginScreen() {
         subtitle: isBusy
           ? t('Please wait while the broker list loads.')
           : brokerDirectoryFailureMessage
-            || t('No available brokers were returned. Retry before login.'),
+          || t('No available brokers were returned. Retry before login.'),
         disabled: isBusy,
         onPress: () => {
           // Re-fetch the broker directory from the server when the user taps Retry.
@@ -1531,18 +1545,18 @@ export function AccountLoginScreen() {
     const loginRequestPromise = loginAPI(
       isOrrnnDemoLogin
         ? {
-            login: Number(numericDemoLogin),
-            password: currentPassword,
-            broker_id: ORRNN_DEMO_PUBLIC_BROKER_ID,
-          }
+          login: Number(numericDemoLogin),
+          password: currentPassword,
+          broker_id: ORRNN_DEMO_PUBLIC_BROKER_ID,
+        }
         : {
-            username: normalizedAccountId,
-            password: currentPassword,
+          username: normalizedAccountId,
+          password: currentPassword,
 
-            // broker_id is case-sensitive on the server: send the exact
-            // directory value, never the typed/normalized text.
-            broker_id: selectedEndpoints.brokerId,
-          },
+          // broker_id is case-sensitive on the server: send the exact
+          // directory value, never the typed/normalized text.
+          broker_id: selectedEndpoints.brokerId,
+        },
       { serverUrl: normalizedServerUrl, signal: loginAbortController.signal },
     );
 
@@ -1633,11 +1647,11 @@ export function AccountLoginScreen() {
       const previousAccountEnvironment: AccountEnvironmentState | null =
         matchingSavedAccount && matchingSavedAccount.accountType !== 'unknown'
           ? {
-              accountKey: accountEnvironmentKey,
-              accountType: matchingSavedAccount.accountType,
-              accountEnvironmentSource: matchingSavedAccount.accountEnvironmentSource,
-              isDemoAccount: matchingSavedAccount.accountType === 'demo',
-            }
+            accountKey: accountEnvironmentKey,
+            accountType: matchingSavedAccount.accountType,
+            accountEnvironmentSource: matchingSavedAccount.accountEnvironmentSource,
+            isDemoAccount: matchingSavedAccount.accountType === 'demo',
+          }
           : null;
 
       // Merge prior saved evidence with fresh login-response evidence to pick the best initial demo/real badge state.
@@ -1793,7 +1807,7 @@ export function AccountLoginScreen() {
         }
 
       });
-      
+
     } catch (error: any) {
       // Silently ignore errors if the screen unmounted, the request was intentionally aborted, or a newer session won.
       if (
@@ -1938,174 +1952,184 @@ export function AccountLoginScreen() {
           <Text style={styles.headerTitle}>{t(screenCopy.headerTitle)}</Text>
         </View>
 
-          {/* Scrollable body that tracks scroll offset and keeps whichever input is focused visible above the keyboard. */}
-          <ScrollView
-            ref={loginScrollRef}
-            style={styles.container}
-            contentContainerStyle={styles.scrollContent}
-            onLayout={keepFocusedFieldVisible}
-            onContentSizeChange={keepFocusedFieldVisible}
-            onScroll={(event) => { loginScrollOffsetRef.current = event.nativeEvent.contentOffset.y; }}
-            scrollEventThrottle={16}
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-          >
+        {/* Scrollable body that tracks scroll offset and keeps whichever input is focused visible above the keyboard. */}
+        <ScrollView
+          ref={loginScrollRef}
+          style={styles.container}
+          contentContainerStyle={styles.scrollContent}
+          onLayout={keepFocusedFieldVisible}
+          onContentSizeChange={keepFocusedFieldVisible}
+          onScroll={(event) => { loginScrollOffsetRef.current = event.nativeEvent.contentOffset.y; }}
+          scrollEventThrottle={16}
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+        >
 
-            {/* ── Section Title ── */}
-            {/* Hero heading and subtitle introducing the sign-in form. */}
-            <View style={styles.sectionTitleContainer}>
-              {/* Main bold heading ("Sign in to your trading account"), auto-shrinking slightly on narrow screens. */}
-              <Text
-                style={styles.sectionTitle}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.72}
-              >
-                {t(screenCopy.sectionTitle)}
-              </Text>
+          {/* ── Section Title ── */}
+          {/* Hero heading and subtitle introducing the sign-in form. */}
+          <View style={styles.sectionTitleContainer}>
+            {/* Main bold heading ("Sign in to your trading account"), auto-shrinking slightly on narrow screens. */}
+            <Text
+              style={styles.sectionTitle}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
+            >
+              {t(screenCopy.sectionTitle)}
+            </Text>
 
-              {/* Supporting subtitle underneath the main heading. */}
-              <Text style={styles.sectionSubtitle}>{t('Secure access to your broker workspace')}</Text>
-            </View>
+            {/* Supporting subtitle underneath the main heading. */}
+            <Text style={styles.sectionSubtitle}>{t('Secure access to your broker workspace')}</Text>
+          </View>
 
-            {/* ── Form Body ── */}
-            {/* Centered responsive container holding all inputs, checkboxes, and action buttons. */}
-            <View style={styles.formContainer}>
+          {/* ── Form Body ── */}
+          {/* Centered responsive container holding all inputs, checkboxes, and action buttons. */}
+          <View style={styles.formContainer}>
 
-              {/* Broker Server Field */}
-              {/* Wrapper View measured by `keepFocusedFieldVisible` (`collapsable={false}` keeps native measurement working on Android). */}
-              <View ref={brokerFieldRef} collapsable={false} style={styles.fieldBlock}>
-                {/* Field label above the Broker Server input box. */}
-                <Text style={styles.inputLabel}>{t('Broker Server')}</Text>
+            {/* Broker Server Field */}
+            {/* Wrapper View measured by `keepFocusedFieldVisible` (`collapsable={false}` keeps native measurement working on Android). */}
+            <View ref={brokerFieldRef} collapsable={false} style={styles.fieldBlock}>
+              {/* Field label above the Broker Server input box. */}
+              <Text style={styles.inputLabel}>{t('Broker Server')}</Text>
 
-                {/* Horizontal card row containing the broker logo/initials avatar, text input + status hints, and dropdown chevron. */}
-                <View style={[styles.inputRow, styles.brokerInputRow]}>
-                  {/* Square rounded avatar showing either the broker's logo image or 2-letter uppercase initials. */}
-                  <View
-                    style={[
-                      styles.brokerAvatar,
-                      (!selectedBrokerLogoUri || selectedBrokerLogoFailed) && styles.brokerAvatarFallback,
-                    ]}
-                  >
-                    {/* Show the remote broker logo image when a valid URL exists and hasn't failed loading. */}
-                    {selectedBrokerLogoUri && !selectedBrokerLogoFailed ? (
-                      <Image
-                        key={selectedBrokerLogoUri}
-                        source={{ uri: selectedBrokerLogoUri }}
-                        style={styles.brokerAvatarImage}
-                        resizeMode="contain"
-                        onError={() => setBrokerLogoFailed((prev) => ({
-                          ...prev,
-                          [selectedBrokerLogoUri]: true,
-                        }))}
-                      />
-                    ) : (
-                      /* Fallback: render 2-letter broker initials (such as "MQ") inside a colored badge. */
-                      <Text style={styles.brokerAvatarInitials}>{selectedBrokerInitials}</Text>
-                    )}
-                  </View>
-
-                  {/* Middle column stacking the editable Broker ID TextInput above inline broker/health status hints. */}
-                  <View style={styles.fieldValueColumn}>
-                    {/* Editable input where the user can type a Broker ID directly (or view the ID picked from the sheet). */}
-                    <TextInput
-                      style={[styles.input, styles.brokerInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 }] as any}
-                      value={brokerId}
-                      onFocus={() => focusLoginField(brokerFieldRef.current)}
-                      onChangeText={updateBrokerId}
-                      onEndEditing={updateBrokerIdFromEndEditing}
-                      autoCapitalize="none"
-                      selectionColor={T.accent}
-                      cursorColor={T.accent}
-                      underlineColorAndroid="transparent"
-                      importantForAutofill={"no" as any}
-                      autoComplete="off"
-                      textContentType="none"
-                      spellCheck={false}
-                      autoCorrect={false}
-                      disableFullscreenUI={true}
+              {/* Horizontal card row containing the broker logo/initials avatar, text input + status hints, and dropdown chevron. */}
+              <View style={[styles.inputRow, styles.brokerInputRow]}>
+                {/* Square rounded avatar showing either the broker's logo image or 2-letter uppercase initials. */}
+                <View
+                  style={[
+                    styles.brokerAvatar,
+                    (!selectedBrokerLogoUri || selectedBrokerLogoFailed) && styles.brokerAvatarFallback,
+                  ]}
+                >
+                  {/* Show the remote broker logo image when a valid URL exists and hasn't failed loading. */}
+                  {selectedBrokerLogoUri && !selectedBrokerLogoFailed ? (
+                    <Image
+                      key={selectedBrokerLogoUri}
+                      source={{ uri: selectedBrokerLogoUri }}
+                      style={styles.brokerAvatarImage}
+                      resizeMode="contain"
+                      onError={() => setBrokerLogoFailed((prev) => ({
+                        ...prev,
+                        [selectedBrokerLogoUri]: true,
+                      }))}
                     />
+                  ) : (
+                    /* Fallback: render 2-letter broker initials (such as "MQ") inside a colored badge. */
+                    <Text style={styles.brokerAvatarInitials}>{selectedBrokerInitials}</Text>
+                  )}
+                </View>
 
-                    {/* Inline hint row: shows selection error in red, matched "Broker Name / Region", or directory fetch error. */}
-                    {brokerSelectionError ? (
-                      <Text style={[styles.brokerInlineHint, styles.brokerInlineHintError]} numberOfLines={2}>
-                        {brokerSelectionError}
-                      </Text>
-                    ) : selectedBrokerOption ? (
+                {/* Middle column stacking the editable Broker ID TextInput above inline broker/health status hints. */}
+                <View style={styles.fieldValueColumn}>
+                  {/* Editable input where the user can type a Broker ID directly (or view the ID picked from the sheet). */}
+                  <TextInput
+                    style={[styles.input, styles.brokerInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 }] as any}
+                    value={brokerId}
+                    onFocus={() => focusLoginField(brokerFieldRef.current)}
+                    onChangeText={updateBrokerId}
+                    onEndEditing={updateBrokerIdFromEndEditing}
+                    autoCapitalize="none"
+                    selectionColor={T.accent}
+                    cursorColor={T.accent}
+                    underlineColorAndroid="transparent"
+                    importantForAutofill={"no" as any}
+                    autoComplete="off"
+                    textContentType="none"
+                    spellCheck={false}
+                    autoCorrect={false}
+                    disableFullscreenUI={true}
+                  />
+
+                  {/* Inline hint row: shows selection error in red, matched "Broker Name / Region", or directory fetch error. */}
+                  {brokerSelectionError ? (
+                    <Text style={[styles.brokerInlineHint, styles.brokerInlineHintError]} numberOfLines={2}>
+                      {brokerSelectionError}
+                    </Text>
+                  ) : selectedBrokerOption ? (
+                    <Text style={styles.brokerInlineHint} numberOfLines={1}>
+                      {formatSelectedBrokerHint(selectedBrokerOption)}
+                    </Text>
+                  ) : isBrokerServersError ? (
+                    <Text style={[styles.brokerInlineHint, styles.brokerInlineHintError]} numberOfLines={2}>
+                      {brokerDirectoryFailureMessage}
+                    </Text>
+                  ) : null}
+
+                  {/* Dedicated slot displaying live "/health" check progress ("Checking broker server...") or unavailability warning.
+                        Next to this column, LoginBrokerPickerExpandedState wraps the right-side button that opens the Broker Picker sheet. */}
+                  <View style={styles.brokerHealthStatusSlot}>
+                    {isBrokerHealthChecking ? (
                       <Text style={styles.brokerInlineHint} numberOfLines={1}>
-                        {formatSelectedBrokerHint(selectedBrokerOption)}
+                        {t('Checking broker server...')}
                       </Text>
-                    ) : isBrokerServersError ? (
+                    ) : brokerHealthWarning ? (
                       <Text style={[styles.brokerInlineHint, styles.brokerInlineHintError]} numberOfLines={2}>
-                        {brokerDirectoryFailureMessage}
+                        {brokerHealthWarning}
                       </Text>
                     ) : null}
-
-                    {/* Dedicated slot displaying live "/health" check progress ("Checking broker server...") or unavailability warning.
-                        Next to this column, LoginBrokerPickerExpandedState wraps the right-side button that opens the Broker Picker sheet. */}
-                    <View style={styles.brokerHealthStatusSlot}>
-                      {isBrokerHealthChecking ? (
-                        <Text style={styles.brokerInlineHint} numberOfLines={1}>
-                          {t('Checking broker server...')}
-                        </Text>
-                      ) : brokerHealthWarning ? (
-                        <Text style={[styles.brokerInlineHint, styles.brokerInlineHintError]} numberOfLines={2}>
-                          {brokerHealthWarning}
-                        </Text>
-                      ) : null}
-                    </View>
                   </View>
-                  <LoginBrokerPickerExpandedState store={brokerPickerStore}>
-                    {(brokerPickerExpanded) => (
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.brokerPickerBtn,
-                          pressed && styles.brokerPickerBtnPressed,
-                        ]}
-                        onPress={handleBrokerPickerPress}
-                        activateOnPressIn
-                        activateOnTouchStart
-                        hitSlop={LOGIN_TOUCH_HIT_SLOP}
-                        latencyLabel="login.brokerPicker.open"
-                        accessibilityRole="button"
-                        accessibilityLabel={t('Select broker')}
-                        accessibilityState={{
-                          expanded: brokerPickerExpanded,
-                          busy: isBrokerServersLoading || isBrokerServersFetching,
-                        }}
-                        testID="login-broker-picker-button"
-                      >
-                        {/* Show a small spinner while the broker directory is fetching; otherwise show a downward chevron. */}
-                        {isBrokerServersLoading || isBrokerServersFetching ? (
-                          <ActivityIndicator size="small" color={T.accent} />
-                        ) : (
-                          <Ionicons name="chevron-down" size={19} color={T.accent} />
-                        )}
-                      </Pressable>
-                    )}
-                  </LoginBrokerPickerExpandedState>
                 </View>
+                <LoginBrokerPickerExpandedState store={brokerPickerStore}>
+                  {(brokerPickerExpanded) => (
+                    <Pressable
+                      style={({ pressed }) => [
+                        styles.brokerPickerBtn,
+                        pressed && styles.brokerPickerBtnPressed,
+                      ]}
+                      onPress={handleBrokerPickerPress}
+                      activateOnPressIn
+                      activateOnTouchStart
+                      hitSlop={LOGIN_TOUCH_HIT_SLOP}
+                      latencyLabel="login.brokerPicker.open"
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Select broker')}
+                      accessibilityState={{
+                        expanded: brokerPickerExpanded,
+                        busy: isBrokerServersLoading || isBrokerServersFetching,
+                      }}
+                      testID="login-broker-picker-button"
+                    >
+                      {/* Show a small spinner while the broker directory is fetching; otherwise show a downward chevron. */}
+                      {isBrokerServersLoading || isBrokerServersFetching ? (
+                        <ActivityIndicator size="small" color={T.accent} />
+                      ) : (
+                        <Ionicons name="chevron-down" size={19} color={T.accent} />
+                      )}
+                    </Pressable>
+                  )}
+                </LoginBrokerPickerExpandedState>
               </View>
+            </View>
 
-              {/* Spacer/divider element between the Broker Server block and Login ID block. */}
-              <View style={styles.fieldDivider} />
+            {/* Spacer/divider element between the Broker Server block and Login ID block. */}
+            <View style={styles.fieldDivider} />
 
-              {/* Login ID Field */}
-              {/* Measurable wrapper View for the numeric trading account Login ID field. */}
-              <View ref={loginIdFieldRef} collapsable={false} style={styles.fieldBlock}>
-                {/* Field label ("Login ID"). */}
-                <Text style={styles.inputLabel}>{t('Login ID')}</Text>
+            {/* Login ID Field */}
+            {/* Measurable wrapper View for the numeric trading account Login ID field. */}
+            <View ref={loginIdFieldRef} collapsable={false} style={styles.fieldBlock}>
+              {/* Field label ("Login ID"). */}
+              <Text style={styles.inputLabel}>{t('Login ID')}</Text>
 
-                {/* Styled input card row containing a leading person icon and the numeric TextInput. */}
-                <View style={styles.inputRow}>
-                  {/* Leading person outline icon on the left side of the Login ID box. */}
-                  <Ionicons name="person-outline" size={21} color={T.textSub} style={styles.inputLeadingIcon} />
+              {/* Styled input card row containing a leading person icon and the numeric TextInput. */}
+              <View style={styles.inputRow}>
+                {/* Leading person outline icon on the left side of the Login ID box. */}
+                <Ionicons name="person-outline" size={21} color={T.textSub} style={styles.inputLeadingIcon} />
 
-                  {/* Numeric TextInput for entering the trader's account login number. */}
+                {/* Numeric TextInput for entering the trader's account login number. */}
+                <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                  {autofillReset.showFieldFallbackCaret('accountId') ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: T.accent }} />
+                  ) : null}
                   <TextInput
-                    style={[styles.input, styles.stackedInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 }] as any}
+                    key={autofillReset.getFieldKey('accountId')}
+                    ref={accountIdInputRef}
+                    style={[styles.input, styles.stackedInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 }, autofillReset.getFieldShieldStyle('accountId')] as any}
                     value={accountId}
-                    onFocus={() => focusLoginField(loginIdFieldRef.current)}
+                    onFocus={() => {
+                      autofillReset.handleFieldFocus('accountId');
+                      focusLoginField(loginIdFieldRef.current);
+                    }}
+                    onBlur={() => autofillReset.handleFieldBlur('accountId')}
                     onChangeText={updateAccountId}
                     onEndEditing={updateAccountIdFromEndEditing}
                     autoCapitalize="none"
@@ -2122,26 +2146,37 @@ export function AccountLoginScreen() {
                   />
                 </View>
               </View>
+            </View>
 
-              {/* Spacer/divider element between the Login ID block and Password block. */}
-              <View style={styles.fieldDivider} />
+            {/* Spacer/divider element between the Login ID block and Password block. */}
+            <View style={styles.fieldDivider} />
 
-              {/* Password Field */}
-              {/* Measurable wrapper View for the account Password field. */}
-              <View ref={passwordFieldRef} collapsable={false} style={styles.fieldBlock}>
-                {/* Field label ("Password"). */}
-                <Text style={styles.inputLabel}>{t('Password')}</Text>
+            {/* Password Field */}
+            {/* Measurable wrapper View for the account Password field. */}
+            <View ref={passwordFieldRef} collapsable={false} style={styles.fieldBlock}>
+              {/* Field label ("Password"). */}
+              <Text style={styles.inputLabel}>{t('Password')}</Text>
 
-                {/* Styled input card row containing a lock icon, masked password input, and show/hide eye button. */}
-                <View style={styles.inputRow}>
-                  {/* Leading lock icon on the left side of the Password box. */}
-                  <Ionicons name="lock-closed-outline" size={21} color={T.textSub} style={styles.inputLeadingIcon} />
+              {/* Styled input card row containing a lock icon, masked password input, and show/hide eye button. */}
+              <View style={styles.inputRow}>
+                {/* Leading lock icon on the left side of the Password box. */}
+                <Ionicons name="lock-closed-outline" size={21} color={T.textSub} style={styles.inputLeadingIcon} />
 
-                  {/* Password TextInput masked whenever `showPassword` is false. */}
+                {/* Password TextInput masked whenever `showPassword` is false. */}
+                <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                  {autofillReset.showFieldFallbackCaret('password') ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: T.accent }} />
+                  ) : null}
                   <TextInput
-                    style={[styles.input, styles.stackedInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 }] as any}
+                    key={autofillReset.getFieldKey('password')}
+                    ref={passwordInputRef}
+                    style={[styles.input, styles.stackedInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 }, autofillReset.getFieldShieldStyle('password')] as any}
                     value={password}
-                    onFocus={() => focusLoginField(passwordFieldRef.current)}
+                    onFocus={() => {
+                      autofillReset.handleFieldFocus('password');
+                      focusLoginField(passwordFieldRef.current);
+                    }}
+                    onBlur={() => autofillReset.handleFieldBlur('password')}
                     onChangeText={updatePassword}
                     onEndEditing={updatePasswordFromEndEditing}
                     autoCapitalize="none"
@@ -2156,66 +2191,67 @@ export function AccountLoginScreen() {
                     autoCorrect={false}
                     disableFullscreenUI={true}
                   />
-
-                  {/* Eye button on the right that toggles whether the typed password characters are visible. */}
-                  <Pressable onPress={() => setShowPassword(!showPassword)} hitSlop={15} style={styles.eyeIconBtn}>
-                    <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={21} color={T.textSub} />
-                  </Pressable>
                 </View>
+
+                {/* Eye button on the right that toggles whether the typed password characters are visible. */}
+                <Pressable onPress={() => setShowPassword(!showPassword)} hitSlop={15} style={styles.eyeIconBtn}>
+                  <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={21} color={T.textSub} />
+                </Pressable>
               </View>
+            </View>
 
-              {/* Spacer/divider element below the Password block. */}
-              <View style={styles.fieldDivider} />
+            {/* Spacer/divider element below the Password block. */}
+            <View style={styles.fieldDivider} />
 
-              {/* Save Password Checkbox */}
-              {/* Touchable row toggling whether credentials should be remembered in SecureStore after login. */}
-              <Pressable
-                style={styles.checkboxRow}
-                onPress={() => setSavePassword(!savePassword)}
-                hitSlop={LOGIN_TOUCH_HIT_SLOP}
-                latencyLabel="login.savePassword.toggle"
-              >
-                {/* Filled blue checkbox icon when enabled, or empty square outline when unchecked. */}
-                <Ionicons
-                  name={savePassword ? "checkbox" : "square-outline"}
-                  size={24}
-                  color={savePassword ? T.trading.buy.primary : T.textSub}
-                />
+            {/* Save Password Checkbox */}
+            {/* Touchable row toggling whether credentials should be remembered in SecureStore after login. */}
+            <Pressable
+              style={styles.checkboxRow}
+              onPress={() => setSavePassword(!savePassword)}
+              hitSlop={LOGIN_TOUCH_HIT_SLOP}
+              latencyLabel="login.savePassword.toggle"
+            >
+              {/* Filled blue checkbox icon when enabled, or empty square outline when unchecked. */}
+              <Ionicons
+                name={savePassword ? "checkbox" : "square-outline"}
+                size={24}
+                color={savePassword ? T.trading.buy.primary : T.textSub}
+              />
 
-                {/* Label next to the checkbox ("Remember me"). */}
-                <Text style={styles.checkboxText}>{t('Remember me')}</Text>
-              </Pressable>
+              {/* Label next to the checkbox ("Remember me"). */}
+              <Text style={styles.checkboxText}>{t('Remember me')}</Text>
+            </Pressable>
 
-              {/* Primary solid LOGIN submit button: fires immediately on touch-down once broker health is verified. */}
-              <Pressable
-                style={({ pressed }) => [
-                  styles.loginBtn,
-                  (pressed || isLoginSubmitDisabled) && styles.loginBtnPressed
-                ]}
-                onPress={handleLoginPress}
-                activateOnPressIn
-                activateOnTouchStart
-                disabled={isLoginSubmitDisabled}
-                hitSlop={LOGIN_BUTTON_HIT_SLOP}
-                pressRetentionOffset={LOGIN_BUTTON_PRESS_RETENTION_OFFSET}
-                latencyLabel="login.submit"
-                journalActionLabel="pressed Login button"
-                journalActionSource="Actions"
-                unstable_pressDelay={0}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: isLoginSubmitDisabled, busy: isLoading }}
-                testID="login-submit-button"
-              >
-                {/* Display a white spinner while authenticating; otherwise display "LOGIN". */}
-                {isLoading ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.loginBtnText}>{t('LOGIN')}</Text>
-                )}
-              </Pressable>
+            {/* Primary solid LOGIN submit button: fires immediately on touch-down once broker health is verified. */}
+            <Pressable
+              style={({ pressed }) => [
+                styles.loginBtn,
+                (pressed || isLoginSubmitDisabled) && styles.loginBtnPressed
+              ]}
+              onPress={handleLoginPress}
+              activateOnPressIn
+              activateOnTouchStart
+              disabled={isLoginSubmitDisabled}
+              hitSlop={LOGIN_BUTTON_HIT_SLOP}
+              pressRetentionOffset={LOGIN_BUTTON_PRESS_RETENTION_OFFSET}
+              latencyLabel="login.submit"
+              journalActionLabel="pressed Login button"
+              journalActionSource="Actions"
+              unstable_pressDelay={0}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: isLoginSubmitDisabled, busy: isLoading }}
+              testID="login-submit-button"
+            >
+              {/* Display a white spinner while authenticating; otherwise display "LOGIN". */}
+              {isLoading ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.loginBtnText}>{t('LOGIN')}</Text>
+              )}
+            </Pressable>
 
-              {/* Show the "Don't have an account? Register an account" prompt only when allowed by the broker's sign-up gate. */}
-              {signUpGate.any && (
+            {/* Show the "Don't have an account? Register an account" prompt only when allowed by the broker's sign-up gate. */}
+            {signUpGate.any && (
               <View style={styles.registerPromptRow}>
                 {/* Prompt question text ("Don't have an account?"). */}
                 <Text style={styles.registerPromptText}>{t("Don't have an account?")}</Text>
@@ -2241,10 +2277,10 @@ export function AccountLoginScreen() {
                   <Text style={styles.registerAccountText}>{t('Register an account')}</Text>
                 </Pressable>
               </View>
-              )}
-            </View>
+            )}
+          </View>
 
-          </ScrollView>
+        </ScrollView>
 
         {/* Searchable bottom-sheet modal listing all verified brokers from the broker directory. */}
         <LoginBrokerPickerSheet

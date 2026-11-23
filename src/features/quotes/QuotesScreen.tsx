@@ -79,6 +79,7 @@ import {
 // Text formatting for symbols, prices and the daily change, plus shared screen pieces.
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
+import { resolveQuoteDisplayDigits } from '../../utils/quoteSpread';
 import { formatBackendDailyChange } from '../../utils/backendDailyChange';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { Screen } from '../../ui/components/Screen';
@@ -183,6 +184,7 @@ import {
   useLiveQuoteSnapshot,
   useWatchlistLiveQuotes,
 } from './useLiveQuotes';
+import { useWatchlistCandleVolumeBackfill } from './useWatchlistCandleVolumeBackfill';
 
 // Rules that decide if a row's price is live, delayed or stale (too old).
 import {
@@ -395,9 +397,10 @@ const volumeLabel = (volume?: number) => {
   // No volume from the server, or a broken value: show "--".
   if (typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0) return '--';
 
-  // Millions are shortened, for example 2.4M. Smaller numbers get thousands separators.
-  if (volume >= 1_000_000) return `${(volume / 1_000_000).toFixed(1)}M`;
-  return volume.toLocaleString('en-US');
+  const rounded = Math.round(volume);
+  // Millions are shortened, for example 2.4M. Smaller numbers get rounded integers with thousands separators.
+  if (rounded >= 1_000_000) return `${(rounded / 1_000_000).toFixed(1)}M`;
+  return rounded.toLocaleString('en-US');
 };
 
 /** Selects the symbol that Chart should show and returns its saved timeframe. */
@@ -1210,8 +1213,14 @@ const QuoteCard = React.memo(function QuoteCard({
   // There is a price, but it is delayed or stale (not live).
   const hasDelayedPrice = !noData && rowFreshness.status !== 'live';
 
-  // The texts: symbol name and the daily change (for example +0.25%).
+  // The texts: symbol name, exact backend/LP decimal digits, and the daily change (for example +0.25%).
   const displaySymbol = pairLabel(item.symbol);
+  const quotePriceDigits = resolveQuoteDisplayDigits(
+    item.symbol || symbol,
+    item.bid,
+    item.digits,
+    item.point,
+  );
   const pct = formatBackendDailyChange(item.changePct);
 
   // Did the bid go up, down or stay the same since the last tick? With no earlier bid: "neutral".
@@ -1385,13 +1394,13 @@ const QuoteCard = React.memo(function QuoteCard({
               numberOfLines={1}
               adjustsFontSizeToFit
             >
-              {noData ? '--' : formatBackendPrice(item.bid)}
+              {noData ? '--' : formatBackendPrice(item.bid, '--', quotePriceDigits)}
             </Text>
 
             {/* Today's lowest price, shown under the bid. */}
             {!isSimpleMode && !noData && item.low > 0 && (
               <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit>
-                L: {formatBackendPrice(item.low)}
+                L: {formatBackendPrice(item.low, '--', quotePriceDigits)}
               </Text>
             )}
           </View>
@@ -1416,13 +1425,13 @@ const QuoteCard = React.memo(function QuoteCard({
               numberOfLines={1}
               adjustsFontSizeToFit
             >
-              {noData ? '--' : formatBackendPrice(item.ask)}
+              {noData ? '--' : formatBackendPrice(item.ask, '--', quotePriceDigits)}
             </Text>
 
             {/* Today's highest price, shown under the ask. */}
             {!isSimpleMode && !noData && item.high > 0 && (
               <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit>
-                H: {formatBackendPrice(item.high)}
+                H: {formatBackendPrice(item.high, '--', quotePriceDigits)}
               </Text>
             )}
           </View>
@@ -3604,6 +3613,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     restFallbackActive: quoteRestFallbackActive,
   });
 
+  // Backfill session volume from today's D1 candle when live ticks / REST /quotes omit volume.
+  useWatchlistCandleVolumeBackfill(quoteFeedSymbols, quoteStickyFeedActive, isPublicDemoMarket);
+
   // Starts a pause of price redraws (15 s by default) and delays socket reconnects for the same
   // time. A new pause ends the previous one.
   // Pause quote re-renders and reconnect work while the sheet opens. The live
@@ -5152,9 +5164,9 @@ const s = StyleSheet.create({
     opacity: 0,
   },
 
-  // The list and the space under its last row.
+  // The list and the space under its last row (clears the floating iOS Liquid Glass tab pill).
   list: { flex: 1, paddingHorizontal: 16 },
-  listPad: { paddingBottom: 32 },
+  listPad: { paddingBottom: Platform.OS === 'ios' ? 116 : 32 },
 
   // The message card shown when the list is empty, with its title and text.
   emptyWrap: {

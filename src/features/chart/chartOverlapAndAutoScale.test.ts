@@ -940,7 +940,7 @@ test('right price scale renders full distinct labels across every symbol and tim
     assert.match(tick.text, /^\d+\.\d{2}$/);
   }
 
-  // 5. AUDCAD W1/MN (wide Forex span uses strictly 2 decimals)
+  // 5. AUDCAD W1/MN (wide Forex span preserves exact 5 broker decimals)
   const audcadW1 = runScenario({
     range: { from: 0.85, to: 1.1 },
     lastDisplayDecimals: 5,
@@ -948,7 +948,7 @@ test('right price scale renders full distinct labels across every symbol and tim
   });
   assert.ok(audcadW1.length >= 15);
   for (const tick of audcadW1) {
-    assert.match(tick.text, /^\d+\.\d{2}$/);
+    assert.match(tick.text, /^\d+\.\d{5}$/);
   }
 
   // 6. Flat / degenerate candles (null range) still render a full price scale

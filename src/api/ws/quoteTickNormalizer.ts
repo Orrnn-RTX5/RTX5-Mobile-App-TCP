@@ -123,6 +123,8 @@ export type QuoteTickEvent = {
 
   // How much trading happened (or how many ticks).
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
 
   // How many numbers after the decimal point a price has.
   digits?: number;
@@ -210,6 +212,8 @@ export type NormalizedQuoteFeedUpdate = {
 
   // How much trading happened (never negative).
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
 
   // Number of decimals, smallest price step, smallest allowed price move.
   digits?: number;
@@ -308,21 +312,34 @@ const CHANGE_KEYS = ['changePct', 'dailyChangePct', 'daily_change_pct', 'change_
 // Names of the spread field.
 const SPREAD_KEYS = ['spread', 'Spread', 'SPREAD'];
 
-// Names of the volume field (real volume, tick volume, or session/daily volume).
-const VOLUME_KEYS = [
-  'volume',
-  'Volume',
-  'VOLUME',
+// Names of the tick-volume field across broker and feed schemas.
+const TICK_VOLUME_KEYS = [
   'tick_volume',
   'tickVolume',
   'TickVolume',
   'TICK_VOLUME',
+  'tick_count',
+  'tickCount',
+  'ticks',
+  'TICK_COUNT',
   'tick_vol',
   'tickVol',
-  'volume_real',
-  'volumeReal',
+] as const;
+
+// Names of the real/exchange volume field.
+const REAL_VOLUME_KEYS = [
   'real_volume',
   'realVolume',
+  'REAL_VOLUME',
+  'volume_real',
+  'volumeReal',
+] as const;
+
+// Names of generic/session/legacy volume fields.
+const LEGACY_VOLUME_KEYS = [
+  'volume',
+  'Volume',
+  'VOLUME',
   'volume_ext',
   'volumeExt',
   'session_volume',
@@ -346,7 +363,14 @@ const VOLUME_KEYS = [
   'VOL',
   'v',
   'V',
-];
+] as const;
+
+// Names of the volume field (tick volume, generic/session volume, or real volume).
+const VOLUME_KEYS = [
+  ...TICK_VOLUME_KEYS,
+  ...LEGACY_VOLUME_KEYS,
+  ...REAL_VOLUME_KEYS,
+] as const;
 
 // Names of the "number of decimals" field. There are many, because each
 // server (and each version) chose its own name.
@@ -699,15 +723,13 @@ const withSessionRecords = (records: Record<string, unknown>[]): Record<string, 
   return [...records, ...nestedRecords];
 };
 
-// Selects backend volume across all candidate records and volume aliases.
-// Prefers the first positive (> 0) volume so payloads carrying both
-// `volume: 0` (empty exchange lots on OTC FX) and `tick_volume: 4520`
-// report the actual tick volume instead of dropping it behind 0.
-// Falls back to explicit 0 when every present volume field is 0.
-const pickPreferredVolume = (records: Record<string, unknown>[]): number | undefined => {
+const pickPreferredVolumeFromKeys = (
+  records: Record<string, unknown>[],
+  keys: readonly string[],
+): number | undefined => {
   let zeroFallback: number | undefined;
   for (const record of records) {
-    for (const key of VOLUME_KEYS) {
+    for (const key of keys) {
       const value = record[key];
       if (value === undefined || value === null || value === '') {
         continue;
@@ -731,18 +753,68 @@ const pickPreferredVolume = (records: Record<string, unknown>[]): number | undef
   return zeroFallback;
 };
 
+export type ExtractedBackendQuoteVolumeFields = {
+  volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
+};
+
+// Selects backend volume across all candidate records and volume aliases.
+// Prefers the first positive (> 0) value in [tickVolume, legacyVolume, realVolume]
+// so payloads carrying both `volume: 0` (empty exchange lots on OTC FX) and
+// `tick_volume: 4520` report the actual tick volume instead of dropping it behind 0.
+// Falls back to explicit 0 when every present volume field is 0.
+const pickPreferredVolumeFields = (
+  records: Record<string, unknown>[],
+): ExtractedBackendQuoteVolumeFields => {
+  const tickVolume = pickPreferredVolumeFromKeys(records, TICK_VOLUME_KEYS);
+  const legacyVolume = pickPreferredVolumeFromKeys(records, LEGACY_VOLUME_KEYS);
+  const realVolume = pickPreferredVolumeFromKeys(records, REAL_VOLUME_KEYS);
+
+  let volume: number | undefined;
+  for (const candidate of [tickVolume, legacyVolume, realVolume]) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) {
+      volume = candidate;
+      break;
+    }
+  }
+
+  if (volume === undefined) {
+    volume = tickVolume ?? legacyVolume ?? realVolume;
+  }
+
+  return {
+    ...(volume === undefined ? {} : { volume }),
+    ...(tickVolume === undefined ? {} : { tickVolume }),
+    ...(realVolume === undefined ? {} : { realVolume }),
+  };
+};
+
+const pickPreferredVolume = (records: Record<string, unknown>[]): number | undefined =>
+  pickPreferredVolumeFields(records).volume;
+
+/**
+ * Extracts backend volume fields (`volume`, `tickVolume`, `realVolume`) directly
+ * from a raw quote payload even when bid/ask are absent.
+ */
+export const extractBackendQuoteVolumeFields = (
+  payload: unknown,
+): ExtractedBackendQuoteVolumeFields => {
+  const input = asRecord(payload);
+  if (!input) {
+    return {};
+  }
+
+  const metricRecords = withSessionRecords(getCandidateRecords(input));
+  return pickPreferredVolumeFields(metricRecords);
+};
+
 /**
  * Extracts a non-negative backend volume directly from a raw quote payload
  * even when bid/ask are absent (e.g. volume-only REST backfill rows).
  */
 export const extractBackendQuoteVolume = (payload: unknown): number | undefined => {
-  const input = asRecord(payload);
-  if (!input) {
-    return undefined;
-  }
-
-  const metricRecords = withSessionRecords(getCandidateRecords(input));
-  return pickPreferredVolume(metricRecords);
+  return extractBackendQuoteVolumeFields(payload).volume;
 };
 
 // ----------------------------------------------------------------------------
@@ -940,9 +1012,10 @@ export const normalizeQuoteTickPayload = (
   // The spread as sent by the server.
   const spread = toFiniteOptionalNumber(pickFirstValue(metricRecords, SPREAD_KEYS));
 
-  // The volume (zero or more).
-  // Backend volume/tick_volume may be absent, but it should never be negative.
-  const volume = pickPreferredVolume(metricRecords);
+  // The volume fields (zero or more).
+  // Backend volume/tick_volume/real_volume may be absent, but should never be negative.
+  const volumeFields = pickPreferredVolumeFields(metricRecords);
+  const volume = volumeFields.volume;
 
   // The number of decimals of a price.
   const digits = toFiniteOptionalNumber(pickFirstValue(metricRecords, DIGITS_KEYS));
@@ -1003,6 +1076,8 @@ export const normalizeQuoteTickPayload = (
       changePct,
       spread,
       volume,
+      ...(volumeFields.tickVolume === undefined ? {} : { tickVolume: volumeFields.tickVolume }),
+      ...(volumeFields.realVolume === undefined ? {} : { realVolume: volumeFields.realVolume }),
 
       // The price format facts.
       digits,

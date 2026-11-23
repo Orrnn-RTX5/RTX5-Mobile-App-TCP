@@ -63,6 +63,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Screen } from '../../ui/components/Screen';
 import { useDeferredRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { useTheme } from '../../ui/theme/useTheme';
+import { useAutofillHighlightReset } from '../auth/autofillHighlightReset';
 import type { ThemeColors } from '../../ui/theme/glass';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
@@ -486,7 +487,7 @@ function BrokerDetailInteractiveContent({
       .filter((option): option is ServerOption => option !== null)
       .sort((a, b) => (
         Number(isExactBrokerServerSelection(b, initialServerOption))
-          - Number(isExactBrokerServerSelection(a, initialServerOption)) ||
+        - Number(isExactBrokerServerSelection(a, initialServerOption)) ||
         a.brokerName.localeCompare(b.brokerName) ||
         a.label.localeCompare(b.label) ||
         a.brokerId.localeCompare(b.brokerId)
@@ -563,9 +564,19 @@ function BrokerDetailInteractiveContent({
   } | null>(null);
 
   const scrollRef = useRef<ScrollView>(null);
+  const loginInputRef = useRef<TextInput>(null);
   const passwordInputRef = useRef<TextInput>(null);
   const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loginInputFocusedRef = useRef(false);
+  const autofillReset = useAutofillHighlightReset<'login' | 'password'>({
+    fields: ['login', 'password'],
+    values: { login: loginValue, password: passwordValue },
+    disabled: isLoading || Platform.OS === 'web',
+    enableEmptyShield: Platform.OS === 'android',
+    blurField: (field) => {
+      (field === 'password' ? passwordInputRef : loginInputRef).current?.blur();
+    },
+  });
 
   // Abort any running login request and revoke its session commit token if this screen unmounts.
   useEffect(() => {
@@ -616,14 +627,27 @@ function BrokerDetailInteractiveContent({
   const handleLoginInputFocus = useCallback(() => {
     loginInputFocusedRef.current = true;
     scrollLoginActionsAboveKeyboard();
-  }, [scrollLoginActionsAboveKeyboard]);
+    autofillReset.handleFieldFocus('login');
+  }, [scrollLoginActionsAboveKeyboard, autofillReset.handleFieldFocus]);
 
   /**
    * Callback fired when a text input loses focus.
    */
   const handleLoginInputBlur = useCallback(() => {
     loginInputFocusedRef.current = false;
-  }, []);
+    autofillReset.handleFieldBlur('login');
+  }, [autofillReset.handleFieldBlur]);
+
+  const handlePasswordInputFocus = useCallback(() => {
+    loginInputFocusedRef.current = true;
+    scrollLoginActionsAboveKeyboard();
+    autofillReset.handleFieldFocus('password');
+  }, [scrollLoginActionsAboveKeyboard, autofillReset.handleFieldFocus]);
+
+  const handlePasswordInputBlur = useCallback(() => {
+    loginInputFocusedRef.current = false;
+    autofillReset.handleFieldBlur('password');
+  }, [autofillReset.handleFieldBlur]);
 
   // Re-runs the Android scroll adjustment once the viewport finishes shrinking for the keyboard.
   const handleLoginScrollLayout = useCallback(() => {
@@ -869,17 +893,17 @@ function BrokerDetailInteractiveContent({
       const response: any = await loginAPI(
         isOrrnnDemoLogin
           ? {
-              login: Number(numericDemoLogin),
-              password: trimmedPassword,
-              broker_id: ORRNN_DEMO_PUBLIC_BROKER_ID,
-            }
+            login: Number(numericDemoLogin),
+            password: trimmedPassword,
+            broker_id: ORRNN_DEMO_PUBLIC_BROKER_ID,
+          }
           : {
-              username: trimmedLogin,
-              password: trimmedPassword,
+            username: trimmedLogin,
+            password: trimmedPassword,
 
-              // Exact directory broker_id: the server compares it case-sensitively.
-              broker_id: selectedEndpoints.brokerId,
-            },
+            // Exact directory broker_id: the server compares it case-sensitively.
+            broker_id: selectedEndpoints.brokerId,
+          },
         { serverUrl: effectiveServerUrl, signal: loginAbortController.signal },
       );
 
@@ -936,11 +960,11 @@ function BrokerDetailInteractiveContent({
       const previousAccountEnvironment: AccountEnvironmentState | null =
         matchingSavedAccount && matchingSavedAccount.accountType !== 'unknown'
           ? {
-              accountKey: accountEnvironmentKey,
-              accountType: matchingSavedAccount.accountType,
-              accountEnvironmentSource: matchingSavedAccount.accountEnvironmentSource,
-              isDemoAccount: matchingSavedAccount.accountType === 'demo',
-            }
+            accountKey: accountEnvironmentKey,
+            accountType: matchingSavedAccount.accountType,
+            accountEnvironmentSource: matchingSavedAccount.accountEnvironmentSource,
+            isDemoAccount: matchingSavedAccount.accountType === 'demo',
+          }
           : null;
 
       const initialAccountEnvironment = mergeAccountEnvironment(previousAccountEnvironment, {
@@ -1168,10 +1192,10 @@ function BrokerDetailInteractiveContent({
               </View>
             </View>
 
-                {/* New-account registration options (shown only when enabled by broker public config) */}
-                {(showDemoSignUp || showRealSignUp) && (
-                <View style={styles.optionPanel} testID="broker-detail-sign-up-options">
-                  {showDemoSignUp && (
+            {/* New-account registration options (shown only when enabled by broker public config) */}
+            {(showDemoSignUp || showRealSignUp) && (
+              <View style={styles.optionPanel} testID="broker-detail-sign-up-options">
+                {showDemoSignUp && (
                   <Pressable
                     style={({ pressed }) => [
                       styles.optionCommand,
@@ -1194,11 +1218,11 @@ function BrokerDetailInteractiveContent({
                     </View>
                     <Ionicons name="chevron-forward" size={18} color={T.textSub} />
                   </Pressable>
-                  )}
+                )}
 
-                  {showDemoSignUp && showRealSignUp && <View style={styles.optionDivider} />}
+                {showDemoSignUp && showRealSignUp && <View style={styles.optionDivider} />}
 
-                  {showRealSignUp && (
+                {showRealSignUp && (
                   <Pressable
                     style={({ pressed }) => [
                       styles.optionCommand,
@@ -1240,182 +1264,211 @@ function BrokerDetailInteractiveContent({
                       <Ionicons name="chevron-forward" size={18} color={T.textSub} />
                     )}
                   </Pressable>
-                  )}
-                </View>
                 )}
+              </View>
+            )}
 
-                {/* Existing-account login card: Login ID, Password, Server switcher, Save Password, and Login button */}
-                <View style={styles.loginPanel}>
-                  <View style={styles.panelHeader}>
-                    <View style={styles.panelTitleTopRow}>
-                      <View style={styles.panelTitleRow}>
-                        <Text style={styles.panelEyebrow}>{t('Existing account')}</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.sectionTitle} numberOfLines={1}>
-                      {t('Login to an existing account')}
-                    </Text>
+            {/* Existing-account login card: Login ID, Password, Server switcher, Save Password, and Login button */}
+            <View style={styles.loginPanel}>
+              <View style={styles.panelHeader}>
+                <View style={styles.panelTitleTopRow}>
+                  <View style={styles.panelTitleRow}>
+                    <Text style={styles.panelEyebrow}>{t('Existing account')}</Text>
                   </View>
+                </View>
+                <Text style={styles.sectionTitle} numberOfLines={1}>
+                  {t('Login to an existing account')}
+                </Text>
+              </View>
 
-                  <View style={styles.fieldGroup}>
-                    {/* Account login ID input */}
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.inputLabel}>{t('Login')}</Text>
-                      <View style={styles.inputShell}>
-                        <Ionicons name="person-outline" size={19} color={T.textMuted} />
-                        <TextInput
-                          style={styles.input}
-                          value={loginValue}
-                          onChangeText={setLoginValue}
-                          onFocus={handleLoginInputFocus}
-                          onBlur={handleLoginInputBlur}
-                          onSubmitEditing={() => passwordInputRef.current?.focus()}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          spellCheck={false}
-                          importantForAutofill="no"
-                          autoComplete="off"
-                          textContentType="none"
-                          keyboardType="numeric"
-                          returnKeyType="next"
-                          selectionColor={T.accent}
-                          cursorColor={T.accent}
-                          underlineColorAndroid="transparent"
-                          placeholder={t('Login')}
-                          placeholderTextColor={T.textMuted}
-                        />
-                      </View>
-                    </View>
-
-                    {/* Password input with eye toggle */}
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.inputLabel}>{t('Password')}</Text>
-                      <View style={styles.inputShell}>
-                        <Ionicons name="lock-closed-outline" size={19} color={T.textMuted} />
-                        <TextInput
-                          ref={passwordInputRef}
-                          style={styles.input}
-                          value={passwordValue}
-                          onChangeText={setPasswordValue}
-                          onFocus={handleLoginInputFocus}
-                          onBlur={handleLoginInputBlur}
-                          onSubmitEditing={submitLogin}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                          spellCheck={false}
-                          importantForAutofill="no"
-                          autoComplete="off"
-                          textContentType="none"
-                          returnKeyType="done"
-                          secureTextEntry={!showPassword}
-                          selectionColor={T.accent}
-                          cursorColor={T.accent}
-                          underlineColorAndroid="transparent"
-                          placeholder={t('Password')}
-                          placeholderTextColor={T.textMuted}
-                        />
-                        <Pressable
-                          style={styles.fieldIconButton}
-                          onPress={() => setShowPassword((v) => !v)}
-                          hitSlop={12}
-                          activateOnPressIn
-                          latencyLabel="brokerDetail.password.toggle"
-                          unstable_pressDelay={0}
-                        >
-                          <Ionicons
-                            name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                            size={20}
-                            color={T.textSub}
-                          />
-                        </Pressable>
-                      </View>
-                    </View>
-
-                    {/* Broker/server selector row opening the searchable server sheet */}
-                    <View style={styles.fieldBlock}>
-                      <Text style={styles.inputLabel}>{t('Server')}</Text>
-                      <Pressable
-                        style={styles.inputShell}
-                        onPress={openServerSelector}
-                        disabled={!hasServerChoices}
-                        activateOnPressIn
-                        latencyLabel="brokerDetail.server.open"
-                        unstable_pressDelay={0}
-                      >
-                        {selectedBrokerLogoUrl ? (
-                          <View style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)', backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                            <Image
-                              key={selectedBrokerLogoUrl}
-                              source={{ uri: selectedBrokerLogoUrl }}
-                              style={styles.serverLogoIcon}
-                              resizeMode="contain"
-                              accessibilityIgnoresInvertColors
-                            />
-                          </View>
-                        ) : (
-                          <Ionicons name="server-outline" size={19} color={T.textMuted} />
-                        )}
-                        <Text style={styles.serverValue} numberOfLines={1}>
-                          {selectedServer.label || '---'}
+              <View style={styles.fieldGroup}>
+                {/* Account login ID input */}
+                <View style={styles.fieldBlock}>
+                  <Text style={styles.inputLabel}>{t('Login')}</Text>
+                  <View style={styles.inputShell}>
+                    <Ionicons name="person-outline" size={19} color={T.textMuted} />
+                    <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                      {autofillReset.isFieldShielded('login') ? (
+                        <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: 16 }}>
+                          {t('Login')}
                         </Text>
-                        {hasServerChoices && (
-                          <Ionicons name="chevron-down" size={18} color={T.textSub} />
-                        )}
-                      </Pressable>
+                      ) : null}
+                      {autofillReset.showFieldFallbackCaret('login') ? (
+                        <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: T.accent }} />
+                      ) : null}
+                      <TextInput
+                        key={autofillReset.getFieldKey('login')}
+                        ref={loginInputRef}
+                        style={[styles.input, autofillReset.getFieldShieldStyle('login')]}
+                        value={loginValue}
+                        onChangeText={(next) => {
+                          setLoginValue(next);
+                          autofillReset.handleFieldChange('login', next);
+                        }}
+                        onFocus={handleLoginInputFocus}
+                        onBlur={handleLoginInputBlur}
+                        onSubmitEditing={() => passwordInputRef.current?.focus()}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        importantForAutofill="no"
+                        autoComplete="off"
+                        textContentType="none"
+                        keyboardType="numeric"
+                        returnKeyType="next"
+                        selectionColor={T.accent}
+                        cursorColor={T.accent}
+                        underlineColorAndroid="transparent"
+                        placeholder={t('Login')}
+                        placeholderTextColor={T.textMuted}
+                      />
                     </View>
                   </View>
+                </View>
 
-                  {/* Save-password toggle and Forgot-password link */}
-                  <View style={styles.formMetaRow}>
+                {/* Password input with eye toggle */}
+                <View style={styles.fieldBlock}>
+                  <Text style={styles.inputLabel}>{t('Password')}</Text>
+                  <View style={styles.inputShell}>
+                    <Ionicons name="lock-closed-outline" size={19} color={T.textMuted} />
+                    <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                      {autofillReset.isFieldShielded('password') ? (
+                        <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: 16 }}>
+                          {t('Password')}
+                        </Text>
+                      ) : null}
+                      {autofillReset.showFieldFallbackCaret('password') ? (
+                        <View pointerEvents="none" style={{ position: 'absolute', left: 1, width: 2, height: 22, borderRadius: 1, backgroundColor: T.accent }} />
+                      ) : null}
+                      <TextInput
+                        key={autofillReset.getFieldKey('password')}
+                        ref={passwordInputRef}
+                        style={[styles.input, autofillReset.getFieldShieldStyle('password')]}
+                        value={passwordValue}
+                        onChangeText={(next) => {
+                          setPasswordValue(next);
+                          autofillReset.handleFieldChange('password', next);
+                        }}
+                        onFocus={handlePasswordInputFocus}
+                        onBlur={handlePasswordInputBlur}
+                        onSubmitEditing={submitLogin}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        spellCheck={false}
+                        importantForAutofill="no"
+                        autoComplete="off"
+                        textContentType="none"
+                        returnKeyType="done"
+                        secureTextEntry={!showPassword}
+                        selectionColor={T.accent}
+                        cursorColor={T.accent}
+                        underlineColorAndroid="transparent"
+                        placeholder={t('Password')}
+                        placeholderTextColor={T.textMuted}
+                      />
+                    </View>
                     <Pressable
-                      style={styles.checkboxRow}
-                      onPress={() => setSavePassword((v) => !v)}
-                      hitSlop={10}
+                      style={styles.fieldIconButton}
+                      onPress={() => setShowPassword((v) => !v)}
+                      hitSlop={12}
                       activateOnPressIn
-                      latencyLabel="brokerDetail.savePassword.toggle"
+                      latencyLabel="brokerDetail.password.toggle"
                       unstable_pressDelay={0}
                     >
                       <Ionicons
-                        name={savePassword ? 'checkbox' : 'square-outline'}
-                        size={22}
-                        color={savePassword ? primaryBlue : T.textSub}
+                        name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                        size={20}
+                        color={T.textSub}
                       />
-                      <Text style={styles.checkboxText}>{t('Save password')}</Text>
-                    </Pressable>
-
-                    <Pressable
-                      style={styles.forgotBtn}
-                      onPress={handleForgotPassword}
-                      hitSlop={10}
-                      activateOnPressIn
-                      latencyLabel="brokerDetail.forgotPassword.open"
-                      unstable_pressDelay={0}
-                    >
-                      <Text style={styles.forgotText}>{t('Forgot password?')}</Text>
                     </Pressable>
                   </View>
+                </View>
 
-                  {/* Primary Login submit button with spinner while authenticating */}
+                {/* Broker/server selector row opening the searchable server sheet */}
+                <View style={styles.fieldBlock}>
+                  <Text style={styles.inputLabel}>{t('Server')}</Text>
                   <Pressable
-                    style={({ pressed }) => [
-                      styles.loginBtn,
-                      (pressed || isLoading) && styles.loginBtnPressed,
-                    ]}
-                    onPress={submitLogin}
-                    disabled={isLoading}
+                    style={styles.inputShell}
+                    onPress={openServerSelector}
+                    disabled={!hasServerChoices}
                     activateOnPressIn
-                    latencyLabel="brokerDetail.login.submit"
-                    journalActionLabel="pressed broker detail Login button"
-                    journalActionSource="Actions"
+                    latencyLabel="brokerDetail.server.open"
                     unstable_pressDelay={0}
                   >
-                    {isLoading ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                    {selectedBrokerLogoUrl ? (
+                      <View style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)', backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                        <Image
+                          key={selectedBrokerLogoUrl}
+                          source={{ uri: selectedBrokerLogoUrl }}
+                          style={styles.serverLogoIcon}
+                          resizeMode="contain"
+                          accessibilityIgnoresInvertColors
+                        />
+                      </View>
                     ) : (
-                      <Text style={styles.loginBtnText}>{t('Login')}</Text>
+                      <Ionicons name="server-outline" size={19} color={T.textMuted} />
+                    )}
+                    <Text style={styles.serverValue} numberOfLines={1}>
+                      {selectedServer.label || '---'}
+                    </Text>
+                    {hasServerChoices && (
+                      <Ionicons name="chevron-down" size={18} color={T.textSub} />
                     )}
                   </Pressable>
                 </View>
+              </View>
+
+              {/* Save-password toggle and Forgot-password link */}
+              <View style={styles.formMetaRow}>
+                <Pressable
+                  style={styles.checkboxRow}
+                  onPress={() => setSavePassword((v) => !v)}
+                  hitSlop={10}
+                  activateOnPressIn
+                  latencyLabel="brokerDetail.savePassword.toggle"
+                  unstable_pressDelay={0}
+                >
+                  <Ionicons
+                    name={savePassword ? 'checkbox' : 'square-outline'}
+                    size={22}
+                    color={savePassword ? primaryBlue : T.textSub}
+                  />
+                  <Text style={styles.checkboxText}>{t('Save password')}</Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.forgotBtn}
+                  onPress={handleForgotPassword}
+                  hitSlop={10}
+                  activateOnPressIn
+                  latencyLabel="brokerDetail.forgotPassword.open"
+                  unstable_pressDelay={0}
+                >
+                  <Text style={styles.forgotText}>{t('Forgot password?')}</Text>
+                </Pressable>
+              </View>
+
+              {/* Primary Login submit button with spinner while authenticating */}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.loginBtn,
+                  (pressed || isLoading) && styles.loginBtnPressed,
+                ]}
+                onPress={submitLogin}
+                disabled={isLoading}
+                activateOnPressIn
+                latencyLabel="brokerDetail.login.submit"
+                journalActionLabel="pressed broker detail Login button"
+                journalActionSource="Actions"
+                unstable_pressDelay={0}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.loginBtnText}>{t('Login')}</Text>
+                )}
+              </Pressable>
+            </View>
 
           </ScrollView>
         </KeyboardAvoidingView>
@@ -1913,6 +1966,10 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       padding: 0,
       paddingVertical: 12,
       backgroundColor: 'transparent',
+      borderWidth: 0,
+      borderColor: 'transparent',
+      shadowOpacity: 0,
+      elevation: 0,
     },
 
     fieldIconButton: {

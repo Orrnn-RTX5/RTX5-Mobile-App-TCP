@@ -96,7 +96,9 @@ test('quote-only public traffic forms a candle without waiting for a candle fram
     high: 4397.35,
     low: 4397.35,
     close: 4397.35,
-    volume: 0,
+    volume: 1,
+    tickVolume: 1,
+    closed: false,
   });
 });
 
@@ -158,7 +160,9 @@ test('minute rollover starts O=H=L=C at the first accepted Bid', () => {
     high: 101,
     low: 101,
     close: 101,
-    volume: 0,
+    volume: 1,
+    tickVolume: 1,
+    closed: false,
   });
 });
 

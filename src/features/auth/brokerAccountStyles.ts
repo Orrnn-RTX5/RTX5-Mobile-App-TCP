@@ -419,6 +419,10 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
       padding: 0,
       paddingVertical: 12,
       backgroundColor: 'transparent',
+      borderWidth: 0,
+      borderColor: 'transparent',
+      shadowOpacity: 0,
+      elevation: 0,
     },
 
     fieldIconButton: {

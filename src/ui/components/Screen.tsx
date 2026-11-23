@@ -114,35 +114,51 @@ export function Screen({
   // Build horizontal safe-area padding object when landscape/cutout side insets are present.
   const sidePadding = handleSides && (insets.left > 0 || insets.right > 0)
     ? {
-        paddingLeft: insets.left + (typeof leftPadding === 'number' ? leftPadding : 0),
-        paddingRight: insets.right + (typeof rightPadding === 'number' ? rightPadding : 0),
-      }
+      paddingLeft: insets.left + (typeof leftPadding === 'number' ? leftPadding : 0),
+      paddingRight: insets.right + (typeof rightPadding === 'number' ? rightPadding : 0),
+    }
     : undefined;
 
   // Compute bottom safe-area padding (0 when `noBottomInset` is true, otherwise at least 8px or `insets.bottom`).
   const bottomPad = noBottomInset ? 0 : Math.max(insets.bottom, 8);
 
-  // Scrollable screen variant: wrap content in `KeyboardAvoidingView` + vertical scroll container.
+  // Scrollable screen variant: wrap content in `KeyboardAvoidingView` on iOS (on Android,
+  // `behavior` is `undefined` and `AndroidKeyboardInsetHost` drives smooth IME avoidance,
+  // so using a plain `View` avoids idle `KeyboardAvoidingView` listeners committing mid-glide).
   if (scroll) {
+    const scrollContent = (
+      <ScrollView
+        style={[styles.base, { backgroundColor: T.bg }]}
+        contentContainerStyle={[{ paddingBottom: bottomPad + 24 }, style]}
+        keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
+        showsVerticalScrollIndicator={false}
+      >
+        {children}
+      </ScrollView>
+    );
+
     return (
       // Mark side insets as handled for any descendant `AppHeader` or nested `Screen`.
       <ScreenSideInsetsContext.Provider value={parentHandlesSides || !noSideInset}>
-        <KeyboardAvoidingView
-          collapsable={collapsable}
-          onLayout={onLayout}
-          style={[styles.safe, { backgroundColor: T.bg }, sidePadding]}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        >
-          <ScrollView
-            style={[styles.base, { backgroundColor: T.bg }]}
-            contentContainerStyle={[{ paddingBottom: bottomPad + 24 }, style]}
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-            showsVerticalScrollIndicator={false}
+        {Platform.OS === 'ios' ? (
+          <KeyboardAvoidingView
+            collapsable={collapsable}
+            onLayout={onLayout}
+            style={[styles.safe, { backgroundColor: T.bg }, sidePadding]}
+            behavior="padding"
           >
-            {children}
-          </ScrollView>
-        </KeyboardAvoidingView>
+            {scrollContent}
+          </KeyboardAvoidingView>
+        ) : (
+          <View
+            collapsable={collapsable}
+            onLayout={onLayout}
+            style={[styles.safe, { backgroundColor: T.bg }, sidePadding]}
+          >
+            {scrollContent}
+          </View>
+        )}
       </ScreenSideInsetsContext.Provider>
     );
   }

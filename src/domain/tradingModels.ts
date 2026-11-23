@@ -49,6 +49,8 @@ export type QuoteItem = {
   open?: number;
   close?: number;
   volume?: number;
+  tickVolume?: number;
+  realVolume?: number;
   volumeSource?: 'backend';
 
   // Instrument contract rules: price decimal digits, contract size, lot limits,

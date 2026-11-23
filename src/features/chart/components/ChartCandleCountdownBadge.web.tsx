@@ -249,6 +249,9 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
       // Green when the candle is up (close at or above open), red when it is down.
       const color = currentCandle.close >= currentCandle.open ? current.upColor : current.downColor;
 
+      // Keep the number of digits between 0 and 10.
+      const safeDecimals = Math.max(0, Math.min(10, Math.floor(current.displayDecimals)));
+
       // Show the badge and set its place, size and color. The price row is centered on the price
       // line.
       badge.style.display = 'flex';
@@ -258,10 +261,10 @@ export const ChartCandleCountdownBadge = React.memo(function ChartCandleCountdow
       badge.style.height = `${badgeHeight}px`;
       badge.style.background = color;
 
-      // Write the price text with 2 decimal places across all symbols.
+      // Write the price text with the instrument's exact broker decimals.
       priceNode.style.height = `${priceRowHeight}px`;
       priceNode.style.lineHeight = `${priceRowHeight}px`;
-      priceNode.textContent = currentCandle.close.toFixed(2);
+      priceNode.textContent = currentCandle.close.toFixed(safeDecimals);
 
       // Write the time left, or hide that row. Long labels (with days) use a smaller font.
       countdownNode.style.display = hasCountdown ? 'block' : 'none';

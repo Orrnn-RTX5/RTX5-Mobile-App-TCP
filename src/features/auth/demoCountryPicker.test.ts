@@ -56,6 +56,18 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     '../../api/guestAuthentication': { validateDemoForm },
     '../../ui/components/ActionSheet': { ActionSheet: 'ActionSheet' },
     './phoneCountries': phoneCountries,
+    './autofillHighlightReset': {
+      useAutofillHighlightReset: <K extends string>() => ({
+        getFieldKey: (field: K) => `${field}-0`,
+        handleFieldChange: () => {},
+        flushField: () => {},
+        handleFieldFocus: () => {},
+        handleFieldBlur: () => {},
+        isFieldShielded: () => false,
+        getFieldShieldStyle: () => undefined,
+        showFieldFallbackCaret: () => false,
+      }),
+    },
   };
 
   const exports: { DemoAccountScreen?: (props: Record<string, unknown>) => Element } = {};

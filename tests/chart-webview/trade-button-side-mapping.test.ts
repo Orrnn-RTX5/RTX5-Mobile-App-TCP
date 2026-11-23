@@ -423,17 +423,19 @@ test('compact footer keeps Sell red and Buy blue while quotes update', () => {
 test('order ticket buy and sell execution buttons call the matching side', () => {
   const source = readSource('src/features/trade/OrderTicketScreen.tsx');
 
-  assert.match(source, /side: TRADE_SIDE\.sell[\s\S]*displayLabel: 'SELL'[\s\S]*marketLabel: 'SELL'[\s\S]*priceLabel: 'BID'/);
-  assert.match(source, /side: TRADE_SIDE\.buy[\s\S]*displayLabel: 'BUY'[\s\S]*marketLabel: 'BUY'[\s\S]*priceLabel: 'ASK'/);
-  assert.match(source, /onPress=\{\(\) => \{ void handlePlaceOrder\(sellTradeAction\.side\); \}\}/);
-  assert.match(source, /onPress=\{\(\) => \{ void handlePlaceOrder\(buyTradeAction\.side\); \}\}/);
+  assert.match(source, /side: TRADE_SIDE\.sell[\s\S]*marketLabel: 'SELL'/);
+  assert.match(source, /side: TRADE_SIDE\.buy[\s\S]*marketLabel: 'BUY'/);
   assert.match(source, /onPress=\{\(\) => \{ void handlePlaceOrder\(action\.side\); \}\}/);
+  assert.doesNotMatch(source, /styles\.pricePanel|order-ticket-sell-price-button|order-ticket-buy-price-button/);
+  assert.doesNotMatch(
+    readSource('src/features/trade/OrderTicketLaunchShell.tsx'),
+    /styles\.pricePanel/,
+  );
   assert.match(source, /routeSide: routeSide \?\? null/);
   assert.match(source, /const tradeTapLockSideRef = useRef<TradeSide \| null>\(null\)/);
   const marketHandler = source.slice(source.indexOf('const handlePlaceOrder ='), source.indexOf('const queryClient = useQueryClient()', source.indexOf('const handlePlaceOrder =')));
   assert.doesNotMatch(marketHandler, /tradeTapLockRef|tradeActionLocked|pendingSide/);
   assert.match(marketHandler, /frontendIntentId: createMarketOrderIntentId\(\)/);
-  assert.match(source, /pricePanel:\s*\{[\s\S]*?direction:\s*'ltr'/);
   assert.match(source, /execRow:\s*\{[\s\S]*?direction:\s*'ltr'/);
 });
 
@@ -458,15 +460,7 @@ test('trade buttons keep the busy visual state on only the pressed side', () => 
   assert.doesNotMatch(handlerSource, /isPending \|\| tradeTapLockRef\.current/);
   assert.doesNotMatch(chartSource, /isPending/);
 
-  assert.match(
-    ticketSource,
-    /const getPricePanelActionOpacity = \(side: TradeSide\) =>[\s\S]*pricePanelActionUnavailable \|\| isSideActionDisabled\(side\) \? 0\.5 : 1;/,
-  );
-
-  assert.match(ticketSource, /opacity: getPricePanelActionOpacity\(sellTradeAction\.side\)/);
-  assert.match(ticketSource, /opacity: getPricePanelActionOpacity\(buyTradeAction\.side\)/);
-  assert.match(ticketSource, /busy: isTradeActionPending\(sellTradeAction\.side\)/);
-  assert.match(ticketSource, /busy: isTradeActionPending\(buyTradeAction\.side\)/);
+  assert.match(ticketSource, /busy: isTradeActionPending\(action\.side\)/);
   assert.match(ticketSource, /tradeActionUnavailable && styles\.execBtnDisabled/);
   assert.doesNotMatch(ticketSource, /isTradeActionPending\(action\.side\) && styles\.execBtnBusy/);
   assert.doesNotMatch(ticketSource, /pricePanelActionDisabled \? 0\.5 : 1/);

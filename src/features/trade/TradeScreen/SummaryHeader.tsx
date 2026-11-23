@@ -82,6 +82,12 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
   const safeFloating = Number.isFinite(account.floating) ? account.floating : 0;
   const accountCurrency = account.currency || 'USD';
 
+  // When there are no open trades, hide the Floating Profit/Loss hero row completely
+  // (never advertise a 0.00 floating readout or an empty toggle bar when flat).
+  if (!hasOpenPositions) {
+    return null;
+  }
+
   return (
     <View
       style={[
@@ -114,17 +120,11 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
             {t('Floating Profit/Loss')}
           </Text>
           <View style={s.summaryHeadlineRight}>
-            {/* Show live floating P/L when positions are open, and 0.00 when flat.
-                The headline stays visible when only the account details are collapsed. */}
             {hasOpenPositions ? (
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[s.summaryHeadlineValue, { color: safeFloating >= 0 ? T.up : T.down }]}>
                 {fmt.pnlPrecise(safeFloating)} {accountCurrency}
               </Text>
-            ) : (
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[s.summaryHeadlineValue, { color: T.text }]}>
-                0.00 {accountCurrency}
-              </Text>
-            )}
+            ) : null}
           </View>
         </View>
       </FastPressable>
@@ -182,15 +182,19 @@ export const TradeSummaryDetailsHeader = React.memo(({
   const isPendingSection = activeSection === 'pending';
   const bulkDisabled =
     bulkDisabledProp ?? (isPendingSection ? pendingOrdersCount === 0 : positions.length === 0);
+  // When flat (no open positions), the Floating P/L toggle header is hidden, so
+  // always keep the settled Balance/Equity/Free Margin card visible as a standalone card.
+  const showSummaryDetails = !hasOpenPositions || detailsVisible;
 
   return (
     <>
       {scrollSummary ? <TradeFloatingSummaryHeader positions={positions} s={s} T={T} isDark={isDark} /> : null}
-      {detailsVisible ? (
+      {showSummaryDetails ? (
         <View
           style={[
             s.summaryDetailsCard,
             scrollSummary && s.summaryDetailsCardScrolling,
+            !hasOpenPositions && s.summaryDetailsCardStandalone,
             {
               borderLeftWidth: 1,
               borderLeftColor: isDark ? 'rgba(255,255,255,0.06)' : T.border,
@@ -401,13 +405,33 @@ export const useTradeLiveAccountSummary = ({
     [restAccountSummary],
   );
 
-  const selectedFallbackAccount = active ? (restTradingAccount ?? selectedTradingAccount) : null;
+  const selectedFallbackAccount = useMemo(() => {
+    if (!active) return null;
+    if (restTradingAccount && selectedTradingAccount) {
+      // Merge REST summary with live tradingState so a partial/0 placeholder in one
+      // never shadows a real present Balance, Equity, or Free Margin in the other.
+      const restHasBalance = Number.isFinite(restTradingAccount.balance) && restTradingAccount.balance !== 0;
+      const storeHasBalance = Number.isFinite(selectedTradingAccount.balance) && selectedTradingAccount.balance !== 0;
+      const restHasEquity = Number.isFinite(restTradingAccount.equity) && restTradingAccount.equity !== 0;
+      const storeHasEquity = Number.isFinite(selectedTradingAccount.equity) && selectedTradingAccount.equity !== 0;
+      const restHasFreeMargin = Number.isFinite(restTradingAccount.freeMargin) && restTradingAccount.freeMargin !== 0;
+      const storeHasFreeMargin = Number.isFinite(selectedTradingAccount.freeMargin) && selectedTradingAccount.freeMargin !== 0;
+      return {
+        ...selectedTradingAccount,
+        ...restTradingAccount,
+        balance: restHasBalance ? restTradingAccount.balance : (storeHasBalance ? selectedTradingAccount.balance : restTradingAccount.balance),
+        equity: restHasEquity ? restTradingAccount.equity : (storeHasEquity ? selectedTradingAccount.equity : restTradingAccount.equity),
+        freeMargin: restHasFreeMargin ? restTradingAccount.freeMargin : (storeHasFreeMargin ? selectedTradingAccount.freeMargin : restTradingAccount.freeMargin),
+      };
+    }
+    return restTradingAccount ?? selectedTradingAccount;
+  }, [active, restTradingAccount, selectedTradingAccount]);
   const retainedTradingAccountRef = React.useRef(selectedFallbackAccount);
-  if (active) {
+  if (active && selectedFallbackAccount) {
     retainedTradingAccountRef.current = selectedFallbackAccount;
   }
 
-  const tradingAccount = active ? selectedFallbackAccount : retainedTradingAccountRef.current;
+  const tradingAccount = selectedFallbackAccount ?? retainedTradingAccountRef.current;
 
   const selectedLiveAcc = useLiveAccountState(
     useShallow((state) =>
@@ -452,45 +476,101 @@ export const useTradeLiveAccountSummary = ({
 
   const liveQuoteSymbols = useMemo(() => Array.from(new Set(positions.map((position) => position.symbol))), [positions]);
   const liveQuotes = useLiveSymbolQuotes(liveQuoteSymbols, active, quoteCommitIntervalMs);
+
+  // Retain the last known non-zero settled balance/credit for this login so closing
+  // all trades or receiving a partial metrics packet never flashes Balance/Equity/Free Margin to 0.00.
+  const retainedKnownMetricsRef = React.useRef<{
+    login: number | undefined;
+    balance: number;
+    credit: number;
+    equity: number;
+    freeMargin: number;
+  }>({ login: undefined, balance: 0, credit: 0, equity: 0, freeMargin: 0 });
+  if (retainedKnownMetricsRef.current.login !== resolvedLogin) {
+    retainedKnownMetricsRef.current = { login: resolvedLogin, balance: 0, credit: 0, equity: 0, freeMargin: 0 };
+  }
+
   const account = useMemo(() => {
     if (resolvedLogin === undefined) {
       return EMPTY_TRADE_ACCOUNT_SUMMARY;
     }
 
     const summary = buildTradeAccountSummary(liveAcc, tradingAccount);
+    const known = retainedKnownMetricsRef.current;
+    const credit = Number.isFinite(summary.credit) ? summary.credit : known.credit;
+
+    // Pick the real present balance across live metrics, REST/store summary, and same-login retained value.
+    const candidateBalances = [
+      summary.balance,
+      restTradingAccount?.balance,
+      selectedTradingAccount?.balance,
+      known.balance,
+    ].filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+    const resolvedBalance =
+      summary.balance !== 0
+        ? summary.balance
+        : (candidateBalances.find((v) => v !== 0) ??
+            (Number.isFinite(summary.equity) && summary.equity !== 0
+              ? summary.equity - credit
+              : Number.isFinite(summary.freeMargin) && summary.freeMargin !== 0
+                ? summary.freeMargin - credit
+                : 0));
+
+    if (resolvedBalance !== 0 || (Number.isFinite(summary.equity) && summary.equity !== 0)) {
+      retainedKnownMetricsRef.current = {
+        login: resolvedLogin,
+        balance: resolvedBalance,
+        credit,
+        equity: Number.isFinite(summary.equity) && summary.equity !== 0 ? summary.equity : resolvedBalance + credit,
+        freeMargin: Number.isFinite(summary.freeMargin) && summary.freeMargin !== 0 ? summary.freeMargin : resolvedBalance + credit,
+      };
+    }
+
+    const normalizedSummary =
+      resolvedBalance !== summary.balance
+        ? { ...summary, balance: resolvedBalance, credit }
+        : summary;
+
     if (
       livePositions.length === 0 &&
       resolvedLogin !== undefined &&
       hydratedLogin === String(resolvedLogin)
     ) {
-      const settledEquity = (Number.isFinite(summary.balance) ? summary.balance : 0) +
-        (Number.isFinite(summary.credit) ? summary.credit : 0);
-      const hadOpenTradeCarryover =
-        summary.margin > 0 ||
-        summary.floating !== 0 ||
-        summary.marginLevel > 0 ||
-        liveAcc.staleMetricFlags?.equity === true ||
-        liveAcc.staleMetricFlags?.margin_free === true ||
-        Boolean(tradingAccount?.staleMetrics?.includes('equity')) ||
-        Boolean(tradingAccount?.staleMetrics?.includes('freeMargin'));
+      // With zero open positions, keep the real present settled Balance, Equity, and
+      // Free Margin cleanly displayed (never dropping to 0.00) while pinning Floating P/L & Margin to 0.
+      const settledEquity = Math.round((resolvedBalance + credit) * 100) / 100;
+      const finalEquity =
+        settledEquity !== 0
+          ? settledEquity
+          : (Number.isFinite(normalizedSummary.equity) && normalizedSummary.equity !== 0
+              ? normalizedSummary.equity
+              : known.equity);
+      const finalFreeMargin =
+        finalEquity !== 0
+          ? finalEquity
+          : (Number.isFinite(normalizedSummary.freeMargin) && normalizedSummary.freeMargin !== 0
+              ? normalizedSummary.freeMargin
+              : known.freeMargin);
 
       return resolveRenderableTradeAccountSummary(
         {
-          ...summary,
+          ...normalizedSummary,
+          balance: resolvedBalance,
+          credit,
           floating: 0,
           margin: 0,
           marginLevel: 0,
-          equity: hadOpenTradeCarryover ? settledEquity : summary.equity,
-          freeMargin: hadOpenTradeCarryover ? settledEquity : summary.freeMargin,
+          equity: finalEquity,
+          freeMargin: finalFreeMargin,
         },
         0,
         0,
       );
     }
 
-    const floating = resolveTradeFloatingPnl(summary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
+    const floating = resolveTradeFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
     const margin = resolveTradeUsedMargin(
-      summary.margin,
+      normalizedSummary.margin,
       tradingAccount?.margin,
       livePositions,
       hydratedLogin,
@@ -499,8 +579,8 @@ export const useTradeLiveAccountSummary = ({
       accountLeverage,
     );
 
-    return resolveRenderableTradeAccountSummary(summary, floating, margin);
-  }, [accountLeverage, hydratedLogin, liveAcc, livePositions, liveQuotes, resolvedLogin, tradingAccount]);
+    return resolveRenderableTradeAccountSummary(normalizedSummary, floating, margin);
+  }, [accountLeverage, hydratedLogin, liveAcc, livePositions, liveQuotes, resolvedLogin, restTradingAccount, selectedTradingAccount, tradingAccount]);
 
   return account;
 };

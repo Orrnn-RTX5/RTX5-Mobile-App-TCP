@@ -15,6 +15,8 @@
 // Examples: the chart is ready, candles were painted, drawings changed, the user tapped the chart,
 // dragged a trade line, or asked for older history (paginate).
 /** Shared boundary for the local chart and preview HTML documents. */
+const MAX_MOBILE_INDICATOR_BRIDGE_BARS = 2500;
+
 const MESSAGE_TYPES = new Set([
   'CHART_CONTEXT_ACTIVATED','READY','CHART_READY','CHART_DATA_PAINTED','PREVIEW_VISIBLE_CANDLES',
   'DRAWING_TEXT_EDIT_REQUEST','DRAWING_QUICK_ACTIONS_REQUEST','DRAWING_ACTION_MENU_REQUEST',
@@ -22,6 +24,7 @@ const MESSAGE_TYPES = new Set([
   'CHART_CROSSHAIR_CANDLE',
   'CHART_TRADE_LINE_DRAG','CHART_POSITION_ACTION','CHART_PENDING_ORDER_ACTION','ON_PAGINATE_HISTORY','CHART_TAP','CHART_DOUBLE_TAP',
   'CHART_GEOMETRY','ERROR','PANE_TAP','PANE_DOUBLE_TAP',
+  'SET_SYNCED_INDICATORS','INDICATOR_SERIES_RENDERED','INDICATOR_HEAVY_PRIMITIVES_BADGED','INDICATOR_REMOVED','INDICATOR_ERROR',
 ]);
 
 // A from / to range of numbers, for example the visible price range.
@@ -63,18 +66,39 @@ export function parseChartBridgeMessage(raw: string): ChartBridgeMessage | null 
     if (typeof row.type !== 'string' || !MESSAGE_TYPES.has(row.type)) return null;
 
     // Fields that must be text when present (ids, names, labels). Very long text is refused.
-    for (const key of ['dataContextSig','dataContextKey','configSig','initSignature','paintToken','recordId','text','label','tool','message','positionId','positionKey','symbol','sessionScope','action','levelRole']) {
+    for (const key of ['dataContextSig','dataContextKey','configSig','initSignature','paintToken','recordId','text','label','tool','message','positionId','positionKey','symbol','sessionScope','action','levelRole','instanceId','paneId','badgeText','scriptId','builtinId']) {
       if (row[key] !== undefined && (typeof row[key] !== 'string' || (row[key] as string).length > 32_000)) return null;
     }
 
     // Fields that must be real numbers when present (screen position, price, counters, ticket).
-    for (const key of ['x','y','price','requestId','dataGeneration','chartGeneration','ticket','count']) {
+    for (const key of ['x','y','price','requestId','dataGeneration','chartGeneration','ticket','count','indicatorCount','paneCount','omittedPrimitiveCount','maxBars','truncatedBarsFrom']) {
       if (row[key] !== undefined && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
     }
 
     // Fields that must be true / false when present.
-    for (const key of ['active','canRedo','canUndo','drawingActive','locked']) {
+    for (const key of ['active','canRedo','canUndo','drawingActive','locked','truncatedBars','heavyPrimitivesBadged','payloadTruncated']) {
       if (row[key] !== undefined && typeof row[key] !== 'boolean') return null;
+    }
+
+    // Enforce Mobile RAM budget (2,500 bars max per indicator plot) on indicator bridge frames.
+    if (row.type === 'SET_SYNCED_INDICATORS') {
+      if (!Array.isArray(row.items)) return null;
+      if (typeof row.maxBars === 'number' && row.maxBars > MAX_MOBILE_INDICATOR_BRIDGE_BARS) return null;
+      for (const item of row.items) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        const itemRow = item as Record<string, unknown>;
+        if (typeof itemRow.instanceId !== 'string' || !itemRow.instanceId) return null;
+        if (itemRow.plots !== undefined) {
+          if (!Array.isArray(itemRow.plots)) return null;
+          for (const plot of itemRow.plots) {
+            if (!plot || typeof plot !== 'object' || Array.isArray(plot)) return null;
+            const plotRow = plot as Record<string, unknown>;
+            if (Array.isArray(plotRow.data) && plotRow.data.length > MAX_MOBILE_INDICATOR_BRIDGE_BARS) {
+              return null;
+            }
+          }
+        }
+      }
     }
 
     // A drawings list must be a real list and not unreasonably long.

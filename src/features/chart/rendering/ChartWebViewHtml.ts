@@ -496,6 +496,14 @@ export const CH_HTML = `
       var lastOverlayGestureDeferralActivityAt = 0;
       var OVERLAY_GESTURE_DEFERRAL_STALL_MS = 3000;
       var liveRightEdgeClampActive = false;
+      var MAX_SYNCED_INDICATOR_BARS = 2500;
+      var MAX_BRIDGE_POST_MESSAGE_CHARS = 2000000;
+      var MAX_SYNCED_INDICATOR_PRIMITIVES = 50;
+      var _syncedIndicatorsPayload = null;
+      var _syncedIndicatorInstances = Object.create(null);
+      var _syncedIndicatorPanes = Object.create(null);
+      var _syncedIndicatorBadgeNode = null;
+      var _syncedIndicatorBadgeSummary = '';
       var lastHistoryPaginationPostAt = 0;
       var movingVerticalGridRaf = 0;
       var movingVerticalGridTransformOnlyPending = false;
@@ -8270,6 +8278,7 @@ export const CH_HTML = `
           scheduleMovingVerticalGridUpdate(false);
           scheduleChartAxisDividersUpdate();
           schedulePeriodSeparatorsUpdate();
+          refreshSyncedIndicatorBadgeTheme();
           return true;
         } catch (error) {
           postError('applyChartVisualTheme', error);
@@ -8560,6 +8569,7 @@ export const CH_HTML = `
         if (isNewDataContext) {
           lastLiveTickWallClockMs = 0;
           frozenCandleCountdownRemainingSeconds = null;
+          _syncedIndicatorsPayload = null;
         }
         clearManualPriceScaleState();
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
@@ -8585,6 +8595,7 @@ export const CH_HTML = `
           directionPriceLine = null;
           moveDirectionPriceLine = null;
           _positionLinesArr = [];
+          resetSyncedIndicatorStateForChartRebuild();
         }
         discardTradeLineMagnifier();
         if (_overlayLabelLayer && _overlayLabelLayer.parentNode) {
@@ -8973,6 +8984,7 @@ export const CH_HTML = `
         appliedChartDataContextSig = resolvedDataContextSig;
         applyOverlayPayload(_overlayPayload);
         setLivePriceLine(lastLivePrice);
+        reapplySyncedIndicatorsForCurrentContext();
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
           rememberManualVerticalPanRange(retainedManualPriceScaleRange);
           manualPriceScaleReferenceSpan = retainedManualPriceScaleReferenceSpan ||
@@ -14964,6 +14976,491 @@ export const CH_HTML = `
       }
       document.addEventListener('visibilitychange', syncChartRuntimeTimers);
 
+      // ── Synced OrrnnScript & Built-in Mobile Indicator Renderer ───────────
+      // Enforces Mobile's 2,500-bar RAM ceiling per series, caps outbound
+      // bridge frames under 2,000,000 chars, routes non-overlay items into
+      // lightweight-charts v5 addPane() sub-panes, and cleanly badges heavy
+      // desktop-only drawing primitives without overflowing WebView memory.
+      function postSafeBridgeMessage(payload) {
+        try {
+          if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+            return false;
+          }
+          var serialized = JSON.stringify(payload);
+          if (typeof serialized !== 'string' || serialized.length >= MAX_BRIDGE_POST_MESSAGE_CHARS) {
+            postError(
+              'postSafeBridgeMessage',
+              new Error('Bridge payload exceeds 2000000 character limit')
+            );
+            return false;
+          }
+          window.ReactNativeWebView.postMessage(serialized);
+          return true;
+        } catch (_bridgeErr) {
+          return false;
+        }
+      }
+
+      function clearSyncedIndicatorBadge() {
+        _syncedIndicatorBadgeSummary = '';
+        if (_syncedIndicatorBadgeNode && _syncedIndicatorBadgeNode.parentNode) {
+          try {
+            _syncedIndicatorBadgeNode.parentNode.removeChild(_syncedIndicatorBadgeNode);
+          } catch (_rmBadgeErr) {}
+        }
+        _syncedIndicatorBadgeNode = null;
+      }
+
+      function refreshSyncedIndicatorBadgeTheme() {
+        if (!_syncedIndicatorBadgeNode || !_syncedIndicatorBadgeNode.style) return;
+        var bg = lastChartAxisBackgroundColor || lastChartBackgroundColor || 'transparent';
+        var fg = lastChartTextColor || 'currentColor';
+        _syncedIndicatorBadgeNode.style.background = bg;
+        _syncedIndicatorBadgeNode.style.color = fg;
+        _syncedIndicatorBadgeNode.style.borderColor = fg;
+      }
+
+      function renderSyncedIndicatorBadge(badges) {
+        if (!Array.isArray(badges) || badges.length === 0) {
+          clearSyncedIndicatorBadge();
+          return;
+        }
+        var chartElement = document.getElementById('chart');
+        if (!chartElement || typeof document.createElement !== 'function') return;
+        var summaryParts = [];
+        for (var i = 0; i < badges.length; i++) {
+          var badge = badges[i];
+          if (!badge) continue;
+          summaryParts.push(String(badge.summary || badge.title || 'Desktop drawing primitives badged'));
+        }
+        var summaryText = summaryParts.join(' • ');
+        if (!summaryText) {
+          clearSyncedIndicatorBadge();
+          return;
+        }
+        _syncedIndicatorBadgeSummary = summaryText;
+        if (!_syncedIndicatorBadgeNode) {
+          var pill = document.createElement('div');
+          pill.id = 'rtx5-indicator-primitive-badge';
+          pill.style.position = 'absolute';
+          pill.style.top = '8px';
+          pill.style.left = '8px';
+          pill.style.zIndex = '18';
+          pill.style.maxWidth = 'calc(100% - 76px)';
+          pill.style.padding = '3px 8px';
+          pill.style.borderRadius = '6px';
+          pill.style.borderWidth = '1px';
+          pill.style.borderStyle = 'solid';
+          pill.style.fontSize = '11px';
+          pill.style.fontWeight = '600';
+          pill.style.lineHeight = '14px';
+          pill.style.whiteSpace = 'nowrap';
+          pill.style.overflow = 'hidden';
+          pill.style.textOverflow = 'ellipsis';
+          pill.style.pointerEvents = 'none';
+          pill.style.opacity = '0.9';
+          _syncedIndicatorBadgeNode = pill;
+          chartElement.appendChild(pill);
+        }
+        _syncedIndicatorBadgeNode.textContent = summaryText;
+        refreshSyncedIndicatorBadgeTheme();
+      }
+
+      function clampSyncedIndicatorPlotData(rawPoints) {
+        if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+          return { data: [], truncated: false };
+        }
+        var valid = [];
+        for (var i = 0; i < rawPoints.length; i++) {
+          var pt = rawPoints[i];
+          if (!pt || typeof pt !== 'object') continue;
+          if (typeof pt.value !== 'number' || !isFinite(pt.value)) continue;
+          if (typeof pt.time !== 'number' && typeof pt.time !== 'string') continue;
+          var entry = { time: pt.time, value: pt.value };
+          if (typeof pt.color === 'string' && pt.color.length > 0) {
+            entry.color = pt.color;
+          }
+          valid.push(entry);
+        }
+        var truncated = valid.length > MAX_SYNCED_INDICATOR_BARS;
+        var sliced = truncated ? valid.slice(valid.length - MAX_SYNCED_INDICATOR_BARS) : valid;
+        return { data: sliced, truncated: truncated };
+      }
+
+      function resolveSyncedIndicatorSeriesDef(style) {
+        if (typeof LightweightCharts === 'undefined') return null;
+        if (style === 'histogram' || style === 'columns') {
+          return LightweightCharts.HistogramSeries || LightweightCharts.LineSeries;
+        }
+        if (style === 'area') {
+          return LightweightCharts.AreaSeries || LightweightCharts.LineSeries;
+        }
+        return LightweightCharts.LineSeries;
+      }
+
+      function buildSyncedIndicatorSeriesOptions(plot, defaultTextColor) {
+        var color = (plot && typeof plot.color === 'string' && plot.color) || defaultTextColor;
+        var style = plot && plot.style ? String(plot.style) : 'line';
+        var lineWidth = plot && typeof plot.lineWidth === 'number' && isFinite(plot.lineWidth)
+          ? Math.max(1, Math.min(4, Math.round(plot.lineWidth)))
+          : 2;
+        var opts = {
+          color: color,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          crosshairMarkerVisible: false,
+          title: (plot && typeof plot.title === 'string') ? plot.title : '',
+        };
+        if (style !== 'histogram' && style !== 'columns') {
+          opts.lineWidth = lineWidth;
+          if (typeof plot.lineStyle === 'number' && isFinite(plot.lineStyle)) {
+            opts.lineStyle = plot.lineStyle;
+          }
+          if (style === 'stepline' && LightweightCharts.LineType) {
+            opts.lineType = LightweightCharts.LineType.WithSteps;
+          }
+        }
+        if (style === 'area') {
+          opts.lineColor = color;
+          opts.topColor = color;
+          opts.bottomColor = 'transparent';
+        }
+        return opts;
+      }
+
+      function resetSyncedIndicatorStateForChartRebuild() {
+        _syncedIndicatorInstances = Object.create(null);
+        _syncedIndicatorPanes = Object.create(null);
+        clearSyncedIndicatorBadge();
+      }
+
+      function detachIndicatorRecord(record) {
+        if (!record) return;
+        if (record.markerPlugin) {
+          try {
+            if (typeof record.markerPlugin.detach === 'function') {
+              record.markerPlugin.detach();
+            } else if (typeof record.markerPlugin.setMarkers === 'function') {
+              record.markerPlugin.setMarkers([]);
+            }
+          } catch (_mkErr) {}
+          record.markerPlugin = null;
+        }
+        if (Array.isArray(record.priceLines) && record.anchorSeries) {
+          for (var i = 0; i < record.priceLines.length; i++) {
+            try { record.anchorSeries.removePriceLine(record.priceLines[i]); } catch (_plErr) {}
+          }
+        }
+        record.priceLines = [];
+        if (Array.isArray(record.seriesList) && chart && typeof chart.removeSeries === 'function') {
+          for (var s = 0; s < record.seriesList.length; s++) {
+            try { chart.removeSeries(record.seriesList[s]); } catch (_srErr) {}
+          }
+        }
+        record.seriesList = [];
+        record.anchorSeries = null;
+      }
+
+      function pruneUnusedIndicatorPanes() {
+        if (!chart || typeof chart.removePane !== 'function') return;
+        var activePaneUsage = Object.create(null);
+        for (var instId in _syncedIndicatorInstances) {
+          if (!Object.prototype.hasOwnProperty.call(_syncedIndicatorInstances, instId)) continue;
+          var rec = _syncedIndicatorInstances[instId];
+          if (rec && rec.paneKey) {
+            activePaneUsage[rec.paneKey] = true;
+          }
+        }
+        for (var paneKey in _syncedIndicatorPanes) {
+          if (!Object.prototype.hasOwnProperty.call(_syncedIndicatorPanes, paneKey)) continue;
+          if (activePaneUsage[paneKey]) continue;
+          var paneEntry = _syncedIndicatorPanes[paneKey];
+          try {
+            var idx = paneEntry && paneEntry.paneApi && typeof paneEntry.paneApi.paneIndex === 'function'
+              ? paneEntry.paneApi.paneIndex()
+              : -1;
+            if (idx > 0) {
+              chart.removePane(idx);
+            }
+          } catch (_rmPaneErr) {}
+          delete _syncedIndicatorPanes[paneKey];
+        }
+      }
+
+      function removeSyncedIndicator(instanceId) {
+        try {
+          var key = String(instanceId || '').trim();
+          if (!key) return false;
+          var record = _syncedIndicatorInstances[key];
+          if (record) {
+            detachIndicatorRecord(record);
+            delete _syncedIndicatorInstances[key];
+            pruneUnusedIndicatorPanes();
+          }
+          if (_syncedIndicatorsPayload && Array.isArray(_syncedIndicatorsPayload.items)) {
+            var nextItems = [];
+            for (var i = 0; i < _syncedIndicatorsPayload.items.length; i++) {
+              var it = _syncedIndicatorsPayload.items[i];
+              if (!it || String(it.instanceId || '') === key) continue;
+              nextItems.push(it);
+            }
+            _syncedIndicatorsPayload = Object.assign({}, _syncedIndicatorsPayload, { items: nextItems });
+            renderSyncedIndicatorBadge(collectHeavyIndicatorBadges(nextItems));
+          }
+          postSafeBridgeMessage({
+            type: 'INDICATOR_REMOVED',
+            dataContextSig: lastInitDataContextSig || '',
+            instanceId: key,
+          });
+          return true;
+        } catch (err) {
+          postError('removeSyncedIndicator', err);
+          return false;
+        }
+      }
+
+      function clearSyncedIndicators() {
+        try {
+          for (var instId in _syncedIndicatorInstances) {
+            if (!Object.prototype.hasOwnProperty.call(_syncedIndicatorInstances, instId)) continue;
+            detachIndicatorRecord(_syncedIndicatorInstances[instId]);
+          }
+          _syncedIndicatorInstances = Object.create(null);
+          pruneUnusedIndicatorPanes();
+          clearSyncedIndicatorBadge();
+          _syncedIndicatorsPayload = null;
+          return true;
+        } catch (err) {
+          postError('clearSyncedIndicators', err);
+          return false;
+        }
+      }
+
+      function resolveOrCreateIndicatorPane(item) {
+        if (!item || item.overlay !== false || item.paneId === 'main') {
+          return { paneKey: 'main', paneIndex: 0, paneApi: null };
+        }
+        var paneKey = String(item.paneId || ('pane:' + item.instanceId));
+        var existing = _syncedIndicatorPanes[paneKey];
+        if (existing && existing.paneApi && typeof existing.paneApi.paneIndex === 'function') {
+          return {
+            paneKey: paneKey,
+            paneIndex: existing.paneApi.paneIndex(),
+            paneApi: existing.paneApi,
+          };
+        }
+        if (chart && typeof chart.addPane === 'function') {
+          var paneApi = chart.addPane(false);
+          if (
+            paneApi &&
+            typeof item.stretchFactor === 'number' &&
+            isFinite(item.stretchFactor) &&
+            item.stretchFactor > 0 &&
+            typeof paneApi.setStretchFactor === 'function'
+          ) {
+            try { paneApi.setStretchFactor(item.stretchFactor); } catch (_sfErr) {}
+          }
+          _syncedIndicatorPanes[paneKey] = { paneApi: paneApi };
+          return {
+            paneKey: paneKey,
+            paneIndex: paneApi && typeof paneApi.paneIndex === 'function' ? paneApi.paneIndex() : 1,
+            paneApi: paneApi,
+          };
+        }
+        return { paneKey: 'main', paneIndex: 0, paneApi: null };
+      }
+
+      function collectHeavyIndicatorBadges(items) {
+        var badges = [];
+        if (!Array.isArray(items)) return badges;
+        for (var i = 0; i < items.length; i++) {
+          var item = items[i];
+          if (!item || item.visible === false) continue;
+          if (item.heavyPrimitiveBadge) {
+            badges.push(item.heavyPrimitiveBadge);
+            continue;
+          }
+          var boxesLen = Array.isArray(item.boxes) ? item.boxes.length : 0;
+          var tablesLen = Array.isArray(item.tables) ? item.tables.length : 0;
+          var linesLen = Array.isArray(item.lines) ? item.lines.length : 0;
+          var labelsLen = Array.isArray(item.labels) ? item.labels.length : 0;
+          var totalPrims = boxesLen + tablesLen + linesLen + labelsLen;
+          if (boxesLen > 0 || tablesLen > 0 || totalPrims > MAX_SYNCED_INDICATOR_PRIMITIVES) {
+            badges.push({
+              instanceId: String(item.instanceId || ''),
+              title: String(item.title || 'Script'),
+              omittedCount: totalPrims,
+              summary: String(item.title || 'Script') + ': ' + totalPrims + ' desktop primitives badged on mobile',
+            });
+          }
+        }
+        return badges;
+      }
+
+      function applySyncedIndicatorsPayload(payload) {
+        try {
+          if (!payload) return false;
+          if (typeof payload === 'string') {
+            if (payload.length >= MAX_BRIDGE_POST_MESSAGE_CHARS) {
+              postError('setSyncedIndicators', new Error('Indicator payload exceeds 2000000 chars'));
+              return false;
+            }
+            payload = JSON.parse(payload);
+          }
+          if (!payload || typeof payload !== 'object') return false;
+          var reqContextSig = typeof payload.dataContextSig === 'string' ? payload.dataContextSig : '';
+          if (reqContextSig && lastInitDataContextSig && reqContextSig !== lastInitDataContextSig) {
+            return false;
+          }
+
+          _syncedIndicatorsPayload = payload;
+          if (!chart || !series) {
+            return true;
+          }
+
+          for (var prevId in _syncedIndicatorInstances) {
+            if (!Object.prototype.hasOwnProperty.call(_syncedIndicatorInstances, prevId)) continue;
+            detachIndicatorRecord(_syncedIndicatorInstances[prevId]);
+          }
+          _syncedIndicatorInstances = Object.create(null);
+
+          var items = Array.isArray(payload.items) ? payload.items : [];
+          var defaultColor = lastChartTextColor || barUpColor || 'currentColor';
+          var truncatedAny = payload.payloadTruncated === true;
+          var badges = collectHeavyIndicatorBadges(items);
+          var omittedCountTotal = 0;
+
+          for (var b = 0; b < badges.length; b++) {
+            var badgeObj = badges[b];
+            var om = typeof badgeObj.omittedCount === 'number' ? badgeObj.omittedCount : 0;
+            omittedCountTotal += om;
+            postSafeBridgeMessage({
+              type: 'INDICATOR_HEAVY_PRIMITIVES_BADGED',
+              dataContextSig: lastInitDataContextSig || reqContextSig || '',
+              instanceId: String(badgeObj.instanceId || ''),
+              count: om,
+              badgeText: String(badgeObj.summary || ''),
+            });
+          }
+
+          for (var i = 0; i < items.length; i++) {
+            var item = items[i];
+            if (!item || !item.instanceId || item.visible === false) continue;
+
+            var instId = String(item.instanceId);
+            var paneTarget = resolveOrCreateIndicatorPane(item);
+            var createdSeries = [];
+            var anchorSeries = null;
+            var plots = Array.isArray(item.plots) ? item.plots : [];
+
+            for (var p = 0; p < plots.length; p++) {
+              var plot = plots[p];
+              var seriesDef = resolveSyncedIndicatorSeriesDef(plot && plot.style);
+              if (!seriesDef) continue;
+              var clamped = clampSyncedIndicatorPlotData(plot && plot.data);
+              if (clamped.truncated || typeof item.truncatedBarsFrom === 'number') {
+                truncatedAny = true;
+              }
+              var seriesOpts = buildSyncedIndicatorSeriesOptions(plot, defaultColor);
+              var addedSeries = null;
+              try {
+                if (paneTarget.paneApi && typeof paneTarget.paneApi.addSeries === 'function') {
+                  addedSeries = paneTarget.paneApi.addSeries(seriesDef, seriesOpts);
+                } else {
+                  addedSeries = chart.addSeries(seriesDef, seriesOpts, paneTarget.paneIndex);
+                }
+              } catch (_addSeriesErr) {
+                addedSeries = chart.addSeries(seriesDef, seriesOpts, 0);
+              }
+              if (!addedSeries) continue;
+              if (typeof addedSeries.setData === 'function') {
+                addedSeries.setData(clamped.data);
+              }
+              createdSeries.push(addedSeries);
+              if (!anchorSeries) {
+                anchorSeries = addedSeries;
+              }
+            }
+
+            var createdLines = [];
+            var hlineTarget = anchorSeries || (paneTarget.paneIndex === 0 ? series : null);
+            var hlines = Array.isArray(item.hlines) ? item.hlines : [];
+            if (hlineTarget && typeof hlineTarget.createPriceLine === 'function') {
+              for (var h = 0; h < hlines.length; h++) {
+                var hl = hlines[h];
+                if (!hl || typeof hl.price !== 'number' || !isFinite(hl.price)) continue;
+                try {
+                  createdLines.push(hlineTarget.createPriceLine({
+                    price: hl.price,
+                    color: (typeof hl.color === 'string' && hl.color) || defaultColor,
+                    lineWidth: typeof hl.lineWidth === 'number' ? hl.lineWidth : 1,
+                    lineStyle: typeof hl.lineStyle === 'number' ? hl.lineStyle : 2,
+                    axisLabelVisible: hl.axisLabelVisible !== false,
+                    title: typeof hl.title === 'string' ? hl.title : '',
+                  }));
+                } catch (_hlErr) {}
+              }
+            }
+
+            var markerPlugin = null;
+            var markerTarget = anchorSeries || (paneTarget.paneIndex === 0 ? series : null);
+            var markers = Array.isArray(item.markers) ? item.markers : [];
+            if (
+              markerTarget &&
+              markers.length > 0 &&
+              typeof LightweightCharts !== 'undefined' &&
+              typeof LightweightCharts.createSeriesMarkers === 'function'
+            ) {
+              try {
+                var boundedMarkers = markers.length > MAX_SYNCED_INDICATOR_BARS
+                  ? markers.slice(markers.length - MAX_SYNCED_INDICATOR_BARS)
+                  : markers;
+                markerPlugin = LightweightCharts.createSeriesMarkers(markerTarget, boundedMarkers);
+              } catch (_mErr) {
+                markerPlugin = null;
+              }
+            }
+
+            _syncedIndicatorInstances[instId] = {
+              instanceId: instId,
+              paneKey: paneTarget.paneKey,
+              seriesList: createdSeries,
+              anchorSeries: hlineTarget,
+              priceLines: createdLines,
+              markerPlugin: markerPlugin,
+            };
+          }
+
+          pruneUnusedIndicatorPanes();
+          renderSyncedIndicatorBadge(badges);
+
+          var activePanes = typeof chart.panes === 'function' ? chart.panes().length : 1;
+          postSafeBridgeMessage({
+            type: 'INDICATOR_SERIES_RENDERED',
+            dataContextSig: lastInitDataContextSig || reqContextSig || '',
+            indicatorCount: Object.keys(_syncedIndicatorInstances).length,
+            paneCount: activePanes,
+            truncatedBars: truncatedAny,
+            heavyPrimitivesBadged: badges.length > 0,
+            omittedPrimitiveCount: omittedCountTotal,
+          });
+          return true;
+        } catch (err) {
+          postError('applySyncedIndicatorsPayload', err);
+          return false;
+        }
+      }
+
+      function setSyncedIndicators(payload) {
+        return applySyncedIndicatorsPayload(payload);
+      }
+
+      function reapplySyncedIndicatorsForCurrentContext() {
+        if (_syncedIndicatorsPayload) {
+          applySyncedIndicatorsPayload(_syncedIndicatorsPayload);
+        }
+      }
+
       window.initChart = initChart;
       window.setChartRuntimeActive = setChartRuntimeActive;
       window.applyChartVisualTheme = applyChartVisualTheme;
@@ -15014,6 +15511,9 @@ export const CH_HTML = `
       window.updatePositionLines = updatePositionLines;
       window.resizeChartViewport = resizeChartViewport;
       window.recoverChartSurface = recoverChartSurface;
+      window.setSyncedIndicators = setSyncedIndicators;
+      window.removeSyncedIndicator = removeSyncedIndicator;
+      window.clearSyncedIndicators = clearSyncedIndicators;
 
       postReady();
     </script>

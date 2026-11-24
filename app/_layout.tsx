@@ -580,6 +580,10 @@ function ThemedNavigatorShell() {
           {/* Economic Calendar screen showing upcoming macroeconomic news events. */}
           <Stack.Screen name='settings/economic-calendar' options={sidebarDetailScreenOptions} />
 
+          {/* Live Algo Bots manager and Backtest Reports viewer screens. */}
+          <Stack.Screen name='settings/algo-bots' options={sidebarDetailScreenOptions} />
+          <Stack.Screen name='settings/backtest-reports' options={sidebarDetailScreenOptions} />
+
           {/* Interface Settings screen (Theme, Language, Haptics, Navigation layout). */}
           <Stack.Screen name='settings/interface' options={sidebarDetailScreenOptions} />
 

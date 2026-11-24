@@ -33,9 +33,21 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
+import { captureActiveBrokerSession, subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
+import {
+  bindWorkspaceTenantFromSession,
+  workspaceSyncClient,
+  type WorkspaceIndicator,
+  type WorkspaceScript,
+} from '../../services/workspaceSyncClient';
 import { useUserPreferences } from '../../state/userPreferences';
 import { safeRouterBack } from '../../utils/navigation';
 import { INDICATOR_ID_BY_NAME } from './indicatorRegistry';
+import {
+  buildIndicatorConfigRouteParams,
+  ensureSingleVolumesIndicatorInstance,
+  normalizeBuiltinIndicatorId,
+} from './chartSyncedIndicators';
 import {
   getVisibleChartActionLaunchRevision,
   scheduleChartActionLaunchCovered,
@@ -148,6 +160,79 @@ export function IndicatorsScreen() {
     removeLaunchCopyIfReady();
   }, [removeLaunchCopyIfReady]);
 
+  const chartSymbol = useUserPreferences((state) => state.chartSymbol);
+  const chartTimeframe = useUserPreferences((state) => state.chartTimeframe);
+  const [syncRevision, setSyncRevision] = useState(0);
+
+  useEffect(() => {
+    if (!isScreenFocused) return;
+    const syncAndFetch = () => {
+      const bound = bindWorkspaceTenantFromSession(captureActiveBrokerSession());
+      setSyncRevision((n) => n + 1);
+      if (bound) {
+        void workspaceSyncClient
+          .fetchSnapshot({ symbol: chartSymbol, timeframe: chartTimeframe })
+          .catch(() => {});
+      }
+    };
+    syncAndFetch();
+    const unsubSync = workspaceSyncClient.subscribe(() => {
+      setSyncRevision((n) => n + 1);
+    });
+    const unsubSession = subscribeActiveBrokerSession(() => {
+      syncAndFetch();
+    });
+    return () => {
+      unsubSync();
+      unsubSession();
+    };
+  }, [isScreenFocused, chartSymbol, chartTimeframe]);
+
+  const activeIndicators = useMemo(() => {
+    void syncRevision;
+    return workspaceSyncClient.getActiveIndicators({
+      symbol: chartSymbol,
+      timeframe: chartTimeframe,
+    });
+  }, [syncRevision, chartSymbol, chartTimeframe]);
+
+  const customScripts = useMemo(() => {
+    void syncRevision;
+    const snap = workspaceSyncClient.getStateSnapshot();
+    if (!snap) return [] as WorkspaceScript[];
+    return snap.scripts.filter((sc) => sc.mode === 'indicator' && !sc.deleted_at);
+  }, [syncRevision]);
+
+  const handleEditActiveIndicator = useCallback((indicator: WorkspaceIndicator) => {
+    router.push({
+      pathname: '/chart/indicator-config',
+      params: buildIndicatorConfigRouteParams(indicator),
+    });
+  }, []);
+
+  const handleDeleteActiveIndicator = useCallback((instanceId: string) => {
+    bindWorkspaceTenantFromSession(captureActiveBrokerSession());
+    void workspaceSyncClient.deleteIndicator(instanceId).catch(() => {});
+  }, []);
+
+  const handleSelectCustomScript = useCallback((script: WorkspaceScript) => {
+    const bound = bindWorkspaceTenantFromSession(captureActiveBrokerSession());
+    if (bound) {
+      void workspaceSyncClient
+        .upsertIndicator({
+          symbol: chartSymbol,
+          timeframe: chartTimeframe,
+          scopeMode: 'symbol_tf',
+          scriptId: script.script_id,
+          paneId: 'main',
+          inputsJson: {},
+          styleJson: {},
+        })
+        .catch(() => {});
+    }
+    safeRouterBack(router, '/(tabs)/chart');
+  }, [chartSymbol, chartTimeframe]);
+
   // Opens the settings screen for the tapped indicator, passing its id.
   // Selecting built-in "Volumes" enables chart tick volumes directly instead of
   // opening a duplicate sub-pane.
@@ -160,6 +245,13 @@ export function IndicatorsScreen() {
       const prefs = useUserPreferences.getState();
       prefs.setChartDisplaySetting('showTickVolumes', true);
       prefs.setChartDisplaySetting('showRealVolumes', false);
+      const bound = bindWorkspaceTenantFromSession(captureActiveBrokerSession());
+      if (bound) {
+        void ensureSingleVolumesIndicatorInstance(workspaceSyncClient, {
+          symbol: prefs.chartSymbol,
+          timeframe: prefs.chartTimeframe,
+        }).catch(() => {});
+      }
       safeRouterBack(router, '/(tabs)/chart');
       return;
     }
@@ -175,6 +267,11 @@ export function IndicatorsScreen() {
       onBack={handleBack}
       onSelect={handleSelectIndicator}
       onLayout={handleBodyLayout}
+      activeIndicators={activeIndicators}
+      customScripts={customScripts}
+      onEditActiveIndicator={handleEditActiveIndicator}
+      onDeleteActiveIndicator={handleDeleteActiveIndicator}
+      onSelectCustomScript={handleSelectCustomScript}
     />
   );
 }
@@ -199,16 +296,30 @@ export const IndicatorsLaunchPage = memo(function IndicatorsLaunchPage({
  * The page itself, shared by the real screen and its display-only copy so the two cannot drift
  * apart. With displayOnly the list neither scrolls nor takes taps.
  */
+const NAME_BY_INDICATOR_ID: Record<string, string> = Object.fromEntries(
+  Object.entries(INDICATOR_ID_BY_NAME).map(([label, indicatorId]) => [indicatorId, label]),
+);
+
 function IndicatorsPage({
   displayOnly = false,
   onBack,
   onSelect,
   onLayout,
+  activeIndicators = [],
+  customScripts = [],
+  onEditActiveIndicator,
+  onDeleteActiveIndicator,
+  onSelectCustomScript,
 }: {
   displayOnly?: boolean;
   onBack: () => void;
   onSelect: (name: string) => void;
   onLayout?: () => void;
+  activeIndicators?: readonly WorkspaceIndicator[];
+  customScripts?: readonly WorkspaceScript[];
+  onEditActiveIndicator?: (indicator: WorkspaceIndicator) => void;
+  onDeleteActiveIndicator?: (instanceId: string) => void;
+  onSelectCustomScript?: (script: WorkspaceScript) => void;
 }) {
   // Translation, theme colors, dark mode, safe area insets, and the styles. useMemo remembers the
   // styles and only rebuilds them when the theme changes.
@@ -217,6 +328,13 @@ function IndicatorsPage({
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const s = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+  const scriptNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sc of customScripts) {
+      map.set(sc.script_id, sc.name);
+    }
+    return map;
+  }, [customScripts]);
 
   return (
     <Screen style={s.screen} collapsable={false} onLayout={onLayout}>
@@ -245,6 +363,73 @@ function IndicatorsPage({
         contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {!displayOnly && activeIndicators.length > 0 ? (
+          <View style={s.section}>
+            <View style={s.sectionHeaderRow}>
+              <Text style={s.sectionTitle}>{t('Active on Chart').toUpperCase()}</Text>
+            </View>
+            <View style={s.sectionDivider} />
+            {activeIndicators.map((ind) => {
+              const resolvedBuiltinId = ind.builtin_id
+                ? (normalizeBuiltinIndicatorId(ind.builtin_id)?.canonicalId ?? ind.builtin_id)
+                : '';
+              const title = ind.script_id
+                ? (scriptNameById.get(ind.script_id) ?? t('Custom Indicator'))
+                : (resolvedBuiltinId ? t(NAME_BY_INDICATOR_ID[resolvedBuiltinId] ?? resolvedBuiltinId) : t('Indicator'));
+              const scopeLabel = ind.scope_mode === 'symbol_all_tf' ? t('All timeframes') : ind.timeframe;
+              return (
+                <View key={ind.instance_id} style={s.activeRowWrap}>
+                  <Pressable
+                    onPress={() => onEditActiveIndicator?.(ind)}
+                    style={({ pressed }) => [
+                      s.activeRowMain,
+                      pressed && s.itemRowPressed,
+                    ]}
+                  >
+                    <Text style={s.itemText} numberOfLines={1}>{title}</Text>
+                    <Text style={s.activeMetaText} numberOfLines={1}>
+                      {`${ind.symbol} • ${scopeLabel} • ${ind.pane_id}`}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Delete')}
+                    hitSlop={10}
+                    onPress={() => onDeleteActiveIndicator?.(ind.instance_id)}
+                    style={({ pressed }) => [
+                      s.deleteBtn,
+                      pressed && s.itemRowPressed,
+                    ]}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={T.trading.sell.primary} />
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {!displayOnly && customScripts.length > 0 ? (
+          <View style={s.section}>
+            <View style={s.sectionHeaderRow}>
+              <Text style={s.sectionTitle}>{t('Custom Scripts').toUpperCase()}</Text>
+            </View>
+            <View style={s.sectionDivider} />
+            {customScripts.map((script) => (
+              <Pressable
+                key={script.script_id}
+                onPress={() => onSelectCustomScript?.(script)}
+                style={({ pressed }) => [
+                  s.itemRow,
+                  pressed && s.itemRowPressed,
+                ]}
+              >
+                <Text style={s.itemText} numberOfLines={1}>{script.name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
         {/* One block per group. */}
         {INDICATOR_SECTIONS.map((section) => (
           <View key={section.title} style={s.section}>
@@ -359,6 +544,32 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: T.text,
       fontSize: 15,
       fontWeight: '400',
+    },
+
+    activeRowWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingRight: 12,
+    },
+
+    activeRowMain: {
+      flex: 1,
+      paddingHorizontal: 20,
+      paddingVertical: 12,
+    },
+
+    activeMetaText: {
+      color: T.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+
+    deleteBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
   });
 }

@@ -1128,6 +1128,450 @@ export function sanitizePersistedChartDrawings(value: unknown): PersistedChartDr
     .filter((item): item is PersistedChartDrawing => item !== null);
 }
 
+/** Separator used to build multi-tenant chart persistence keys (`${brokerId}::${accountLogin}::${symbol}`). */
+export const CHART_SCOPE_KEY_SEPARATOR = '::';
+
+/** Sentinel broker segment used when no authenticated session is active. */
+export const GUEST_CHART_BROKER_ID = '__guest__';
+
+/** Sentinel login segment used when no authenticated session is active. */
+export const GUEST_CHART_ACCOUNT_LOGIN = '__guest__';
+
+export interface ChartPersistenceTenant {
+  readonly brokerId: string;
+  readonly accountLogin: string;
+}
+
+export interface ParsedScopedChartBucketKey {
+  readonly brokerId: string;
+  readonly accountLogin: string;
+  readonly symbol: string;
+  readonly isGuest: boolean;
+  readonly isLegacyUnscoped: boolean;
+}
+
+export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface PersistedChartIndicator {
+  id: string;
+  indicatorId: string;
+  symbol?: string;
+  timeframe?: string;
+  paneId?: string;
+  chartWindowPaneId?: string;
+  label?: string;
+  visible: boolean;
+  params: Record<string, string | number | boolean>;
+  colors?: Record<string, string>;
+  levels?: Array<{
+    value: number;
+    color?: string;
+    label?: string;
+    style?: DrawingLineStyle;
+    lineWidth?: number;
+  }>;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export type PersistedChartIndicatorsBySymbol = Record<string, PersistedChartIndicator[]>;
+
+export function normalizeChartPersistenceTenant(
+  tenant?: Partial<ChartPersistenceTenant> | null,
+): ChartPersistenceTenant {
+  const rawBroker = typeof tenant?.brokerId === 'string' ? tenant.brokerId.trim().toLowerCase() : '';
+  const rawLogin = typeof tenant?.accountLogin === 'string' ? tenant.accountLogin.trim() : '';
+
+  if (
+    !rawBroker ||
+    !rawLogin ||
+    rawBroker === GUEST_CHART_BROKER_ID ||
+    rawLogin === GUEST_CHART_ACCOUNT_LOGIN
+  ) {
+    return {
+      brokerId: GUEST_CHART_BROKER_ID,
+      accountLogin: GUEST_CHART_ACCOUNT_LOGIN,
+    };
+  }
+
+  return {
+    brokerId: rawBroker.replace(/::/g, '_'),
+    accountLogin: rawLogin.replace(/::/g, '_'),
+  };
+}
+
+export function isGuestChartPersistenceTenant(
+  tenant?: Partial<ChartPersistenceTenant> | null,
+): boolean {
+  const normalized = normalizeChartPersistenceTenant(tenant);
+  return (
+    normalized.brokerId === GUEST_CHART_BROKER_ID ||
+    normalized.accountLogin === GUEST_CHART_ACCOUNT_LOGIN
+  );
+}
+
+export function getChartTenantScopePrefix(
+  tenant?: Partial<ChartPersistenceTenant> | null,
+): string {
+  const normalized = normalizeChartPersistenceTenant(tenant);
+  return `${normalized.brokerId}${CHART_SCOPE_KEY_SEPARATOR}${normalized.accountLogin}`;
+}
+
+export function buildScopedChartBucketKey(
+  tenant: Partial<ChartPersistenceTenant> | null | undefined,
+  symbol: string,
+): string {
+  const scopePrefix = getChartTenantScopePrefix(tenant);
+  const symbolBucket = getChartDrawingBucketKey(symbol);
+  return `${scopePrefix}${CHART_SCOPE_KEY_SEPARATOR}${symbolBucket}`;
+}
+
+export function parseScopedChartBucketKey(rawKey: string): ParsedScopedChartBucketKey | null {
+  if (typeof rawKey !== 'string') {
+    return null;
+  }
+
+  const trimmed = rawKey.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const parts = trimmed.split(CHART_SCOPE_KEY_SEPARATOR);
+  if (parts.length === 3) {
+    const [rawBroker, rawLogin, rawSymbol] = parts;
+    const brokerId = rawBroker.trim().toLowerCase();
+    const accountLogin = rawLogin.trim();
+    if (!brokerId || !accountLogin || !rawSymbol.trim()) {
+      return null;
+    }
+    const isGuest =
+      brokerId === GUEST_CHART_BROKER_ID || accountLogin === GUEST_CHART_ACCOUNT_LOGIN;
+    return {
+      brokerId: isGuest ? GUEST_CHART_BROKER_ID : brokerId,
+      accountLogin: isGuest ? GUEST_CHART_ACCOUNT_LOGIN : accountLogin,
+      symbol: getChartDrawingBucketKey(rawSymbol),
+      isGuest,
+      isLegacyUnscoped: false,
+    };
+  }
+
+  if (parts.length === 1) {
+    return {
+      brokerId: GUEST_CHART_BROKER_ID,
+      accountLogin: GUEST_CHART_ACCOUNT_LOGIN,
+      symbol: getChartDrawingBucketKey(trimmed),
+      isGuest: true,
+      isLegacyUnscoped: true,
+    };
+  }
+
+  return null;
+}
+
+function sanitizeIndicatorParams(value: unknown): Record<string, string | number | boolean> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {};
+  }
+
+  const result: Record<string, string | number | boolean> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const trimmedKey = key.trim();
+    if (!trimmedKey) {
+      continue;
+    }
+    if (typeof entry === 'string') {
+      result[trimmedKey] = entry;
+    } else if (typeof entry === 'number' && Number.isFinite(entry)) {
+      result[trimmedKey] = entry;
+    } else if (typeof entry === 'boolean') {
+      result[trimmedKey] = entry;
+    }
+  }
+  return result;
+}
+
+function sanitizeIndicatorColors(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const trimmedKey = key.trim();
+    if (!trimmedKey || typeof entry !== 'string') {
+      continue;
+    }
+    const trimmedColor = entry.trim();
+    if (trimmedColor.length > 0) {
+      result[trimmedKey] = trimmedColor;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function sanitizeIndicatorLevelLineStyle(value: unknown): DrawingLineStyle | undefined {
+  return value === 'solid' || value === 'dashed' || value === 'dotted' ? value : undefined;
+}
+
+function sanitizeIndicatorLevels(value: unknown): PersistedChartIndicator['levels'] {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const result: NonNullable<PersistedChartIndicator['levels']> = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    if (typeof record.value !== 'number' || !Number.isFinite(record.value)) {
+      continue;
+    }
+    const style = sanitizeIndicatorLevelLineStyle(record.style);
+    result.push({
+      value: record.value,
+      ...(typeof record.color === 'string' && record.color.trim().length > 0
+        ? { color: record.color.trim() }
+        : {}),
+      ...(typeof record.label === 'string' && record.label.trim().length > 0
+        ? { label: record.label.trim() }
+        : {}),
+      ...(style ? { style } : {}),
+      ...(typeof record.lineWidth === 'number' && Number.isFinite(record.lineWidth) && record.lineWidth > 0
+        ? { lineWidth: record.lineWidth }
+        : {}),
+    });
+  }
+  return result.length > 0 ? result : undefined;
+}
+
+export function sanitizePersistedChartIndicator(
+  value: unknown,
+  index = 0,
+): PersistedChartIndicator | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const indicatorId = typeof candidate.indicatorId === 'string' && candidate.indicatorId.trim().length > 0
+    ? candidate.indicatorId.trim()
+    : typeof candidate.type === 'string' && candidate.type.trim().length > 0
+      ? candidate.type.trim()
+      : '';
+  if (!indicatorId) {
+    return null;
+  }
+
+  const id = typeof candidate.id === 'string' && candidate.id.trim().length > 0
+    ? candidate.id.trim()
+    : `${indicatorId}_${index + 1}`;
+  const symbol = typeof candidate.symbol === 'string' && candidate.symbol.trim().length > 0
+    ? candidate.symbol.trim()
+    : undefined;
+  const timeframe = typeof candidate.timeframe === 'string' && candidate.timeframe.trim().length > 0
+    ? candidate.timeframe.trim()
+    : undefined;
+  const paneId = typeof candidate.paneId === 'string' && candidate.paneId.trim().length > 0
+    ? candidate.paneId.trim()
+    : undefined;
+  const chartWindowPaneId = typeof candidate.chartWindowPaneId === 'string' && candidate.chartWindowPaneId.trim().length > 0
+    ? candidate.chartWindowPaneId.trim()
+    : undefined;
+  const label = typeof candidate.label === 'string' && candidate.label.trim().length > 0
+    ? candidate.label.trim()
+    : undefined;
+  const colors = sanitizeIndicatorColors(candidate.colors);
+  const levels = sanitizeIndicatorLevels(candidate.levels);
+
+  return {
+    id,
+    indicatorId,
+    ...(symbol ? { symbol } : {}),
+    ...(timeframe ? { timeframe } : {}),
+    ...(paneId ? { paneId } : {}),
+    ...(chartWindowPaneId ? { chartWindowPaneId } : {}),
+    ...(label ? { label } : {}),
+    visible: typeof candidate.visible === 'boolean' ? candidate.visible : true,
+    params: sanitizeIndicatorParams(candidate.params),
+    ...(colors ? { colors } : {}),
+    ...(levels ? { levels } : {}),
+    ...(typeof candidate.createdAt === 'number' && Number.isFinite(candidate.createdAt)
+      ? { createdAt: candidate.createdAt }
+      : {}),
+    ...(typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)
+      ? { updatedAt: candidate.updatedAt }
+      : {}),
+  };
+}
+
+export function sanitizePersistedChartIndicators(value: unknown): PersistedChartIndicator[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item, index) => sanitizePersistedChartIndicator(item, index))
+    .filter((item): item is PersistedChartIndicator => item !== null);
+}
+
+/**
+ * Normalizes a persisted per-bucket map into canonical `${brokerId.toLowerCase()}::${accountLogin}::${symbol}`
+ * keys while migrating any legacy unscoped symbol keys at most once without leaking across accounts.
+ */
+export function migrateLegacyScopedRecords<T>(
+  rawValue: unknown,
+  activeTenant: Partial<ChartPersistenceTenant> | null | undefined,
+  sanitizeItems: (value: unknown) => T[],
+): {
+  recordsByScopedKey: Record<string, T[]>;
+  migratedLegacyKeys: boolean;
+} {
+  const rawRecord =
+    rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+      ? (rawValue as Record<string, unknown>)
+      : {};
+  const normalizedActiveTenant = normalizeChartPersistenceTenant(activeTenant);
+  const activeScopePrefix = getChartTenantScopePrefix(normalizedActiveTenant);
+  const recordsByScopedKey: Record<string, T[]> = {};
+  const legacyEntries: Array<{ symbol: string; items: T[] }> = [];
+  const authenticatedScopePrefixes = new Set<string>();
+  let migratedLegacyKeys = false;
+
+  for (const [rawKey, rawItems] of Object.entries(rawRecord)) {
+    const parsedKey = parseScopedChartBucketKey(rawKey);
+    if (!parsedKey) {
+      migratedLegacyKeys = true;
+      continue;
+    }
+
+    const items = sanitizeItems(rawItems);
+    if (parsedKey.isLegacyUnscoped) {
+      migratedLegacyKeys = true;
+      if (items.length > 0) {
+        legacyEntries.push({ symbol: parsedKey.symbol, items });
+      }
+      continue;
+    }
+
+    const canonicalKey = buildScopedChartBucketKey(
+      { brokerId: parsedKey.brokerId, accountLogin: parsedKey.accountLogin },
+      parsedKey.symbol,
+    );
+    if (canonicalKey !== rawKey) {
+      migratedLegacyKeys = true;
+    }
+    if (!parsedKey.isGuest) {
+      authenticatedScopePrefixes.add(
+        getChartTenantScopePrefix({
+          brokerId: parsedKey.brokerId,
+          accountLogin: parsedKey.accountLogin,
+        }),
+      );
+    }
+
+    // Preserve explicit scoped entries (deduplicating normalized equivalent keys deterministically).
+    const existing = recordsByScopedKey[canonicalKey];
+    if (!existing) {
+      recordsByScopedKey[canonicalKey] = items;
+    } else if (items.length > 0) {
+      recordsByScopedKey[canonicalKey] = items;
+    }
+  }
+
+  // Only claim unscoped legacy entries for the active authenticated tenant when no OTHER
+  // authenticated tenant has already claimed scoped storage; otherwise quarantine to guest so
+  // legacy keys never leak into a second account.
+  const hasOtherAuthenticatedTenant = Array.from(authenticatedScopePrefixes).some(
+    (prefix) => prefix !== activeScopePrefix,
+  );
+  const migrationTargetTenant: ChartPersistenceTenant =
+    hasOtherAuthenticatedTenant || isGuestChartPersistenceTenant(normalizedActiveTenant)
+      ? {
+          brokerId: GUEST_CHART_BROKER_ID,
+          accountLogin: GUEST_CHART_ACCOUNT_LOGIN,
+        }
+      : normalizedActiveTenant;
+
+  for (const entry of legacyEntries) {
+    const scopedKey = buildScopedChartBucketKey(migrationTargetTenant, entry.symbol);
+    if (!Object.prototype.hasOwnProperty.call(recordsByScopedKey, scopedKey)) {
+      recordsByScopedKey[scopedKey] = entry.items;
+    }
+  }
+
+  return {
+    recordsByScopedKey,
+    migratedLegacyKeys,
+  };
+}
+
+/** Projects a multi-tenant scoped map down to symbol-keyed buckets strictly for `tenant`. */
+export function projectTenantRecordsBySymbol<T>(
+  recordsByScopedKey: Readonly<Record<string, T[]>>,
+  tenant: Partial<ChartPersistenceTenant> | null | undefined,
+): Record<string, T[]> {
+  const targetPrefix = getChartTenantScopePrefix(tenant);
+  const projected: Record<string, T[]> = {};
+
+  for (const [rawKey, items] of Object.entries(recordsByScopedKey)) {
+    const parsedKey = parseScopedChartBucketKey(rawKey);
+    if (!parsedKey || parsedKey.isLegacyUnscoped) {
+      continue;
+    }
+
+    const entryPrefix = getChartTenantScopePrefix({
+      brokerId: parsedKey.brokerId,
+      accountLogin: parsedKey.accountLogin,
+    });
+    if (entryPrefix !== targetPrefix) {
+      continue;
+    }
+
+    projected[parsedKey.symbol] = items;
+  }
+
+  return projected;
+}
+
+/** Updates only `tenant`'s buckets inside a multi-tenant scoped map while preserving all other tenants. */
+export function mergeTenantSymbolRecordsIntoScopedMap<T>(
+  recordsByScopedKey: Readonly<Record<string, T[]>>,
+  tenant: Partial<ChartPersistenceTenant> | null | undefined,
+  symbolRecords: Readonly<Record<string, T[]>>,
+): Record<string, T[]> {
+  const targetPrefix = getChartTenantScopePrefix(tenant);
+  const nextScoped: Record<string, T[]> = {};
+
+  for (const [rawKey, items] of Object.entries(recordsByScopedKey)) {
+    const parsedKey = parseScopedChartBucketKey(rawKey);
+    if (!parsedKey || parsedKey.isLegacyUnscoped) {
+      continue;
+    }
+
+    const entryPrefix = getChartTenantScopePrefix({
+      brokerId: parsedKey.brokerId,
+      accountLogin: parsedKey.accountLogin,
+    });
+    if (entryPrefix === targetPrefix) {
+      continue;
+    }
+
+    const canonicalOtherKey = buildScopedChartBucketKey(
+      { brokerId: parsedKey.brokerId, accountLogin: parsedKey.accountLogin },
+      parsedKey.symbol,
+    );
+    nextScoped[canonicalOtherKey] = items;
+  }
+
+  for (const [symbol, items] of Object.entries(symbolRecords)) {
+    const scopedKey = buildScopedChartBucketKey(tenant, symbol);
+    nextScoped[scopedKey] = items;
+  }
+
+  return nextScoped;
+}
+
 // The app's standard symbol key maker, used by getChartDrawingBucketKey above. (Imports are loaded
 // before the file runs, so placing it at the end still works.)
 import { normalizeSymbol } from '../../domain/symbols';

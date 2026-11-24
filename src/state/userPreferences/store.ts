@@ -57,12 +57,22 @@ import {
   type ChartShowOnChartSettings,
 } from '../../features/chart/chartShowOnChart';
 
-// Sanitization and bucket-key helpers for persisted per-symbol chart drawings.
+// Sanitization and bucket-key helpers for persisted per-symbol chart drawings & indicators.
 import {
+  type ChartPersistenceTenant,
   type PersistedChartDrawingsBySymbol,
+  type PersistedChartIndicator,
+  type PersistedChartIndicatorsBySymbol,
+  buildScopedChartBucketKey,
   getChartDrawingBucketKey,
   getChartDrawingLabels,
+  getChartTenantScopePrefix,
+  mergeTenantSymbolRecordsIntoScopedMap,
+  migrateLegacyScopedRecords,
+  normalizeChartPersistenceTenant,
+  projectTenantRecordsBySymbol,
   sanitizePersistedChartDrawings,
+  sanitizePersistedChartIndicators,
 } from '../../features/chart/drawingPersistence';
 
 // Domain reducer and key builder for account-scoped Demo / Real / Contest environment state.
@@ -217,6 +227,9 @@ const PREFERENCES_STORAGE_VERSION = 23;
 
 // Dedicated AsyncStorage key storing per-symbol chart drawing geometry records.
 const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1';
+
+// Dedicated AsyncStorage key storing per-(tenant, symbol) chart indicator configurations.
+const CHART_INDICATOR_RECORDS_STORAGE_KEY = 'rtx5-chart-indicator-records-v1';
 
 // Former blue-candle default chart palette used in older app versions (detected during migration to upgrade to `green_on_black`).
 const LEGACY_BLUE_DEFAULT_CHART_COLORS: ChartColorsConfig = {
@@ -463,39 +476,342 @@ const normalizeAccountDetails = (value: unknown): UserPreferencesState['accountD
   };
 };
 
-// Normalizes a raw symbol-to-drawings map by canonicalizing each symbol bucket key and sanitizing its drawing array.
-const normalizeDrawingRecordsBySymbol = (value: unknown): PersistedChartDrawingsBySymbol => {
-  const record = asRecord(value);
+// Multi-tenant in-memory mirrors keyed by `${brokerId.toLowerCase()}::${accountLogin}::${symbol}`.
+// Stored on disk under `CHART_DRAWING_RECORDS_STORAGE_KEY` and `CHART_INDICATOR_RECORDS_STORAGE_KEY`
+// so switching accounts or logging out never leaks or erases another tenant's chart setup.
+let scopedChartDrawingRecordsByKey: PersistedChartDrawingsBySymbol = {};
+let scopedChartIndicatorRecordsByKey: PersistedChartIndicatorsBySymbol = {};
 
-  return Object.fromEntries(
-    Object.entries(record).map(([symbol, drawings]) => [
-      getChartDrawingBucketKey(symbol),
-      sanitizePersistedChartDrawings(drawings),
-    ]),
-  );
-};
+// Tracks scoped `${brokerId.toLowerCase()}::${accountLogin}::${symbol}` buckets written in memory
+// before async cold-start disk hydration finishes so disk reads never clobber live edits.
+const touchedScopedDrawingBuckets = new Set<string>();
+const touchedScopedIndicatorBuckets = new Set<string>();
 
-// Asynchronously persists the entire per-symbol chart drawings map to its dedicated AsyncStorage key.
-function persistChartDrawingRecordsBySymbol(recordsBySymbol: PersistedChartDrawingsBySymbol): void {
-  void AsyncStorage.setItem(CHART_DRAWING_RECORDS_STORAGE_KEY, JSON.stringify(recordsBySymbol)).catch((error) => {
-    console.error('[UserPreferences] Failed to persist chart drawings', error);
-  });
+// Shared cold-start read promises kicked off in `userPreferencesStorage.getItem` before awaiting preferences JSON.
+let initialRawChartDrawingRecordsReadPromise: Promise<string | null> | null = null;
+let initialRawChartIndicatorRecordsReadPromise: Promise<string | null> | null = null;
+let initialChartDrawingRecordsReadPromise: Promise<PersistedChartDrawingsBySymbol> | null = null;
+let initialChartIndicatorRecordsReadPromise: Promise<PersistedChartIndicatorsBySymbol> | null = null;
+
+// Subscribers notified whenever tenant-scoped persisted chart indicators change or hydrate.
+const chartIndicatorRecordListeners = new Set<() => void>();
+
+function notifyChartIndicatorListeners(): void {
+  for (const listener of chartIndicatorRecordListeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.error('[UserPreferences] Chart indicator listener failed', error);
+    }
+  }
 }
 
-// Reads and sanitizes the per-symbol chart drawings map from AsyncStorage, clearing corrupted data if parsing fails.
-async function readChartDrawingRecordsBySymbol(): Promise<PersistedChartDrawingsBySymbol> {
+function getTenantFromPreferencesSnapshot(snapshot: {
+  isLoggedIn?: boolean;
+  brokerId?: string | null;
+  accountDetails?: { id?: string | null } | null;
+} | null | undefined): ChartPersistenceTenant | null {
+  if (!snapshot?.isLoggedIn) {
+    return null;
+  }
+
+  const brokerId = asString(snapshot.brokerId);
+  const accountLogin = asString(snapshot.accountDetails?.id);
+  if (!brokerId || !accountLogin) {
+    return null;
+  }
+
+  return normalizeChartPersistenceTenant({ brokerId, accountLogin });
+}
+
+function areSameChartPersistenceTenants(
+  left: Partial<ChartPersistenceTenant> | null | undefined,
+  right: Partial<ChartPersistenceTenant> | null | undefined,
+): boolean {
+  return getChartTenantScopePrefix(left) === getChartTenantScopePrefix(right);
+}
+
+function mergeDiskScopedRecordsPreservingTouched<T>(
+  currentScoped: Readonly<Record<string, T[]>>,
+  diskScoped: Readonly<Record<string, T[]>>,
+  touchedScopedKeys: ReadonlySet<string>,
+): Record<string, T[]> {
+  const merged: Record<string, T[]> = { ...diskScoped };
+
+  for (const touchedKey of touchedScopedKeys) {
+    if (Object.prototype.hasOwnProperty.call(currentScoped, touchedKey)) {
+      merged[touchedKey] = currentScoped[touchedKey];
+    }
+  }
+
+  return merged;
+}
+
+function hasNonEmptyScopedRecordEntries<T>(
+  recordsByScopedKey: Readonly<Record<string, T[]>>,
+): boolean {
+  return Object.values(recordsByScopedKey).some((items) => items.length > 0);
+}
+
+async function readScopedRecordsFromStorage<T>(options: {
+  storageKey: string;
+  label: string;
+  tenantOverride?: Partial<ChartPersistenceTenant> | null;
+  prestartedRawReadPromise?: Promise<string | null> | null;
+  fallbackRawRecords?: unknown;
+  sanitizeItems: (value: unknown) => T[];
+  getCurrentScopedMap: () => Readonly<Record<string, T[]>>;
+  setCurrentScopedMap: (next: Record<string, T[]>) => void;
+  touchedScopedKeys: ReadonlySet<string>;
+}): Promise<Record<string, T[]>> {
   try {
-    const value = await AsyncStorage.getItem(CHART_DRAWING_RECORDS_STORAGE_KEY);
-    const normalized = value ? normalizeDrawingRecordsBySymbol(JSON.parse(value)) : {};
-    return normalized;
+    const value = await (options.prestartedRawReadPromise ?? AsyncStorage.getItem(options.storageKey));
+    const targetTenant = options.tenantOverride !== undefined
+      ? normalizeChartPersistenceTenant(options.tenantOverride)
+      : getTenantFromPreferencesSnapshot(useUserPreferences.getState());
+
+    if (value !== null) {
+      const parsedRaw = JSON.parse(value);
+      const { recordsByScopedKey: diskScopedRecords, migratedLegacyKeys } = migrateLegacyScopedRecords(
+        parsedRaw,
+        targetTenant,
+        options.sanitizeItems,
+      );
+      const mergedScoped = mergeDiskScopedRecordsPreservingTouched(
+        options.getCurrentScopedMap(),
+        diskScopedRecords,
+        options.touchedScopedKeys,
+      );
+      options.setCurrentScopedMap(mergedScoped);
+
+      const hadUnflushedDiskEntriesDuringTouchedEdit =
+        options.touchedScopedKeys.size > 0 &&
+        Object.keys(diskScopedRecords).some((key) => !options.touchedScopedKeys.has(key));
+      if (migratedLegacyKeys || hadUnflushedDiskEntriesDuringTouchedEdit) {
+        void AsyncStorage.setItem(options.storageKey, JSON.stringify(mergedScoped)).catch((writeError) => {
+          console.error(`[UserPreferences] Failed to persist migrated ${options.label}`, writeError);
+        });
+      }
+
+      return projectTenantRecordsBySymbol(mergedScoped, targetTenant);
+    }
+
+    if (options.fallbackRawRecords !== undefined) {
+      const { recordsByScopedKey: fallbackScoped, migratedLegacyKeys } = migrateLegacyScopedRecords(
+        options.fallbackRawRecords,
+        targetTenant,
+        options.sanitizeItems,
+      );
+      if (Object.keys(fallbackScoped).length > 0) {
+        const mergedScoped = mergeDiskScopedRecordsPreservingTouched(
+          options.getCurrentScopedMap(),
+          fallbackScoped,
+          options.touchedScopedKeys,
+        );
+        options.setCurrentScopedMap(mergedScoped);
+
+        if (hasNonEmptyScopedRecordEntries(mergedScoped) || migratedLegacyKeys) {
+          void AsyncStorage.setItem(options.storageKey, JSON.stringify(mergedScoped)).catch((writeError) => {
+            console.error(`[UserPreferences] Failed to persist migrated ${options.label}`, writeError);
+          });
+        }
+
+        return projectTenantRecordsBySymbol(mergedScoped, targetTenant);
+      }
+    }
+
+    const preservedOnly = mergeDiskScopedRecordsPreservingTouched(
+      options.getCurrentScopedMap(),
+      {},
+      options.touchedScopedKeys,
+    );
+    options.setCurrentScopedMap(preservedOnly);
+    return projectTenantRecordsBySymbol(preservedOnly, targetTenant);
   } catch (error) {
-    console.error('[UserPreferences] Ignoring invalid persisted chart drawings', error);
-    void AsyncStorage.removeItem(CHART_DRAWING_RECORDS_STORAGE_KEY).catch((removeError) => {
-      console.error('[UserPreferences] Failed to clear invalid persisted chart drawings', removeError);
+    console.error(`[UserPreferences] Ignoring invalid persisted ${options.label}`, error);
+    void AsyncStorage.removeItem(options.storageKey).catch((removeError) => {
+      console.error(`[UserPreferences] Failed to clear invalid persisted ${options.label}`, removeError);
     });
 
     return {};
   }
+}
+
+// Asynchronously persists the active tenant's per-symbol chart drawings into the multi-tenant AsyncStorage map.
+function persistChartDrawingRecordsBySymbol(
+  recordsBySymbol: PersistedChartDrawingsBySymbol,
+  tenantOverride?: Partial<ChartPersistenceTenant> | null,
+): void {
+  const targetTenant = tenantOverride !== undefined
+    ? tenantOverride
+    : getTenantFromPreferencesSnapshot(useUserPreferences.getState());
+  scopedChartDrawingRecordsByKey = mergeTenantSymbolRecordsIntoScopedMap(
+    scopedChartDrawingRecordsByKey,
+    targetTenant,
+    recordsBySymbol,
+  );
+  void AsyncStorage.setItem(
+    CHART_DRAWING_RECORDS_STORAGE_KEY,
+    JSON.stringify(scopedChartDrawingRecordsByKey),
+  ).catch((error) => {
+    console.error('[UserPreferences] Failed to persist chart drawings', error);
+  });
+}
+
+// Reads and migrates the multi-tenant chart drawings map from AsyncStorage, projecting only `tenantOverride` (or active tenant).
+async function readChartDrawingRecordsBySymbol(
+  tenantOverride?: Partial<ChartPersistenceTenant> | null,
+  prestartedRawReadPromise?: Promise<string | null> | null,
+  fallbackRawRecords?: unknown,
+): Promise<PersistedChartDrawingsBySymbol> {
+  return readScopedRecordsFromStorage({
+    storageKey: CHART_DRAWING_RECORDS_STORAGE_KEY,
+    label: 'chart drawings',
+    tenantOverride,
+    prestartedRawReadPromise,
+    fallbackRawRecords,
+    sanitizeItems: sanitizePersistedChartDrawings,
+    getCurrentScopedMap: () => scopedChartDrawingRecordsByKey,
+    setCurrentScopedMap: (next) => {
+      scopedChartDrawingRecordsByKey = next;
+    },
+    touchedScopedKeys: touchedScopedDrawingBuckets,
+  });
+}
+
+// Asynchronously persists the active tenant's per-symbol chart indicator configurations into multi-tenant AsyncStorage.
+function persistChartIndicatorRecordsBySymbol(
+  recordsBySymbol: PersistedChartIndicatorsBySymbol,
+  tenantOverride?: Partial<ChartPersistenceTenant> | null,
+): void {
+  const targetTenant = tenantOverride !== undefined
+    ? tenantOverride
+    : getTenantFromPreferencesSnapshot(useUserPreferences.getState());
+  scopedChartIndicatorRecordsByKey = mergeTenantSymbolRecordsIntoScopedMap(
+    scopedChartIndicatorRecordsByKey,
+    targetTenant,
+    recordsBySymbol,
+  );
+  void AsyncStorage.setItem(
+    CHART_INDICATOR_RECORDS_STORAGE_KEY,
+    JSON.stringify(scopedChartIndicatorRecordsByKey),
+  ).catch((error) => {
+    console.error('[UserPreferences] Failed to persist chart indicators', error);
+  });
+}
+
+// Reads and migrates tenant-scoped chart indicator records from AsyncStorage, projecting only the active tenant.
+export async function readChartIndicatorRecordsBySymbol(
+  tenantOverride?: Partial<ChartPersistenceTenant> | null,
+  prestartedRawReadPromise?: Promise<string | null> | null,
+): Promise<PersistedChartIndicatorsBySymbol> {
+  return readScopedRecordsFromStorage({
+    storageKey: CHART_INDICATOR_RECORDS_STORAGE_KEY,
+    label: 'chart indicators',
+    tenantOverride,
+    prestartedRawReadPromise,
+    sanitizeItems: sanitizePersistedChartIndicators,
+    getCurrentScopedMap: () => scopedChartIndicatorRecordsByKey,
+    setCurrentScopedMap: (next) => {
+      scopedChartIndicatorRecordsByKey = next;
+    },
+    touchedScopedKeys: touchedScopedIndicatorBuckets,
+  });
+}
+
+/** Returns the active authenticated (or guest) tenant's symbol-keyed persisted indicator map. */
+export function getActiveChartIndicatorRecordsBySymbol(): PersistedChartIndicatorsBySymbol {
+  const activeTenant = getTenantFromPreferencesSnapshot(useUserPreferences.getState());
+  return projectTenantRecordsBySymbol(scopedChartIndicatorRecordsByKey, activeTenant);
+}
+
+/** Returns sanitized persisted indicators for `symbol` under the active `(brokerId, accountLogin)` tenant. */
+export function getChartIndicatorRecordsForSymbol(symbol: string): PersistedChartIndicator[] {
+  const bucketKey = getChartDrawingBucketKey(symbol);
+  return getActiveChartIndicatorRecordsBySymbol()[bucketKey] ?? [];
+}
+
+/** Replaces persisted indicators for `symbol` strictly under the active `(brokerId, accountLogin)` tenant. */
+export function setChartIndicatorRecordsForSymbol(
+  symbol: string,
+  indicators: PersistedChartIndicator[],
+): void {
+  const bucketKey = getChartDrawingBucketKey(symbol);
+  const nextIndicators = sanitizePersistedChartIndicators(indicators);
+  const activeTenant = getTenantFromPreferencesSnapshot(useUserPreferences.getState());
+  touchedScopedIndicatorBuckets.add(buildScopedChartBucketKey(activeTenant, bucketKey));
+
+  const nextRecordsBySymbol: PersistedChartIndicatorsBySymbol = {
+    ...projectTenantRecordsBySymbol(scopedChartIndicatorRecordsByKey, activeTenant),
+    [bucketKey]: nextIndicators,
+  };
+  persistChartIndicatorRecordsBySymbol(nextRecordsBySymbol, activeTenant);
+  notifyChartIndicatorListeners();
+}
+
+/** Removes a persisted indicator instance from `symbol` under the active `(brokerId, accountLogin)` tenant. */
+export function removeChartIndicatorRecordForSymbol(
+  symbol: string,
+  indicatorInstanceId: string,
+): void {
+  const bucketKey = getChartDrawingBucketKey(symbol);
+  const activeTenant = getTenantFromPreferencesSnapshot(useUserPreferences.getState());
+  const currentForTenant = projectTenantRecordsBySymbol(scopedChartIndicatorRecordsByKey, activeTenant);
+  const nextIndicators = (currentForTenant[bucketKey] ?? []).filter(
+    (indicator) => indicator.id !== indicatorInstanceId,
+  );
+  touchedScopedIndicatorBuckets.add(buildScopedChartBucketKey(activeTenant, bucketKey));
+
+  persistChartIndicatorRecordsBySymbol(
+    {
+      ...currentForTenant,
+      [bucketKey]: nextIndicators,
+    },
+    activeTenant,
+  );
+  notifyChartIndicatorListeners();
+}
+
+/** Subscribes to tenant-scoped indicator changes and returns an unsubscribe callback. */
+export function subscribeChartIndicatorRecords(listener: () => void): () => void {
+  chartIndicatorRecordListeners.add(listener);
+  return () => {
+    chartIndicatorRecordListeners.delete(listener);
+  };
+}
+
+/** Resets module-level tenant persistence caches (intended solely for deterministic unit test isolation). */
+export function resetScopedChartPersistenceCacheForTests(): void {
+  scopedChartDrawingRecordsByKey = {};
+  scopedChartIndicatorRecordsByKey = {};
+  touchedScopedDrawingBuckets.clear();
+  touchedScopedIndicatorBuckets.clear();
+  initialRawChartDrawingRecordsReadPromise = null;
+  initialRawChartIndicatorRecordsReadPromise = null;
+  initialChartDrawingRecordsReadPromise = null;
+  initialChartIndicatorRecordsReadPromise = null;
+}
+
+function getHydrationDrawingBaseline(
+  current: UserPreferencesState,
+  hydratedTenant: ChartPersistenceTenant | null,
+  drawingsBeforeRead: PersistedChartDrawingsBySymbol,
+): PersistedChartDrawingsBySymbol {
+  return areSameChartPersistenceTenants(getTenantFromPreferencesSnapshot(current), hydratedTenant)
+    ? drawingsBeforeRead
+    : {};
+}
+
+function resolveHydratedDrawingsForCurrentTenant(
+  current: UserPreferencesState,
+  hydratedTenant: ChartPersistenceTenant | null,
+  storedRecordsBySymbol: PersistedChartDrawingsBySymbol,
+): PersistedChartDrawingsBySymbol {
+  const currentTenant = getTenantFromPreferencesSnapshot(current);
+  if (areSameChartPersistenceTenants(currentTenant, hydratedTenant)) {
+    return storedRecordsBySymbol;
+  }
+  return projectTenantRecordsBySymbol(scopedChartDrawingRecordsByKey, currentTenant);
 }
 
 // Upgrades and normalizes a raw persisted preference object from any historical schema `version` into a valid `PersistedUserPreferencesState`.
@@ -525,12 +841,7 @@ export function normalizePersistedUserPreferencesState(
         state.chartShowOnChart ?? buildChartShowOnChartSettingsFromLegacy(legacyShowOnChartState),
       );
 
-  // Normalize any drawings embedded in the preference state and derive active labels for `chartSymbol`.
-  const nextDrawingRecordsBySymbol = normalizeDrawingRecordsBySymbol(state.chartDrawingRecordsBySymbol);
   const chartSymbol = asString(state.chartSymbol, 'GBPUSD');
-  const activeDrawingLabels = getChartDrawingLabels(
-    nextDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [],
-  );
 
   // Normalize `accountDetails` and require a runtime `accessToken` for `isLoggedIn` to remain `true`.
   const accountDetails = normalizeAccountDetails(state.accountDetails);
@@ -659,6 +970,25 @@ export function normalizePersistedUserPreferencesState(
     nextChartDisplay.showTickVolumes || nextChartDisplay.showRealVolumes,
   );
 
+  // Scope embedded drawing records strictly to the verified signed-in tenant (or guest when logged out)
+  // so legacy unscoped or foreign-account drawings never leak across accounts.
+  const activeTenant = isLoggedIn && accountDetails?.id && brokerId
+    ? normalizeChartPersistenceTenant({ brokerId, accountLogin: accountDetails.id })
+    : null;
+  const authFailedClosed = state.isLoggedIn === true && !isLoggedIn;
+  const { recordsByScopedKey: scopedDrawingsFromPrefs } = migrateLegacyScopedRecords(
+    state.chartDrawingRecordsBySymbol,
+    activeTenant,
+    sanitizePersistedChartDrawings,
+  );
+  const nextDrawingRecordsBySymbol = projectTenantRecordsBySymbol(
+    scopedDrawingsFromPrefs,
+    activeTenant,
+  );
+  const activeDrawingLabels = getChartDrawingLabels(
+    nextDrawingRecordsBySymbol[getChartDrawingBucketKey(chartSymbol)] ?? [],
+  );
+
   // Return the fully normalized persisted state ready to merge into `useUserPreferences`.
   return {
     themeMode: isThemeMode(state.themeMode) ? state.themeMode : 'dark',
@@ -676,7 +1006,11 @@ export function normalizePersistedUserPreferencesState(
     chartOneClickPanelAtBottom: asBoolean(state.chartOneClickPanelAtBottom, true),
     chartVerticalScrollingLocked: asBoolean(state.chartVerticalScrollingLocked, false),
     chartAutoScaleEnabled: asBoolean(state.chartAutoScaleEnabled, false),
-    chartDrawings: activeDrawingLabels.length > 0 ? activeDrawingLabels : asStringArray(state.chartDrawings),
+    chartDrawings: activeDrawingLabels.length > 0
+      ? activeDrawingLabels
+      : (authFailedClosed || Object.keys(scopedDrawingsFromPrefs).length > 0)
+        ? []
+        : asStringArray(state.chartDrawings),
     chartDrawingRecordsBySymbol: nextDrawingRecordsBySymbol,
     chartLockAll: asBoolean(state.chartLockAll, false),
     chartHideAll: asBoolean(state.chartHideAll, false),
@@ -817,28 +1151,45 @@ function schedulePreferenceWriteFlush() {
   preferenceWriteFlushFallbackTimer = setTimeout(flushPendingPreferenceWrites, 100);
 }
 
-// Shared promise kicking off the parallel read of `rtx5-chart-drawing-records-v1` as soon as `getItem` begins.
-let initialChartDrawingRecordsReadPromise: Promise<PersistedChartDrawingsBySymbol> | null = null;
-
 // Custom Zustand `PersistStorage` adapter that sanitizes auth tokens, migrates legacy credentials, and coalesces writes.
 const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void> = {
   // Reads persisted preferences on cold start, migrates legacy tokens to SecureStore, and re-attaches runtime credentials.
   getItem: async (name) => {
     try {
-      // Kick off the separate chart-drawings disk read in parallel with the main preferences read.
-      if (!initialChartDrawingRecordsReadPromise) {
-        initialChartDrawingRecordsReadPromise = readChartDrawingRecordsBySymbol();
+      // Kick off separate chart-drawings & chart-indicators disk reads in parallel with the main preferences read.
+      if (!initialRawChartDrawingRecordsReadPromise) {
+        initialRawChartDrawingRecordsReadPromise = AsyncStorage.getItem(CHART_DRAWING_RECORDS_STORAGE_KEY);
+      }
+      if (!initialRawChartIndicatorRecordsReadPromise) {
+        initialRawChartIndicatorRecordsReadPromise = AsyncStorage.getItem(CHART_INDICATOR_RECORDS_STORAGE_KEY);
       }
 
       // Read the raw JSON string from AsyncStorage; return `null` on a clean install.
       const value = await AsyncStorage.getItem(name);
-      if (!value) return null;
+      if (!value) {
+        if (!initialChartDrawingRecordsReadPromise) {
+          initialChartDrawingRecordsReadPromise = readChartDrawingRecordsBySymbol(
+            null,
+            initialRawChartDrawingRecordsReadPromise,
+          );
+        }
+        if (!initialChartIndicatorRecordsReadPromise) {
+          initialChartIndicatorRecordsReadPromise = readChartIndicatorRecordsBySymbol(
+            null,
+            initialRawChartIndicatorRecordsReadPromise,
+          );
+        }
+        initialRawChartDrawingRecordsReadPromise = null;
+        initialRawChartIndicatorRecordsReadPromise = null;
+        return null;
+      }
 
       // Parse the persisted `{ state, version }` envelope and run the auth secret sanitizer.
       const parsed = JSON.parse(value) as StorageValue<PersistedUserPreferencesState>;
       const authSnapshot = sanitizePreferenceAuthStorageValue(parsed);
       let persistedStorageValue = authSnapshot.sanitizedStorageValue;
       let runtimeStorageValue = persistedStorageValue;
+      let verifiedStartupTenant: ChartPersistenceTenant | null = null;
 
       // If the persisted state was logged in with a valid account identity and broker ID, restore or migrate SecureStore credentials.
       if (
@@ -856,6 +1207,10 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
         });
 
         if (bundle) {
+          verifiedStartupTenant = normalizeChartPersistenceTenant({
+            brokerId: authSnapshot.brokerId,
+            accountLogin: authSnapshot.accountIdentity.id,
+          });
           // Inject verified credentials into the in-memory hydration envelope only.
           runtimeStorageValue = injectRuntimeCredentials(
             persistedStorageValue,
@@ -879,6 +1234,35 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
         // broker session coordinator validates that secure pair after hydration.
       }
 
+      const rawPrefsState = asRecord(persistedStorageValue.state);
+      const { recordsByScopedKey: seededDrawingsFromPrefs } = migrateLegacyScopedRecords(
+        rawPrefsState.chartDrawingRecordsBySymbol,
+        verifiedStartupTenant,
+        sanitizePersistedChartDrawings,
+      );
+      if (Object.keys(seededDrawingsFromPrefs).length > 0) {
+        scopedChartDrawingRecordsByKey = mergeDiskScopedRecordsPreservingTouched(
+          scopedChartDrawingRecordsByKey,
+          seededDrawingsFromPrefs,
+          touchedScopedDrawingBuckets,
+        );
+      }
+      if (!initialChartDrawingRecordsReadPromise) {
+        initialChartDrawingRecordsReadPromise = readChartDrawingRecordsBySymbol(
+          verifiedStartupTenant,
+          initialRawChartDrawingRecordsReadPromise,
+          rawPrefsState.chartDrawingRecordsBySymbol,
+        );
+      }
+      if (!initialChartIndicatorRecordsReadPromise) {
+        initialChartIndicatorRecordsReadPromise = readChartIndicatorRecordsBySymbol(
+          verifiedStartupTenant,
+          initialRawChartIndicatorRecordsReadPromise,
+        );
+      }
+      initialRawChartDrawingRecordsReadPromise = null;
+      initialRawChartIndicatorRecordsReadPromise = null;
+
       // If legacy secrets were stripped or fail-closed state altered the envelope, overwrite the plain AsyncStorage blob immediately.
       if (
         authSnapshot.containedAuthSecrets ||
@@ -896,6 +1280,8 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
 
       return runtimeStorageValue as StorageValue<PersistedUserPreferencesState>;
     } catch (error) {
+      initialRawChartDrawingRecordsReadPromise = null;
+      initialRawChartIndicatorRecordsReadPromise = null;
       // Corrupted JSON or unrecoverable storage error: clear the broken key and start with clean defaults.
       console.error('[UserPreferences] Ignoring invalid persisted preferences', error);
       void AsyncStorage.removeItem(name).catch((removeError) => {
@@ -928,6 +1314,17 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
 
 // Projects `UserPreferencesState` down to the serializable `PersistedUserPreferencesState` fields (omitting runtime auth tokens).
 function partializeUserPreferences(state: UserPreferencesState): PersistedUserPreferencesState {
+  const activeTenant = getTenantFromPreferencesSnapshot(state);
+  const shouldSyncActiveTenantDrawings =
+    state.hasHydrated || Object.keys(state.chartDrawingRecordsBySymbol).length > 0;
+  const scopedChartDrawingRecords = shouldSyncActiveTenantDrawings
+    ? mergeTenantSymbolRecordsIntoScopedMap(
+        scopedChartDrawingRecordsByKey,
+        activeTenant,
+        state.chartDrawingRecordsBySymbol,
+      )
+    : scopedChartDrawingRecordsByKey;
+
   return {
     themeMode: state.themeMode,
     quoteSymbols: state.quoteSymbols,
@@ -946,7 +1343,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     chartVerticalScrollingLocked: state.chartVerticalScrollingLocked,
     chartAutoScaleEnabled: state.chartAutoScaleEnabled,
     chartDrawings: state.chartDrawings,
-    chartDrawingRecordsBySymbol: state.chartDrawingRecordsBySymbol,
+    chartDrawingRecordsBySymbol: scopedChartDrawingRecords,
     chartLockAll: state.chartLockAll,
     chartHideAll: state.chartHideAll,
     chartShowOnChart: state.chartShowOnChart,
@@ -1117,7 +1514,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
       setLanguage: (lang) => set({ language: normalizeLanguageCode(lang) }),
 
       // UI Action: Commits a newly authenticated session, broker connection metadata, and initial Demo/Real environment state.
-      login: (id, name, server, tokens, brokerId, brokerConnection) =>
+      login: (id, name, server, tokens, brokerId, brokerConnection) => {
         set((state) => {
           const nextBrokerId = brokerId || state.brokerId || '';
           const sameBroker =
@@ -1132,6 +1529,27 @@ export const useUserPreferences = create<UserPreferencesState>()(
           });
 
           const sameAccount = String(state.accountDetails?.id ?? '') === String(id);
+          const previousTenant = getTenantFromPreferencesSnapshot(state);
+          if (state.hasHydrated || Object.keys(state.chartDrawingRecordsBySymbol).length > 0) {
+            scopedChartDrawingRecordsByKey = mergeTenantSymbolRecordsIntoScopedMap(
+              scopedChartDrawingRecordsByKey,
+              previousTenant,
+              state.chartDrawingRecordsBySymbol,
+            );
+          }
+          const nextTenant = normalizeChartPersistenceTenant({
+            brokerId: nextBrokerId,
+            accountLogin: asString(id),
+          });
+          const sameTenant = areSameChartPersistenceTenants(previousTenant, nextTenant);
+          const nextDrawingRecordsBySymbol = sameTenant
+            ? state.chartDrawingRecordsBySymbol
+            : projectTenantRecordsBySymbol(scopedChartDrawingRecordsByKey, nextTenant);
+          const nextDrawingLabels = sameTenant
+            ? state.chartDrawings
+            : getChartDrawingLabels(
+                nextDrawingRecordsBySymbol[getChartDrawingBucketKey(state.chartSymbol)] ?? [],
+              );
 
           return {
             isLoggedIn: true,
@@ -1148,6 +1566,8 @@ export const useUserPreferences = create<UserPreferencesState>()(
             brokerId: nextBrokerId,
             brokerServerUrl: nextServerUrl,
             brokerLogoUrl: nextLogoUrl,
+            chartDrawingRecordsBySymbol: nextDrawingRecordsBySymbol,
+            chartDrawings: nextDrawingLabels,
             accountDetails: {
               id,
               name,
@@ -1159,24 +1579,48 @@ export const useUserPreferences = create<UserPreferencesState>()(
               },
             },
           };
-        }),
+        });
+        notifyChartIndicatorListeners();
+      },
 
       // UI Action: Clears signed-in session state, account environment badges, and watchlist while keeping broker selection for next login.
       logout: () => {
-        // Preserve the broker selection for a convenient next login. Public
-        // Quotes and Chart remain active for every logged-out selection.
-        set({
-          isLoggedIn: false,
-          accountDetails: null,
-          accountType: 'unknown',
-          accountEnvironmentSource: 'unknown',
-          accountEnvironmentKey: '',
-          isDemoAccount: false,
-          oneClickAccepted: true,
-          oneClickDisclaimerAccepted: false,
-          quoteSymbols: [],
-          hasSetInitialSymbols: false,
+        // Preserve the broker selection for a convenient next login, keep cached
+        // per-account drawings/indicators isolated on disk, and reset active UI
+        // state to the guest scope.
+        set((state) => {
+          const previousTenant = getTenantFromPreferencesSnapshot(state);
+          if (state.hasHydrated || Object.keys(state.chartDrawingRecordsBySymbol).length > 0) {
+            scopedChartDrawingRecordsByKey = mergeTenantSymbolRecordsIntoScopedMap(
+              scopedChartDrawingRecordsByKey,
+              previousTenant,
+              state.chartDrawingRecordsBySymbol,
+            );
+          }
+          const guestDrawingRecordsBySymbol = projectTenantRecordsBySymbol(
+            scopedChartDrawingRecordsByKey,
+            null,
+          );
+          const guestDrawingLabels = getChartDrawingLabels(
+            guestDrawingRecordsBySymbol[getChartDrawingBucketKey(state.chartSymbol)] ?? [],
+          );
+
+          return {
+            isLoggedIn: false,
+            accountDetails: null,
+            accountType: 'unknown',
+            accountEnvironmentSource: 'unknown',
+            accountEnvironmentKey: '',
+            isDemoAccount: false,
+            oneClickAccepted: true,
+            oneClickDisclaimerAccepted: false,
+            quoteSymbols: [],
+            hasSetInitialSymbols: false,
+            chartDrawingRecordsBySymbol: guestDrawingRecordsBySymbol,
+            chartDrawings: guestDrawingLabels,
+          };
         });
+        notifyChartIndicatorListeners();
       },
 
       // Action: Updates the runtime JWT tokens in `accountDetails.credentials` after a token refresh.
@@ -1300,7 +1744,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI Action: Replaces the active chart's `chartDrawings` label array.
       setChartDrawings: (drawings) => set({ chartDrawings: drawings }),
 
-      // UI Action: Sanitizes and saves the drawing array for `symbol`, persists to AsyncStorage, and updates active labels if `symbol` is active.
+      // UI Action: Sanitizes and saves the drawing array for `symbol`, persists to tenant-scoped AsyncStorage, and updates active labels if `symbol` is active.
       setChartDrawingRecordsForSymbol: (symbol, drawings) =>
         set((state) => {
           const bucketKey = getChartDrawingBucketKey(symbol);
@@ -1309,6 +1753,8 @@ export const useUserPreferences = create<UserPreferencesState>()(
             ...state.chartDrawingRecordsBySymbol,
             [bucketKey]: nextDrawings,
           };
+          const activeTenant = getTenantFromPreferencesSnapshot(state);
+          touchedScopedDrawingBuckets.add(buildScopedChartBucketKey(activeTenant, bucketKey));
 
           persistChartDrawingRecordsBySymbol(nextRecordsBySymbol);
 
@@ -1320,7 +1766,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
           };
         }),
 
-      // UI Action: Removes a single drawing by `drawingId` from `symbol`'s bucket, persists to AsyncStorage, and updates active labels.
+      // UI Action: Removes a single drawing by `drawingId` from `symbol`'s bucket, persists to tenant-scoped AsyncStorage, and updates active labels.
       removeChartDrawingRecordForSymbol: (symbol, drawingId) =>
         set((state) => {
           const bucketKey = getChartDrawingBucketKey(symbol);
@@ -1330,6 +1776,8 @@ export const useUserPreferences = create<UserPreferencesState>()(
             ...state.chartDrawingRecordsBySymbol,
             [bucketKey]: nextDrawings,
           };
+          const activeTenant = getTenantFromPreferencesSnapshot(state);
+          touchedScopedDrawingBuckets.add(buildScopedChartBucketKey(activeTenant, bucketKey));
 
           persistChartDrawingRecordsBySymbol(nextRecordsBySymbol);
 
@@ -1518,7 +1966,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
         ...normalizePersistedUserPreferencesState(persistedState),
       }),
 
-      // Lifecycle hook invoked when AsyncStorage hydration finishes: syncs theme mode and completes chart drawing restoration.
+      // Lifecycle hook invoked when AsyncStorage hydration finishes: syncs theme mode and completes chart drawing/indicator restoration.
       onRehydrateStorage: () => (state, error) => {
         if (error) {
           console.error('[UserPreferences] Failed to rehydrate persisted preferences', error);
@@ -1528,6 +1976,17 @@ export const useUserPreferences = create<UserPreferencesState>()(
         if (state?.themeMode) {
           setImmediateThemeMode(state.themeMode, { deferRetained: false });
         }
+
+        const hydratedTenantSnapshot = getTenantFromPreferencesSnapshot(state);
+        const pendingInitialIndicators = initialChartIndicatorRecordsReadPromise;
+        initialChartIndicatorRecordsReadPromise = null;
+        void (pendingInitialIndicators ?? readChartIndicatorRecordsBySymbol(hydratedTenantSnapshot))
+          .then(() => {
+            notifyChartIndicatorListeners();
+          })
+          .catch((restoreError) => {
+            console.error('[UserPreferences] Failed to restore chart indicator state', restoreError);
+          });
 
         // Capture the pre-read drawing map reference so in-flight user edits during startup are preserved.
         const drawingsBeforeRead = state?.chartDrawingRecordsBySymbol ?? {};
@@ -1541,7 +2000,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
             // restored map and readiness atomically; per-symbol edit actions
             // would repeatedly serialize/write the entire map during startup.
             useUserPreferences.setState(current => completeChartDrawingHydration(
-              current, drawingsBeforeRead, storedRecordsBySymbol,
+              current,
+              getHydrationDrawingBaseline(current, hydratedTenantSnapshot, drawingsBeforeRead),
+              resolveHydratedDrawingsForCurrentTenant(current, hydratedTenantSnapshot, storedRecordsBySymbol),
             ));
           })
           .catch((restoreError) => {

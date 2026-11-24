@@ -138,9 +138,11 @@ type MenuItem = {
   action?: 'support-email';
 };
 
-// Ordered list of the 8 global navigation items displayed inside `SidebarDrawer`.
+// Ordered list of the global navigation items displayed inside `SidebarDrawer`.
 const MENU_ITEMS: MenuItem[] = [
   { label: 'Trade', icon: 'stats-chart', route: '/trade' },
+  { label: 'Algo Bots', icon: 'hardware-chip-outline', route: '/settings/algo-bots' },
+  { label: 'Backtest Reports', icon: 'bar-chart-outline', route: '/settings/backtest-reports' },
   { label: 'Journal', icon: 'reader-outline', route: '/journal' },
   { label: 'Settings', icon: 'settings-outline', route: '/settings' },
   { label: 'Economic Calendar', icon: 'calendar-outline', route: '/economic-calendar' },
@@ -872,6 +874,9 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       return;
     }
 
+    // Ensure any retained SidebarDestinationHost overlay (e.g. Journal/Calendar/Accounts)
+    // is dismissed before pushing or navigating to a standalone route like Algo Bots.
+    hideSidebarDestination();
     closeForNavigation();
     unlockSidebarNavigation();
     try {

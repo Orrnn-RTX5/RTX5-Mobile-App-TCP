@@ -258,7 +258,24 @@ import {
   captureActiveBrokerSession,
   getActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
+  subscribeActiveBrokerSession,
 } from '../../state/activeBrokerSession';
+import { BinaryTradeEventSubscriber, resolveLocalBridgeOrigin } from '../../api/ws/binaryTradeEvents';
+import {
+  bindWorkspaceTenantFromSession,
+  DEFAULT_LOCAL_WORKSPACE_ORIGIN,
+  MAX_CHART_BRIDGE_MESSAGE_CHARS,
+  MAX_MOBILE_INDICATOR_BARS,
+  WORKSPACE_EVENT_KIND,
+  workspaceSyncClient,
+  type WorkspaceIndicator,
+  type WorkspaceScript,
+} from '../../services/workspaceSyncClient';
+import {
+  buildSyncedIndicatorsBridgePayload,
+  extractWorkspaceSyncEventPayload,
+  type SyncedIndicatorPalette,
+} from './chartSyncedIndicators';
 import { resolveTradingLogin, resolveTradingLoginString } from '../../state/tradingLogin';
 import { prepareOrderTicketLaunch } from '../trade/orderTicketLaunchController';
 import {
@@ -15899,6 +15916,240 @@ useEffect(() => {
   return unsubscribe;
 }, [chartCanvasReady, webViewReady]);
 
+const WORKSPACE_INDICATORS_EMPTY_SCRIPTS: readonly WorkspaceScript[] = [];
+const WORKSPACE_INDICATORS_EMPTY_LIST: readonly WorkspaceIndicator[] = [];
+const WORKSPACE_INDICATORS_FALLBACK_POLL_MS = 8000;
+
+const [workspaceSyncRevision, setWorkspaceSyncRevision] = useState(0);
+const syncedIndicatorsPayloadRef = useRef<ReturnType<typeof buildSyncedIndicatorsBridgePayload> | null>(null);
+const syncedIndicatorIdsRef = useRef<Set<string>>(new Set());
+const syncedIndicatorsSubscriberRef = useRef<BinaryTradeEventSubscriber | null>(null);
+const lastInjectedSyncedIndicatorsKeyRef = useRef('');
+
+const syncedIndicatorPalette = useMemo<SyncedIndicatorPalette>(
+  () => ({
+    accent: T.accent,
+    up: T.up,
+    down: T.down,
+    text: T.text,
+    textSub: T.textSub,
+    border: T.border,
+    forex: T.categories.forex,
+    crypto: T.categories.crypto,
+    metal: T.categories.metal,
+    index: T.categories.index,
+    commodity: T.categories.commodity,
+  }),
+  [T],
+);
+
+useEffect(() => {
+  const capture = captureActiveBrokerSession();
+  if (isPublicDemoMarket || !capture) {
+    syncedIndicatorsSubscriberRef.current?.stop(false);
+    if (workspaceSyncClient.getActiveTenant()) {
+      workspaceSyncClient.setActiveTenant(null);
+    }
+    setWorkspaceSyncRevision((n) => n + 1);
+    return;
+  }
+
+  bindWorkspaceTenantFromSession(capture);
+  setWorkspaceSyncRevision((n) => n + 1);
+
+  if (!chartRuntimeActive) {
+    syncedIndicatorsSubscriberRef.current?.stop(false);
+    return;
+  }
+
+  const unsubSync = workspaceSyncClient.subscribe(() => {
+    setWorkspaceSyncRevision((n) => n + 1);
+  });
+
+  const unsubSession = subscribeActiveBrokerSession(() => {
+    const updatedCapture = captureActiveBrokerSession();
+    if (!updatedCapture) {
+      syncedIndicatorsSubscriberRef.current?.stop(false);
+      workspaceSyncClient.setActiveTenant(null);
+    } else {
+      bindWorkspaceTenantFromSession(updatedCapture);
+      void workspaceSyncClient
+        .fetchSnapshot({ symbol: chartSymbol, timeframe: chartTimeframe })
+        .catch(() => { });
+    }
+    setWorkspaceSyncRevision((n) => n + 1);
+  });
+
+  void workspaceSyncClient
+    .fetchSnapshot({ symbol: chartSymbol, timeframe: chartTimeframe })
+    .catch(() => { });
+
+  const bridgeBase = capture.session.apiBase || DEFAULT_LOCAL_WORKSPACE_ORIGIN;
+  const localOrigin = resolveLocalBridgeOrigin(bridgeBase);
+  if (localOrigin) {
+    if (!syncedIndicatorsSubscriberRef.current) {
+      syncedIndicatorsSubscriberRef.current = new BinaryTradeEventSubscriber();
+    }
+    syncedIndicatorsSubscriberRef.current.start({
+      apiBase: bridgeBase,
+      accountLogin: String(capture.session.accountLogin),
+      accessToken: capture.credentials?.accessToken ?? '',
+      onPayload: (rawPayload) => {
+        const eventPayload = extractWorkspaceSyncEventPayload(rawPayload);
+        if (!eventPayload) return;
+        const parsedLogin = Number(capture.session.accountLogin);
+        workspaceSyncClient.applyIncomingEvent({
+          eventKind: WORKSPACE_EVENT_KIND,
+          brokerId: capture.session.brokerId,
+          accountLogin: Number.isFinite(parsedLogin) ? parsedLogin : undefined,
+          payload: eventPayload,
+        });
+      },
+    });
+  } else {
+    syncedIndicatorsSubscriberRef.current?.stop(false);
+  }
+
+  const catchUpTimer = setInterval(() => {
+    if (isAndroidKeyboardGlidePaused()) return;
+    void workspaceSyncClient.catchUpChanges().catch(() => { });
+  }, WORKSPACE_INDICATORS_FALLBACK_POLL_MS);
+
+  return () => {
+    clearInterval(catchUpTimer);
+    unsubSync();
+    unsubSession();
+    syncedIndicatorsSubscriberRef.current?.stop(false);
+  };
+}, [
+  activeChartCredentialScopeKey,
+  chartRuntimeActive,
+  chartSymbol,
+  chartTimeframe,
+  isPublicDemoMarket,
+]);
+
+const syncedIndicatorsPayload = useMemo(() => {
+  void workspaceSyncRevision;
+  const capture = captureActiveBrokerSession();
+  if (isPublicDemoMarket || !capture) {
+    return buildSyncedIndicatorsBridgePayload(
+      WORKSPACE_INDICATORS_EMPTY_LIST,
+      WORKSPACE_INDICATORS_EMPTY_SCRIPTS,
+      sanitizedCandles,
+      syncedIndicatorPalette,
+      {
+        dataContextSig: chartDataContextSig,
+        maxBars: MAX_MOBILE_INDICATOR_BARS,
+        maxBridgeChars: MAX_CHART_BRIDGE_MESSAGE_CHARS,
+      },
+    );
+  }
+
+  bindWorkspaceTenantFromSession(capture);
+  const activeIndicators = workspaceSyncClient.getActiveIndicators({
+    symbol: chartSymbol,
+    timeframe: chartTimeframe,
+  });
+  const snap = workspaceSyncClient.getStateSnapshot();
+  const scripts = snap ? snap.scripts : WORKSPACE_INDICATORS_EMPTY_SCRIPTS;
+
+  return buildSyncedIndicatorsBridgePayload(
+    activeIndicators,
+    scripts,
+    sanitizedCandles,
+    syncedIndicatorPalette,
+    {
+      dataContextSig: chartDataContextSig,
+      maxBars: MAX_MOBILE_INDICATOR_BARS,
+      maxBridgeChars: MAX_CHART_BRIDGE_MESSAGE_CHARS,
+    },
+  );
+}, [
+  activeChartCredentialScopeKey,
+  chartDataContextSig,
+  chartSymbol,
+  chartTimeframe,
+  isPublicDemoMarket,
+  sanitizedCandles,
+  syncedIndicatorPalette,
+  workspaceSyncRevision,
+]);
+
+syncedIndicatorsPayloadRef.current = syncedIndicatorsPayload;
+
+useEffect(() => {
+  if (!webViewReady || !chartCanvasReady || !webViewRef.current) {
+    return;
+  }
+  if (!chartRuntimeActive && syncedIndicatorsPayload.items.length === 0 && syncedIndicatorIdsRef.current.size === 0) {
+    return;
+  }
+
+  const nextVisibleIds = new Set(
+    syncedIndicatorsPayload.items
+      .filter((item) => item.visible !== false)
+      .map((item) => item.instanceId),
+  );
+  const removedIds: string[] = [];
+  for (const prevId of syncedIndicatorIdsRef.current) {
+    if (!nextVisibleIds.has(prevId)) {
+      removedIds.push(prevId);
+    }
+  }
+
+  if (nextVisibleIds.size === 0 && removedIds.length === 0 && syncedIndicatorsPayload.items.length === 0) {
+    return;
+  }
+
+  if (nextVisibleIds.size === 0 && syncedIndicatorIdsRef.current.size > 0) {
+    syncedIndicatorIdsRef.current = new Set();
+    lastInjectedSyncedIndicatorsKeyRef.current = `clear:${chartDataContextSig}`;
+    webViewRef.current.injectJavaScript(`
+      if (typeof clearSyncedIndicators === 'function') {
+        clearSyncedIndicators();
+      }
+      true;
+    `);
+    return;
+  }
+
+  const serializedPayload = JSON.stringify(syncedIndicatorsPayload);
+  if (serializedPayload.length >= MAX_CHART_BRIDGE_MESSAGE_CHARS) {
+    return;
+  }
+
+  const injectKey = `${chartReadyEpoch}:${chartDataContextSig}:${serializedPayload}`;
+  if (injectKey === lastInjectedSyncedIndicatorsKeyRef.current && removedIds.length === 0) {
+    return;
+  }
+
+  lastInjectedSyncedIndicatorsKeyRef.current = injectKey;
+  syncedIndicatorIdsRef.current = nextVisibleIds;
+
+  const removalStatements = removedIds
+    .map(
+      (id) =>
+        `if (typeof removeSyncedIndicator === 'function') { removeSyncedIndicator(${JSON.stringify(id)}); }`,
+    )
+    .join('\n');
+
+  webViewRef.current.injectJavaScript(`
+    ${removalStatements}
+    if (typeof setSyncedIndicators === 'function') {
+      setSyncedIndicators(${serializedPayload});
+    }
+    true;
+  `);
+}, [
+  chartCanvasReady,
+  chartDataContextSig,
+  chartReadyEpoch,
+  chartRuntimeActive,
+  syncedIndicatorsPayload,
+  webViewReady,
+]);
+
 useEffect(() => {
   // Chart not in use or not ready yet.
   if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current) {
@@ -17352,6 +17603,8 @@ return (
                           resetChartBridgeState();
                           lastWebViewDrawingSignatureRef.current = '';
                           lastInjectedDrawingSyncRef.current = { signature: '', epoch: -1 };
+                          lastInjectedSyncedIndicatorsKeyRef.current = '';
+                          syncedIndicatorIdsRef.current = new Set();
                           allowNextEmptyDrawingSyncRef.current = false;
                           hasAcceptedNonEmptyWebViewDrawingsRef.current = drawingRecordsRef.current.length > 0;
                           setTextLevelEditRequest(null);
@@ -17702,6 +17955,25 @@ return (
                               // Remember what was sent.
                               livePaintRevisionRef.current = readyLiveRevision;
                               lastInjectedLiveQuoteSignatureRef.current = nextMarketLineSignature;
+
+                              const latestSyncedIndicators = syncedIndicatorsPayloadRef.current;
+                              if (latestSyncedIndicators && latestSyncedIndicators.items.length > 0) {
+                                const serializedIndicators = JSON.stringify(latestSyncedIndicators);
+                                if (serializedIndicators.length < MAX_CHART_BRIDGE_MESSAGE_CHARS) {
+                                  syncedIndicatorIdsRef.current = new Set(
+                                    latestSyncedIndicators.items
+                                      .filter((item) => item.visible !== false)
+                                      .map((item) => item.instanceId),
+                                  );
+                                  lastInjectedSyncedIndicatorsKeyRef.current = `${chartDataContextSig}:${serializedIndicators}`;
+                                  webViewRef.current.injectJavaScript(`
+                                    if (typeof setSyncedIndicators === 'function') {
+                                      setSyncedIndicators(${serializedIndicators});
+                                    }
+                                    true;
+                                  `);
+                                }
+                              }
                             }
                           } catch (_) { }
 
@@ -18404,6 +18676,18 @@ return (
                             setChartCanvasReady(false);
                             requestChartViewportRecovery(2);
                             sendInit(true);
+                          }
+                        } else if (msg.type === 'INDICATOR_ERROR') {
+                          if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
+                            console.warn('[CHART-BRIDGE] synced indicator error', msg.action, msg.message);
+                          }
+                        } else if (
+                          msg.type === 'INDICATOR_SERIES_RENDERED' ||
+                          msg.type === 'INDICATOR_HEAVY_PRIMITIVES_BADGED' ||
+                          msg.type === 'INDICATOR_REMOVED'
+                        ) {
+                          if (typeof __DEV__ !== 'undefined' && __DEV__ && CHART_BRIDGE_DEBUG) {
+                            console.log('[CHART-BRIDGE] indicator sync event', msg.type, msg.dataContextSig);
                           }
                         }
 

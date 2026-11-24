@@ -32,8 +32,17 @@ const INITIAL_ACCUM_CAPACITY = 65_536;
 const RECONNECT_MIN_DELAY_MS = 400;
 const RECONNECT_MAX_DELAY_MS = 5_000;
 
+export const BINARY_TRADE_EVENT_KIND_POSITIONS = 1;
+export const BINARY_TRADE_EVENT_KIND_ORDERS = 2;
+export const BINARY_TRADE_EVENT_KIND_ACCOUNT = 3;
+export const BINARY_TRADE_EVENT_KIND_METRICS = 4;
+export const BINARY_TRADE_EVENT_KIND_DEALS = 5;
+export const BINARY_TRADE_EVENT_KIND_STATE = 6;
+export const BINARY_TRADE_EVENT_KIND_DEALING = 7;
+export const BINARY_TRADE_EVENT_KIND_WORKSPACE_SYNC = 8;
+
 export interface DecodedBinaryTradeEvent {
-  readonly eventKind: number; // 1=positions, 2=orders, 3=account, 4=metrics, 5=deals, 6=state
+  readonly eventKind: number; // 1=positions, 2=orders, 3=account, 4=metrics, 5=deals, 6=state, 7=dealing, 8=workspace_sync
   readonly accountLogin: number;
   readonly timestampMs: number;
   readonly channel: string;
@@ -252,23 +261,33 @@ export function parseBinaryStreamTradeEvents(
   return events;
 }
 
-const channelPrefixForEventKind = (eventKind: number): string => {
+export const channelPrefixForEventKind = (eventKind: number): string | null => {
   switch (eventKind) {
-    case 1:
+    case BINARY_TRADE_EVENT_KIND_POSITIONS:
       return 'positions';
-    case 2:
+    case BINARY_TRADE_EVENT_KIND_ORDERS:
       return 'orders';
-    case 3:
+    case BINARY_TRADE_EVENT_KIND_ACCOUNT:
       return 'account';
-    case 4:
+    case BINARY_TRADE_EVENT_KIND_METRICS:
       return 'metrics';
-    case 5:
+    case BINARY_TRADE_EVENT_KIND_DEALS:
       return 'deals';
-    case 6:
+    case BINARY_TRADE_EVENT_KIND_STATE:
       return 'state';
+    case BINARY_TRADE_EVENT_KIND_DEALING:
+      // Dealing-desk events (7) have no mobile handler; ignore cleanly instead of routing to 'positions'.
+      return null;
+    case BINARY_TRADE_EVENT_KIND_WORKSPACE_SYNC:
+      return 'workspace_sync';
     default:
-      return 'positions';
+      return null;
   }
+};
+
+const isWorkspaceSyncChannel = (channel: string): boolean => {
+  const normalized = channel.trim().toLowerCase();
+  return normalized.startsWith('workspace_sync') || normalized.startsWith('rtx5.workspace.');
 };
 
 /**
@@ -279,13 +298,23 @@ const channelPrefixForEventKind = (eventKind: number): string => {
 export function toRealtimeSocketPayloadFromBinaryTradeEvent(
   event: DecodedBinaryTradeEvent,
 ): Record<string, unknown> | null {
+  const channelPrefix = channelPrefixForEventKind(event.eventKind);
+  if (!channelPrefix) {
+    return null;
+  }
+
   const loginStr =
     Number.isFinite(event.accountLogin) && event.accountLogin > 0
       ? String(Math.trunc(event.accountLogin))
       : '';
+  const trimmedEventChannel = event.channel.trim();
+  const safeEventChannel =
+    event.eventKind === BINARY_TRADE_EVENT_KIND_WORKSPACE_SYNC
+      ? (isWorkspaceSyncChannel(trimmedEventChannel) ? trimmedEventChannel : '')
+      : trimmedEventChannel;
   const resolvedChannel =
-    event.channel.trim() ||
-    (loginStr ? `${channelPrefixForEventKind(event.eventKind)}.${loginStr}` : '');
+    safeEventChannel ||
+    (loginStr ? `${channelPrefix}.${loginStr}` : '');
 
   if (!resolvedChannel) {
     return null;
@@ -293,7 +322,12 @@ export function toRealtimeSocketPayloadFromBinaryTradeEvent(
 
   if (event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)) {
     const record = event.payload as Record<string, unknown>;
-    if (typeof record.channel === 'string' && record.channel.trim()) {
+    if (
+      typeof record.channel === 'string' &&
+      record.channel.trim() &&
+      (event.eventKind !== BINARY_TRADE_EVENT_KIND_WORKSPACE_SYNC ||
+        isWorkspaceSyncChannel(record.channel))
+    ) {
       return {
         ...record,
         ...(loginStr && record.account_login === undefined ? { account_login: event.accountLogin } : {}),

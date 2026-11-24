@@ -37,11 +37,15 @@ import {
   BackHandler,
   Dimensions,
   Easing,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ImpactLevel } from '../../../api/economicCalendar';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { useActiveOrDeferredThemeMode } from '../../../state/themeMode';
@@ -97,6 +101,8 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
   );
 
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [draftImpacts, setDraftImpacts] = useState<Set<ImpactLevel>>(
     () => new Set(selectedImpacts),
   );
@@ -338,108 +344,125 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
           {/* Animated bottom sheet card: header, Impact Level pills, Bank Holidays switch, and Apply button */}
           <Animated.View
             collapsable={false}
-            style={[styles.modalCard, { transform: [{ translateY }] }]}
+            style={[
+              styles.modalCard,
+              Platform.OS === 'ios' && {
+                width: '100%',
+                maxWidth: 520,
+                alignSelf: 'center',
+                maxHeight: Math.max(220, windowHeight - insets.top - 24),
+                paddingBottom: Math.max(insets.bottom, 16) + 12,
+              },
+              { transform: [{ translateY }] },
+            ]}
             onLayout={handleCardLayout}
             testID="economic-event-filters-card"
           >
-            <View style={styles.modalHeader}>
-              <View style={styles.modalHandle} />
-              <Text style={styles.modalTitle}>{t('Event Filters')}</Text>
-              <Text style={styles.modalSub}>{t('Customize which events appear')}</Text>
-            </View>
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+            >
+              <View style={styles.modalHeader}>
+                <View style={styles.modalHandle} />
+                <Text style={styles.modalTitle}>{t('Event Filters')}</Text>
+                <Text style={styles.modalSub}>{t('Customize which events appear')}</Text>
+              </View>
 
-            {/* Impact level multi-select row (High, Medium, Low) */}
-            <Text style={styles.modalGroupTitle}>{t('IMPACT LEVEL')}</Text>
-            <View style={styles.modalImpactRow}>
-              {IMPACT_FILTERS.map((impact) => {
-                const config = IMPACT_CONFIG[impact];
-                const isActive = draftImpacts.has(impact);
+              {/* Impact level multi-select row (High, Medium, Low) */}
+              <Text style={styles.modalGroupTitle}>{t('IMPACT LEVEL')}</Text>
+              <View style={styles.modalImpactRow}>
+                {IMPACT_FILTERS.map((impact) => {
+                  const config = IMPACT_CONFIG[impact];
+                  const isActive = draftImpacts.has(impact);
 
-                return (
-                  <FastPressable
-                    key={impact}
-                    style={[
-                      styles.modalImpactBtn,
-                      isActive && {
-                        borderColor: `${config.color}60`,
-                        backgroundColor: `${config.color}10`,
-                      },
-                    ]}
-                    onPress={() => toggleDraftImpact(impact)}
-                    activateOnPressIn
-                    latencyLabel={`economicCalendar.filters.${impact}`}
-                    unstable_pressDelay={0}
-                  >
-                    <View style={[styles.modalImpactIndicator, { opacity: isActive ? 1 : 0.6 }]}>
-                      <View
-                        style={{
-                          width: 14,
-                          height: 14,
-                          borderRadius: 7,
-                          backgroundColor: isActive ? `${config.color}30` : 'transparent',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
+                  return (
+                    <FastPressable
+                      key={impact}
+                      style={[
+                        styles.modalImpactBtn,
+                        isActive && {
+                          borderColor: `${config.color}60`,
+                          backgroundColor: `${config.color}10`,
+                        },
+                      ]}
+                      onPress={() => toggleDraftImpact(impact)}
+                      activateOnPressIn={Platform.OS !== 'ios'}
+                      latencyLabel={`economicCalendar.filters.${impact}`}
+                      unstable_pressDelay={0}
+                    >
+                      <View style={[styles.modalImpactIndicator, { opacity: isActive ? 1 : 0.6 }]}>
                         <View
                           style={{
-                            width: 8,
-                            height: 8,
-                            borderRadius: 4,
-                            backgroundColor: isActive ? config.color : isDark ? T.textMuted : '#CBD5E1',
+                            width: 14,
+                            height: 14,
+                            borderRadius: 7,
+                            backgroundColor: isActive ? `${config.color}30` : 'transparent',
+                            alignItems: 'center',
+                            justifyContent: 'center',
                           }}
-                        />
+                        >
+                          <View
+                            style={{
+                              width: 8,
+                              height: 8,
+                              borderRadius: 4,
+                              backgroundColor: isActive ? config.color : isDark ? T.textMuted : '#CBD5E1',
+                            }}
+                          />
+                        </View>
                       </View>
-                    </View>
-                    <Text style={[styles.modalImpactLabel, isActive && { color: config.color }]}>
-                      {t(config.label)}
-                    </Text>
-                  </FastPressable>
-                );
-              })}
-            </View>
-
-            {/* Bank Holidays inclusion toggle */}
-            <Text style={styles.modalGroupTitle}>{t('OTHER')}</Text>
-            <FastPressable
-              style={[
-                styles.modalToggleRow,
-                draftImpacts.has('holiday') && styles.modalToggleRowActive,
-              ]}
-              onPress={() => toggleDraftImpact('holiday')}
-              activateOnPressIn
-              latencyLabel="economicCalendar.filters.holiday"
-              unstable_pressDelay={0}
-            >
-              <Ionicons name="calendar" size={16} color="#8B5CF6" />
-              <Text style={styles.modalToggleLabel}>{t('Show Bank Holidays')}</Text>
-              <View style={[styles.modalToggle, draftImpacts.has('holiday') && styles.modalToggleOn]}>
-                <View
-                  style={[
-                    styles.modalToggleThumb,
-                    draftImpacts.has('holiday') && styles.modalToggleThumbOn,
-                  ]}
-                />
+                      <Text style={[styles.modalImpactLabel, isActive && { color: config.color }]}>
+                        {t(config.label)}
+                      </Text>
+                    </FastPressable>
+                  );
+                })}
               </View>
-            </FastPressable>
 
-            {/* Primary gradient Apply Filters button */}
-            <FastPressable
-              style={styles.modalDoneBtn}
-              onPress={handleApply}
-              activateOnPressIn
-              activateOnTouchStart
-              latencyLabel="economicCalendar.filters.apply"
-              unstable_pressDelay={0}
-            >
-              <LinearGradient
-                colors={isDark ? darkApplyGradientColors : FILTER_APPLY_GRADIENT_LIGHT}
-                start={FILTER_APPLY_GRADIENT_START}
-                end={FILTER_APPLY_GRADIENT_END}
-                style={[StyleSheet.absoluteFillObject, { borderRadius: 14 }]}
-              />
-              <Text style={styles.modalDoneBtnText}>{t('Apply Filters')}</Text>
-            </FastPressable>
+              {/* Bank Holidays inclusion toggle */}
+              <Text style={styles.modalGroupTitle}>{t('OTHER')}</Text>
+              <FastPressable
+                style={[
+                  styles.modalToggleRow,
+                  draftImpacts.has('holiday') && styles.modalToggleRowActive,
+                ]}
+                onPress={() => toggleDraftImpact('holiday')}
+                activateOnPressIn={Platform.OS !== 'ios'}
+                latencyLabel="economicCalendar.filters.holiday"
+                unstable_pressDelay={0}
+              >
+                <Ionicons name="calendar" size={16} color="#8B5CF6" />
+                <Text style={styles.modalToggleLabel}>{t('Show Bank Holidays')}</Text>
+                <View style={[styles.modalToggle, draftImpacts.has('holiday') && styles.modalToggleOn]}>
+                  <View
+                    style={[
+                      styles.modalToggleThumb,
+                      draftImpacts.has('holiday') && styles.modalToggleThumbOn,
+                    ]}
+                  />
+                </View>
+              </FastPressable>
+
+              {/* Primary gradient Apply Filters button */}
+              <FastPressable
+                style={styles.modalDoneBtn}
+                onPress={handleApply}
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
+                latencyLabel="economicCalendar.filters.apply"
+                unstable_pressDelay={0}
+              >
+                <LinearGradient
+                  colors={isDark ? darkApplyGradientColors : FILTER_APPLY_GRADIENT_LIGHT}
+                  start={FILTER_APPLY_GRADIENT_START}
+                  end={FILTER_APPLY_GRADIENT_END}
+                  style={[StyleSheet.absoluteFillObject, { borderRadius: 14 }]}
+                />
+                <Text style={styles.modalDoneBtnText}>{t('Apply Filters')}</Text>
+              </FastPressable>
+            </ScrollView>
           </Animated.View>
         </View>
       </View>

@@ -89,6 +89,10 @@ import {
   captureActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
 } from '../../../../state/activeBrokerSession';
+import {
+  interactionLifecycle,
+  registerInteractionLifecycleHandler,
+} from '../../../../utils/interactionLifecycle';
 
 /**
  * Self-heal for an initial history load that produced no candles (network
@@ -132,6 +136,32 @@ const scheduleInitialHistoryRetry = (
 
     // Cache/prefetch already filled history while we waited — no-op.
     if (retryEntry.historyCandles.length > 0) {
+      return;
+    }
+
+    // Never fire background HTTP history retries while suspended; defer until
+    // the app returns to foreground and re-verify entry/request ownership.
+    if (!interactionLifecycle.isForeground()) {
+      const unsubscribe = registerInteractionLifecycleHandler((phase) => {
+        if (phase !== 'resume' || !interactionLifecycle.isForeground()) {
+          return;
+        }
+        unsubscribe();
+        const resumedEntry = manager.entries.get(entry.key);
+        if (
+          !resumedEntry ||
+          resumedEntry.requestId !== requestId ||
+          resumedEntry.historyCandles.length > 0
+        ) {
+          return;
+        }
+        logDebug('history_retry', {
+          symbol: entry.symbol,
+          timeframe: entry.timeframe,
+          attempt: attemptNumber,
+        });
+        runLoadHistory(manager, resumedEntry, limit, { isRetry: true });
+      });
       return;
     }
 

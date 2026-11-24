@@ -1090,7 +1090,7 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(rowSource, /activateOnTouchStart=\{activateOnTouchStart\}/);
   assert.match(rowSource, /const SETTINGS_ROW_PRESS_RETENTION_OFFSET = \{ top: 8, bottom: 8, left: 18, right: 18 \} as const/);
   assert.match(rowSource, /pressRetentionOffset=\{SETTINGS_ROW_PRESS_RETENTION_OFFSET\}/);
-  assert.match(rowSource, /unstable_pressDelay=\{0\}/);
+  assert.match(rowSource, /unstable_pressDelay=\{(?:0|Platform\.OS === 'ios' \? 95 : 0)\}/);
   assert.doesNotMatch(rowSource, /traceUiInteraction/);
   assert.notEqual(accountCardStart, -1);
   assert.notEqual(metricsRowStart, -1);

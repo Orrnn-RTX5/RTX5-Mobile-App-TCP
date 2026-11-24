@@ -23,6 +23,7 @@
 // =============================================================================
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAppForeground } from '../../hooks/useAppForeground';
 
 // Immediate synchronous reset (0 ms) so React batches the fresh native
 // TextInput mount into the very same commit as the autofilled onChangeText
@@ -251,9 +252,10 @@ export function useAutofillHighlightReset<K extends string>({
 
   controllerRef.current.syncValues(values);
 
+  const appForeground = useAppForeground();
   const focusedFieldValue = focusedField !== null ? (values[focusedField] ?? '') : '';
   const needsFallbackCaret =
-    enableEmptyShield && !disabled && focusedField !== null && focusedFieldValue.length === 0;
+    enableEmptyShield && !disabled && appForeground && focusedField !== null && focusedFieldValue.length === 0;
 
   useEffect(() => {
     if (!needsFallbackCaret) {

@@ -41,6 +41,7 @@ export {
   resolveChartSltpToolbarTapMode,
   resolveChartTradeSheetCollapsedHeight,
   resolveChartTradeSheetPortalHostHeight,
+  resolveIosChartTradeSheetCollapsedBottomInset,
   shouldHideChartTabBarForTradeInput,
   shouldShowChartTradePreviewOnChart,
   shouldSuppressChartTapMenu,

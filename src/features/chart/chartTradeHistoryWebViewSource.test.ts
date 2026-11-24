@@ -49,7 +49,7 @@ const extractEmbeddedFunction = (functionName: string): string => {
 };
 
 // A connector turns its start and end (time, price) into screen points with the chart library,
-// then draws one ultra-thin solid line of the right length, rotated to the right angle. It ignores touches.
+// then draws one ultra-thin dotted line of the right length, rotated to the right angle. It ignores touches.
 test('trade history connectors use exact chart time and price coordinates', () => {
   assert.match(
     source,
@@ -60,7 +60,9 @@ test('trade history connectors use exact chart time and price coordinates', () =
   assert.match(source, /var angle = Math\.atan2\(deltaY, deltaX\)/);
   assert.match(source, /line\.style\.position = 'absolute'/);
   assert.match(source, /line\.style\.width = length \+ 'px'/);
-  assert.match(source, /line\.style\.borderTopStyle = 'solid'/);
+  assert.match(source, /line\.setAttribute\('data-rtx5-line-style', 'dotted'\)/);
+  assert.match(source, /line\.style\.borderTopStyle = 'none'/);
+  assert.match(source, /repeating-linear-gradient\(to right,/);
   assert.match(source, /line\.style\.transformOrigin = '0 0'/);
   assert.match(
     source,
@@ -69,9 +71,9 @@ test('trade history connectors use exact chart time and price coordinates', () =
   assert.match(source, /line\.style\.pointerEvents = 'none'/);
 });
 
-// Runs the real connector renderer with a sub-pixel segment width to confirm it stays solid and
-// scales perpendicular thickness via scaleY after rotation so endpoints remain exact.
-test('trade history connectors render as an ultra-thin solid rotated hairline', () => {
+// Runs the real connector renderer with a sub-pixel segment width to confirm it renders as a crisp
+// ultra-thin dotted hairline and scales perpendicular thickness via scaleY after rotation so endpoints remain exact.
+test('trade history connectors render as an ultra-thin dotted rotated hairline', () => {
   const nodes = new Map<string, { attributes: Record<string, string>; style: Record<string, string> }>();
   const evaluate = new Function(
     'chart',
@@ -129,12 +131,16 @@ test('trade history connectors render as an ultra-thin solid rotated hairline', 
 
   const line = nodes.get('history-segment:seg-1');
   assert.ok(line, 'connector DOM node must be created');
+  assert.equal(line.attributes['data-rtx5-line-style'], 'dotted');
   assert.equal(line.style.left, '10px');
   assert.equal(line.style.top, '80px');
   assert.equal(line.style.width, '50px');
-  assert.equal(line.style.borderTopWidth, '1px');
-  assert.equal(line.style.borderTopStyle, 'solid');
-  assert.equal(line.style.borderTopColor, '#2962FF');
+  assert.equal(line.style.height, '1px');
+  assert.equal(line.style.borderTopStyle, 'none');
+  assert.equal(
+    line.style.backgroundImage,
+    'repeating-linear-gradient(to right, #2962FF 0px, #2962FF 1.6px, transparent 1.6px, transparent 4.6px)',
+  );
   assert.equal(line.style.transformOrigin, '0 0');
   assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad) scaleY(0.4)`);
   assert.equal(line.style.pointerEvents, 'none');

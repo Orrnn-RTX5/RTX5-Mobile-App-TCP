@@ -82,6 +82,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   const { t } = useTranslation();
   const dark = useIsDarkTheme({ active });
   const styles = useMemo(() => makeBugReportStyles(dark), [dark]);
+  const safeInsets = useSafeAreaInsets();
   const router = useRouter(); const navigation = useNavigation(); const pathname = usePathname();
   const sessionScope = useSyncExternalStore(subscribeSession, bugReportDraftScope, bugReportDraftScope);
   const scopeRef = useRef(sessionScope);
@@ -376,7 +377,13 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
 
     {/* Full-screen attachment review popup so users inspect images or scrubbed text logs before sending */}
     <Modal visible={!!previewFile && active} onRequestClose={() => setPreview(undefined)} animationType="none" supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
-      <View style={[styles.screen, { paddingTop: Math.max(insetsTop, 0) + 8, paddingBottom: Math.max(insetsBottom, 12) }]}>
+      <View
+        style={[
+          styles.screen,
+          { paddingTop: Math.max(insetsTop, 0) + 8, paddingBottom: Math.max(insetsBottom, 12) },
+          Platform.OS === 'ios' && { paddingLeft: safeInsets.left, paddingRight: safeInsets.right },
+        ]}
+      >
         <View style={styles.header}><Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="middle">{previewFile?.name}</Text><FastPressable onPress={() => setPreview(undefined)} style={styles.back} accessibilityLabel={t('Close preview')}><Ionicons name="close" size={24} color={styles.help.color} /></FastPressable></View>
         <Text style={[styles.help, { padding: 16 }]}>{t('Check the complete file for sensitive information. Remove it if you cannot safely share it.')}</Text>
         {previewFile?.mimeType === 'text/plain' ? <ScrollView style={styles.flex} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}><Text selectable style={styles.help}>{previewFile.textPreview}</Text></ScrollView> : <Image source={{ uri: previewFile?.uri }} resizeMode="contain" style={styles.flex} accessibilityLabel={t('Attachment preview')} />}
@@ -409,7 +416,20 @@ function Options({ label, items, value, onChange, error, disabled, active, style
     <Modal visible={active && open && !disabled} transparent animationType="none" onRequestClose={() => setOpen(false)} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       <View style={[styles.modal, { paddingTop: insets.top + 12 }]}>
         <FastPressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} accessibilityLabel={t('Close selection')} />
-        <View style={[styles.sheet, { maxHeight: height - insets.top - 12, paddingBottom: Math.max(insets.bottom, 16) }]} accessibilityViewIsModal>
+        <View
+          style={[
+            styles.sheet,
+            { maxHeight: height - insets.top - 12, paddingBottom: Math.max(insets.bottom, 16) },
+            Platform.OS === 'ios' && {
+              width: '100%',
+              maxWidth: 540,
+              alignSelf: 'center',
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+          accessibilityViewIsModal
+        >
           <View style={styles.sheetHandle} />
           <View style={styles.sheetHeader}><Text style={styles.sheetTitle}>{label}</Text><FastPressable onPress={() => setOpen(false)} style={styles.back}><Ionicons name="close" size={22} color={styles.headerTitle.color} /></FastPressable></View>
           <ScrollView contentContainerStyle={styles.sheetOptions} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>

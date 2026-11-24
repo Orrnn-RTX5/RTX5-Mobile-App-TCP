@@ -35,12 +35,13 @@ import { memo, useCallback, useEffect, useRef, useMemo, useState, type MutableRe
 
 // Import React Native core UI primitives, `Animated` / `Easing`, `BackHandler`, `Linking`, and window dimension hooks.
 import {
-  Alert, Animated, BackHandler, Easing, Image, Linking, ScrollView, StyleSheet, Text, View,
+  Alert, Animated, BackHandler, Easing, Image, Linking, Keyboard, ScrollView, StyleSheet, Text, View,
   Platform, useWindowDimensions
 } from 'react-native';
 
 // Import safe-area inset hook so the drawer header clears the status bar / notch and bottom home indicator.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS, TYPE } from '../theme/typography';
 
 // Import pre-built dark and light glass theme palettes (`GDark`, `GLight`).
 import { GDark, GLight, ThemeColors } from '../theme/glass';
@@ -317,8 +318,10 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Read hardware safe-area insets (top status bar, bottom home indicator, left/right cutouts).
   const insets = useSafeAreaInsets();
 
-  // Compute drawer width: up to 310px, leaving at least 24px (or right inset) of backdrop visible on the right edge.
-  const drawerWidth = Math.min(DRAWER_WIDTH, Math.max(0, width - Math.max(24, insets.right)));
+  // Compute drawer width: account for left safe-area inset in landscape while leaving at least 24px (or right inset) of backdrop visible on the right edge.
+  const drawerWidth = Math.min(DRAWER_WIDTH + insets.left, Math.max(0, width - Math.max(24, insets.right)));
+  const closedTranslateX = -(drawerWidth + 2);
+  const extraClosedTranslateX = Math.min(0, closedTranslateX - DRAWER_CLOSED_TRANSLATE_X);
 
   // Select `setSidebarOpen` from global UI state.
   const setSidebarOpen = useUIState((s) => s.setSidebarOpen);
@@ -551,6 +554,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
 
   /* Keep the drawer warm offscreen and reveal its final position on touch-down. */
   const revealDrawerImmediately = useCallback(() => {
+    Keyboard.dismiss();
     drawerAnimationGenerationRef.current += 1;
     animatedVisibleRef.current = true;
     isClosingRef.current = false;
@@ -932,6 +936,19 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Select the pre-compiled stylesheet matching the current theme mode (`light` or `dark`).
   const ds = SIDEBAR_STYLES_BY_MODE[themeMode];
 
+  // Additional native-driver offset when landscape safe-area insets widen the
+  // drawer beyond `DRAWER_WIDTH`, ensuring it slides fully past `-(drawerWidth + 8)`.
+  const closedSlideExtra = useMemo(
+    () => (extraClosedTranslateX < 0
+      ? slideAnim.interpolate({
+          inputRange: [DRAWER_CLOSED_TRANSLATE_X, 0],
+          outputRange: [extraClosedTranslateX, 0],
+          extrapolate: 'clamp',
+        })
+      : 0),
+    [extraClosedTranslateX, slideAnim],
+  );
+
   // Render the full-screen drawer host (backdrop overlay + sliding left panel).
   return (
     <View
@@ -965,6 +982,14 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         </Animated.View>
 
         {/* Drawer */}
+        <Animated.View
+          pointerEvents="box-none"
+          style={[
+            StyleSheet.absoluteFillObject,
+            { zIndex: 1, elevation: 1 },
+            extraClosedTranslateX < 0 ? { transform: [{ translateX: closedSlideExtra }] } : null,
+          ]}
+        >
         <Animated.View
           style={[
             ds.drawer,
@@ -1071,6 +1096,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
           </ScrollView>
 
         </Animated.View>
+        </Animated.View>
       </View>
   );
 });
@@ -1133,7 +1159,7 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
         <Pressable
           style={!selectedIsDark ? ds.themeOptActive : ds.themeOptInactive}
           onPress={() => handleThemeModePress('light')}
-          activateOnTouchStart
+          activateOnTouchStart={Platform.OS !== 'ios'}
           latencyLabel="sidebar.themeLight"
           unstable_pressDelay={0}
         >
@@ -1145,7 +1171,7 @@ const SidebarThemeSelector = memo(function SidebarThemeSelector({
         <Pressable
           style={selectedIsDark ? ds.themeOptActive : ds.themeOptInactive}
           onPress={() => handleThemeModePress('dark')}
-          activateOnTouchStart
+          activateOnTouchStart={Platform.OS !== 'ios'}
           latencyLabel="sidebar.themeDark"
           unstable_pressDelay={0}
         >
@@ -1237,18 +1263,21 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       marginLeft: 12,
     },
 
-    // Bold 18px account holder name.
+    // Account holder name.
     userName: {
       color: T.text,
-      fontSize: 18,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.title,
+      lineHeight: LINE_HEIGHT.title,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: LETTER_SPACING.title,
+      ...TEXT_METRICS,
       marginBottom: 3,
     },
 
-    // Secondary 14px account login ID and server/broker name line.
+    // Secondary account login ID and server/broker name line.
     accountDetails: {
       color: T.textSub,
-      fontSize: 14,
+      ...TYPE.bodyCompact,
       marginBottom: 4,
     },
 
@@ -1258,19 +1287,19 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 2,
     },
 
-    // Blue 15px bold text for the "Manage accounts" action link.
+    // Blue action link text for "Manage accounts".
     manageText: {
       color: '#2563EB',
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      lineHeight: LINE_HEIGHT.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      ...TEXT_METRICS,
     },
 
     // Guest-mode prompt text ("Login to an existing account").
     loginText: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
-      lineHeight: 20,
+      ...TYPE.bodyMedium,
     },
 
     // Guest-mode pill CTA button ("Get started").
@@ -1285,11 +1314,11 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
     },
 
-    // White bold 12px text inside the "Get started" pill button.
+    // White text inside the "Get started" pill button.
     getStartedText: {
       color: '#ffffff',
-      fontSize: 12,
-      fontWeight: '700',
+      ...TYPE.buttonXs,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     /* Theme */
@@ -1299,13 +1328,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 14,
     },
 
-    // Small 11px muted section caption ("Theme").
+    // Small muted section caption ("Theme").
     themeLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 6,
-      letterSpacing: 0.3,
+      letterSpacing: LETTER_SPACING.caps,
+      ...TEXT_METRICS,
     },
 
     // Outer rounded pill track housing the Light and Dark segment buttons.
@@ -1333,8 +1363,9 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Unselected theme segment label style.
     themeOptTextInactive: {
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
+      ...TEXT_METRICS,
     },
 
     // Selected theme segment button style (elevated `T.glass3` pill background).
@@ -1351,8 +1382,9 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Selected theme segment label style.
     themeOptTextActive: {
       color: T.text,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      ...TEXT_METRICS,
     },
 
     /* Divider */
@@ -1395,14 +1427,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       width: 28,
     },
 
-    // 14px semi-bold menu row title text.
+    // Menu row title text.
     menuText: {
       flex: 1,
       minWidth: 0,
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
-      letterSpacing: 0.1,
+      ...TYPE.bodyMedium,
     },
 
   });

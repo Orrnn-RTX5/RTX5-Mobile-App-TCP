@@ -131,11 +131,11 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
       labelBackgroundColor: typeof source.labelBackgroundColor === 'string' ? source.labelBackgroundColor : 'rgba(30, 64, 175, 0.92)',
       labelTextColor: typeof source.labelTextColor === 'string' ? source.labelTextColor : '#DBEAFE',
       showPriceRange: source.showPriceRange === false ? false : true,
-      showHandles: source.showHandles === false ? false : true,
+      showHandles: source.showHandles === true,
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
       handleStrokeColor: typeof source.handleStrokeColor === 'string' ? source.handleStrokeColor : '#2962FF',
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(12, source.selectedHandleRadius)) : 5
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5
     };
   }
 
@@ -248,14 +248,16 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
   /**
    * Helper function: drawHighlightHandle.
    */
-  function drawHighlightHandle(ctx, x, y, radius, fill, stroke, ratio) {
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = Math.max(1, 1.5 * ratio);
+  function drawHighlightHandle(ctx, x, y, radius, fill, stroke, ratio, selected) {
+    ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = selected ? stroke : fill;
     ctx.fill();
+    ctx.strokeStyle = selected ? '#FFFFFF' : stroke;
+    ctx.lineWidth = Math.max(1.5, 2 * ratio);
     ctx.stroke();
+    ctx.restore();
   }
 
   /**
@@ -365,12 +367,12 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
           ctx.fillText(label, labelX + padding * 0.9, labelY + labelHeight - padding * 0.6, Math.max(10, labelWidth - padding * 1.6));
         }
 
-        if (source._options.selected || source._options.draft || style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || style.showHandles) {
           var radius = (source._options.selected ? style.selectedHandleRadius : style.handleRadius) * ratioX;
           var handleStroke = source._options.selected ? style.selectedBorderColor : style.handleStrokeColor;
           var handles = source.getHandleCoordinates();
           handles.forEach(function (handle) {
-            drawHighlightHandle(ctx, handle.x * ratioX, handle.y * ratioY, radius, style.handleFillColor, handleStroke, ratioX);
+            drawHighlightHandle(ctx, handle.x * ratioX, handle.y * ratioY, radius, style.handleFillColor, handleStroke, ratioX, source._options.selected);
           });
         }
         ctx.restore();
@@ -416,7 +418,13 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
       PrimitiveBase.call(this);
       this._p1 = clonePoint(anchorA);
       this._p2 = clonePoint(anchorB);
-      this._options = Object.assign(normalizeHighlightRecord(opts, draft), {
+      var source = opts && typeof opts === 'object' ? opts : {};
+      var normalized = normalizeHighlightRecord(source, draft);
+      if (source.type === 'rectangle') {
+        normalized.type = 'rectangle';
+        normalized.alertMetadata = undefined;
+      }
+      this._options = Object.assign(normalized, {
         draft: !!draft
       });
       this._geometry = null;
@@ -464,7 +472,26 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
     HighlightBoxPrimitive.prototype.updatePoints = function (pointA, pointB) {
       this._p1 = clonePoint(pointA);
       this._p2 = clonePoint(pointB);
+      if (this._options.type === 'highlightBox') {
+        var bounds = resolveHighlightBounds(this._p1, this._p2);
+        var currentMeta = this._options.alertMetadata && typeof this._options.alertMetadata === 'object'
+          ? Object.assign({}, this._options.alertMetadata)
+          : normalizeHighlightAlertMetadata(null, [this._p1, this._p2], this._options.zoneType, this._options.extendMode);
+        currentMeta.priceTop = bounds.highPrice;
+        currentMeta.priceBottom = bounds.lowPrice;
+        currentMeta.startTime = bounds.startTime;
+        currentMeta.endTime = bounds.endTime;
+        this._options.alertMetadata = currentMeta;
+      }
       this.requestUpdate();
+    };
+    HighlightBoxPrimitive.prototype.getSerializableState = function () {
+      if (this._options.type === 'highlightBox' && this._options.alertMetadata) {
+        return {
+          alertMetadata: cloneSerializable(this._options.alertMetadata, undefined)
+        };
+      }
+      return {};
     };
   /**
    * Helper function: getPoints.
@@ -542,13 +569,31 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
+      var handleThreshold = isTouch ? 28 : 12;
       var edgeThreshold = isTouch ? 14 : 7;
       var handles = this.getHandleCoordinates();
+      var boxWidth = Math.abs(geometry.p2.x - geometry.p1.x);
+      var boxHeight = Math.abs(geometry.p2.y - geometry.p1.y);
+      var minDim = Math.min(boxWidth, boxHeight);
+      var left = Math.min(geometry.p1.x, geometry.p2.x);
+      var right = Math.max(geometry.p1.x, geometry.p2.x);
+      var top = Math.min(geometry.p1.y, geometry.p2.y);
+      var bottom = Math.max(geometry.p1.y, geometry.p2.y);
+      var strictlyInside = point.x > left && point.x < right && point.y > top && point.y < bottom;
+      var effectiveHandleLimit = strictlyInside && minDim > 0 && minDim < handleThreshold * 2
+        ? Math.min(handleThreshold, Math.max(isTouch ? 12 : 6, minDim * 0.4))
+        : handleThreshold;
+      var bestHandle = null;
+      var bestHandleDist = Number.POSITIVE_INFINITY;
       for (var i = 0; i < handles.length; i += 1) {
-        if (distanceToHighlightPoint(point, handles[i]) <= handleThreshold) {
-          return { part: handles[i].part };
+        var dist = distanceToHighlightPoint(point, handles[i]);
+        if (dist <= effectiveHandleLimit && dist < bestHandleDist) {
+          bestHandleDist = dist;
+          bestHandle = handles[i].part;
         }
+      }
+      if (bestHandle) {
+        return { part: bestHandle };
       }
       var box = geometry.box || resolveHighlightRenderBox(geometry.p1, geometry.p2, this._options.extendMode, Math.max(geometry.p1.x, geometry.p2.x));
       var insideX = point.x >= box.left - edgeThreshold && point.x <= box.right + edgeThreshold;
@@ -572,8 +617,14 @@ export const highlightBoxEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
       var rightIndex = leftIndex === 0 ? 1 : 0;
       var topIndex = next[0].price >= next[1].price ? 0 : 1;
       var bottomIndex = topIndex === 0 ? 1 : 0;
-      if (part === 'top-left' || part === 'left' || part === 'bottom-left') next[leftIndex].time = editPoint.time;
-      if (part === 'top-right' || part === 'right' || part === 'bottom-right') next[rightIndex].time = editPoint.time;
+      function applyTimeMetadata(targetPoint, sourcePoint) {
+        targetPoint.time = sourcePoint.time;
+        if (sourcePoint.timestamp !== undefined) targetPoint.timestamp = sourcePoint.timestamp;
+        else if (targetPoint.timestamp !== undefined && isFiniteNumber(sourcePoint.time)) targetPoint.timestamp = sourcePoint.time;
+        if (sourcePoint.dataIndex !== undefined) targetPoint.dataIndex = sourcePoint.dataIndex;
+      }
+      if (part === 'top-left' || part === 'left' || part === 'bottom-left') applyTimeMetadata(next[leftIndex], editPoint);
+      if (part === 'top-right' || part === 'right' || part === 'bottom-right') applyTimeMetadata(next[rightIndex], editPoint);
       if (part === 'top-left' || part === 'top' || part === 'top-right') next[topIndex].price = editPoint.price;
       if (part === 'bottom-left' || part === 'bottom' || part === 'bottom-right') next[bottomIndex].price = editPoint.price;
       return next;

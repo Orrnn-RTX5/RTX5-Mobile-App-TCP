@@ -65,6 +65,7 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
       var previewAxisDividerBottom = null;
       var previewAxisDividerRaf = 0;
       var previewAxisDividerDetach = null;
+      var previewAxisDividerSignature = '';
 
       function resolvePreviewAxisDividerColor() {
         var color = window._customColors && window._customColors.axisDivider;
@@ -132,20 +133,44 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
         previewAxisDividerTop = null;
         previewAxisDividerRight = null;
         previewAxisDividerBottom = null;
+        previewAxisDividerSignature = '';
       }
 
       function applyPreviewAxisDividerLineStyle(line, left, top, width, height, color) {
         if (!line) return;
-        line.style.left = Math.round(left) + 'px';
-        line.style.top = Math.round(top) + 'px';
-        line.style.width = Math.max(0, Math.round(width)) + 'px';
-        line.style.height = Math.max(0, Math.round(height)) + 'px';
-        line.style.backgroundColor = color;
+        var nextLeft = Math.round(left) + 'px';
+        var nextTop = Math.round(top) + 'px';
+        var nextWidth = Math.max(0, Math.round(width)) + 'px';
+        var nextHeight = Math.max(0, Math.round(height)) + 'px';
+        if (line._rtx5LastLeft !== nextLeft) {
+          line._rtx5LastLeft = nextLeft;
+          line.style.left = nextLeft;
+        }
+        if (line._rtx5LastTop !== nextTop) {
+          line._rtx5LastTop = nextTop;
+          line.style.top = nextTop;
+        }
+        if (line._rtx5LastWidth !== nextWidth) {
+          line._rtx5LastWidth = nextWidth;
+          line.style.width = nextWidth;
+        }
+        if (line._rtx5LastHeight !== nextHeight) {
+          line._rtx5LastHeight = nextHeight;
+          line.style.height = nextHeight;
+        }
+        if (line._rtx5LastBg !== color) {
+          line._rtx5LastBg = color;
+          line.style.backgroundColor = color;
+        }
       }
 
       function renderPreviewAxisDividers() {
         if (!window._fullChartParity || !chart || !chartHost) {
-          if (previewAxisDividerLayer) previewAxisDividerLayer.style.display = 'none';
+          if (previewAxisDividerLayer && previewAxisDividerLayer._rtx5Display !== 'none') {
+            previewAxisDividerLayer._rtx5Display = 'none';
+            previewAxisDividerLayer.style.display = 'none';
+          }
+          previewAxisDividerSignature = '';
           return false;
         }
         var metrics = typeof resolvePreviewRightPriceAxisPlotMetrics === 'function'
@@ -166,8 +191,16 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
         var topDividerY = (Number(metrics.plotTop) || 0) + dividerInset;
         var bottomDividerY = Math.max(topDividerY, paneBottom - dividerInset);
         var color = resolvePreviewAxisDividerColor();
+        var nextSignature = [paneRight, paneBottom, topDividerY, bottomDividerY, color].join('|');
+        if (nextSignature === previewAxisDividerSignature && layer._rtx5Display === 'block') {
+          return true;
+        }
+        previewAxisDividerSignature = nextSignature;
 
-        layer.style.display = 'block';
+        if (layer._rtx5Display !== 'block') {
+          layer._rtx5Display = 'block';
+          layer.style.display = 'block';
+        }
         applyPreviewAxisDividerLineStyle(
           previewAxisDividerTop,
           plotLeft,
@@ -206,39 +239,10 @@ export const LIVE_CHART_PREVIEW_AXIS_DIVIDER_SCRIPT = String.raw`
       function installPreviewAxisDividers() {
         clearPreviewAxisDividers();
         if (!window._fullChartParity || !chartHost || !chart) return;
-        var refresh = function() { schedulePreviewAxisDividersRefresh(); };
-        chartHost.addEventListener('pointermove', refresh, true);
-        chartHost.addEventListener('pointerup', refresh, true);
-        chartHost.addEventListener('pointercancel', refresh, true);
-        chartHost.addEventListener('touchmove', refresh, { capture: true, passive: true });
-        chartHost.addEventListener('touchend', refresh, { capture: true, passive: true });
-        chartHost.addEventListener('wheel', refresh, { capture: true, passive: true });
-        var timeScaleApi = null;
-        try {
-          timeScaleApi = typeof chart.timeScale === 'function' ? chart.timeScale() : null;
-          if (
-            timeScaleApi &&
-            typeof timeScaleApi.subscribeVisibleLogicalRangeChange === 'function'
-          ) {
-            timeScaleApi.subscribeVisibleLogicalRangeChange(refresh);
-          }
-        } catch (_error) {}
-        previewAxisDividerDetach = function() {
-          chartHost.removeEventListener('pointermove', refresh, true);
-          chartHost.removeEventListener('pointerup', refresh, true);
-          chartHost.removeEventListener('pointercancel', refresh, true);
-          chartHost.removeEventListener('touchmove', refresh, true);
-          chartHost.removeEventListener('touchend', refresh, true);
-          chartHost.removeEventListener('wheel', refresh, true);
-          try {
-            if (
-              timeScaleApi &&
-              typeof timeScaleApi.unsubscribeVisibleLogicalRangeChange === 'function'
-            ) {
-              timeScaleApi.unsubscribeVisibleLogicalRangeChange(refresh);
-            }
-          } catch (_error) {}
-        };
+        // Static axis dividers only depend on layout dimensions and theme color.
+        // Do NOT bind pointermove/touchmove/wheel/visible-range scroll listeners
+        // that would call getBoundingClientRect() and rewrite DOM on every scroll frame;
+        // resizeChartToHost() and applyPreviewColors() call schedulePreviewAxisDividersRefresh().
         schedulePreviewAxisDividersRefresh();
       }
 

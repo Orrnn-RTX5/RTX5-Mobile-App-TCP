@@ -29,7 +29,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 // Import the live account Zustand store under test.
-import { useLiveAccountState } from './liveAccountState.ts';
+import {
+  clearAllOptimisticCloseShields,
+  clearOptimisticCloseShield,
+  hasActiveOptimisticCloseShield,
+  useLiveAccountState,
+} from './liveAccountState.ts';
 import { noteMarketOrderBurstActivity } from '../api/orders/marketOrderInFlight.ts';
 
 // Test 1: Repeated identical snapshots are a complete no-op and notify zero subscribers.
@@ -243,4 +248,136 @@ test('applyOptimisticCloseBalanceDelta updates balance immediately and zeroes op
   assert.equal(state.margin_free, 243545.65);
   assert.equal(state.margin, 0);
   assert.equal(state.floating, 0);
+});
+
+// Test 9: Non-flat optimistic close updates balance, freed margin, remaining floating, equity, free margin, and margin level at 0ms.
+test('applyOptimisticCloseBalanceDelta updates all 6 metrics at 0ms on non-flat close and flushes through active burst', () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    credit: 100,
+    equity: 10150,
+    margin: 500,
+    margin_free: 9650,
+    margin_level: 2030,
+    floating: 50,
+    publication_token: '00000000000000000200',
+  });
+
+  const observed: Array<{ balance: number; margin: number; equity: number; free: number }> = [];
+  const unsubscribe = useLiveAccountState.subscribe((state) => {
+    observed.push({
+      balance: state.balance,
+      margin: state.margin,
+      equity: state.equity,
+      free: state.margin_free,
+    });
+  });
+
+  try {
+    // Even during an active burst window, optimistic close flushes subscribers synchronously on frame 0.
+    noteMarketOrderBurstActivity(150);
+    useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(30, {
+      remainingOpenPositions: 1,
+      freedMargin: 200,
+      remainingFloating: 20,
+      ticketIds: ['5001'],
+    });
+
+    const state = useLiveAccountState.getState();
+    assert.equal(state.balance, 10030);
+    assert.equal(state.margin, 300);
+    assert.equal(state.floating, 20);
+    assert.equal(state.equity, 10150);
+    assert.equal(state.margin_free, 9850);
+    assert.equal(state.margin_level, 3383.33);
+    assert.equal(observed.length, 1, 'subscribers must receive the close settlement at 0ms without burst lag');
+    assert.deepEqual(observed[0], { balance: 10030, margin: 300, equity: 10150, free: 9850 });
+  } finally {
+    unsubscribe();
+    clearAllOptimisticCloseShields();
+  }
+});
+
+// Test 10: Optimistic-close shield blocks stale WS and non-authoritative REST snapshots until forceAuthoritative arrives.
+test('optimistic-close shield protects metrics from pre-close WS and non-authoritative snapshots until authoritative sync lands', () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    equity: 10040,
+    margin: 250,
+    margin_free: 9790,
+    margin_level: 4016,
+    floating: 40,
+    publication_token: '00000000000000000300',
+  });
+
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(40, {
+    remainingOpenPositions: 0,
+    freedMargin: 250,
+    remainingFloating: 0,
+    ticketIds: ['9001'],
+  });
+  assert.equal(hasActiveOptimisticCloseShield(), true);
+
+  // Stale pre-close WS `metrics_update` (even with higher publication_token) cannot snap Balance or Margin back.
+  useLiveAccountState.getState().updateMetrics({
+    login: 200082,
+    balance: 10000,
+    equity: 10040,
+    margin: 250,
+    margin_free: 9790,
+    margin_level: 4016,
+    floating: 40,
+    publication_token: '00000000000000000301',
+  });
+  let state = useLiveAccountState.getState();
+  assert.equal(state.balance, 10040);
+  assert.equal(state.margin, 0);
+  assert.equal(state.equity, 10040);
+  assert.equal(state.margin_free, 10040);
+
+  // Non-authoritative REST snapshot is also shielded.
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    equity: 10040,
+    margin: 250,
+    margin_free: 9790,
+    margin_level: 4016,
+    floating: 40,
+    publication_token: '00000000000000000302',
+  });
+  state = useLiveAccountState.getState();
+  assert.equal(state.balance, 10040);
+  assert.equal(state.margin, 0);
+
+  // Authoritative post-close REST snapshot clears the shield and commits broker-settled figures.
+  useLiveAccountState.getState().applyMetricsSnapshot(
+    {
+      login: 200082,
+      balance: 10039.85,
+      equity: 10039.85,
+      margin: 0,
+      margin_free: 10039.85,
+      margin_level: 0,
+      floating: 0,
+    },
+    { forceAuthoritative: true },
+  );
+  assert.equal(hasActiveOptimisticCloseShield(), false);
+  state = useLiveAccountState.getState();
+  assert.equal(state.balance, 10039.85);
+  assert.equal(state.equity, 10039.85);
+
+  // Explicit per-ticket shield clearing works cleanly on rollback.
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(-10, {
+    remainingOpenPositions: 0,
+    ticketIds: ['9002'],
+  });
+  assert.equal(hasActiveOptimisticCloseShield(), true);
+  clearOptimisticCloseShield(['9002']);
+  assert.equal(hasActiveOptimisticCloseShield(), false);
 });

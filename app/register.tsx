@@ -173,6 +173,7 @@ import {
   mergeAccountEnvironment,
   type AccountEnvironmentSource,
 } from '../src/domain/accountType';
+import { FONT_SIZE, FONT_WEIGHT } from '../src/ui/theme/typography';
 
 // Union type listing every text field whose vertical Y position is tracked for keyboard auto-scrolling.
 type RegisterFieldKey =
@@ -1268,7 +1269,7 @@ function LegacyRegisterScreen() {
                   <Ionicons name="mail-outline" size={21} color={fieldIconColor} style={styles.inputRowIcon} />
                   <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
                     {autofillReset.isFieldShielded('email') ? (
-                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: fieldPlaceholderColor, fontSize: 16, fontWeight: '500' }}>
+                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: fieldPlaceholderColor, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium }}>
                         {t('Enter email address')}
                       </Text>
                     ) : null}
@@ -1685,9 +1686,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     headerTitle: {
       color: T.text,
       flex: 1,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textAlign: 'center',
       paddingHorizontal: 12,
@@ -1754,14 +1755,14 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Bold 13px title inside `inlineStatus`.
     inlineStatusTitle: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Secondary 11px description inside `inlineStatus`.
     inlineStatusText: {
       color: T.textSub,
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
       marginTop: 2,
     },
@@ -1780,8 +1781,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // White 12px label inside `inlineRetryBtn`.
     inlineRetryBtnText: {
       color: '#ffffff',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Centered empty/error state gate card style.
@@ -1813,8 +1814,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Bold 16px heading inside `statusGate`.
     statusGateTitle: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
       marginTop: 10,
     },
@@ -1822,7 +1823,7 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Muted 13px body copy inside `statusGate`.
     statusGateText: {
       color: T.textSub,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
       textAlign: 'center',
       marginTop: 8,
@@ -1848,8 +1849,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // White 14px semi-bold label inside `retryBtn`.
     retryBtnText: {
       color: '#ffffff',
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Outer spacing wrapper for an inline group selector card.
@@ -1901,8 +1902,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Small 11px uppercase section label above group name.
     groupSectionLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
@@ -1910,8 +1911,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Bold 14px subtitle displaying active group summary.
     groupSectionSubtitle: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
     },
 
@@ -1924,8 +1925,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       textAlign: 'center',
       textAlignVertical: 'center',
       color: T.text,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       backgroundColor: isDark ? raisedSurface : 'rgba(148,163,184,0.14)',
     },
 
@@ -1948,8 +1949,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Muted 12px loading label inside `groupLoadingOption`.
     groupLoadingText: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Individual selectable group row style.
@@ -2003,14 +2004,14 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     groupOptionName: {
       color: T.text,
       flex: 1,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Secondary 12px currency/leverage description under `groupOptionName`.
     groupOptionDescription: {
       color: T.textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
       marginTop: 3,
     },
@@ -2026,8 +2027,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Uppercase 10px accent label inside `groupSelectedPill`.
     groupSelectedPillText: {
       color: T.accent,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
@@ -2044,8 +2045,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Uppercase 11px section heading style for grouped form cards.
     formSectionTitle: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
       marginTop: 14,
@@ -2082,9 +2083,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Semi-bold 14px field label placed above each `inputShell`.
     inputLabel: {
       color: heroTitleColor,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 6,
       letterSpacing: 0,
     },
@@ -2092,9 +2093,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Muted "(optional)" inline suffix inside `inputLabel`.
     inputOptionalLabel: {
       color: secondaryText,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Rounded 48px-tall bordered box wrapping each field's icon, control/input, and trailing icon.
@@ -2132,8 +2133,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Semi-bold 14px dial-code label inside `phoneCodeButton`.
     phoneCodeText: {
       color: fieldText,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       includeFontPadding: false,
     },
 
@@ -2149,8 +2150,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       flex: 1,
       minWidth: 0,
       color: fieldText,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.regular,
       padding: 0,
       paddingHorizontal: 0,
       margin: 0,
@@ -2170,8 +2171,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     readonlyValue: {
       flex: 1,
       color: fieldText,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'right',
       includeFontPadding: false,
     },
@@ -2213,9 +2214,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // 12px caption below the strength bars ("Password strength: Strong/Medium/Weak").
     passwordStrengthText: {
       color: mutedText,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Responsive 2-column row for Currency and Leverage (switches to 1 column on narrow screens or high fontScale).
@@ -2237,8 +2238,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     selectValue: {
       flex: 1,
       color: fieldText,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       includeFontPadding: false,
     },
 
@@ -2251,18 +2252,18 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Primary 14px semi-bold line inside `originBrokerValueStack`.
     originBrokerPrimaryValue: {
       color: fieldText,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 17,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       includeFontPadding: false,
     },
 
     // Secondary 12px muted line inside `originBrokerValueStack`.
     originBrokerSecondaryValue: {
       color: secondaryText,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 15,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       includeFontPadding: false,
       marginTop: 2,
     },
@@ -2285,8 +2286,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     demoTypeText: {
       flex: 1,
       color: fieldText,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     // Horizontal row aligning the Terms & Privacy checkbox square beside the legal consent text.
@@ -2319,15 +2320,15 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     termsText: {
       flex: 1,
       color: secondaryText,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 20,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Highlighted semi-bold blue text for tappable "Terms and Conditions" and "Privacy Policy" links.
     linkText: {
       color: primaryBlue,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Outer shadow-casting button container for "Register a demo account".
@@ -2378,8 +2379,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       flexShrink: 1,
       textAlign: 'center',
       color: '#ffffff',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -2394,14 +2395,14 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Muted 14px prompt text inside `loginPromptContainer`.
     loginPromptText: {
       color: T.textSub,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
     },
 
     // Accent 14px semi-bold link text inside `loginPromptContainer`.
     loginLinkText: {
       color: T.accent,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
   });
 }

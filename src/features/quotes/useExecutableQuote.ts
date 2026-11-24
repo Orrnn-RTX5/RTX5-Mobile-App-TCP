@@ -39,6 +39,7 @@ import {
   useLiveQuoteSubscription,
 } from './useLiveQuotes';
 import { isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import type { LiveQuoteSnapshot } from './liveQuoteSnapshot';
 
 // Turns a value into a positive price number, or undefined when it is not a usable price.
@@ -128,19 +129,21 @@ export function useExecutableQuote(
   // The current time, remembered by the hook. useState = a value the hook remembers; changing it
   // redraws the component.
   const [now, setNow] = useState(() => Date.now());
+  const appForeground = useAppForeground();
+  const isClockActive = active && appForeground;
 
-  // Every second, update the time so a price that gets too old disables the buttons even when no
-  // new tick arrives. useEffect = runs after drawing and again when "active" changes; the function
-  // it returns stops the timer.
+  // Every second while focused and foregrounded, update the time so a price that gets too old
+  // disables the buttons even when no new tick arrives.
   useEffect(() => {
-    // Hidden screen: no clock.
-    if (!active) return;
+    // Hidden screen or backgrounded app: no 1s clock.
+    if (!isClockActive) return;
+    setNow(Date.now());
     const timer = setInterval(() => {
       if (isAndroidKeyboardGlidePaused()) return;
       setNow(Date.now());
     }, 1_000);
     return () => clearInterval(timer);
-  }, [active]);
+  }, [isClockActive]);
 
   // Convert the snapshot only when it changes. useMemo = remembers a calculated value until its
   // inputs change.

@@ -20,6 +20,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { useThemeMode } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme, type ThemeColors } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props defining the preview header copy, icon glyph, and optional back button handler.
 type SettingsRouteLaunchPreviewProps = {
@@ -140,17 +141,17 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     title: {
       color: T.text,
-      fontSize: 18,
+      fontSize: FONT_SIZE.title,
       lineHeight: 24,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     subtitle: {
       color: T.textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 1,
     },

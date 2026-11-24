@@ -30,6 +30,33 @@ import {
   isAndroidKeyboardGlidePaused,
 } from '../ui/components/androidKeyboardGlideState';
 
+type IosScrollPauseModule = {
+  isIosScrollPaused: () => boolean;
+  subscribeIosScrollPause: (listener: (paused: boolean) => void) => () => void;
+};
+
+let cachedIosScrollPause: IosScrollPauseModule | null | undefined;
+function getIosScrollPause(): IosScrollPauseModule | null {
+  if (cachedIosScrollPause !== undefined) {
+    return cachedIosScrollPause;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('../utils/iosScrollPauseState') as Partial<IosScrollPauseModule>;
+    cachedIosScrollPause =
+      typeof mod?.isIosScrollPaused === 'function' && typeof mod?.subscribeIosScrollPause === 'function'
+        ? (mod as IosScrollPauseModule)
+        : null;
+  } catch {
+    cachedIosScrollPause = null;
+  }
+  return cachedIosScrollPause;
+}
+
+function isIosScrollBusy(): boolean {
+  return getIosScrollPause()?.isIosScrollPaused() === true;
+}
+
 // Minimal Zustand store interface required to wrap subscriber notifications.
 type StoreApi<S> = {
   getState: () => S;
@@ -61,13 +88,18 @@ export function installBurstCoalescedSubscribe<S>(
   let deferredPrevState: S | null = null;
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;
   let burstUnsubscribe: (() => void) | null = null;
+  let iosScrollUnsubscribe: (() => void) | null = null;
   let deferStartedAtMs = 0;
 
-  // Unsubscribes from the market-order burst watcher when no flush is pending.
+  // Unsubscribes from burst and iOS scroll-pause watchers when no flush is pending.
   const clearWakeup = () => {
     if (burstUnsubscribe) {
       burstUnsubscribe();
       burstUnsubscribe = null;
+    }
+    if (iosScrollUnsubscribe) {
+      iosScrollUnsubscribe();
+      iosScrollUnsubscribe = null;
     }
   };
 
@@ -90,14 +122,27 @@ export function installBurstCoalescedSubscribe<S>(
       return;
     }
 
-    // If a burst or Android keyboard glide is still active and we have not hit the safety cap, snooze briefly.
+    // If a burst, Android keyboard glide, or iOS scroll is still active and we have not hit the safety cap, snooze briefly.
     if (
       deferStartedAtMs > 0 &&
-      (isMarketOrderBurstActive() || isAndroidKeyboardGlidePaused()) &&
+      (isMarketOrderBurstActive() || isAndroidKeyboardGlidePaused() || isIosScrollBusy()) &&
       Date.now() - deferStartedAtMs < maxDeferMs
     ) {
       if (isAndroidKeyboardGlidePaused()) {
         deferUntilAndroidKeyboardGlideSettled(flush);
+      }
+      if (isIosScrollBusy() && !iosScrollUnsubscribe) {
+        const iosScrollPause = getIosScrollPause();
+        if (iosScrollPause) {
+          iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+            if (!paused) {
+              iosScrollUnsubscribe?.();
+              iosScrollUnsubscribe = null;
+              clearTimer();
+              flush();
+            }
+          });
+        }
       }
       const nextDelayMs = isMarketOrderBurstActive()
         ? Math.max(80, Math.min(250, getMarketOrderBurstRemainingMs() + 50))
@@ -131,17 +176,37 @@ export function installBurstCoalescedSubscribe<S>(
 
     const marketBusy = isMarketOrderBurstActive();
     const keyboardBusy = isAndroidKeyboardGlidePaused();
-    const busy = marketBusy || keyboardBusy;
+    const iosScrollBusy = isIosScrollBusy();
+    const busy = marketBusy || keyboardBusy || iosScrollBusy;
     if (marketBusy && !burstUnsubscribe) {
       burstUnsubscribe = subscribeMarketOrderBurst(() => {
         if (!isMarketOrderBurstActive()) {
-          clearWakeup();
+          burstUnsubscribe?.();
+          burstUnsubscribe = null;
           clearTimer();
           flush();
         }
       });
-    } else if (!marketBusy) {
-      clearWakeup();
+    } else if (!marketBusy && burstUnsubscribe) {
+      burstUnsubscribe();
+      burstUnsubscribe = null;
+    }
+
+    if (iosScrollBusy && !iosScrollUnsubscribe) {
+      const iosScrollPause = getIosScrollPause();
+      if (iosScrollPause) {
+        iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+          if (!paused) {
+            iosScrollUnsubscribe?.();
+            iosScrollUnsubscribe = null;
+            clearTimer();
+            flush();
+          }
+        });
+      }
+    } else if (!iosScrollBusy && iosScrollUnsubscribe) {
+      iosScrollUnsubscribe();
+      iosScrollUnsubscribe = null;
     }
 
     if (keyboardBusy) {
@@ -155,7 +220,7 @@ export function installBurstCoalescedSubscribe<S>(
     clearTimer();
     const delayMs = marketBusy
       ? Math.max(fallbackMs, getMarketOrderBurstRemainingMs() + 50)
-      : keyboardBusy
+      : keyboardBusy || iosScrollBusy
         ? Math.min(fallbackMs, 480)
         : 0;
     notifyTimer = setTimeout(flush, delayMs);
@@ -163,13 +228,14 @@ export function installBurstCoalescedSubscribe<S>(
   };
 
   // Intercept every raw Zustand update: defer while a market-order burst, an
-  // active Android keyboard glide, or a custom deferral predicate is active,
-  // otherwise forward synchronously right away.
+  // active Android keyboard glide, an active iOS scroll deceleration, or a
+  // custom deferral predicate is active, otherwise forward synchronously right away.
   const rawSubscribe = api.subscribe;
   rawSubscribe((state, prevState) => {
     if (
       isMarketOrderBurstActive() ||
       isAndroidKeyboardGlidePaused() ||
+      isIosScrollBusy() ||
       options.isDeferred?.(state, prevState)
     ) {
       if (!deferredPrevState) {
@@ -219,10 +285,14 @@ export function installBurstCoalescedSubscribe<S>(
  */
 export function installAndroidKeyboardGlideCoalescedSubscribe<S>(
   api: StoreApi<S>,
+  options: { maxDeferMs?: number } = {},
 ): BurstCoalescedSubscribeController {
+  const maxDeferMs = Math.max(500, options.maxDeferMs ?? 1200);
   const listeners = new Set<(state: S, prevState: S) => void>();
   let deferredPrevState: S | null = null;
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  let iosScrollUnsubscribe: (() => void) | null = null;
+  let deferStartedAtMs = 0;
 
   const clearTimer = () => {
     if (notifyTimer) {
@@ -231,18 +301,48 @@ export function installAndroidKeyboardGlideCoalescedSubscribe<S>(
     }
   };
 
+  const clearIosScrollWakeup = () => {
+    if (iosScrollUnsubscribe) {
+      iosScrollUnsubscribe();
+      iosScrollUnsubscribe = null;
+    }
+  };
+
   const flush = () => {
     clearTimer();
     const prevState = deferredPrevState;
     if (!prevState) {
+      clearIosScrollWakeup();
+      deferStartedAtMs = 0;
       return;
     }
-    if (isAndroidKeyboardGlidePaused()) {
-      deferUntilAndroidKeyboardGlideSettled(flush);
-      notifyTimer = setTimeout(flush, 150);
+    if (
+      deferStartedAtMs > 0 &&
+      (isAndroidKeyboardGlidePaused() || isIosScrollBusy()) &&
+      Date.now() - deferStartedAtMs < maxDeferMs
+    ) {
+      if (isAndroidKeyboardGlidePaused()) {
+        deferUntilAndroidKeyboardGlideSettled(flush);
+      }
+      if (isIosScrollBusy() && !iosScrollUnsubscribe) {
+        const iosScrollPause = getIosScrollPause();
+        if (iosScrollPause) {
+          iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+            if (!paused) {
+              clearIosScrollWakeup();
+              clearTimer();
+              flush();
+            }
+          });
+        }
+      }
+      const remainingMs = Math.max(16, maxDeferMs - (Date.now() - deferStartedAtMs));
+      notifyTimer = setTimeout(flush, Math.min(150, remainingMs));
       (notifyTimer as { unref?: () => void }).unref?.();
       return;
     }
+    clearIosScrollWakeup();
+    deferStartedAtMs = 0;
     deferredPrevState = null;
     const latestState = api.getState();
     listeners.forEach((listener) => {
@@ -256,19 +356,42 @@ export function installAndroidKeyboardGlideCoalescedSubscribe<S>(
 
   const rawSubscribe = api.subscribe;
   rawSubscribe((state, prevState) => {
-    if (isAndroidKeyboardGlidePaused()) {
-      if (!deferredPrevState) {
-        deferredPrevState = prevState;
+    if (isAndroidKeyboardGlidePaused() || isIosScrollBusy()) {
+      const now = Date.now();
+      if (deferStartedAtMs === 0) {
+        deferStartedAtMs = now;
       }
-      deferUntilAndroidKeyboardGlideSettled(flush);
-      if (!notifyTimer) {
-        notifyTimer = setTimeout(flush, 500);
-        (notifyTimer as { unref?: () => void }).unref?.();
+      if (now - deferStartedAtMs < maxDeferMs) {
+        if (!deferredPrevState) {
+          deferredPrevState = prevState;
+        }
+        if (isAndroidKeyboardGlidePaused()) {
+          deferUntilAndroidKeyboardGlideSettled(flush);
+        }
+        if (isIosScrollBusy() && !iosScrollUnsubscribe) {
+          const iosScrollPause = getIosScrollPause();
+          if (iosScrollPause) {
+            iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+              if (!paused) {
+                clearIosScrollWakeup();
+                clearTimer();
+                flush();
+              }
+            });
+          }
+        }
+        if (!notifyTimer) {
+          const remainingMs = Math.max(16, maxDeferMs - (now - deferStartedAtMs));
+          notifyTimer = setTimeout(flush, Math.min(500, remainingMs));
+          (notifyTimer as { unref?: () => void }).unref?.();
+        }
+        return;
       }
-      return;
     }
 
     clearTimer();
+    clearIosScrollWakeup();
+    deferStartedAtMs = 0;
     const effectivePrevState = deferredPrevState ?? prevState;
     deferredPrevState = null;
     listeners.forEach((listener) => {
@@ -286,6 +409,8 @@ export function installAndroidKeyboardGlideCoalescedSubscribe<S>(
   return {
     reset() {
       clearTimer();
+      clearIosScrollWakeup();
+      deferStartedAtMs = 0;
       deferredPrevState = null;
     },
   };

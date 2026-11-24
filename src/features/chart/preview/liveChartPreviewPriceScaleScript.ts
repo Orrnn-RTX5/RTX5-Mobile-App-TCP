@@ -1155,16 +1155,34 @@ export const LIVE_CHART_PREVIEW_PRICE_SCALE_SCRIPT = String.raw`
             : undefined;
           onPreviewPriceScaleInputEnd(event, true, remainingPointers);
         };
+        var onTouchMoveGuard = function(event) {
+          // On iOS WKWebView, PointerEvents and TouchEvents fire in parallel.
+          // Lightweight Charts listens to touchmove, so explicitly block single-finger
+          // touchmove while our custom 2D body pan or right-axis drag owns the gesture.
+          if (
+            event &&
+            (!event.touches || event.touches.length <= 1) &&
+            (previewPriceScaleAxisGesture || previewPriceScaleBodyPan)
+          ) {
+            stopPreviewPriceScaleEvent(event);
+          }
+        };
         var listenerOptions = { capture: true, passive: false };
         chartHost.addEventListener(startEvent, onStart, listenerOptions);
         chartHost.addEventListener(moveEvent, onMove, listenerOptions);
         chartHost.addEventListener(endEvent, onEnd, listenerOptions);
         chartHost.addEventListener(cancelEvent, onCancel, listenerOptions);
+        if (usePointerEvents) {
+          chartHost.addEventListener('touchmove', onTouchMoveGuard, listenerOptions);
+        }
         previewPriceScaleDetachListeners = function() {
           try { chartHost.removeEventListener(startEvent, onStart, listenerOptions); } catch (_error) {}
           try { chartHost.removeEventListener(moveEvent, onMove, listenerOptions); } catch (_error) {}
           try { chartHost.removeEventListener(endEvent, onEnd, listenerOptions); } catch (_error) {}
           try { chartHost.removeEventListener(cancelEvent, onCancel, listenerOptions); } catch (_error) {}
+          if (usePointerEvents) {
+            try { chartHost.removeEventListener('touchmove', onTouchMoveGuard, listenerOptions); } catch (_error) {}
+          }
           previewPriceScaleDetachListeners = null;
           previewPriceScaleActivePointerIds = Object.create(null);
           previewPriceScaleActivePointerCoords = Object.create(null);

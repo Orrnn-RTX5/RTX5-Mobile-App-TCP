@@ -28,6 +28,8 @@ import { useTranslation } from '../../../i18n/useTranslation';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../../utils/backendDailyChange';
 import { isAndroidKeyboardGlidePaused } from '../../../ui/components/androidKeyboardGlideState';
+import { useAppForeground } from '../../../hooks/useAppForeground';
+import { FONT_WEIGHT } from '../../../ui/theme/typography';
 
 
 
@@ -64,7 +66,7 @@ export const LivePriceHeader = React.memo(({ styles, displayDecimals, priceSourc
   if (currentPrice === null) {
     return (
       <View style={styles.priceSection}>
-        <Text style={[styles.livePriceText, { fontWeight: '700', opacity: 0.9 }]}>---</Text>
+        <Text style={[styles.livePriceText, { fontWeight: FONT_WEIGHT.uiSemibold, opacity: 0.9 }]}>---</Text>
       </View>
     );
   }
@@ -143,16 +145,19 @@ export const LiveQuotePairHeader = React.memo(({ bid, ask, changePct, styles, di
  * when not active.
  */
 export const LiveClock = React.memo(({ styles, active = true }: { styles: Record<string, StyleProp<TextStyle>>; active?: boolean }) => {
+  const appForeground = useAppForeground();
+  const clockActive = active && appForeground;
+
   // The time text on screen. useState = a value the screen remembers; changing it redraws the
   // screen.
   const [timeStr, setTimeStr] = useState('');
 
-  // Start a one-second timer while active; stop it when the clock goes away or becomes inactive.
+  // Start a one-second timer while active and foregrounded; stop it when hidden or backgrounded.
   // useEffect = runs after the screen is drawn and again when the listed values change; the
   // function it returns cleans up.
   useEffect(() => {
-    // The screen is in the background: do not tick.
-    if (!active) {
+    // The screen is hidden or app is in the background: do not tick.
+    if (!clockActive) {
       return;
     }
 
@@ -184,7 +189,7 @@ export const LiveClock = React.memo(({ styles, active = true }: { styles: Record
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [active]);
+  }, [clockActive]);
 
   // The clock text, moved a little to the left to line up with the header.
   return (

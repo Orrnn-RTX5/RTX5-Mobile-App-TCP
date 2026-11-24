@@ -403,7 +403,7 @@ test('accounts screen uses broker branding and opens long-press delete for other
   assert.match(activeCard, /<BrokerLogoAvatar[\s\S]*logoUri=\{activeBrokerLogoUrl\}/);
 
   // Cut out the code that draws one row of the other accounts.
-  const otherRowStart = source.indexOf('renderItem={({ item: row }) => {');
+  const otherRowStart = source.indexOf('const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow');
   const otherRowEnd = source.indexOf('{isExpanded && (', otherRowStart);
   const otherRow = source.slice(otherRowStart, otherRowEnd);
 
@@ -426,7 +426,8 @@ test('accounts screen uses broker branding and opens long-press delete for other
   assert.match(otherRow, /color: environmentBadge\.color/);
 
   // A long press opens the options menu of that row.
-  assert.match(otherRow, /onLongPress=\{\(\) => openOtherAccountOptions\(row\)\}/);
+  assert.match(otherRow, /onLongPress=\{\(\) => (?:openOtherAccountOptions|onOpenOptions)\(row\)\}/);
+  assert.match(source, /onOpenOptions=\{(?:openOtherAccountOptions|onOpenOtherAccountOptions)\}/);
 
   // There must be no separate delete button on the row.
   assert.doesNotMatch(otherRow, /secondaryDeleteButton/);

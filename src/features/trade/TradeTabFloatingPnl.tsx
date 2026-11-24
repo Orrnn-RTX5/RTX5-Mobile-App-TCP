@@ -26,16 +26,20 @@
  * this badge must never become a background churn source for the Chart tab.
  */
 import { useTheme } from '../../ui/theme/useTheme';
-import React, { createContext, useContext, useMemo } from 'react';
-import { Text, type StyleProp, type TextStyle } from 'react-native';
+import React, { createContext, useContext, useMemo, useRef } from 'react';
+import { Platform, Text, type StyleProp, type TextStyle } from 'react-native';
 import { useShallow } from 'zustand/shallow';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import { usePositionsState } from '../../state/positionsState';
 import { dedupePositionsById } from '../../state/positionsState.helpers';
 import { isRenderablePositionSymbol } from '../../state/positionsMapper';
 import { useResolvedTradingLogin } from '../../state/tradingLogin';
+import { getLatestLiveSymbolQuote } from '../../query/websocket';
 import { fmt } from '../../utils/format';
+import { resolveLivePositionPnl } from './livePositionMetrics';
 import { useTradeLiveAccountSummary } from './TradeScreen/SummaryHeader';
 import { BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER } from '../../ui/layout/bottomTabBar';
+import { FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Loss highlight color and 500ms quote-commit throttle to keep the global tab bar lightweight.
 const TAB_PNL_DOWN_COLOR = '#F23645';
@@ -49,6 +53,8 @@ const TradeTabFloatingPnlContext = createContext<number | null>(null);
 // subscriptions, per-symbol quote listeners, or position/P&L calculations.
 // The unchanged children keep quote updates below the native opacity layers.
 export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children: React.ReactNode }) => {
+  const appForeground = useAppForeground();
+
   // Read open positions and hydrated login together using a shallow selector.
   const { positions, hydratedLogin } = usePositionsState(
     useShallow((state) => ({
@@ -65,19 +71,45 @@ export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children:
     [positions],
   );
 
-  // Subscribe to the throttled live account summary so tab-bar updates stay gentle on CPU.
+  // Recompute immediately from the latest symbol quotes whenever positions are opened, closed,
+  // or resized so the tab-bar P/L updates at 0ms instead of lagging behind the 500ms quote throttle.
+  const positionsStructureKey = useMemo(
+    () => renderablePositions.map((position) => `${position.id}:${position.volume}`).join('|'),
+    [renderablePositions],
+  );
+  const prevPositionsStructureKeyRef = React.useRef(positionsStructureKey);
+  const immediateQuoteUntilRef = React.useRef(0);
+  if (prevPositionsStructureKeyRef.current !== positionsStructureKey) {
+    prevPositionsStructureKeyRef.current = positionsStructureKey;
+    immediateQuoteUntilRef.current = Date.now() + TAB_PNL_QUOTE_COMMIT_INTERVAL_MS;
+  }
+
+  const immediateFloating = useMemo(() => {
+    if (renderablePositions.length === 0) return null;
+    return renderablePositions.reduce(
+      (sum, position) => sum + resolveLivePositionPnl(position, getLatestLiveSymbolQuote(position.symbol)),
+      0,
+    );
+  }, [positionsStructureKey, renderablePositions]);
+
+  // Subscribe to the throttled live account summary only while foregrounded with open positions.
   const account = useTradeLiveAccountSummary({
     positions: renderablePositions,
     hydratedLogin,
     resolvedLogin,
-    active: true,
+    active: appForeground && renderablePositions.length > 0,
     quoteCommitIntervalMs: TAB_PNL_QUOTE_COMMIT_INTERVAL_MS,
   });
 
-  // Expose `null` when flat (restoring "Trade"), or the finite floating P/L when positions exist.
+  // Expose `null` when flat (restoring "Trade"), immediate P/L right after structural changes,
+  // or the finite throttled floating P/L during steady-state ticks.
+  const useImmediateQuoteFloating =
+    renderablePositions.length > 0 && Date.now() <= immediateQuoteUntilRef.current;
   const floating = renderablePositions.length === 0
     ? null
-    : Number.isFinite(account.floating) ? account.floating : 0;
+    : useImmediateQuoteFloating && immediateFloating !== null && Number.isFinite(immediateFloating)
+      ? immediateFloating
+      : Number.isFinite(account.floating) ? account.floating : 0;
 
   return (
     <TradeTabFloatingPnlContext.Provider value={floating}>
@@ -91,6 +123,7 @@ export const TradeTabFloatingPnl = React.memo(({
   fallbackLabel,
   fallbackColor,
   labelStyle,
+  hiddenLayer = false,
 }: {
   /** The normal tab label text ("Trade") shown when no positions are open. */
   fallbackLabel: string;
@@ -100,17 +133,33 @@ export const TradeTabFloatingPnl = React.memo(({
 
   /** Base tab-label typography so both states align with the other tabs. */
   labelStyle?: StyleProp<TextStyle>;
+
+  /** When true on iOS (opacity-0 inactive/active mirror layer), hold the last
+   *  committed P/L string so live ticks do not trigger duplicate Fabric text
+   *  commits on the invisible layer while preserving instant non-blank reveal. */
+  hiddenLayer?: boolean;
 }) => {
   const floating = useContext(TradeTabFloatingPnlContext);
-  const T = useTheme({ active: floating !== null });
+  const displayedFloatingRef = useRef<number | null>(floating);
+  if (
+    Platform.OS !== 'ios' ||
+    !hiddenLayer ||
+    floating === null ||
+    displayedFloatingRef.current === null
+  ) {
+    displayedFloatingRef.current = floating;
+  }
+  const effectiveFloating = displayedFloatingRef.current;
+  const T = useTheme({ active: effectiveFloating !== null });
 
   // When no open trades exist, show the standard tab label ("Trade").
-  if (floating === null) {
+  if (effectiveFloating === null) {
     return (
       <Text
         maxFontSizeMultiplier={BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER}
         numberOfLines={1}
-        adjustsFontSizeToFit
+        ellipsizeMode="tail"
+        adjustsFontSizeToFit={Platform.OS !== 'ios' || fallbackLabel.length > 9}
         minimumFontScale={0.72}
         style={[labelStyle, { color: fallbackColor }]}
       >
@@ -119,23 +168,28 @@ export const TradeTabFloatingPnl = React.memo(({
     );
   }
 
+  const pnlText = fmt.pnlPrecise(effectiveFloating);
+
   // Otherwise render the live P/L formatted with tabular digits so numbers do not jitter horizontally.
+  // On iOS, skip `adjustsFontSizeToFit` for normal-length values to avoid CoreText
+  // binary-search layout passes on every tick inside the floating Liquid Glass tab bar.
   return (
     <Text
       maxFontSizeMultiplier={BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER}
       numberOfLines={1}
-      adjustsFontSizeToFit
+      ellipsizeMode="tail"
+      adjustsFontSizeToFit={Platform.OS !== 'ios' || pnlText.length > 9}
       minimumFontScale={0.72}
       style={[
         labelStyle,
         {
-          color: floating >= 0 ? T.trading.profit : TAB_PNL_DOWN_COLOR,
-          fontWeight: '700',
+          color: effectiveFloating >= 0 ? T.trading.profit : TAB_PNL_DOWN_COLOR,
+          fontWeight: FONT_WEIGHT.uiSemibold,
           fontVariant: ['tabular-nums'],
         },
       ]}
     >
-      {fmt.pnlPrecise(floating)}
+      {pnlText}
     </Text>
   );
 });

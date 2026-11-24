@@ -32,6 +32,7 @@ import { ActivityIndicator, StyleSheet, Text, View, ScrollView, Platform } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Inputs from the parent screen:
 // - visible: show or hide the sheet.
@@ -196,7 +197,15 @@ export function ChartTradingHoursModal({ visible, onClose, sessions, isLoading }
       <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
 
       {/* The white / dark sheet with rounded top corners. */}
-      <View style={styles.modalContainer}>
+      <View
+        style={[
+          styles.modalContainer,
+          Platform.OS === 'ios' && {
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+        ]}
+      >
         {/* Drag Handle */}
         <View style={styles.dragHandleContainer}>
           <View style={styles.dragHandle} />
@@ -268,6 +277,9 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // The sheet: rounded top corners, at most 90% of the screen height.
     modalContainer: {
+      width: '100%',
+      maxWidth: 520,
+      alignSelf: 'center',
       backgroundColor: isDark ? T.bg : '#FFFFFF',
       borderTopLeftRadius: 20,
       borderTopRightRadius: 20,
@@ -294,8 +306,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     modalTitle: {
-      fontSize: 22,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       color: T.text,
       marginBottom: 24,
     },
@@ -331,14 +343,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Switch text: grey normally, darker and bolder when chosen.
     segmentText: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: T.textMuted,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     segmentTextActive: {
       color: T.text,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Space around the loading spinner, and padding at the end of the list.
@@ -361,16 +373,16 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Day name text.
     dayText: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: T.text,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Hours text: grey, right-aligned, and it may wrap when a day has several periods.
     hoursText: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: T.textMuted,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       textAlign: 'right',
       flexShrink: 1,
       marginLeft: 16,

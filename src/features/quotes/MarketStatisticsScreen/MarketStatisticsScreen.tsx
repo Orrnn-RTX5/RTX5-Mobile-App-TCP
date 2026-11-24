@@ -560,7 +560,13 @@ export function MarketStatisticsInteractiveContent({
     <View style={styles.root}>
       {/* Top bar, below the status bar: back arrow, centered title, and an empty box that keeps the
           title centered. */}
-      <View style={[styles.headerContainer, { paddingTop: insets.top }]}>
+      <View
+        style={[
+          styles.headerContainer,
+          { paddingTop: insets.top },
+          Platform.OS === 'ios' && { paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
+      >
         <View style={styles.headerRow}>
           {/* Back button. Reacts on touch-down for speed, with a larger touch area. */}
           <Pressable
@@ -588,7 +594,10 @@ export function MarketStatisticsInteractiveContent({
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
-        style={styles.scrollView}
+        style={[
+          styles.scrollView,
+          Platform.OS === 'ios' && { paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 28 }]}
         showsVerticalScrollIndicator={false}
       >

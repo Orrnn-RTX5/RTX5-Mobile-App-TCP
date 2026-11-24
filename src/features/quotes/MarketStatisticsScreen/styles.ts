@@ -18,6 +18,7 @@
 // React Native's style helper and the theme color type.
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * Builds all styles for a theme. T = the theme colors, isDark = dark mode on.
@@ -75,8 +76,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Title text.
     headerTitle: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -147,8 +148,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Symbol text (big and bold).
     symbolText: {
       color: T.text,
-      fontSize: 20,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -156,16 +157,16 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     instrumentName: {
       marginTop: 2,
       color: T.textSub,
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Small grey upper-case "Category / Sector" line.
     instrumentDescriptor: {
       marginTop: 3,
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -191,8 +192,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
 
     // Chip text.
     marketChipText: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -229,16 +230,16 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
 
     // BID/ASK label text.
     quoteLabel: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
     },
 
     // Big price text; tabular digits keep every digit the same width so the price does not jump.
     quoteValue: {
       color: T.text,
-      fontSize: 24,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.hero,
+      fontWeight: FONT_WEIGHT.bold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -255,8 +256,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case "LOW"/"HIGH" labels.
     quoteMetaLabel: {
       color: T.textMuted,
-      fontSize: 10,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -264,16 +265,16 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Low/high values.
     quoteMetaValue: {
       color: T.textSub,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
     // The faded "/" between low and high.
     quoteMetaDivider: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       opacity: 0.6,
     },
 
@@ -304,8 +305,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case label of a strip item.
     changeLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -314,8 +315,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     changeValue: {
       marginTop: 3,
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -370,8 +371,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Upper-case panel title.
     sectionTitle: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -379,8 +380,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Small grey text on the right of the header (for example "Realtime").
     sectionMeta: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -421,8 +422,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Row label text.
     statLabel: {
       color: T.textSub,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -430,8 +431,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     statValue: {
       maxWidth: '52%',
       color: T.text,
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       textAlign: 'right',
       letterSpacing: 0,
@@ -475,8 +476,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case cell label.
     overviewLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -484,8 +485,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Cell value with equal-width digits.
     overviewValue: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -536,8 +537,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case label above each value.
     rangeLabelSmall: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textTransform: 'uppercase',
       marginBottom: 5,
@@ -546,8 +547,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // The value under each label.
     rangeLabelValue: {
       color: T.text,
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -618,8 +619,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     // Percent text with a fixed width so the bar does not move when the numbers change.
     sentimentPct: {
       width: 44,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -652,8 +653,8 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
 
     // BUYERS / SELLERS label text.
     sentimentLabel: {
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0.4,
     },
   });

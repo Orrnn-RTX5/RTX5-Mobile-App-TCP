@@ -10,12 +10,21 @@
 // that draws the chart). It draws nothing itself. Used by: ChartScreen.native.tsx.
 // =============================================================================
 
-// Imports: React, the quote data type, the live price hook, and the shared positions store.
-import React, { useLayoutEffect } from 'react';
+// Imports: React, Platform, the quote data type, the live price hook, interaction lifecycle,
+// and the shared positions store.
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import { Platform } from 'react-native';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../../query/websocket';
 import { usePositionsState } from '../../../state/positionsState';
+import { interactionLifecycle } from '../../../utils/interactionLifecycle';
+import { isIosScrollPaused, subscribeIosScrollPause } from '../../../utils/iosScrollPauseState';
 import { normalizeChartOverlaySymbol } from '../chartOverlays/symbolUtils';
+
+// Smooth live P/L push cadence: caps WebView injectJavaScript frequency (~8Hz) so high-rate
+// quote bursts never flood iOS WKWebView's bridge during active chart scrolling/momentum while
+// remaining crisp and real-time at rest.
+const CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS = Platform.OS === 'ios' ? 120 : 80;
 
 /**
  * The price data passed to the chart screen. Any field may be missing.
@@ -43,8 +52,7 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     symbol,
     onQuote,
   }: ChartTradeOverlayLiveBridgeProps) {
-    // Subscribe to the live price of the symbol. The zero means: give every new price at once,
-    // with no waiting to group several prices together.
+    // Subscribe to the live price of the symbol and coalesce/throttle WebView bridge pushes below.
     const liveQuote = useLiveSymbolQuote(symbol, active, 0);
 
     // Build a short signature from every open position on this symbol (matching broker suffixes
@@ -67,9 +75,85 @@ export const ChartTradeOverlayLiveBridge = React.memo(
       return sig;
     });
 
+    const lastDeliveredAtRef = useRef(0);
+    const lastBackendPnlSignatureRef = useRef('');
+    const pendingQuoteRef = useRef<ChartTradeOverlayLiveQuote | null>(null);
+    const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pendingRafRef = useRef<number | null>(null);
+    const activeRef = useRef(active);
+    activeRef.current = active;
+    const onQuoteRef = useRef(onQuote);
+    onQuoteRef.current = onQuote;
+
+    // Clean up any queued trailing-edge delivery on unmount or deactivation.
+    useEffect(() => {
+      if (active) return;
+      pendingQuoteRef.current = null;
+      if (pendingTimerRef.current !== null) {
+        clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      if (pendingRafRef.current !== null) {
+        cancelAnimationFrame(pendingRafRef.current);
+        pendingRafRef.current = null;
+      }
+    }, [active]);
+
+    // When an iOS scroll pause settles, flush any buffered quote on the next frame so
+    // open-position P/L badges immediately catch up without touching the bridge mid-scroll.
+    useEffect(() => {
+      if (Platform.OS !== 'ios') return undefined;
+      return subscribeIosScrollPause((paused) => {
+        if (paused || !activeRef.current || !pendingQuoteRef.current) return;
+        if (pendingTimerRef.current !== null) {
+          clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
+        if (pendingRafRef.current !== null) {
+          return;
+        }
+        const flushAfterScroll = () => {
+          pendingRafRef.current = null;
+          if (!activeRef.current || !interactionLifecycle.isActive() || isIosScrollPaused()) return;
+          const queued = pendingQuoteRef.current;
+          pendingQuoteRef.current = null;
+          if (!queued) return;
+          lastDeliveredAtRef.current = Date.now();
+          onQuoteRef.current(queued);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          pendingRafRef.current = requestAnimationFrame(flushAfterScroll);
+        } else {
+          flushAfterScroll();
+        }
+      });
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        pendingQuoteRef.current = null;
+        if (pendingTimerRef.current !== null) {
+          clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
+        if (pendingRafRef.current !== null) {
+          cancelAnimationFrame(pendingRafRef.current);
+          pendingRafRef.current = null;
+        }
+      };
+    }, []);
+
     // useLayoutEffect = like useEffect, but runs right after the screen update, before it is
-    // shown. It sends the newest price or P/L to the chart.
+    // shown. It sends the newest price or P/L to the chart using a rAF + throttled cadence.
     useLayoutEffect(() => {
+      const signatureChanged = lastBackendPnlSignatureRef.current !== backendPnlSignature;
+      lastBackendPnlSignatureRef.current = backendPnlSignature;
+
+      // Skip bridge pushes while the app lifecycle is suspended (backgrounded/blurred).
+      if (!interactionLifecycle.isActive()) {
+        return;
+      }
+
       // A price is usable only when it is a real number above zero. Bid is the sell price, ask is
       // the buy price.
       const hasUsableBid =
@@ -92,12 +176,72 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         (!hasUsableBid && !hasUsableAsk)
       ) {
         if (active && backendPnlSignature) {
+          if (Platform.OS === 'ios' && isIosScrollPaused()) {
+            pendingQuoteRef.current = liveQuote ?? {};
+            return;
+          }
+          lastDeliveredAtRef.current = Date.now();
           onQuote(liveQuote ?? {});
         }
         return;
       }
 
-      onQuote(liveQuote);
+      // When there are no open positions on this symbol (and none just closed), skip forwarding
+      // quote ticks so WKWebView never wakes for empty patch payloads.
+      if (!backendPnlSignature && !signatureChanged) {
+        return;
+      }
+
+      // Defer bridge pushes on iOS while a native scroll/momentum interaction is paused;
+      // the subscribeIosScrollPause listener above flushes the latest quote on settle.
+      if (Platform.OS === 'ios' && isIosScrollPaused()) {
+        pendingQuoteRef.current = liveQuote;
+        return;
+      }
+
+      const now = Date.now();
+      const elapsed = now - lastDeliveredAtRef.current;
+
+      // Deliver immediately on backend P/L transitions or once the throttle window has elapsed.
+      if (signatureChanged || elapsed >= CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS) {
+        pendingQuoteRef.current = null;
+        if (pendingTimerRef.current !== null) {
+          clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
+        if (pendingRafRef.current !== null) {
+          cancelAnimationFrame(pendingRafRef.current);
+          pendingRafRef.current = null;
+        }
+        lastDeliveredAtRef.current = now;
+        onQuote(liveQuote);
+        return;
+      }
+
+      // Otherwise coalesce rapid ticks to one trailing rAF-aligned delivery after the throttle gap.
+      pendingQuoteRef.current = liveQuote;
+      if (pendingTimerRef.current !== null || pendingRafRef.current !== null) {
+        return;
+      }
+      const remainingMs = Math.max(16, CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS - elapsed);
+      pendingTimerRef.current = setTimeout(() => {
+        pendingTimerRef.current = null;
+        const flushQueuedQuote = () => {
+          pendingRafRef.current = null;
+          if (!activeRef.current || !interactionLifecycle.isActive()) return;
+          if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+          const queued = pendingQuoteRef.current;
+          pendingQuoteRef.current = null;
+          if (!queued) return;
+          lastDeliveredAtRef.current = Date.now();
+          onQuoteRef.current(queued);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          pendingRafRef.current = requestAnimationFrame(flushQueuedQuote);
+        } else {
+          flushQueuedQuote();
+        }
+      }, remainingMs);
     }, [active, backendPnlSignature, liveQuote, onQuote]);
 
     // This component draws nothing on screen.

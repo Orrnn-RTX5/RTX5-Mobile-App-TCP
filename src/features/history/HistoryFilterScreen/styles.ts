@@ -13,6 +13,7 @@
 
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Builds every style of the screen for one set of theme colors.
 function createHistoryFilterStyles(T: ThemeColors) {
@@ -42,9 +43,9 @@ function createHistoryFilterStyles(T: ThemeColors) {
     // Screen title text, centered.
     headerTitle: {
       color: T.text,
-      fontSize: 18,
+      fontSize: FONT_SIZE.title,
       lineHeight: 24,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
     },
 
@@ -56,7 +57,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
     // Short grey intro line under the title.
     intro: {
       color: T.textMuted,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 21,
       textAlign: 'center',
       marginTop: 4,
@@ -68,7 +69,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
 
     // Section titles such as "Time period" and "Custom range".
     sectionHeader: { marginBottom: 8 },
-    sectionTitle: { color: T.text, fontSize: 16, lineHeight: 22, fontWeight: '600' },
+    sectionTitle: { color: T.text, fontSize: FONT_SIZE.xl, lineHeight: 22, fontWeight: FONT_WEIGHT.uiSemibold },
 
     // The rounded box that holds the list of periods.
     presetList: {
@@ -98,9 +99,9 @@ function createHistoryFilterStyles(T: ThemeColors) {
     // Row texts: the period name (accent color when selected), the small hint under "Custom", and
     // the circle icon on the right.
     optionCopy: { flex: 1, minWidth: 0 },
-    optionText: { color: T.text, fontSize: 15, lineHeight: 22, fontWeight: '500' },
-    optionTextSelected: { color: T.accent, fontWeight: '600' },
-    optionDetail: { marginTop: 2, color: T.textMuted, fontSize: 12, lineHeight: 18 },
+    optionText: { color: T.text, fontSize: FONT_SIZE.lg, lineHeight: 22, fontWeight: FONT_WEIGHT.medium },
+    optionTextSelected: { color: T.accent, fontWeight: FONT_WEIGHT.medium },
+    optionDetail: { marginTop: 2, color: T.textMuted, fontSize: FONT_SIZE.sm, lineHeight: 18 },
     optionStatus: { width: 22, height: 22, alignItems: 'center', justifyContent: 'center' },
 
     // The calendar section under the list, separated by a thin line.
@@ -123,11 +124,11 @@ function createHistoryFilterStyles(T: ThemeColors) {
     monthNav: { minHeight: 44, marginBottom: 8, flexDirection: 'row', alignItems: 'center' },
     monthNavButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
     monthNavButtonDisabled: { opacity: 0.32 },
-    monthLabel: { flex: 1, minWidth: 0, color: T.text, fontSize: 16, lineHeight: 22, fontWeight: '600', textAlign: 'center' },
+    monthLabel: { flex: 1, minWidth: 0, color: T.text, fontSize: FONT_SIZE.xl, lineHeight: 22, fontWeight: FONT_WEIGHT.medium, textAlign: 'center' },
 
     // Weekday names row and the rows of day cells (7 equal columns).
     dayHeaderRow: { flexDirection: 'row', marginBottom: 6 },
-    dayHeaderText: { flex: 1, color: T.textMuted, fontSize: 12, lineHeight: 18, fontWeight: '500', textAlign: 'center' },
+    dayHeaderText: { flex: 1, color: T.textMuted, fontSize: FONT_SIZE.sm, lineHeight: 18, fontWeight: FONT_WEIGHT.regular, textAlign: 'center' },
     calRow: { flexDirection: 'row' },
     calCell: { minHeight: 44, flex: 1, alignItems: 'center', justifyContent: 'center' },
 
@@ -144,10 +145,10 @@ function createHistoryFilterStyles(T: ThemeColors) {
 
     // Day number text in its different states: normal, chosen (white), today, inside the range,
     // and future (faded). "tabular-nums" gives all digits the same width so columns line up.
-    calDayText: { color: T.text, fontSize: 14, lineHeight: 20, fontWeight: '500', fontVariant: ['tabular-nums'] },
-    calDayTextSelected: { color: '#FFFFFF', fontWeight: '600' },
-    calDayTextToday: { color: T.accent, fontWeight: '600' },
-    calDayTextInRange: { color: T.accent, fontWeight: '600' },
+    calDayText: { color: T.text, fontSize: FONT_SIZE.base, lineHeight: 20, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
+    calDayTextSelected: { color: '#FFFFFF', fontWeight: FONT_WEIGHT.uiSemibold },
+    calDayTextToday: { color: T.accent, fontWeight: FONT_WEIGHT.uiSemibold },
+    calDayTextInRange: { color: T.accent, fontWeight: FONT_WEIGHT.uiSemibold },
     calDayTextDisabled: { color: T.textDimmed, opacity: 0.5 },
 
     // The "Start date" / "End date" boxes: side by side, or under each other on small screens.
@@ -166,8 +167,14 @@ function createHistoryFilterStyles(T: ThemeColors) {
       borderColor: T.border,
     },
 
-    selectionFieldLabel: { color: T.textMuted, fontSize: 12, lineHeight: 18 },
-    selectionFieldValue: { marginTop: 4, color: T.text, fontSize: 14, lineHeight: 21, fontWeight: '500', fontVariant: ['tabular-nums'] },
+    selectionFieldStacked: {
+      flexGrow: 0,
+      flexBasis: 'auto',
+      width: '100%',
+    },
+
+    selectionFieldLabel: { color: T.textMuted, fontSize: FONT_SIZE.sm, lineHeight: 18 },
+    selectionFieldValue: { marginTop: 4, color: T.text, fontSize: FONT_SIZE.base, lineHeight: 21, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
 
     // The bottom bar and the "Apply Custom Range" button (faded while disabled).
     footer: { paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: T.border, backgroundColor: T.bg },
@@ -185,7 +192,7 @@ function createHistoryFilterStyles(T: ThemeColors) {
     },
 
     applyBtnDisabled: { opacity: 0.4 },
-    applyBtnText: { color: '#FFFFFF', fontSize: 15, lineHeight: 22, fontWeight: '600', textAlign: 'center' },
+    applyBtnText: { color: '#FFFFFF', fontSize: FONT_SIZE.lg, lineHeight: 22, fontWeight: FONT_WEIGHT.uiSemibold, textAlign: 'center' },
   });
 }
 

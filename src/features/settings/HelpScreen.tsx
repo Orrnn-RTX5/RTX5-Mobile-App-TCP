@@ -165,7 +165,10 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          Platform.OS === 'ios' && { paddingBottom: Math.max(24, insets.bottom + 24) },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Summary hero card with total topic count and keyword search box */}

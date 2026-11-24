@@ -18,6 +18,7 @@
 // Imports: React Native's style helper and the theme color type.
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /**
  * Builds all styles of the web Chart screen for one theme (T) and dark / light mode.
@@ -109,8 +110,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     symbolText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -124,16 +125,16 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     fxBadgeText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.5,
     },
 
     // Full symbol name under the short name.
     symbolSubText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 1,
     },
 
@@ -148,16 +149,16 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Big live price with equal-width digits, so it does not jump while it changes.
     livePriceText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
 
     // Small change text under the price.
     priceChangeText: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       marginTop: 1,
     },
@@ -176,8 +177,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     balanceText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -185,23 +186,23 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Small upper-case label above the balance, and the currency text.
     balanceLabel: {
       color: isDark ? '#FFFFFF' : '#64748B',
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0.8,
       marginBottom: 1,
     },
 
     currencyText: {
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       color: isDark ? '#94A3B8' : '#64748B',
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Daily change in percent under the live price.
     priceChangePct: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       marginTop: 1,
     },
@@ -222,8 +223,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitleText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 18,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
     },
 
@@ -244,8 +245,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Account type text (DEMO / LIVE) in the same colors.
     accountTypeText: {
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.5,
     },
 
@@ -391,15 +392,15 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Letter (O, H, L or C) in small grey text.
     chartMetaLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0.3,
     },
 
     // Value text; its color is set per value by the screen.
     chartMetaValue: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -499,7 +500,7 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     xTick: {
       position: 'absolute',
       color: TEXT_MUTED,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       top: 4,
     },
 
@@ -508,7 +509,7 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
       position: 'absolute',
       right: 8,
       color: TEXT_MUTED,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
     },
 
     // Price tag at the right edge, and its text.
@@ -524,15 +525,15 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Price tag text.
     priceTagText: {
       color: isDark ? '#fff' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
     // Text next to the crosshair.
     crosshairText: {
       color: isDark ? '#E2E8F0' : '#475569',
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
     },
 
     // Bottom trading area under the chart, with a thin line on top.
@@ -554,16 +555,16 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     sentimentLabelSell: {
       color: RED,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0.3,
     },
 
     // Blue "BUY" text.
     sentimentLabelBuy: {
       color: BLUE,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0.3,
     },
 
@@ -635,8 +636,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Button label text (SELL / BUY) in white.
     actionBtnLabelTitle: {
       color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
     },
 
@@ -651,8 +652,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Price under the label, with equal-width digits so it does not jump.
     actionBtnPriceText: {
       color: 'rgba(255,255,255,0.85)',
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -679,8 +680,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // "Lot:" label.
     lotLabelText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#64748B' : TEXT_MUTED,
     },
 
@@ -688,8 +689,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     lotInput: {
       flex: 1,
       color: isDark ? '#E2E8F0' : '#0F172A',
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
       textAlign: 'center',
       paddingVertical: 0,
@@ -718,8 +719,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Main message text, and the smaller text under it.
     overlayText: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       marginTop: 12,
       textAlign: 'center',
     },
@@ -727,7 +728,7 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Smaller grey text under the message, at most 320 wide.
     overlaySubText: {
       color: T.textMuted,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 20,
       marginTop: 8,
       textAlign: 'center',
@@ -760,8 +761,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Blue button text.
     overlayActionText: {
       color: BLUE,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'center',
     },
 
@@ -783,8 +784,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     tvLegendSymbolTitle: {
       color: isDark ? '#D1D4DC' : '#131722',
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -807,13 +808,13 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Legend price and change texts.
     tvLegendPriceValue: {
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     tvLegendPriceChange: {
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Small drop-down button in the legend, and its text.
@@ -831,8 +832,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Drop-down button text.
     tvLegendDropdownText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#D1D4DC' : '#131722',
     },
 
@@ -867,8 +868,8 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // Range button text, and the chosen range text.
     tvRangeText: {
       color: isDark ? '#758696' : '#787B86',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     tvRangeTextActive: {
@@ -885,24 +886,24 @@ export function makeStyles(T: ThemeColors, isDark: boolean) {
     // "Date Range" text.
     tvRangeDropdownText: {
       color: isDark ? '#787B86' : '#787B86',
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       marginRight: 2,
     },
 
     // Clock text.
     tvRangeTimeText: {
       color: isDark ? '#787B86' : '#787B86',
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       marginLeft: 4,
     },
 
     // Blue "auto" text.
     tvRangeAutoText: {
       color: '#2962FF',
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       marginLeft: 8,
     },
   });

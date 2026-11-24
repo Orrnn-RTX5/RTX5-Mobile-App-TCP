@@ -221,59 +221,74 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
           ? Math.max(2, Math.min(8, Math.ceil(-Math.log(rawStep) / Math.LN10 - 1e-9)))
           : 2;
 
-        layer.style.display = 'block';
+        if (layer._rtx5Display !== 'block') {
+          layer._rtx5Display = 'block';
+          layer.style.display = 'block';
+        }
         if (!previewRightPriceAxisBackground || previewRightPriceAxisBackground.parentNode !== layer) {
           previewRightPriceAxisBackground = document.createElement('div');
           previewRightPriceAxisBackground.className = 'rtx5-preview-right-price-axis-background';
+          previewRightPriceAxisBackground.style.position = 'absolute';
+          previewRightPriceAxisBackground.style.pointerEvents = 'none';
           layer.insertBefore(previewRightPriceAxisBackground, layer.firstChild);
         }
         var background = previewRightPriceAxisBackground;
-        background.style.position = 'absolute';
-        background.style.left = Math.round(metrics.axisLeft) + 'px';
-        background.style.top = Math.round(plotTop) + 'px';
-        background.style.width = Math.round(metrics.axisWidth) + 'px';
-        background.style.height = Math.round(metrics.plotHeight) + 'px';
-        background.style.background = colors.background;
-        background.style.pointerEvents = 'none';
+        var bgLeft = Math.round(metrics.axisLeft) + 'px';
+        var bgTop = Math.round(plotTop) + 'px';
+        var bgWidth = Math.round(metrics.axisWidth) + 'px';
+        var bgHeight = Math.round(metrics.plotHeight) + 'px';
+        if (background._rtx5Left !== bgLeft) { background._rtx5Left = bgLeft; background.style.left = bgLeft; }
+        if (background._rtx5Top !== bgTop) { background._rtx5Top = bgTop; background.style.top = bgTop; }
+        if (background._rtx5Width !== bgWidth) { background._rtx5Width = bgWidth; background.style.width = bgWidth; }
+        if (background._rtx5Height !== bgHeight) { background._rtx5Height = bgHeight; background.style.height = bgHeight; }
+        if (background._rtx5Bg !== colors.background) { background._rtx5Bg = colors.background; background.style.background = colors.background; }
 
+        var sharedLabelLeft = Math.round(metrics.axisLeft + 3) + 'px';
+        var sharedLabelWidth = Math.max(0, Math.round(metrics.axisWidth - 4)) + 'px';
         for (var index = 0; index < labelCount; index += 1) {
           var label = previewRightPriceAxisLabels[index];
           if (!label || label.parentNode !== layer) {
             label = document.createElement('div');
             label.className = 'rtx5-preview-right-price-axis-label';
             label.setAttribute('data-rtx5-role', 'right-price-scale-label');
+            label.style.position = 'absolute';
+            label.style.boxSizing = 'border-box';
+            label.style.height = PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT + 'px';
+            label.style.padding = '0 6px 0 2px';
+            label.style.overflow = 'hidden';
+            label.style.whiteSpace = 'nowrap';
+            label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
+            label.style.fontSize = PREVIEW_RIGHT_PRICE_AXIS_LABEL_FONT_SIZE + 'px';
+            label.style.fontWeight = PREVIEW_RIGHT_PRICE_AXIS_LABEL_FONT_WEIGHT;
+            label.style.lineHeight = PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT + 'px';
+            label.style.textAlign = 'right';
+            label.style.fontVariantNumeric = 'tabular-nums';
+            label.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
+            label.style.letterSpacing = '0px';
+            label.style.webkitTextSizeAdjust = '100%';
+            label.style.textSizeAdjust = '100%';
+            label.style.textShadow = 'none';
+            label.style.pointerEvents = 'none';
             previewRightPriceAxisLabels[index] = label;
             layer.appendChild(label);
           }
           var ratio = index / intervals;
           var price = topPrice + (bottomPrice - topPrice) * ratio;
           var y = labelTop + (labelBottom - labelTop) * ratio;
-          label.textContent = formatValueBasedPrice(price, '--', axisDecimals);
-          label.style.position = 'absolute';
-          label.style.boxSizing = 'border-box';
-          label.style.left = Math.round(metrics.axisLeft + 3) + 'px';
-          label.style.top = Math.round(y - PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT / 2) + 'px';
-          label.style.width = Math.max(0, Math.round(metrics.axisWidth - 4)) + 'px';
-          label.style.height = PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT + 'px';
-          label.style.padding = '0 6px 0 2px';
-          label.style.overflow = 'hidden';
-          label.style.whiteSpace = 'nowrap';
-          label.style.color = colors.text;
-          label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
-          label.style.fontSize = PREVIEW_RIGHT_PRICE_AXIS_LABEL_FONT_SIZE + 'px';
-          label.style.fontWeight = PREVIEW_RIGHT_PRICE_AXIS_LABEL_FONT_WEIGHT;
-          label.style.lineHeight = PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT + 'px';
-          label.style.textAlign = 'right';
-          label.style.fontVariantNumeric = 'tabular-nums';
-          label.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
-          label.style.letterSpacing = '0px';
-          label.style.textShadow = 'none';
-          label.style.pointerEvents = 'none';
-          label.style.display = 'block';
+          var nextText = formatValueBasedPrice(price, '--', axisDecimals);
+          var nextTop = Math.round(y - PREVIEW_RIGHT_PRICE_AXIS_LABEL_HEIGHT / 2) + 'px';
+          if (label._rtx5Text !== nextText) { label._rtx5Text = nextText; label.textContent = nextText; }
+          if (label._rtx5Left !== sharedLabelLeft) { label._rtx5Left = sharedLabelLeft; label.style.left = sharedLabelLeft; }
+          if (label._rtx5Top !== nextTop) { label._rtx5Top = nextTop; label.style.top = nextTop; }
+          if (label._rtx5Width !== sharedLabelWidth) { label._rtx5Width = sharedLabelWidth; label.style.width = sharedLabelWidth; }
+          if (label._rtx5Color !== colors.text) { label._rtx5Color = colors.text; label.style.color = colors.text; }
+          if (label._rtx5Display !== 'block') { label._rtx5Display = 'block'; label.style.display = 'block'; }
         }
         for (var hiddenIndex = labelCount; hiddenIndex < previewRightPriceAxisLabels.length; hiddenIndex += 1) {
-          if (previewRightPriceAxisLabels[hiddenIndex]) {
-            previewRightPriceAxisLabels[hiddenIndex].style.display = 'none';
+          var hiddenLabel = previewRightPriceAxisLabels[hiddenIndex];
+          if (hiddenLabel && hiddenLabel._rtx5Display !== 'none') {
+            hiddenLabel._rtx5Display = 'none';
+            hiddenLabel.style.display = 'none';
           }
         }
         return true;
@@ -291,11 +306,15 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
         clearPreviewRightPriceAxis();
         if (!window._fullChartParity || !chartHost || !chart) return;
         var refresh = function() { schedulePreviewRightPriceAxisRefresh(); };
-        chartHost.addEventListener('pointermove', refresh, true);
-        chartHost.addEventListener('pointerup', refresh, true);
-        chartHost.addEventListener('pointercancel', refresh, true);
-        chartHost.addEventListener('touchmove', refresh, { capture: true, passive: true });
-        chartHost.addEventListener('touchend', refresh, { capture: true, passive: true });
+        var usePointerEvents = typeof window.PointerEvent === 'function';
+        if (usePointerEvents) {
+          chartHost.addEventListener('pointermove', refresh, true);
+          chartHost.addEventListener('pointerup', refresh, true);
+          chartHost.addEventListener('pointercancel', refresh, true);
+        } else {
+          chartHost.addEventListener('touchmove', refresh, { capture: true, passive: true });
+          chartHost.addEventListener('touchend', refresh, { capture: true, passive: true });
+        }
         chartHost.addEventListener('wheel', refresh, { capture: true, passive: true });
         var timeScaleApi = null;
         try {
@@ -305,11 +324,14 @@ export const LIVE_CHART_PREVIEW_RIGHT_PRICE_AXIS_SCRIPT = String.raw`
           }
         } catch (_error) {}
         previewRightPriceAxisDetach = function() {
-          chartHost.removeEventListener('pointermove', refresh, true);
-          chartHost.removeEventListener('pointerup', refresh, true);
-          chartHost.removeEventListener('pointercancel', refresh, true);
-          chartHost.removeEventListener('touchmove', refresh, true);
-          chartHost.removeEventListener('touchend', refresh, true);
+          if (usePointerEvents) {
+            chartHost.removeEventListener('pointermove', refresh, true);
+            chartHost.removeEventListener('pointerup', refresh, true);
+            chartHost.removeEventListener('pointercancel', refresh, true);
+          } else {
+            chartHost.removeEventListener('touchmove', refresh, true);
+            chartHost.removeEventListener('touchend', refresh, true);
+          }
           chartHost.removeEventListener('wheel', refresh, true);
           try {
             if (timeScaleApi && typeof timeScaleApi.unsubscribeVisibleLogicalRangeChange === 'function') {

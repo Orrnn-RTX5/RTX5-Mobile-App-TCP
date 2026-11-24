@@ -64,6 +64,8 @@ import { Screen } from '../../ui/components/Screen';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // All six supported pending order types shown in the horizontal pill bar at the top of the screen.
 const PENDING_ORDER_TABS: ReadonlyArray<{ key: string; label: string; isBuy: boolean }> = [
@@ -340,6 +342,13 @@ export function PendingOrderScreen() {
     }
   }, [stopVolumeHold]);
 
+  // Stop any held volume stepper interval immediately when the app suspends or backgrounds.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      stopVolumeHold();
+    }
+  }), [stopVolumeHold]);
+
   // Adjusts the displayed lot volume up or down by one step, clamped safely between 0.01 and 100 lots.
   const stepVolumeBy = useCallback((direction: -1 | 1, stepAmount = 0.01) => {
     setTradeVolume(prev => {
@@ -445,7 +454,7 @@ export function PendingOrderScreen() {
             onPress={() => { void refetch(); }}
             style={[styles.refreshBtn, { borderColor: accentColor }]}
           >
-            <Text style={{ color: accentColor, fontWeight: '700', fontSize: 13 }}>Refresh</Text>
+            <Text style={{ color: accentColor, fontWeight: FONT_WEIGHT.uiSemibold, fontSize: FONT_SIZE.md }}>Refresh</Text>
           </FastPressable>
         </View>
       ) : <>
@@ -491,6 +500,8 @@ export function PendingOrderScreen() {
           horizontal
           nestedScrollEnabled
           directionalLockEnabled
+          {...({ delaysContentTouches: false } as Record<string, unknown>)}
+          canCancelContentTouches={Platform.OS === 'ios'}
           keyboardShouldPersistTaps="always"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
@@ -518,8 +529,8 @@ export function PendingOrderScreen() {
                   numberOfLines={1}
                   style={{
                     color: active ? activeText : textSub,
-                    fontSize: 12,
-                    fontWeight: active ? '700' : '600',
+                    fontSize: FONT_SIZE.sm,
+                    fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
                   }}
                 >
                   {tab.label}
@@ -544,7 +555,7 @@ export function PendingOrderScreen() {
                       accessibilityLabel="Decrease Volume"
                       style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor }]}
                     >
-                      <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>−</Text>
+                      <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
                     </FastPressable>
                     <View style={styles.volumeValueCenter}>
                       <Text style={[styles.volumeValueText, { color: textColor }]} numberOfLines={1}>
@@ -558,7 +569,7 @@ export function PendingOrderScreen() {
                       accessibilityLabel="Increase Volume"
                       style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor }]}
                     >
-                      <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>+</Text>
+                      <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
                     </FastPressable>
                   </View>
                 </View>
@@ -716,7 +727,7 @@ export function PendingOrderScreen() {
 
         {investorReadOnly ? (
           <View style={[styles.stateCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
-            <Text style={{ color: textMuted, fontSize: 13, lineHeight: 18 }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.md, lineHeight: 18 }}>
               You are logged in with a read-only (investor) password. Pending orders cannot be modified or cancelled.
             </Text>
           </View>
@@ -774,17 +785,17 @@ export function PendingOrderScreen() {
         {/* Live Bid/Ask Tick Execution Graph Card */}
         <View style={[styles.graphCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
           <View style={[styles.graphHeader, { borderBottomColor: borderColor, backgroundColor: softColor }]}>
-            <Text style={{ color: textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.6 }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.6 }}>
               LIVE TICK EXECUTION
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB' }} />
-                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>Bid</Text>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>Bid</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#EF4444' }} />
-                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>Ask</Text>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>Ask</Text>
               </View>
             </View>
           </View>
@@ -831,8 +842,8 @@ const styles = StyleSheet.create({
 
   headerTitle: {
     flex: 1,
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: -0.2,
   },
 
@@ -858,8 +869,8 @@ const styles = StyleSheet.create({
   },
 
   stateTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 20,
   },
 
@@ -887,14 +898,14 @@ const styles = StyleSheet.create({
   },
 
   symbolTitleText: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.2,
   },
 
   symbolMetaText: {
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 1,
   },
 
@@ -915,8 +926,8 @@ const styles = StyleSheet.create({
   },
 
   quickChipText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.3,
   },
 
@@ -955,8 +966,8 @@ const styles = StyleSheet.create({
   },
 
   volumeLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   volumeStepperCapsule: {
@@ -995,8 +1006,8 @@ const styles = StyleSheet.create({
   },
 
   volumeValueText: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -1025,8 +1036,8 @@ const styles = StyleSheet.create({
   },
 
   volumeUnitText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   sliderSection: {
@@ -1078,13 +1089,13 @@ const styles = StyleSheet.create({
   },
 
   metricLabel: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   metricValue: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -1098,8 +1109,8 @@ const styles = StyleSheet.create({
   },
 
   errorText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 16,
   },
 
@@ -1121,8 +1132,8 @@ const styles = StyleSheet.create({
 
   placeLikeBtnText: {
     color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.15,
   },
 
@@ -1138,8 +1149,8 @@ const styles = StyleSheet.create({
   },
 
   cancelOrderBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   graphCard: {

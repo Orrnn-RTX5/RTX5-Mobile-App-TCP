@@ -30,8 +30,8 @@
 // Low-latency pressable wrapper used for all 6 circular action buttons in the swipe drawer.
 import { FastPressable as Pressable } from '../FastPressable';
 
-// Standard React Native View container used for the inner 38x38px circular icon badge.
-import { View } from 'react-native';
+// Standard React Native View container and platform detection for the circular icon badges.
+import { Platform, View } from 'react-native';
 
 // Vector icon pack used to render the Close, Modify, Add, Chart, Bulk, and Close Sell icons.
 import { Ionicons } from '@expo/vector-icons';
@@ -137,7 +137,7 @@ export function OverlayActions({
         onPress={onClose}
         latencyLabel="tradeRow.closePosition.submit"
         latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-        unstable_pressDelay={0}
+        unstable_pressDelay={Platform.OS === 'ios' ? 55 : 0}
         style={({ pressed }) => [
           // 44x44px touch target box.
           styles.actionBtnContainer,
@@ -164,7 +164,7 @@ export function OverlayActions({
         hitSlop={0}
         disabled={overlayActionLocked}
         onPress={onModify}
-        unstable_pressDelay={0}
+        unstable_pressDelay={Platform.OS === 'ios' ? 55 : 0}
         style={({ pressed }) => [
           styles.actionBtnContainer,
           styles.actionBtnPressable,
@@ -184,7 +184,7 @@ export function OverlayActions({
         hitSlop={0}
         disabled={overlayActionLocked}
         onPress={onOrderTicket}
-        unstable_pressDelay={0}
+        unstable_pressDelay={Platform.OS === 'ios' ? 55 : 0}
         style={({ pressed }) => [
           styles.actionBtnContainer,
           styles.actionBtnPressable,
@@ -204,7 +204,7 @@ export function OverlayActions({
         hitSlop={0}
         disabled={overlayActionLocked}
         onPress={onOpenChart}
-        unstable_pressDelay={0}
+        unstable_pressDelay={Platform.OS === 'ios' ? 55 : 0}
         style={({ pressed }) => [
           styles.actionBtnContainer,
           styles.actionBtnPressable,
@@ -225,7 +225,7 @@ export function OverlayActions({
           hitSlop={0}
           disabled={overlayActionLocked}
           onPress={onBulk}
-          unstable_pressDelay={0}
+          unstable_pressDelay={Platform.OS === 'ios' ? 55 : 0}
           style={({ pressed }) => [
             styles.actionBtnContainer,
             styles.actionBtnPressable,
@@ -250,7 +250,7 @@ export function OverlayActions({
           accessibilityRole="button"
           accessibilityLabel={t('Close Sell Positions')}
           accessibilityState={{ disabled: overlayActionLocked || closeSellDisabled }}
-          unstable_pressDelay={0}
+          unstable_pressDelay={Platform.OS === 'ios' ? 55 : 0}
           style={({ pressed }) => [
             styles.actionBtnContainer,
             styles.actionBtnPressable,

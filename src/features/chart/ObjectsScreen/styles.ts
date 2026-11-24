@@ -19,6 +19,7 @@
 
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * Builds the style sheet for dark or light mode. The theme colours argument is not used yet.
@@ -49,19 +50,19 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     headerTitle: {
       flex: 1, textAlign: 'center',
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 17, fontWeight: '500', paddingHorizontal: 8,
+      fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, paddingHorizontal: 8,
     },
 
     // Small grey subtitle under the title.
     headerSubtitle: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 12, fontWeight: '600', textAlign: 'center', marginTop: 4,
+      fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, textAlign: 'center', marginTop: 4,
     },
 
     // Small grey capital titles above each section ("ACTIONS", "CONTROLS"...).
     sectionLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 12, fontWeight: '700',
+      fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7, textTransform: 'uppercase',
       marginTop: 20, marginBottom: 8, paddingHorizontal: 16,
     },
@@ -113,8 +114,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
 
     // Title and description of a row; they shrink and cut with "..." when too long.
     rowCopy: { flex: 1, minWidth: 0 },
-    rowTitle: { color: primaryText, fontSize: 15, fontWeight: '600' },
-    rowSubtitle: { color: secondaryText, fontSize: 12, marginTop: 2 },
+    rowTitle: { color: primaryText, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium },
+    rowSubtitle: { color: secondaryText, fontSize: FONT_SIZE.sm, marginTop: 2 },
 
     // The "Main chart" title with the round blue count badge of drawings.
     objectsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 16 },
@@ -126,7 +127,7 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
       alignItems: 'center', justifyContent: 'center', marginTop: 12,
     },
 
-    countText: { color: '#2563EB', fontSize: 12, fontWeight: '700' },
+    countText: { color: '#2563EB', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
 
     // Right side of a drawing row, with the grey "Hidden" pill and the orange "Locked" pill.
     objectRowRight: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 12 },
@@ -138,7 +139,7 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
       alignItems: 'center', justifyContent: 'center',
     },
 
-    hiddenPillText: { color: secondaryText, fontSize: 11, fontWeight: '600' },
+    hiddenPillText: { color: secondaryText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium },
 
     // Orange "Locked" pill.
     lockedPill: {
@@ -147,7 +148,7 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
       alignItems: 'center', justifyContent: 'center',
     },
 
-    lockedPillText: { color: isDark ? '#FBBF24' : '#B45309', fontSize: 11, fontWeight: '600' },
+    lockedPillText: { color: isDark ? '#FBBF24' : '#B45309', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium },
 
     // The card shown when the chart has no drawings, and the hint text at the bottom of the list.
     emptyPanel: {
@@ -157,16 +158,16 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     },
 
     // Title and text of the empty message.
-    emptyTitle: { color: primaryText, fontSize: 16, fontWeight: '700', marginTop: 12 },
+    emptyTitle: { color: primaryText, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, marginTop: 12 },
     emptySubtitle: {
-      color: secondaryText, fontSize: 13,
+      color: secondaryText, fontSize: FONT_SIZE.md,
       textAlign: 'center', marginTop: 6, lineHeight: 18,
     },
 
     // Small hint under the drawing list.
     footerHint: {
       color: isDark ? '#64748B' : '#94A3B8',
-      fontSize: 12, textAlign: 'center',
+      fontSize: FONT_SIZE.sm, textAlign: 'center',
       paddingHorizontal: 24, marginTop: 12,
     },
 
@@ -267,8 +268,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     // Label text of a control.
     styleControlLabel: {
       color: primaryText,
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // The stepper: two buttons with the value between them.
@@ -294,8 +295,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
       width: 58,
       textAlign: 'center',
       color: primaryText,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // A row of joined buttons where one is chosen (for example solid / dashed / dotted).
@@ -327,8 +328,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     // Button text; brighter blue when chosen.
     segmentText: {
       color: secondaryText,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     segmentTextActive: {
@@ -388,8 +389,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
 
     fibActionText: {
       color: '#2563EB',
-      fontSize: 14,
-      fontWeight: '800',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Thin upright line between two buttons.
@@ -418,8 +419,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(148,163,184,0.22)' : 'rgba(15,23,42,0.10)',
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
       color: primaryText,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       paddingHorizontal: 12,
       textAlign: 'right',
     },
@@ -442,8 +443,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     // Red text of the delete button.
     fibDeleteText: {
       color: '#EF4444',
-      fontSize: 14,
-      fontWeight: '800',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     fibDeleteTextDisabled: {
@@ -477,15 +478,15 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     // Title and subtitle of the rename pop-up.
     renameModalTitle: {
       color: primaryText,
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
       textAlign: 'center',
     },
 
     renameModalSubtitle: {
       color: secondaryText,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       textAlign: 'center',
     },
 
@@ -497,8 +498,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(148,163,184,0.26)' : 'rgba(15,23,42,0.12)',
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
       color: primaryText,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.regular,
       paddingHorizontal: 14,
     },
 
@@ -523,8 +524,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     // Grey Cancel text.
     renameModalCancelText: {
       color: secondaryText,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Blue Save button, and its grey disabled look.
@@ -539,8 +540,8 @@ export function makeObjectsScreenStyles(_T: ThemeColors, isDark: boolean) {
     // White Save text, and grey text when disabled.
     renameModalSaveText: {
       color: '#FFFFFF',
-      fontSize: 14,
-      fontWeight: '800',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     renameModalSaveTextDisabled: {

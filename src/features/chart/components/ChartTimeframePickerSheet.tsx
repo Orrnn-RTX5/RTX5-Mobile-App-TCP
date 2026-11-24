@@ -16,12 +16,14 @@
 // Imports: the fast button, React hooks, the Android back button, and the picker controller.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { BackHandler, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   chartTimeframePickerController,
   type ChartTimeframePickerController,
   useChartTimeframePickerVisible,
 } from '../chartTimeframePickerController';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // One group of timeframes with its title.
 type TimeframePickerGroup = {
@@ -141,6 +143,9 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
 }: ChartTimeframePickerOverlayProps) {
   // Whether the controller says the picker is open. Changing it redraws this overlay only.
   const visible = useChartTimeframePickerVisible(controller);
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const cardMaxHeight = Math.max(180, windowHeight - insets.top - insets.bottom - 24);
 
   // Link to the outer view so the controller can show or hide it directly. useRef = a box that
   // keeps a value between redraws without causing a redraw.
@@ -228,52 +233,72 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
         unstable_pressDelay={0}
       />
 
-      {/* The card with one block per group. */}
-      <View style={styles.card}>
-        {TIMEFRAME_PICKER_GROUPS.map((group) => {
-          // Only show timeframes the server supports. A group with none left is not shown at all.
-          const options = group.options.filter((timeframe) => supportedSet.has(timeframe));
-          if (options.length === 0) return null;
+      {/* The card with one block per group, capped to safe-area window height and scrollable in landscape/Dynamic Type. */}
+      <View
+        pointerEvents="box-none"
+        style={{
+          width: '100%',
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingTop: Math.max(12, insets.top + 8),
+          paddingBottom: Math.max(12, insets.bottom + 8),
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+      >
+        <View style={[styles.card, { maxHeight: cardMaxHeight }]}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+          >
+            {TIMEFRAME_PICKER_GROUPS.map((group) => {
+              // Only show timeframes the server supports. A group with none left is not shown at all.
+              const options = group.options.filter((timeframe) => supportedSet.has(timeframe));
+              if (options.length === 0) return null;
 
-          return (
-            // Group title (Minutes, Hours, Days) and a centered, wrapping grid of timeframe
-            // buttons.
-            <View key={group.title} style={styles.group}>
-              <Text style={styles.groupTitle}>{group.title}</Text>
-              <View style={styles.optionGrid}>
-                {options.map((timeframe) => {
-                  // The current timeframe gets the accent color and cannot be tapped.
-                  const active = timeframe === activeTimeframe;
+              return (
+                // Group title (Minutes, Hours, Days) and a centered, wrapping grid of timeframe
+                // buttons.
+                <View key={group.title} style={styles.group}>
+                  <Text style={styles.groupTitle}>{group.title}</Text>
+                  <View style={styles.optionGrid}>
+                    {options.map((timeframe) => {
+                      // The current timeframe gets the accent color and cannot be tapped.
+                      const active = timeframe === activeTimeframe;
 
-                  return (
-                    <Pressable
-                      key={timeframe}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
+                      return (
+                        <Pressable
+                          key={timeframe}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
 
-                      // Normal, current (filled) or pressed (highlighted border) look.
-                      style={({ pressed }) => [
-                        styles.option,
-                        active && styles.optionActive,
-                        pressed && !active && styles.optionPressed,
-                      ]}
+                          // Normal, current (filled) or pressed (highlighted border) look.
+                          style={({ pressed }) => [
+                            styles.option,
+                            active && styles.optionActive,
+                            pressed && !active && styles.optionPressed,
+                          ]}
 
-                      // Choose this timeframe. The choice happens on the first touch for speed.
-                      onPress={active ? undefined : () => onSelect(timeframe)}
-                      activateOnPressIn={!active}
-                      disabled={active}
-                      latencyLabel={`chart.timeframePicker.${timeframe}`}
-                      unstable_pressDelay={0}
-                    >
-                      {/* The timeframe name, white on the current one. */}
-                      <Text style={[styles.optionText, active && styles.optionTextActive]}>{timeframe}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          );
-        })}
+                          // Choose this timeframe. The choice happens on the first touch for speed.
+                          onPress={active ? undefined : () => onSelect(timeframe)}
+                          activateOnPressIn={!active && Platform.OS !== 'ios'}
+                          disabled={active}
+                          latencyLabel={`chart.timeframePicker.${timeframe}`}
+                          unstable_pressDelay={0}
+                        >
+                          {/* The timeframe name, white on the current one. */}
+                          <Text style={[styles.optionText, active && styles.optionTextActive]}>{timeframe}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
       </View>
     </View>
   );
@@ -342,9 +367,9 @@ const makeTimeframePickerStyles = ({
   // Bold, centered group title.
   groupTitle: {
     color: textColor,
-    fontSize: 16,
+    fontSize: FONT_SIZE.xl,
     lineHeight: 20,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.uiSemibold,
     textAlign: 'center',
     marginBottom: 14,
   },
@@ -385,13 +410,13 @@ const makeTimeframePickerStyles = ({
   // Timeframe text, and white text for the current one.
   optionText: {
     color: isDark ? mutedColor : '#2F343D',
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   optionTextActive: {
     color: '#FFFFFF',
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
   },
 });

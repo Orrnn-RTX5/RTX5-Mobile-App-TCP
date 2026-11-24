@@ -131,6 +131,7 @@ export const horizontalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntim
       lineStyle: style.lineStyle,
       opacity: style.opacity,
       extendMode: 'both',
+      singleHandle: 'center',
       showHandles: !!draft,
       selected: !!(record && record.selected),
       visible: !(record && record.hidden === true) && !(record && record.visible === false),
@@ -144,13 +145,27 @@ export const horizontalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntim
     primitive.buildEditPoints = function (part, originalPoints, startPoint, editPoint) {
       if (!Array.isArray(originalPoints) || originalPoints.length < 2 || !editPoint) return null;
       var next = clonePoints(originalPoints.slice(0, 2));
-      if (part === 'p1') next[0].time = editPoint.time;
-      if (part === 'p2') next[1].time = editPoint.time;
+      if (part === 'p1') {
+        next[0].time = editPoint.time;
+        if (editPoint.timestamp !== undefined) next[0].timestamp = editPoint.timestamp;
+        else if (next[0].timestamp !== undefined && isFiniteNumber(editPoint.time)) next[0].timestamp = editPoint.time;
+        if (editPoint.dataIndex !== undefined) next[0].dataIndex = editPoint.dataIndex;
+      }
+      if (part === 'p2') {
+        next[1].time = editPoint.time;
+        if (editPoint.timestamp !== undefined) next[1].timestamp = editPoint.timestamp;
+        else if (next[1].timestamp !== undefined && isFiniteNumber(editPoint.time)) next[1].timestamp = editPoint.time;
+        if (editPoint.dataIndex !== undefined) next[1].dataIndex = editPoint.dataIndex;
+      }
       if (part === 'body') {
         var timeDelta = isFiniteNumber(editPoint.time) && isFiniteNumber(startPoint.time) ? editPoint.time - startPoint.time : 0;
+        var dataIndexDelta = isFiniteNumber(editPoint.dataIndex) && isFiniteNumber(startPoint.dataIndex)
+          ? editPoint.dataIndex - startPoint.dataIndex
+          : null;
         next.forEach(function (point) {
           if (isFiniteNumber(point.time)) point.time += timeDelta;
           if (isFiniteNumber(point.timestamp)) point.timestamp += timeDelta;
+          if (dataIndexDelta !== null && isFiniteNumber(point.dataIndex)) point.dataIndex += dataIndexDelta;
         });
       }
       next[0].price = editPoint.price;

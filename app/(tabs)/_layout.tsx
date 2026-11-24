@@ -63,6 +63,7 @@ import { ThemeModeRenderPriorityContext, useThemeMode } from '../../src/state/th
 
 // Import the dark (`GDark`) and light (`GLight`) design token palettes.
 import { GDark, GLight } from '../../src/ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../src/ui/theme/typography';
 
 // Import the translation hook `t(...)` to display localized tab titles (Quotes, Chart, Trade, History, Settings).
 import { useTranslation } from '../../src/i18n/useTranslation';
@@ -156,6 +157,9 @@ import {
 
   // Context provider that connects ChartScreen trade controls to the root portal hosts.
   ChartTradeSheetPortalProvider,
+
+  // Boolean visibility selector used on iOS to conceal the floating Liquid Glass menubar while the Chart SL/TP sheet is open.
+  useIsChartTradeSheetPortalVisible,
 } from '../../src/ui/navigation/ChartTradeSheetPortal';
 
 // Import our custom high-speed bottom tab navigator (`FastTabs`, aliased as `Tabs`).
@@ -405,6 +409,10 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
         <TradeTabFloatingPnl
           fallbackLabel={label}
           fallbackColor={color}
+          hiddenLayer={
+            Platform.OS === 'ios' &&
+            (color === activeColor ? !initiallyActive : initiallyActive)
+          }
           labelStyle={
             inlineLabels ? TAB_LABEL_STYLE_LANDSCAPE : TAB_LABEL_STYLE_PORTRAIT
           }
@@ -998,8 +1006,16 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     (isChartTab && isChartInlineInputActive) ||
     isSearchActive;
 
-  // Temporarily slide/hide the tab bar when the Trade Position Action overlay is visible.
-  const shouldConcealMenuForTradeAction = tradePositionActionSnapshot.visible;
+  // Subscribe only to the boolean visibility of the Chart SL/TP & Pending Order portal so
+  // iOS can cleanly conceal the floating Liquid Glass menubar while the sheet is open without
+  // re-rendering tab chrome on live quote ticks. Android stays 100% unchanged.
+  const isChartTradeSheetVisible = useIsChartTradeSheetPortalVisible();
+
+  // Temporarily slide/hide the tab bar when the Trade Position Action overlay is visible
+  // (or on iOS when the Chart SL/TP & Pending Order sheet is presented).
+  const shouldConcealMenuForTradeAction =
+    tradePositionActionSnapshot.visible ||
+    (Platform.OS === 'ios' && isChartTradeSheetVisible);
 
   // Lift the bottom tab bar above the keyboard on the Chart tab when `chartTabBarKeyboardLift` is positive.
   const shouldLiftChartTabBar =
@@ -1258,22 +1274,23 @@ const styles = StyleSheet.create({
   // Base typography and alignment for the tab label text in portrait mode.
   tabLabel: {
     alignSelf: 'stretch',
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
     marginBottom: 4,
     minWidth: 0,
     paddingHorizontal: 2,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
+    ...TEXT_METRICS,
   },
 
   // Native iPhone UITabBar 10pt label typography.
   tabLabelIos: {
-    fontSize: 10,
-    lineHeight: 13,
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
     marginTop: 1,
     marginBottom: 0,
-    letterSpacing: -0.1,
+    letterSpacing: LETTER_SPACING.subtle,
   },
 
   // Modifier style for the tab label text when rendered inline in wide landscape mode.

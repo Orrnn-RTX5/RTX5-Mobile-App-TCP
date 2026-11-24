@@ -88,7 +88,13 @@ import { Screen } from '../../ui/components/Screen';
 // live.
 import { resolveQuoteCardLayout, type QuoteCardLayout } from './quoteCardLayout';
 import { formatQuoteUpdatedTime } from './quoteUpdatedTime';
-import { isQuoteRowLive, reconcileVisibleQuoteSymbols, QUOTE_INITIAL_LIVE_ROW_COUNT } from './quoteRowActivity';
+import {
+  createQuoteRowVisibilityStore,
+  isQuoteRowLive,
+  QUOTE_INITIAL_LIVE_ROW_COUNT,
+  type QuoteRowVisibilityStore,
+} from './quoteRowActivity';
+import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 
 // The same fast-tap button is imported twice: every "Pressable" in this file is really the app's
 // FastPressable, which reacts to touches with less delay than the standard one.
@@ -123,6 +129,7 @@ import {
 import { runImmediateAction } from '../../utils/actionLatency';
 import { isCryptoSymbol, normalizeQuoteSymbolKey, normalizeSymbol } from '../../domain/symbols';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 
 // Speed measurements: how long it takes from a new price arriving to the row showing it.
@@ -206,6 +213,7 @@ import {
 
 // Runs a job later, when the app is not busy.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
 
@@ -221,6 +229,8 @@ const QUOTE_SKELETON_PRICE_COLUMNS = [0, 1] as const;
 // One shared empty list. Using the same object every time stops the list from redrawing for
 // nothing.
 const EMPTY_QUOTE_SYMBOLS: string[] = [];
+
+const quoteSymbolKeyExtractor = (sym: string) => sym;
 
 // A row counts as "on screen" as soon as 1% of it is visible.
 const QUOTE_ROW_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 1 };
@@ -723,6 +733,7 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
   layout: QuoteCardLayout;
 }) {
   const { t } = useTranslation();
+  const appForeground = useAppForeground();
 
   // The pulse animation value (it changes the opacity of the placeholder bars).
   const pulse = useRef(new Animated.Value(0.55)).current;
@@ -771,8 +782,8 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
   useEffect(() => {
     pulse.stopAnimation();
 
-    // The user wants less motion: keep the bars at a steady opacity and do not pulse.
-    if (reduceMotionEnabled) {
+    // The user wants less motion or app is backgrounded: keep the bars at a steady opacity and do not pulse.
+    if (reduceMotionEnabled || !appForeground) {
       pulse.setValue(0.72);
       return;
     }
@@ -806,7 +817,7 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
       animation.stop();
       pulse.stopAnimation();
     };
-  }, [pulse, reduceMotionEnabled]);
+  }, [appForeground, pulse, reduceMotionEnabled]);
 
   return (
     // The wrapper. Screen readers hear one item, "Quotes: Loading...", marked as busy.
@@ -952,6 +963,7 @@ const QuoteCard = React.memo(function QuoteCard({
   onLongPress,
   suppressPressFeedback = false,
   layout,
+  fontScale = 1,
 
   // Props:
   // - symbol: the name shown; feedSymbol: the broker's exact name used for the live price
@@ -979,8 +991,15 @@ const QuoteCard = React.memo(function QuoteCard({
   onLongPress: (symbol: string) => void;
   suppressPressFeedback?: boolean;
   layout: QuoteCardLayout;
+  fontScale?: number;
 }) {
   const { t } = useTranslation();
+
+  // On iOS, disable CoreText binary-search `adjustsFontSizeToFit` on high-frequency
+  // numeric price/vol/spread fields when not stacked and at normal text scale.
+  const shouldAdjustFontSize = Platform.OS !== 'ios' || layout.stacked || fontScale > 1.15;
+  const isStaticCardBackground = typeof cardBackground === 'string';
+  const rowPressDelay = Platform.OS === 'ios' ? 95 : 0;
 
   // The symbol name in a clean, standard form.
   const normalizedSymbol = useMemo(() => normalizeSymbol(symbol), [symbol]);
@@ -1029,27 +1048,59 @@ const QuoteCard = React.memo(function QuoteCard({
     Math.max(freshnessEvaluationNow, Date.now()),
   );
 
-  // Set a one-time timer for the moment this price becomes too old, so the row redraws as stale
+  // Keep a ref to the latest snapshot so the freshness timer checks live age on expiry
+  // instead of tearing down and creating a new setTimeout on every WebSocket tick.
+  const liveItemRef = useRef(liveItem);
+  liveItemRef.current = liveItem;
+  const hasLiveItem = Boolean(liveItem);
+
+  // Set a low-churn timer for the moment this price becomes too old, so the row redraws as stale
   // even if no new tick comes.
   useEffect(() => {
     // Paused rows and rows without a price need no timer.
-    if (!liveUpdatesActive || !liveItem) return;
-    const refreshDelayMs = getQuoteRowFreshnessRefreshDelayMs(liveItem, Date.now());
+    if (!liveUpdatesActive || !hasLiveItem) return;
 
-    // The price is already old, or its age is unknown: no timer.
-    if (refreshDelayMs === null) return;
-    const timer = setTimeout(() => setFreshnessEvaluationNow(Date.now()), refreshDelayMs);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
-    return () => clearTimeout(timer);
-  }, [liveItem, liveUpdatesActive]);
+    const scheduleCheck = () => {
+      if (cancelled) return;
+      const currentItem = liveItemRef.current;
+      if (!currentItem) return;
+      const now = Date.now();
+      const refreshDelayMs = getQuoteRowFreshnessRefreshDelayMs(currentItem, now);
+      if (refreshDelayMs === null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (cancelled) return;
+        const latestItem = liveItemRef.current;
+        if (!latestItem) return;
+        const remainingMs = getQuoteRowFreshnessRefreshDelayMs(latestItem, Date.now());
+        if (remainingMs !== null && remainingMs > 250) {
+          scheduleCheck();
+          return;
+        }
+        setFreshnessEvaluationNow(Date.now());
+      }, refreshDelayMs);
+    };
+
+    scheduleCheck();
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+    };
+  }, [hasLiveItem, liveUpdatesActive, rowFreshness.status]);
 
   // Speed measurement: after a new price is drawn, record when the next frame appears. This
   // measures how long a tick takes to become visible on screen.
   useEffect(() => {
     const currentUpdateSeq = liveItem?.updateSeq;
 
-    // Paused rows, and prices without an update number, are not measured.
-    if (!liveUpdatesActive || typeof currentUpdateSeq !== 'number') {
+    // Paused rows, inactive latency sessions, and prices without an update number are not measured.
+    if (!liveUpdatesActive || !latencySessionKey || typeof currentUpdateSeq !== 'number') {
       return;
     }
 
@@ -1099,13 +1150,14 @@ const QuoteCard = React.memo(function QuoteCard({
             paddingRight: layout.horizontalPadding,
             justifyContent: 'center',
             borderColor: cardBorder,
+            ...(isStaticCardBackground ? { backgroundColor: cardBackground } : {}),
           },
           pressed && !suppressPressFeedback && sc.cardPressed,
           pressed && suppressPressFeedback && sc.cardPressedNoShrink,
         ]}
 
-        // React to the touch with no delay.
-        unstable_pressDelay={0}
+        // Small press delay on iOS prevents frame-1 scroll-start pressed/unpressed double commits.
+        unstable_pressDelay={rowPressDelay}
 
         // Touch handlers: finger down, finger up, finger moving, confirmed tap, and long press
         // after 0.26 s.
@@ -1116,24 +1168,28 @@ const QuoteCard = React.memo(function QuoteCard({
         onLongPress={handleLongPress}
         delayLongPress={260}
       >
-        {/* The card background color. */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFillObject,
-            sc.cardFill,
-            { backgroundColor: cardBackground },
-          ]}
-        />
+        {/* Dynamic card background overlay only needed when color interpolation is active. */}
+        {!isStaticCardBackground ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFillObject,
+              sc.cardFill,
+              { backgroundColor: cardBackground },
+            ]}
+          />
+        ) : null}
 
-        {/* The faint shine over the card. */}
-        <LinearGradient
-          pointerEvents="none"
-          colors={cardHighlight}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
-        />
+        {/* The faint shine over the card (skipped in dark mode where highlight is transparent). */}
+        {!isDark ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={cardHighlight}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+          />
+        ) : null}
 
         {/* One line: a grey dot, the symbol name and a status text on the right. */}
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -1151,9 +1207,9 @@ const QuoteCard = React.memo(function QuoteCard({
 
           {/* The symbol name. The text shrinks a little if it does not fit. */}
           <Text
-            style={{ color: primaryText, fontSize: 16, fontWeight: '600' }}
+            style={{ color: primaryText, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold }}
             numberOfLines={1}
-            adjustsFontSizeToFit
+            adjustsFontSizeToFit={shouldAdjustFontSize}
             minimumFontScale={0.82}
           >
             {pairLabel(normalizedSymbol || symbol)}
@@ -1164,7 +1220,7 @@ const QuoteCard = React.memo(function QuoteCard({
           <Text
             style={{
               color: mutedText,
-              fontSize: 13,
+              fontSize: FONT_SIZE.md,
               marginLeft: 'auto',
               fontStyle: 'italic',
             }}
@@ -1274,20 +1330,22 @@ const QuoteCard = React.memo(function QuoteCard({
     // The whole card is a button.
     <Pressable
 
-      // Card styles: Simple or Advanced size, theme shadow, and the pressed look.
+      // Card styles: Simple or Advanced size, opaque background directly on card when static,
+      // and skip clipped iOS shadow overhead (card has overflow: 'hidden').
       style={({ pressed }) => [
         sc.card,
         isSimpleMode && sc.cardSimple,
         { paddingLeft: layout.horizontalPadding, paddingRight: layout.horizontalPadding },
         { borderColor: cardBorder },
-        !isDark && sc.cardShadowLight,
-        isDark && sc.cardShadowDark,
+        isStaticCardBackground && { backgroundColor: cardBackground },
+        Platform.OS !== 'ios' && !isDark && sc.cardShadowLight,
+        Platform.OS !== 'ios' && isDark && sc.cardShadowDark,
         pressed && !suppressPressFeedback && sc.cardPressed,
         pressed && suppressPressFeedback && sc.cardPressedNoShrink,
       ]}
 
-      // React to touches with no delay; same touch handlers as above.
-      unstable_pressDelay={0}
+      // Small press delay on iOS prevents frame-1 scroll-start pressed/unpressed double commits.
+      unstable_pressDelay={rowPressDelay}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       onTouchMove={onTouchMove}
@@ -1295,24 +1353,28 @@ const QuoteCard = React.memo(function QuoteCard({
       onLongPress={handleLongPress}
       delayLongPress={260}
     >
-      {/* The card background color. */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFillObject,
-          sc.cardFill,
-          { backgroundColor: cardBackground },
-        ]}
-      />
+      {/* Dynamic card background overlay only when color interpolation is active. */}
+      {!isStaticCardBackground ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFillObject,
+            sc.cardFill,
+            { backgroundColor: cardBackground },
+          ]}
+        />
+      ) : null}
 
-      {/* The faint shine over the card. */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={cardHighlight}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
-      />
+      {/* The faint shine over the card (skipped in dark mode where highlight is transparent). */}
+      {!isDark ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={cardHighlight}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+        />
+      ) : null}
 
       {/* Card content: symbol column on the left, prices on the right. On narrow screens (or with
           large text) the prices go under the symbol instead. */}
@@ -1324,7 +1386,7 @@ const QuoteCard = React.memo(function QuoteCard({
             <Text
               style={[sc.symbolText, { color: primaryText }]}
               numberOfLines={1}
-              adjustsFontSizeToFit
+              adjustsFontSizeToFit={shouldAdjustFontSize || displaySymbol.length > 10}
               minimumFontScale={0.82}
             >
               {displaySymbol}
@@ -1352,7 +1414,7 @@ const QuoteCard = React.memo(function QuoteCard({
               <Text
                 style={[sc.volText, { color: secondaryText, flexShrink: 1 }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit
+                adjustsFontSizeToFit={shouldAdjustFontSize}
               >
                 {t('Vol')}: <Text style={[sc.statValue, { color: primaryText }]}>{volumeLabel(item.volume ?? item.cachedVolume)}</Text>
               </Text>
@@ -1361,7 +1423,7 @@ const QuoteCard = React.memo(function QuoteCard({
               <Text
                 style={[sc.spreadText, { color: secondaryText, flexShrink: 1 }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit
+                adjustsFontSizeToFit={shouldAdjustFontSize}
               >
                 {t('Spread')}:{' '}
                 <Text style={[sc.statValue, { color: primaryText }]}>
@@ -1392,14 +1454,14 @@ const QuoteCard = React.memo(function QuoteCard({
             <Text
               style={[sc.priceValue, { color: bidColor }]}
               numberOfLines={1}
-              adjustsFontSizeToFit
+              adjustsFontSizeToFit={shouldAdjustFontSize}
             >
               {noData ? '--' : formatBackendPrice(item.bid, '--', quotePriceDigits)}
             </Text>
 
             {/* Today's lowest price, shown under the bid. */}
             {!isSimpleMode && !noData && item.low > 0 && (
-              <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit={shouldAdjustFontSize}>
                 L: {formatBackendPrice(item.low, '--', quotePriceDigits)}
               </Text>
             )}
@@ -1423,14 +1485,14 @@ const QuoteCard = React.memo(function QuoteCard({
             <Text
               style={[sc.priceValue, { color: askColor }]}
               numberOfLines={1}
-              adjustsFontSizeToFit
+              adjustsFontSizeToFit={shouldAdjustFontSize}
             >
               {noData ? '--' : formatBackendPrice(item.ask, '--', quotePriceDigits)}
             </Text>
 
             {/* Today's highest price, shown under the ask. */}
             {!isSimpleMode && !noData && item.high > 0 && (
-              <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit={shouldAdjustFontSize}>
                 H: {formatBackendPrice(item.high, '--', quotePriceDigits)}
               </Text>
             )}
@@ -1630,7 +1692,7 @@ function LegacyAddSymbolModal({
             marginBottom: 16,
           }}
         >
-          <Text style={{ fontSize: 18, fontWeight: '700', color: T.text }}>{t('Add Asset')}</Text>
+          <Text style={{ fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.semibold, color: T.text }}>{t('Add Asset')}</Text>
 
           {/* The round close (X) button. */}
           <FastPressable
@@ -1714,10 +1776,10 @@ function LegacyAddSymbolModal({
                 {/* The symbol name and a short note under it. */}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                   <View>
-                    <Text style={{ fontSize: 16, fontWeight: '700', color: T.text }}>
+                    <Text style={{ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, color: T.text }}>
                       {fmt.symbol(sym)}
                     </Text>
-                    <Text style={{ fontSize: 12, color: palette.secondaryText }}>
+                    <Text style={{ fontSize: FONT_SIZE.sm, color: palette.secondaryText }}>
                       {alreadyAdded ? t('Already in your watchlist') : t('Add to live quotes desk')}
                     </Text>
                   </View>
@@ -1741,7 +1803,7 @@ function LegacyAddSymbolModal({
                 textAlign: 'center',
                 color: palette.secondaryText,
                 marginTop: 40,
-                fontSize: 15,
+                fontSize: FONT_SIZE.lg,
               }}
             >
               {isLoading ? t('Fetching markets...') : t('No matching assets available.')}
@@ -2232,6 +2294,153 @@ const SYMBOL_KIND_META: Record<SymbolKind, { label: string; accent: string; tint
   other: { label: 'SYMBOL', accent: '#64748B', tintDark: 'rgba(148,163,184,0.14)', tintLight: '#F8FAFC' },
 };
 
+const addSymbolListKeyExtractor = (item: AddSymbolListItem) =>
+  (typeof item === 'string' ? item : item.key);
+
+const AddSymbolFolderRowItem = React.memo(function AddSymbolFolderRowItem({
+  item,
+  isDark,
+  T,
+  addPalette,
+  onSelectFolder,
+}: {
+  item: AddSymbolFolderRow;
+  isDark: boolean;
+  T: ThemeColors;
+  addPalette: AddSymbolPalette;
+  onSelectFolder: (folderKey: AddSymbolFolderKey) => void;
+}) {
+  const { t } = useTranslation();
+  const added = item.addedCount;
+  const disabled = item.symbols.length === 0;
+  const handlePress = useCallback(() => {
+    if (disabled) return;
+    onSelectFolder(item.key);
+  }, [disabled, item.key, onSelectFolder]);
+
+  return (
+    <Pressable
+      onPress={handlePress}
+      activateOnPressIn={Platform.OS !== 'ios'}
+      latencyLabel={`quotes.addSymbol.folder.${item.key}`}
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+      disabled={disabled}
+      style={({ pressed }) => [
+        addSymbolStyles.folderRow,
+        {
+          backgroundColor: addPalette.rowBg,
+          borderColor: addPalette.rowBorder,
+          opacity: disabled ? 0.52 : 1,
+        },
+        pressed && !disabled && { backgroundColor: addPalette.rowPressed },
+      ]}
+    >
+      <View style={addSymbolStyles.folderLeft}>
+        <AddSymbolFolderLogo folderKey={item.key} isDark={isDark} />
+        <View style={addSymbolStyles.folderTextCol}>
+          <Text style={[addSymbolStyles.folderTitle, { color: T.text }]}>{t(item.label)}</Text>
+          <Text style={[addSymbolStyles.folderMeta, { color: addPalette.mutedText }]}>
+            {item.symbols.length} {t('symbols')}
+          </Text>
+        </View>
+      </View>
+
+      <View style={addSymbolStyles.folderRight}>
+        <View
+          style={[
+            addSymbolStyles.folderCountPill,
+            { backgroundColor: addPalette.chipBg, borderColor: addPalette.chipBorder },
+          ]}
+        >
+          <Text style={[addSymbolStyles.folderCount, { color: addPalette.chipText }]}>
+            {added}/{item.symbols.length}
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={addPalette.mutedText} />
+      </View>
+    </Pressable>
+  );
+});
+
+const AddSymbolRow = React.memo(function AddSymbolRow({
+  item,
+  alreadyAdded,
+  isDark,
+  T,
+  addPalette,
+  onAdd,
+}: {
+  item: string;
+  alreadyAdded: boolean;
+  isDark: boolean;
+  T: ThemeColors;
+  addPalette: AddSymbolPalette;
+  onAdd: (symbol: string) => void;
+}) {
+  const kind = classifyMarketSymbol(item);
+  const kindMeta = SYMBOL_KIND_META[kind];
+  const handlePress = useCallback(() => {
+    if (!alreadyAdded) onAdd(item);
+  }, [alreadyAdded, item, onAdd]);
+
+  return (
+    <Pressable
+      onPress={handlePress}
+      activateOnPressIn={Platform.OS !== 'ios'}
+      latencyLabel={`quotes.addSymbol.asset.${item}`}
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+      disabled={alreadyAdded}
+      style={({ pressed }) => [
+        addSymbolStyles.symbolRow,
+        {
+          backgroundColor: addPalette.rowBg,
+          borderColor: addPalette.rowBorder,
+          opacity: alreadyAdded ? 0.72 : 1,
+        },
+        pressed && !alreadyAdded && { backgroundColor: addPalette.rowPressed },
+      ]}
+    >
+      <View style={addSymbolStyles.symbolTextCol}>
+        <View style={addSymbolStyles.symbolNameRow}>
+          <Text style={[addSymbolStyles.symbolName, { color: T.text }]}>{fmt.symbol(item)}</Text>
+          <View
+            style={[
+              addSymbolStyles.symbolKindPill,
+              {
+                backgroundColor: isDark ? kindMeta.tintDark : kindMeta.tintLight,
+                borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)',
+              },
+            ]}
+          >
+            <Text style={[addSymbolStyles.symbolKindText, { color: kindMeta.accent }]}>
+              {kindMeta.label}
+            </Text>
+          </View>
+        </View>
+        <Text style={[addSymbolStyles.symbolDescription, { color: T.textMuted }]} numberOfLines={1}>
+          {describeMarketSymbol(item)}
+        </Text>
+      </View>
+
+      <View
+        style={[
+          addSymbolStyles.symbolActionButton,
+          {
+            backgroundColor: alreadyAdded ? addPalette.actionAddedBg : addPalette.actionBg,
+            borderColor: alreadyAdded ? T.trading.profit : addPalette.chipBorder,
+          },
+        ]}
+      >
+        <Ionicons
+          name={alreadyAdded ? 'checkmark' : 'add'}
+          size={20}
+          color={alreadyAdded ? T.trading.profit : addPalette.actionText}
+        />
+      </View>
+    </Pressable>
+  );
+});
+
 // The full-screen "Add symbol" screen, opened with the + button in the Quotes top bar. The user
 // browses folders like in MT5 (Quotes > Forex Market, Metals MTT, Indices, ...) or searches by
 // name or description, and taps the + on a symbol to add it to the watchlist. The top shows a Back
@@ -2527,6 +2736,59 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
     [countAdded, currentScopeSymbols],
   );
 
+  // Pause background live quote commits on iOS while scrolling the Add Symbol catalog.
+  const addSymbolIosScrollPauseHandlers = useIosScrollPauseHandlers();
+
+  const handleSelectAddSymbolFolder = useCallback((nextFolder: AddSymbolFolderKey) => {
+    setFolder(nextFolder);
+    setQuery('');
+  }, []);
+
+  const renderAddSymbolItem = useCallback(
+    ({ item }: { item: AddSymbolListItem }) => {
+      if (typeof item !== 'string') {
+        return (
+          <AddSymbolFolderRowItem
+            item={item}
+            isDark={isDark}
+            T={T}
+            addPalette={addPalette}
+            onSelectFolder={handleSelectAddSymbolFolder}
+          />
+        );
+      }
+
+      return (
+        <AddSymbolRow
+          item={item}
+          alreadyAdded={isSymbolAdded(item)}
+          isDark={isDark}
+          T={T}
+          addPalette={addPalette}
+          onAdd={onAdd}
+        />
+      );
+    },
+    [T, addPalette, handleSelectAddSymbolFolder, isDark, isSymbolAdded, onAdd],
+  );
+
+  const addSymbolListEmptyComponent = useMemo(
+    () => (
+      <View
+        style={[
+          addSymbolStyles.emptyCard,
+          { backgroundColor: addPalette.rowBg, borderColor: addPalette.rowBorder },
+        ]}
+      >
+        <Ionicons name="search-outline" size={28} color={addPalette.mutedText} />
+        <Text style={[addSymbolStyles.emptyText, { color: T.textMuted }]}>
+          {isLoading && allSymbols.length === 0 ? t('Fetching markets...') : t('No matching assets available.')}
+        </Text>
+      </View>
+    ),
+    [T.textMuted, addPalette.mutedText, addPalette.rowBg, addPalette.rowBorder, allSymbols.length, isLoading, t],
+  );
+
   // Back button: hide the keyboard, then go up one folder (clearing the search), or close the
   // screen when already at the top.
   const handleHeaderBack = useCallback(() => {
@@ -2661,7 +2923,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
             setQuery('');
           }}
           hitSlop={10}
-          activateOnPressIn
+          activateOnPressIn={Platform.OS !== 'ios'}
           latencyLabel="quotes.addSymbol.breadcrumb.root"
           unstable_pressDelay={0}
           style={[
@@ -2688,7 +2950,7 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
                 setFolder(item);
                 setQuery('');
               }}
-              activateOnPressIn
+              activateOnPressIn={Platform.OS !== 'ios'}
               latencyLabel={`quotes.addSymbol.breadcrumb.${item}`}
               unstable_pressDelay={0}
               style={[
@@ -2724,13 +2986,14 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
         {/* The list of folder rows or symbol rows. */}
         <FlatList
           data={listData}
-          keyExtractor={(item) => (typeof item === 'string' ? item : item.key)}
+          keyExtractor={addSymbolListKeyExtractor}
 
           // Rows can be tapped while the keyboard is open. On iOS a scroll can cancel a touch on a
           // row.
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}
+          {...addSymbolIosScrollPauseHandlers}
 
           // Draw 14 rows at a time while open, but only 3 while hidden and prewarmed, to save work.
           // On Android, rows far off screen are detached to save memory.
@@ -2742,157 +3005,8 @@ const AddSymbolModal = React.memo(function AddSymbolModal({
             addSymbolStyles.listContent,
             { paddingBottom: Math.max(insets.bottom + 28, 40) },
           ]}
-
-          // Draws one list entry.
-          renderItem={({ item }) => {
-            // A folder row.
-            if (typeof item !== 'string') {
-              const added = item.addedCount;
-
-              // An empty folder is faded and cannot be opened.
-              const disabled = item.symbols.length === 0;
-
-              return (
-                // Tapping a folder opens it and clears the search.
-                <Pressable
-                  onPress={() => {
-                    if (disabled) return;
-                    setFolder(item.key);
-                    setQuery('');
-                  }}
-                  activateOnPressIn
-                  latencyLabel={`quotes.addSymbol.folder.${item.key}`}
-                  unstable_pressDelay={0}
-                  disabled={disabled}
-
-                  // Row look: faded when the folder is empty, a darker background while pressed.
-                  style={({ pressed }) => [
-                    addSymbolStyles.folderRow,
-                    {
-                      backgroundColor: addPalette.rowBg,
-                      borderColor: addPalette.rowBorder,
-                      opacity: disabled ? 0.52 : 1,
-                    },
-                    pressed && !disabled && { backgroundColor: addPalette.rowPressed },
-                  ]}
-                >
-                  {/* Left: the folder icon, the folder name and its symbol count. */}
-                  <View style={addSymbolStyles.folderLeft}>
-                    <AddSymbolFolderLogo folderKey={item.key} isDark={isDark} />
-                    <View style={addSymbolStyles.folderTextCol}>
-                      <Text style={[addSymbolStyles.folderTitle, { color: T.text }]}>{t(item.label)}</Text>
-                      <Text style={[addSymbolStyles.folderMeta, { color: addPalette.mutedText }]}>
-                        {item.symbols.length} {t('symbols')}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Right: an "added / total" pill and an arrow. */}
-                  <View style={addSymbolStyles.folderRight}>
-                    <View
-                      style={[
-                        addSymbolStyles.folderCountPill,
-                        { backgroundColor: addPalette.chipBg, borderColor: addPalette.chipBorder },
-                      ]}
-                    >
-                      <Text style={[addSymbolStyles.folderCount, { color: addPalette.chipText }]}>
-                        {added}/{item.symbols.length}
-                      </Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={addPalette.mutedText} />
-                  </View>
-                </Pressable>
-              );
-            }
-
-            // A symbol row: is it already added, and which colored tag does it get?
-            const alreadyAdded = isSymbolAdded(item);
-            const kind = classifyMarketSymbol(item);
-            const kindMeta = SYMBOL_KIND_META[kind];
-
-            return (
-              // Tapping adds the symbol. Added symbols are faded and cannot be tapped.
-              <Pressable
-                onPress={() => {
-                  if (!alreadyAdded) onAdd(item);
-                }}
-                activateOnPressIn
-                latencyLabel={`quotes.addSymbol.asset.${item}`}
-                unstable_pressDelay={0}
-                disabled={alreadyAdded}
-
-                // Row look: faded when already added, a darker background while pressed.
-                style={({ pressed }) => [
-                  addSymbolStyles.symbolRow,
-                  {
-                    backgroundColor: addPalette.rowBg,
-                    borderColor: addPalette.rowBorder,
-                    opacity: alreadyAdded ? 0.72 : 1,
-                  },
-                  pressed && !alreadyAdded && { backgroundColor: addPalette.rowPressed },
-                ]}
-              >
-                {/* Left: symbol name with its kind tag, and the description line under it. */}
-                <View style={addSymbolStyles.symbolTextCol}>
-                  <View style={addSymbolStyles.symbolNameRow}>
-                    <Text style={[addSymbolStyles.symbolName, { color: T.text }]}>{fmt.symbol(item)}</Text>
-
-                    {/* The kind tag (FX, METAL, CRYPTO, ...). */}
-                    <View
-                      style={[
-                        addSymbolStyles.symbolKindPill,
-                        {
-                          backgroundColor: isDark ? kindMeta.tintDark : kindMeta.tintLight,
-                          borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)',
-                        },
-                      ]}
-                    >
-                      <Text style={[addSymbolStyles.symbolKindText, { color: kindMeta.accent }]}>
-                        {kindMeta.label}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Description line, for example "Euro vs US Dollar". */}
-                  <Text style={[addSymbolStyles.symbolDescription, { color: T.textMuted }]} numberOfLines={1}>
-                    {describeMarketSymbol(item)}
-                  </Text>
-                </View>
-
-                {/* Right: a round button, a green check mark when added, otherwise a plus. */}
-                <View
-                  style={[
-                    addSymbolStyles.symbolActionButton,
-                    {
-                      backgroundColor: alreadyAdded ? addPalette.actionAddedBg : addPalette.actionBg,
-                      borderColor: alreadyAdded ? T.trading.profit : addPalette.chipBorder,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={alreadyAdded ? 'checkmark' : 'add'}
-                    size={20}
-                    color={alreadyAdded ? T.trading.profit : addPalette.actionText}
-                  />
-                </View>
-              </Pressable>
-            );
-          }}
-
-          // Shown when nothing is in the list: "Fetching markets..." while loading, else "no match".
-          ListEmptyComponent={
-            <View
-              style={[
-                addSymbolStyles.emptyCard,
-                { backgroundColor: addPalette.rowBg, borderColor: addPalette.rowBorder },
-              ]}
-            >
-              <Ionicons name="search-outline" size={28} color={addPalette.mutedText} />
-              <Text style={[addSymbolStyles.emptyText, { color: T.textMuted }]}>
-                {isLoading && allSymbols.length === 0 ? t('Fetching markets...') : t('No matching assets available.')}
-              </Text>
-            </View>
-          }
+          renderItem={renderAddSymbolItem}
+          ListEmptyComponent={addSymbolListEmptyComponent}
         />
       </Animated.View>
     </Animated.View>
@@ -3067,6 +3181,85 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
   );
 });
 
+// Row-level visibility subscriber so FlatList's `onViewableItemsChanged` only
+// re-renders the individual row entering/leaving the viewport instead of
+// triggering a full-screen `QuotesScreenInner` re-render mid-scroll.
+const QuoteListRow = React.memo(function QuoteListRow({
+  visibilityStore,
+  sym,
+  index,
+  feedSymbol,
+  T,
+  isDark,
+  cardBackground,
+  viewMode,
+  quoteStickyFeedActive,
+  feedActionsAllowed,
+  feedHealthReason,
+  quoteFeedHealthStatus,
+  handleSymbolPressIn,
+  handleSymbolPressOut,
+  handleSymbolPressMove,
+  handleSymbolTap,
+  handleSymbolLongPress,
+  quoteCardLayout,
+  fontScale,
+}: {
+  visibilityStore: QuoteRowVisibilityStore;
+  sym: string;
+  index: number;
+  feedSymbol: string;
+  T: ThemeColors;
+  isDark: boolean;
+  cardBackground: AnimatedColorValue | string;
+  viewMode: 'list' | 'table' | 'edit';
+  quoteStickyFeedActive: boolean;
+  feedActionsAllowed: boolean;
+  feedHealthReason: FeedHealthReasonCategory;
+  quoteFeedHealthStatus: FeedHealthStatus;
+  handleSymbolPressIn: (symbol: string, event: GestureResponderEvent) => void;
+  handleSymbolPressOut: (symbol: string) => void;
+  handleSymbolPressMove: (event: GestureResponderEvent) => void;
+  handleSymbolTap: (symbol: string, event: GestureResponderEvent) => void;
+  handleSymbolLongPress: (symbol: string) => void;
+  quoteCardLayout: QuoteCardLayout;
+  fontScale: number;
+}) {
+  const [visibleQuoteSymbols, setVisibleQuoteSymbols] = useState<ReadonlySet<string>>(
+    () => visibilityStore.getVisibleSymbols(),
+  );
+
+  useEffect(() => {
+    setVisibleQuoteSymbols(visibilityStore.getVisibleSymbols());
+    return visibilityStore.subscribeSymbol(sym, () => {
+      setVisibleQuoteSymbols(visibilityStore.getVisibleSymbols());
+    });
+  }, [sym, visibilityStore]);
+
+  return (
+    <QuoteCard
+      symbol={sym}
+      feedSymbol={feedSymbol}
+      T={T}
+      isDark={isDark}
+      cardBackground={cardBackground}
+      viewMode={viewMode}
+      liveUpdatesActive={isQuoteRowLive(quoteStickyFeedActive, sym, index, visibleQuoteSymbols)}
+      feedActionsAllowed={feedActionsAllowed}
+      feedHealthReason={feedHealthReason}
+      feedHealthStatus={quoteFeedHealthStatus}
+      onPressIn={handleSymbolPressIn}
+      onPressOut={handleSymbolPressOut}
+      onTouchMove={handleSymbolPressMove}
+      onPress={handleSymbolTap}
+      suppressPressFeedback
+      layout={quoteCardLayout}
+      fontScale={fontScale}
+      onLongPress={handleSymbolLongPress}
+    />
+  );
+});
+
 /**
  * The real Quotes screen. (The small exported QuotesScreen wrapper further below only decides
  * whether it is active.) isScreenFocused is true only while the Quotes tab is visible and the
@@ -3075,16 +3268,15 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
  * instant.
  */
 const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
-  // Symbols of the rows that are on screen now. Only these rows (and the first 8) redraw on each
-  // tick.
-  const [visibleQuoteSymbols, setVisibleQuoteSymbols] = useState<ReadonlySet<string>>(() => new Set());
+  // External visibility store updated by FlatList's `onViewableItemsChanged` so
+  // scrolling never triggers a full-screen `QuotesScreenInner` re-render.
+  const quoteVisibilityStore = useMemo(() => createQuoteRowVisibilityStore(), []);
 
-  // Called by the list when the rows on screen change. It is kept in a ref because the list does
-  // not allow this function to change later. The helper returns the old set when nothing really
-  // changed, so the screen does not redraw for nothing.
+  // Called by the list when the rows on screen change. Kept in a ref because FlatList does
+  // not allow this function to change later.
   const handleViewableQuoteRowsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: string }> }) => {
     const symbols = viewableItems.flatMap(({ item }) => typeof item === 'string' ? [item] : []);
-    setVisibleQuoteSymbols((previous) => reconcileVisibleQuoteSymbols(previous, symbols));
+    quoteVisibilityStore.setVisibleSymbols(symbols);
   }).current;
 
   // Screen width, the phone's text size setting and the safe-area edges.
@@ -3245,11 +3437,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     quotesWsService.connect();
   }, [activeFeedIdentity]);
 
-  // Background colors of the screen and the cards (the rotation only runs while visible).
+  // Background colors of the screen and the cards (the rotation only runs while visible and foregrounded).
+  const appForeground = useAppForeground();
   const {
     animatedFullscreenBackground,
     animatedCardBackground,
-  } = useQuotesThemeRotation(isDark, isScreenFocused);
+  } = useQuotesThemeRotation(isDark, isScreenFocused && appForeground);
 
   // The saved watchlist and the actions that change it.
   const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
@@ -4383,6 +4576,65 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     setSearch(text);
   }, []);
 
+  // Coordinate iOS scroll-pause state alongside existing sheet-preview cancellation
+  // so live quote commits pause cleanly across drags and momentum deceleration.
+  const quotesIosScrollPauseHandlers = useIosScrollPauseHandlers({
+    onScrollBeginDrag: () => cancelSymbolSheetPreview(),
+    onMomentumScrollBegin: () => cancelSymbolSheetPreview(),
+  }) as Partial<Pick<
+    React.ComponentProps<typeof FlatList<string>>,
+    'onScrollBeginDrag' | 'onScrollEndDrag' | 'onMomentumScrollBegin' | 'onMomentumScrollEnd'
+  >>;
+
+  // Memoize empty / loading state so FlatList doesn't re-reconcile its empty slot on every render.
+  const quotesListEmptyComponent = useMemo(
+    () =>
+      showInitialQuotesSkeleton ? (
+        <QuoteInitialSkeletonRows
+          isDark={isDark}
+          palette={palette}
+          cardBackground={animatedCardBackground}
+          viewMode={quoteViewMode}
+          layout={quoteCardLayout}
+        />
+      ) : (
+        <View
+          style={[
+            s.emptyWrap,
+            { backgroundColor: palette.emptyBg, borderColor: palette.cardBorder },
+          ]}
+        >
+          <Text style={[s.emptyTitle, { color: T.text }]}>
+            {search.trim()
+              ? t('No matching instruments')
+              : isEditing
+                ? t('Watchlist is empty')
+                : t('Awaiting live instruments')}
+          </Text>
+
+          <Text style={[s.emptyText, { color: palette.secondaryText }]}>
+            {search.trim()
+              ? t('Try a broader search term or add another instrument to the desk.')
+              : isEditing
+                ? t('Add instruments to start building the quotes watchlist.')
+                : t('Instruments will appear here as soon as fresh quotes start streaming.')}
+          </Text>
+        </View>
+      ),
+    [
+      T.text,
+      animatedCardBackground,
+      isDark,
+      isEditing,
+      palette,
+      quoteCardLayout,
+      quoteViewMode,
+      search,
+      showInitialQuotesSkeleton,
+      t,
+    ],
+  );
+
   // Draws one list row: an edit row in edit mode, otherwise a live quote card.
   const renderQuoteItem = useCallback(({ item: sym, index }: { item: string; index: number }) => {
     // Edit mode.
@@ -4407,41 +4659,36 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       );
     }
 
-    // Normal mode: a live quote card.
+    // Normal mode: a live quote card wrapped in row-local visibility subscription.
     return (
-      <QuoteCard
-        symbol={sym}
-
-        // The broker's exact name for the live price.
+      <QuoteListRow
+        visibilityStore={quoteVisibilityStore}
+        sym={sym}
+        index={index}
         feedSymbol={quoteFeedSymbolByDisplay.get(sym) ?? sym}
         T={rowT}
         isDark={rowIsDark}
         cardBackground={animatedCardBackground}
         viewMode={quoteViewMode}
-
-        // Live redraws only while the feed runs, and only for the first 8 rows or rows on screen.
-        liveUpdatesActive={isQuoteRowLive(quoteStickyFeedActive, sym, index, visibleQuoteSymbols)}
-
-        // Feed health for the row's live / delayed / stale state.
+        quoteStickyFeedActive={quoteStickyFeedActive}
         feedActionsAllowed={scopedFeedActionsAllowed}
         feedHealthReason={scopedFeedHealth.reasonCategory}
-        feedHealthStatus={quoteFeedHealthStatus}
-
-        // Touch handlers. The card only dims while pressed; it does not shrink.
-        onPressIn={handleSymbolPressIn}
-        onPressOut={handleSymbolPressOut}
-        onTouchMove={handleSymbolPressMove}
-        onPress={handleSymbolTap}
-        suppressPressFeedback
-        layout={quoteCardLayout}
-        onLongPress={handleSymbolLongPress}
+        quoteFeedHealthStatus={quoteFeedHealthStatus}
+        handleSymbolPressIn={handleSymbolPressIn}
+        handleSymbolPressOut={handleSymbolPressOut}
+        handleSymbolPressMove={handleSymbolPressMove}
+        handleSymbolTap={handleSymbolTap}
+        handleSymbolLongPress={handleSymbolLongPress}
+        quoteCardLayout={quoteCardLayout}
+        fontScale={fontScale}
       />
     );
 
-    // Every value the row drawing uses. When one changes, the rows are drawn again.
+    // Every value the row drawing uses. Visibility changes stay per-row in QuoteListRow.
   }, [
     rowT,
     animatedCardBackground,
+    fontScale,
     handleSymbolLongPress,
     handleSymbolPressIn,
     handleSymbolPressMove,
@@ -4454,7 +4701,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     quoteFeedSymbolByDisplay,
     quoteViewMode,
     quoteStickyFeedActive,
-    visibleQuoteSymbols,
+    quoteVisibilityStore,
     scopedFeedActionsAllowed,
     scopedFeedHealth.reasonCategory,
     quoteFeedHealthStatus,
@@ -4602,7 +4849,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             data={showInitialQuotesSkeleton ? EMPTY_QUOTE_SYMBOLS : filtered}
 
             // Each row is identified by its symbol.
-            keyExtractor={(sym) => sym}
+            keyExtractor={quoteSymbolKeyExtractor}
 
             // A text made of every outside value the rows depend on (theme, edit mode, view mode,
             // layout, feed health, loading). When it changes, the list draws its rows again.
@@ -4626,12 +4873,13 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             canCancelContentTouches={Platform.OS === 'ios'}
 
             // When the list starts to scroll (by finger or by momentum), give up any row press, so
-            // no sheet opens by mistake.
+            // no sheet opens by mistake, and pause live quote commits on iOS until scroll settles.
             onScrollBeginDrag={() => cancelSymbolSheetPreview()}
             onMomentumScrollBegin={() => cancelSymbolSheetPreview()}
+            {...quotesIosScrollPauseHandlers}
 
-            // Rows far off screen are detached to save work.
-            removeClippedSubviews
+            // Rows far off screen are detached on Android to save work (disabled on iOS to avoid Fabric clipping bugs).
+            removeClippedSubviews={Platform.OS === 'android'}
 
             // First draw: 8 rows when the screen is visible, 4 when hidden.
             initialNumToRender={isScreenFocused ? QUOTE_INITIAL_LIVE_ROW_COUNT : 4}
@@ -4648,44 +4896,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
             // Shown when the list has no rows: the grey loading rows during the first load,
             // otherwise a message card.
-            ListEmptyComponent={
-              showInitialQuotesSkeleton ? (
-                <QuoteInitialSkeletonRows
-                  isDark={isDark}
-                  palette={palette}
-                  cardBackground={animatedCardBackground}
-                  viewMode={quoteViewMode}
-                  layout={quoteCardLayout}
-                />
-              ) : (
-                // The message card. Its text depends on the situation: searching with no match, an
-                // empty watchlist in edit mode, or waiting for live instruments.
-                <View
-                  style={[
-                    s.emptyWrap,
-                    { backgroundColor: palette.emptyBg, borderColor: palette.cardBorder },
-                  ]}
-                >
-                  {/* Message title. */}
-                  <Text style={[s.emptyTitle, { color: T.text }]}>
-                    {search.trim()
-                      ? t('No matching instruments')
-                      : isEditing
-                        ? t('Watchlist is empty')
-                        : t('Awaiting live instruments')}
-                  </Text>
-
-                  {/* Message text with a hint. */}
-                  <Text style={[s.emptyText, { color: palette.secondaryText }]}>
-                    {search.trim()
-                      ? t('Try a broader search term or add another instrument to the desk.')
-                      : isEditing
-                        ? t('Add instruments to start building the quotes watchlist.')
-                        : t('Instruments will appear here as soon as fresh quotes start streaming.')}
-                  </Text>
-                </View>
-              )
-            }
+            ListEmptyComponent={quotesListEmptyComponent}
           />
         </View>
       </Screen>
@@ -4749,15 +4960,15 @@ const addSymbolStyles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 18,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
   subtitle: {
     marginTop: 3,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // The "added / total" pill. Its digits all have the same width, so the number does not jump.
@@ -4772,8 +4983,8 @@ const addSymbolStyles = StyleSheet.create({
   },
 
   headerCountText: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -4796,8 +5007,8 @@ const addSymbolStyles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     height: 44,
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   searchClearButton: {
@@ -4840,8 +5051,8 @@ const addSymbolStyles = StyleSheet.create({
   },
 
   breadcrumbText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // Space around the list.
@@ -4893,14 +5104,14 @@ const addSymbolStyles = StyleSheet.create({
   },
 
   folderTitle: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   folderMeta: {
     marginTop: 4,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // The right part of a folder row and its "added / total" pill.
@@ -4923,8 +5134,8 @@ const addSymbolStyles = StyleSheet.create({
   },
 
   folderCount: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
   },
@@ -4959,8 +5170,8 @@ const addSymbolStyles = StyleSheet.create({
 
   // The symbol name.
   symbolName: {
-    fontSize: 18,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0,
     flexShrink: 1,
   },
@@ -4974,16 +5185,16 @@ const addSymbolStyles = StyleSheet.create({
   },
 
   symbolKindText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
   // The description line and the round + / check button.
   symbolDescription: {
     marginTop: 6,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   symbolActionButton: {
@@ -5009,8 +5220,8 @@ const addSymbolStyles = StyleSheet.create({
   emptyText: {
     marginTop: 12,
     textAlign: 'center',
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.regular,
   },
 });
 
@@ -5051,7 +5262,7 @@ const s = StyleSheet.create({
   },
 
   // "Server Time" text: up to 54% of the width so HH:MM:SS stays crisp beside Ping.
-  subLeft: { minWidth: 0, flexShrink: 1, maxWidth: '54%', fontSize: 13, lineHeight: 18, fontWeight: '500' },
+  subLeft: { minWidth: 0, flexShrink: 1, maxWidth: '54%', fontSize: FONT_SIZE.md, lineHeight: 18, fontWeight: FONT_WEIGHT.regular },
 
   // Right side, pushed to the right edge, and its clickable Ping / Trade Time readout.
   subheaderStatus: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
@@ -5066,15 +5277,15 @@ const s = StyleSheet.create({
 
   subRight: {
     minWidth: 0,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 18,
     textAlign: 'right',
     fontVariant: ['tabular-nums'],
   },
 
   // Label text ("Ping:" / "Trade Time:") and latency value text ("14 ms").
-  subGrey: { fontWeight: '500', letterSpacing: 0 },
-  subLive: { fontWeight: '600', letterSpacing: 0, fontVariant: ['tabular-nums'] },
+  subGrey: { fontWeight: FONT_WEIGHT.regular, letterSpacing: 0 },
+  subLive: { fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0, fontVariant: ['tabular-nums'] },
 
   // The feed warning banner: box, icon circle, texts and the Retry button.
   feedHealthBanner: {
@@ -5106,20 +5317,20 @@ const s = StyleSheet.create({
   },
 
   feedHealthTitle: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   feedHealthReason: {
     marginTop: 3,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   feedHealthLastSuccess: {
     marginTop: 3,
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // The Retry button and its text.
@@ -5134,8 +5345,8 @@ const s = StyleSheet.create({
   },
 
   feedHealthRetryText: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // The search box and its parts.
@@ -5152,7 +5363,7 @@ const s = StyleSheet.create({
   },
 
   // The text field and the clear button (invisible when the search is empty).
-  searchInput: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '500' },
+  searchInput: { flex: 1, minWidth: 0, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.regular },
   searchClearButton: {
     width: 18,
     height: 18,
@@ -5179,15 +5390,15 @@ const s = StyleSheet.create({
   },
 
   emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.semibold,
     marginBottom: 8,
     textAlign: 'center',
   },
 
   emptyText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     lineHeight: 19,
     textAlign: 'center',
   },
@@ -5355,8 +5566,8 @@ const sc = StyleSheet.create({
 
   // The symbol name.
   symbolText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0,
     flexShrink: 1,
     minWidth: 0,
@@ -5369,8 +5580,8 @@ const sc = StyleSheet.create({
   },
 
   changePillText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Second line (volume and spread) and its texts.
@@ -5381,9 +5592,9 @@ const sc = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  volText: { fontSize: 13, fontWeight: '500' },
-  spreadText: { fontSize: 13, fontWeight: '500' },
-  statValue: { fontSize: 13, fontWeight: '600' },
+  volText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
+  spreadText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
+  statValue: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
 
   // The BID / ASK columns: side by side, closer in the Simple view, spread out when stacked.
   pricesRow: {
@@ -5413,16 +5624,16 @@ const sc = StyleSheet.create({
   },
 
   priceLabel: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
   // The price. All digits have the same width, so the number does not jump when it changes.
   priceValue: {
     maxWidth: '100%',
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
   },
@@ -5437,8 +5648,8 @@ const sc = StyleSheet.create({
 
   lowHighText: {
     maxWidth: '100%',
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
   },
 });
@@ -5449,6 +5660,7 @@ const sc = StyleSheet.create({
 /** Reads broker-owned timestamps without subscribing the whole list to price ticks. */
 function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active: boolean; symbols: string[] }) {
   const { t } = useTranslation();
+  const appForeground = useAppForeground();
 
   // The time text; "--" until a price with a broker time arrives.
   const [updatedTime, setUpdatedTime] = useState('--');
@@ -5456,10 +5668,10 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
   // One text built from the names, so the timer only restarts when the names really change.
   const symbolsKey = symbols.join('|');
 
-  // While the screen is visible: read the time now and then every second.
+  // While the screen is visible and app is foregrounded: read the time now and then every second.
   useEffect(() => {
-    // Hidden screen: no timer at all.
-    if (!active) return;
+    // Hidden screen or backgrounded app: no timer at all.
+    if (!active || !appForeground) return;
 
     // Reads the newest broker tick time of the watchlist symbols from the price store.
     const readServerTime = () => setUpdatedTime(formatQuoteUpdatedTime(
@@ -5470,7 +5682,7 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
     const id = setInterval(readServerTime, 1000);
 
     return () => clearInterval(id);
-  }, [active, symbolsKey]);
+  }, [active, appForeground, symbolsKey]);
 
   // One line of text that shrinks a little if it does not fit.
   return <Text style={style} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{t('Server Time')}: {updatedTime}</Text>;
@@ -5492,8 +5704,9 @@ function QuotesPingControl({
   generationKey: string;
 }) {
   const { t } = useTranslation();
+  const appForeground = useAppForeground();
   const [showTradeTime, setShowTradeTime] = useState(false);
-  useTcpStatusPoller({ enabled: active });
+  useTcpStatusPoller({ enabled: active && appForeground });
   const { gatewayLatencyMs, tradeLatencyMs } = useConnectionLatency(active);
 
   // Reset back to gateway ping view whenever the broker/account session changes.

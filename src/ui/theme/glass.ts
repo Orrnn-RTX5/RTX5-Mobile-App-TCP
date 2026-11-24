@@ -24,6 +24,17 @@
 //    Controls floating menu elevation, numeric pixel text sizes, and corner rounding.
 // =============================================================================
 
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, LETTER_SPACING, TYPE } from './typography';
+
+// ── Shared Global Typography Tokens attached to both Dark and Light palettes ──
+const SHARED_FONT_SIZE = {
+  ...FONT_SIZE,
+  // Legacy aliases retained for backwards compatibility with any external callers
+  priceBig: FONT_SIZE.displaySm,
+  priceMid: FONT_SIZE.base,
+  priceSmall: FONT_SIZE.sm,
+} as const;
+
 // ── Trading sub-tokens ────────────────────────────────────────────────────────
 export type TradingTokens = {
   buy: {
@@ -157,17 +168,12 @@ export const GDark = {
     selectedRow: 'inset 2px 0 0 rgba(255,255,255,0.5)', // Left-edge inset bar highlighting an active/selected table row
   },
 
-  // ── Font sizes (numeric px values for React Native) ────────────────────────
-  fontSize: {
-    xs: 9,                                // 9px micro text for compact badges, spread tags, and dense headers
-    sm: 10,                               // 10px small text for timestamps, sub-captions, and minor metadata
-    base: 11,                             // 11px dense terminal text for order details and compact rows
-    md: 12,                               // 12px standard UI body text for buttons, inputs, and list items
-    lg: 13,                               // 13px slightly larger text for symbol names and section titles
-    priceBig: 28,                         // 28px hero font size for large pip digits on trade execution tiles
-    priceMid: 14,                         // 14px medium font size for primary watchlist and position prices
-    priceSmall: 12,                       // 12px small font size for fractional pip superscripts and secondary prices
-  },
+  // ── Global typography tokens (platform-calibrated for iOS & Android) ───────
+  fontSize: SHARED_FONT_SIZE,
+  fontWeight: FONT_WEIGHT,
+  lineHeight: LINE_HEIGHT,
+  letterSpacing: LETTER_SPACING,
+  typography: TYPE,
 
   // ── Border radius ──────────────────────────────────────────────────────────
   radius: {
@@ -270,17 +276,12 @@ export const GLight = {
     selectedRow: 'inset 2px 0 0 rgba(37, 99, 235, 1)', // Solid blue left-edge bar marking a selected row
   },
 
-  // ── Font sizes (numeric px values for React Native) ────────────────────────
-  fontSize: {
-    xs: 9,                                // 9px micro text for compact badges, spread tags, and dense headers
-    sm: 10,                               // 10px small text for timestamps, sub-captions, and minor metadata
-    base: 11,                             // 11px dense terminal text for order details and compact rows
-    md: 12,                               // 12px standard UI body text for buttons, inputs, and list items
-    lg: 13,                               // 13px slightly larger text for symbol names and section titles
-    priceBig: 28,                         // 28px hero font size for large pip digits on trade execution tiles
-    priceMid: 14,                         // 14px medium font size for primary watchlist and position prices
-    priceSmall: 12,                       // 12px small font size for fractional pip superscripts and secondary prices
-  },
+  // ── Global typography tokens (platform-calibrated for iOS & Android) ───────
+  fontSize: SHARED_FONT_SIZE,
+  fontWeight: FONT_WEIGHT,
+  lineHeight: LINE_HEIGHT,
+  letterSpacing: LETTER_SPACING,
+  typography: TYPE,
 
   // ── Border radius ──────────────────────────────────────────────────────────
   radius: {

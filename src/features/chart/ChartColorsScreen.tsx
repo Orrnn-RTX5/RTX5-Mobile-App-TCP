@@ -46,6 +46,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { ThemeColors } from '../../ui/theme/glass';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import type { ChartColorsConfig } from '../../state/userPreferences';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // One row of the list: its label and which saved colour it edits.
 type ColorRow = { label: string; keyId: keyof ChartColorsConfig };
@@ -228,7 +229,7 @@ export function ChartColorsScreen() {
               it. */}
           <Pressable style={{ backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: Platform.OS === 'ios' ? Math.max(48, 24 + insets.bottom) : 48 }} onPress={(e) => e.stopPropagation()}>
             {/* Panel title "Select Color". */}
-            <Text style={{ fontSize: 16, fontWeight: '600', color: isDark ? '#FFFFFF' : '#000000', marginBottom: 16, textAlign: 'center' }}>{t('Select Color')}</Text>
+            <Text style={{ fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, color: isDark ? '#FFFFFF' : '#000000', marginBottom: 16, textAlign: 'center' }}>{t('Select Color')}</Text>
 
             {/* The colour circles, wrapped over several rows. */}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'center' }}>
@@ -287,8 +288,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     sectionHeader: {
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       color: isDark ? 'rgba(255,255,255,0.4)' : '#64748B',
       letterSpacing: 1.2,
       textTransform: 'uppercase',
@@ -339,8 +340,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Row label text.
     rowLabel: {
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#F8FAFC' : '#0F172A',
       letterSpacing: 0.3,
     },
@@ -353,8 +354,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     hexText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? 'rgba(255,255,255,0.3)' : '#94A3B8',
       fontVariant: ['tabular-nums'],
     },

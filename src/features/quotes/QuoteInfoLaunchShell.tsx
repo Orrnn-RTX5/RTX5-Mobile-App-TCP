@@ -22,7 +22,7 @@
 // live price hook and the instrument name table.
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useMemo, type ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeSymbol } from '../../domain/symbols';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -39,6 +39,7 @@ import {
 } from './liveQuoteSnapshot';
 import { getMeta } from './SymbolDetailsScreen/instrumentMeta';
 import { useLiveQuoteSnapshot } from './useLiveQuotes';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props of the shell:
 // - active: when true the shell shows live prices and its full body; when false only the top bar
@@ -203,7 +204,16 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
     >
       {/* Top bar, pushed below the status bar: back arrow, centered title, and an empty box on the
           right that keeps the title centered. */}
-      <View style={[styles.header, { paddingTop: insets.top }]}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: insets.top },
+          Platform.OS === 'ios' && {
+            paddingLeft: 10 + insets.left,
+            paddingRight: 10 + insets.right,
+          },
+        ]}
+      >
         {/* Back button. It reacts on touch-down (not on release) for speed, with a large touch area
             around the icon. */}
         <FastPressable
@@ -230,7 +240,16 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
 
       {/* The body is only drawn while the shell is active; a hidden shell keeps just the top bar. */}
       {active ? (
-        <View style={styles.body}>
+        <View
+          style={[
+            styles.body,
+            Platform.OS === 'ios' && {
+              paddingLeft: 14 + insets.left,
+              paddingRight: 14 + insets.right,
+              paddingBottom: Math.max(28, insets.bottom + 16),
+            },
+          ]}
+        >
         {/* Main card. */}
         <View style={styles.hero}>
           {/* Symbol row: an icon (document for Properties, chart for Statistics), the symbol and
@@ -438,8 +457,8 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     headerTitle: {
       color: T.text,
       flex: 1,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
     },
 
@@ -465,7 +484,7 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Grey full name under the symbol.
     instrumentName: {
       color: T.textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       marginTop: 2,
     },
 
@@ -490,8 +509,8 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
 
     // Small bold upper-case Open/Closed text.
     marketChipText: {
-      fontSize: 10,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
@@ -514,16 +533,16 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Grey small upper-case label of a strip number.
     metricLabel: {
       color: T.textSub,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     // Bold value of a strip number.
     metricValue: {
       color: T.text,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       marginTop: 4,
     },
 
@@ -544,8 +563,8 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // SELL/BUY labels, each price half, and the big price text (digits of equal width so they do
     // not jump).
     quoteLabel: {
-      fontSize: 10,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.9,
     },
 
@@ -559,9 +578,9 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Big bold price; tabular digits keep every digit the same width so the number does not jump.
     quoteValue: {
       color: T.text,
-      fontSize: 23,
+      fontSize: FONT_SIZE.hero,
       fontVariant: ['tabular-nums'],
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.bold,
       marginTop: 4,
     },
 
@@ -585,8 +604,8 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Grey row label.
     rowLabel: {
       color: T.textSub,
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // The last row has no line below it.
@@ -597,9 +616,9 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Bold row value with equal-width digits.
     rowValue: {
       color: T.text,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       fontVariant: ['tabular-nums'],
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Table card, its small upper-case title, and the space above it.
@@ -614,8 +633,8 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case table title.
     sectionTitle: {
       color: T.textSub,
-      fontSize: 10,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.8,
       marginBottom: 7,
       textTransform: 'uppercase',
@@ -629,8 +648,8 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     // Symbol text and the square icon box (light blue tint).
     symbol: {
       color: T.text,
-      fontSize: 19,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0.3,
     },
 

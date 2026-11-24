@@ -40,7 +40,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useMemo, useState, useCallback, useDeferredValue, useEffect, useRef } from 'react';
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../../ui/components/Screen';
@@ -73,6 +73,8 @@ import {
   EconomicEventFiltersSheet,
   type EconomicEventFiltersSheetHandle,
 } from './EconomicEventFiltersSheet';
+import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Wait 6 seconds during idle app boot before warming the economic calendar feed in the background.
 const ECON_CALENDAR_IDLE_PREWARM_DELAY_MS = 6000;
@@ -100,6 +102,22 @@ type RenderedCalendarSection = Readonly<{
   /** Full section size, so a shortened section still reports its real count. */
   totalEvents: number;
 }>;
+
+type CalendarListItem =
+  | {
+      type: 'day-header';
+      key: string;
+      section: RenderedCalendarSection;
+    }
+  | {
+      type: 'event';
+      key: string;
+      event: EconomicEvent;
+      isFirst: boolean;
+      isLast: boolean;
+    };
+
+const calendarListItemKey = (item: CalendarListItem) => item.key;
 
 /** Keeps whole sections in order until the row budget is used up. */
 function selectRenderedSections(
@@ -294,17 +312,270 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     setExpandedEventId(null);
   }, []);
 
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  useEffect(() => {
+    if (!loading) setIsPullRefreshing(false);
+  }, [loading]);
+
+  const handlePullRefresh = useCallback(() => {
+    setIsPullRefreshing(true);
+    refreshRef.current();
+  }, []);
+
+  const handleRetryRefresh = useCallback(() => {
+    refreshRef.current();
+  }, []);
+
+  const handleResetFilters = useCallback(() => {
+    setSelectedCurrency('All');
+    setSelectedImpacts(new Set(['high', 'medium', 'low', 'holiday']));
+  }, []);
+
+  // Flatten day headers and event rows into typed items for virtualized list rendering.
+  const calendarListItems = useMemo<CalendarListItem[]>(() => {
+    if ((loading && dataEvents.length === 0) || (fetchError && dataEvents.length === 0) || sections.length === 0) {
+      return [];
+    }
+
+    const items: CalendarListItem[] = [];
+    for (const section of visibleSections) {
+      items.push({
+        type: 'day-header',
+        key: `day:${section.date}`,
+        section,
+      });
+      for (let idx = 0; idx < section.events.length; idx += 1) {
+        const event = section.events[idx];
+        items.push({
+          type: 'event',
+          key: `event:${event.id}`,
+          event,
+          isFirst: idx === 0,
+          isLast: idx === section.totalEvents - 1,
+        });
+      }
+    }
+
+    return items;
+  }, [dataEvents.length, fetchError, loading, sections.length, visibleSections]);
+
+  // Pause background live-quote commits while scrolling Economic Calendar on iOS.
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
+
   // A retained list keeps its scroll offset; each visit starts from the top,
   // which is also where the retained first screenful lives.
-  const eventListRef = useRef<ScrollView>(null);
+  const eventListRef = useRef<FlatList<CalendarListItem>>(null);
   useEffect(() => {
     if (!isScreenFocused) {
-      eventListRef.current?.scrollTo({ y: 0, animated: false });
+      eventListRef.current?.scrollToOffset({ offset: 0, animated: false });
     }
   }, [isScreenFocused]);
 
+  const listContentContainerStyle = useMemo(
+    () => [
+      styles.content,
+      {
+        paddingTop: 20,
+        paddingBottom: Platform.OS === 'ios' ? Math.max(36, insets.bottom + 24) : 36,
+      },
+    ],
+    [insets.bottom, styles.content],
+  );
+
+  const listHeaderComponent = useMemo(() => (
+    <>
+      {/* Hero filter header card: title, filter-sheet button, Today/Tomorrow/This Week tabs, currency chips */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroContent}>
+          <View style={styles.heroTitleRow}>
+            <View style={styles.heroIconWrap}>
+              <Ionicons name="calendar-outline" size={30} color={isDark ? T.accent : '#4F46E5'} />
+            </View>
+            <View style={{ flex: 1, marginLeft: 6 }}>
+              <Text style={styles.heroTitle}>{t('Economic Calendar')}</Text>
+              <Text style={styles.heroSub}>{t('Market events calendar')}</Text>
+            </View>
+            <Pressable
+              style={styles.filterBtn}
+              onPress={openEventFilters}
+              activateOnPressIn
+              activateOnTouchStart
+              latencyLabel="economicCalendar.filters.open"
+              unstable_pressDelay={0}
+            >
+              <Ionicons name="options-outline" size={16} color={isDark ? T.accent : '#4F46E5'} />
+            </Pressable>
+          </View>
+
+          {/* Date range segmented control (Today, Tomorrow, This Week) */}
+          <View style={styles.segmentRow}>
+            {DATE_TABS.map((tab) => {
+              const isActive = activeTab === tab;
+
+              return (
+                <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => setActiveTab(tab)}>
+                  {isActive && (
+                    <LinearGradient
+                      colors={isDark ? darkSegmentGradientColors : ECON_SEGMENT_GRADIENT_LIGHT}
+                      start={ECON_SEGMENT_GRADIENT_START} end={ECON_SEGMENT_GRADIENT_END}
+                      style={[StyleSheet.absoluteFillObject, { borderRadius: 10 }]}
+                    />
+                  )}
+                  <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>{t(tab)}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* Horizontally scrollable currency filter pills (All, USD, EUR, GBP, ...) */}
+          {Platform.OS === 'web' && (
+            <style>{`
+            [data-scroll="chips"]::-webkit-scrollbar { height: 4px; }
+            [data-scroll="chips"]::-webkit-scrollbar-track { background: transparent; }
+            [data-scroll="chips"]::-webkit-scrollbar-thumb { background: ${isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.15)'}; border-radius: 4px; }
+            [data-scroll="chips"]::-webkit-scrollbar-thumb:hover { background: ${isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.25)'}; }
+          `}</style>
+          )}
+          <ScrollView
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            delaysContentTouches={false}
+            horizontal
+            showsHorizontalScrollIndicator={true}
+            indicatorStyle={isDark ? 'white' : 'black'}
+            {...({ dataSet: { scroll: 'chips' } } as any)}
+            style={styles.chipScroll}
+            contentContainerStyle={styles.chipScrollContent}
+          >
+            {CURRENCY_FILTERS.map((cur) => {
+              const isActive = selectedCurrency === cur;
+
+              return (
+                <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>
+                  <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
+                    {cur === 'All' ? `● ${t('All')}` : cur}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+
+      {/* Non-blocking warning banner when refresh failed but cached events are still available */}
+      {fetchError && dataEvents.length > 0 ? (
+        <View style={{ padding: 12, gap: 8 }} accessibilityLiveRegion="polite">
+          <Text style={{ color: T.textSub }}>{t('Could not refresh events. Showing cached data.')}{cachedAt ? ` ${t('Updated')}: ${new Date(cachedAt).toLocaleString()}` : ''}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={handleRetryRefresh}>
+            <Text style={{ color: T.accent }}>{t('Retry')}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </>
+  ), [
+    T.accent,
+    T.textSub,
+    activeTab,
+    cachedAt,
+    darkSegmentGradientColors,
+    dataEvents.length,
+    fetchError,
+    handleRetryRefresh,
+    isDark,
+    openEventFilters,
+    selectedCurrency,
+    styles,
+    t,
+  ]);
+
+  const listEmptyComponent = useMemo(() => {
+    if (loading && dataEvents.length === 0) {
+      return (
+        <View style={styles.emptyState} accessibilityLiveRegion="polite">
+          <ActivityIndicator color={T.accent} />
+          <Text style={styles.emptySub}>{t('Loading events...')}</Text>
+        </View>
+      );
+    }
+
+    if (fetchError && dataEvents.length === 0) {
+      return (
+        <View style={styles.emptyState}>
+          <View style={styles.emptyIcon}>
+            <Ionicons name="cloud-offline-outline" size={32} color={isDark ? '#EF4444' : '#DC2626'} />
+          </View>
+          <Text style={styles.emptyTitle}>{t('Unable to load events')}</Text>
+          <Text style={styles.emptySub}>{t('Check your internet connection and try again')}</Text>
+          <Pressable style={[styles.emptyResetBtn, { backgroundColor: isDark ? T.glass3 : 'rgba(79,70,229,0.1)' }]} onPress={handleRetryRefresh}>
+            <Text style={styles.emptyResetText}>{t('Retry')}</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.emptyState}>
+        <View style={styles.emptyIcon}>
+          <Ionicons name="search" size={32} color={isDark ? T.textMuted : '#CBD5E1'} />
+        </View>
+        <Text style={styles.emptyTitle}>{t('No events found')}</Text>
+        <Text style={styles.emptySub}>{t('Try adjusting your filters or date range')}</Text>
+        <Pressable style={styles.emptyResetBtn} onPress={handleResetFilters}>
+          <Text style={styles.emptyResetText}>{t('Reset All Filters')}</Text>
+        </Pressable>
+      </View>
+    );
+  }, [T.accent, T.glass3, T.textMuted, dataEvents.length, fetchError, handleResetFilters, handleRetryRefresh, isDark, loading, styles, t]);
+
+  const listRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={isPullRefreshing && loading}
+        onRefresh={handlePullRefresh}
+        tintColor={T.accent}
+        colors={[T.accent]}
+      />
+    ),
+    [T.accent, handlePullRefresh, isPullRefreshing, loading],
+  );
+
+  const renderCalendarItem = useCallback(({ item }: { item: CalendarListItem }) => {
+    if (item.type === 'day-header') {
+      const { section } = item;
+      return (
+        <View style={styles.dayHeader}>
+          <View style={styles.dayHeaderLeft}>
+            <View style={styles.dayHeaderDot} />
+            <View>
+              <Text style={styles.dayHeaderTitle}>{section.date}</Text>
+            </View>
+          </View>
+          <View style={styles.dayHeaderBadge}>
+            <Text style={styles.dayHeaderBadgeText}>{section.totalEvents} {t('events')}</Text>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <EconomicEventRow
+        event={item.event}
+        isFirst={item.isFirst}
+        isLast={item.isLast}
+        expanded={expandedEventId === item.event.id}
+        pulseActive={isScreenFocused && expandedEventId === item.event.id}
+        styles={styles}
+        T={T}
+        isDark={isDark}
+        t={t}
+        onExpand={expandEvent}
+        onCollapse={collapseEvent}
+      />
+    );
+  }, [T, collapseEvent, expandEvent, expandedEventId, isDark, isScreenFocused, styles, t]);
+
   return (
-    <Screen style={styles.screen}>
+    <Screen noBottomInset={Platform.OS === 'ios'} style={styles.screen}>
       {/* Top navigation header with sidebar menu trigger and screen title */}
       <View style={{
         paddingTop: insets.top,
@@ -325,7 +596,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
           >
             <AppMenuIcon color={T.text} />
           </Pressable>
-          <Text style={{ flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '500', color: T.text }}>
+          <Text style={{ flex: 1, textAlign: 'center', fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, color: T.text }}>
             {t('Economic Calendar')}
           </Text>
           <View style={{ width: 46 }} />
@@ -333,167 +604,27 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       </View>
 
       {routeBodyReady ? <>
-        {/* Sticky filter header card: title, filter-sheet button, Today/Tomorrow/This Week tabs, currency chips */}
-        <View style={{ paddingHorizontal: 20, paddingTop: 20 }}>
-          <View style={[styles.heroCard, { marginBottom: 0 }]}>
-            <View style={styles.heroContent}>
-              <View style={styles.heroTitleRow}>
-                <View style={styles.heroIconWrap}>
-                  <Ionicons name="calendar-outline" size={30} color={isDark ? T.accent : '#4F46E5'} />
-                </View>
-                <View style={{ flex: 1, marginLeft: 6 }}>
-                  <Text style={styles.heroTitle}>{t('Economic Calendar')}</Text>
-                  <Text style={styles.heroSub}>{t('Market events calendar')}</Text>
-                </View>
-                <Pressable
-                  style={styles.filterBtn}
-                  onPress={openEventFilters}
-                  activateOnPressIn
-                  activateOnTouchStart
-                  latencyLabel="economicCalendar.filters.open"
-                  unstable_pressDelay={0}
-                >
-                  <Ionicons name="options-outline" size={16} color={isDark ? T.accent : '#4F46E5'} />
-                </Pressable>
-              </View>
-
-              {/* Date range segmented control (Today, Tomorrow, This Week) */}
-              <View style={styles.segmentRow}>
-                {DATE_TABS.map((tab) => {
-                  const isActive = activeTab === tab;
-
-                  return (
-                    <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => setActiveTab(tab)}>
-                      {isActive && (
-                        <LinearGradient
-                          colors={isDark ? darkSegmentGradientColors : ECON_SEGMENT_GRADIENT_LIGHT}
-                          start={ECON_SEGMENT_GRADIENT_START} end={ECON_SEGMENT_GRADIENT_END}
-                          style={[StyleSheet.absoluteFillObject, { borderRadius: 10 }]}
-                        />
-                      )}
-                      <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>{t(tab)}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {/* Horizontally scrollable currency filter pills (All, USD, EUR, GBP, ...) */}
-              {Platform.OS === 'web' && (
-                <style>{`
-                [data-scroll="chips"]::-webkit-scrollbar { height: 4px; }
-                [data-scroll="chips"]::-webkit-scrollbar-track { background: transparent; }
-                [data-scroll="chips"]::-webkit-scrollbar-thumb { background: ${isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.15)'}; border-radius: 4px; }
-                [data-scroll="chips"]::-webkit-scrollbar-thumb:hover { background: ${isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.25)'}; }
-              `}</style>
-              )}
-              <ScrollView
-                keyboardShouldPersistTaps="always"
-                horizontal
-                showsHorizontalScrollIndicator={true}
-                indicatorStyle={isDark ? 'white' : 'black'}
-                {...({ dataSet: { scroll: 'chips' } } as any)}
-                style={styles.chipScroll}
-                contentContainerStyle={styles.chipScrollContent}
-              >
-                {CURRENCY_FILTERS.map((cur) => {
-                  const isActive = selectedCurrency === cur;
-
-                  return (
-                    <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>
-                      <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
-                        {cur === 'All' ? `● ${t('All')}` : cur}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          </View>
-        </View>
-
-        {/* Scrollable list of grouped economic event sections plus cached/loading/error/empty states */}
-        <ScrollView
+        {/* Virtualized list of economic calendar hero filters, day headers, and event cards */}
+        <FlatList
           ref={eventListRef}
           keyboardShouldPersistTaps="always"
-          canCancelContentTouches={Platform.OS === 'ios'} style={styles.scroll} contentContainerStyle={[styles.content, { paddingTop: 20 }]} showsVerticalScrollIndicator={false}>
-
-          {/* Non-blocking warning banner when refresh failed but cached events are still available */}
-          {fetchError && dataEvents.length > 0 ? (
-            <View style={{ padding: 12, gap: 8 }} accessibilityLiveRegion="polite">
-              <Text style={{ color: T.textSub }}>{t('Could not refresh events. Showing cached data.')}{cachedAt ? ` ${t('Updated')}: ${new Date(cachedAt).toLocaleString()}` : ''}</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={() => refreshRef.current()}>
-                <Text style={{ color: T.accent }}>{t('Retry')}</Text>
-              </Pressable>
-            </View>
-          ) : null}
-
-          {/* Primary feed state: initial spinner, offline error state, empty filter match, or day sections */}
-          {loading && dataEvents.length === 0 ? (
-            <View style={styles.emptyState} accessibilityLiveRegion="polite">
-              <ActivityIndicator color={T.accent} />
-              <Text style={styles.emptySub}>{t('Loading events...')}</Text>
-            </View>
-          ) : fetchError && dataEvents.length === 0 ? (
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIcon}>
-                <Ionicons name="cloud-offline-outline" size={32} color={isDark ? '#EF4444' : '#DC2626'} />
-              </View>
-              <Text style={styles.emptyTitle}>{t('Unable to load events')}</Text>
-              <Text style={styles.emptySub}>{t('Check your internet connection and try again')}</Text>
-              <Pressable style={[styles.emptyResetBtn, { backgroundColor: isDark ? T.glass3 : 'rgba(79,70,229,0.1)' }]} onPress={() => refreshRef.current()}>
-                <Text style={styles.emptyResetText}>{t('Retry')}</Text>
-              </Pressable>
-            </View>
-          ) : sections.length === 0 ? (
-            <View style={styles.emptyState}>
-              <View style={styles.emptyIcon}>
-                <Ionicons name="search" size={32} color={isDark ? T.textMuted : '#CBD5E1'} />
-              </View>
-              <Text style={styles.emptyTitle}>{t('No events found')}</Text>
-              <Text style={styles.emptySub}>{t('Try adjusting your filters or date range')}</Text>
-              <Pressable style={styles.emptyResetBtn} onPress={() => { setSelectedCurrency('All'); setSelectedImpacts(new Set(['high', 'medium', 'low', 'holiday'])); }}>
-                <Text style={styles.emptyResetText}>{t('Reset All Filters')}</Text>
-              </Pressable>
-            </View>
-          ) : (
-            visibleSections.map((section) => (
-              <View key={section.date} style={styles.daySection}>
-                <View style={styles.dayHeader}>
-                  <View style={styles.dayHeaderLeft}>
-                    <View style={styles.dayHeaderDot} />
-                    <View>
-                      <Text style={styles.dayHeaderTitle}>{section.date}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.dayHeaderBadge}>
-                    <Text style={styles.dayHeaderBadgeText}>{section.totalEvents} {t('events')}</Text>
-                  </View>
-                </View>
-
-                <View style={styles.eventsGroup}>
-                  {section.events.map((event, idx) => (
-                    <EconomicEventRow
-                      key={event.id}
-                      event={event}
-                      isFirst={idx === 0}
-                      isLast={idx === section.totalEvents - 1}
-                      expanded={expandedEventId === event.id}
-                      pulseActive={isScreenFocused && expandedEventId === event.id}
-                      styles={styles}
-                      T={T}
-                      isDark={isDark}
-                      t={t}
-                      onExpand={expandEvent}
-                      onCollapse={collapseEvent}
-                    />
-                  ))}
-                </View>
-              </View>
-            ))
-          )}
-
-          <View style={{ height: 36 }} />
-        </ScrollView>
+          canCancelContentTouches={Platform.OS === 'ios'}
+          style={styles.scroll}
+          contentContainerStyle={listContentContainerStyle}
+          showsVerticalScrollIndicator={false}
+          data={calendarListItems}
+          keyExtractor={calendarListItemKey}
+          renderItem={renderCalendarItem}
+          ListHeaderComponent={listHeaderComponent}
+          ListEmptyComponent={listEmptyComponent}
+          refreshControl={listRefreshControl}
+          initialNumToRender={isScreenFocused ? 12 : 8}
+          maxToRenderPerBatch={10}
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+          windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 7 : 5) : 2}
+          removeClippedSubviews={Platform.OS === 'android'}
+          {...iosScrollPauseHandlers}
+        />
 
         {/* Retained slide-up Event Filters bottom sheet */}
         <EconomicEventFiltersSheet
@@ -586,6 +717,9 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
 }: EconomicEventRowProps) {
   const config = IMPACT_CONFIG[event.impact];
   const hasActual = !!event.actual && event.actual !== '—';
+  const handleExpand = useCallback(() => {
+    onExpand(event.id);
+  }, [event.id, onExpand]);
 
   // Expanded view: shows GMT timestamp, pulsing impact pill, Actual/Forecast/Previous grid with diffs, and country.
   if (expanded && !event.isAllDay) {
@@ -594,15 +728,22 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
 
     return (
       <Pressable
-        style={[styles.eventCard, { padding: 12, backgroundColor: isDark ? T.glass1 : '#F8FAFC', borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.05)', marginBottom: 8 }]}
-        onPress={() => onCollapse()}
+        style={[
+          styles.eventCard,
+          styles.eventCardGrouped,
+          isFirst && styles.eventCardFirst,
+          isLast && styles.eventCardLast,
+          { padding: 12, backgroundColor: isDark ? T.glass1 : '#F8FAFC', borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.05)', marginBottom: isLast ? 20 : 8 },
+        ]}
+        onPress={onCollapse}
+        unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
       >
         {/* Top metadata row (time, currency tag, pulsing impact badge) and full event title */}
         <View style={{ flexDirection: 'column' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
             <View style={{ width: 80 }}>
-              <Text style={{ color: isDark ? T.text : '#0F172A', fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
-                {event.time} <Text style={{ fontSize: 11, color: isDark ? T.textMuted : '#94A3B8', fontWeight: '500' }}>GMT</Text>
+              <Text style={{ color: isDark ? T.text : '#0F172A', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] }}>
+                {event.time} <Text style={{ fontSize: FONT_SIZE.xs, color: isDark ? T.textMuted : '#94A3B8', fontWeight: FONT_WEIGHT.regular }}>GMT</Text>
               </Text>
             </View>
             <View style={{ flex: 1, paddingHorizontal: 12, flexDirection: 'row' }}>
@@ -612,14 +753,14 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: config.color + '15', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 20 }}>
               <PulseDot color={config.color} size={5} active={pulseActive} />
-              <Text style={{ marginLeft: 6, color: config.color, fontSize: 10, fontWeight: '600', letterSpacing: 0.5 }}>{t(config.label).toUpperCase()}</Text>
+              <Text style={{ marginLeft: 6, color: config.color, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.5 }}>{t(config.label).toUpperCase()}</Text>
             </View>
           </View>
 
           <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
             <View style={{ width: 80 }} />
             <View style={{ flex: 1, paddingHorizontal: 12 }}>
-              <Text style={{ fontSize: 16, color: isDark ? T.text : '#0F172A', fontWeight: 'bold' }}>{event.title}</Text>
+              <Text style={{ fontSize: FONT_SIZE.xl, color: isDark ? T.text : '#0F172A', fontWeight: FONT_WEIGHT.semibold }}>{event.title}</Text>
             </View>
           </View>
         </View>
@@ -627,23 +768,23 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
         {/* Three-column economic metrics comparison: Actual vs. Forecast vs. Previous */}
         <View style={{ flexDirection: 'row', backgroundColor: isDark ? T.glass2 : '#F1F5F9', borderRadius: 12, borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.05)', marginTop: 8 }}>
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 6, borderRightWidth: 1, borderRightColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)' }}>
-            <Text style={{ color: hasActual ? config.color : (isDark ? T.textDimmed : '#94A3B8'), fontSize: 10, fontWeight: '600', letterSpacing: 0.8, marginBottom: 4 }}>{t('Actual').toUpperCase()}</Text>
-            <Text style={{ fontSize: 22, fontWeight: '600', color: hasActual ? config.color : (isDark ? T.textDimmed : '#94A3B8'), fontVariant: ['tabular-nums'] }}>
+            <Text style={{ color: hasActual ? config.color : (isDark ? T.textDimmed : '#94A3B8'), fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.8, marginBottom: 4 }}>{t('Actual').toUpperCase()}</Text>
+            <Text style={{ fontSize: FONT_SIZE.heading, fontWeight: FONT_WEIGHT.semibold, color: hasActual ? config.color : (isDark ? T.textDimmed : '#94A3B8'), fontVariant: ['tabular-nums'] }}>
               {hasActual ? event.actual : '—'}
             </Text>
           </View>
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 6, borderRightWidth: 1, borderRightColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)' }}>
-            <Text style={{ color: isDark ? T.textMuted : '#94A3B8', fontSize: 10, fontWeight: '600', letterSpacing: 0.5, marginBottom: 4 }}>{t('Forecast').toUpperCase()}</Text>
-            <Text style={{ color: isDark ? T.text : '#0F172A', fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{event.forecast || '—'}</Text>
+            <Text style={{ color: isDark ? T.textMuted : '#94A3B8', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.5, marginBottom: 4 }}>{t('Forecast').toUpperCase()}</Text>
+            <Text style={{ color: isDark ? T.text : '#0F172A', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] }}>{event.forecast || '—'}</Text>
             {forecastDiff ? (
-              <Text style={{ color: forecastDiff.color, fontSize: 10, fontWeight: '600', marginTop: 4 }}>vs: {forecastDiff.text} {forecastDiff.symbol}</Text>
+              <Text style={{ color: forecastDiff.color, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, marginTop: 4 }}>vs: {forecastDiff.text} {forecastDiff.symbol}</Text>
             ) : <View style={{ height: 16 }} />}
           </View>
           <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 6 }}>
-            <Text style={{ color: isDark ? T.textMuted : '#94A3B8', fontSize: 10, fontWeight: '600', letterSpacing: 0.5, marginBottom: 4 }}>{t('Previous').toUpperCase()}</Text>
-            <Text style={{ color: isDark ? T.text : '#0F172A', fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] }}>{event.previous || '—'}</Text>
+            <Text style={{ color: isDark ? T.textMuted : '#94A3B8', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.5, marginBottom: 4 }}>{t('Previous').toUpperCase()}</Text>
+            <Text style={{ color: isDark ? T.text : '#0F172A', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] }}>{event.previous || '—'}</Text>
             {previousDiff ? (
-              <Text style={{ color: previousDiff.color, fontSize: 10, fontWeight: '600', marginTop: 4 }}>vs: {previousDiff.text} {previousDiff.symbol}</Text>
+              <Text style={{ color: previousDiff.color, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, marginTop: 4 }}>vs: {previousDiff.text} {previousDiff.symbol}</Text>
             ) : <View style={{ height: 16 }} />}
           </View>
         </View>
@@ -651,7 +792,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
         <View style={{ alignItems: 'flex-end', marginTop: 12 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <Ionicons name="location-outline" size={14} color={isDark ? T.textMuted : '#94A3B8'} />
-            <Text style={{ color: isDark ? T.textSub : '#475569', fontSize: 13, fontWeight: '600' }}>{event.country}</Text>
+            <Text style={{ color: isDark ? T.textSub : '#475569', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>{event.country}</Text>
           </View>
         </View>
       </Pressable>
@@ -663,11 +804,13 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
     <Pressable
       style={[
         styles.eventCard,
+        styles.eventCardGrouped,
         isFirst && styles.eventCardFirst,
         isLast && styles.eventCardLast,
         !isLast && styles.eventCardNotLast,
       ]}
-      onPress={() => onExpand(event.id)}
+      onPress={handleExpand}
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
     >
       <View style={styles.eventRow}>
         <View style={styles.timeBlock}>

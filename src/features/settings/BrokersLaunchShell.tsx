@@ -37,6 +37,7 @@ import {
   sortBrokerDirectoryRows,
   type BrokerDirectoryRow,
 } from './BrokersScreen/brokerDirectoryRows';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props accepted by the lightweight Brokers preview frame.
 type BrokersLaunchShellProps = Readonly<{
@@ -262,8 +263,8 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
     headerTitle: {
       flex: 1,
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     searchRow: {
@@ -284,7 +285,7 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
     searchPlaceholder: {
       flex: 1,
       color: T.textMuted,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       paddingVertical: 6,
       backgroundColor: 'transparent',
     },
@@ -306,8 +307,8 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
     contractWarningText: {
       flex: 1,
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 17,
     },
 
@@ -367,8 +368,8 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
 
     avatarFallbackText: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     brokerCopy: {
@@ -378,8 +379,8 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
 
     brokerName: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     brokerIdPill: {
@@ -395,15 +396,15 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
 
     brokerIdText: {
       color: '#0A84FF',
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     pendingConfigurationText: {
       marginTop: 6,
       color: '#F59E0B',
-      fontSize: 11,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 15,
     },
 
@@ -427,8 +428,8 @@ function buildBrokersLaunchStyles(T: ThemeColors, isDark: boolean, safeTop: numb
 
     footerText: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
     },
   });
 }

@@ -21,7 +21,7 @@ import { useShallow } from 'zustand/shallow';
 import { Screen } from '../../../ui/components/Screen';
 import { AppHeader } from '../../../ui/components/AppHeader';
 import { useTranslation } from '../../../i18n/useTranslation';
-import { TradePositionRow } from '../../../ui/components/TradePositionRow';
+import { TradePositionRow, closeActiveTradeSwipeRow } from '../../../ui/components/TradePositionRow';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import { PositionItem } from '../../../domain/tradingModels';
 import { useUserPreferences } from '../../../state/userPreferences';
@@ -43,11 +43,13 @@ import {
 } from '../orderTicketScreenPreload';
 import { runImmediateAction } from '../../../utils/actionLatency';
 import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
+import { useAppForeground } from '../../../hooks/useAppForeground';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
 import { showTradePositionAction } from '../tradePositionActionHostController';
 import { closeBulkPositionsImmediately, closePositionImmediately } from '../closePositionFlow';
 import { filterPositionsForBulk } from '../tradeFlow';
-import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes } from '../../../query/websocket';
+import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes, LiveSymbolQuoteCommitIntervalProvider } from '../../../query/websocket';
+import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
 import { TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
@@ -66,7 +68,8 @@ import { quotesWsService } from '../../../api/ws/quotesSocket';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../../hooks/useInvestorReadOnlySession';
 import { useResponsiveLayout } from '../../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../summaryViewport';
-import { PendingOrdersSection } from '../PendingOrdersSection';
+import { PendingOrderRow, PendingOrdersSection } from '../PendingOrdersSection';
+import type { PendingOrderReadModel } from '../../../api/orders/pendingOrders';
 import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from '../pendingBulkCancel';
 import { cancelBulkPendingOrdersImmediately } from '../pendingBulkFlow';
 import { usePendingOrdersQuery } from '../../../query/pendingOrders';
@@ -108,6 +111,129 @@ function areStringSetsEqual(left: Set<string>, right: Set<string>) {
   return true;
 }
 
+type TradeListEntry =
+  | { kind: 'position'; key: string; position: PositionItem }
+  | { kind: 'pending'; key: string; order: PendingOrderReadModel };
+
+type TradeFlatListHandle = FlatList<TradeListEntry>;
+
+const EMPTY_TRADE_LIST_ENTRIES: TradeListEntry[] = [];
+
+const tradeListKeyExtractor = (entry: TradeListEntry) => entry.key;
+
+type TradeRowVisibilityStore = {
+  isRowVisible: (id: string) => boolean;
+  setVisibleIds: (nextIds: Set<string>) => void;
+  subscribeRow: (id: string, listener: () => void) => () => void;
+};
+
+function createTradeRowVisibilityStore(): TradeRowVisibilityStore {
+  let visibleIds = new Set<string>();
+  const listenersById = new Map<string, Set<() => void>>();
+
+  const notifyId = (id: string) => {
+    const listeners = listenersById.get(id);
+    if (!listeners) return;
+    listeners.forEach((listener) => listener());
+  };
+
+  return {
+    isRowVisible: (id: string) => visibleIds.has(id),
+    setVisibleIds: (nextIds: Set<string>) => {
+      if (areStringSetsEqual(visibleIds, nextIds)) {
+        return;
+      }
+
+      const previous = visibleIds;
+      visibleIds = nextIds;
+
+      previous.forEach((id) => {
+        if (!nextIds.has(id)) {
+          notifyId(id);
+        }
+      });
+      nextIds.forEach((id) => {
+        if (!previous.has(id)) {
+          notifyId(id);
+        }
+      });
+    },
+    subscribeRow: (id: string, listener: () => void) => {
+      let listeners = listenersById.get(id);
+      if (!listeners) {
+        listeners = new Set();
+        listenersById.set(id, listeners);
+      }
+      listeners.add(listener);
+
+      return () => {
+        const current = listenersById.get(id);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          listenersById.delete(id);
+        }
+      };
+    },
+  };
+}
+
+// Per-row visibility wrapper so FlatList's `onViewableItemsChanged` only toggles
+// the affected row without re-rendering `TradeScreenInner` mid-scroll.
+const TradePositionListRow = React.memo(function TradePositionListRow({
+  visibilityStore,
+  item,
+  index,
+  positionRowsActive,
+  onPress,
+  onLongPress,
+  onBulkPress,
+  onCloseSellPress,
+  onSwipeActiveChange,
+  closeSellDisabled,
+  pnlCurrency,
+}: {
+  visibilityStore: TradeRowVisibilityStore;
+  item: PositionItem;
+  index: number;
+  positionRowsActive: boolean;
+  onPress: (item: PositionItem) => void;
+  onLongPress: (item: PositionItem) => void;
+  onBulkPress: () => void;
+  onCloseSellPress: () => void;
+  onSwipeActiveChange: (swiping: boolean, rowId?: string) => void;
+  closeSellDisabled: boolean;
+  pnlCurrency: string;
+}) {
+  const rowId = String(item.id);
+  const [isVisible, setIsVisible] = useState(() => visibilityStore.isRowVisible(rowId));
+
+  useEffect(() => {
+    setIsVisible(visibilityStore.isRowVisible(rowId));
+    return visibilityStore.subscribeRow(rowId, () => {
+      setIsVisible(visibilityStore.isRowVisible(rowId));
+    });
+  }, [rowId, visibilityStore]);
+
+  // Keep the first visible batch live immediately; below-fold rows only start
+  // quote subscriptions after FlatList reports that they are coming on screen.
+  const rowActive = positionRowsActive && (index < TRADE_INITIAL_POSITION_RENDER_COUNT || isVisible);
+
+  return (
+    <TradePositionRow
+      item={item}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onBulkPress={onBulkPress}
+      onCloseSellPress={onCloseSellPress}
+      onSwipeActiveChange={onSwipeActiveChange}
+      closeSellDisabled={closeSellDisabled}
+      pnlCurrency={pnlCurrency}
+      active={rowActive}
+    />
+  );
+});
+
 /**
  * Main screen for the Trade tab, displaying the user's active open positions, pending orders, and real-time equity/margin summary.
  */
@@ -118,7 +244,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   isScreenFocused: boolean;
   isLiveScreenFocused: boolean;
 }) {
-  const [viewablePositionIds, setViewablePositionIds] = useState<Set<string>>(() => new Set());
+  const positionVisibilityStore = useMemo(() => createTradeRowVisibilityStore(), []);
   const [activeSection, setActiveSection] = useState<'positions' | 'pending'>('positions');
   const T = useTheme();
   const { t } = useTranslation();
@@ -250,17 +376,23 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   // pause the already-focused quote stream or its deferred ledger refresh.
   const tradeLiveActive = isLiveScreenFocused;
   const tradeFetchActive = useDeferredActiveFlag(isScreenFocused && firstPaintReady, TRADE_SCREEN_FETCH_DELAY_MS);
+  const appForeground = useAppForeground();
+  const appForegroundRef = useRef(appForeground);
+  appForegroundRef.current = appForeground;
 
   // Fetch only after the route has painted once so sidebar navigation is visual
-  // first, then keep a short MT5-style fallback poll while Trade remains open.
+  // first, then keep a short MT5-style fallback poll while Trade remains open and foregrounded.
   useEffect(() => {
     if (!tradeFetchActive || !resolvedLogin) {
+      return undefined;
+    }
+    if (!appForeground) {
       return undefined;
     }
 
     let cancelled = false;
     const refreshVisibleTradeLedger = () => {
-      if (!cancelled) {
+      if (!cancelled && appForegroundRef.current && !isIosScrollPaused()) {
         void fetchPositions();
       }
     };
@@ -272,14 +404,15 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       cancelled = true;
       clearInterval(refreshIntervalId);
     };
-  }, [tradeFetchActive, resolvedLogin, fetchPositions]);
+  }, [appForeground, tradeFetchActive, resolvedLogin, fetchPositions]);
 
   // Load pending orders (Buy/Sell Limit & Stop orders waiting to fill) and account summary (leverage, balance, currency).
-  const positionRowsActive = tradeLiveActive && activeSection === 'positions';
-  const { data: rawPendingOrders = [] } = usePendingOrdersQuery(tradeFetchActive && resolvedLogin !== undefined);
+  const positionRowsActive = tradeLiveActive && appForeground && activeSection === 'positions';
+  const { data: rawPendingOrders = [], isError: pendingOrdersError } = usePendingOrdersQuery(tradeFetchActive && appForeground && resolvedLogin !== undefined);
   const pendingOrders = resolvedLogin !== undefined ? rawPendingOrders : [];
+  const activeSessionNamespace = activeCapture?.session.cacheNamespace ?? '';
   const { data: accountSummary } = useAccountSummary(accountLoginString, {
-    enabled: tradeFetchActive && !!accountLoginString,
+    enabled: tradeFetchActive && !!accountLoginString && appForeground,
   });
 
   const pnlCurrency = useTradingState((state: any) => state.account?.currency) || accountSummary?.currency || 'USD';
@@ -302,13 +435,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     [renderablePositions],
   );
 
-  // Fingerprint strings passed to the scrollable list so memoized rows know when theme, section, or visible tickets change.
+  // Fingerprint strings passed to the scrollable list so memoized rows know when theme or section changes.
+  // Row-level viewport visibility is tracked in `positionVisibilityStore` so scrolling never invalidates `flatListExtraData`.
   const positionsListSignature = useMemo(() => renderablePositions.map((position) => position.id).join('|'), [renderablePositions]);
   const rowActivationKey = useMemo(
-    // FlatList rows are memoized, so this key tells them when their "live row"
-    // status changed after scrolling.
-    () => `${positionRowsActive ? '1' : '0'}:${isDark ? 'dark' : 'light'}:${activeSection}:${Array.from(viewablePositionIds).sort().join('|')}`,
-    [activeSection, isDark, positionRowsActive, viewablePositionIds],
+    () => `${positionRowsActive ? '1' : '0'}:${isDark ? 'dark' : 'light'}:${activeSection}`,
+    [activeSection, isDark, positionRowsActive],
   );
 
   // Bundled metadata telling the virtualized list when it must refresh rendered rows or header values.
@@ -325,21 +457,88 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     [activeSection, hasSellPositions, isDark, pendingOrders.length, rowActivationKey, positionsListSignature, renderablePositions.length],
   );
 
+  // Virtualized FlatList dataset: renders either open positions or working pending orders
+  // (falling back to PendingOrdersSection in ListEmptyComponent for empty/loading/error states).
+  const listEntries = useMemo<TradeListEntry[]>(() => {
+    if (activeSection === 'positions') {
+      return renderablePositions.length > 0
+        ? renderablePositions.map((position) => ({
+            kind: 'position' as const,
+            key: `pos:${position.id}`,
+            position,
+          }))
+        : EMPTY_TRADE_LIST_ENTRIES;
+    }
+
+    if (pendingOrdersError || pendingOrders.length === 0) {
+      return EMPTY_TRADE_LIST_ENTRIES;
+    }
+
+    return pendingOrders.map((order) => ({
+      kind: 'pending' as const,
+      key: `pending:${activeSessionNamespace}:${order.ticket}`,
+      order,
+    }));
+  }, [activeSection, activeSessionNamespace, pendingOrders, pendingOrdersError, renderablePositions]);
+
   /**
    * Callback to update which position rows are currently visible on screen, typically used for performance optimization in long lists.
    */
-  const handleViewablePositionRowsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: PositionItem | null }> }) => {
-    // FlatList calls this as rows enter/leave the viewport. We store only the
-    // visible ticket ids so newly visible rows can start live quote updates.
+  const handleViewablePositionRowsChanged = useRef(({ viewableItems }: { viewableItems: Array<{ item?: TradeListEntry | null }> }) => {
+    // FlatList calls this as rows enter/leave the viewport. We update only the
+    // external visibility store so scrolling never triggers a TradeScreenInner re-render.
     const nextIds = new Set<string>();
     viewableItems.forEach(({ item }) => {
-      if (item?.id !== undefined && item.id !== null) {
-        nextIds.add(String(item.id));
+      if (item?.kind === 'position' && item.position?.id !== undefined && item.position.id !== null) {
+        nextIds.add(String(item.position.id));
       }
     });
 
-    setViewablePositionIds((currentIds) => (areStringSetsEqual(currentIds, nextIds) ? currentIds : nextIds));
+    positionVisibilityStore.setVisibleIds(nextIds);
   }).current;
+
+  const flatListRef = useRef<TradeFlatListHandle>(null);
+  const activeSwipeRowIdRef = useRef<string | null>(null);
+  const [rowSwipeActive, setRowSwipeActive] = useState(false);
+
+  // Lock vertical FlatList scrolling immediately when a row horizontal swipe begins so this row
+  // and rows below it cannot shift vertically or cancel/shrink the swipe drawer on Android or iOS.
+  const handleRowSwipeActiveChange = useCallback((swiping: boolean, rowId?: string) => {
+    if (swiping) {
+      activeSwipeRowIdRef.current = rowId ?? '__active__';
+      flatListRef.current?.setNativeProps?.({ scrollEnabled: false });
+      setRowSwipeActive((current) => (current ? current : true));
+      return;
+    }
+
+    if (rowId && activeSwipeRowIdRef.current && activeSwipeRowIdRef.current !== rowId) {
+      return;
+    }
+
+    activeSwipeRowIdRef.current = null;
+    flatListRef.current?.setNativeProps?.({ scrollEnabled: true });
+    setRowSwipeActive((current) => (current ? false : current));
+  }, []);
+
+  // Ensure vertical list scrolling is never left locked when switching sections, tabs, or backgrounding.
+  useEffect(() => {
+    if (!isScreenFocused || !appForeground || activeSection !== 'positions') {
+      activeSwipeRowIdRef.current = null;
+      flatListRef.current?.setNativeProps?.({ scrollEnabled: true });
+      setRowSwipeActive(false);
+      closeActiveTradeSwipeRow();
+    }
+  }, [activeSection, appForeground, isScreenFocused]);
+
+  // Close any open position swipe drawer as soon as the user begins scrolling the list vertically.
+  const handleTradeListScrollBeginDrag = useCallback(() => {
+    closeActiveTradeSwipeRow();
+  }, []);
+
+  // Pause live quote / store commits on iOS across drags and momentum deceleration.
+  const tradeIosScrollPauseHandlers = useIosScrollPauseHandlers({
+    onScrollBeginDrag: handleTradeListScrollBeginDrag,
+  });
 
   // Directly executes bulk-close for the chosen filter (all, profitable, losing, buy, or sell) in place without redirecting to a separate confirmation screen.
   const navigateToBulkMode = useCallback((mode: 'all' | 'profitable' | 'losing' | 'buy' | 'sell') => {
@@ -535,6 +734,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           showActionIcons: true,
           detent: 'auto',
           instantOpen: true,
+          immediateHostHideOnClose: true,
           runActionAfterClose: false,
           actions: [
             ...([
@@ -636,16 +836,82 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     [accountLoginString, investorReadOnly, primePositionSnapshot, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
 
-  // Renders a single open-position row and only enables live price streaming when that row is within the visible viewport.
+  // Renders a single open-position row or virtualized pending-order row.
   const renderPositionRow = useCallback(
-    ({ item, index }: { item: PositionItem; index: number }) => {
-      // Keep the first visible batch live immediately; below-fold rows only start
-      // quote subscriptions after FlatList reports that they are coming on screen.
-      const rowActive = positionRowsActive && (index < TRADE_INITIAL_POSITION_RENDER_COUNT || viewablePositionIds.has(String(item.id)));
+    ({ item, index }: { item: TradeListEntry; index: number }) => {
+      if (item.kind === 'pending') {
+        return (
+          <PendingOrderRow
+            order={item.order}
+            active={tradeLiveActive && appForeground && activeSection === 'pending'}
+            namespace={activeSessionNamespace}
+          />
+        );
+      }
 
-      return <TradePositionRow item={item} onPress={showPositionSheet} onLongPress={showPositionSheet} onBulkPress={showBulkSheet} onCloseSellPress={showCloseSellPositions} closeSellDisabled={!hasSellPositions} pnlCurrency={pnlCurrency} active={rowActive} />;
+      return (
+        <TradePositionListRow
+          visibilityStore={positionVisibilityStore}
+          item={item.position}
+          index={index}
+          positionRowsActive={positionRowsActive}
+          onPress={showPositionSheet}
+          onLongPress={showPositionSheet}
+          onBulkPress={showBulkSheet}
+          onCloseSellPress={showCloseSellPositions}
+          onSwipeActiveChange={handleRowSwipeActiveChange}
+          closeSellDisabled={!hasSellPositions}
+          pnlCurrency={pnlCurrency}
+        />
+      );
     },
-    [hasSellPositions, pnlCurrency, positionRowsActive, showBulkSheet, showCloseSellPositions, showPositionSheet, viewablePositionIds],
+    [
+      activeSection,
+      activeSessionNamespace,
+      appForeground,
+      handleRowSwipeActiveChange,
+      hasSellPositions,
+      pnlCurrency,
+      positionRowsActive,
+      positionVisibilityStore,
+      showBulkSheet,
+      showCloseSellPositions,
+      showPositionSheet,
+      tradeLiveActive,
+    ],
+  );
+
+  const tradeListEmptyComponent = useMemo(
+    () =>
+      activeSection === 'positions' ? (
+        <View style={s.emptyState}>
+          <Ionicons name="receipt-outline" size={48} color={T.textDimmed} />
+          <Text style={[s.emptyTitle, { color: T.textMuted }]}>{t('No open positions')}</Text>
+          <Text style={[s.emptySub, { color: T.textDimmed }]}>
+            {lastError
+              ? `${t('Account')} ${lastFetchLogin ?? resolvedLogin ?? t('unknown')}: ${getTradingErrorOriginLabel(lastError.origin)}. ${lastError.title}: ${lastError.message}`
+              : resolvedLogin
+                ? `${t('Account')} ${resolvedLogin}: ${t('your active trades will appear here')}`
+                : t('Waiting for active trading account')}
+          </Text>
+        </View>
+      ) : (
+        <PendingOrdersSection active={tradeFetchActive && appForeground} hideHeader />
+      ),
+    [
+      T.textDimmed,
+      T.textMuted,
+      activeSection,
+      appForeground,
+      lastError,
+      lastFetchLogin,
+      resolvedLogin,
+      s.emptyState,
+      s.emptySub,
+      s.emptyTitle,
+      t,
+      tradeFetchActive,
+    ],
   );
 
   return (
@@ -676,58 +942,53 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       <TradeSummaryHeader positions={renderablePositions} hydratedLogin={hydratedLogin} resolvedLogin={resolvedLogin} s={s} T={T} isDark={isDark} active={tradeLiveActive} restAccountSummary={accountSummary} scrollSummary={scrollSummary}>
         {/* Main vertical scrolling list for the Trade screen:
             - `ListHeaderComponent` renders the collapsible account breakdown card + "Positions / Pending Orders" switcher.
-            - When "Positions" is selected, `data` renders each `TradePositionRow`.
-            - When "Pending Orders" is selected, `ListEmptyComponent` renders `PendingOrdersSection` inside the same scroll view.
+            - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 66ms quote-commit throttling.
+            - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
-        <FlatList
-          keyboardShouldPersistTaps="always"
-          canCancelContentTouches={Platform.OS === 'ios'}
-          nestedScrollEnabled
-          overScrollMode="always"
-          bounces
-          style={s.list}
-          data={activeSection === 'positions' ? renderablePositions : EMPTY_POSITIONS}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={s.listContent}
-          showsVerticalScrollIndicator={false}
-          initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
-          maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
-          windowSize={5}
-          updateCellsBatchingPeriod={80}
-          removeClippedSubviews={Platform.OS === 'android'}
-          viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
-          onViewableItemsChanged={handleViewablePositionRowsChanged}
-          scrollEventThrottle={16}
-          extraData={flatListExtraData}
-          renderItem={renderPositionRow}
-          ListHeaderComponent={
-            <TradeSummaryDetailsHeader
-              positions={renderablePositions}
-              s={s}
-              T={T}
-              isDark={isDark}
-              totalVolume={totalVolume}
-              onBulkPress={handleBulkPress}
-              bulkDisabled={isBulkDisabled}
-              scrollSummary={scrollSummary}
-              activeSection={activeSection}
-              onSelectSection={setActiveSection}
-              pendingOrdersCount={pendingOrders.length}
-            />
-          }
-          ListEmptyComponent={
-            activeSection === 'positions' ? (
-              <View style={s.emptyState}>
-                <Ionicons name="receipt-outline" size={48} color={T.textDimmed} />
-                <Text style={[s.emptyTitle, { color: T.textMuted }]}>{t('No open positions')}</Text>
-                <Text style={[s.emptySub, { color: T.textDimmed }]}>{lastError ? `${t('Account')} ${lastFetchLogin ?? resolvedLogin ?? t('unknown')}: ${getTradingErrorOriginLabel(lastError.origin)}. ${lastError.title}: ${lastError.message}` : resolvedLogin ? `${t('Account')} ${resolvedLogin}: ${t('your active trades will appear here')}` : t('Waiting for active trading account')}</Text>
-              </View>
-            ) : (
-              <PendingOrdersSection active={tradeFetchActive} hideHeader />
-            )
-          }
-          ListFooterComponent={null}
-        />
+        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : undefined}>
+          <FlatList
+            ref={flatListRef}
+            scrollEnabled={!rowSwipeActive}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            nestedScrollEnabled
+            overScrollMode="always"
+            bounces
+            style={s.list}
+            data={listEntries}
+            keyExtractor={tradeListKeyExtractor}
+            contentContainerStyle={s.listContent}
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
+            maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
+            windowSize={5}
+            updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+            removeClippedSubviews={Platform.OS === 'android'}
+            viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
+            onViewableItemsChanged={handleViewablePositionRowsChanged}
+            scrollEventThrottle={16}
+            {...tradeIosScrollPauseHandlers}
+            extraData={flatListExtraData}
+            renderItem={renderPositionRow}
+            ListHeaderComponent={
+              <TradeSummaryDetailsHeader
+                positions={renderablePositions}
+                s={s}
+                T={T}
+                isDark={isDark}
+                totalVolume={totalVolume}
+                onBulkPress={handleBulkPress}
+                bulkDisabled={isBulkDisabled}
+                scrollSummary={scrollSummary}
+                activeSection={activeSection}
+                onSelectSection={setActiveSection}
+                pendingOrdersCount={pendingOrders.length}
+              />
+            }
+            ListEmptyComponent={tradeListEmptyComponent}
+            ListFooterComponent={null}
+          />
+        </LiveSymbolQuoteCommitIntervalProvider>
       </TradeSummaryHeader>
     </Screen>
   );

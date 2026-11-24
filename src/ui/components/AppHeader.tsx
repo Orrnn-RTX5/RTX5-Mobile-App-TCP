@@ -46,6 +46,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Import the active theme palette hook for text and icon colors.
 import { useTheme } from '../theme/useTheme';
+import { TYPE } from '../theme/typography';
 
 // Import boolean dark-mode hook to select the subtle bottom border hairline alpha color.
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -286,7 +287,7 @@ const styles = StyleSheet.create({
     paddingLeft: MENU_BUTTON_LEFT_INSET,
   },
 
-  // Centered screen title typography and flex rules.
+  // Centered screen title typography and flex rules (global platform-calibrated navigation header).
   title: {
     // Expand to fill all horizontal space between the mirrored left and right slots.
     flex: 1,
@@ -297,20 +298,11 @@ const styles = StyleSheet.create({
     // Required in Flexbox so text truncation/wrapping works inside a flex row item.
     minWidth: 0,
 
-    // 18px header title size.
-    fontSize: 18,
-
-    // Tight 21px line height for clean single- or two-line vertical centering.
-    lineHeight: 21,
-
-    // Medium (500) font weight matching the terminal header hierarchy.
-    fontWeight: '500',
+    // Global platform-calibrated screen title (iOS 17pt SF Pro Semibold / Android 18sp Roboto Medium).
+    ...TYPE.screenTitle,
 
     // Horizontally center the title text within the middle column.
     textAlign: 'center',
-
-    // Neutral letter spacing.
-    letterSpacing: 0,
   },
 
   // Right-side action buttons container.

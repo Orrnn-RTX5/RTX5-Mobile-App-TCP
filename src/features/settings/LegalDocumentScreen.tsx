@@ -25,6 +25,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { safeRouterBack } from '../../utils/navigation';
 import { getLegalDocument, type LegalDocument } from './legalDocumentViewModel';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Identifies whether this screen renders the Terms of Service or Privacy Policy copy.
 export type LegalDocumentKind = 'terms' | 'privacy';
@@ -135,7 +136,10 @@ export function LegalDocumentScreen({
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          Platform.OS === 'ios' && { paddingBottom: Math.max(34, insets.bottom + 24) },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <LegalHero document={legalDocument} iconColor={iconColor} styles={styles} />
@@ -272,9 +276,9 @@ const makeStyles = (isDark: boolean) => {
     headerTitle: {
       flex: 1,
       color: palette.text,
-      fontSize: 21,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 27,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -321,26 +325,26 @@ const makeStyles = (isDark: boolean) => {
 
     heroTitle: {
       color: palette.text,
-      fontSize: 18,
+      fontSize: FONT_SIZE.title,
       lineHeight: 24,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     heroSubtitle: {
       color: palette.muted,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       marginTop: 3,
     },
 
     updatedLabel: {
       color: palette.soft,
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 7,
       textTransform: 'uppercase',
@@ -375,17 +379,17 @@ const makeStyles = (isDark: boolean) => {
 
     noticeTitle: {
       color: palette.text,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     noticeText: {
       color: palette.soft,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 19,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 3,
     },
@@ -418,26 +422,26 @@ const makeStyles = (isDark: boolean) => {
 
     sectionNumberText: {
       color: palette.accent,
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 14,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     sectionTitle: {
       color: palette.text,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 20,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       marginBottom: 6,
     },
 
     sectionBody: {
       color: palette.soft,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 21,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
@@ -456,9 +460,9 @@ const makeStyles = (isDark: boolean) => {
 
     privacyLinkText: {
       color: palette.accent,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 20,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
   });

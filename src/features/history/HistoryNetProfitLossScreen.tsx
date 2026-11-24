@@ -45,7 +45,7 @@ import { useResolvedTradingLogin } from '../../state/tradingLogin';
 import { useLiveAccountState } from '../../state/liveAccountState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { ThemeColors } from '../../ui/theme/glass';
 import { useTheme } from '../../ui/theme/useTheme';
 import { fmt } from '../../utils/format';
@@ -570,6 +570,10 @@ export function HistoryNetProfitLossScreen() {
         style={[
           styles.customHeader,
           { borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : T.borderSubtle },
+          Platform.OS === 'ios' && {
+            paddingLeft: 12 + insets.left,
+            paddingRight: 12 + insets.right,
+          },
         ]}
       >
         {/* Back arrow: goes back, or to the History tab if there is nothing to go back to. It
@@ -606,6 +610,10 @@ export function HistoryNetProfitLossScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.lg },
+          Platform.OS === 'ios' && {
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
         ]}
         keyboardShouldPersistTaps='always'
         showsVerticalScrollIndicator={false}
@@ -853,8 +861,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     headerTitle: {
       textAlign: 'center',
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.2,
     },
 
@@ -896,16 +904,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     },
 
     heroEyebrow: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
 
     heroTitle: {
       marginTop: 2,
-      fontSize: 20,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -922,8 +930,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     },
 
     heroBadgeText: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -931,9 +939,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     // The big result number. "tabular-nums" gives all digits the same width.
     heroValue: {
       marginTop: 12,
-      fontSize: 32,
+      fontSize: FONT_SIZE.display,
       lineHeight: 38,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.bold,
       letterSpacing: 0,
       fontVariant: ['tabular-nums'],
     },
@@ -941,8 +949,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     // The short explanation and the three chips (value and label).
     heroSubtext: {
       marginTop: 4,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 16,
     },
 
@@ -965,16 +973,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     // Chip value and chip label texts.
     heroChipValue: {
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       fontVariant: ['tabular-nums'],
     },
 
     heroChipLabel: {
       marginTop: 3,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -990,8 +998,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     },
 
     sectionTitle: {
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       marginBottom: 4,
     },
@@ -1007,8 +1015,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     sectionCount: {
       flexShrink: 0,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -1029,14 +1037,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     snapshotLabel: {
       flex: 1,
       paddingRight: 12,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     snapshotValue: {
       flexShrink: 0,
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
@@ -1064,22 +1072,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     // Stat card label, big value and hint texts.
     statLabel: {
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
 
     statValue: {
-      fontSize: 22,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       fontVariant: ['tabular-nums'],
     },
 
     statHint: {
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 15,
     },
 
@@ -1113,8 +1121,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     // Symbol text, side badge, side text and size text.
     closedTradeSymbol: {
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -1126,15 +1134,15 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     },
 
     closedTradeSide: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textTransform: 'lowercase',
     },
 
     closedTradeVolume: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // P/L text, kept at least 84 points wide so the numbers line up.
@@ -1142,8 +1150,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
       flexShrink: 0,
       minWidth: 84,
       textAlign: 'right',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
       fontVariant: ['tabular-nums'],
     },
@@ -1160,16 +1168,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     closedTradePrice: {
       flex: 1,
       minWidth: 0,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
     // Close time on the right.
     closedTradeTime: {
       flexShrink: 0,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
     },
@@ -1179,8 +1187,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
       position: 'absolute',
       top: 4,
       left: 0,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       fontVariant: ['tabular-nums'],
     },
@@ -1215,22 +1223,22 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     // Symbol, details line and ticket texts.
     leaderSymbol: {
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
 
     leaderMeta: {
       marginTop: 1,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     leaderTicket: {
       marginTop: 2,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       fontVariant: ['tabular-nums'],
     },
@@ -1239,8 +1247,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
     leaderPnl: {
       flexShrink: 0,
       paddingLeft: 8,
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
@@ -1248,8 +1256,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
 
     // Small grey text for "nothing to show yet" messages.
     emptyText: {
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       paddingVertical: 6,
     },
   });

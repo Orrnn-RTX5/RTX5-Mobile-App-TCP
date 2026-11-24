@@ -72,6 +72,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Line, Path, Text as SvgText, Rect, G } from 'react-native-svg';
 
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import { normalizeSymbol } from '../../domain/symbols';
 import { useInstrumentMeta } from '../../query/instruments';
 import { useMarketSymbols } from '../../query/market';
@@ -122,6 +123,7 @@ import {
 } from './tradeBackendCapabilities';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
@@ -212,6 +214,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
   sellColor,
   containerStyle,
 }: ModifyPositionTickChartProps) {
+  const appForeground = useAppForeground();
   const tickChartReady = useDeferredRouteContentReady(450);
   const [committedLiveInput, setCommittedLiveInput] = useState<ModifyPositionChartLiveInput>(
     () => liveInputRef.current,
@@ -233,7 +236,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     };
 
     commitLatestInput();
-    if (!active || !tickChartReady) {
+    if (!active || !tickChartReady || !appForeground) {
       return undefined;
     }
 
@@ -243,7 +246,7 @@ const ModifyPositionTickChart = memo(function ModifyPositionTickChart({
     );
 
     return () => clearInterval(interval);
-  }, [active, liveInputRef, tickChartReady]);
+  }, [active, appForeground, liveInputRef, tickChartReady]);
 
   // A symbol switch must never paint one frame on the previous price scale.
   const liveInput = committedLiveInput.symbol === symbol
@@ -543,6 +546,7 @@ export function ModifyPositionScreen({
   const TP_COLOR = T.trading.profit;
   const routeFocused = useIsFocused();
   const isScreenFocused = hosted ? hostedActive : routeFocused;
+  const appForeground = useAppForeground();
 
   // Freeze position-store reads while this hosted screen sits hidden in the background so offscreen updates stay silent.
   const retainedPositionStateRef = useRef<RetainedModifyPositionState | null>(null);
@@ -1672,7 +1676,6 @@ export function ModifyPositionScreen({
                   <Pressable
                     testID={`modify-position-${kind}-clear`}
                     onPress={onClear}
-                    activateOnPressIn
                     latencyLabel={`modifyPosition.${kind}.clear`}
                     latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
                     hitSlop={0}
@@ -1693,7 +1696,6 @@ export function ModifyPositionScreen({
                 <Pressable
                   testID={`modify-position-${kind}-step-down`}
                   onPress={() => onStep(-pipSize * 10)}
-                  activateOnPressIn
                   latencyLabel={`modifyPosition.${kind}.stepDown`}
                   latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
                   hitSlop={0}
@@ -1735,7 +1737,6 @@ export function ModifyPositionScreen({
                 <Pressable
                   testID={`modify-position-${kind}-step-up`}
                   onPress={() => onStep(pipSize * 10)}
-                  activateOnPressIn
                   latencyLabel={`modifyPosition.${kind}.stepUp`}
                   latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
                   hitSlop={0}
@@ -1758,7 +1759,6 @@ export function ModifyPositionScreen({
                     key={p}
                     testID={`modify-position-${kind}-preset-${p}`}
                     onPress={() => onPreset(p)}
-                    activateOnPressIn
                     latencyLabel={`modifyPosition.${kind}.preset.${p}`}
                     latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
                     style={({ pressed }) => [
@@ -1814,7 +1814,7 @@ export function ModifyPositionScreen({
 
         {/* Throttled live SVG Bid/Ask tick chart showing dashed horizontal SL and TP preview lines. */}
         <ModifyPositionTickChart
-          active={isScreenFocused}
+          active={isScreenFocused && appForeground}
           symbol={viewSymbol}
           liveInputRef={chartLiveInputRef}
           symbolsMatch={symbolsMatch}
@@ -1947,8 +1947,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   loaderText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   scrollView: {
@@ -1982,8 +1982,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   viewSymbolBannerText: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   scrollContent: {
@@ -2025,16 +2025,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   headerActionLabel: {
     color: T.text,
-    fontSize: 16,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.6,
     flexShrink: 1,
   },
 
   headerTicketLabel: {
     color: T.textMuted,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.4,
   },
@@ -2050,33 +2050,33 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   headerSide: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.8,
   },
 
   headerVol: {
     color: T.text,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
   headerSymbol: {
     color: T.text,
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   headerAt: {
     color: T.textMuted,
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
   },
 
   headerPrice: {
     color: T.text,
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -2109,8 +2109,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   priceLabel: {
     color: T.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 1,
     marginBottom: -8,
     includeFontPadding: false,
@@ -2119,15 +2119,15 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   priceNormal: {
     width: '100%',
     textAlign: 'center',
-    fontSize: 24,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.hero,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
 
   priceHuge: {
-    fontSize: 34,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.display,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   // Stop Loss and Take Profit editor cards (header badge, clear button, and left accent bar).
@@ -2184,15 +2184,15 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   stepperBadgeText: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.8,
     color: '#FFFFFF',
   },
 
   stepperLabel: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     color: T.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
@@ -2225,23 +2225,23 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   stepperPriceMain: {
     color: T.text,
-    fontSize: 19,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     letterSpacing: 0,
     textAlign: 'center',
   },
 
   stepperPriceHuge: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
   },
 
   stepperPriceEmpty: {
     color: T.textMuted,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.3,
   },
 
@@ -2294,8 +2294,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   stepperChipText: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.2,
   },
@@ -2309,16 +2309,16 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   },
 
   stepperFootLabel: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     color: T.textMuted,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
 
   stepperFootValue: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
     color: T.textMuted,
   },
@@ -2360,17 +2360,17 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
   disclaimer: {
     flexShrink: 1,
     color: T.textMuted,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     textAlign: 'center',
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // Primary Modify Position button and inline validation warning text.
   validationText: {
     color: T.trading.sell.primary,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
     marginBottom: 20,
   },
@@ -2399,8 +2399,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   stepperDistanceError: {
     color: T.trading.sell.primary,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 15,
     marginTop: 2,
     marginBottom: 6,
@@ -2408,8 +2408,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   modifyText: {
     color: '#FFF',
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 1.2,
   },
   });

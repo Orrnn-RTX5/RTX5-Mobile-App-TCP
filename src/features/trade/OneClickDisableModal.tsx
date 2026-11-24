@@ -7,10 +7,12 @@
 // =============================================================================
 
 import React, { memo } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import type { OneClickDisableAlertButton } from './oneClickDisableConfirmation';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Structured prompt data needed to display the confirmation dialog.
 export type OneClickDisablePromptState = Readonly<{
@@ -59,6 +61,8 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
   isDark,
   onClose,
 }: OneClickDisableModalProps) {
+  const insets = useSafeAreaInsets();
+
   // Render nothing while there is no active confirmation request.
   if (!prompt) {
     return null;
@@ -97,7 +101,19 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
       animationType="fade"
       onRequestClose={handleCancel}
     >
-      <View style={[styles.overlay, { backgroundColor: overlayBg }]} testID="one-click-disable-modal">
+      <View
+        style={[
+          styles.overlay,
+          { backgroundColor: overlayBg },
+          Platform.OS === 'ios' && {
+            paddingTop: Math.max(16, insets.top + 12),
+            paddingBottom: Math.max(16, insets.bottom + 12),
+            paddingLeft: Math.max(28, insets.left + 16),
+            paddingRight: Math.max(28, insets.right + 16),
+          },
+        ]}
+        testID="one-click-disable-modal"
+      >
         <FastPressable
           style={StyleSheet.absoluteFillObject}
           onPress={handleCancel}
@@ -113,13 +129,22 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
               backgroundColor: cardBg,
               borderColor: dividerColor,
             },
+            Platform.OS === 'ios' && { maxHeight: '100%' },
           ]}
         >
-          <View style={styles.content}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            style={styles.contentScroll}
+            contentContainerStyle={styles.content}
+          >
             <Text
               accessibilityRole="header"
               style={[styles.title, { color: titleColor }]}
-              numberOfLines={1}
+              numberOfLines={2}
+              adjustsFontSizeToFit
             >
               {prompt.title}
             </Text>
@@ -127,7 +152,7 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
             <Text style={[styles.message, { color: messageColor }]}>
               {prompt.message}
             </Text>
-          </View>
+          </ScrollView>
 
           <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
             <FastPressable
@@ -192,6 +217,10 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
   },
 
+  contentScroll: {
+    flexShrink: 1,
+  },
+
   content: {
     paddingHorizontal: 18,
     paddingTop: 20,
@@ -200,14 +229,14 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
   },
 
   message: {
     marginTop: 6,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     lineHeight: 18,
     textAlign: 'center',
   },
@@ -215,13 +244,15 @@ const styles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
-    height: 44,
+    minHeight: 44,
   },
 
   button: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
   },
 
   verticalDivider: {
@@ -230,12 +261,12 @@ const styles = StyleSheet.create({
   },
 
   cancelText: {
-    fontSize: 16,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   confirmText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 });

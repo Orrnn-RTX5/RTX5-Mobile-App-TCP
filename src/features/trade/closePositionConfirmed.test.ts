@@ -22,14 +22,34 @@ import { beginProtectedPositionsMutation, capturePositionsMutationBarrier, canCo
 function harness() {
   let current=true;let fail=false;let finish!:()=>void;
   const removed:unknown[]=[];const imports:Record<string,unknown>={
-    'react-native':{Alert:{alert:()=>{}}},'../../api/positions':{positionsApi:{closePosition:()=>new Promise<void>((resolve,reject)=>{finish=()=>fail?reject(new Error('Broker rejected')):resolve();})}},
-    '../../api/tradingErrors':{},'../../state/providers/AppProviders':{appQueryClient:{}},
-    '../../state/positionsState':{usePositionsState:{getState:()=>({recordClosedPosition:()=>{},finishOptimisticClose:(id:unknown)=>removed.push(id)})}},
-    '../../market/quoteIntegrity':{resolveSessionQuoteActionAvailability:()=>({allowed:true}),quoteActionBlockMessage:()=>''},
+    'react-native':{Alert:{alert:()=>{}},unstable_batchedUpdates:(fn:()=>void)=>fn()},
+    '../../api/positions':{positionsApi:{closePosition:()=>new Promise<void>((resolve,reject)=>{finish=()=>fail?reject(new Error('Broker rejected')):resolve();})}},
+    '../../api/brokerApi':{StaleBrokerSessionError:class StaleBrokerSessionError extends Error{}},
+    '../../api/account':{getAccountSummaryWithMetrics:()=>Promise.resolve({})},
+    '../../api/tradingErrors':{},
+    '../../query/account':{getAccountSummaryQueryKey:(ns:string,login:string)=>['accountSummary',ns,login]},
+    '../../query/websocket':{getLatestLiveSymbolQuotes:()=>({})},
+    '../../state/providers/AppProviders':{appQueryClient:{getQueryData:()=>undefined,setQueryData:()=>{}}},
+    '../../state/liveAccountState':{
+      clearOptimisticCloseShield:()=>{},
+      useLiveAccountState:{getState:()=>({balance:10000,credit:0,equity:10000,margin:0,margin_free:10000,margin_level:0,floating:0,leverage:100,currency:'USD',metricFlags:{balance:true,margin_level:false},applyOptimisticCloseBalanceDelta:()=>{}})},
+    },
+    '../../state/tradingState':{useTradingState:{getState:()=>({account:null,setAccount:()=>{}})}},
+    '../../state/positionsMapper':{isRenderablePositionSymbol:(s:string)=>Boolean(s)},
+    '../../state/positionsState':{usePositionsState:{getState:()=>({positions:[],recordClosedPosition:()=>{},finishOptimisticClose:(id:unknown)=>removed.push(id)})}},
+    '../../market/quoteIntegrity':{resolveSessionQuoteActionAvailability:()=>({allowed:true}),quoteActionBlockMessage:()=>'',recordBlockedPriceAction:()=>{}},
     '../../state/activeBrokerSession':{captureActiveBrokerSession:()=>({credentials:{accessToken:'mock-native-token'},session:{accountLogin:'1'}}),
-      getActiveBrokerSessionProvenance:()=>({cacheNamespace:'scope',identity:{accountLogin:'1'}}),isActiveBrokerSessionProvenanceCurrent:()=>current},
+      captureActiveBrokerSessionProvenance:()=>({cacheNamespace:'scope',identity:{accountLogin:'1'}}),
+      getActiveBrokerSessionProvenance:()=>({cacheNamespace:'scope',identity:{accountLogin:'1'}}),
+      isActiveBrokerSessionCurrent:()=>current,
+      isActiveBrokerSessionProvenanceCurrent:()=>current},
     '../../query/authenticatedQueryScope':{invalidateSessionQueryRoots:()=>Promise.resolve()},
-    './tradeAuthPrompt':{},'../../state/positionsMutationBarrier':{beginProtectedPositionsMutation},
+    '../../hooks/useInvestorReadOnlySession':{blockInvestorTradeAction:()=>false},
+    './tradeAuthPrompt':{requestOrrnnDemoTradeAuth:()=>false},
+    './bulkClose':{resolveBulkCloseFeedback:()=>null,runBulkClose:async()=>({results:[],failed:0,stopError:null})},
+    './livePositionMetrics':{resolveLivePositionMargin:()=>0,resolveLivePositionPnl:()=>0,resolveLivePositionPrice:()=>1.1,sumLivePositionPnl:()=>0},
+    './tradeFlow':{bulkModeLabel:()=>'',filterPositionsForBulk:()=>[]},
+    '../../state/positionsMutationBarrier':{beginProtectedPositionsMutation},
   };
 
   const code=ts.transpileModule(readFileSync('src/features/trade/closePositionFlow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;

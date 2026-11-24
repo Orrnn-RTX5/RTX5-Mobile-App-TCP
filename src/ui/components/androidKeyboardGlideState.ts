@@ -12,9 +12,30 @@
 // mid-animation.
 // ============================================================================
 
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+
 let glidePausedUntilMs = 0;
 let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
+let lifecycleRegistered = false;
 const deferredResumeCallbacks = new Set<() => void>();
+
+function ensureLifecycleRegistration(): void {
+  if (lifecycleRegistered) {
+    return;
+  }
+  lifecycleRegistered = true;
+  try {
+    registerInteractionLifecycleHandler((phase) => {
+      if (phase === 'suspend') {
+        clearAndroidKeyboardGlidePaused();
+      }
+    });
+  } catch {
+    // Ignore in isolated test environments.
+  }
+}
+
+ensureLifecycleRegistration();
 
 function flushDeferredResumeCallbacks(): void {
   if (deferredResumeCallbacks.size === 0) {

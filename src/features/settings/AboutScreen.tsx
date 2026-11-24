@@ -259,25 +259,37 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
       </View>
 
       {/* Main About body: app logo, RTX5 wordmark, version label, and tappable action rows */}
-      {routeBodyReady ? <View style={styles.content}>
-        <View style={styles.identity}>
-          <AppLogo style={styles.logo} />
-          <AppNameMark appName={appName} styles={styles} />
-          <Text style={styles.buildLabel} numberOfLines={1}>{buildLabel}</Text>
-        </View>
+      {routeBodyReady ? (
+        <ScrollView
+          style={styles.content}
+          contentContainerStyle={
+            Platform.OS === 'ios'
+              ? { flexGrow: 1, paddingBottom: Math.max(insets.bottom, 16) + 16 }
+              : { flexGrow: 1 }
+          }
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.identity}>
+            <AppLogo style={styles.logo} />
+            <AppNameMark appName={appName} styles={styles} />
+            <Text style={styles.buildLabel} numberOfLines={1}>{buildLabel}</Text>
+          </View>
 
-        <View style={styles.actions}>
-          {ABOUT_ACTIONS.map((action) => (
-            <AboutActionRow
-              key={action.id}
-              action={action}
-              onPress={() => handleAboutAction(action)}
-              styles={styles}
-              chevronColor={actionChevronColor}
-            />
-          ))}
-        </View>
-      </View> : <View style={styles.content} />}
+          <View style={styles.actions}>
+            {ABOUT_ACTIONS.map((action) => (
+              <AboutActionRow
+                key={action.id}
+                action={action}
+                onPress={() => handleAboutAction(action)}
+                styles={styles}
+                chevronColor={actionChevronColor}
+              />
+            ))}
+          </View>
+        </ScrollView>
+      ) : <View style={styles.content} />}
 
     </Screen>
   );
@@ -563,8 +575,8 @@ function AboutActionRow({
   return (
     <FastPressable
       onPress={onPress}
-      activateOnPressIn
-      activateOnTouchStart
+      activateOnPressIn={Platform.OS !== 'ios'}
+      activateOnTouchStart={Platform.OS !== 'ios'}
       unstable_pressDelay={0}
       latencyLabel={`about.${action.id}`}
       style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
@@ -839,7 +851,7 @@ function ContactDeveloperScreen({
             style={styles.contactFormScroll}
             contentContainerStyle={[
               styles.contactFormContent,
-              keyboardInset > 0
+              Platform.OS === 'android' && keyboardInset > 0
                 ? { paddingBottom: CONTACT_FORM_BASE_BOTTOM_PADDING + keyboardInset + Math.max(insetsBottom, 0) }
                 : null,
             ]}
@@ -913,7 +925,7 @@ function ContactDeveloperScreen({
               <Text style={styles.formFieldLabel}>{t('Category')}</Text>
               <FastPressable
                 onPress={categoryLocked ? undefined : onOpenCategorySheet}
-                activateOnPressIn
+                activateOnPressIn={Platform.OS !== 'ios'}
                 disabled={categoryLocked}
                 latencyLabel="about.contact.category.open"
                 style={({ pressed }) => [

@@ -38,6 +38,7 @@ import { logStartupError } from '../../utils/startupDiagnostics';
 
 // Import Sentry error reporter to upload the exception and React component stack trace.
 import { captureErrorBoundaryException } from '../../services/sentry';
+import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
 // Props accepted by `ErrorBoundary` (wraps the application's child component tree).
 interface Props {
@@ -272,8 +273,8 @@ const styles = StyleSheet.create({
   // Bold white headline ("Something went wrong").
   title: {
     color: '#F8FAFC',
-    fontSize: 22,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     marginBottom: 8,
     textAlign: 'center',
     letterSpacing: -0.5,
@@ -282,8 +283,8 @@ const styles = StyleSheet.create({
   // Muted slate-grey reassurance text explaining that trading positions remain safe on the server.
   subtitle: {
     color: '#94A3B8',
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
     marginBottom: 16,
     lineHeight: 22,
@@ -292,8 +293,8 @@ const styles = StyleSheet.create({
   // Soft red error message shown when the OTA update check/download fails.
   installError: {
     color: '#FCA5A5',
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
     marginBottom: 16,
     lineHeight: 18,
@@ -341,8 +342,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     textAlign: 'center',
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.5,
   },
 });

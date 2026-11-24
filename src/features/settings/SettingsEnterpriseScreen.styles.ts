@@ -9,7 +9,7 @@
 
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../ui/theme/glass';
-import { radius, spacing } from '../../ui/theme/index';
+import { radius, spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 
 // Shared amber highlight token used for caution states in enterprise info screens.
 export const SETTINGS_WARNING = '#F59E0B';
@@ -122,8 +122,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   eyebrow: {
     color: T.textMuted,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
     textAlign: 'center',
@@ -131,18 +131,18 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   title: {
     color: T.text,
-    fontSize: 21,
+    fontSize: FONT_SIZE.heading,
     lineHeight: 27,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textAlign: 'center',
   },
 
   headerSubtitle: {
     color: T.textMuted,
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 15,
-    fontWeight: '600',
+    fontWeight: FONT_WEIGHT.regular,
     letterSpacing: 0,
     textAlign: 'center',
   },
@@ -170,8 +170,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   statusText: {
     flexShrink: 1,
     color: T.text,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
@@ -195,8 +195,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     flex: 1,
     minWidth: 0,
     color: T.text,
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.regular,
     paddingVertical: 0,
   },
 
@@ -221,16 +221,16 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   metricValue: {
     color: T.text,
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0,
     fontVariant: ['tabular-nums'],
   },
 
   metricLabel: {
     color: T.textMuted,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     marginTop: 3,
     letterSpacing: 0,
     textTransform: 'uppercase',
@@ -262,8 +262,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   filterPillText: {
     color: T.textSub,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
@@ -303,17 +303,17 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   coverageValue: {
     color: T.text,
-    fontSize: 23,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.hero,
+    fontWeight: FONT_WEIGHT.bold,
     letterSpacing: 0,
     fontVariant: ['tabular-nums'],
   },
 
   coverageLabel: {
     color: T.textMuted,
-    fontSize: 10,
+    fontSize: FONT_SIZE.micro,
     lineHeight: 14,
-    fontWeight: '600',
+    fontWeight: FONT_WEIGHT.medium,
     marginTop: 3,
     letterSpacing: 0,
     textTransform: 'uppercase',
@@ -321,17 +321,17 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   coverageTitle: {
     color: T.text,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
   coverageText: {
     color: T.textSub,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 17,
     marginTop: 4,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // --- Featured Lead Card & Section Headers ---
@@ -373,27 +373,27 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   },
 
   pillText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
 
   leadHeadline: {
     color: T.text,
-    fontSize: 17,
+    fontSize: FONT_SIZE.titleSm,
     lineHeight: 24,
-    fontWeight: '600',
+    fontWeight: FONT_WEIGHT.semibold,
     marginTop: spacing.md,
     letterSpacing: 0,
   },
 
   leadSummary: {
     color: T.textSub,
-    fontSize: 12.5,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 18,
     marginTop: spacing.sm,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   leadMetaRow: {
@@ -424,15 +424,15 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   sectionTitle: {
     color: T.text,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0,
   },
 
   sectionSubtitle: {
     color: T.textMuted,
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 2,
   },
 
@@ -443,8 +443,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     borderRadius: radius.lg,
     backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.06)',
     color: T.textSub,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
     lineHeight: 22,
     overflow: 'hidden',
@@ -493,8 +493,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   metaText: {
     color: T.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     letterSpacing: 0,
   },
 
@@ -507,26 +507,26 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   categoryLabel: {
     color: T.accent,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
 
   rowTitle: {
     color: T.text,
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
     lineHeight: 20,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0,
   },
 
   rowSummary: {
     color: T.textMuted,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 17,
     marginTop: 4,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   rowFooter: {
@@ -544,8 +544,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   },
 
   compactPillText: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
@@ -569,8 +569,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   tagText: {
     color: T.textSub,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
@@ -613,17 +613,17 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   guardrailTitle: {
     color: T.text,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
   guardrailText: {
     color: T.textMuted,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 17,
     marginTop: 3,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   stepList: {
@@ -651,8 +651,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   stepBulletText: {
     color: T.accent,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
   },
 
@@ -660,9 +660,9 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
     flex: 1,
     minWidth: 0,
     color: T.textSub,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // --- Unread Indicators, Trust Footer & Empty State ---
@@ -716,17 +716,17 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   trustTitle: {
     color: T.textSub,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
 
   trustText: {
     color: T.textMuted,
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 15,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 1,
   },
 
@@ -753,8 +753,8 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
 
   emptyTitle: {
     color: T.text,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0,
     textAlign: 'center',
   },
@@ -762,10 +762,10 @@ export const makeSettingsEnterpriseScreenStyles = (T: ThemeColors, isDark: boole
   emptySubtitle: {
     color: T.textMuted,
     marginTop: 4,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 18,
     textAlign: 'center',
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 });
 

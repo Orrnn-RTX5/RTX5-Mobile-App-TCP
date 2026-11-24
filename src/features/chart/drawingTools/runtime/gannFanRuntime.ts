@@ -86,8 +86,8 @@ export const gannFanEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       lineStyle: source.lineStyle === 'dashed' || source.lineStyle === 'dotted' ? source.lineStyle : 'solid',
       opacity: isFiniteNumber(source.opacity) ? Math.max(0.1, Math.min(1, source.opacity)) : (draft ? 0.7 : 0.95),
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(10, source.selectedHandleRadius)) : 5,
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5,
       showHandles: source.showHandles === true
     };
   }
@@ -217,11 +217,11 @@ export const gannFanEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         if (ctx.setLineDash) ctx.setLineDash([]);
         ctx.globalAlpha = 1;
 
-        if (source._options.selected || source._options.draft || source._options.style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || source._options.style.showHandles) {
           var radius = (source._options.selected ? source._options.style.selectedHandleRadius : source._options.style.handleRadius) * ratioX;
-          ctx.fillStyle = source._options.style.handleFillColor;
-          ctx.strokeStyle = lineColor;
-          ctx.lineWidth = Math.max(1, 1.5 * ratioX);
+          ctx.fillStyle = source._options.selected ? lineColor : source._options.style.handleFillColor;
+          ctx.strokeStyle = source._options.selected ? '#FFFFFF' : lineColor;
+          ctx.lineWidth = Math.max(1.5, 2 * ratioX);
           [geometry.p1, geometry.p2].forEach(function (point) {
             ctx.beginPath();
             ctx.arc(point.x * ratioX, point.y * ratioY, radius, 0, Math.PI * 2);
@@ -319,10 +319,13 @@ export const gannFanEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
-      var lineThreshold = isTouch ? 12 : 7;
-      if (distanceToGannFanPoint(point, geometry.p2) <= handleThreshold) return { part: 'p2' };
-      if (distanceToGannFanPoint(point, geometry.p1) <= handleThreshold) return { part: 'p1' };
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 8;
+      var d1 = distanceToGannFanPoint(point, geometry.p1);
+      var d2 = distanceToGannFanPoint(point, geometry.p2);
+      if (d1 <= handleThreshold || d2 <= handleThreshold) {
+        return { part: d2 < d1 ? 'p2' : 'p1' };
+      }
       var fallbackPaneWidth = Math.max(geometry.p1.x, geometry.p2.x, point.x, 1);
       var fallbackPaneHeight = Math.max(geometry.p1.y, geometry.p2.y, point.y, 1);
       var rays = geometry.rays || resolveGannFanRays(geometry.p1, geometry.p2, fallbackPaneWidth, fallbackPaneHeight);

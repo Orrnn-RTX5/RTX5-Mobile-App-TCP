@@ -33,7 +33,7 @@
 // and the position of the app header's menu button (to line up the symbol name with it).
 import { FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT } from './ChartScreen.constants';
 import { GDark, GLight, ThemeColors } from "../../ui/theme/glass";
-import { spacing } from "../../ui/theme/index";
+import { spacing , FONT_SIZE, FONT_WEIGHT } from "../../ui/theme/index";
 import { StyleSheet, Platform } from "react-native";
 import { MENU_BTN_GUTTER, MENU_BUTTON_VISUAL_LEFT } from "../../ui/components/AppHeader";
 
@@ -79,7 +79,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     const RED = T.trading.sell.primary;
     const TEXT_MUTED = T.textMuted;
     const HEADER_CONTROL_COLOR = T.text;
-    const TOOLBAR_TEXT_STYLE = { fontSize: 12, fontWeight: '500' as const, letterSpacing: 0 };
+    const TOOLBAR_TEXT_STYLE = { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, letterSpacing: 0 };
 
     // Colours of the trade panel (reason above): background, cards, soft and active fills, borders
     // and four text shades.
@@ -130,6 +130,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // The date picker card: rounded glass card with a soft shadow.
     calendarContainer: {
       width: '90%',
+      maxWidth: 400,
+      maxHeight: '88%',
       borderRadius: 20,
       overflow: 'hidden',
       backgroundColor: T.glass2,
@@ -259,8 +261,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // The symbol name text.
     symbolText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       flexShrink: 1,
     },
@@ -278,8 +280,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     fxBadgeText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 8,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -294,8 +296,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     symbolSubText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       flexShrink: 1,
       minWidth: 0,
     },
@@ -322,15 +324,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // The small grey letter (O, H, L, C).
     symbolOhlcLabel: {
       color: isDark ? '#64748B' : '#64748B',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
     // The price next to it (its colour is set by the screen code).
     symbolOhlcValue: {
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       marginLeft: 1,
     },
@@ -403,8 +405,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // One quote value, with equal-width digits.
     quoteValueText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -417,15 +419,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Big live price text, and the small price change text under it.
     livePriceText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
 
     priceChangeText: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       marginTop: 1,
     },
@@ -447,8 +449,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Small upper-case "Balance" label.
     balanceLabel: {
       color: isDark ? '#64748B' : '#94A3B8',
-      fontSize: 10,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
       marginBottom: 1,
@@ -457,17 +459,17 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // The balance amount.
     balanceText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
 
     // The account currency next to it.
     currencyText: {
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       color: isDark ? '#94A3B8' : '#64748B',
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Row of small header icons, and a centred title with its text.
@@ -486,8 +488,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitleText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
-      fontSize: 18,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Small round dot for the account type: profit colour for demo, yellow/orange for live.
@@ -507,8 +509,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // The account type word ("DEMO"/"LIVE") in the same colours.
     accountTypeText: {
-      fontSize: 9,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.5,
     },
 
@@ -600,8 +602,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flex: 1.2,
       minWidth: 0,
       color: isDark ? T.text : '#0F172A',
-      fontSize: 13,
-      fontWeight: '800',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -610,8 +612,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 28,
       flexGrow: 0,
       flexShrink: 0,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -621,8 +623,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flexGrow: 0,
       flexShrink: 0,
       color: isDark ? T.text : '#0F172A',
-      fontSize: 13,
-      fontWeight: '800',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textAlign: 'center',
       fontVariant: ['tabular-nums'] as any,
@@ -641,8 +643,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // The blue "Done" text.
     chartTradeReceiptDone: {
       color: BLUE,
-      fontSize: 13,
-      fontWeight: '800',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       textAlign: 'right',
     },
@@ -717,8 +719,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     chartTypeMenuOptionText: {
       color: isDark ? '#E5E7EB' : '#0F172A',
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     chartTypeMenuOptionTextActive: {
@@ -780,15 +782,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Small grey label.
     chartMetaLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0.3,
     },
 
     // The value, with equal-width digits.
     chartMetaValue: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1107,8 +1109,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Chip text, white when the chip is on.
     chartTradeQuickChipText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       color: TRADE_SHEET_TEXT_SUB,
       letterSpacing: 0,
     },
@@ -1181,30 +1183,30 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Symbol name in blue, and the small grey details under it.
     chartTradeSheetSymbolText: {
       color: BLUE,
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
       flexShrink: 1,
     },
 
     chartTradeSheetSymbolMeta: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
     },
 
     // Short text of the chosen order type, and the grey instrument details line.
     chartTradeOrderTypeSummary: {
       color: TRADE_SHEET_TEXT_SUB,
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     chartTradeInstrumentMeta: {
       color: TRADE_SHEET_TEXT_DIM,
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
       paddingHorizontal: 16,
       paddingBottom: 6,
     },
@@ -1305,31 +1307,31 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Small grey card label and the bold value with equal-width digits.
     chartTradeCardLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     // Bigger label in the pending layout.
     chartTradeCardLabelPending: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
     // Bold value with equal-width digits.
     chartTradeCardValue: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
     // Bigger value in the pending layout.
     chartTradeCardValuePending: {
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     // Price card (for example the order price). In the pending layout it has a red left edge and
@@ -1364,13 +1366,13 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Underlined blue link text inside the panel.
     chartTradeMetaLink: {
       color: '#2563EB',
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       textDecorationLine: 'underline',
     },
 
     chartTradeMetaLinkPending: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       textDecorationLine: 'underline',
     },
 
@@ -1450,23 +1452,23 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Tab texts: grey by default, blue when chosen, and sized to fit when locked.
     chartTradeTypeTabText: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
     // Tab text in the pending layout, centred.
     chartTradeTypeTabTextPending: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'center',
       width: '100%',
     },
 
     // Smaller text for the Market Execution tab.
     chartTradeTypeTabTextPendingMarketExecution: {
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
     },
 
     // Blue text on the chosen tab.
@@ -1507,8 +1509,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Field label text, and the group of controls on the right.
     chartTradeFieldLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     chartTradeFieldRight: {
@@ -1569,9 +1571,9 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       textAlign: 'center',
       textAlignVertical: 'center',
       color: TRADE_SHEET_TEXT,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 20,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1579,7 +1581,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeVolumeInputPending: {
       minWidth: 78,
       height: 42,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
     },
 
@@ -1591,8 +1593,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 0,
       textAlign: 'right',
       color: TRADE_SHEET_TEXT,
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1604,15 +1606,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Wider and bigger red price in the pending layout.
     chartTradePriceInputPendingMt: {
       minWidth: 112,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       color: isDark ? '#FCA5A5' : '#DC2626',
     },
 
     // Small grey text after a field (for example a unit).
     chartTradeFieldSuffix: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // The volume slider: touch area, thin light blue track and the blue filled part.
@@ -1665,8 +1667,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     chartTradeMetaText: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // One small info card with a label and a bold value.
@@ -1686,16 +1688,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Small label of an info card.
     chartTradeMetricLabel: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Bold value of an info card, with equal-width digits.
     chartTradeMetricValue: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 15,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1707,7 +1709,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     chartTradeMetaSummaryValue: {
       color: TRADE_SHEET_TEXT,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.bold,
     },
 
     chartTradeMetaRowPending: {
@@ -1716,7 +1718,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     chartTradeMetaTextPending: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
     },
 
     // Position picker: choose which open trade an action is for. The items wrap onto new lines.
@@ -1754,8 +1756,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Ticket number of the position (blue when chosen), its grey details and a red error text.
     chartTradePositionSelectorTicket: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Blue ticket number on the chosen item.
@@ -1766,14 +1768,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Grey details of the position.
     chartTradePositionSelectorMeta: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Red error text under the picker.
     chartTradePositionSelectorError: {
       color: isDark ? '#FCA5A5' : '#B91C1C',
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
     },
 
@@ -1798,16 +1800,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Small grey line above the title.
     chartTradeProtectionEyebrow: {
       color: TRADE_SHEET_TEXT_DIM,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     // Bold title.
     chartTradeProtectionTitle: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -1833,8 +1835,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Pill text: grey, or green when on.
     chartTradeProtectionStatusText: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -1882,14 +1884,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeStopButtonText: {
       flex: 1,
       color: '#2563EB',
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
     // Bigger text in the pending layout.
     chartTradeStopButtonTextPending: {
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
     },
 
     // The SL/TP block with its fields.
@@ -1932,14 +1934,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Tab text: grey, or bold blue when chosen.
     chartTradeStopUnitTabText: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     chartTradeStopUnitTabTextActive: {
       color: '#2563EB',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Row with the SL card and the TP card side by side.
@@ -2005,16 +2007,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Card label, the big price value, and a dimmed value when not set.
     chartTradeStopPairLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     chartTradeStopPairValue: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 18,
+      fontSize: FONT_SIZE.title,
       lineHeight: 22,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -2041,8 +2043,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 96,
       textAlign: 'center',
       color: TRADE_SHEET_TEXT,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -2073,8 +2075,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Info row label on the left.
     chartTradeInfoLabel: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       minWidth: 82,
       letterSpacing: 0,
     },
@@ -2082,7 +2084,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Bigger, darker label in the pending layout.
     chartTradeInfoLabelPending: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       minWidth: 104,
     },
 
@@ -2090,14 +2092,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeInfoValue: {
       flex: 1,
       color: '#2563EB',
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'right',
     },
 
     // Bigger value in the pending layout.
     chartTradeInfoValuePending: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: '#1D6DE8',
     },
 
@@ -2106,8 +2108,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flex: 1,
       minHeight: 32,
       color: '#2563EB',
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       paddingVertical: 0,
     },
 
@@ -2141,21 +2143,21 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeCommentInlineValue: {
       flex: 1,
       color: TRADE_SHEET_TEXT,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       textAlign: 'right',
     },
 
     // Blue hint when there is no comment yet.
     chartTradeCommentInlinePlaceholder: {
       color: '#2563EB',
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Blue text while the comment is being edited.
     chartTradeCommentInlineValueActive: {
       color: '#2563EB',
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Comment editor inside the panel: the row, the bordered text box, the text field, and the
@@ -2184,8 +2186,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeCommentEditorInlineInput: {
       flex: 1,
       color: TRADE_SHEET_TEXT,
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
       paddingVertical: 0,
     },
 
@@ -2231,8 +2233,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeCommentEditorInput: {
       flex: 1,
       color: TRADE_SHEET_TEXT,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       paddingVertical: 0,
     },
 
@@ -2285,8 +2287,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     stepperModalTitle: {
       textAlign: 'center',
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 8,
     },
 
@@ -2315,8 +2317,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // The big current value, and the text field version of it.
     stepperModalMain: {
       color: TRADE_SHEET_TEXT,
-      fontSize: 22,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -2334,14 +2336,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // row.
     stepperModalGhost: {
       color: isDark ? '#475569' : '#CBD5E1',
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
     stepperModalDragHint: {
       color: TRADE_SHEET_TEXT_MUTED,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       textAlign: 'center',
       marginTop: 6,
     },
@@ -2362,8 +2364,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     stepperModalMinusText: {
       color: '#EF4444',
-      fontSize: 26,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.hero,
+      fontWeight: FONT_WEIGHT.bold,
       lineHeight: 28,
     },
 
@@ -2379,8 +2381,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     stepperModalPlusText: {
       color: '#2563EB',
-      fontSize: 24,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.hero,
+      fontWeight: FONT_WEIGHT.bold,
       lineHeight: 26,
     },
 
@@ -2396,16 +2398,16 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Blue "Cancel" text.
     stepperModalCancel: {
       color: '#2563EB',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.4,
     },
 
     // Bold blue "OK" text.
     stepperModalOk: {
       color: '#2563EB',
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.4,
     },
 
@@ -2432,8 +2434,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // White centred button text.
     chartTradePlaceButtonText: {
       color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       width: '100%',
       textAlign: 'center',
@@ -2441,7 +2443,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     chartTradePlaceButtonTextDisabled: {
       color: '#A5A7AB',
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
     },
 
     // The small pending order preview chart inside the panel, stretched to the panel edges.
@@ -2471,15 +2473,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     overlayText: {
       color: T.text,
       marginTop: 12,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       textAlign: 'center',
     },
 
     overlaySubText: {
       color: T.textMuted,
       marginTop: 8,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 20,
       textAlign: 'center',
       maxWidth: 320,
@@ -2511,8 +2513,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Blue button text.
     overlayActionText: {
       color: BLUE,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'center',
     },
 
@@ -2534,8 +2536,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Text inside the small round button.
     floatingAutoText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // The area under the chart.
@@ -2570,8 +2572,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingRight: 2,
     },
 
-    tvRangeText: { fontSize: 11, fontWeight: '500', color: '#787B86' },
-    tvRangeAutoText: { fontSize: 11, fontWeight: '500', color: '#787B86' },
+    tvRangeText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, color: '#787B86' },
+    tvRangeAutoText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, color: '#787B86' },
 
     // Buyer/seller sentiment: labels in sell red and buy blue.
     sentimentLabelsRow: {
@@ -2582,15 +2584,15 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     sentimentLabelSell: {
       color: RED,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
     sentimentLabelBuy: {
       color: BLUE,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
@@ -2723,14 +2725,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Quick button text: blue, bold when chosen.
     footerLotPickerQuickText: {
       color: '#3B82F6',
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
     footerLotPickerQuickTextActive: {
       color: '#2563EB',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Scrolling list of lot values (sideways, or up and down in the vertical picker).
@@ -2788,19 +2790,19 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Value text; blue and bold when chosen or inside the range.
     footerLotPickerValueText: {
       color: isDark ? '#F8FAFC' : '#111827',
-      fontSize: 15,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
     footerLotPickerValueTextActive: {
       color: '#2563EB',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     footerLotPickerValueTextRange: {
       color: '#2563EB',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Older lot selector: a rounded bar with minus/plus buttons, a small label and the lot field.
@@ -2827,8 +2829,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
 
     // Small "Lot" label.
     lotLabelText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#64748B' : TEXT_MUTED,
     },
 
@@ -2836,8 +2838,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     lotInput: {
       flex: 1,
       color: isDark ? '#E2E8F0' : '#0F172A',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
       textAlign: 'center',
       paddingVertical: 0,

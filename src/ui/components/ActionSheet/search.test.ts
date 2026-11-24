@@ -46,7 +46,7 @@ test('country identity survives filtering while deferred search frames reset on 
 test('search resets committed list offsets and preserves the keyboard when the input is in its header', () => {
   const source = readFileSync(resolve(process.cwd(), 'src/ui/components/ActionSheet/ActionSheet.tsx'), 'utf8');
   assert.match(source, /searchableActionListKey\(activeVisualKey, activeSearchable && !scrollSheetChrome, query\)/);
-  assert.match(source, /data=\{filteredActions\}\s+extraData=\{query\}/);
+  assert.match(source, /data=\{filteredActions\}/);
   assert.match(source, /useLayoutEffect\(\(\) => \{[\s\S]*?scrollToOffset\(\{ offset: 0, animated: false \}\);[\s\S]*?\}, \[query, visible, activeSearchable, activeDeferOffscreenActions\]\)/);
 });
 

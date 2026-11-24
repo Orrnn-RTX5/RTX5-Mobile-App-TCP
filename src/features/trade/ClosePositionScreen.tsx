@@ -43,17 +43,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View, Platform, unstable_batchedUpdates } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/shallow';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
+import { clearOptimisticCloseShield } from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
+import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
 import { positionsApi } from '../../api/positions';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import type { PositionItem } from '../../domain/tradingModels';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
@@ -61,6 +63,10 @@ import { formatBackendPrice } from '../../utils/backendPrice';
 import { resolveQuoteDisplayDigits } from '../../utils/quoteSpread';
 import {
   applyImmediateCloseBalanceDelta,
+  computeRemainingOpenFloating,
+  extractConfirmedCloseMetrics,
+  resolveCurrentAccountLeverage,
+  splitGrossTradeProfit,
   syncAuthoritativeAccountSummaryAfterClose,
 } from './closePositionFlow';
 import { isRenderablePositionSymbol } from '../../state/positionsMapper';
@@ -68,7 +74,7 @@ import { safeRouterBack } from '../../utils/navigation';
 import { useTranslation } from '../../i18n/useTranslation';
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency';
 import { findPositionById, symbolDisplayName } from './tradeFlow';
-import { resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
+import { resolveLivePositionMargin, resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
 import {
   classifyTradingError,
   createFrontendTradingError,
@@ -392,63 +398,107 @@ export function ClosePositionScreen({
       return;
     }
 
-    // Step 1: Optimistically record the closed trade locally, hide it from open positions, and exit back to Trade immediately.
+    // Step 1: Optimistically record the closed trade locally, hide it from open positions, settle metrics at 0ms, and exit back to Trade immediately.
     setIsClosing(true);
     setCloseError(null);
     const closeSnapshot = { ...position };
     const fallbackClosePrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : undefined;
-    const fallbackProfit = Number.isFinite(livePnl) ? livePnl : undefined;
-    const initialState = usePositionsState.getState();
-    initialState.recordClosedPosition(closeSnapshot, {
-      closePrice: fallbackClosePrice,
-      profit: fallbackProfit,
-      accountLogin: resolvedLogin,
+    const optimisticDelta = Number.isFinite(livePnl) ? livePnl : 0;
+    const { grossProfit: estimatedGrossProfit, swap: safeSwap, commission: safeCommission } =
+      splitGrossTradeProfit(closeSnapshot, livePnl);
+    const leverage = resolveCurrentAccountLeverage(actionProvenance.cacheNamespace, resolvedLogin);
+    const freedMargin = resolveLivePositionMargin(closeSnapshot, executableQuote, leverage);
+
+    const runBatched = (fn: () => void) => {
+      if (typeof unstable_batchedUpdates === 'function') {
+        unstable_batchedUpdates(fn);
+      } else {
+        fn();
+      }
+    };
+
+    runBatched(() => {
+      const initialState = usePositionsState.getState();
+      initialState.recordClosedPosition(closeSnapshot, {
+        closePrice: fallbackClosePrice,
+        profit: estimatedGrossProfit,
+        swap: safeSwap,
+        commission: safeCommission,
+        accountLogin: resolvedLogin,
+      });
+
+      initialState.beginOptimisticClose(ticketId);
+      const remainingPositions = usePositionsState
+        .getState()
+        .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
+      const remainingFloating = computeRemainingOpenFloating(remainingPositions);
+      applyImmediateCloseBalanceDelta(optimisticDelta, {
+        remainingOpenPositions: remainingPositions.length,
+        freedMargin,
+        remainingFloating,
+        ticketIds: [ticketId],
+        cacheNamespace: actionProvenance.cacheNamespace,
+        accountLogin: resolvedLogin,
+      });
     });
 
-    initialState.beginOptimisticClose(ticketId);
-    const optimisticDelta = typeof fallbackProfit === 'number' && Number.isFinite(fallbackProfit) ? fallbackProfit : 0;
-    const remainingAfterClose = usePositionsState
-      .getState()
-      .positions.filter((item) => isRenderablePositionSymbol(item.symbol)).length;
-    applyImmediateCloseBalanceDelta(optimisticDelta, {
-      remainingOpenPositions: remainingAfterClose,
-      cacheNamespace: actionProvenance.cacheNamespace,
-      accountLogin: resolvedLogin,
-    });
     setSubmitted(true);
     leaveScreen();
+
+    // Hold the positions mutation barrier while the close API request is in flight so
+    // background polls cannot resurrect or overwrite local state mid-close.
+    const releaseMutationBarrier = beginProtectedPositionsMutation();
+    let barrierReleased = false;
+    const releaseBarrierOnce = () => {
+      if (!barrierReleased) {
+        barrierReleased = true;
+        releaseMutationBarrier();
+      }
+    };
 
     // Step 2: Ask the broker backend to close the ticket. On success refresh history/balance caches; on rejection restore the position.
     void positionsApi.closePosition(ticketId)
       .then((response) => {
-        if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
+        if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) {
+          releaseBarrierOnce();
+          return;
+        }
+
+        const confirmed = extractConfirmedCloseMetrics(closeSnapshot, response, fallbackClosePrice);
         const state = usePositionsState.getState();
         state.recordClosedPosition(closeSnapshot, {
-          closePrice: response?.price_close ?? response?.price ?? fallbackClosePrice,
-          profit: response?.profit ?? fallbackProfit,
-          closeTimeSeconds: response?.time,
+          closePrice: confirmed.closePrice,
+          profit: confirmed.grossProfit ?? estimatedGrossProfit,
+          swap: confirmed.swap,
+          commission: confirmed.commission,
+          fee: confirmed.fee,
+          dealTicket: confirmed.dealTicket,
+          orderTicket: confirmed.orderTicket,
+          closeTimeSeconds: confirmed.closeTimeSeconds,
           accountLogin: resolvedLogin,
         });
 
         state.finishOptimisticClose(ticketId);
-        if (typeof response?.profit === 'number' && Number.isFinite(response.profit)) {
-          const brokerSettledPnl =
-            response.profit +
-            (Number.isFinite(closeSnapshot.swap) ? closeSnapshot.swap : 0) +
-            (Number.isFinite(closeSnapshot.commission) ? (closeSnapshot.commission ?? 0) : 0);
-          const diff = brokerSettledPnl - optimisticDelta;
+        if (confirmed.settledNetPnl !== undefined) {
+          const diff = confirmed.settledNetPnl - optimisticDelta;
           if (Math.abs(diff) >= 0.005) {
             const remainingNow = usePositionsState
               .getState()
-              .positions.filter((item) => isRenderablePositionSymbol(item.symbol)).length;
+              .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
             applyImmediateCloseBalanceDelta(diff, {
-              remainingOpenPositions: remainingNow,
+              remainingOpenPositions: remainingNow.length,
+              remainingFloating: computeRemainingOpenFloating(remainingNow),
               cacheNamespace: actionProvenance.cacheNamespace,
               accountLogin: resolvedLogin,
             });
           }
         }
-        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin);
+
+        releaseBarrierOnce();
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
+          bypassInFlight: true,
+          ticketIds: [ticketId],
+        });
 
         // Invalidate cached queries right away and once more after 1.2s so delayed history/deal replicas catch up.
         void invalidateSessionQueryRoots(
@@ -459,7 +509,10 @@ export function ClosePositionScreen({
 
         setTimeout(() => {
           if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
-          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin);
+          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
+            bypassInFlight: true,
+            ticketIds: [ticketId],
+          });
           void invalidateSessionQueryRoots(
             appQueryClient,
             actionProvenance.cacheNamespace,
@@ -472,26 +525,36 @@ export function ClosePositionScreen({
         }
       })
       .catch((error: any) => {
+        releaseBarrierOnce();
         if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
         const feedback = classifyTradingError(error, { action: 'close-position' });
-        usePositionsState.getState().rollbackOptimisticClose(closeSnapshot);
-        const remainingNow = usePositionsState
-          .getState()
-          .positions.filter((item) => isRenderablePositionSymbol(item.symbol)).length;
-        applyImmediateCloseBalanceDelta(-optimisticDelta, {
-          remainingOpenPositions: remainingNow,
-          cacheNamespace: actionProvenance.cacheNamespace,
-          accountLogin: resolvedLogin,
+        runBatched(() => {
+          clearOptimisticCloseShield([ticketId]);
+          usePositionsState.getState().rollbackOptimisticClose(closeSnapshot);
+          const remainingNow = usePositionsState
+            .getState()
+            .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
+          applyImmediateCloseBalanceDelta(-optimisticDelta, {
+            remainingOpenPositions: remainingNow.length,
+            freedMargin: -freedMargin,
+            remainingFloating: computeRemainingOpenFloating(remainingNow),
+            cacheNamespace: actionProvenance.cacheNamespace,
+            accountLogin: resolvedLogin,
+          });
         });
-        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin);
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
+          bypassInFlight: true,
+          ticketIds: [ticketId],
+        });
         setCloseError(formatTradingErrorFeedback(feedback));
         Alert.alert(feedback.title, feedback.message);
       })
       .finally(() => {
+        releaseBarrierOnce();
         setIsClosing(false);
         releaseActionLock();
       });
-  }, [getCurrentAvailability, isClosing, leaveScreen, position, positionCacheNamespace, releaseActionLock, resolvedLogin, t]);
+  }, [executableQuote, getCurrentAvailability, isClosing, leaveScreen, livePnl, livePrice, position, positionCacheNamespace, releaseActionLock, resolvedLogin, t]);
 
   // Inactive retained layers skip paint work while another screen is visible.
   if (hosted && !isScreenFocused) {
@@ -620,7 +683,7 @@ export function ClosePositionScreen({
             ]}
             disabled={!investorReadOnly && (isClosing || actionLocked || !quoteAvailability.allowed)}
             onPress={() => { void handleClosePosition(); }}
-            activateOnPressIn
+            activateOnPressIn={false}
             latencyLabel="closePosition.submit"
             latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
             unstable_pressDelay={0}
@@ -675,8 +738,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   headerBtn: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerTitle: {
     flex: 1,
-    fontSize: 17,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
     letterSpacing: 0.15,
   },
@@ -685,8 +748,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   scrollContent: { flexGrow: 1, paddingTop: 12 },
   subTitle: {
     color: T.textMuted,
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
     marginBottom: 12,
     paddingHorizontal: spacing.md,
@@ -712,24 +775,24 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   cardTopLeft: { flex: 1, minWidth: 0 },
   ticket: {
     color: T.textMuted,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
     marginBottom: 4,
   },
 
   symbol: {
     color: T.text,
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.2,
   },
 
   instrument: {
     marginTop: 2,
     color: T.textMuted,
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   sideBadge: {
@@ -742,8 +805,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   sideBadgeBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
   sideBadgeSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
-  sideBadgeText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
-  sideVolume: { fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  sideBadgeText: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.4 },
+  sideVolume: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
   sideTextBuy: { color: T.trading.buy.primary },
   sideTextSell: { color: T.trading.sell.primary },
   divider: {
@@ -762,14 +825,14 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   metricLabel: {
     color: T.textMuted,
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   metricValue: {
     color: T.text,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -790,13 +853,13 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   pnlLabel: {
     color: T.text,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   pnlValue: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     color: T.text,
   },
@@ -823,7 +886,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     backgroundColor: T.downGlow,
   },
 
-  statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
+  statusText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, lineHeight: 18 },
   statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
 
@@ -844,8 +907,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   primaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.2,
   },
 
@@ -861,8 +924,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   secondaryBtnText: {
     color: T.text,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   btnDisabled: { opacity: 0.55 },

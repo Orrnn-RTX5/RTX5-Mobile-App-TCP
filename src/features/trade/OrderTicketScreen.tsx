@@ -48,6 +48,7 @@ import {
 } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import { useQueryClient } from '@tanstack/react-query';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -157,6 +158,7 @@ import {
 } from '../chart/chartProtectionDraftLifecycle';
 import { markTradeIntent } from '../../utils/tradeIntent';
 import { createOrderTicketReceiptAnchor, type OrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* Main screen */
 // Action model driving the lower market execution BUY and SELL buttons.
@@ -378,6 +380,7 @@ function OrderTicketInteractiveContent() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const isScreenFocused = useIsFocused();
+  const appForeground = useAppForeground();
   const backNavigationStartedRef = useRef(false);
   const symbolPickerSheetRef = useRef<OrderTicketSymbolPickerSheetHostHandle>(null);
   const accountDetails = useUserPreferences((s) => s.accountDetails);
@@ -652,10 +655,10 @@ function OrderTicketInteractiveContent() {
     ?? liveQuote?.lastReceivedAt
     ?? null;
 
-  // Re-check quote freshness once per second so if the live price stream goes silent, trading buttons disable promptly.
+  // Re-check quote freshness once per second while focused and foregrounded so if the live price stream goes silent, trading buttons disable promptly.
   const [quoteFreshnessNow, setQuoteFreshnessNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!isScreenFocused) return;
+    if (!isScreenFocused || !appForeground) return;
     const timer = setInterval(() => {
       const now = Date.now();
       if (resolveSessionQuoteActionAvailability(executableLiveQuoteRef.current, now).allowed !== quoteAllowedRef.current) {
@@ -664,7 +667,7 @@ function OrderTicketInteractiveContent() {
     }, 1_000);
 
     return () => clearInterval(timer);
-  }, [isScreenFocused]);
+  }, [appForeground, isScreenFocused]);
 
   const quoteTimeMs = normalizeQuoteTickTimestampToMs(
     liveQuote?.lastReceivedAt
@@ -1688,6 +1691,8 @@ function OrderTicketInteractiveContent() {
           horizontal
           directionalLockEnabled
           nestedScrollEnabled
+          {...({ delaysContentTouches: false } as Record<string, unknown>)}
+          canCancelContentTouches={Platform.OS === 'ios'}
           keyboardShouldPersistTaps="always"
           showsHorizontalScrollIndicator={false}
           style={styles.orderTypeTabsScroll}
@@ -1925,8 +1930,6 @@ function OrderTicketInteractiveContent() {
                 ]}
                 android_ripple={{ color: 'rgba(255, 255, 255, 0.28)', foreground: true }}
                 onPress={() => { void handlePlaceOrder(action.side); }}
-                activateOnPressIn
-                activateOnTouchStart
                 unstable_pressDelay={0}
                 latencyLabel={`orderTicket.exec.${action.side}`}
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -2090,7 +2093,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14, zIndex: 10 },
     backBtn: { width: 44, height: 44, alignItems: 'flex-start', justifyContent: 'center' },
     hCenter: { flex: 1, alignItems: 'center' },
-    hSymbol: { color: WHITE, fontSize: 16, fontWeight: '500', letterSpacing: 0.3 },
+    hSymbol: { color: WHITE, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.3 },
     symbolPickerBtn: {
       width: 44,
       height: 44,
@@ -2114,13 +2117,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
 
-    sectionTitle: { color: T.textSub, fontSize: 10, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', marginTop: 10, marginBottom: 2 },
+    sectionTitle: { color: T.textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 1, textTransform: 'uppercase', marginTop: 10, marginBottom: 2 },
 
     flatRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingVertical: 10 },
     rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     rowRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    rowLabel: { color: SUB, fontSize: 14, fontWeight: '500' },
-    rowValueWhite: { maxWidth: '100%', flexShrink: 1, color: WHITE, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+    rowLabel: { color: SUB, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium },
+    rowValueWhite: { maxWidth: '100%', flexShrink: 1, color: WHITE, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
     hairline: { height: 1, backgroundColor: LINE },
 
     // Horizontal order-type selector pills (Market Execution, Limit, Stop, Stop Limit).
@@ -2148,8 +2151,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     orderTypeTabText: {
       color: SUB,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     orderTypeTabTextActive: {
@@ -2161,31 +2164,31 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     volStepper: { flexDirection: 'row', alignItems: 'center', height: 40, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
     volBtn: { width: 40, height: '100%', alignItems: 'center', justifyContent: 'center' },
     volCenter: { paddingHorizontal: 16, height: '100%', alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: LINE },
-    volNum: { color: WHITE, fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
-    volInput: { color: WHITE, fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'], minWidth: 72, textAlign: 'center', paddingVertical: 0 },
+    volNum: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
+    volInput: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'], minWidth: 72, textAlign: 'center', paddingVertical: 0 },
     quickRow: { flexDirection: 'row', gap: 5, paddingBottom: 4 },
     quickPill: { flex: 1, paddingVertical: 6, borderRadius: 6, backgroundColor: ELEVATED, alignItems: 'center', borderWidth: 1, borderColor: T.border },
     quickPillActive: { backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : T.glass3, borderColor: ACCENT },
-    quickTxt: { color: SUB, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+    quickTxt: { color: SUB, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
     quickTxtActive: { color: ACCENT },
 
     sltpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 18, paddingVertical: 16 },
     sltpRowDisabled: { opacity: 0.4 },
     sltpGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     sltpBtn: { width: 42, height: 40, alignItems: 'center', justifyContent: 'center' },
-    sltpAction: { color: ACCENT, fontSize: 24, lineHeight: 28, fontWeight: '700' },
-    sltpLabel: { flex: 1, color: DIM, fontSize: 18, fontWeight: '500', textAlign: 'center', fontVariant: ['tabular-nums'] },
-    sltpValue: { color: WHITE, fontSize: 15, fontWeight: '700' },
+    sltpAction: { color: ACCENT, fontSize: FONT_SIZE.hero, lineHeight: 28, fontWeight: FONT_WEIGHT.bold },
+    sltpLabel: { flex: 1, color: DIM, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', fontVariant: ['tabular-nums'] },
+    sltpValue: { color: WHITE, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold },
     sltpUnavailableText: {
       color: T.textMuted,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17,
       paddingBottom: 12,
       textAlign: 'center',
     },
 
     disclaimer: { alignItems: 'center', marginTop: 12, paddingHorizontal: 16 },
-    disclaimerTxt: { color: T.textMuted, fontSize: 12, lineHeight: 16, textAlign: 'center' },
+    disclaimerTxt: { color: T.textMuted, fontSize: FONT_SIZE.sm, lineHeight: 16, textAlign: 'center' },
     disclaimerIcons: { flexDirection: 'row', gap: 10 },
     marketDataGuard: {
       flexDirection: 'row',
@@ -2201,7 +2204,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? 'rgba(255,59,48,0.08)' : 'rgba(220,38,38,0.06)',
     },
 
-    marketDataGuardText: { flex: 1, color: SUB, fontSize: 12, lineHeight: 17 },
+    marketDataGuardText: { flex: 1, color: SUB, fontSize: FONT_SIZE.sm, lineHeight: 17 },
 
     // Primary SELL / BUY and Place Pending Order buttons, tick graph wrapper, and pending summary card.
     execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
@@ -2213,8 +2216,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     execBtnDisabled: { opacity: 0.5 },
     execSell: { backgroundColor: SELL_C, shadowColor: SELL_C },
     execBuy: { backgroundColor: BUY_C, shadowColor: BUY_C },
-    execCta: { color: '#FFFFFF', fontSize: 13, fontWeight: '600', letterSpacing: 0.5 },
-    execLots: { color: 'rgba(255,255,255,0.8)', fontSize: 11, fontWeight: '600', marginTop: 2, fontVariant: ['tabular-nums'] },
+    execCta: { color: '#FFFFFF', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.5 },
+    execLots: { color: 'rgba(255,255,255,0.8)', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, marginTop: 2, fontVariant: ['tabular-nums'] },
     executionGraphWrap: {
       marginTop: 12,
       backgroundColor: BG,
@@ -2249,13 +2252,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     pendingSubmitTitle: {
       color: WHITE,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     pendingSubmitText: {
       color: SUB,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17,
       marginTop: 4,
     },
@@ -2314,8 +2317,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalTitle: {
       color: T.text,
-      fontSize: 21,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
       marginBottom: 12,
     },
@@ -2330,8 +2333,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalSymbolText: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     modalSidePill: {
@@ -2341,15 +2344,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     modalSidePillText: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.8,
     },
 
     modalPrice: {
       color: T.text,
-      fontSize: 36,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.displayLg,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'] as any,
       letterSpacing: 0,
       marginTop: 4,
@@ -2379,8 +2382,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalDetailLabel: {
       color: SUB,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 4,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
@@ -2388,8 +2391,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalDetailValue: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'] as any,
     },
 
@@ -2402,7 +2405,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Feedback message body and bottom dismiss button inside the execution dialog.
     modalMessage: {
       color: SUB,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       textAlign: 'center',
       lineHeight: 21,
       marginBottom: 24,
@@ -2418,8 +2421,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalBtnText: {
       color: '#fff',
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // Overlay shared with the One-Click receipt stack; it never affects page layout.

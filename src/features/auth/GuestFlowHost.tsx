@@ -101,7 +101,11 @@ export function GuestFlowHost() {
   const context = useSyncExternalStore(subscribePublicBrokerContext, getPublicBrokerContext, getPublicBrokerContext);
   const brokerId = useUserPreferences(state => state.brokerId);
   const isLoggedIn = useUserPreferences(state => state.isLoggedIn);
-  const directory = useBrokerDirectory();
+  const [brokerPickerVisible, setBrokerPickerVisible] = useState(false);
+  const busy = flow.screen === 'submitting' || flow.screen === 'hydrating';
+  const visible = !['guest', 'ready'].includes(flow.screen);
+  const directoryNeeded = visible || brokerPickerVisible || (!isLoggedIn && !context);
+  const directory = useBrokerDirectory(directoryNeeded);
   const demoBrokerOptions = useMemo(() => getDemoBrokerOptions(directory.data), [directory.data]);
   const selectedDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === flow.context?.brokerId);
 
@@ -115,7 +119,6 @@ export function GuestFlowHost() {
   const config = brokerConfig?.context === context ? brokerConfig.payload : null;
   const [registeredAccount, setRegisteredAccount] = useState<{ attempt: number; metadata: Record<string, unknown> } | null>(null);
   const [localError, setLocalError] = useState('');
-  const [brokerPickerVisible, setBrokerPickerVisible] = useState(false);
   const brokerPickerRequest = useRef(0);
   const pickerRequest = brokerPickerRequest.current;
   const startupBrokerSelectionAttempted = useRef(false);
@@ -132,8 +135,6 @@ export function GuestFlowHost() {
   const authorization = useRef<BrokerSessionCommitAuthorization | null>(null);
   const committedNamespace = useRef<string | null>(null);
   const submitting = useRef<number | null>(null);
-  const busy = flow.screen === 'submitting' || flow.screen === 'hydrating';
-  const visible = !['guest', 'ready'].includes(flow.screen);
 
   // Whenever the auth flow resets back to guest, wipe all sensitive form inputs
   // and cancel any unfinished session commit authorization.

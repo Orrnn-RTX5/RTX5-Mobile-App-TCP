@@ -96,18 +96,34 @@ export type PersistedDrawingStyle = {
   // Inside fill and border.
   fillColor?: string;
   previewFillColor?: string;
+  rewardFillColor?: string;
+  riskFillColor?: string;
+  rewardEdgeColor?: string;
+  riskEdgeColor?: string;
+  rewardLabelBackgroundColor?: string;
+  riskLabelBackgroundColor?: string;
   borderColor?: string;
   borderWidth?: number;
   borderStyle?: 'solid' | 'dashed' | 'dotted';
   selectedBorderColor?: string;
   hoverBorderColor?: string;
+  cornerRadius?: number;
 
   // Handle fill, label colors and background.
   handleFillColor?: string;
+  handleStrokeColor?: string;
   labelBackgroundColor?: string;
   labelTextColor?: string;
   labelColor?: string;
+  label?: string;
   backgroundColor?: string;
+  anchorColor?: string;
+  strutColor?: string;
+  ratioBackgroundColor?: string;
+  ratioMatchBackgroundColor?: string;
+  ratioTextColor?: string;
+  deviations?: number;
+  showRatios?: boolean;
 
   // Switches for border, background, fill and label.
   showBorder?: boolean;
@@ -173,7 +189,11 @@ export type PersistedDrawingStyle = {
     | 'inside-top-right'
     | 'center'
     | 'outside-top'
-    | 'outside-right';
+    | 'outside-right'
+    | 'topLeft'
+    | 'topRight'
+    | 'bottomLeft'
+    | 'bottomRight';
   avoidLabelOverlap?: boolean;
 };
 
@@ -585,6 +605,12 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
   // Fill, border and handle colors.
   if (typeof candidate.fillColor === 'string') style.fillColor = candidate.fillColor;
   if (typeof candidate.previewFillColor === 'string') style.previewFillColor = candidate.previewFillColor;
+  if (typeof candidate.rewardFillColor === 'string') style.rewardFillColor = candidate.rewardFillColor;
+  if (typeof candidate.riskFillColor === 'string') style.riskFillColor = candidate.riskFillColor;
+  if (typeof candidate.rewardEdgeColor === 'string') style.rewardEdgeColor = candidate.rewardEdgeColor;
+  if (typeof candidate.riskEdgeColor === 'string') style.riskEdgeColor = candidate.riskEdgeColor;
+  if (typeof candidate.rewardLabelBackgroundColor === 'string') style.rewardLabelBackgroundColor = candidate.rewardLabelBackgroundColor;
+  if (typeof candidate.riskLabelBackgroundColor === 'string') style.riskLabelBackgroundColor = candidate.riskLabelBackgroundColor;
   if (typeof candidate.borderColor === 'string') style.borderColor = candidate.borderColor;
   if (typeof candidate.borderWidth === 'number' && Number.isFinite(candidate.borderWidth)) style.borderWidth = candidate.borderWidth;
   if (candidate.borderStyle === 'solid' || candidate.borderStyle === 'dashed' || candidate.borderStyle === 'dotted') {
@@ -593,13 +619,23 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
 
   if (typeof candidate.selectedBorderColor === 'string') style.selectedBorderColor = candidate.selectedBorderColor;
   if (typeof candidate.hoverBorderColor === 'string') style.hoverBorderColor = candidate.hoverBorderColor;
+  if (typeof candidate.cornerRadius === 'number' && Number.isFinite(candidate.cornerRadius)) style.cornerRadius = candidate.cornerRadius;
   if (typeof candidate.handleFillColor === 'string') style.handleFillColor = candidate.handleFillColor;
+  if (typeof candidate.handleStrokeColor === 'string') style.handleStrokeColor = candidate.handleStrokeColor;
 
   // Label and background colors, and on/off switches for border, background, fill and label.
   if (typeof candidate.labelBackgroundColor === 'string') style.labelBackgroundColor = candidate.labelBackgroundColor;
   if (typeof candidate.labelTextColor === 'string') style.labelTextColor = candidate.labelTextColor;
   if (typeof candidate.labelColor === 'string') style.labelColor = candidate.labelColor;
+  if (typeof candidate.label === 'string') style.label = candidate.label;
   if (typeof candidate.backgroundColor === 'string') style.backgroundColor = candidate.backgroundColor;
+  if (typeof candidate.anchorColor === 'string') style.anchorColor = candidate.anchorColor;
+  if (typeof candidate.strutColor === 'string') style.strutColor = candidate.strutColor;
+  if (typeof candidate.ratioBackgroundColor === 'string') style.ratioBackgroundColor = candidate.ratioBackgroundColor;
+  if (typeof candidate.ratioMatchBackgroundColor === 'string') style.ratioMatchBackgroundColor = candidate.ratioMatchBackgroundColor;
+  if (typeof candidate.ratioTextColor === 'string') style.ratioTextColor = candidate.ratioTextColor;
+  if (typeof candidate.deviations === 'number' && Number.isFinite(candidate.deviations)) style.deviations = candidate.deviations;
+  if (typeof candidate.showRatios === 'boolean') style.showRatios = candidate.showRatios;
   if (typeof candidate.showBorder === 'boolean') style.showBorder = candidate.showBorder;
   if (typeof candidate.showBackground === 'boolean') style.showBackground = candidate.showBackground;
   if (typeof candidate.showFill === 'boolean') style.showFill = candidate.showFill;
@@ -676,7 +712,11 @@ function sanitizeDrawingStyle(value: unknown): PersistedDrawingStyle | undefined
     candidate.labelPosition === 'inside-top-right' ||
     candidate.labelPosition === 'center' ||
     candidate.labelPosition === 'outside-top' ||
-    candidate.labelPosition === 'outside-right'
+    candidate.labelPosition === 'outside-right' ||
+    candidate.labelPosition === 'topLeft' ||
+    candidate.labelPosition === 'topRight' ||
+    candidate.labelPosition === 'bottomLeft' ||
+    candidate.labelPosition === 'bottomRight'
   ) {
     style.labelPosition = candidate.labelPosition;
   }

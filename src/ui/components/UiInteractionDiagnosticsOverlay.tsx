@@ -42,6 +42,7 @@ import { useTheme } from '../theme/useTheme';
 
 // Import dark-mode flag hook to switch the HUD surface between dark slate and translucent white.
 import { useIsDarkTheme } from '../../state/themeMode';
+import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
 // Compile-time / runtime check ensuring this overlay only renders in development (`__DEV__`) builds.
 const DEV_ENABLED = typeof __DEV__ !== 'undefined' && __DEV__;
@@ -304,16 +305,16 @@ const styles = StyleSheet.create({
 
   // Bold 12px latency readout (`UI 14ms`).
   badgeTitle: {
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.2,
   },
 
   // 10px action label below the latency readout.
   badgeSubtitle: {
     marginTop: 2,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // Expanded 300px-wide diagnostics inspector card.
@@ -341,8 +342,8 @@ const styles = StyleSheet.create({
 
   // Bold 13px panel title.
   panelTitle: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Padding around "Hide" and "Clear" header buttons.
@@ -353,13 +354,13 @@ const styles = StyleSheet.create({
 
   // 11px bold label for "Hide" and "Clear" buttons.
   panelActionText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Empty-state copy when no samples have been recorded yet.
   emptyText: {
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 16,
   },
 
@@ -375,29 +376,29 @@ const styles = StyleSheet.create({
 
   // 10px extra-bold uppercase category badge (`ACT`, `NAV`, `STALL`, `FEED`).
   sampleKind: {
-    fontSize: 10,
-    fontWeight: '900',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.5,
   },
 
   // 11px bold sample label text.
   sampleLabel: {
     marginTop: 2,
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // 10px severity-colored timing metrics summary line.
   sampleMetrics: {
     marginTop: 2,
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // 10px muted context line below the metrics.
   sampleContext: {
     marginTop: 1,
-    fontSize: 10,
+    fontSize: FONT_SIZE.micro,
     lineHeight: 13,
   },
 
@@ -412,8 +413,8 @@ const styles = StyleSheet.create({
 
   // Bold 11px title at the top of the trace breakdown card.
   traceTitle: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     marginBottom: 8,
   },
 
@@ -429,23 +430,23 @@ const styles = StyleSheet.create({
   // Left-side metric name in `traceCard`.
   traceLabel: {
     flexShrink: 0,
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Right-aligned metric value in `traceCard`.
   traceValue: {
     flex: 1,
-    fontSize: 10,
+    fontSize: FONT_SIZE.micro,
     lineHeight: 13,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'right',
   },
 
   // Small 10px instructional footer hint text.
   panelHint: {
     marginTop: 8,
-    fontSize: 10,
+    fontSize: FONT_SIZE.micro,
     lineHeight: 14,
   },
 });

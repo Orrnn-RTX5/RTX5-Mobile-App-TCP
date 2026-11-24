@@ -10,6 +10,7 @@
 
 import { Platform, StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TABULAR_NUMS, TEXT_METRICS, TYPE } from '../../../ui/theme/typography';
 
 // Fixed dark-mode palette tokens used across the main Settings screen surfaces and rows.
 const SETTINGS_DARK_BACKGROUND = '#121212';
@@ -41,7 +42,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   // --- Screen Shell, Search Bar & Card Elevation ---
   screen: { flex: 1, backgroundColor: settingsBackground },
   container: { flex: 1, backgroundColor: settingsBackground },
-  content: { paddingBottom: Platform?.OS === 'ios' ? 116 : 20 },
+  content: { paddingBottom: Platform?.OS === 'ios' ? 0 : 20 },
 
   headerWrap: {
     backgroundColor: settingsBackground,
@@ -56,13 +57,19 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     paddingHorizontal: 16, height: 44, width: '100%', gap: 10,
   },
 
-  cardShadow: {
-    shadowColor: themeMode === 'light' ? '#0F172A' : SETTINGS_DARK_SHADOW,
-    shadowOffset: { width: 0, height: themeMode === 'light' ? 8 : 6 },
-    shadowOpacity: themeMode === 'light' ? 0.04 : 0.22,
-    shadowRadius: themeMode === 'light' ? 24 : 16,
-    elevation: themeMode === 'light' ? 0 : 4,
-  },
+  cardShadow: Platform?.OS === 'ios'
+    ? {
+        shadowOpacity: 0,
+        shadowRadius: 0,
+        elevation: themeMode === 'light' ? 0 : 4,
+      }
+    : {
+        shadowColor: themeMode === 'light' ? '#0F172A' : SETTINGS_DARK_SHADOW,
+        shadowOffset: { width: 0, height: themeMode === 'light' ? 8 : 6 },
+        shadowOpacity: themeMode === 'light' ? 0.04 : 0.22,
+        shadowRadius: themeMode === 'light' ? 24 : 16,
+        elevation: themeMode === 'light' ? 0 : 4,
+      },
 
   // --- Top Header Bar ---
   headerRow: {
@@ -78,8 +85,8 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   },
 
   headerCenter: { flex: 1, alignItems: 'center' },
-  headerTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 18, fontWeight: '500' },
-  headerSub: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textSub, fontSize: 13, fontWeight: '500', marginTop: 2 },
+  headerTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, ...TYPE.screenTitle },
+  headerSub: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textSub, ...TYPE.bodyCompact, marginTop: 2 },
   searchBtn: {
     width: 40, height: 40, borderRadius: 10,
     backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : T.glass1,
@@ -92,9 +99,14 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     marginHorizontal: 16, marginTop: 12, borderRadius: themeMode === 'dark' ? 22 : 20, padding: 20,
     borderWidth: 1, borderColor: themeMode === 'light' ? 'rgba(79,70,229,0.1)' : SETTINGS_DARK_BORDER,
     overflow: 'hidden', position: 'relative',
-    shadowColor: themeMode === 'light' ? '#4F46E5' : SETTINGS_DARK_SHADOW,
-    shadowOffset: { width: 0, height: 12 }, shadowOpacity: themeMode === 'light' ? 0.15 : 0.24,
-    shadowRadius: themeMode === 'light' ? 32 : 18, elevation: themeMode === 'light' ? 8 : 5,
+    ...(Platform?.OS === 'ios'
+      ? { shadowOpacity: 0, shadowRadius: 0 }
+      : {
+          shadowColor: themeMode === 'light' ? '#4F46E5' : SETTINGS_DARK_SHADOW,
+          shadowOffset: { width: 0, height: 12 }, shadowOpacity: themeMode === 'light' ? 0.15 : 0.24,
+          shadowRadius: themeMode === 'light' ? 32 : 18,
+        }),
+    elevation: themeMode === 'light' ? 8 : 5,
   },
 
   cardBubbleLeft: {
@@ -118,7 +130,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     elevation: themeMode === 'light' ? 0 : 4,
   },
 
-  ribbonText: { fontSize: 12, fontWeight: '600', letterSpacing: 0.4 },
+  ribbonText: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: LETTER_SPACING.caps, ...TEXT_METRICS },
 
   accTopRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -128,23 +140,23 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   accEmail: {
     flexShrink: 1,
     color: themeMode === 'light' ? 'rgba(255,255,255,0.9)' : SETTINGS_DARK_SECONDARY_TEXT,
-    fontSize: 13, fontWeight: '600', letterSpacing: 0.3,
+    fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, letterSpacing: 0.1, ...TEXT_METRICS,
   },
 
-  accName: { color: themeMode === 'light' ? '#FFF' : SETTINGS_DARK_PRIMARY_TEXT, fontSize: 24, fontWeight: '700', letterSpacing: 0, marginBottom: 6 },
-  accBalance: { color: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : '#3b82f6', fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'], letterSpacing: 0 },
-  accCurrency: { fontSize: 24, fontWeight: '600', color: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : '#3b82f6' },
+  accName: { color: themeMode === 'light' ? '#FFF' : SETTINGS_DARK_PRIMARY_TEXT, ...TYPE.kpi, marginBottom: 6 },
+  accBalance: { color: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : '#3b82f6', ...TYPE.kpi },
+  accCurrency: { fontSize: FONT_SIZE.hero, fontWeight: FONT_WEIGHT.semibold, color: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : '#3b82f6', ...TEXT_METRICS },
 
   accDivider: { height: 1, backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_DIVIDER : 'rgba(255,255,255,0.08)', marginTop: 20, marginBottom: 16 },
 
   accDetailsWrap: { marginBottom: 16 },
-  accCompany: { color: themeMode === 'light' ? 'rgba(255,255,255,0.9)' : SETTINGS_DARK_SECONDARY_TEXT, fontSize: 16, fontWeight: '600', marginBottom: 4 },
-  accServer: { color: themeMode === 'dark' ? SETTINGS_DARK_MUTED_TEXT : T.textMuted, fontSize: 12, fontWeight: '500', letterSpacing: 0.1 },
+  accCompany: { color: themeMode === 'light' ? 'rgba(255,255,255,0.9)' : SETTINGS_DARK_SECONDARY_TEXT, ...TYPE.cardTitle, marginBottom: 4 },
+  accServer: { color: themeMode === 'dark' ? SETTINGS_DARK_MUTED_TEXT : T.textMuted, ...TYPE.caption, letterSpacing: 0.1 },
   accServerRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 2, gap: 12 },
 
   chipRow: { flexDirection: 'row', gap: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : 'rgba(255,255,255,0.05)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, gap: 5, borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : 'rgba(255,255,255,0.1)' },
-  chipText: { color: T.textSub, fontSize: 11, fontWeight: '500' },
+  chipText: { color: T.textSub, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, ...TEXT_METRICS },
 
   // --- Quick Action Metric Tiles ---
   metricsRow: { flexDirection: 'row', gap: 10, marginHorizontal: 16, marginTop: 14 },
@@ -158,8 +170,13 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   metricTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   metricBlockActive: {
     borderColor: T.trading.buy.primary, backgroundColor: settingsCardBackground,
-    shadowColor: T.trading.buy.primary, shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.15, shadowRadius: 16, elevation: themeMode === 'light' ? 0 : 6,
+    ...(Platform?.OS === 'ios'
+      ? { shadowOpacity: 0, shadowRadius: 0 }
+      : {
+          shadowColor: T.trading.buy.primary, shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.15, shadowRadius: 16,
+        }),
+    elevation: themeMode === 'light' ? 0 : 6,
   },
 
   metricIconCircle: {
@@ -174,22 +191,21 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     borderColor: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : 'rgba(59, 130, 246, 0.3)',
   },
 
-  metricLabel: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, fontSize: 12, fontWeight: '500', letterSpacing: 0 },
+  metricLabel: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, letterSpacing: LETTER_SPACING.normal, ...TEXT_METRICS },
   metricValue: {
-    color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 22, fontWeight: '700', textAlign: 'center',
-    fontVariant: ['tabular-nums'], letterSpacing: 0,
+    color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, ...TYPE.kpiCompact, textAlign: 'center',
   },
 
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, height: 34 },
-  toggleText: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 15, fontWeight: '600' },
+  toggleText: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, ...TYPE.rowTitle },
 
   // --- Grouped Setting Rows, Badges & Logout Button ---
-  sectionTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_MUTED_TEXT : T.textMuted, fontSize: 12, fontWeight: '600', letterSpacing: 0.4, marginLeft: 20, marginTop: 28, marginBottom: 8, textTransform: 'uppercase' },
+  sectionTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_MUTED_TEXT : T.textMuted, ...TYPE.overline, marginLeft: 20, marginTop: 28, marginBottom: 8 },
   singleRowCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: settingsCardBackground, marginHorizontal: 16, padding: 16, borderRadius: themeMode === 'dark' ? 22 : 16, borderWidth: 1, borderColor: themeMode === 'light' ? 'rgba(0,0,0,0.03)' : SETTINGS_DARK_BORDER, overflow: 'hidden', position: 'relative' },
   singleRowCardPressed: { backgroundColor: themeMode === 'dark' ? '#252525' : 'rgba(29, 78, 216, 0.06)', borderColor: themeMode === 'dark' ? 'rgba(52,125,255,0.26)' : 'rgba(29,78,216,0.18)' },
   singleRowCardLogout: { flexDirection: 'row', alignItems: 'center', backgroundColor: settingsCardBackground, padding: 16, borderRadius: themeMode === 'dark' ? 22 : 16, borderWidth: 1, borderColor: themeMode === 'light' ? 'rgba(0,0,0,0.03)' : SETTINGS_DARK_BORDER, overflow: 'hidden', position: 'relative' },
   singleRowCardLogoutPressed: { backgroundColor: themeMode === 'dark' ? 'rgba(255,90,95,0.10)' : 'rgba(239,68,68,0.08)', borderColor: themeMode === 'dark' ? 'rgba(255,90,95,0.28)' : 'rgba(239,68,68,0.20)' },
-  rowTitleSingle: { flex: 1, color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 15, fontWeight: '600', marginLeft: 16, zIndex: 1 },
+  rowTitleSingle: { flex: 1, color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, ...TYPE.rowTitle, marginLeft: 16, zIndex: 1 },
 
   groupCard: { backgroundColor: settingsCardBackground, marginHorizontal: 16, borderRadius: themeMode === 'dark' ? 22 : 16, borderWidth: 1, borderColor: themeMode === 'light' ? 'rgba(0,0,0,0.03)' : SETTINGS_DARK_BORDER, overflow: 'hidden', position: 'relative' },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16, zIndex: 1 },
@@ -199,11 +215,11 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   iconBox: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   iconBoxTint: themeMode === 'dark' ? { backgroundColor: SETTINGS_DARK_ICON_BOX_BACKGROUND } : {},
   rowTextWrap: { flex: 1, marginLeft: 14, zIndex: 1 },
-  rowTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, fontSize: 15, fontWeight: '600' },
-  rowSub: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, fontSize: 12, fontWeight: '500', marginTop: 2 },
+  rowTitle: { color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, ...TYPE.rowTitle },
+  rowSub: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, ...TYPE.caption, marginTop: 2 },
   rowRight: { flexDirection: 'row', alignItems: 'center', zIndex: 1 },
   badge: { backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_DANGER : '#dc2626', minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, marginRight: 10 },
-  badgeText: { color: '#fff', fontSize: 11, fontWeight: '600' },
+  badgeText: { color: '#fff', ...TYPE.badge, fontVariant: TABULAR_NUMS },
 
   radialHighlight: {
     position: 'absolute', top: -50, right: -50, width: 150, height: 150,

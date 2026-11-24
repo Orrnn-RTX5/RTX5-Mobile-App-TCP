@@ -86,6 +86,29 @@ import { resolveBackendQuoteVolume } from '../../../utils/quoteVolume';
 // Turns a time in seconds, ms, microseconds or nanoseconds into ms.
 import { normalizeQuoteTickTimestampToMs } from '../quoteTimestamp';
 
+type IosScrollPauseModule = {
+  isIosScrollPaused: () => boolean;
+  subscribeIosScrollPause: (listener: (paused: boolean) => void) => () => void;
+};
+
+let cachedIosScrollPause: IosScrollPauseModule | null | undefined;
+function getIosScrollPause(): IosScrollPauseModule | null {
+  if (cachedIosScrollPause !== undefined) {
+    return cachedIosScrollPause;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('../../../utils/iosScrollPauseState') as Partial<IosScrollPauseModule>;
+    cachedIosScrollPause =
+      typeof mod?.isIosScrollPaused === 'function' && typeof mod?.subscribeIosScrollPause === 'function'
+        ? (mod as IosScrollPauseModule)
+        : null;
+  } catch {
+    cachedIosScrollPause = null;
+  }
+  return cachedIosScrollPause;
+}
+
 // ----------------------------------------------------------------------------
 // SECTION 2: TIMING CONSTANTS
 // ----------------------------------------------------------------------------
@@ -127,6 +150,9 @@ export interface FlushPipelineState {
 
   // Optional counter of flush plans. Each new plan and each cancel raises it.
   flushGeneration?: number;
+
+  // Optional one-shot wakeup handle armed when an iOS scroll defers store flush.
+  iosScrollPauseUnsubscribe?: (() => void) | null;
 }
 
 // ----------------------------------------------------------------------------
@@ -221,6 +247,12 @@ export const cancelFlush = (state: FlushPipelineState): void => {
     state.flushTimer = null;
   }
 
+  // Clear any pending iOS scroll-settle wakeup listener.
+  if (state.iosScrollPauseUnsubscribe) {
+    state.iosScrollPauseUnsubscribe();
+    state.iosScrollPauseUnsubscribe = null;
+  }
+
   // No flush is planned any more.
   state.flushScheduled = false;
 
@@ -236,6 +268,31 @@ export const cancelFlush = (state: FlushPipelineState): void => {
 export const flushUpdates = (state: FlushPipelineState): void => {
   // Nothing waits: nothing to write.
   if (state.pendingUpdates.size === 0) return;
+
+  // Defer Zustand store writes while an iOS scroll view is dragging or
+  // decelerating. Incoming ticks continue merging into `state.pendingUpdates`
+  // so no latest bid/ask/high/low is lost, and a single coalesced flush fires
+  // as soon as scrolling settles.
+  const iosScrollPause = getIosScrollPause();
+  if (iosScrollPause?.isIosScrollPaused()) {
+    if (!state.iosScrollPauseUnsubscribe) {
+      state.iosScrollPauseUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+        if (!paused) {
+          state.iosScrollPauseUnsubscribe?.();
+          state.iosScrollPauseUnsubscribe = null;
+          if (state.pendingUpdates.size > 0) {
+            scheduleFlush(state);
+          }
+        }
+      });
+    }
+    return;
+  }
+
+  if (state.iosScrollPauseUnsubscribe) {
+    state.iosScrollPauseUnsubscribe();
+    state.iosScrollPauseUnsubscribe = null;
+  }
 
   // The broker session changed since these prices came in.
   if (state.canCommitPendingUpdates?.() === false) {

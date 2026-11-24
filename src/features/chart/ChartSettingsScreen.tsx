@@ -60,6 +60,7 @@ import {
   CHART_SHOW_ON_CHART_ITEMS,
   type ChartShowOnChartKey,
 } from './chartShowOnChart';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /**
  * Inputs of the screen. All are optional.
@@ -842,8 +843,8 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -860,8 +861,8 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case section title text.
     sectionTitle: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textTransform: 'uppercase',
     },
@@ -953,23 +954,23 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
     // Row titles (both kinds of rows).
     toggleLabel: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 18,
     },
 
     preferenceToggleTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 18,
     },
 
     // Smaller grey help text under a row title.
     toggleDescription: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 16,
     },
 
@@ -982,8 +983,8 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
     rowLabel: {
       flex: 1,
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Value and arrow on the right of a link row.
@@ -995,8 +996,8 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
 
     navValue: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1013,8 +1014,8 @@ function createChartSettingsStyles(T: ThemeColors, isDark: boolean) {
     preferencesNote: {
       flex: 1,
       color: isDark ? '#475569' : '#94A3B8',
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 18,
     },
   });

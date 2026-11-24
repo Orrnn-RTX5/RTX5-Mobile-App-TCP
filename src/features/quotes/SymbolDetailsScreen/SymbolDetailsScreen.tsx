@@ -131,6 +131,7 @@ import {
   SymbolSpecificationSurface,
 } from '../../specification/SymbolSpecificationModal';
 import { useSymbolSpecification } from '../../specification/useSymbolSpecification';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // When Full Chart is tapped, wait for one painted frame, but never longer than 34 ms.
 // Matches the Quotes sheet's Chart handoff: prefer a real paint boundary, but
@@ -790,7 +791,10 @@ export function SymbolDetailsInteractiveContent({
     <View style={{ flex: 1, backgroundColor: screenBg }}>
       {/* Top bar area, below the status bar, with a thin line at the bottom. */}
       <View style={{
-        paddingTop: insets.top, backgroundColor: screenBg,
+        paddingTop: insets.top,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+        backgroundColor: screenBg,
         borderBottomWidth: StyleSheet.hairlineWidth,
         borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
       }}>
@@ -810,7 +814,7 @@ export function SymbolDetailsInteractiveContent({
           </Pressable>
 
           {/* Title "Quote Details". */}
-          <Text style={{ flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '500', color: T.text }}>
+          <Text style={{ flex: 1, textAlign: 'center', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, color: T.text }}>
             {t('Quote Details')}
           </Text>
           <View style={{ width: 42 }} />
@@ -820,7 +824,15 @@ export function SymbolDetailsInteractiveContent({
       {/* Scrollable content. Taps work even while the keyboard is open. */}
       <ScrollView
         keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'} showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 60, paddingTop: 6 }}>
+        canCancelContentTouches={Platform.OS === 'ios'}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{
+          paddingBottom: Math.max(60, insets.bottom + 24),
+          paddingTop: 6,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+      >
 
         {/* Small warning banner when the live price feed has a problem, with a retry button. */}
         <BrokerFeedHealthBanner
@@ -902,8 +914,8 @@ export function SymbolDetailsInteractiveContent({
                 style={[s.ticker.side, (!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed) && { opacity: 0.5 }]}
                 disabled={!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed}
                 onPress={() => handleTrade('sell')}
-                activateOnPressIn
-                activateOnTouchStart
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
                 unstable_pressDelay={0}
                 latencyLabel="symbolDetails.trade.sell"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -940,8 +952,8 @@ export function SymbolDetailsInteractiveContent({
                 style={[s.ticker.side, (!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed) && { opacity: 0.5 }]}
                 disabled={!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed}
                 onPress={() => handleTrade('buy')}
-                activateOnPressIn
-                activateOnTouchStart
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
                 unstable_pressDelay={0}
                 latencyLabel="symbolDetails.trade.buy"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -976,7 +988,7 @@ export function SymbolDetailsInteractiveContent({
                 ]} />
 
                 {/* Status text: open, closed by the server, or no usable data. */}
-                <Text style={[s.ticker.infoTxt, { fontSize: 11, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.4, color: T.textSub }]}>
+                <Text style={[s.ticker.infoTxt, { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0.4, color: T.textSub }]}>
                   {isMarketOpen ? t('Live Market Data') : q.tradeAllowed === false ? t('Market Closed') : t('Market Data Unavailable')}
                 </Text>
               </View>
@@ -1029,10 +1041,10 @@ export function SymbolDetailsInteractiveContent({
           {/* Blue "Trade Now" button with a lightning icon: opens the order ticket. */}
           <Pressable
 
-            // Slightly faded while pressed. Reacts on touch-down for speed.
+            // Slightly faded while pressed. Reacts on touch-down for speed on Android.
             style={({ pressed }) => [s.act.btn, s.act.buyBtn, pressed && { opacity: 0.85 }]}
-            activateOnPressIn
-            activateOnTouchStart
+            activateOnPressIn={Platform.OS !== 'ios'}
+            activateOnTouchStart={Platform.OS !== 'ios'}
             unstable_pressDelay={0}
             latencyLabel="quoteInfo.properties.tradeNow"
             latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1047,8 +1059,8 @@ export function SymbolDetailsInteractiveContent({
           {/* "Full Chart" button: switches to the Chart tab on this symbol. */}
           <Pressable
             style={({ pressed }) => [s.act.btn, s.act.chartBtn, pressed && { opacity: 0.85 }]}
-            activateOnPressIn
-            activateOnTouchStart
+            activateOnPressIn={Platform.OS !== 'ios'}
+            activateOnTouchStart={Platform.OS !== 'ios'}
             unstable_pressDelay={0}
             latencyLabel="quoteInfo.properties.fullChart"
             onPress={handleOpenFullChart}

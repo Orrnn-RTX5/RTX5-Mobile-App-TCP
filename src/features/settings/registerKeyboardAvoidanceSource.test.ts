@@ -108,9 +108,9 @@ test('register demo form and handoff preview use the same compact Demo Account h
     assert.doesNotMatch(headingSource, /headerBackButton:\s*\{[^}]*?(?:backgroundColor|borderColor|borderRadius|borderWidth)/);
   }
 
-  assert.match(source, /inputLabel:\s*\{[\s\S]*fontSize: 14,[\s\S]*fontWeight: '600'/);
-  assert.match(source, /input:\s*\{[\s\S]*fontSize: 16,[\s\S]*fontWeight: '500'/);
-  assert.match(source, /registerBtnText:\s*\{[\s\S]*fontSize: 16,[\s\S]*fontWeight: '600'/);
+  assert.match(source, /inputLabel:\s*\{[\s\S]*fontSize: FONT_SIZE\.base,[\s\S]*fontWeight: FONT_WEIGHT\.medium/);
+  assert.match(source, /input:\s*\{[\s\S]*fontSize: FONT_SIZE\.xl,[\s\S]*fontWeight: FONT_WEIGHT\.regular/);
+  assert.match(source, /registerBtnText:\s*\{[\s\S]*fontSize: FONT_SIZE\.xl,[\s\S]*fontWeight: FONT_WEIGHT\.semibold/);
 });
 
 // Verify both searchable picker sheets on the register form configure large detent and Android resize avoidance

@@ -93,7 +93,10 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         style={bodyStyles.scroll}
-        contentContainerStyle={bodyStyles.scrollContent}
+        contentContainerStyle={[
+          bodyStyles.scrollContent,
+          Platform.OS === 'ios' && { paddingBottom: Math.max(24, insets.bottom + 24) },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Intro hero card with app logo, manual overview, and 3 summary counters */}
@@ -141,6 +144,8 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         <View style={bodyStyles.filterSection}>
           <ScrollView
             horizontal
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={bodyStyles.filterScrollContent}
           >
@@ -223,6 +228,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
       bodyIsDark,
       bodySectionIconColor,
       bodyStyles,
+      insets.bottom,
       isScreenFocused,
       selectedSectionId,
       summary.bulletCount,

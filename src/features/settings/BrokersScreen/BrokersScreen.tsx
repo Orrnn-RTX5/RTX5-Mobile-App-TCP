@@ -39,7 +39,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -107,6 +107,20 @@ import {
   SELECTED_BROKER_UNAVAILABLE_MESSAGE,
   selectedBrokerHealthGate,
 } from './selectedBrokerHealthGate';
+import {
+  isIosScrollPaused,
+  subscribeIosScrollPause,
+  useIosScrollPauseHandlers,
+} from '../../../utils/iosScrollPauseState';
+import { useAppForeground } from '../../../hooks/useAppForeground';
+
+const BROKER_CARD_GAP_STYLE = { height: 10 } as const;
+const BrokerCardSeparator = memo(function BrokerCardSeparator() {
+  return <View style={BROKER_CARD_GAP_STYLE} />;
+});
+
+const brokerKeyExtractor = (item: BrokerDirectoryRow) => item.id;
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Finger movement threshold (in pixels) above which a row press is treated as a scroll gesture.
 const BROKER_ROW_PRESS_CANCEL_MOVE_PX = 14;
@@ -191,6 +205,7 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const routerInstance = useRouter();
+  const appForeground = useAppForeground();
 
   // Mirror screen focus into a ref so async health/selection callbacks can bail out after leaving.
   const brokerPickerFocusedRef = useRef(isScreenFocused);
@@ -471,6 +486,71 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     return () => subscription.remove();
   }, [handleBack, isScreenFocused, onSelectBroker]);
 
+  // Stable refs + callbacks so memoized BrokerRowItem cards and FlatList props remain referentially stable.
+  const recordBrokerRowPressStartRef = useRef(recordBrokerRowPressStart);
+  recordBrokerRowPressStartRef.current = recordBrokerRowPressStart;
+  const recordBrokerRowPressMoveRef = useRef(recordBrokerRowPressMove);
+  recordBrokerRowPressMoveRef.current = recordBrokerRowPressMove;
+  const handleBrokerRowPressRef = useRef(handleBrokerRowPress);
+  handleBrokerRowPressRef.current = handleBrokerRowPress;
+  const cancelBrokerRowPressForScrollRef = useRef(cancelBrokerRowPressForScroll);
+  cancelBrokerRowPressForScrollRef.current = cancelBrokerRowPressForScroll;
+
+  const onBrokerRowPressStart = useCallback((broker: BrokerRow, event: GestureResponderEvent) => {
+    recordBrokerRowPressStartRef.current(broker, event);
+  }, []);
+
+  const onBrokerRowPressMove = useCallback((event: GestureResponderEvent) => {
+    recordBrokerRowPressMoveRef.current(event);
+  }, []);
+
+  const onBrokerRowPress = useCallback((broker: BrokerRow, event: GestureResponderEvent) => {
+    handleBrokerRowPressRef.current(broker, event);
+  }, []);
+
+  const onBrokerScrollCancelPress = useCallback(() => {
+    cancelBrokerRowPressForScrollRef.current();
+  }, []);
+
+  const handleBrokerLogoError = useCallback((logoKey: string) => {
+    setLogoFailed((prev) => (prev[logoKey] ? prev : { ...prev, [logoKey]: true }));
+  }, []);
+
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers({
+    onScrollBeginDrag: onBrokerScrollCancelPress,
+    onMomentumScrollBegin: onBrokerScrollCancelPress,
+  });
+
+  const pendingConfigurationLabel = t('Connection configuration pending');
+
+  const renderBrokerItem = useCallback(({ item }: { item: BrokerRow }) => (
+    <BrokerRowItem
+      item={item}
+      failed={Boolean(
+        logoFailed[item.logoUrl || buildBrokerDomainLogoUrl(item.domain)]
+      )}
+      onLogoError={handleBrokerLogoError}
+      healthEnabled={isScreenFocused && appForeground}
+      pendingLabel={pendingConfigurationLabel}
+      iconColor={T.textSub}
+      styles={styles}
+      onPressStart={onBrokerRowPressStart}
+      onTouchMove={onBrokerRowPressMove}
+      onPressRow={onBrokerRowPress}
+    />
+  ), [
+    T.textSub,
+    appForeground,
+    handleBrokerLogoError,
+    isScreenFocused,
+    logoFailed,
+    onBrokerRowPress,
+    onBrokerRowPressMove,
+    onBrokerRowPressStart,
+    pendingConfigurationLabel,
+    styles,
+  ]);
+
   return (
     <Screen>
       <View style={styles.page}>
@@ -535,57 +615,13 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
           canCancelContentTouches={Platform.OS === 'ios'}
           style={styles.brokerList}
           data={visibleBrokers}
-          keyExtractor={(item) => item.id}
+          keyExtractor={brokerKeyExtractor}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.listContent}
-          onScrollBeginDrag={cancelBrokerRowPressForScroll}
-          onMomentumScrollBegin={cancelBrokerRowPressForScroll}
-          ItemSeparatorComponent={() => <View style={styles.cardGap} />}
-          renderItem={({ item }) => (
-            item.selectable ? (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.brokerRow,
-                  pressed && styles.brokerRowPressed,
-                ]}
-                onPressIn={(event) => recordBrokerRowPressStart(item, event)}
-                onTouchMove={recordBrokerRowPressMove}
-                onPress={(event) => handleBrokerRowPress(item, event)}
-                latencyLabel={`brokers.row.${item.brokerId}`}
-                unstable_pressDelay={0}
-              >
-                <BrokerDirectoryCardContent
-                  broker={item}
-                  failed={Boolean(
-                    logoFailed[item.logoUrl || buildBrokerDomainLogoUrl(item.domain)]
-                  )}
-                  onError={(logoKey) => setLogoFailed((prev) => ({ ...prev, [logoKey]: true }))}
-                  healthEnabled={isScreenFocused}
-                  pendingLabel={t('Connection configuration pending')}
-                  iconColor={T.textSub}
-                  styles={styles}
-                />
-              </Pressable>
-            ) : (
-              <View
-                style={[styles.brokerRow, styles.brokerRowDisabled]}
-                pointerEvents="none"
-                accessible
-                accessibilityLabel={`${item.name}. ${t('Connection configuration pending')}`}
-                accessibilityState={{ disabled: true }}
-              >
-                <BrokerDirectoryCardContent
-                  broker={item}
-                  failed={false}
-                  onError={() => undefined}
-                  healthEnabled={false}
-                  pendingLabel={t('Connection configuration pending')}
-                  iconColor="#F59E0B"
-                  styles={styles}
-                />
-              </View>
-            )
-          )}
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+          {...iosScrollPauseHandlers}
+          ItemSeparatorComponent={BrokerCardSeparator}
+          renderItem={renderBrokerItem}
           ListEmptyComponent={
             <View style={styles.emptyState} pointerEvents="box-none">
               {isLoading || isFetching ? (
@@ -632,6 +668,83 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
     </Screen>
   );
 }
+
+const NOOP_LOGO_ERROR = () => undefined;
+
+const BrokerRowItem = memo(function BrokerRowItem({
+  item,
+  failed,
+  onLogoError,
+  healthEnabled,
+  pendingLabel,
+  iconColor,
+  styles,
+  onPressStart,
+  onTouchMove,
+  onPressRow,
+}: {
+  item: BrokerRow;
+  failed: boolean;
+  onLogoError: (logoKey: string) => void;
+  healthEnabled: boolean;
+  pendingLabel: string;
+  iconColor: string;
+  styles: ReturnType<typeof makeStyles>;
+  onPressStart: (broker: BrokerRow, event: GestureResponderEvent) => void;
+  onTouchMove: (event: GestureResponderEvent) => void;
+  onPressRow: (broker: BrokerRow, event: GestureResponderEvent) => void;
+}) {
+  const handlePressIn = useCallback(
+    (event: GestureResponderEvent) => onPressStart(item, event),
+    [item, onPressStart],
+  );
+  const handlePress = useCallback(
+    (event: GestureResponderEvent) => onPressRow(item, event),
+    [item, onPressRow],
+  );
+
+  return item.selectable ? (
+    <Pressable
+      style={({ pressed }) => [
+        styles.brokerRow,
+        pressed && styles.brokerRowPressed,
+      ]}
+      onPressIn={handlePressIn}
+      onTouchMove={onTouchMove}
+      onPress={handlePress}
+      latencyLabel={`brokers.row.${item.brokerId}`}
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+    >
+      <BrokerDirectoryCardContent
+        broker={item}
+        failed={failed}
+        onError={onLogoError}
+        healthEnabled={healthEnabled}
+        pendingLabel={pendingLabel}
+        iconColor={iconColor}
+        styles={styles}
+      />
+    </Pressable>
+  ) : (
+    <View
+      style={[styles.brokerRow, styles.brokerRowDisabled]}
+      pointerEvents="none"
+      accessible
+      accessibilityLabel={`${item.name}. ${pendingLabel}`}
+      accessibilityState={{ disabled: true }}
+    >
+      <BrokerDirectoryCardContent
+        broker={item}
+        failed={false}
+        onError={NOOP_LOGO_ERROR}
+        healthEnabled={false}
+        pendingLabel={pendingLabel}
+        iconColor="#F59E0B"
+        styles={styles}
+      />
+    </View>
+  );
+});
 
 // Renders the inner row layout for one broker card: logo avatar, broker name,
 // live market-data status badge (or pending-setup notice), and chevron/lock icon.
@@ -717,7 +830,7 @@ function BrokerAvatar({
     <View style={[styles.avatar, styles.avatarLogoTransparent]}>
       <Image
         key={logoUri}
-        source={{ uri: logoUri, cache: 'reload' }}
+        source={{ uri: logoUri }}
         style={styles.avatarImage}
         resizeMode="contain"
         fadeDuration={0}
@@ -738,12 +851,13 @@ function BrokerDirectoryHealthBadge({
   enabled: boolean;
   styles: ReturnType<typeof makeStyles>;
 }) {
-  const T = useTheme({ active: enabled });
+  const appForeground = useAppForeground();
+  const T = useTheme({ active: enabled && appForeground });
   const [health, setHealth] = useState<BrokerDirectoryHealthResult | null>(null);
 
-  // Continuously probe the broker's feed status while this screen stays focused, expiring stale readings.
+  // Continuously probe the broker's feed status while this screen stays focused and foregrounded, expiring stale readings.
   useEffect(() => {
-    if (!enabled || !broker.feedStatusUrl) {
+    if (!enabled || !appForeground || !broker.feedStatusUrl) {
       setHealth(null);
       return undefined;
     }
@@ -752,6 +866,34 @@ function BrokerDirectoryHealthBadge({
     let controller: AbortController | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+    let pendingHealth: BrokerDirectoryHealthResult | null | undefined;
+    let unsubscribeScrollPause: (() => void) | null = null;
+
+    // Defer health badge state commits while iOS scrolling is active so background probe
+    // completions do not interrupt deceleration frames; flushes cleanly on scroll settle.
+    const commitHealth = (nextHealth: BrokerDirectoryHealthResult | null) => {
+      if (stopped) return;
+      if (isIosScrollPaused()) {
+        pendingHealth = nextHealth;
+        if (!unsubscribeScrollPause) {
+          unsubscribeScrollPause = subscribeIosScrollPause((paused) => {
+            if (paused || stopped) return;
+            const unsub = unsubscribeScrollPause;
+            unsubscribeScrollPause = null;
+            unsub?.();
+            if (pendingHealth !== undefined) {
+              const flushed = pendingHealth;
+              pendingHealth = undefined;
+              setHealth(flushed);
+            }
+          });
+        }
+        return;
+      }
+
+      pendingHealth = undefined;
+      setHealth(nextHealth);
+    };
 
     // Runs a single abortable health check, sets an expiration window, and schedules the next refresh afterward.
     const runProbe = async () => {
@@ -766,11 +908,17 @@ function BrokerDirectoryHealthBadge({
       if (stopped || activeController.signal.aborted) return;
       if (controller === activeController) controller = null;
 
-      setHealth(result);
+      commitHealth(result);
       if (expiryTimer !== null) clearTimeout(expiryTimer);
       expiryTimer = setTimeout(() => {
         expiryTimer = null;
-        if (!stopped) setHealth(null);
+        if (!stopped) {
+          if (isIosScrollPaused()) {
+            commitHealth(null);
+          } else {
+            setHealth(null);
+          }
+        }
       }, BROKER_DIRECTORY_HEALTH_RESULT_MAX_AGE_MS);
 
       // Schedule only after completion so slow probes cannot overlap or create
@@ -789,9 +937,12 @@ function BrokerDirectoryHealthBadge({
       stopped = true;
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       if (expiryTimer !== null) clearTimeout(expiryTimer);
+      unsubscribeScrollPause?.();
+      unsubscribeScrollPause = null;
+      pendingHealth = undefined;
       controller?.abort();
     };
-  }, [broker.feedStatusUrl, enabled]);
+  }, [appForeground, broker.feedStatusUrl, enabled]);
 
   // Map probe state to a status message and green / red / amber indicator dot.
   const label = health?.label ?? (broker.feedStatusUrl ? 'Checking market data…' : 'Status not configured');
@@ -851,8 +1002,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     headerTitle: {
       flex: 1,
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     searchRow: {
@@ -873,7 +1024,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     searchInput: {
       flex: 1,
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       paddingVertical: 6,
       backgroundColor: 'transparent',
     },
@@ -904,8 +1055,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     contractWarningText: {
       flex: 1,
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 17,
     },
 
@@ -942,10 +1093,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       backgroundColor: surface,
       borderWidth: 1,
       borderColor: T.border,
-      shadowColor: isDark ? '#000000' : '#64748B',
-      shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8,
+      ...(Platform.OS === 'ios'
+        ? { shadowOpacity: 0, shadowRadius: 0 }
+        : {
+            shadowColor: isDark ? '#000000' : '#64748B',
+            shadowOffset: { width: 0, height: isDark ? 4 : 2 },
+            shadowOpacity: isDark ? 0.08 : 0.06,
+            shadowRadius: isDark ? 16 : 8,
+          }),
       elevation: isDark ? 4 : 1,
     },
 
@@ -989,8 +1144,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     avatarInitials: {
       color: '#FFFFFF',
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -1006,8 +1161,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     brokerName: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     brokerIdRow: {
@@ -1023,8 +1178,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     brokerIdLabel: {
       color: MT5_BLUE,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     pendingConfigurationRow: {
@@ -1034,8 +1189,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     pendingConfigurationText: {
       color: '#F59E0B',
-      fontSize: 11,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 15,
     },
 
@@ -1056,8 +1211,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     brokerHealthLabel: {
       flexShrink: 1,
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     selectBtn: {
@@ -1077,15 +1232,15 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     emptyTitle: {
       color: T.textSub,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       textAlign: 'center',
     },
 
     emptyText: {
       color: T.textMuted,
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 18,
       textAlign: 'center',
     },
@@ -1100,8 +1255,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     retryText: {
       color: '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -1118,8 +1273,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     footerText: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
   });

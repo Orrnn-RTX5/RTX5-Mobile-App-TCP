@@ -84,10 +84,11 @@ type ChartTradeSheetMarketExecutionButtonsVisibilityInput = {
   showInlineFooterWhileSheetOpen: boolean;
 };
 
-// Inputs for blocking the chart's tap menu: the active drawing tool, lot field and lot picker
-// state, and an optional "block until" time.
+// Inputs for blocking the chart's tap menu: the active drawing tool, optional drawing input
+// activity state, lot field and lot picker state, and an optional "block until" time.
 type ChartTapMenuSuppressionInput = {
   activeTool: string;
+  drawingInputActive?: boolean;
   footerLotEditorFocused: boolean;
   footerLotEditorOpening: boolean;
   footerLotPickerOpen: boolean;
@@ -110,6 +111,7 @@ type ChartTradeSheetPortalHostHeightInput = {
   bottomTabBarHeight: number;
   safeAreaBottom: number;
   portalEnabled: boolean;
+  platform?: string;
 };
 
 // Sizes used to work out the compact sheet height.
@@ -118,6 +120,7 @@ type ChartTradeSheetCollapsedHeightInput = {
   safeAreaBottom: number;
   portalEnabled: boolean;
   nonPortalHeight: number;
+  platform?: string;
 };
 
 // Sizes for an old "header lift" setting (now always 0, see below).
@@ -349,6 +352,7 @@ export function resolveChartSltpToolbarTapMode(
  */
 export function shouldSuppressChartTapMenu({
   activeTool,
+  drawingInputActive,
   footerLotEditorFocused,
   footerLotEditorOpening,
   footerLotPickerOpen,
@@ -367,8 +371,14 @@ export function shouldSuppressChartTapMenu({
       ? suppressUntil
       : 0;
 
-  // A real drawing tool is picked: the tap is meant for drawing.
-  const drawingToolSelected = activeTool !== 'none' && activeTool !== 'crosshair';
+  // A real drawing tool is picked and still accepting drawing input: the tap is meant for drawing.
+  // When `drawingInputActive` is explicitly `false` (for example after a non-sticky drawing
+  // finished and returned the canvas to browse mode), allow the radial menu to open normally.
+  // Defaults to `true` when omitted for backward compatibility with existing callers and tests.
+  const drawingToolSelected =
+    activeTool !== 'none' &&
+    activeTool !== 'crosshair' &&
+    drawingInputActive !== false;
 
   // Block the menu while drawing, while the lot field is focused or opening, while the lot picker
   // is open, or until the "block until" time has passed.
@@ -437,6 +447,7 @@ export function resolveChartTradeSheetPortalHostHeight({
   bottomTabBarHeight,
   safeAreaBottom,
   portalEnabled,
+  platform,
 }: ChartTradeSheetPortalHostHeightInput) {
   const normalizedHostHeight = Number.isFinite(hostHeight) && hostHeight > 0
     ? hostHeight
@@ -447,13 +458,33 @@ export function resolveChartTradeSheetPortalHostHeight({
     return normalizedHostHeight;
   }
 
+  // On iOS the portaled sheet spans cleanly to bottom: 0 over the concealed
+  // floating Liquid Glass menubar, so its presentation host adds the full tab
+  // bar footprint beneath the chart scene. Android keeps its exact tab-minus-
+  // safe-area extension.
+  if (platform === 'ios') {
+    const normalizedTabBarHeight = Number.isFinite(bottomTabBarHeight) && bottomTabBarHeight > 0
+      ? bottomTabBarHeight
+      : 0;
+    return normalizedHostHeight + normalizedTabBarHeight;
+  }
+
   // Add the tab bar part that the sheet covers.
   return normalizedHostHeight + resolveChartTradeSheetCollapsedHeight({
     bottomTabBarHeight,
     safeAreaBottom,
     portalEnabled,
     nonPortalHeight: 0,
+    platform,
   });
+}
+
+// Minimum Home Indicator clearance applied inside the collapsed full-bleed iOS trade sheet.
+export function resolveIosChartTradeSheetCollapsedBottomInset(safeAreaBottom: number): number {
+  const normalizedSafeAreaBottom = Number.isFinite(safeAreaBottom) && safeAreaBottom > 0
+    ? safeAreaBottom
+    : 0;
+  return normalizedSafeAreaBottom > 0 ? Math.min(normalizedSafeAreaBottom, 16) : 0;
 }
 
 // The height of the compact sheet.
@@ -468,6 +499,7 @@ export function resolveChartTradeSheetCollapsedHeight({
   safeAreaBottom,
   portalEnabled,
   nonPortalHeight,
+  platform,
 }: ChartTradeSheetCollapsedHeightInput) {
   // Without the layer (full-screen chart), use the fixed height given by the caller.
   const normalizedNonPortalHeight = Number.isFinite(nonPortalHeight) && nonPortalHeight > 0
@@ -487,6 +519,16 @@ export function resolveChartTradeSheetCollapsedHeight({
   const normalizedSafeAreaBottom = Number.isFinite(safeAreaBottom) && safeAreaBottom > 0
     ? safeAreaBottom
     : 0;
+
+  // On iOS, the portaled sheet sits full-bleed at bottom: 0 while the floating
+  // Liquid Glass menubar is concealed. Reserve 88pt for the drag handle +
+  // symbol/SL/TP/expand row + order-type tabs, plus Home Indicator clearance so
+  // order-type tabs never clip or collide with the bottom gesture bar on any
+  // iPhone (SE through 17 Pro Max) or iPad.
+  if (platform === 'ios') {
+    const iosBottomInset = resolveIosChartTradeSheetCollapsedBottomInset(normalizedSafeAreaBottom);
+    return Math.max(88, normalizedTabBarHeight - normalizedSafeAreaBottom) + iosBottomInset;
+  }
 
   return Math.max(0, normalizedTabBarHeight - normalizedSafeAreaBottom);
 }

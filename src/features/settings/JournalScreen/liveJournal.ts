@@ -29,7 +29,7 @@
 // =============================================================================
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { useDealsQuery } from '../../../query/deals';
 import { useActiveBrokerQuerySession } from '../../../query/authenticatedQueryScope';
@@ -122,6 +122,16 @@ export function useJournalTrades(active = true) {
 
     let midnightTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const clearMidnightTimer = () => {
+      if (midnightTimer) {
+        clearTimeout(midnightTimer);
+        midnightTimer = null;
+      }
+    };
+
+    const isBackgroundState = (state: string | null | undefined) =>
+      state === 'background' || (Platform.OS !== 'ios' && state !== 'active');
+
     // Refreshes the current timestamp and removes manual entries older than today.
     const updateRetentionClock = () => {
       const nowMs = Date.now();
@@ -131,13 +141,18 @@ export function useJournalTrades(active = true) {
 
     // Arms a one-shot timer targeting just past local midnight so yesterday's rows expire automatically.
     const scheduleMidnightCleanup = () => {
-      if (midnightTimer) {
-        clearTimeout(midnightTimer);
+      clearMidnightTimer();
+      if (isBackgroundState(AppState.currentState)) {
+        return;
       }
 
       const nowMs = Date.now();
       const delayMs = Math.max(1000, getJournalNextDayStartMs(nowMs) - nowMs + 50);
       midnightTimer = setTimeout(() => {
+        midnightTimer = null;
+        if (isBackgroundState(AppState.currentState)) {
+          return;
+        }
         updateRetentionClock();
         scheduleMidnightCleanup();
       }, delayMs);
@@ -146,17 +161,22 @@ export function useJournalTrades(active = true) {
     updateRetentionClock();
     scheduleMidnightCleanup();
     const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      // Ignore brief iOS 'inactive' overlays (alerts, Face ID, Control Center).
+      if (Platform.OS === 'ios' && nextState === 'inactive') {
+        return;
+      }
+
       if (nextState === 'active') {
         updateRetentionClock();
         scheduleMidnightCleanup();
+      } else {
+        clearMidnightTimer();
       }
     });
 
     return () => {
       appStateSubscription.remove();
-      if (midnightTimer) {
-        clearTimeout(midnightTimer);
-      }
+      clearMidnightTimer();
     };
   }, [active, pruneExpiredEntries]);
 

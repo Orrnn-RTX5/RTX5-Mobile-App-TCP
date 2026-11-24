@@ -31,7 +31,7 @@
 // idle-time scheduler, the Objects scope store and the Objects page copy.
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeSymbol } from '../../domain/symbols';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -47,6 +47,7 @@ import {
 } from './chartObjectsLaunchScope';
 import { ObjectsLaunchPage } from './ObjectsScreen/ObjectsLaunchPage';
 import { IndicatorsLaunchPage } from './IndicatorsScreen';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props: whether this shell is the one on screen, which page it copies, the back action and the
 // chart symbol.
@@ -101,8 +102,25 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
 
   // The header bar: back arrow on the left, title in the middle, an empty box on the right so the
   // title stays centred.
+  const bodySafeAreaStyle = Platform.OS === 'ios'
+    ? {
+        paddingLeft: 16 + insets.left,
+        paddingRight: 16 + insets.right,
+        paddingBottom: insets.bottom,
+      }
+    : undefined;
+
   const header = (
-    <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
+    <View
+      style={[
+        styles.header,
+        { paddingTop: Math.max(insets.top, 0) + 8 },
+        Platform.OS === 'ios' && {
+          paddingLeft: 16 + insets.left,
+          paddingRight: 16 + insets.right,
+        },
+      ]}
+    >
       {/* Back button. It reacts on the first touch (not on finger lift) with no delay, and has a
           large touch area, so going back feels instant. */}
       <FastPressable
@@ -147,11 +165,11 @@ export const ChartActionLaunchShell = memo(function ChartActionLaunchShell({
       {active ? (
         // Pick the body for the page being copied. Objects has no body here (its copy is above).
         destination === 'calculator' ? (
-          <CalculatorLaunchBody styles={styles} T={T} t={t} />
+          <CalculatorLaunchBody styles={styles} T={T} t={t} safeAreaStyle={bodySafeAreaStyle} />
         ) : destination === 'analytics' ? (
-          <AnalyticsLaunchBody styles={styles} T={T} t={t} />
+          <AnalyticsLaunchBody styles={styles} T={T} t={t} safeAreaStyle={bodySafeAreaStyle} />
         ) : destination === 'specification' ? (
-          <SpecificationLaunchBody styles={styles} T={T} t={t} />
+          <SpecificationLaunchBody styles={styles} T={T} t={t} safeAreaStyle={bodySafeAreaStyle} />
         ) : null
       ) : null}
     </View>
@@ -292,13 +310,15 @@ function CalculatorLaunchBody({
   styles,
   T,
   t,
+  safeAreaStyle,
 }: {
   styles: LaunchStyles;
   T: ThemeColors;
   t: Translate;
+  safeAreaStyle?: { paddingLeft: number; paddingRight: number; paddingBottom: number };
 }) {
   return (
-    <View style={styles.body}>
+    <View style={[styles.body, safeAreaStyle]}>
       {/* Buy / Sell switch, with Buy selected. */}
       <View style={styles.segmented}>
         <View style={[styles.segment, styles.segmentActive]}><Text style={styles.segmentTextActive}>{t('Buy')}</Text></View>
@@ -360,13 +380,15 @@ function AnalyticsLaunchBody({
   styles,
   T,
   t,
+  safeAreaStyle,
 }: {
   styles: LaunchStyles;
   T: ThemeColors;
   t: Translate;
+  safeAreaStyle?: { paddingLeft: number; paddingRight: number; paddingBottom: number };
 }) {
   return (
-    <View style={styles.body}>
+    <View style={[styles.body, safeAreaStyle]}>
       {/* Performance card: five periods (hour to year), each with an up arrow and 0.00% in the buy
           colour. */}
       <View style={styles.card}>
@@ -418,10 +440,12 @@ function SpecificationLaunchBody({
   styles,
   T,
   t,
+  safeAreaStyle,
 }: {
   styles: LaunchStyles;
   T: ThemeColors;
   t: Translate;
+  safeAreaStyle?: { paddingLeft: number; paddingRight: number; paddingBottom: number };
 }) {
   // The names of the info rows (volume limits, step, contract size, spread, stop level).
   const rows = [
@@ -434,7 +458,7 @@ function SpecificationLaunchBody({
   ];
 
   return (
-    <View style={styles.body}>
+    <View style={[styles.body, safeAreaStyle]}>
       {/* Trading hours card with a clock icon and "Loading..." text. */}
       <SectionLabel styles={styles}>{t('TRADING HOURS')}</SectionLabel>
       <View style={[styles.card, styles.tradingHoursCard]}>
@@ -492,51 +516,51 @@ function createChartActionShellStyles(T: ThemeColors, isDark: boolean) {
     },
 
     backButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-    headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '500', color: T.text },
+    headerTitle: { flex: 1, textAlign: 'center', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, color: T.text },
 
     // Page body, section labels, cards and card text.
     body: { flex: 1, paddingHorizontal: 16, paddingTop: 16 },
-    sectionLabel: { color: T.textMuted, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, marginTop: 14, marginBottom: 10 },
+    sectionLabel: { color: T.textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.8, marginTop: 14, marginBottom: 10 },
     card: { backgroundColor: surface, borderWidth: StyleSheet.hairlineWidth, borderColor: T.border, borderRadius: 14, overflow: 'hidden' },
     rowLast: { borderBottomWidth: 0 },
-    actionLabel: { color: T.text, fontSize: 16, fontWeight: '600' },
-    actionSubtitle: { color: T.textMuted, fontSize: 13, marginTop: 4 },
+    actionLabel: { color: T.text, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium },
+    actionSubtitle: { color: T.textMuted, fontSize: FONT_SIZE.md, marginTop: 4 },
 
     // Calculator: Buy/Sell switch, field labels, input fields and their text.
     segmented: { height: 40, flexDirection: 'row', padding: 3, borderRadius: 8, backgroundColor: surface, marginBottom: 14 },
     segment: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
     segmentActive: { backgroundColor: isDark ? T.glass3 : '#EAF0F4' },
-    segmentText: { color: T.textMuted, fontSize: 13, fontWeight: '600' },
-    segmentTextActive: { color: T.text, fontSize: 13, fontWeight: '700' },
-    fieldLabel: { color: T.textMuted, fontSize: 12, marginTop: 9, marginBottom: 6 },
+    segmentText: { color: T.textMuted, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
+    segmentTextActive: { color: T.text, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold },
+    fieldLabel: { color: T.textMuted, fontSize: FONT_SIZE.sm, marginTop: 9, marginBottom: 6 },
     stepperField: { height: 46, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     selectField: { height: 46, paddingHorizontal: 14, borderRadius: 8, backgroundColor: surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    fieldValue: { color: T.text, fontSize: 13, fontWeight: '500' },
-    fieldPlaceholder: { color: T.textMuted, fontSize: 12 },
+    fieldValue: { color: T.text, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
+    fieldPlaceholder: { color: T.textMuted, fontSize: FONT_SIZE.sm },
 
     // Rows inside cards: label on the left, value on the right, a thin line between rows.
     summaryCard: { marginTop: 18 },
     summaryRow: { minHeight: 43, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.borderSubtle },
     summaryValueWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    rowLabel: { color: T.text, fontSize: 13 },
-    rowValue: { color: T.textMuted, fontSize: 13, fontWeight: '500' },
+    rowLabel: { color: T.text, fontSize: FONT_SIZE.md },
+    rowValue: { color: T.textMuted, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
 
     // Analytics: card titles, performance row, live dot, big price and the daily range bar.
-    cardTitle: { color: T.text, fontSize: 15, fontWeight: '700', paddingHorizontal: 14, paddingTop: 14 },
-    cardSubtitle: { color: T.textMuted, fontSize: 13, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 16 },
+    cardTitle: { color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, paddingHorizontal: 14, paddingTop: 14 },
+    cardSubtitle: { color: T.textMuted, fontSize: FONT_SIZE.md, paddingHorizontal: 14, paddingTop: 8, paddingBottom: 16 },
     performanceRow: { flexDirection: 'row', paddingVertical: 18, paddingHorizontal: 8 },
     performanceItem: { flex: 1, alignItems: 'center' },
-    performanceLabel: { color: T.textMuted, fontSize: 10, marginBottom: 7 },
+    performanceLabel: { color: T.textMuted, fontSize: FONT_SIZE.micro, marginBottom: 7 },
     performanceValueRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-    performanceValue: { fontSize: 10, fontWeight: '700' },
+    performanceValue: { fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium },
     analyticsCard: { marginTop: 16, paddingBottom: 16 },
     cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 14 },
 
     // The "Live" dot and text, the big price, the range bar and its Low/High labels.
     livePill: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 14 },
     liveDot: { width: 6, height: 6, borderRadius: 3 },
-    liveText: { fontSize: 11, fontWeight: '700' },
-    heroPrice: { color: T.text, fontSize: 28, fontWeight: '700', paddingHorizontal: 14, paddingTop: 18 },
+    liveText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium },
+    heroPrice: { color: T.text, fontSize: FONT_SIZE.displaySm, fontWeight: FONT_WEIGHT.bold, paddingHorizontal: 14, paddingTop: 18 },
     rangeTrack: { height: 6, marginHorizontal: 14, marginTop: 24, borderRadius: 3, backgroundColor: T.borderSubtle, overflow: 'hidden' },
     rangeFill: { width: '52%', height: '100%' },
     rangeLabels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 8 },

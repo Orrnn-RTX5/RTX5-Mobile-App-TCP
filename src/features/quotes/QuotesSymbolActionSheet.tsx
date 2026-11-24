@@ -64,6 +64,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDeferredThemeMode, useThemeModeState } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 
 export type QuotesSymbolActionSheetIconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -653,7 +654,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           <FastPressable
             accessibilityRole="button"
             accessibilityState={{ disabled, selected: action.selected === true }}
-            activateOnPressIn={action.activateOnPressIn === true && !disabled}
+            activateOnPressIn={action.activateOnPressIn === true && !disabled && !needsScroll}
             disabled={disabled}
             latencyLabel={`quotes.symbolSheet.${action.label}`}
             onPress={() => runAction(action)}
@@ -721,7 +722,11 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           pointerEvents={current.visible ? 'box-none' : 'none'}
           style={[
             localStyles.sheetPosition,
-            { paddingBottom: bottomInset },
+            {
+              paddingBottom: bottomInset,
+              paddingLeft: Math.max(14, insets.left + 8),
+              paddingRight: Math.max(14, insets.right + 8),
+            },
             sheetStyle,
           ]}
         >
@@ -802,6 +807,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                       <ScrollView
                         bounces={false}
                         showsVerticalScrollIndicator={false}
+                        keyboardShouldPersistTaps="always"
+                        canCancelContentTouches={Platform.OS === 'ios'}
                         style={localStyles.actionsScroll}
                         contentContainerStyle={localStyles.actionsContent}
                       >
@@ -897,10 +904,11 @@ const localStyles = StyleSheet.create({
   },
 
   titleText: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.15,
-    lineHeight: 18,
+    lineHeight: LINE_HEIGHT.md,
+    ...TEXT_METRICS,
   },
 
   actionsScroll: {
@@ -937,10 +945,11 @@ const localStyles = StyleSheet.create({
 
   actionLabel: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '500',
-    letterSpacing: -0.15,
-    lineHeight: 21,
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    lineHeight: LINE_HEIGHT.xl,
+    ...TEXT_METRICS,
   },
 
   selectedCheckIcon: {

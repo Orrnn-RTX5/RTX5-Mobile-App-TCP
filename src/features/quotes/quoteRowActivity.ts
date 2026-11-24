@@ -50,3 +50,67 @@ export const reconcileVisibleQuoteSymbols = (
   // Something changed: use the new set.
   return next;
 };
+
+/**
+ * Lightweight external visibility store so FlatList's `onViewableItemsChanged`
+ * updates only the individual rows whose visibility actually flipped instead
+ * of triggering a full-screen `QuotesScreenInner` React state re-render mid-scroll.
+ */
+export type QuoteRowVisibilityStore = {
+  getVisibleSymbols: () => ReadonlySet<string>;
+  setVisibleSymbols: (symbols: readonly string[]) => void;
+  subscribeSymbol: (symbol: string, listener: () => void) => () => void;
+};
+
+export const createQuoteRowVisibilityStore = (): QuoteRowVisibilityStore => {
+  let visibleSymbols: ReadonlySet<string> = new Set();
+  const listenersBySymbol = new Map<string, Set<() => void>>();
+
+  const notifySymbol = (symbol: string) => {
+    const listeners = listenersBySymbol.get(symbol);
+    if (!listeners) return;
+    listeners.forEach((listener) => listener());
+  };
+
+  return {
+    getVisibleSymbols: () => visibleSymbols,
+    setVisibleSymbols: (symbols: readonly string[]) => {
+      const previous = visibleSymbols;
+      const next = reconcileVisibleQuoteSymbols(previous, symbols);
+      if (next === previous) {
+        return;
+      }
+
+      visibleSymbols = next;
+
+      // Notify only rows whose membership in the visible set actually flipped.
+      previous.forEach((symbol) => {
+        if (!next.has(symbol)) {
+          notifySymbol(symbol);
+        }
+      });
+      next.forEach((symbol) => {
+        if (!previous.has(symbol)) {
+          notifySymbol(symbol);
+        }
+      });
+    },
+    subscribeSymbol: (symbol: string, listener: () => void) => {
+      let listeners = listenersBySymbol.get(symbol);
+      if (!listeners) {
+        listeners = new Set();
+        listenersBySymbol.set(symbol, listeners);
+      }
+      listeners.add(listener);
+
+      return () => {
+        const current = listenersBySymbol.get(symbol);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          listenersBySymbol.delete(symbol);
+        }
+      };
+    },
+  };
+};

@@ -75,10 +75,10 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
       fillOpacity: isFiniteNumber(source.fillOpacity) ? Math.max(0, Math.min(0.45, source.fillOpacity)) : 0.18,
       showMidline: source.showMidline === false ? false : true,
       showFill: source.showFill === false ? false : true,
-      showHandles: source.showHandles === false ? false : true,
+      showHandles: source.showHandles === true,
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(10, source.selectedHandleRadius)) : 5
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5
     };
   }
 
@@ -209,6 +209,22 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
     });
   }
 
+  function pointInParallelChannelPolygon(point, polygon) {
+    if (!point || !Array.isArray(polygon) || polygon.length < 3) return false;
+    var inside = false;
+    for (var i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+      var xi = polygon[i].x;
+      var yi = polygon[i].y;
+      var xj = polygon[j].x;
+      var yj = polygon[j].y;
+      if (!isFiniteNumber(xi) || !isFiniteNumber(yi) || !isFiniteNumber(xj) || !isFiniteNumber(yj)) return false;
+      var intersect = ((yi > point.y) !== (yj > point.y)) &&
+        (point.x < ((xj - xi) * (point.y - yi)) / ((yj - yi) || 0.0000001) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
   /**
    * Creates the visual primitive object that gets rendered on the chart canvas.
    */
@@ -282,15 +298,15 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
         }
         if (ctx.setLineDash) ctx.setLineDash([]);
 
-        if (source._options.selected || source._options.draft || source._options.style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || source._options.style.showHandles) {
           var radius = (source._options.selected ? source._options.style.selectedHandleRadius : source._options.style.handleRadius) * ratioX;
-          ctx.fillStyle = source._options.style.handleFillColor;
-          ctx.strokeStyle = lineColor;
-          ctx.lineWidth = Math.max(1, 1.5 * ratioX);
           [geometry.p1, geometry.p2, geometry.p3].forEach(function (point) {
             ctx.beginPath();
             ctx.arc(point.x * ratioX, point.y * ratioY, radius, 0, Math.PI * 2);
+            ctx.fillStyle = source._options.selected ? lineColor : source._options.style.handleFillColor;
             ctx.fill();
+            ctx.strokeStyle = source._options.selected ? '#FFFFFF' : lineColor;
+            ctx.lineWidth = Math.max(1.5, 2 * ratioX);
             ctx.stroke();
           });
         }
@@ -415,18 +431,31 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
-      var lineThreshold = isTouch ? 14 : 8;
-      if (distanceToParallelChannelPoint(point, geometry.p1) <= handleThreshold) return { part: 'p1' };
-      if (distanceToParallelChannelPoint(point, geometry.p2) <= handleThreshold) return { part: 'p2' };
-      if (distanceToParallelChannelPoint(point, geometry.p3) <= handleThreshold) return { part: 'p3' };
-      var fallbackPaneWidth = Math.max(geometry.p1.x, geometry.p2.x, geometry.p3.x, 1);
-      var fallbackPaneHeight = Math.max(geometry.p1.y, geometry.p2.y, geometry.p3.y, 1);
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 9;
+      var handleCandidates = [
+        { part: 'p1', pt: geometry.p1 },
+        { part: 'p2', pt: geometry.p2 },
+        { part: 'p3', pt: geometry.p3 }
+      ];
+      var bestHandle = null;
+      var bestHandleDist = Number.POSITIVE_INFINITY;
+      for (var i = 0; i < handleCandidates.length; i += 1) {
+        var dist = distanceToParallelChannelPoint(point, handleCandidates[i].pt);
+        if (dist <= handleThreshold && dist < bestHandleDist) {
+          bestHandleDist = dist;
+          bestHandle = handleCandidates[i].part;
+        }
+      }
+      if (bestHandle) return { part: bestHandle };
+      var fallbackPaneWidth = Math.max(geometry.p1.x, geometry.p2.x, geometry.p3.x, point.x, 1);
+      var fallbackPaneHeight = Math.max(geometry.p1.y, geometry.p2.y, geometry.p3.y, point.y, 1);
       var channel = geometry.channel || resolveParallelChannelSegments(geometry.p1, geometry.p2, geometry.p3, fallbackPaneWidth, fallbackPaneHeight, this._options.extendMode);
       if (!channel) return null;
       if (distanceToParallelChannelSegment(point, channel.base.start, channel.base.end) <= lineThreshold) return { part: 'body' };
       if (distanceToParallelChannelSegment(point, channel.parallel.start, channel.parallel.end) <= lineThreshold) return { part: 'body' };
       if (distanceToParallelChannelSegment(point, channel.midline.start, channel.midline.end) <= lineThreshold) return { part: 'body' };
+      if (pointInParallelChannelPolygon(point, channel.polygon)) return { part: 'body' };
       return null;
     };
   /**
@@ -434,6 +463,7 @@ export const parallelChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRunti
    */
     ParallelChannelPrimitive.prototype.buildEditPoints = function (part, originalPoints, startPoint, editPoint) {
       if (!Array.isArray(originalPoints) || originalPoints.length < 3 || !editPoint) return null;
+      if (part !== 'p1' && part !== 'p2' && part !== 'p3') return null;
       var next = clonePoints(originalPoints.slice(0, 3));
       if (part === 'p1') next[0] = clonePoint(editPoint);
       if (part === 'p2') next[1] = clonePoint(editPoint);

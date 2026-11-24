@@ -79,9 +79,9 @@ export const regressionChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRun
       showMidline: source.showMidline === false ? false : true,
       deviations: isFiniteNumber(source.deviations) ? Math.max(0.5, Math.min(4, source.deviations)) : 2,
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(10, source.selectedHandleRadius)) : 5,
-      showHandles: source.showHandles === false ? false : true
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5,
+      showHandles: source.showHandles === true
     };
   }
 
@@ -264,13 +264,13 @@ export const regressionChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRun
           if (ctx.setLineDash) ctx.setLineDash([]);
         }
 
-        if (source._options.selected || source._options.draft || source._options.style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || source._options.style.showHandles) {
           if (geometry.p1 && geometry.p2 && isFiniteNumber(geometry.p1.x) && isFiniteNumber(geometry.p2.x)) {
             var handleColor = source._options.selected ? source._options.style.selectedColor : source._options.style.color;
             var radius = (source._options.selected ? source._options.style.selectedHandleRadius : source._options.style.handleRadius) * ratioX;
-            ctx.fillStyle = source._options.style.handleFillColor;
-            ctx.strokeStyle = handleColor;
-            ctx.lineWidth = Math.max(1, 1.5 * ratioX);
+            ctx.fillStyle = source._options.selected ? handleColor : source._options.style.handleFillColor;
+            ctx.strokeStyle = source._options.selected ? '#FFFFFF' : handleColor;
+            ctx.lineWidth = Math.max(1.5, 2 * ratioX);
             [geometry.p1, geometry.p2].forEach(function (point) {
               ctx.beginPath();
               ctx.arc(point.x * ratioX, point.y * ratioY, radius, 0, Math.PI * 2);
@@ -385,15 +385,22 @@ export const regressionChannelEnhancedDrawingToolRuntime: EnhancedDrawingToolRun
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
-      var lineThreshold = isTouch ? 14 : 8;
-      if (distanceToRegressionPoint(point, geometry.p1) <= handleThreshold) return { part: 'p1' };
-      if (distanceToRegressionPoint(point, geometry.p2) <= handleThreshold) return { part: 'p2' };
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 9;
+      var d1 = distanceToRegressionPoint(point, geometry.p1);
+      var d2 = distanceToRegressionPoint(point, geometry.p2);
+      if (d1 <= handleThreshold || d2 <= handleThreshold) {
+        return { part: d1 <= d2 ? 'p1' : 'p2' };
+      }
       var channel = geometry.channel;
       if (channel) {
         if (distanceToRegressionSegment(point, channel.upperStart, channel.upperEnd) <= lineThreshold) return { part: 'body' };
         if (distanceToRegressionSegment(point, channel.lowerStart, channel.lowerEnd) <= lineThreshold) return { part: 'body' };
         if (distanceToRegressionSegment(point, channel.centerStart, channel.centerEnd) <= lineThreshold) return { part: 'body' };
+        var poly = [channel.upperStart, channel.upperEnd, channel.lowerEnd, channel.lowerStart];
+        if (typeof pointInParallelChannelPolygon === 'function' && pointInParallelChannelPolygon(point, poly)) {
+          return { part: 'body' };
+        }
         return null;
       }
       if (distanceToRegressionSegment(point, geometry.p1, geometry.p2) <= lineThreshold) return { part: 'body' };

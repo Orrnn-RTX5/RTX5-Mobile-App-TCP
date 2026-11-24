@@ -31,6 +31,7 @@ import { View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { TradeJournalEntry } from '../types';
 import { formatBackendPrice } from '../../../../utils/backendPrice';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Full-height slide-up overlay that displays all recorded numbers and reflections for a single trade.
 export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJournalEntry, onClose: () => void, isDark: boolean }) {
@@ -67,11 +68,11 @@ export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJour
             <View style={styles.rowBetween}>
               <View>
                 <Text style={[styles.symbolText, { color: textColor }]}>{trade.symbol} • <Text style={{ color: trade.tradeType === 'Buy' ? positiveColor : '#EF4444' }}>{trade.tradeType}</Text></Text>
-                <Text style={{ color: subText, fontSize: 12, marginTop: 4 }}>{new Date(trade.date).toLocaleString()}</Text>
+                <Text style={{ color: subText, fontSize: FONT_SIZE.sm, marginTop: 4 }}>{new Date(trade.date).toLocaleString()}</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={[styles.pnlText, { color: isWin ? positiveColor : '#EF4444' }]}>{pnl > 0 ? '+' : ''}${pnl.toFixed(2)}</Text>
-                <Text style={{ color: subText, fontSize: 12, marginTop: 4 }}>{rMultiple}</Text>
+                <Text style={{ color: subText, fontSize: FONT_SIZE.sm, marginTop: 4 }}>{rMultiple}</Text>
               </View>
             </View>
           </View>
@@ -117,7 +118,7 @@ export function TradeDetailDrawer({ trade, onClose, isDark }: { trade: TradeJour
             <Text style={[styles.sectionTitle, { color: textColor }]}>Screenshots</Text>
             <View style={[styles.screenshotPlaceholder, { borderColor }]}>
               <Ionicons name="image-outline" size={32} color={subText} />
-              <Text style={{ color: subText, fontSize: 12, marginTop: 8 }}>No screenshots attached</Text>
+              <Text style={{ color: subText, fontSize: FONT_SIZE.sm, marginTop: 8 }}>No screenshots attached</Text>
             </View>
           </View>
         </ScrollView>
@@ -160,7 +161,7 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.05)',
   },
 
-  title: { fontSize: 18, fontWeight: '600' },
+  title: { fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.medium },
   closeBtn: { padding: 4 },
   scrollContent: { padding: 16, paddingBottom: 40 },
   card: {
@@ -171,15 +172,15 @@ const styles = StyleSheet.create({
   },
 
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  symbolText: { fontSize: 18, fontWeight: '600' },
-  pnlText: { fontSize: 18, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  sectionTitle: { fontSize: 14, fontWeight: '700', marginBottom: 12 },
+  symbolText: { fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.semibold },
+  pnlText: { fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
+  sectionTitle: { fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, marginBottom: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -8 },
   detailItem: { width: '50%', padding: 8 },
-  detailLabel: { fontSize: 11, fontWeight: '600', marginBottom: 4 },
-  detailValue: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  label: { fontSize: 11, fontWeight: '600', marginBottom: 4 },
-  bodyText: { fontSize: 14, lineHeight: 20 },
+  detailLabel: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, marginBottom: 4 },
+  detailValue: { fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
+  label: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, marginBottom: 4 },
+  bodyText: { fontSize: FONT_SIZE.base, lineHeight: 20 },
   screenshotPlaceholder: {
     height: 150,
     borderRadius: 12,

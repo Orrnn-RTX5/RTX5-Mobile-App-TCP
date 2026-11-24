@@ -50,6 +50,7 @@ import {
   resolveOrderTicketPriceDecimals,
   roundOrderTicketPrice,
 } from './orderTicketPreviewUtils';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Fixed layout geometry for the mini SVG canvas, right price axis, and draggable trigger pill.
 const CHART_HEIGHT = 166;
@@ -442,15 +443,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     eyebrow: {
       color: T.textSub,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
     },
 
     title: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       marginTop: 4,
     },
 
@@ -464,8 +465,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     typePillText: {
       color: T.accent,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     legendRow: {
@@ -491,8 +492,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     legendText: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     canvasWrap: {
@@ -510,7 +511,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     footerText: {
       marginTop: 10,
       color: T.textMuted,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
     },
   });

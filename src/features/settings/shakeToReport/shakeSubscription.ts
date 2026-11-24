@@ -28,18 +28,37 @@ type Lifecycle = {
 // Minimum quiet window after opening a bug report before another shake can trigger again.
 export const SHAKE_COOLDOWN_MS = 3000;
 
+let cachedPlatformOs: string | null | undefined;
+function detectPlatformOs(): string | null {
+  if (cachedPlatformOs !== undefined) {
+    return cachedPlatformOs;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    cachedPlatformOs = typeof rn?.Platform?.OS === 'string' ? rn.Platform.OS : null;
+  } catch {
+    cachedPlatformOs = null;
+  }
+  return cachedPlatformOs;
+}
+
 /** One foreground-only subscription shared by every app screen. */
-export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now = Date.now }: {
+export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now = Date.now, platform }: {
   loadSensor: () => Promise<ShakeSensor>;
   lifecycle: Lifecycle;
   canOpen: () => boolean;
   onShake: () => void;
   now?: () => number;
+  platform?: string;
 }): () => void {
+  const isIos = (platform ?? detectPlatformOs()) === 'ios';
   const detector = createShakeDetector();
   let sensorSubscription: Subscription | null = null;
   let disposed = false;
-  let foreground = lifecycle.currentState === 'active';
+  let foreground = isIos
+    ? lifecycle.currentState !== 'background'
+    : lifecycle.currentState === 'active';
   let generation = 0;
   let lastOpenedAt = -Infinity;
 
@@ -81,8 +100,12 @@ export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now 
   };
 
   // Pause sensor polling whenever the app leaves the foreground and resume when it returns.
+  // On iOS, ignore brief 'inactive' transitions (alerts, Face ID, Control Center) so
+  // CMMotionManager does not repeatedly tear down and remount.
   const lifecycleSubscription = lifecycle.addEventListener('change', (state) => {
-    const nextForeground = state === 'active';
+    if (!state || state === 'unknown') return;
+    if (isIos && state === 'inactive') return;
+    const nextForeground = isIos ? state !== 'background' : state === 'active';
     if (foreground === nextForeground) return;
     foreground = nextForeground;
     stop();

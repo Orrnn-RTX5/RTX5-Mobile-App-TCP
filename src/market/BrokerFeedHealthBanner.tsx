@@ -77,6 +77,7 @@ import {
 
 // Identity guard ensuring the banner never displays health state left over from a different broker session.
 import { feedHealthStateMatchesIdentity } from './feedHealthState';
+import { FONT_SIZE, FONT_WEIGHT } from '../ui/theme/typography';
 
 // Props accepted by `<BrokerFeedHealthBanner />`.
 type BrokerFeedHealthBannerProps = Readonly<{
@@ -254,13 +255,13 @@ const styles = StyleSheet.create({
   copy: { flex: 1, minWidth: 0 },
 
   // Primary heading line style (12px bold).
-  title: { fontSize: 12, fontWeight: '700' },
+  title: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
 
   // Secondary reason line style (11px medium, 2px below title).
-  reason: { marginTop: 2, fontSize: 11, fontWeight: '500' },
+  reason: { marginTop: 2, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular },
 
   // Tertiary "Last success" timestamp line style (10px, 2px below reason).
-  lastSuccess: { marginTop: 2, fontSize: 10 },
+  lastSuccess: { marginTop: 2, fontSize: FONT_SIZE.micro },
 
   // Outlined pill/rounded-rectangle style for the Retry button.
   retry: {
@@ -271,5 +272,5 @@ const styles = StyleSheet.create({
   },
 
   // Bold 11px label inside the Retry button.
-  retryText: { fontSize: 11, fontWeight: '700' },
+  retryText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium },
 });

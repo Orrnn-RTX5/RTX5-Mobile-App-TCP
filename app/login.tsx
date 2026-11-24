@@ -207,6 +207,7 @@ import { getActiveBrokerSessionProvenance } from '../src/state/activeBrokerSessi
 
 // Import layout math helper that calculates how far the ScrollView should scroll so the focused input stays above the keyboard.
 import { resolveLoginFieldScrollOffset } from '../src/features/settings/loginKeyboardLayout';
+import { FONT_SIZE, FONT_WEIGHT } from '../src/ui/theme/typography';
 
 // Static copy strings and SecureStore key used by the AccountLoginScreen.
 const LOGIN_SCREEN_COPY = {
@@ -2077,8 +2078,8 @@ export function AccountLoginScreen() {
                         pressed && styles.brokerPickerBtnPressed,
                       ]}
                       onPress={handleBrokerPickerPress}
-                      activateOnPressIn
-                      activateOnTouchStart
+                      activateOnPressIn={Platform.OS !== 'ios'}
+                      activateOnTouchStart={Platform.OS !== 'ios'}
                       hitSlop={LOGIN_TOUCH_HIT_SLOP}
                       latencyLabel="login.brokerPicker.open"
                       accessibilityRole="button"
@@ -2229,8 +2230,8 @@ export function AccountLoginScreen() {
                 (pressed || isLoginSubmitDisabled) && styles.loginBtnPressed
               ]}
               onPress={handleLoginPress}
-              activateOnPressIn
-              activateOnTouchStart
+              activateOnPressIn={Platform.OS !== 'ios'}
+              activateOnTouchStart={Platform.OS !== 'ios'}
               disabled={isLoginSubmitDisabled}
               hitSlop={LOGIN_BUTTON_HIT_SLOP}
               pressRetentionOffset={LOGIN_BUTTON_PRESS_RETENTION_OFFSET}
@@ -2399,8 +2400,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       flex: 1,
       minWidth: 0,
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -2424,9 +2425,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Bold 22px hero title ("Sign in to your trading account").
     sectionTitle: {
       color: T.text,
-      fontSize: 22,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 28,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'left',
       letterSpacing: 0,
     },
@@ -2434,9 +2435,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Muted 15px subtitle below the main heading.
     sectionSubtitle: {
       color: T.textSub,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 21,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 12,
     },
 
@@ -2487,9 +2488,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Semi-bold 14px label placed above each input card.
     inputLabel: {
       color: T.text,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 18,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 8,
       backgroundColor: 'transparent',
     },
@@ -2499,9 +2500,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       flex: 1,
       minWidth: 0,
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       lineHeight: 22,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       padding: 0,
       paddingHorizontal: 0,
       margin: 0,
@@ -2556,8 +2557,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Small 12px secondary text line under the Broker ID showing matched broker/region or health check status.
     brokerInlineHint: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 16,
       marginTop: 1,
     },
@@ -2630,8 +2631,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Bold white 11px uppercase initials text inside `brokerAvatarFallback`.
     brokerAvatarInitials: {
       color: '#FFFFFF',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -2650,8 +2651,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     checkboxText: {
       flexShrink: 1,
       color: T.textSub,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       marginLeft: 12,
     },
 
@@ -2683,8 +2684,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       textAlign: 'center',
       flexShrink: 1,
       color: '#ffffff',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -2701,9 +2702,9 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     registerPromptText: {
       textAlign: 'center',
       color: T.textSub,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 20,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Touchable inline button wrapper around "Register an account".
@@ -2726,8 +2727,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     registerAccountText: {
       textAlign: 'center',
       color: secondaryText,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     /* Success / Error Modal */
@@ -2771,15 +2772,15 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // Bold 20px modal heading text.
     successTitle: {
       color: T.text,
-      fontSize: 20,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 8,
     },
 
     // Centered 14px secondary modal description text.
     successDesc: {
       color: T.textSub,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       textAlign: 'center',
       marginBottom: 24,
       lineHeight: 20,
@@ -2797,8 +2798,8 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
     // White 16px semi-bold label inside `successBtn`.
     successBtnText: {
       color: '#fff',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
   });
 }

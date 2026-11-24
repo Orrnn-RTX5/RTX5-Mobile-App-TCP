@@ -18,6 +18,9 @@
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
 
+// Import foreground lifecycle hook so directory/server polling pauses in background.
+import { useAppForeground } from '../hooks/useAppForeground';
+
 // Import broker API fetchers, response types, and typed error classes.
 import {
   getBrokerConfig,
@@ -140,6 +143,7 @@ export function useBrokerConfig(brokerId?: string, enabled?: boolean) {
     // Enable only when an active session exists and `enabled` (or `Boolean(brokerId)`) is true.
     enabled: Boolean(session) && (enabled ?? !!brokerId),
     staleTime: 5 * 60 * 1000,  // 5 minutes — broker config changes rarely
+    refetchIntervalInBackground: false,
 
     // Retry transient network or 5xx errors up to 2 times.
     retry: shouldRetryBrokerConfig,
@@ -155,16 +159,20 @@ export function useBrokerConfig(brokerId?: string, enabled?: boolean) {
  * it for 5 minutes and re-use the same response across mounts.
  */
 export function useBrokerDirectory(enabled: boolean = true) {
+  const appForeground = useAppForeground();
+  const isEnabled = enabled && appForeground;
+
   // Fetch and cache the full broker directory under the shared versioned key.
   // Keep staleTime at 0 with a short focused refresh interval so Super Admin
   // broker logo and directory updates reflect rapidly without restarting the app.
   return useQuery<BrokerDirectoryResult, Error>({
     queryKey: getBrokerDirectoryQueryKey(),
     queryFn: () => getBrokerDirectory(),
-    enabled,
+    enabled: isEnabled,
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: enabled ? 5 * 1000 : false,
+    refetchInterval: isEnabled ? 5 * 1000 : false,
+    refetchIntervalInBackground: false,
 
     // Retry transient network blips so a single bad packet doesn't strand the
     // user on the "Failed to load brokers" screen.
@@ -180,15 +188,19 @@ const selectBrokerServers = (directory: BrokerDirectoryResult): ValidatedBrokerS
 
 /** Backwards-compatible view containing every validated selectable server. */
 export function useBrokerServers(enabled: boolean = true) {
+  const appForeground = useAppForeground();
+  const isEnabled = enabled && appForeground;
+
   // Share the exact same cache entry as `useBrokerDirectory`, projecting `selectableServers` via stable selector.
   return useQuery<BrokerDirectoryResult, Error, ValidatedBrokerServer[]>({
     queryKey: getBrokerDirectoryQueryKey(),
     queryFn: () => getBrokerDirectory(),
     select: selectBrokerServers,
-    enabled,
+    enabled: isEnabled,
     staleTime: 0,
     refetchOnMount: 'always',
-    refetchInterval: enabled ? 5 * 1000 : false,
+    refetchInterval: isEnabled ? 5 * 1000 : false,
+    refetchIntervalInBackground: false,
     retry: shouldRetryBrokerConfig,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),
   });

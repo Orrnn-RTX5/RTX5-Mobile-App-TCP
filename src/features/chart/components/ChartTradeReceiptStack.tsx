@@ -32,6 +32,7 @@ import {
   type ChartTradeQueueEvent,
   type ChartTradeReceiptStackController,
 } from './chartTradeReceiptStackController';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Also offer everything from the controller file here, so screens can import both from one place.
 export * from './chartTradeReceiptStackController';
@@ -454,8 +455,8 @@ const styles = StyleSheet.create({
   symbol: {
     flex: 1,
     minWidth: 0,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.1,
   },
 
@@ -463,15 +464,15 @@ const styles = StyleSheet.create({
   side: {
     width: 36,
     marginLeft: 8,
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
   },
 
   // Lot size, right aligned with digits of equal width.
   volume: {
     width: 42,
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
   },
@@ -486,8 +487,8 @@ const styles = StyleSheet.create({
 
   // Status word, always written in small letters.
   status: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'lowercase',
   },
 });

@@ -20,7 +20,7 @@ import { StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Screen } from '../../ui/components/Screen';
 import { useUserPreferences } from '../../state/userPreferences';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { ThemeColors } from '../../ui/theme/glass';
@@ -192,15 +192,15 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   title: {
     color: isDark ? '#F8FAFC' : '#0F172A',
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: -0.2,
   },
 
   subtitle: {
     color: isDark ? '#94A3B8' : '#64748B',
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 2,
   },
 
@@ -217,8 +217,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
   },
 
   riskPillText: {
-    fontSize: 10,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.5,
   },
 
@@ -233,9 +233,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   text: {
     color: isDark ? '#CBD5E1' : '#334155',
-    fontSize: 13.5,
+    fontSize: FONT_SIZE.md,
     lineHeight: 20,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
     marginBottom: 10,
   },
 
@@ -258,8 +258,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   accept: {
     color: isDark ? '#F1F5F9' : '#0F172A',
-    fontSize: 13.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 19,
     flex: 1,
   },
@@ -280,8 +280,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   buttonText: {
     color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontSize: FONT_SIZE.lg,
   },
 });
 

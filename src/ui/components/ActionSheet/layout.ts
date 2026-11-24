@@ -38,10 +38,12 @@ type LayoutHeightInput = {
   layoutHeight: number;
   instantOpen: boolean;
   hasMeasuredLayout: boolean;
+  platform?: 'android' | 'ios' | string;
 };
 
 type OpenHeightInput = InitialHeightInput & {
   previousHeight: number;
+  platform?: 'android' | 'ios' | string;
 };
 
 type FloorInput = {
@@ -206,6 +208,7 @@ export function resolveActionSheetOpenMeasuredHeight({
   instantOpen,
   screenHeight,
   windowHeight,
+  platform,
 }: OpenHeightInput): number {
   // Compute the baseline height for the current window/screen dimensions.
   const initialHeight = resolveActionSheetInitialMeasuredHeight({
@@ -213,6 +216,12 @@ export function resolveActionSheetOpenMeasuredHeight({
     screenHeight,
     windowHeight,
   });
+
+  // On iOS, always adopt the live visible window height (supports portrait <->
+  // landscape rotation and iPad Split View / Slide Over / Stage Manager resizes).
+  if (platform === 'ios') {
+    return initialHeight;
+  }
 
   // Animated (non-instant) sheets reset cleanly to the current visible window height on every open.
   if (!instantOpen) {
@@ -241,12 +250,20 @@ export function resolveActionSheetMeasuredHeight({
   layoutHeight,
   instantOpen,
   hasMeasuredLayout,
+  platform,
 }: LayoutHeightInput): number {
   const normalizedLayoutHeight = normalizeHeight(layoutHeight);
 
   // Ignore zero/invalid layout measurements.
   if (normalizedLayoutHeight === 0) {
     return previousHeight;
+  }
+
+  // On iOS, follow the actual live layout height so portrait -> landscape
+  // rotation or iPad Split View resizing never stays ratcheted at the taller
+  // previous dimension.
+  if (platform === 'ios') {
+    return normalizedLayoutHeight;
   }
 
   // Android reports a physical screen height before the transparent Modal's

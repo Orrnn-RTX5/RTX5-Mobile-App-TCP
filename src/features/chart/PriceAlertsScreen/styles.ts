@@ -10,6 +10,7 @@
 // StyleSheet builds the style objects; the theme type gives the color names.
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * Builds the styles for the given theme colors and dark mode.
@@ -43,7 +44,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
 
     // Back button area and the centered title.
     headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
-    headerTitle: { flex: 1, fontSize: 17, fontWeight: '500', textAlign: 'center', letterSpacing: 0.2 },
+    headerTitle: { flex: 1, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', letterSpacing: 0.2 },
 
     // Small space at the top of the scrolling content.
     scrollContent: { paddingTop: 8 },
@@ -59,8 +60,8 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     },
 
     sectionTitle: {
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.8,
       color: sectionText,
     },
@@ -87,12 +88,12 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     },
 
     // Field label, and the field text aligned right with even-width digits.
-    fieldLabel: { fontSize: 15, fontWeight: '500', minWidth: 80 },
+    fieldLabel: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium, minWidth: 80 },
     fieldInput: {
       flex: 1,
       textAlign: 'right',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -107,7 +108,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? raisedBg : 'transparent',
     },
 
-    conditionPillText: { fontSize: 13, fontWeight: '700' },
+    conditionPillText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
 
     // Form error row and its text.
     errorRow: {
@@ -118,7 +119,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 10,
     },
 
-    errorText: { fontSize: 13, fontWeight: '500' },
+    errorText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
 
     // The "Set Alert" button (also used for Retry) and its white text.
     createBtn: {
@@ -129,7 +130,7 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'center',
     },
 
-    createBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
+    createBtnText: { color: '#FFFFFF', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.3 },
 
     // Thin line between rows, starting a little in from the left.
     separator: { height: StyleSheet.hairlineWidth, backgroundColor: divider, marginLeft: 16 },
@@ -157,10 +158,10 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     // Text part of a row: symbol line, condition, note, time and the trash button padding.
     alertBody: { flex: 1, gap: 2 },
     alertTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    alertSymbol: { fontSize: 15, fontWeight: '700', letterSpacing: 0.3 },
-    alertCondition: { fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
-    alertMessage: { fontSize: 12, fontWeight: '500' },
-    alertTime: { fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'], marginTop: 2 },
+    alertSymbol: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.3 },
+    alertCondition: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
+    alertMessage: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular },
+    alertTime: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], marginTop: 2 },
     deleteBtn: { padding: 6 },
 
     // The small "Triggered" badge and its upper-case text.
@@ -172,8 +173,8 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
     },
 
     triggeredBadgeText: {
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? T.textDimmed : '#94A3B8',
       textTransform: 'uppercase',
       letterSpacing: 0.5,
@@ -192,8 +193,8 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? cardBg : 'transparent',
     },
 
-    emptyText: { fontSize: 16, fontWeight: '600', marginTop: 4 },
-    emptySubText: { fontSize: 13, fontWeight: '500', textAlign: 'center', paddingHorizontal: 24 },
+    emptyText: { fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.regular, marginTop: 4 },
+    emptySubText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, textAlign: 'center', paddingHorizontal: 24 },
   });
 }
 

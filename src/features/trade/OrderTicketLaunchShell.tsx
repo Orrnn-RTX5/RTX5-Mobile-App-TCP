@@ -19,7 +19,7 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeSymbol } from '../../domain/symbols';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -30,6 +30,7 @@ import { useUserPreferences } from '../../state/userPreferences';
 import { useTranslation } from '../../i18n/useTranslation';
 import { hasDisplayableLiveQuotePrice } from '../quotes/liveQuoteSnapshot';
 import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props controlling which symbol to display, Back handling, and whether live ticks repaint.
 type OrderTicketLaunchShellProps = Readonly<{
@@ -85,7 +86,16 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
       style={[styles.root, { paddingBottom: insets.bottom }]}
       testID="order-ticket-launch-shell"
     >
-      <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: insets.top + 6 },
+          Platform.OS === 'ios' && {
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+          },
+        ]}
+      >
         <FastPressable
           onPress={onBack}
           activateOnPressIn
@@ -110,7 +120,15 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
         </View>
       </View>
 
-      <View style={styles.body}>
+      <View
+        style={[
+          styles.body,
+          Platform.OS === 'ios' && {
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+          },
+        ]}
+      >
         <Text style={styles.sectionTitle}>ORDER TYPE</Text>
         <View style={styles.orderTypeRow}>
           <View style={[styles.orderTypeTab, styles.orderTypeTabActive, { borderColor: buyColor }]}>
@@ -234,8 +252,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     headerSymbol: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
     },
 
@@ -257,8 +275,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     sectionTitle: {
       color: T.textSub,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
       textTransform: 'uppercase',
       marginTop: 10,
@@ -296,8 +314,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     orderTypeText: {
       color: T.textSub,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     orderTypeTextActive: {
@@ -313,8 +331,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     rowLabel: {
       color: T.textSub,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     volumeStepper: {
@@ -347,8 +365,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     volumeNumber: {
       color: T.text,
-      fontSize: 18,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -370,8 +388,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     quickText: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -397,16 +415,16 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     sltpAction: {
       color: T.accent,
-      fontSize: 24,
+      fontSize: FONT_SIZE.hero,
       lineHeight: 28,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.bold,
     },
 
     sltpLabel: {
       flex: 1,
       color: T.textMuted,
-      fontSize: 18,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
       fontVariant: ['tabular-nums'],
     },
@@ -420,8 +438,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     rowValue: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -451,15 +469,15 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     execCta: {
       color: '#FFFFFF',
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0.5,
     },
 
     execLots: {
       color: 'rgba(255,255,255,0.8)',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 2,
       fontVariant: ['tabular-nums'],
     },

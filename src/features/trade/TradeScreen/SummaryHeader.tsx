@@ -9,7 +9,7 @@
  * Memoized so neither half re-renders on every position-row tick.
  */
 import React, { useCallback, useMemo } from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { useShallow } from 'zustand/shallow';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { PositionItem } from '../../../domain/tradingModels';
@@ -68,11 +68,11 @@ const TradeAccountSummaryContext = React.createContext<TradeAccountSummary>(EMPT
 function SummaryMetricRow({ label, currency, value, s, T }: { label: string; currency?: string; value: string; s: TradeScreenStyles; T: ThemeColors }) {
   return (
     <View style={s.summaryMetricRow}>
-      <Text style={[s.summaryMetricLabel, { color: T.textMuted }]}>
+      <Text numberOfLines={1} style={[s.summaryMetricLabel, { color: T.textMuted }]}>
         {label}
         {currency ? <Text style={[s.summaryMetricCurrency, { color: T.textFaint }]}> ({currency})</Text> : null}
       </Text>
-      <Text style={[s.summaryMetricValue, { color: T.text }]}>{value}</Text>
+      <Text numberOfLines={1} style={[s.summaryMetricValue, { color: T.text }]}>{value}</Text>
     </View>
   );
 }
@@ -116,12 +116,22 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
         {/* Keep the headline independent of detailsVisible: tapping this row
             collapses only the account breakdown, while live P/L stays visible. */}
         <View style={s.summaryHeadlineRow}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76} style={[s.summaryHeadlineLabel, { color: T.textSub }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit={typeof Platform === 'undefined' || Platform.OS !== 'ios'}
+            minimumFontScale={0.76}
+            style={[s.summaryHeadlineLabel, { color: T.textSub }]}
+          >
             {t('Floating Profit/Loss')}
           </Text>
           <View style={s.summaryHeadlineRight}>
             {hasOpenPositions ? (
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[s.summaryHeadlineValue, { color: safeFloating >= 0 ? T.up : T.down }]}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit={typeof Platform === 'undefined' || Platform.OS !== 'ios'}
+                minimumFontScale={0.72}
+                style={[s.summaryHeadlineValue, { color: safeFloating >= 0 ? T.up : T.down }]}
+              >
                 {fmt.pnlPrecise(safeFloating)} {accountCurrency}
               </Text>
             ) : null}
@@ -311,8 +321,7 @@ export const TradeSummaryDetailsHeader = React.memo(({
             disabled={bulkDisabled}
             accessibilityState={{ disabled: bulkDisabled }}
             onPress={onBulkPress}
-            activateOnPressIn
-            activateOnTouchStart
+            activateOnTouchStart={false}
             unstable_pressDelay={0}
             style={({ pressed }) => [
               s.bulkButton,
@@ -349,7 +358,7 @@ export const TradeSummaryDetailsHeader = React.memo(({
           </View>
           <FastPressable latencyLabel="trade.bulk.open" accessibilityRole="button" accessibilityLabel={t('Position bulk options')}
             disabled={bulkDisabled} accessibilityState={{ disabled: bulkDisabled }}
-            onPress={onBulkPress} activateOnPressIn activateOnTouchStart unstable_pressDelay={0}
+            onPress={onBulkPress} activateOnTouchStart={false} unstable_pressDelay={0}
             style={({ pressed }) => [s.bulkButton, { borderColor: T.border, backgroundColor: T.glass1, opacity: bulkDisabled ? 0.45 : 1 }, pressed && !bulkDisabled && { backgroundColor: T.glass3 }]}>
             <Text style={[s.bulkButtonText, { color: T.textMuted }]}>{t('Bulk')}</Text>
           </FastPressable>
@@ -604,6 +613,7 @@ export const TradeSummaryHeader = React.memo(({ positions, hydratedLogin, resolv
     resolvedLogin,
     active,
     restAccountSummary,
+    quoteCommitIntervalMs: Platform.OS === 'ios' ? 100 : 0,
   });
 
   return (

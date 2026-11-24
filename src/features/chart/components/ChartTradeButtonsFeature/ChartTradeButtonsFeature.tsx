@@ -877,8 +877,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           disabled={tradeButtonDisabled}
           accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('sell') }}
           onPress={tradeButtonDisabled ? undefined : () => handleTrade('sell')}
-          activateOnPressIn
-          activateOnTouchStart
+          activateOnPressIn={Platform.OS !== 'ios'}
+          activateOnTouchStart={Platform.OS !== 'ios'}
           unstable_pressDelay={0}
           latencyLabel="chart.trade.sell.market"
           accessibilityRole="button"
@@ -903,8 +903,8 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           disabled={tradeButtonDisabled}
           accessibilityState={{ disabled: tradeButtonDisabled, busy: isChartTradeActionBusy('buy') }}
           onPress={tradeButtonDisabled ? undefined : () => handleTrade('buy')}
-          activateOnPressIn
-          activateOnTouchStart
+          activateOnPressIn={Platform.OS !== 'ios'}
+          activateOnTouchStart={Platform.OS !== 'ios'}
           unstable_pressDelay={0}
           latencyLabel="chart.trade.buy.market"
           accessibilityRole="button"

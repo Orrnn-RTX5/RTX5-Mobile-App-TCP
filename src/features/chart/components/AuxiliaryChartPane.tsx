@@ -35,6 +35,7 @@ import { useShallow } from 'zustand/shallow';
 import type { PositionItem } from '../../../domain/tradingModels';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { useInstrumentMeta } from '../../../query/instruments';
+import { useAppForeground } from '../../../hooks/useAppForeground';
 import { useMarketStatus } from '../../../query/marketStatus';
 import { useActiveBrokerQuerySession } from '../../../query/authenticatedQueryScope';
 import { resolveChartMarketSessionPolicy } from '../../../market/chartMarketSessionPolicy';
@@ -67,6 +68,7 @@ import {
 import { ChartSymbolHeaderOverlay } from './ChartSymbolHeaderOverlay';
 import { COMPACT_TRADE_FOOTER_ROW_HEIGHT } from './ChartTradeButtonsFeature/styles';
 import { CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH } from '../ChartScreen.constants';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Redraw the live price at most about 30 times per second. Fast enough to look live, slow enough
 // that two chart windows do not overload the phone.
@@ -243,7 +245,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   paneId,
   symbol,
   timeframe,
-  isScreenFocused,
+  isScreenFocused: isRouteFocused,
   isDark,
 
   // Default values for props the parent may leave out.
@@ -273,6 +275,11 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   onIncreaseLot,
   renderTradeRow,
 }: AuxiliaryChartPaneProps) {
+  // Pause split-pane quote/status subscriptions and countdowns while backgrounded.
+  const appForeground = useAppForeground();
+  const paneRuntimeActive = isRouteFocused && appForeground;
+  const isScreenFocused = paneRuntimeActive;
+
   // Pick the dark or light color set of the app.
   const theme = isDark ? GDark : GLight;
 
@@ -595,10 +602,10 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
         onLayout={handleChartSurfaceLayout}
         testID={`${testID}-surface`}
       >
-        {/* While the screen is focused, draw the live chart in its WebView. */}
+        {/* While the screen is focused, keep the live chart WebView mounted and pause runtime work while backgrounded. */}
         {/* Keep the pane-local type unchanged. The shared preview owns the
             Area gradient and the Renko history transformation. */}
-        {isScreenFocused ? (
+        {isRouteFocused ? (
           // The live chart for this pane. Most props pass on the user's chart settings (colors,
           // chart type, volume pane, auto scale, drawings, lines).
           <LiveChartPreviewNative
@@ -610,8 +617,8 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             isDark={isDark}
             chartType={chartVisualType}
 
-            // Keep this chart running; the hidden case is handled by the other branch below.
-            active
+            // Pause live subscriptions and WebView injections while the app is backgrounded.
+            active={paneRuntimeActive}
             commitIntervalMs={density.candleCommitIntervalMs}
             maxCandles={density.maxCandles}
 
@@ -913,9 +920,9 @@ const styles = StyleSheet.create({
     top: 2,
     left: 5,
     color: '#FFFFFF',
-    fontSize: 8,
+    fontSize: FONT_SIZE.nano,
     lineHeight: 10,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.2,
   },
 
@@ -924,9 +931,9 @@ const styles = StyleSheet.create({
   priceText: {
     width: '100%',
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: FONT_SIZE.lg,
     lineHeight: 20,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
     includeFontPadding: false,
@@ -934,7 +941,7 @@ const styles = StyleSheet.create({
 
   // Smaller price text for narrow panes.
   compactPriceText: {
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     lineHeight: 17,
   },
 
@@ -964,9 +971,9 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     alignSelf: 'center',
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
     lineHeight: 18,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
     includeFontPadding: false,
@@ -974,7 +981,7 @@ const styles = StyleSheet.create({
 
   // Smaller lot text for narrow panes.
   compactLotText: {
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 15,
   },
 });

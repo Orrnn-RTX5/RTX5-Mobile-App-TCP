@@ -27,8 +27,8 @@
 // Import React Native's StyleSheet API to compile static UI styles.
 import { StyleSheet } from 'react-native';
 
-// Import shared spacing tokens (`sm`, `md`, etc.) from the design system.
-import { spacing } from '../../theme/index';
+// Import shared spacing and global typography tokens from the design system.
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TABULAR_NUMS, TEXT_METRICS, TYPE, spacing } from '../../theme/index';
 
 // Compiled StyleSheet shared by `TradePositionRow.tsx` and `OverlayActions.tsx`.
 export const tradePositionRowStyles = StyleSheet.create({
@@ -155,37 +155,19 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Muted `#ticketId` label rendered at the top of the left column.
   ticketId: {
-    // Compact 11px font size for the position ticket number.
-    fontSize: 11,
-
-    // Medium (500) font weight.
-    fontWeight: '500',
-
-    // Fixed-width tabular numerals so ticket digits align cleanly across rows.
-    fontVariant: ['tabular-nums'],
-
-    // Zero extra letter spacing.
-    letterSpacing: 0,
-
-    // In-flow (not absolute) so it shares the left column edge with symbol/price.
+    // Compact 11px regular weight for subtle position ticket metadata.
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
     textAlign: 'left',
   },
 
   // Primary instrument symbol text (e.g., "EURUSD", "BTCUSD").
   symbol: {
-    // Prominent 16px font size for the trading symbol.
-    fontSize: 16,
-
-    // Semi-bold (600) weight so the symbol is the primary visual anchor.
-    fontWeight: '600',
-
-    // Always display symbols in uppercase letters.
+    ...TYPE.symbol,
     textTransform: 'uppercase',
-
-    // Tight 0px letter spacing.
-    letterSpacing: 0,
-
-    // Allow the symbol text to shrink/truncate if the row is narrow.
     flexShrink: 1,
   },
 
@@ -206,53 +188,25 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Label text inside `sideBadge` ("buy" or "sell").
   sideText: {
-    // Compact 11px badge font size.
-    fontSize: 11,
-
-    // Semi-bold (600) weight for clear legibility against the tinted pill.
-    fontWeight: '600',
-
-    // Render side label in lowercase ("buy" / "sell") matching MT5 style.
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     textTransform: 'lowercase',
-
-    // Zero letter spacing.
-    letterSpacing: 0,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
   },
 
   // Position lot size text (e.g., "0.10") shown next to the `buy`/`sell` badge.
   volume: {
-    // 13px font size for lot volume.
-    fontSize: 13,
-
-    // Medium (500) font weight.
-    fontWeight: '500',
-
-    // Keep the volume number from shrinking or truncating.
+    ...TYPE.dataValue,
     flexShrink: 0,
   },
 
   // Live floating Profit/Loss readout on the top-right of the card (e.g., "+12.50 USD").
   pnl: {
-    // Reserve at least 110px width so live tick updates don't jitter adjacent layout.
     minWidth: 110,
-
-    // Cap width at 140px (`adjustsFontSizeToFit` scales down very large P/L strings).
     maxWidth: 140,
-
-    // Right-align the P/L value against the card's right edge.
     textAlign: 'right',
-
-    // 16px font size matching the symbol's visual weight.
-    fontSize: 16,
-
-    // Semi-bold (600) weight so profit/loss stands out clearly.
-    fontWeight: '600',
-
-    // Zero extra letter spacing.
-    letterSpacing: 0,
-
-    // Monospaced digit widths so rapidly ticking P/L decimals never shift horizontally.
-    fontVariant: ['tabular-nums'],
+    ...TYPE.price,
   },
 
   // Optional standalone price row layout helper.
@@ -290,16 +244,7 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Typography for both `openPrice` and `livePrice` in the `openPrice -> livePrice` line.
   price: {
-    // 13px font size for prices.
-    fontSize: 13,
-
-    // Medium (500) font weight.
-    fontWeight: '500',
-
-    // Tabular numerals prevent horizontal jitter as `livePrice` ticks.
-    fontVariant: ['tabular-nums'],
-
-    // Prevent price numbers from being squeezed.
+    ...TYPE.dataValue,
     flexShrink: 0,
   },
 
@@ -314,19 +259,9 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Broker open timestamp displayed below the P/L value in the right column.
   dateRight: {
-    // 12px secondary font size.
-    fontSize: 12,
-
-    // Medium (500) font weight.
-    fontWeight: '500',
-
-    // Right-align timestamp under the P/L readout.
+    ...TYPE.caption,
     textAlign: 'right',
-
-    // Tabular numerals for date and time digits.
-    fontVariant: ['tabular-nums'],
-
-    // 4px vertical gap below the P/L text.
+    fontVariant: TABULAR_NUMS,
     marginTop: 4,
   },
 
@@ -386,17 +321,11 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Typography for the inline `SL <price>` and `TP <price>` pill labels.
   slTpText: {
-    // Compact 11px font size.
-    fontSize: 11,
-
-    // Semi-bold (600) weight.
-    fontWeight: '600',
-
-    // Tabular numerals for price alignment.
-    fontVariant: ['tabular-nums'],
-
-    // Zero letter spacing.
-    letterSpacing: 0,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
   },
 
   /* ── Expanded Details ── */
@@ -440,32 +369,17 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Uppercase muted caption above each expanded metric (e.g., "LIMITS", "OPEN", "SWAP", "TICKET").
   detailLabel: {
-    // Compact 10px caption font size.
-    fontSize: 10,
-
-    // Semi-bold (600) weight.
-    fontWeight: '600',
-
-    // Zero letter spacing.
-    letterSpacing: 0,
-
-    // Render all metric labels in uppercase.
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.caps,
     textTransform: 'uppercase',
-
-    // 2px gap between the uppercase label and its value below.
+    ...TEXT_METRICS,
     marginBottom: 2,
   },
 
   // Primary value text inside each expanded detail cell.
   detailValue: {
-    // 13px value font size.
-    fontSize: 13,
-
-    // Semi-bold (600) weight.
-    fontWeight: '600',
-
-    // Tabular numerals so numeric values align cleanly.
-    fontVariant: ['tabular-nums'],
+    ...TYPE.dataValue,
   },
 
   // Line-height override for the tappable `Limits` (`SL ... / TP ...`) value in the expanded grid so 2-line wrapping stays legible.
@@ -511,10 +425,7 @@ export const tradePositionRowStyles = StyleSheet.create({
 
   // Icon style inside `modBadge`.
   modBadgeIcon: {
-    // 12px icon size.
-    fontSize: 12,
-
-    // Muted gray icon color.
+    fontSize: FONT_SIZE.sm,
     color: 'rgba(150,150,150,0.8)',
   },
 
@@ -532,8 +443,9 @@ export const tradePositionRowStyles = StyleSheet.create({
     // Anchor to the right edge of the card (`translateX` slides it in and out).
     right: 0,
 
-    // Fixed 270px drawer width (fits up to six 44px button containers + 4px left padding).
+    // Fixed 270px drawer width clamped to card width on narrow/split screens (fits up to six 44px button containers + 4px left padding).
     width: 270,
+    maxWidth: '100%',
 
     // Lay out circular action buttons in a horizontal row.
     flexDirection: 'row',
@@ -550,17 +462,17 @@ export const tradePositionRowStyles = StyleSheet.create({
     // 1px vertical border on the left edge of the swipe drawer.
     borderLeftWidth: 1,
 
-    // Leftward drop-shadow casting onto the underlying card content.
+    // Zero iOS CoreAnimation shadow rasterization overhead while keeping Android elevation intact.
     shadowColor: '#000',
 
-    // Cast shadow 4px to the left.
+    // Zero shadow offset on iOS.
     shadowOffset: { width: -4, height: 0 },
 
-    // 10% shadow opacity on iOS.
-    shadowOpacity: 0.1,
+    // Zero shadow opacity on iOS so scrolling active rows avoids CoreAnimation shadow passes.
+    shadowOpacity: 0,
 
-    // 8px shadow blur radius.
-    shadowRadius: 8,
+    // Zero shadow blur radius on iOS.
+    shadowRadius: 0,
 
     // 4dp elevation on Android.
     elevation: 4,
@@ -601,21 +513,18 @@ export const tradePositionRowStyles = StyleSheet.create({
     // 1px circular border around the button.
     borderWidth: 1,
 
-    // Subtle downward shadow under each circular button.
+    // Zero iOS CoreAnimation shadow rasterization overhead while keeping Android elevation intact.
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
+    shadowOpacity: 0,
+    shadowRadius: 0,
     elevation: 2,
   },
 
   // Visual press feedback applied to a drawer button while the user's finger is down.
   actionBtnPressed: {
-    // Dim button to 82% opacity while pressed.
+    // Dim button to 82% opacity while pressed (no scale shrink artifact during swipe-back).
     opacity: 0.82,
-
-    // Subtle 4% scale-down tactile press effect.
-    transform: [{ scale: 0.96 }],
   },
 
   // Visual disabled state applied to all drawer buttons during the 320ms post-action lock window.

@@ -48,6 +48,9 @@
         "MARKET_SYMBOLS": "EURUSD,GBPUSD,USDJPY,XAUUSD,BTCUSD",
         "DEFAULT_SYMBOL": "XAUUSD",
         "API_TIMEOUT_MS": "8000"
+      },
+      "ios": {
+        "image": "latest"
       }
     },
     "preview": {
@@ -96,7 +99,8 @@
         "RELEASE_CHANNEL": "yoforex-rtx5"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       },
       "android": {
         "buildType": "apk"
@@ -147,7 +151,8 @@
         "API_TIMEOUT_MS": "8000"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       },
       "android": {
         "buildType": "apk"
@@ -200,7 +205,8 @@
         "RELEASE_CHANNEL": "yoforex-rtx5"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       },
       "android": {
         "buildType": "app-bundle"
@@ -253,7 +259,8 @@
         "RELEASE_CHANNEL": "yoforex-rtx5"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       },
       "android": {
         "buildType": "apk"
@@ -306,7 +313,8 @@
         "API_TIMEOUT_MS": "8000"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       },
       "android": {
         "buildType": "app-bundle"
@@ -359,7 +367,8 @@
         "API_TIMEOUT_MS": "8000"
       },
       "ios": {
-        "simulator": false
+        "simulator": false,
+        "image": "latest"
       },
       "android": {
         "buildType": "apk"

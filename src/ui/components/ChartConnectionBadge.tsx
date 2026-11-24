@@ -20,14 +20,18 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
 import { FastPressable as Pressable } from './FastPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppForeground } from '../../hooks/useAppForeground';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
 import { performConnectionNetworkRescan } from '../../services/connectionNetworkRescan';
@@ -43,6 +47,7 @@ import {
 import { useTheme } from '../theme/useTheme';
 import { MODAL_SUPPORTED_ORIENTATIONS } from '../overlayModalProps';
 import { FastPressable } from './FastPressable';
+import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
 export interface ChartConnectionBadgeProps {
   /** Must be `true` only while the owning screen (Quotes or Chart) is focused. */
@@ -73,13 +78,16 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { t } = useTranslation();
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const appForeground = useAppForeground();
+  const isLiveActive = active && appForeground;
 
-  // Activate battery-safe 3s `/api/tcp-client/status` polling + NetInfo/AppState only while focused.
-  useTcpStatusPoller({ enabled: active });
+  // Activate battery-safe 3s `/api/tcp-client/status` polling + NetInfo/AppState only while focused and foregrounded.
+  useTcpStatusPoller({ enabled: isLiveActive });
 
   const connectionState = useConnectionTelemetryStore((s) => s.connectionState);
   const isStale = useConnectionTelemetryStore((s) => s.isStale);
@@ -92,11 +100,17 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
 
   const tradeApiState = explicitTradeApiState ?? storeTradeApiState;
 
-  // 1-second local tick strictly inside this tiny memoized component while active
-  // so expired TCP (>15s) or WS (>60s) samples cleanly clear without touching the chart.
+  // Close the details sheet whenever the owning screen blurs.
   useEffect(() => {
     if (!active) {
       setSheetOpen(false);
+    }
+  }, [active]);
+
+  // 1-second local tick strictly inside this tiny memoized component while active and foregrounded
+  // so expired TCP (>15s) or WS (>60s) samples cleanly clear without touching the chart.
+  useEffect(() => {
+    if (!isLiveActive) {
       return;
     }
 
@@ -105,7 +119,7 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
       setNow(Date.now());
     }, 1_000);
     return () => clearInterval(id);
-  }, [active]);
+  }, [isLiveActive]);
 
   const { latencyMs, wireRttMs, wsLatencyMs } = useMemo(
     () =>
@@ -216,104 +230,120 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
                 borderColor: sheetBorder,
                 paddingBottom: Math.max(insets.bottom, 16) + 8,
               },
+              Platform.OS === 'ios' && {
+                width: '100%',
+                maxWidth: 520,
+                alignSelf: 'center',
+                maxHeight: Math.max(220, windowHeight - insets.top - 24),
+                paddingLeft: 16 + insets.left,
+                paddingRight: 16 + insets.right,
+              },
             ]}
             onPress={() => {}}
           >
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetTitleGroup}>
-                <View style={[styles.dotLarge, { backgroundColor: visual.dotColor }]} />
-                <Text style={[styles.sheetTitle, { color: titleColor }]}>
-                  {t('Connection Details')}
-                </Text>
-              </View>
-              <Pressable
-                onPress={handleCloseSheet}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel={t('Close')}
-              >
-                <Ionicons name="close" size={20} color={T.textMuted} />
-              </Pressable>
-            </View>
-
-            <View style={styles.row}>
-              <Text style={[styles.label, { color: labelColor }]}>{t('Status')}</Text>
-              <Text style={[styles.value, { color: visual.dotColor }]}>
-                {visual.statusDetailLabel}
-              </Text>
-            </View>
-
-            {brokerLabel ? (
-              <View style={styles.row}>
-                <Text style={[styles.label, { color: labelColor }]}>{t('Broker')}</Text>
-                <Text style={[styles.monoValue, { color: monoColor }]} numberOfLines={1}>
-                  {brokerLabel}
-                </Text>
-              </View>
-            ) : null}
-
-            {tcpStatus?.target_tcp ? (
-              <View style={styles.row}>
-                <Text style={[styles.label, { color: labelColor }]}>
-                  {t('Broker TCP Server')}
-                </Text>
-                <Text style={[styles.monoValue, { color: monoColor }]}>
-                  {tcpStatus.target_tcp}
-                </Text>
-              </View>
-            ) : null}
-
-            <View style={styles.row}>
-              <Text style={[styles.label, { color: labelColor }]}>{t('Trade API')}</Text>
-              <Text style={[styles.monoValue, { color: monoColor }]}>
-                {tradeApiState === 'error' ? 'REST error' : tradeApiState}
-              </Text>
-            </View>
-
-            <View style={styles.row}>
-              <Text style={[styles.label, { color: labelColor }]}>{t('Account Stream')}</Text>
-              <Text style={[styles.monoValue, { color: monoColor }]}>
-                {connectionState === 'connected' ? accountStreamState : 'polling'}
-              </Text>
-            </View>
-
-            {wireRttMs !== null && wsLatencyMs !== null ? (
-              <>
-                <View style={styles.row}>
-                  <Text style={[styles.label, { color: labelColor }]}>
-                    Broker Wire RTT (Server ↔ :4443)
-                  </Text>
-                  <Text style={[styles.monoValue, { color: monoColor }]}>
-                    {wireRttMs.toFixed(2)} ms
-                  </Text>
-                </View>
-                <View style={styles.row}>
-                  <Text style={[styles.label, { color: labelColor }]}>
-                    Device Network RTT (Phone ↔ Server)
-                  </Text>
-                  <Text style={[styles.monoValue, { color: monoColor }]}>
-                    {wsLatencyMs.toFixed(2)} ms
-                  </Text>
-                </View>
-              </>
-            ) : null}
-
-            <View style={[styles.rttFooter, { backgroundColor: rttFooterBg }]}>
-              <Text style={[styles.rttFooterText, { color: visual.rttColor }]}>
-                {formatDetailedRtt(latencyMs)}
-              </Text>
-            </View>
-
-            <FastPressable
-              style={styles.rescanBtn}
-              onPress={handleRescan}
-              latencyLabel="connection.rttBadge.rescan"
-              accessibilityRole="button"
-              accessibilityLabel={t('Network Rescan')}
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+              contentContainerStyle={styles.sheetScrollContent}
             >
-              <Ionicons name="refresh-outline" size={15} color="#FFFFFF" />
-              <Text style={styles.rescanBtnText}>{t('Network Rescan')}</Text>
-            </FastPressable>
+              <View style={styles.sheetHeader}>
+                <View style={styles.sheetTitleGroup}>
+                  <View style={[styles.dotLarge, { backgroundColor: visual.dotColor }]} />
+                  <Text style={[styles.sheetTitle, { color: titleColor }]}>
+                    {t('Connection Details')}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={handleCloseSheet}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Close')}
+                >
+                  <Ionicons name="close" size={20} color={T.textMuted} />
+                </Pressable>
+              </View>
+
+              <View style={styles.row}>
+                <Text style={[styles.label, { color: labelColor }]}>{t('Status')}</Text>
+                <Text style={[styles.value, { color: visual.dotColor }]}>
+                  {visual.statusDetailLabel}
+                </Text>
+              </View>
+
+              {brokerLabel ? (
+                <View style={styles.row}>
+                  <Text style={[styles.label, { color: labelColor }]}>{t('Broker')}</Text>
+                  <Text style={[styles.monoValue, { color: monoColor }]} numberOfLines={1}>
+                    {brokerLabel}
+                  </Text>
+                </View>
+              ) : null}
+
+              {tcpStatus?.target_tcp ? (
+                <View style={styles.row}>
+                  <Text style={[styles.label, { color: labelColor }]}>
+                    {t('Broker TCP Server')}
+                  </Text>
+                  <Text style={[styles.monoValue, { color: monoColor }]}>
+                    {tcpStatus.target_tcp}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.row}>
+                <Text style={[styles.label, { color: labelColor }]}>{t('Trade API')}</Text>
+                <Text style={[styles.monoValue, { color: monoColor }]}>
+                  {tradeApiState === 'error' ? 'REST error' : tradeApiState}
+                </Text>
+              </View>
+
+              <View style={styles.row}>
+                <Text style={[styles.label, { color: labelColor }]}>{t('Account Stream')}</Text>
+                <Text style={[styles.monoValue, { color: monoColor }]}>
+                  {connectionState === 'connected' ? accountStreamState : 'polling'}
+                </Text>
+              </View>
+
+              {wireRttMs !== null && wsLatencyMs !== null ? (
+                <>
+                  <View style={styles.row}>
+                    <Text style={[styles.label, { color: labelColor }]}>
+                      Broker Wire RTT (Server ↔ :4443)
+                    </Text>
+                    <Text style={[styles.monoValue, { color: monoColor }]}>
+                      {wireRttMs.toFixed(2)} ms
+                    </Text>
+                  </View>
+                  <View style={styles.row}>
+                    <Text style={[styles.label, { color: labelColor }]}>
+                      Device Network RTT (Phone ↔ Server)
+                    </Text>
+                    <Text style={[styles.monoValue, { color: monoColor }]}>
+                      {wsLatencyMs.toFixed(2)} ms
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+
+              <View style={[styles.rttFooter, { backgroundColor: rttFooterBg }]}>
+                <Text style={[styles.rttFooterText, { color: visual.rttColor }]}>
+                  {formatDetailedRtt(latencyMs)}
+                </Text>
+              </View>
+
+              <FastPressable
+                style={styles.rescanBtn}
+                onPress={handleRescan}
+                latencyLabel="connection.rttBadge.rescan"
+                accessibilityRole="button"
+                accessibilityLabel={t('Network Rescan')}
+              >
+                <Ionicons name="refresh-outline" size={15} color="#FFFFFF" />
+                <Text style={styles.rescanBtnText}>{t('Network Rescan')}</Text>
+              </FastPressable>
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -348,13 +378,13 @@ const styles = StyleSheet.create({
     borderRadius: 4.5,
   },
   pillText: {
-    fontSize: 11.5,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 15,
-    fontWeight: '600',
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
   },
   pillTextCompact: {
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 14,
   },
   backdrop: {
@@ -367,6 +397,8 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
     borderWidth: 1,
     padding: 16,
+  },
+  sheetScrollContent: {
     gap: 10,
   },
   sheetHeader: {
@@ -381,8 +413,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sheetTitle: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.medium,
   },
   row: {
     flexDirection: 'row',
@@ -391,17 +423,17 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   label: {
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     flexShrink: 1,
   },
   value: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
   },
   monoValue: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
     textAlign: 'right',
@@ -413,8 +445,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   rttFooterText: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
   },
   rescanBtn: {
@@ -429,7 +461,7 @@ const styles = StyleSheet.create({
   },
   rescanBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 });

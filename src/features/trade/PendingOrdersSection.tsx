@@ -26,7 +26,8 @@
 //    read-only mode.
 // =============================================================================
 
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
+import * as React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -36,7 +37,7 @@ import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
 import { useLiveQuoteSnapshot, useLiveQuoteSubscription } from '../quotes/useLiveQuotes';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FastPressable } from '../../ui/components/FastPressable';
-import { spacing } from '../../ui/theme';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme';
 import { useUIState, type ActionSheetConfig } from '../../state/uiState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { runImmediateAction } from '../../utils/actionLatency';
@@ -71,11 +72,18 @@ function formatPendingPrice(value: number | string | null | undefined): string {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : String(numeric);
 }
 
+const memoizeComponent = <P extends object>(
+  component: (props: P) => React.ReactElement | null,
+): React.ComponentType<P> =>
+  typeof (React as { memo?: typeof React.memo }).memo === 'function'
+    ? (React as { memo: typeof React.memo }).memo(component)
+    : component;
+
 /**
  * Renders a single professional Pending Order card in the Trade screen list.
  * Tapping the card navigates to the Pending Order detail/modify screen.
  */
-function PendingOrderRow({ order, active, namespace }: { order: PendingOrderReadModel; active: boolean; namespace: string }) {
+function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrderReadModel; active: boolean; namespace: string }) {
   // Read active Light/Dark theme tokens and translation helper.
   const T = useTheme();
   const { t } = useTranslation();
@@ -122,17 +130,20 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
   const hasTp = typeof order.tp === 'number' && Number.isFinite(order.tp) && order.tp > 0;
   const hasStopLimit = typeof order.priceLimit === 'number' && Number.isFinite(order.priceLimit) && order.priceLimit > 0;
 
+  const handlePress = useCallback(() => {
+    router.push({
+      pathname: '/trade/pending-order',
+      params: { ticket: String(order.ticket), accountScope: namespace },
+    });
+  }, [namespace, order.ticket]);
+
   return (
     <FastPressable
       accessibilityRole="button"
       accessibilityLabel={`Pending order ${order.ticket}, ${order.type.replace(/_/g, ' ')}, ${order.symbol}`}
       accessibilityHint={investorReadOnly ? t('View pending order details') : t('Modify or cancel this pending order')}
-      onPress={() =>
-        router.push({
-          pathname: '/trade/pending-order',
-          params: { ticket: String(order.ticket), accountScope: namespace },
-        })
-      }
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+      onPress={handlePress}
 
       // Static card surface without drop-shadow or press-fill flash when tapped.
       style={[
@@ -171,7 +182,7 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
           <View style={styles.priceProgressionRow}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit
+              adjustsFontSizeToFit={Platform.OS !== 'ios'}
               minimumFontScale={0.75}
               style={[styles.orderPriceText, { color: T.text }]}
             >
@@ -180,7 +191,7 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
             <Ionicons name="arrow-forward-outline" size={13} color={T.textMuted} style={styles.priceArrow} />
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit
+              adjustsFontSizeToFit={Platform.OS !== 'ios'}
               minimumFontScale={0.75}
               style={[styles.livePriceText, { color: T.textSub }]}
             >
@@ -260,6 +271,8 @@ function PendingOrderRow({ order, active, namespace }: { order: PendingOrderRead
     </FastPressable>
   );
 }
+
+export const PendingOrderRow = memoizeComponent(PendingOrderRowInner);
 
 /**
  * Renders the complete Pending Orders section, including:
@@ -350,7 +363,7 @@ export function PendingOrdersSection({
         </View>
         {!investorReadOnly ? <FastPressable accessibilityRole="button" accessibilityLabel="Pending order bulk options"
           disabled={!active || data.length === 0} accessibilityState={{ disabled: !active || data.length === 0 }}
-          activateOnPressIn activateOnTouchStart latencyLabel="trade.pendingBulk.open"
+          latencyLabel="trade.pendingBulk.open"
           onPress={showBulkSheet}
           style={({ pressed }) => [styles.bulkButton, { borderColor: T.border, backgroundColor: pressed ? T.glass3 : T.glass1, opacity: active && data.length ? 1 : 0.45 }]}>
           <Text style={[styles.bulkButtonText, { color: T.textMuted }]}>{t('Bulk')}</Text>
@@ -393,10 +406,10 @@ const styles = StyleSheet.create({
   },
 
   headingText: { flex: 1, minWidth: 0 },
-  title: { fontWeight: '600', fontSize: 19 },
-  sectionMeta: { marginTop: 2, fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  title: { fontWeight: FONT_WEIGHT.medium, fontSize: FONT_SIZE.title },
+  sectionMeta: { marginTop: 2, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
   bulkButton: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1 },
-  bulkButtonText: { fontSize: 11, fontWeight: '600', letterSpacing: 0, textTransform: 'uppercase' },
+  bulkButtonText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0, textTransform: 'uppercase' },
 
   // Outer Pending Order card shell — matches `TradePositionRow` geometry with zero tap shadow.
   orderRow: {
@@ -428,8 +441,8 @@ const styles = StyleSheet.create({
 
   // Ticket number (#ticket) at the top-left of the card.
   ticket: {
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
     letterSpacing: 0,
   },
@@ -446,8 +459,8 @@ const styles = StyleSheet.create({
 
   // Primary uppercase instrument symbol text.
   symbol: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0,
     flexShrink: 1,
   },
@@ -462,16 +475,16 @@ const styles = StyleSheet.create({
 
   // Text inside `sideBadge`.
   sideText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'lowercase',
     letterSpacing: 0,
   },
 
   // Lot volume readout next to the order-type badge.
   volume: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
@@ -487,8 +500,8 @@ const styles = StyleSheet.create({
 
   // Target order trigger price (bold tabular numerals).
   orderPriceText: {
-    fontSize: 13.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
@@ -501,16 +514,16 @@ const styles = StyleSheet.create({
 
   // Current live Ask/Bid price.
   livePriceText: {
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
 
   // Small "(Ask)" or "(Bid)" label next to the live price.
   marketSideHint: {
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     flexShrink: 0,
   },
 
@@ -542,8 +555,8 @@ const styles = StyleSheet.create({
 
   // "Pending" label inside the status pill.
   statusText: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.2,
   },
 
@@ -557,8 +570,8 @@ const styles = StyleSheet.create({
 
   // Expiry text ("GTC" or formatted timestamp).
   expiryText: {
-    fontSize: 11.5,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
     maxWidth: 130,
   },
@@ -590,16 +603,16 @@ const styles = StyleSheet.create({
 
   // Uppercase muted label for SL / TP / Stop Limit.
   detailLabel: {
-    fontSize: 10.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'uppercase',
     letterSpacing: 0,
   },
 
   // Numeric value for SL / TP / Stop Limit in tabular numerals.
   detailValue: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
   },
@@ -616,11 +629,11 @@ const styles = StyleSheet.create({
     gap: 10,
   },
 
-  errorText: { flex: 1, fontSize: 13, lineHeight: 19 },
+  errorText: { flex: 1, fontSize: FONT_SIZE.md, lineHeight: 19 },
 
   // Empty state container when there are no pending orders.
   emptyState: { paddingHorizontal: spacing.md, paddingVertical: 32, alignItems: 'center', gap: 8 },
-  emptyTitle: { fontSize: 15, fontWeight: '600' },
-  emptySubtitle: { fontSize: 12, textAlign: 'center' },
+  emptyTitle: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold },
+  emptySubtitle: { fontSize: FONT_SIZE.sm, textAlign: 'center' },
 });
 

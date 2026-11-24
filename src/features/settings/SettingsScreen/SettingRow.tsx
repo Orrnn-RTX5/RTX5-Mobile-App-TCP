@@ -8,7 +8,7 @@
 // =============================================================================
 
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import type { ThemeColors } from '../../../ui/theme/glass';
@@ -62,7 +62,7 @@ export const SettingRow = React.memo(function SettingRow({
       activateOnPressIn={activateOnPressIn}
       activateOnTouchStart={activateOnTouchStart}
       pressRetentionOffset={SETTINGS_ROW_PRESS_RETENTION_OFFSET}
-      unstable_pressDelay={0}
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
       android_ripple={rightElement ? undefined : { color: `${color}24` }}
       accessibilityRole={onPress ? 'button' : undefined}
     >

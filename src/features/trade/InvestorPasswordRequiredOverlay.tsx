@@ -9,8 +9,9 @@
 // their master password.
 // =============================================================================
 
-import React, { memo, useCallback, useEffect, useSyncExternalStore } from 'react';
-import { BackHandler, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
   dismissInvestorPasswordPrompt,
@@ -21,6 +22,7 @@ import { useThemeMode } from '../../state/themeMode';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { requestAccountEntry } from './authFlowState';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 export type InvestorPasswordRequiredOverlayProps = Readonly<{
   visible: boolean;
@@ -29,27 +31,59 @@ export type InvestorPasswordRequiredOverlayProps = Readonly<{
   onLogin: () => void;
 }>;
 
-export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordRequiredOverlay({
-  visible,
+const PresentedInvestorPasswordRequiredOverlay = memo(function PresentedInvestorPasswordRequiredOverlay({
   isDark,
   onCancel,
   onLogin,
-}: InvestorPasswordRequiredOverlayProps) {
+}: Omit<InvestorPasswordRequiredOverlayProps, 'visible'>) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const [nativeVisible, setNativeVisible] = useState(true);
+  const actionPhaseRef = useRef<'open' | 'dismissing' | 'complete'>('open');
+  const mountedRef = useRef(true);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const handleCancel = useCallback(() => {
+    if (!mountedRef.current || actionPhaseRef.current === 'complete') return;
+    actionPhaseRef.current = 'complete';
+    onCancel();
+  }, [onCancel]);
+
+  const handleLogin = useCallback(() => {
+    if (!mountedRef.current || actionPhaseRef.current !== 'open') return;
+    if (Platform.OS === 'ios') {
+      // GuestFlowHost presents another native Modal for Login. Keep this Modal
+      // mounted until UIKit fires `onDismiss`, then open Login cleanly.
+      actionPhaseRef.current = 'dismissing';
+      setNativeVisible(false);
+      return;
+    }
+
+    actionPhaseRef.current = 'complete';
+    onLogin();
+  }, [onLogin]);
+
+  const handleDismiss = useCallback(() => {
+    if (!mountedRef.current || actionPhaseRef.current !== 'dismissing') return;
+    actionPhaseRef.current = 'complete';
+    onLogin();
+  }, [onLogin]);
 
   useEffect(() => {
-    if (!visible) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      onCancel();
+      handleCancel();
       return true;
     });
 
     return () => subscription.remove();
-  }, [onCancel, visible]);
-
-  if (!visible) {
-    return null;
-  }
+  }, [handleCancel]);
 
   // Exact visual tokens shared with OneClickRiskDisclaimerOverlay.
   const backdropColor = isDark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(0, 0, 0, 0.35)';
@@ -60,43 +94,66 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
   const messageColor = isDark ? '#A1A1AA' : '#4B5563';
   const cancelColor = isDark ? '#E4E4E7' : '#374151';
   const confirmColor = isDark ? '#3B82F6' : '#2563EB';
+  const dialogMaxHeight = Math.max(160, windowHeight - insets.top - insets.bottom - 32);
 
   return (
     <Modal
       {...OVERLAY_MODAL_PROPS}
-      visible
+      visible={nativeVisible}
       transparent
-      animationType="fade"
-      onRequestClose={onCancel}
+      animationType="none"
+      onRequestClose={handleCancel}
+      onDismiss={handleDismiss}
     >
       <View
-        style={[styles.root, { backgroundColor: backdropColor }]}
+        style={[
+          styles.root,
+          {
+            backgroundColor: backdropColor,
+            paddingTop: Math.max(16, insets.top + 12),
+            paddingBottom: Math.max(16, insets.bottom + 12),
+            paddingLeft: Math.max(28, insets.left + 16),
+            paddingRight: Math.max(28, insets.right + 16),
+          },
+        ]}
         testID="investor-password-required-overlay"
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('Close')}
           style={styles.backdrop}
-          onPress={onCancel}
+          onPress={handleCancel}
           unstable_pressDelay={0}
         />
 
         <View
           accessibilityViewIsModal
-          onAccessibilityEscape={onCancel}
+          onAccessibilityEscape={handleCancel}
           style={[
             styles.dialog,
             {
+              maxHeight: dialogMaxHeight,
               backgroundColor: cardBg,
               borderColor: dividerColor,
             },
           ]}
         >
-          <View style={styles.content}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
+          >
             <Text
               accessibilityRole="header"
               style={[styles.title, { color: titleColor }]}
-              numberOfLines={1}
+              numberOfLines={2}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
             >
               {t('Master Password Required')}
             </Text>
@@ -106,7 +163,7 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
                 'You are logged in with an investor (read-only) password. Please login using your master password to place or manage trades.',
               )}
             </Text>
-          </View>
+          </ScrollView>
 
           <View style={[styles.actionsRow, { borderTopColor: dividerColor }]}>
             <Pressable
@@ -117,7 +174,7 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
                 styles.button,
                 pressed && { backgroundColor: pressedBg },
               ]}
-              onPress={onCancel}
+              onPress={handleCancel}
               unstable_pressDelay={0}
             >
               <Text style={[styles.cancelText, { color: cancelColor }]}>
@@ -135,7 +192,7 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
                 styles.button,
                 pressed && { backgroundColor: pressedBg },
               ]}
-              onPress={onLogin}
+              onPress={handleLogin}
               unstable_pressDelay={0}
             >
               <Text style={[styles.confirmText, { color: confirmColor }]}>
@@ -146,6 +203,25 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
         </View>
       </View>
     </Modal>
+  );
+});
+
+export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordRequiredOverlay({
+  visible,
+  isDark,
+  onCancel,
+  onLogin,
+}: InvestorPasswordRequiredOverlayProps) {
+  if (!visible) {
+    return null;
+  }
+
+  return (
+    <PresentedInvestorPasswordRequiredOverlay
+      isDark={isDark}
+      onCancel={onCancel}
+      onLogin={onLogin}
+    />
   );
 });
 
@@ -167,13 +243,7 @@ export const InvestorPasswordRequiredHost = memo(function InvestorPasswordRequir
 
   const handleLogin = useCallback(() => {
     dismissInvestorPasswordPrompt();
-    // On iOS, let UIKit dismiss this modal before GuestFlowHost presents Login.
-    const delayMs = Platform.OS === 'ios' ? 80 : 0;
-    if (delayMs > 0) {
-      setTimeout(() => requestAccountEntry('login'), delayMs);
-    } else {
-      requestAccountEntry('login');
-    }
+    requestAccountEntry('login');
   }, []);
 
   return (
@@ -191,7 +261,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 28,
   },
 
   backdrop: {
@@ -211,6 +280,11 @@ const styles = StyleSheet.create({
     shadowRadius: 16,
   },
 
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+
   content: {
     paddingHorizontal: 18,
     paddingTop: 20,
@@ -219,14 +293,14 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
   },
 
   message: {
     marginTop: 6,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     lineHeight: 18,
     textAlign: 'center',
   },
@@ -234,27 +308,32 @@ const styles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,
-    height: 44,
+    minHeight: 44,
   },
 
   button: {
     flex: 1,
+    minHeight: 44,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
 
   verticalDivider: {
     width: StyleSheet.hairlineWidth,
-    height: '100%',
+    alignSelf: 'stretch',
   },
 
   cancelText: {
-    fontSize: 16,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.regular,
+    textAlign: 'center',
   },
 
   confirmText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    textAlign: 'center',
   },
 });

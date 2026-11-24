@@ -14,7 +14,7 @@
 // =============================================================================
 
 // Import React Native `Text` and `View` primitives for the floating toast stack.
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 
 // Import safe-area inset hook so the floating banner stack clears the status bar / notch.
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,10 +52,32 @@ export function PendingOrderEventBanner() {
   if (!current.length) return null;
 
   // Render an absolute-positioned top container (`box-none` so empty areas pass touches through) with a card per notification.
-  return <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 8, left: 12, right: 12, zIndex: 10000, elevation: 30, gap: 8 }}>
+  return <View
+    pointerEvents="box-none"
+    style={{
+      position: 'absolute',
+      top: insets.top + 8,
+      left: Platform.OS === 'ios' ? 12 + insets.left : 12,
+      right: Platform.OS === 'ios' ? 12 + insets.right : 12,
+      zIndex: 10000,
+      elevation: 30,
+      gap: 8,
+    }}
+  >
     {/* Map each active notification to a tappable glass alert card with an accent border */}
     {current.map(row => <FastPressable key={row.id} accessibilityRole="alert" accessibilityLabel={row.message}
-      onPress={() => dismissPendingOrderNotification(row.id)} style={{ backgroundColor: T.glass2, padding: 14, borderRadius: 10, borderWidth: 1, borderColor: T.accent }}>
+      onPress={() => dismissPendingOrderNotification(row.id)}
+      style={{
+        width: '100%',
+        maxWidth: 560,
+        alignSelf: 'center',
+        backgroundColor: T.glass2,
+        padding: 14,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: T.accent,
+      }}
+    >
       {/* Notification message text */}
       <Text style={{ color: T.text }}>{row.message}</Text>
     </FastPressable>)}

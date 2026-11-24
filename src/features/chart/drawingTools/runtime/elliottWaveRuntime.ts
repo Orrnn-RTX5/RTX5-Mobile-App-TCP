@@ -96,9 +96,9 @@ export const elliottWaveEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
       labelBackgroundColor: typeof source.labelBackgroundColor === 'string' ? source.labelBackgroundColor : 'rgba(49, 46, 129, 0.92)',
       labelTextColor: typeof source.labelTextColor === 'string' ? source.labelTextColor : '#EEF2FF',
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(10, source.selectedHandleRadius)) : 5,
-      showHandles: source.showHandles === false ? false : true
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(8, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5,
+      showHandles: source.showHandles === true
     };
   }
 
@@ -218,11 +218,11 @@ export const elliottWaveEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
           });
         }
 
-        if (source._options.selected || source._options.draft || source._options.style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || source._options.style.showHandles) {
           var radius = (source._options.selected ? source._options.style.selectedHandleRadius : source._options.style.handleRadius) * ratioX;
-          ctx.fillStyle = source._options.style.handleFillColor;
-          ctx.strokeStyle = lineColor;
-          ctx.lineWidth = Math.max(1, 1.5 * ratioX);
+          ctx.fillStyle = source._options.selected ? lineColor : source._options.style.handleFillColor;
+          ctx.strokeStyle = source._options.selected ? '#FFFFFF' : lineColor;
+          ctx.lineWidth = Math.max(1.5, 2 * ratioX);
           coords.forEach(function (coord) {
             ctx.beginPath();
             ctx.arc(coord.x * ratioX, coord.y * ratioY, radius, 0, Math.PI * 2);
@@ -328,11 +328,18 @@ export const elliottWaveEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
       var coords = this._coords;
       if (!Array.isArray(coords) || coords.length < 2) return null;
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
-      var lineThreshold = isTouch ? 14 : 8;
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 9;
+      var bestIdx = -1;
+      var bestDist = Number.POSITIVE_INFINITY;
       for (var i = 0; i < coords.length; i += 1) {
-        if (distanceToElliottPoint(point, coords[i]) <= handleThreshold) return { part: 'p' + (i + 1) };
+        var dist = distanceToElliottPoint(point, coords[i]);
+        if (dist <= handleThreshold && dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
       }
+      if (bestIdx >= 0) return { part: 'p' + (bestIdx + 1) };
       for (var j = 1; j < coords.length; j += 1) {
         if (distanceToElliottSegment(point, coords[j - 1], coords[j]) <= lineThreshold) return { part: 'body' };
       }

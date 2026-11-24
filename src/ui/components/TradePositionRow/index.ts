@@ -21,5 +21,5 @@
  *   - `OverlayActions.tsx`    — swipe-to-reveal action drawer
  *   - `styles.ts`             — co-located StyleSheet
  */
-// Re-export the memoized `TradePositionRow` UI component for parent screens.
-export { TradePositionRow } from './TradePositionRow';
+// Re-export the memoized `TradePositionRow` UI component and single-open-row swipe coordinator for parent screens.
+export { TradePositionRow, closeActiveTradeSwipeRow } from './TradePositionRow';

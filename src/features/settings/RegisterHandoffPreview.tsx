@@ -33,6 +33,7 @@ import {
   ORRNN_DEMO_ORIGIN_BROKER_DISPLAY_NAME,
   ORRNN_DEMO_ORIGIN_BROKER_LABEL,
 } from '../../api/publicDemo';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Light-mode canvas tint matching the real registration screen background.
 const REGISTER_HANDOFF_LIGHT_BACKGROUND = '#F2F4F8';
@@ -345,9 +346,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     headerTitle: {
       color: T.text,
       flex: 1,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textAlign: 'center',
       paddingHorizontal: 12,
@@ -375,9 +376,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     inputLabel: {
       color: heroTitleColor,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 6,
       letterSpacing: 0,
     },
@@ -402,8 +403,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     inputPlaceholder: {
       flex: 1,
       color: T.textMuted,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       includeFontPadding: false,
     },
@@ -411,8 +412,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     selectValue: {
       flex: 1,
       color: T.text,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       includeFontPadding: false,
     },
@@ -424,18 +425,18 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     readonlyPrimaryValue: {
       color: T.text,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 17,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       includeFontPadding: false,
     },
 
     readonlySecondaryValue: {
       color: T.textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 15,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       includeFontPadding: false,
       marginTop: 2,
@@ -456,8 +457,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     phoneCodeText: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       includeFontPadding: false,
     },
 
@@ -484,9 +485,9 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     passwordStrengthText: {
       color: T.textMuted,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     twoColumnRow: {
@@ -522,14 +523,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     termsText: {
       flex: 1,
       color: T.textSub,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 20,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     linkText: {
       color: T.accent,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     registerBtnDisabled: {
@@ -543,8 +544,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     registerBtnText: {
       color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
   });

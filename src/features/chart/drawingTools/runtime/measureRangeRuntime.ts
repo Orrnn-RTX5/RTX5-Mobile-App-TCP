@@ -128,6 +128,7 @@ export const measureRangeEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
         borderStyle: style.borderStyle,
         opacity: style.opacity,
         label: formatMeasureLabel(points[0], points[1]),
+        labelBuilder: formatMeasureLabel,
         labelBackgroundColor: style.labelBackgroundColor,
         labelTextColor: style.labelTextColor,
         fontSize: 11

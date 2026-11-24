@@ -34,9 +34,18 @@ import { mergeAccountMetricsSnapshots } from '../utils/accountMetrics';
 // the next refresh must still reach the server for authoritative metrics.
 const accountSnapshotRequests = new Map<string, Promise<BrokerApiJsonResponse<unknown>>>();
 
+export type AccountSnapshotRequestOptions = Readonly<{
+  /**
+   * When true, bypass any in-flight deduplicated request for this endpoint so a
+   * post-close authoritative sync never joins an older pre-close poll.
+   */
+  bypassInFlight?: boolean;
+}>;
+
 // Fetches `GET /account/{login}`, sharing any in-flight request for the exact same session + credentials + endpoint
 export async function fetchAccountSnapshotResponse(
   login: number | string,
+  options?: AccountSnapshotRequestOptions,
 ): Promise<BrokerApiJsonResponse<unknown>> {
   // Capture the active session's provenance (namespace + credential generation + credential identity)
   const provenance = captureActiveBrokerSessionProvenance();
@@ -55,8 +64,8 @@ export async function fetchAccountSnapshotResponse(
     endpoint,
   ]);
 
-  // Check if an identical request is already in flight
-  let request = accountSnapshotRequests.get(key);
+  // Check if an identical request is already in flight (unless caller demands a fresh post-mutation read)
+  let request = options?.bypassInFlight ? undefined : accountSnapshotRequests.get(key);
   if (!request) {
     // Start a new authenticated JSON request
     request = apiJsonClient<unknown>(endpoint);
@@ -84,6 +93,7 @@ export async function fetchAccountSnapshotResponse(
 // Fetches `GET /account/{login}/metrics`, sharing any in-flight request for the same session + credentials + endpoint
 export async function fetchAccountMetricsSnapshotResponse(
   login: number | string,
+  options?: AccountSnapshotRequestOptions,
 ): Promise<BrokerApiJsonResponse<unknown>> {
   // Capture the active session's provenance
   const provenance = captureActiveBrokerSessionProvenance();
@@ -102,8 +112,8 @@ export async function fetchAccountMetricsSnapshotResponse(
     endpoint,
   ]);
 
-  // Reuse an in-flight request if one is already running
-  let request = accountSnapshotRequests.get(key);
+  // Reuse an in-flight request if one is already running (unless caller demands a fresh post-mutation read)
+  let request = options?.bypassInFlight ? undefined : accountSnapshotRequests.get(key);
   if (!request) {
     // Issue a new authenticated JSON request
     request = apiJsonClient<unknown>(endpoint);
@@ -127,11 +137,12 @@ export async function fetchAccountMetricsSnapshotResponse(
 // Fetches both `/account/{login}` and `/account/{login}/metrics` in parallel and merges them safely
 export async function fetchAccountWithMetricsSnapshot(
   login: number | string,
+  options?: AccountSnapshotRequestOptions,
 ): Promise<BrokerApiJsonResponse<unknown>> {
   // Run both single-flight requests concurrently and wait for both to settle
   const [accountSettled, metricsSettled] = await Promise.allSettled([
-    fetchAccountSnapshotResponse(login),
-    fetchAccountMetricsSnapshotResponse(login),
+    fetchAccountSnapshotResponse(login, options),
+    fetchAccountMetricsSnapshotResponse(login, options),
   ]);
 
   // If both requests rejected (e.g. network error or stale session), rethrow the primary error

@@ -50,6 +50,7 @@ import {
   type SymbolSpecificationSession,
   WEEKDAYS,
 } from './symbolSpecificationModel';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props for the embeddable specification table surface (used inside both the
 // full-screen dialog and any inline specification panel).
@@ -1225,8 +1226,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     headerActions: {
@@ -1294,8 +1295,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     bannerText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       flex: 1,
     },
 
@@ -1336,13 +1337,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headingText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 12.5,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     asOfSubtext: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10.5,
+      fontSize: FONT_SIZE.xs,
     },
 
     labelCell: {
@@ -1366,15 +1367,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     labelText: {
       color: isDark ? '#CBD5E1' : '#334155',
-      fontSize: 12.5,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       flexShrink: 1,
     },
 
     valueText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 12.5,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
     },
@@ -1493,7 +1494,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     loadingText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
     },
 
     footer: {
@@ -1520,8 +1521,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     closeFooterBtnText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
   });
 }

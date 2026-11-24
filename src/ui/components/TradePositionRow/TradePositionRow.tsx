@@ -37,10 +37,10 @@ import { FastPressable as Pressable } from '../FastPressable';
  * trade list to re-render on every market tick.
  */
 // React hooks for memoization, lifecycle cleanup, refs, and local UI state.
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-// Core React Native UI primitives, layout animations, platform detection, and iOS PanResponder.
-import { Alert, StyleSheet, Text, View, LayoutAnimation, Platform, PanResponder } from 'react-native';
+// Core React Native UI primitives, platform detection, and iOS PanResponder.
+import { Alert, StyleSheet, Text, View, Platform, PanResponder } from 'react-native';
 
 // Ionicons icon set used for the `->` price progression arrow (`arrow-forward-outline`).
 import { Ionicons } from '@expo/vector-icons';
@@ -49,7 +49,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 
 // Reanimated primitives for smooth 60fps spring-driven horizontal swipe drawer translation.
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 // Gesture Handler primitives used for horizontal swipe detection on Android and Web.
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -171,8 +171,27 @@ const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: [number, number] = Platform.OS === 'ios' 
 // Vertical movement threshold in pixels that cancels the horizontal swipe so vertical list scrolling wins.
 const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: [number, number] = Platform.OS === 'ios' ? [-28, 28] : [-10, 10];
 
+// Cooldown window (ms) after a swipe gesture during which trailing taps/long-presses must not toggle `expanded`.
+const TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS = 350;
+
+// Lightweight single-open-row coordinator so opening a swipe drawer on one row cleanly closes
+// any previously open row, and starting a FlatList scroll closes any open drawer without parent re-renders.
+let activeOpenSwipeRowId: string | null = null;
+const swipeRowCloseHandlers = new Map<string, () => void>();
+
+export function closeActiveTradeSwipeRow(exceptRowId?: string): void {
+  if (activeOpenSwipeRowId && activeOpenSwipeRowId !== exceptRowId) {
+    const closePrev = swipeRowCloseHandlers.get(activeOpenSwipeRowId);
+    activeOpenSwipeRowId = null;
+    closePrev?.();
+  }
+}
+
 // Leftward fling velocity threshold (px/s) that snaps the action drawer open even on a short swipe.
 const TRADE_ROW_SWIPE_OPEN_VELOCITY_X = Platform.OS === 'ios' ? -360 : -500;
+
+// Rightward fling velocity threshold (px/s) that snaps the action drawer closed cleanly on swipe-back.
+const TRADE_ROW_SWIPE_CLOSE_VELOCITY_X = Platform.OS === 'ios' ? 360 : 500;
 
 // Minimum horizontal movement (8px) on iOS before `iosSwipePanResponder` claims the touch in capture phase.
 const TRADE_ROW_IOS_SWIPE_CLAIM_DISTANCE = 8;
@@ -183,6 +202,27 @@ const TRADE_ROW_IOS_SWIPE_VERTICAL_RATIO = 1.15;
 // Leftward gesture velocity threshold (`vx < -0.35`) on iOS `PanResponder` that springs the drawer open on release.
 const TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X = -0.35;
 
+// Rightward gesture velocity threshold (`vx > 0.35`) on iOS `PanResponder` that springs the drawer closed on release.
+const TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X = 0.35;
+
+// O(1) position lookup cache keyed by immutable positions array reference so N visible
+// rows avoid O(N^2) linear scans on every store notification when many trades are open.
+const positionsByIdCache = new WeakMap<PositionItem[], Map<string, PositionItem>>();
+function findPositionByIdFast(positions: PositionItem[], id: string): PositionItem | undefined {
+  if (positions.length <= 8) {
+    return positions.find((pos) => pos.id === id);
+  }
+  let map = positionsByIdCache.get(positions);
+  if (!map) {
+    map = new Map<string, PositionItem>();
+    for (let i = 0; i < positions.length; i += 1) {
+      map.set(positions[i].id, positions[i]);
+    }
+    positionsByIdCache.set(positions, map);
+  }
+  return map.get(id);
+}
+
 // Inner implementation of the Open Position card row before `React.memo` wrapping.
 function TradePositionRowComponent({
   item,
@@ -190,6 +230,7 @@ function TradePositionRowComponent({
   onLongPress,
   onBulkPress,
   onCloseSellPress,
+  onSwipeActiveChange,
   closeSellDisabled = false,
   pnlCurrency = 'USD',
   selected = false,
@@ -209,6 +250,9 @@ function TradePositionRowComponent({
 
   // Optional callback for the Close Sell Positions button inside the swipe drawer.
   onCloseSellPress?: () => void;
+
+  // Optional callback notifying the parent FlatList when a horizontal swipe starts/ends so the list locks vertical movement.
+  onSwipeActiveChange?: (swiping: boolean, rowId?: string) => void;
 
   // When true, disables the Close Sell Positions swipe action (for example when all open positions are Buy).
   closeSellDisabled?: boolean;
@@ -240,6 +284,27 @@ function TradePositionRowComponent({
   // Local UI state tracking whether the 2x2 bottom details grid (`Limits`, `OPEN`, `Swap`, `Ticket`) is expanded.
   const [expanded, setExpanded] = useState(false);
 
+  // Pure JS mirror of whether the swipe drawer is currently open/partially visible so
+  // `onMoveShouldSetPanResponderCapture` never synchronously reads `translateX.value`
+  // on every vertical scroll pixel on iOS.
+  const overlayOpenRef = useRef(false);
+
+  // Tracks whether an open/close spring animation is currently running on iOS.
+  const overlayAnimatingRef = useRef(false);
+
+  // Stable string key for this row used by single-open-row swipe coordination and FlatList scroll-lock handoff.
+  const rowId = String(item.id);
+
+  // Tracks whether this row currently holds the parent FlatList vertical scroll lock during a horizontal swipe.
+  const swipeActiveRef = useRef(false);
+
+  // Timestamp of the last horizontal swipe interaction so trailing taps/long-presses never toggle `expanded` and shift rows.
+  const lastSwipeInteractionAtRef = useRef(0);
+
+  // Captures `gestureState.dx` at the exact instant iOS `PanResponder` claims the swipe so
+  // the 8px claim threshold never causes a snap/shrink jump on the first move frame.
+  const claimDxRef = useRef(0);
+
   // Local UI state that disables swipe-drawer buttons briefly after a tap so the user cannot double-trigger actions.
   const [overlayActionLocked, setOverlayActionLocked] = useState(false);
 
@@ -258,15 +323,131 @@ function TradePositionRowComponent({
   // Shared value storing `translateX.value` at the start of a swipe gesture so drag deltas add smoothly.
   const startX = useSharedValue(0);
 
+  // Shared value storing `event.translationX` at Android pan activation so the ±18px offset never jumps on frame 1.
+  const startDragX = useSharedValue(0);
+
+  // Shared UI-thread guard tracking whether the current Android pan gesture engaged the swipe drawer & locked FlatList scroll.
+  const panLockedList = useSharedValue(false);
+
+  // Shared value mirroring whether the drawer is open on the UI thread so right-swiping a closed row is a smooth no-op.
+  const overlayOpenShared = useSharedValue(false);
+
+  // Notifies the parent FlatList when this row starts/ends a horizontal swipe so vertical scrolling never shifts rows mid-swipe.
+  const notifySwipeActive = useCallback((nextActive: boolean) => {
+    if (swipeActiveRef.current === nextActive) {
+      return;
+    }
+    swipeActiveRef.current = nextActive;
+    onSwipeActiveChange?.(nextActive, rowId);
+  }, [onSwipeActiveChange, rowId]);
+
+  // Records a swipe gesture timestamp and marks any active card touch as moved so `toggleExpand` cannot fire and resize the row.
+  const markSwipeInteraction = useCallback(() => {
+    lastSwipeInteractionAtRef.current = Date.now();
+    if (rowTouchStartRef.current) {
+      rowTouchStartRef.current.moved = true;
+    }
+  }, []);
+
+  // Finalizes closed-drawer refs on JS only after the closing spring actually settles.
+  const markOverlayClosed = useCallback(() => {
+    overlayOpenRef.current = false;
+    overlayAnimatingRef.current = false;
+    if (activeOpenSwipeRowId === rowId) {
+      activeOpenSwipeRowId = null;
+    }
+  }, [rowId]);
+
+  // Clears the in-flight animation flag once an opening spring finishes.
+  const markOverlayOpenSettled = useCallback(() => {
+    overlayAnimatingRef.current = false;
+  }, []);
+
   // Springs the right-hand action drawer back to its closed position (`translateX = 270`).
-  const closeOverlay = () => {
-    translateX.value = withSpring(TRADE_ROW_ACTIONS_WIDTH, { damping: 20, stiffness: 200, overshootClamping: true });
-  };
+  const closeOverlay = useCallback(() => {
+    overlayAnimatingRef.current = true;
+    overlayOpenShared.value = false;
+    if (activeOpenSwipeRowId === rowId) {
+      activeOpenSwipeRowId = null;
+    }
+    translateX.value = withSpring(
+      TRADE_ROW_ACTIONS_WIDTH,
+      { damping: 20, stiffness: 200, overshootClamping: true },
+      (finished) => {
+        if (finished) {
+          runOnJS(markOverlayClosed)();
+        }
+      },
+    );
+  }, [markOverlayClosed, overlayOpenShared, rowId, translateX]);
 
   // Springs the right-hand action drawer into its fully visible open position (`translateX = 0`).
-  const openOverlay = () => {
-    translateX.value = withSpring(0, { damping: 20, stiffness: 200, overshootClamping: true });
-  };
+  const openOverlay = useCallback(() => {
+    closeActiveTradeSwipeRow(rowId);
+    activeOpenSwipeRowId = rowId;
+    overlayOpenRef.current = true;
+    overlayAnimatingRef.current = true;
+    overlayOpenShared.value = true;
+    translateX.value = withSpring(
+      0,
+      { damping: 20, stiffness: 200, overshootClamping: true },
+      (finished) => {
+        if (finished) {
+          runOnJS(markOverlayOpenSettled)();
+        }
+      },
+    );
+  }, [markOverlayOpenSettled, overlayOpenShared, rowId, translateX]);
+
+  // Shared swipe-start bookkeeping on JS: suppress tap-to-expand, close any previously open row, and lock FlatList scroll.
+  const handleSwipeGestureStart = useCallback(() => {
+    markSwipeInteraction();
+    closeActiveTradeSwipeRow(rowId);
+    notifySwipeActive(true);
+  }, [markSwipeInteraction, notifySwipeActive, rowId]);
+
+  // Shared swipe-end bookkeeping on JS: suppress trailing tap-to-expand, unlock FlatList scroll, and sync open-row state.
+  const handleSwipeGestureEnd = useCallback((opened: boolean) => {
+    markSwipeInteraction();
+    notifySwipeActive(false);
+    overlayOpenRef.current = opened;
+    overlayAnimatingRef.current = false;
+    if (opened) {
+      activeOpenSwipeRowId = rowId;
+    } else if (activeOpenSwipeRowId === rowId) {
+      activeOpenSwipeRowId = null;
+    }
+  }, [markSwipeInteraction, notifySwipeActive, rowId]);
+
+  // Register this row's close handler for single-open-row coordination and guarantee scroll-lock release on unmount.
+  useEffect(() => {
+    swipeRowCloseHandlers.set(rowId, closeOverlay);
+    return () => {
+      if (swipeRowCloseHandlers.get(rowId) === closeOverlay) {
+        swipeRowCloseHandlers.delete(rowId);
+      }
+      if (activeOpenSwipeRowId === rowId) {
+        activeOpenSwipeRowId = null;
+      }
+      notifySwipeActive(false);
+    };
+  }, [closeOverlay, notifySwipeActive, rowId]);
+
+  // Reset drawer position cleanly when the row leaves the active viewport/tab and release any scroll lock.
+  useEffect(() => {
+    if (!active) {
+      cancelAnimation(translateX);
+      overlayOpenRef.current = false;
+      overlayAnimatingRef.current = false;
+      overlayOpenShared.value = false;
+      panLockedList.value = false;
+      translateX.value = TRADE_ROW_ACTIONS_WIDTH;
+      if (activeOpenSwipeRowId === rowId) {
+        activeOpenSwipeRowId = null;
+      }
+      notifySwipeActive(false);
+    }
+  }, [active, notifySwipeActive, overlayOpenShared, panLockedList, rowId, translateX]);
 
   // Clear any pending drawer-unlock timeout if the row unmounts while locked.
   useEffect(() => () => {
@@ -297,16 +478,32 @@ function TradePositionRowComponent({
     finalize();
   };
 
-  // Guards and executes a swipe-drawer button press: locks the drawer, springs it closed, runs `action()`, and unlocks after 320ms.
-  const runOverlayAction = (action: () => void) => {
+  // Guards and executes a swipe-drawer button press: locks the drawer, runs `action()`, and skips
+  // the close spring / dim flash when `skipCloseAnimation` is set or `action()` already removed this row at 0ms.
+  const runOverlayAction = (
+    action: () => void,
+    options?: { skipCloseAnimation?: boolean },
+  ) => {
     if (overlayActionLockRef.current) {
       return;
     }
 
     overlayActionLockRef.current = true;
+    if (options?.skipCloseAnimation) {
+      action();
+      releaseOverlayActionLock(320);
+      return;
+    }
+
+    action();
+    const stillOpen = usePositionsState.getState().positions.some((pos) => pos.id === item.id);
+    if (!stillOpen) {
+      releaseOverlayActionLock(320);
+      return;
+    }
+
     setOverlayActionLocked(true);
     closeOverlay();
-    action();
     releaseOverlayActionLock(320);
   };
 
@@ -324,26 +521,84 @@ function TradePositionRowComponent({
         // Fail and yield to vertical FlatList scrolling if vertical movement exceeds `TRADE_ROW_SWIPE_FAIL_OFFSET_Y`.
         .failOffsetY(TRADE_ROW_SWIPE_FAIL_OFFSET_Y)
 
-        // Capture the drawer's current `translateX` position when the finger starts dragging.
-        .onStart(() => {
+        // Capture the drawer's current `translateX` and activation drag offset while locking parent FlatList vertical scroll.
+        .onStart((event) => {
+          'worklet';
+          if (!overlayOpenShared.value && translateX.value >= TRADE_ROW_ACTIONS_WIDTH - 1 && event.translationX >= 0) {
+            startX.value = TRADE_ROW_ACTIONS_WIDTH;
+            startDragX.value = event.translationX;
+            panLockedList.value = false;
+            return;
+          }
+          cancelAnimation(translateX);
           startX.value = translateX.value;
+          startDragX.value = event.translationX;
+          panLockedList.value = true;
+          runOnJS(handleSwipeGestureStart)();
         })
 
         // Clamp `translateX` between `0` (fully open) and `270` (fully closed) as the finger drags horizontally.
+        // Ignore rightward drags when the drawer is already closed so closed rows never jitter.
         .onUpdate((event) => {
-          const nextX = startX.value + event.translationX;
-          translateX.value = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, nextX));
+          'worklet';
+          if (!panLockedList.value) {
+            if (!overlayOpenShared.value && startX.value >= TRADE_ROW_ACTIONS_WIDTH - 1 && event.translationX >= 0) {
+              return;
+            }
+            cancelAnimation(translateX);
+            startX.value = translateX.value;
+            startDragX.value = event.translationX;
+            panLockedList.value = true;
+            runOnJS(handleSwipeGestureStart)();
+          }
+          const deltaX = event.translationX - startDragX.value;
+          const nextX = startX.value + deltaX;
+          const clampedX = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, nextX));
+          translateX.value = clampedX;
+          overlayOpenShared.value = clampedX < TRADE_ROW_ACTIONS_WIDTH - 1;
         })
 
-        // Snap the drawer open on release if flung left fast enough or dragged past the halfway mark (`135px`), else snap closed.
+        // Snap the drawer closed on a rightward fling, open on a leftward fling or past the halfway mark, else closed.
         .onEnd((event) => {
-          if (event.velocityX < TRADE_ROW_SWIPE_OPEN_VELOCITY_X || translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2) {
-            translateX.value = withSpring(0, { damping: 20, stiffness: 200, overshootClamping: true });
+          'worklet';
+          if (!panLockedList.value) {
+            return;
+          }
+          let shouldOpen = false;
+          if (event.velocityX > TRADE_ROW_SWIPE_CLOSE_VELOCITY_X) {
+            shouldOpen = false;
+          } else if (event.velocityX < TRADE_ROW_SWIPE_OPEN_VELOCITY_X || translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2) {
+            shouldOpen = true;
+          }
+          overlayOpenShared.value = shouldOpen;
+          translateX.value = withSpring(
+            shouldOpen ? 0 : TRADE_ROW_ACTIONS_WIDTH,
+            { damping: 20, stiffness: 200, overshootClamping: true },
+          );
+          panLockedList.value = false;
+          runOnJS(handleSwipeGestureEnd)(shouldOpen);
+        })
+
+        // Always settle interrupted/cancelled Android gestures cleanly so the drawer never freezes half-shrunk and FlatList never stays locked.
+        .onFinalize((_event, success) => {
+          'worklet';
+          if (!panLockedList.value) {
+            return;
+          }
+          panLockedList.value = false;
+          if (!success) {
+            const shouldOpen = translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2;
+            overlayOpenShared.value = shouldOpen;
+            translateX.value = withSpring(
+              shouldOpen ? 0 : TRADE_ROW_ACTIONS_WIDTH,
+              { damping: 20, stiffness: 200, overshootClamping: true },
+            );
+            runOnJS(handleSwipeGestureEnd)(shouldOpen);
           } else {
-            translateX.value = withSpring(TRADE_ROW_ACTIONS_WIDTH, { damping: 20, stiffness: 200, overshootClamping: true });
+            runOnJS(notifySwipeActive)(false);
           }
         }),
-    [startX, translateX],
+    [handleSwipeGestureEnd, handleSwipeGestureStart, notifySwipeActive, overlayOpenShared, panLockedList, startDragX, startX, translateX],
   );
 
   // iOS-specific PanResponder fallback so horizontal row swipes reliably claim touches inside an iOS FlatList.
@@ -367,43 +622,64 @@ function TradePositionRowComponent({
             horizontalDistance >= TRADE_ROW_IOS_SWIPE_CLAIM_DISTANCE &&
             horizontalDistance > verticalDistance * TRADE_ROW_IOS_SWIPE_VERTICAL_RATIO;
 
-          // Check whether the drawer is already partially or fully open.
-          const overlayIsVisible = translateX.value < TRADE_ROW_ACTIONS_WIDTH - 1;
+          // Check whether the drawer is already partially or fully open via JS ref (zero synchronous Reanimated read during vertical scrolling).
+          const overlayIsVisible = overlayOpenRef.current;
 
           // Claim the gesture when swiping left (`dx < 0` to open) or when the drawer is already visible (to swipe it closed).
           return isHorizontalSwipe && (gestureState.dx < 0 || overlayIsVisible);
         },
 
-        // Record the drawer's starting X offset when the iOS swipe responder is granted.
-        onPanResponderGrant: () => {
-          startX.value = translateX.value;
+        // Record the drawer's starting X offset, suppress tap-to-expand, and lock parent FlatList scroll on iOS swipe claim.
+        onPanResponderGrant: (_event, gestureState) => {
+          handleSwipeGestureStart();
+          cancelAnimation(translateX);
+          overlayAnimatingRef.current = false;
+          claimDxRef.current = gestureState.dx;
+          startX.value = overlayOpenRef.current ? translateX.value : TRADE_ROW_ACTIONS_WIDTH;
         },
 
-        // Follow the user's finger horizontally between `0` (open) and `270` (closed).
+        // Follow the user's finger horizontally between `0` (open) and `270` (closed) relative to claimDx with zero 8px jump.
         onPanResponderMove: (_event, gestureState) => {
-          const nextX = startX.value + gestureState.dx;
-          translateX.value = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, nextX));
+          markSwipeInteraction();
+          const deltaX = gestureState.dx - claimDxRef.current;
+          const nextX = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, startX.value + deltaX));
+          translateX.value = nextX;
+          const isOpen = nextX < TRADE_ROW_ACTIONS_WIDTH - 1;
+          overlayOpenRef.current = isOpen;
+          overlayOpenShared.value = isOpen;
         },
 
-        // Spring open or closed when the user lifts their finger on iOS.
+        // Spring open or closed symmetrically when the user lifts their finger on iOS and unlock FlatList scroll.
         onPanResponderRelease: (_event, gestureState) => {
-          if (gestureState.vx < TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X || translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2) {
+          markSwipeInteraction();
+          notifySwipeActive(false);
+          const shouldClose =
+            gestureState.vx > TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X ||
+            (gestureState.vx >= TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X && translateX.value >= TRADE_ROW_ACTIONS_WIDTH / 2);
+          if (shouldClose) {
+            closeOverlay();
+          } else {
+            openOverlay();
+          }
+        },
+
+        // Settle cleanly by position (never blindly collapsing an opened drawer) if iOS terminates the responder mid-gesture.
+        onPanResponderTerminate: () => {
+          markSwipeInteraction();
+          notifySwipeActive(false);
+          if (translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2) {
             openOverlay();
           } else {
             closeOverlay();
           }
         },
 
-        // Close the drawer cleanly if the OS terminates the responder mid-gesture.
-        onPanResponderTerminate: () => {
-          closeOverlay();
-        },
-
-        // Refuse responder termination requests so the parent iOS ScrollView/FlatList cannot steal an active horizontal swipe.
+        // Refuse responder termination AND block the native iOS UIScrollView once a horizontal swipe is claimed
+        // so this row and rows below it cannot scroll vertically or shrink the swipe drawer mid-gesture.
         onPanResponderTerminationRequest: () => false,
-        onShouldBlockNativeResponder: () => false,
+        onShouldBlockNativeResponder: () => true,
       }),
-    [startX, translateX],
+    [closeOverlay, handleSwipeGestureStart, markSwipeInteraction, notifySwipeActive, openOverlay, overlayOpenShared, startX, translateX],
   );
 
   // Attach the PanResponder handlers to the card `Animated.View` only on iOS.
@@ -423,7 +699,7 @@ function TradePositionRowComponent({
   // server-pushed P/L (`pnl`) and `currentPrice` updates render immediately
   // without frontend calculation or full FlatList re-renders.
   const livePosition = usePositionsState((state) =>
-    active ? (state.positions.find((pos) => pos.id === item.id) ?? item) : item,
+    active ? (findPositionByIdFast(state.positions, item.id) ?? item) : item,
   );
 
   // Resolve the current live mark price for the position (`Bid` for buy, `Ask` for sell, or backend `currentPrice`).
@@ -443,16 +719,25 @@ function TradePositionRowComponent({
   // Resolve the live floating Profit/Loss number to display in the top-right of the card.
   const displayPnl = resolveLivePositionPnl(livePosition, liveQuote);
 
-  // Toggles the expanded 2x2 bottom details grid with a smooth ease-in-ease-out layout animation,
-  // unless the touch moved as part of a vertical scroll or horizontal swipe gesture.
+  // Toggles the expanded 2x2 bottom details grid immediately (no global LayoutAnimation that could
+  // bleed into adjacent row removals or summary header updates). Never expands/shrinks this row during
+  // or immediately after a swipe, and tapping an open swipe row simply closes its drawer without moving rows.
   const toggleExpand = () => {
-    if (rowTouchStartRef.current?.moved) {
-      rowTouchStartRef.current = null;
+    const moved = Boolean(rowTouchStartRef.current?.moved);
+    rowTouchStartRef.current = null;
+    if (
+      moved ||
+      swipeActiveRef.current ||
+      Date.now() - lastSwipeInteractionAtRef.current < TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS
+    ) {
       return;
     }
 
-    rowTouchStartRef.current = null;
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    if (overlayOpenRef.current || overlayAnimatingRef.current) {
+      closeOverlay();
+      return;
+    }
+
     setExpanded((prev) => !prev);
   };
 
@@ -509,234 +794,256 @@ function TradePositionRowComponent({
   // Reference unused props for parameter destructuring without lint warnings.
   void onPress;
 
+  const cardContent = (
+    /* Outer rounded position card container with theme surface and border (no tap/card shadow). */
+    <Animated.View
+      {...iosSwipePanHandlers}
+      collapsable={false}
+      style={[
+        styles.row,
+        {
+          backgroundColor: isDark ? '#1E1E1E' : T.glass2,
+          borderColor: T.border,
+          borderLeftColor: T.border,
+        },
+        !isDark && styles.shadowLight,
+        isDark && styles.shadowDark,
+        selected && { backgroundColor: T.glass1, borderColor: T.border },
+      ]}
+    >
+      {/* Main tappable card body: tap toggles the expanded 2x2 detail grid; long-press opens the position menu sheet.
+          Touch movement tracking ensures vertical scroll drags on the card never trigger `toggleExpand`. */}
+      <Pressable
+        unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+        onTouchStart={(event) => {
+          const touch = event.nativeEvent;
+          rowTouchStartRef.current = {
+            x: touch.pageX ?? 0,
+            y: touch.pageY ?? 0,
+            moved: false,
+          };
+        }}
+        onTouchMove={(event) => {
+          const start = rowTouchStartRef.current;
+          if (!start || start.moved) return;
+          const touch = event.nativeEvent;
+          const dx = Math.abs((touch.pageX ?? 0) - start.x);
+          const dy = Math.abs((touch.pageY ?? 0) - start.y);
+          if (dx > 6 || dy > 6) {
+            start.moved = true;
+          }
+        }}
+        onTouchCancel={() => {
+          if (rowTouchStartRef.current) {
+            rowTouchStartRef.current.moved = true;
+          }
+        }}
+        onPress={toggleExpand}
+        onLongPress={() => {
+          if (
+            rowTouchStartRef.current?.moved ||
+            swipeActiveRef.current ||
+            overlayOpenRef.current ||
+            Date.now() - lastSwipeInteractionAtRef.current < TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS
+          ) {
+            return;
+          }
+          onLongPress(item);
+        }}
+        delayLongPress={400}
+        style={styles.body}
+      >
+        {/*
+          Left column is a vertical stack with one shared left edge (draw a
+          vertical line through ticket id, symbol, and open price). Ticket is
+          not absolute-positioned, so all three share the same start x.
+        */}
+        {/* Top summary row splitting Left Column (Ticket, Symbol/Side/Vol, Open->Live Price) and Right Column (P/L, Open Time). */}
+        <View style={styles.headerRow}>
+          {/* Left column stack aligned along a single left x-edge. */}
+          <View style={styles.leftCol}>
+            {/* Line 1: Position ticket ID (e.g., "#1048576"). */}
+            <Text style={[styles.ticketId, { color: T.textMuted }]} numberOfLines={1}>
+              #{item.id}
+            </Text>
+
+            {/* Line 2: Instrument symbol + colored `buy`/`sell` pill badge + formatted lot volume. */}
+            <View style={styles.symbolLine}>
+              {/* Uppercase formatted symbol name. */}
+              <Text style={[styles.symbol, { color: T.text }]} numberOfLines={1}>
+                {fmt.symbol(item.symbol)}
+              </Text>
+
+              {/* Tinted pill badge: blue tint for `buy`, red tint for `sell`. */}
+              <View style={[
+                styles.sideBadge,
+                isBuy
+                  ? { backgroundColor: 'rgba(37,99,235,0.15)' }
+                  : { backgroundColor: 'rgba(220,38,38,0.12)' },
+              ]}>
+                {/* Side label ("buy" or "sell") colored with the theme's buy/sell hover token. */}
+                <Text style={[styles.sideText, { color: isBuy ? T.trading.buy.hover : T.trading.sell.hover }]}>
+                  {item.side}
+                </Text>
+              </View>
+
+              {/* Traded lot volume (preserves micro-lots so active trades never round to 0.00). */}
+              <Text style={[styles.volume, { color: T.textMuted }]}>
+                {formatTradePositionLotSize(livePosition.volume)}
+              </Text>
+            </View>
+
+            {/* Line 3: Entry price -> Live market price progression. */}
+            <View style={styles.priceLeft}>
+              {/* Position open price formatted to exact backend/LP instrument decimals. */}
+              <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
+                {Number.isFinite(item.openPrice) ? formatBackendPrice(item.openPrice, '---', priceDigits) : '---'}
+              </Text>
+
+              {/* Right-pointing arrow icon separating open price from live price. */}
+              <Ionicons name="arrow-forward-outline" size={14} color={T.textSub} style={styles.arrow} />
+
+              {/* Live mark price updating on every symbol tick. */}
+              <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
+                {Number.isFinite(livePrice) ? formatBackendPrice(livePrice, '---', priceDigits) : '---'}
+              </Text>
+            </View>
+          </View>
+
+          {/* Right column stack: Live floating Profit/Loss on top, broker open timestamp below. */}
+          <View style={styles.rightCol}>
+            {/* Live floating P/L with currency code, colored green when >= 0 and red when < 0. */}
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit={Platform.OS !== 'ios'}
+              minimumFontScale={0.82}
+              style={[styles.pnl, { color: displayPnl >= 0 ? T.trading.profit : T.trading.loss }]}
+            >
+              {formatLivePositionPnl(displayPnl)} {pnlCurrency}
+            </Text>
+
+            {/* Formatted broker open date and time with wider spacing between date and clock time. */}
+            <Text style={[styles.dateRight, { color: T.textSub }]}>
+              {formatBrokerTime(item.openTime).replace(' ', '   ')}
+            </Text>
+          </View>
+        </View>
+
+        {/* Optional inline SL / TP badge bar rendered when Stop Loss or Take Profit is set on the position. */}
+        {(!!item.sl || !!item.tp) && (
+          <View style={styles.slTpRow}>
+            {/* Stop Loss pill badge (accent color). */}
+            {!!item.sl && (
+              <View style={styles.slTpBadge}>
+                <Text style={[styles.slTpText, { color: T.accent }]}>SL {formatBackendPrice(item.sl)}</Text>
+              </View>
+            )}
+
+            {/* Take Profit pill badge (green `#388E3C`). */}
+            {!!item.tp && (
+              <View style={styles.slTpBadge}>
+                <Text style={[styles.slTpText, { color: '#388E3C' }]}>TP {formatBackendPrice(item.tp)}</Text>
+              </View>
+            )}
+          </View>
+        )}
+      </Pressable>
+
+      {/* ── Expanded Details ── */}
+      {expanded && (
+        // Expanded 2x2 metadata grid shown below a top divider when the card is tapped.
+        <View style={[styles.expandedSection, { borderTopColor: dividerColor }]}>
+          {/* Grid Row 1: Limits (SL/TP) and OPEN price. */}
+          <View style={styles.detailGrid}>
+            {/* Cell 1: Tappable Stop Loss / Take Profit limits readout that opens Modify Position on release. */}
+            <View style={styles.detailCell}>
+              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Limits</Text>
+
+              {/* Fire on release: the row's swipe pan must be able to cancel
+                  this press when a swipe starts on the Limits text. */}
+              <Pressable onPress={navigateToModifyPosition} hitSlop={12} unstable_pressDelay={0}>
+                <Text
+                  numberOfLines={2}
+                  style={[styles.detailValue, styles.limitsValue, { color: T.accent }]}
+                >
+                  {limitsText}
+                </Text>
+              </Pressable>
+            </View>
+
+            {/* Cell 2: Formatted position entry (OPEN) price. */}
+            <View style={styles.detailCell}>
+              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>OPEN</Text>
+              <Text style={[styles.detailValue, { color: detailColor }]}>
+                {formatBackendPrice(item.openPrice)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Grid Row 2: Swap and Ticket ID. */}
+          <View style={[styles.detailGrid, styles.detailGridLast]}>
+            {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
+            <View style={styles.detailCell}>
+              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Swap</Text>
+              <Text style={[styles.detailValue, { color: item.swap !== 0 ? T.trading.loss : detailColor }]}>
+                {item.swap.toFixed(2)}
+              </Text>
+            </View>
+
+            {/* Cell 4: Position Ticket ID (`#id`). */}
+            <View style={styles.detailCell}>
+              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Ticket</Text>
+              <Text style={[styles.detailValue, { color: detailColor }]}>
+                #{item.id}
+              </Text>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* Render overlay on top within a clipping wrapper so shadows stay intact */}
+      {active ? (
+        // Rounded clipping mask (`overflow: 'hidden'`) with `removeClippedSubviews={false}` so Android never detaches/clips the drawer mid-translation.
+        <View
+          collapsable={false}
+          removeClippedSubviews={false}
+          style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: 16 }]}
+          pointerEvents="box-none"
+        >
+          <OverlayActions
+            T={T}
+            isDark={isDark}
+            dividerColor={dividerColor}
+            overlayActionLocked={overlayActionLocked}
+            overlayStyle={overlayStyle}
+            onClose={() => runOverlayAction(() => closePositionImmediately(item, {
+              quote: liveQuote,
+              resolvedLogin: tradingLogin,
+            }))}
+            onModify={() => runOverlayAction(navigateToModifyPosition)}
+            onOrderTicket={() => runOverlayAction(navigateToOrderTicket)}
+            onOpenChart={() => runOverlayAction(() => {
+              setChartSymbol(item.symbol);
+              router.push('/(tabs)/chart');
+            })}
+            onBulk={onBulkPress ? () => runOverlayAction(onBulkPress) : undefined}
+            onCloseSell={onCloseSellPress ? () => runOverlayAction(onCloseSellPress) : undefined}
+            closeSellDisabled={closeSellDisabled}
+          />
+        </View>
+      ) : null}
+    </Animated.View>
+  );
+
+  // On iOS, `iosSwipePanResponder` owns horizontal swipes so skip mounting an extra RNGH GestureDetector wrapper per row.
+  if (Platform.OS === 'ios') {
+    return cardContent;
+  }
+
   return (
     // Wrap the card in RNGH `GestureDetector` for horizontal swipe-to-reveal on Android/Web (`touchAction="pan-y"` lets vertical scrolls pass through cleanly).
     <GestureDetector gesture={panGesture} touchAction="pan-y">
-      {/* Outer rounded position card container with theme surface and border (no tap/card shadow). */}
-      <Animated.View
-        {...iosSwipePanHandlers}
-        collapsable={false}
-        style={[
-          styles.row,
-          {
-            backgroundColor: isDark ? '#1E1E1E' : T.glass2,
-            borderColor: T.border,
-            borderLeftColor: T.border,
-          },
-          !isDark && styles.shadowLight,
-          isDark && styles.shadowDark,
-          selected && { backgroundColor: T.glass1, borderColor: T.border },
-        ]}
-      >
-        {/* Main tappable card body: tap toggles the expanded 2x2 detail grid; long-press opens the position menu sheet.
-            Touch movement tracking ensures vertical scroll drags on the card never trigger `toggleExpand`. */}
-        <Pressable
-          onTouchStart={(event) => {
-            const touch = event.nativeEvent;
-            rowTouchStartRef.current = {
-              x: touch.pageX ?? 0,
-              y: touch.pageY ?? 0,
-              moved: false,
-            };
-          }}
-          onTouchMove={(event) => {
-            const start = rowTouchStartRef.current;
-            if (!start || start.moved) return;
-            const touch = event.nativeEvent;
-            const dx = Math.abs((touch.pageX ?? 0) - start.x);
-            const dy = Math.abs((touch.pageY ?? 0) - start.y);
-            if (dx > 8 || dy > 8) {
-              start.moved = true;
-            }
-          }}
-          onTouchCancel={() => {
-            if (rowTouchStartRef.current) {
-              rowTouchStartRef.current.moved = true;
-            }
-          }}
-          onPress={toggleExpand}
-          onLongPress={() => {
-            if (rowTouchStartRef.current?.moved) return;
-            onLongPress(item);
-          }}
-          delayLongPress={400}
-          style={styles.body}
-        >
-          {/*
-            Left column is a vertical stack with one shared left edge (draw a
-            vertical line through ticket id, symbol, and open price). Ticket is
-            not absolute-positioned, so all three share the same start x.
-          */}
-          {/* Top summary row splitting Left Column (Ticket, Symbol/Side/Vol, Open->Live Price) and Right Column (P/L, Open Time). */}
-          <View style={styles.headerRow}>
-            {/* Left column stack aligned along a single left x-edge. */}
-            <View style={styles.leftCol}>
-              {/* Line 1: Position ticket ID (e.g., "#1048576"). */}
-              <Text style={[styles.ticketId, { color: T.textMuted }]} numberOfLines={1}>
-                #{item.id}
-              </Text>
-
-              {/* Line 2: Instrument symbol + colored `buy`/`sell` pill badge + formatted lot volume. */}
-              <View style={styles.symbolLine}>
-                {/* Uppercase formatted symbol name. */}
-                <Text style={[styles.symbol, { color: T.text }]} numberOfLines={1}>
-                  {fmt.symbol(item.symbol)}
-                </Text>
-
-                {/* Tinted pill badge: blue tint for `buy`, red tint for `sell`. */}
-                <View style={[
-                  styles.sideBadge,
-                  isBuy
-                    ? { backgroundColor: 'rgba(37,99,235,0.15)' }
-                    : { backgroundColor: 'rgba(220,38,38,0.12)' },
-                ]}>
-                  {/* Side label ("buy" or "sell") colored with the theme's buy/sell hover token. */}
-                  <Text style={[styles.sideText, { color: isBuy ? T.trading.buy.hover : T.trading.sell.hover }]}>
-                    {item.side}
-                  </Text>
-                </View>
-
-                {/* Traded lot volume (preserves micro-lots so active trades never round to 0.00). */}
-                <Text style={[styles.volume, { color: T.textMuted }]}>
-                  {formatTradePositionLotSize(livePosition.volume)}
-                </Text>
-              </View>
-
-              {/* Line 3: Entry price -> Live market price progression. */}
-              <View style={styles.priceLeft}>
-                {/* Position open price formatted to exact backend/LP instrument decimals. */}
-                <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
-                  {Number.isFinite(item.openPrice) ? formatBackendPrice(item.openPrice, '---', priceDigits) : '---'}
-                </Text>
-
-                {/* Right-pointing arrow icon separating open price from live price. */}
-                <Ionicons name="arrow-forward-outline" size={14} color={T.textSub} style={styles.arrow} />
-
-                {/* Live mark price updating on every symbol tick. */}
-                <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
-                  {Number.isFinite(livePrice) ? formatBackendPrice(livePrice, '---', priceDigits) : '---'}
-                </Text>
-              </View>
-            </View>
-
-            {/* Right column stack: Live floating Profit/Loss on top, broker open timestamp below. */}
-            <View style={styles.rightCol}>
-              {/* Live floating P/L with currency code, colored green when >= 0 and red when < 0. */}
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-                style={[styles.pnl, { color: displayPnl >= 0 ? T.trading.profit : T.trading.loss }]}
-              >
-                {formatLivePositionPnl(displayPnl)} {pnlCurrency}
-              </Text>
-
-              {/* Formatted broker open date and time with wider spacing between date and clock time. */}
-              <Text style={[styles.dateRight, { color: T.textSub }]}>
-                {formatBrokerTime(item.openTime).replace(' ', '   ')}
-              </Text>
-            </View>
-          </View>
-
-          {/* Optional inline SL / TP badge bar rendered when Stop Loss or Take Profit is set on the position. */}
-          {(!!item.sl || !!item.tp) && (
-            <View style={styles.slTpRow}>
-              {/* Stop Loss pill badge (accent color). */}
-              {!!item.sl && (
-                <View style={styles.slTpBadge}>
-                  <Text style={[styles.slTpText, { color: T.accent }]}>SL {formatBackendPrice(item.sl)}</Text>
-                </View>
-              )}
-
-              {/* Take Profit pill badge (green `#388E3C`). */}
-              {!!item.tp && (
-                <View style={styles.slTpBadge}>
-                  <Text style={[styles.slTpText, { color: '#388E3C' }]}>TP {formatBackendPrice(item.tp)}</Text>
-                </View>
-              )}
-            </View>
-          )}
-        </Pressable>
-
-        {/* ── Expanded Details ── */}
-        {expanded && (
-          // Expanded 2x2 metadata grid shown below a top divider when the card is tapped.
-          <View style={[styles.expandedSection, { borderTopColor: dividerColor }]}>
-            {/* Grid Row 1: Limits (SL/TP) and OPEN price. */}
-            <View style={styles.detailGrid}>
-              {/* Cell 1: Tappable Stop Loss / Take Profit limits readout that opens Modify Position on release. */}
-              <View style={styles.detailCell}>
-                <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Limits</Text>
-
-                {/* Fire on release: the row's swipe pan must be able to cancel
-                    this press when a swipe starts on the Limits text. */}
-                <Pressable onPress={navigateToModifyPosition} hitSlop={12} unstable_pressDelay={0}>
-                  <Text
-                    numberOfLines={2}
-                    style={[styles.detailValue, styles.limitsValue, { color: T.accent }]}
-                  >
-                    {limitsText}
-                  </Text>
-                </Pressable>
-              </View>
-
-              {/* Cell 2: Formatted position entry (OPEN) price. */}
-              <View style={styles.detailCell}>
-                <Text style={[styles.detailLabel, { color: detailLabelColor }]}>OPEN</Text>
-                <Text style={[styles.detailValue, { color: detailColor }]}>
-                  {formatBackendPrice(item.openPrice)}
-                </Text>
-              </View>
-            </View>
-
-            {/* Grid Row 2: Swap and Ticket ID. */}
-            <View style={[styles.detailGrid, styles.detailGridLast]}>
-              {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
-              <View style={styles.detailCell}>
-                <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Swap</Text>
-                <Text style={[styles.detailValue, { color: item.swap !== 0 ? T.trading.loss : detailColor }]}>
-                  {item.swap.toFixed(2)}
-                </Text>
-              </View>
-
-              {/* Cell 4: Position Ticket ID (`#id`). */}
-              <View style={styles.detailCell}>
-                <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Ticket</Text>
-                <Text style={[styles.detailValue, { color: detailColor }]}>
-                  #{item.id}
-                </Text>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* Render overlay on top within a clipping wrapper so shadows stay intact */}
-        {active ? (
-          // Rounded clipping mask (`overflow: 'hidden'`) so the offscreen drawer (`translateX = 270`) is invisible until swiped left.
-          <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: 16 }]} pointerEvents="box-none">
-            <OverlayActions
-              T={T}
-              isDark={isDark}
-              dividerColor={dividerColor}
-              overlayActionLocked={overlayActionLocked}
-              overlayStyle={overlayStyle}
-              onClose={() => runOverlayAction(() => closePositionImmediately(item, {
-                quote: liveQuote,
-                resolvedLogin: tradingLogin,
-              }))}
-              onModify={() => runOverlayAction(navigateToModifyPosition)}
-              onOrderTicket={() => runOverlayAction(navigateToOrderTicket)}
-              onOpenChart={() => runOverlayAction(() => {
-                setChartSymbol(item.symbol);
-                router.push('/(tabs)/chart');
-              })}
-              onBulk={onBulkPress ? () => runOverlayAction(onBulkPress) : undefined}
-              onCloseSell={onCloseSellPress ? () => runOverlayAction(onCloseSellPress) : undefined}
-              closeSellDisabled={closeSellDisabled}
-            />
-          </View>
-        ) : null}
-      </Animated.View>
+      {cardContent}
     </GestureDetector>
   );
 }
@@ -751,5 +1058,6 @@ export const TradePositionRow = memo(TradePositionRowComponent, (prev, next) => 
   prev.onLongPress === next.onLongPress &&
   prev.onBulkPress === next.onBulkPress &&
   prev.onCloseSellPress === next.onCloseSellPress &&
+  prev.onSwipeActiveChange === next.onSwipeActiveChange &&
   prev.closeSellDisabled === next.closeSellDisabled
 ));

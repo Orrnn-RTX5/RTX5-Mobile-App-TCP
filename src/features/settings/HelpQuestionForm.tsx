@@ -22,6 +22,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { GDark, GLight, type ThemeColors } from '../../ui/theme/glass';
 import { useTheme } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Character caps enforced on the title and question fields.
 const MAX_QUESTION_LENGTH = 2000;
@@ -33,19 +34,19 @@ function buildHelpQuestionFormStyles(T: ThemeColors) {
     screen: { flex: 1, backgroundColor: T.bgRoot },
     header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.border },
     close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-    title: { flex: 1, color: T.text, fontSize: 20, fontWeight: '500' },
+    title: { flex: 1, color: T.text, fontSize: FONT_SIZE.heading, fontWeight: FONT_WEIGHT.medium },
     content: { padding: 20, gap: 16 },
-    body: { color: T.textSub, fontSize: 14, lineHeight: 21 },
-    label: { color: T.text, fontSize: 14, fontWeight: '600' },
-    input: { minHeight: 150, maxHeight: 240, borderWidth: 1, borderColor: T.border, borderRadius: 8, backgroundColor: T.glass1, color: T.text, padding: 12, fontSize: 16, textAlignVertical: 'top' },
+    body: { color: T.textSub, fontSize: FONT_SIZE.base, lineHeight: 21 },
+    label: { color: T.text, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium },
+    input: { minHeight: 150, maxHeight: 240, borderWidth: 1, borderColor: T.border, borderRadius: 8, backgroundColor: T.glass1, color: T.text, padding: 12, fontSize: FONT_SIZE.xl, textAlignVertical: 'top' },
     titleInput: { minHeight: 48, maxHeight: undefined, textAlignVertical: 'center' },
-    count: { color: T.textMuted, fontSize: 12, textAlign: 'right' },
+    count: { color: T.textMuted, fontSize: FONT_SIZE.sm, textAlign: 'right' },
     button: { minHeight: 48, padding: 14, borderRadius: 8, backgroundColor: T.accent, alignItems: 'center', justifyContent: 'center' },
-    buttonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600', textAlign: 'center' },
+    buttonText: { color: '#FFFFFF', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, textAlign: 'center' },
     disabled: { opacity: 0.45 },
-    feedback: { color: T.textSub, fontSize: 14, lineHeight: 21 },
+    feedback: { color: T.textSub, fontSize: FONT_SIZE.base, lineHeight: 21 },
     success: { alignItems: 'center', gap: 16, paddingVertical: 24 },
-    successTitle: { color: T.text, fontSize: 22, fontWeight: '600' },
+    successTitle: { color: T.text, fontSize: FONT_SIZE.heading, fontWeight: FONT_WEIGHT.semibold },
   });
 }
 

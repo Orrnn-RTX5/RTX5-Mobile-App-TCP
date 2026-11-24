@@ -35,6 +35,7 @@
 // symbol name helpers, app state stores, session ("who is logged in") helpers, latency
 // diagnostics, and the snapshot helpers from the files next to this one.
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { apiClient } from '../../api/apiClient';
 import {
   extractBackendQuoteVolume,
@@ -69,6 +70,7 @@ import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { subscribePublicQuoteInvalidation } from '../../state/publicQuoteAvailability';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
 import { deferUntilAndroidKeyboardGlideSettled, isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
+import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrollPauseState';
 import { registerExecutionQuoteReader } from '../../market/executionQuoteSource';
 import { markQuoteSnapshotUnavailable, QuoteSnapshotContinuity } from './quoteSnapshotContinuity';
 import {
@@ -279,6 +281,14 @@ const subscribeQuoteCacheNamespace = (listener: () => void): (() => void) => {
 // row is mounted. Hook subscriptions still own their normal render lifecycle.
 subscribeQuoteCacheNamespace(synchronizeQuoteSnapshotScope);
 
+// Flush any live quote notifications that were buffered during an active iOS
+// scroll deceleration as soon as the scroll view settles.
+subscribeIosScrollPause((paused) => {
+  if (!paused) {
+    flushPendingNotifications();
+  }
+});
+
 // Read the current credential key (and clean the store if it changed). Used by the hook below.
 const getQuoteCacheNamespaceSnapshot = (): string =>
   synchronizeQuoteSnapshotScope();
@@ -346,7 +356,7 @@ const flushPendingNotifications = (): void => {
   }
 
   // A pause is active: keep the list and wait until the pause ends.
-  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
+  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused() || isIosScrollPaused()) {
     if (isAndroidKeyboardGlidePaused()) {
       deferUntilAndroidKeyboardGlideSettled(flushPendingNotifications);
     }
@@ -454,7 +464,12 @@ subscribePublicQuoteInvalidation(symbol => {
 // timer.
 const scheduleSymbolNotification = (symbol: string, immediate = false): void => {
   // A pause is active: just remember the symbol. It is announced when the pause ends.
-  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
+  if (snapshotNotificationPauseDepth > 0) {
+    pendingNotifySymbols.add(symbol);
+    return;
+  }
+
+  if (isAndroidKeyboardGlidePaused() || isIosScrollPaused()) {
     pendingNotifySymbols.add(symbol);
     if (isAndroidKeyboardGlidePaused()) {
       deferUntilAndroidKeyboardGlideSettled(flushPendingNotifications);
@@ -1351,7 +1366,10 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
     // Subscribe and write each tick into the store (treated as a websocket tick if it does not
     // say). The returned function unsubscribes when the effect cleans up.
     return socket.subscribeToSymbol(symbol, (tick) => {
-      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' });
+      ingestLiveQuoteTick(
+        { ...tick, transport: tick.transport ?? 'websocket' },
+        Platform.OS !== 'ios',
+      );
     });
   }, [active, cacheNamespace, symbol, symbolKeysKey]);
 }
@@ -1409,7 +1427,11 @@ export function useWatchlistLiveQuotes(
         return;
       }
 
-      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
+      if (Platform.OS === 'ios') {
+        ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, false);
+      } else {
+        ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
+      }
     };
 
     // Guest public market: its socket takes the whole list in one call.
@@ -1513,7 +1535,19 @@ export function useLiveQuoteSnapshot(
 
       // The pending redraw timer, and a flag set on clean-up.
       let renderTimer: ReturnType<typeof setTimeout> | null = null;
+      let iosScrollUnsubscribe: (() => void) | null = null;
       let cancelled = false;
+
+      const commitRenderSnapshot = () => {
+        if (cancelled) {
+          return;
+        }
+        renderSnapshotRef.current = {
+          scopeKey: renderScopeKey,
+          value: resolveSnapshot(normalizedSymbol),
+        };
+        listener();
+      };
 
       // Called on every change. Starts one timer if none is running; when it fires, the newest
       // value is saved and React is told to redraw once. Changes during the wait are covered by
@@ -1540,24 +1574,24 @@ export function useLiveQuoteSnapshot(
             return;
           }
 
-          if (deferUntilAndroidKeyboardGlideSettled(() => {
-            if (!cancelled) {
-              renderSnapshotRef.current = {
-                scopeKey: renderScopeKey,
-                value: resolveSnapshot(normalizedSymbol),
-              };
-              listener();
+          if (isIosScrollPaused()) {
+            if (!iosScrollUnsubscribe) {
+              iosScrollUnsubscribe = subscribeIosScrollPause((paused) => {
+                if (!paused) {
+                  iosScrollUnsubscribe?.();
+                  iosScrollUnsubscribe = null;
+                  commitRenderSnapshot();
+                }
+              });
             }
-          })) {
             return;
           }
 
-          renderSnapshotRef.current = {
-            scopeKey: renderScopeKey,
-            value: resolveSnapshot(normalizedSymbol),
-          };
+          if (deferUntilAndroidKeyboardGlideSettled(commitRenderSnapshot)) {
+            return;
+          }
 
-          listener();
+          commitRenderSnapshot();
         }, delayMs);
 
         (renderTimer as { unref?: () => void }).unref?.();
@@ -1572,6 +1606,10 @@ export function useLiveQuoteSnapshot(
         if (renderTimer) {
           clearTimeout(renderTimer);
           renderTimer = null;
+        }
+        if (iosScrollUnsubscribe) {
+          iosScrollUnsubscribe();
+          iosScrollUnsubscribe = null;
         }
 
         unsubscribe();

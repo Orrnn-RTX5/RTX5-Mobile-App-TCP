@@ -661,7 +661,7 @@ export function HistoryFilterScreen({
                 <View style={s.selectionInfo}>
                   <View style={[s.selectionFields, stackDateFields && s.selectionFieldsStacked]}>
                     {/* Start date box. */}
-                    <View style={s.selectionField}>
+                    <View style={[s.selectionField, stackDateFields && s.selectionFieldStacked]}>
                       <Text style={s.selectionFieldLabel}>
                         {t('Start date')}
                       </Text>
@@ -673,7 +673,7 @@ export function HistoryFilterScreen({
                     </View>
 
                     {/* End date box. */}
-                    <View style={s.selectionField}>
+                    <View style={[s.selectionField, stackDateFields && s.selectionFieldStacked]}>
                       <Text style={s.selectionFieldLabel}>{t('End date')}</Text>
                       <Text
                         style={s.selectionFieldValue}

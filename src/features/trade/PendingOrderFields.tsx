@@ -31,6 +31,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme } from '../../ui/theme/useTheme';
 import { endOfLocalDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime } from './pendingExpirationDate';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Chooses accent dot and text colors based on whether the row represents SL, TP, or entry price.
 function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Record<string, any>) {
@@ -128,8 +129,8 @@ export function PendingPriceField({
         numberOfLines={1}
         style={{
           color: textColor,
-          fontSize: 13,
-          fontWeight: '600',
+          fontSize: FONT_SIZE.md,
+          fontWeight: FONT_WEIGHT.medium,
           letterSpacing: 0.1,
         }}
       >
@@ -163,7 +164,7 @@ export function PendingPriceField({
           opacity: disabled ? 0.45 : 1,
         }}
       >
-        <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+        <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
       </FastPressable>
 
       <TextInput
@@ -180,8 +181,8 @@ export function PendingPriceField({
           paddingVertical: 0,
           color: isSet ? appearance.valueColor : textMuted,
           textAlign: 'center',
-          fontSize: 14,
-          fontWeight: '700',
+          fontSize: FONT_SIZE.base,
+          fontWeight: FONT_WEIGHT.uiSemibold,
           fontVariant: ['tabular-nums'],
         }}
         onChangeText={text => {
@@ -206,7 +207,7 @@ export function PendingPriceField({
             opacity: disabled ? 0.3 : 0.8,
           }}
         >
-          <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
+          <Text style={{ color: textMuted, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold }}>×</Text>
         </FastPressable>
       ) : null}
 
@@ -224,7 +225,7 @@ export function PendingPriceField({
           opacity: disabled ? 0.45 : 1,
         }}
       >
-        <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+        <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
       </FastPressable>
     </View>
   </View>;
@@ -270,7 +271,7 @@ export function PendingExpirationPicker({ value, expiry, onChange, disabled = fa
     gap: 8,
   }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32, gap: 10 }}>
-      <Text style={{ color: textColor, fontSize: 13, fontWeight: '600' }}>Expiration</Text>
+      <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>Expiration</Text>
       <View style={{
         flexDirection: 'row',
         alignItems: 'center',
@@ -306,8 +307,8 @@ export function PendingExpirationPicker({ value, expiry, onChange, disabled = fa
               numberOfLines={1}
               style={{
                 color: active ? '#60A5FA' : textSub,
-                fontWeight: active ? '700' : '600',
-                fontSize: 11,
+                fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
+                fontSize: FONT_SIZE.xs,
               }}
             >
               {option.label}
@@ -399,8 +400,8 @@ export function PendingOrderFields(props: {
       paddingVertical: 6,
     }}>
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
-        <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>Bid</Text>
-        <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+        <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>Bid</Text>
+        <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
           {formatDisplayPrice(props.bid, props.rules)}
         </Text>
       </View>
@@ -408,8 +409,8 @@ export function PendingOrderFields(props: {
       <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
 
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
-        <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>Ask</Text>
-        <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+        <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>Ask</Text>
+        <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
           {formatDisplayPrice(props.ask, props.rules)}
         </Text>
       </View>
@@ -480,7 +481,7 @@ export function PendingOrderFields(props: {
       justifyContent: 'space-between',
       gap: 10,
     }}>
-      <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>Comment</Text>
+      <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>Comment</Text>
       <TextInput
         value={commentText}
         editable={!props.disabled}
@@ -492,8 +493,8 @@ export function PendingOrderFields(props: {
           flex: 1,
           color: textColor,
           textAlign: 'right',
-          fontSize: 12,
-          fontWeight: '600',
+          fontSize: FONT_SIZE.sm,
+          fontWeight: FONT_WEIGHT.medium,
           paddingVertical: 0,
         }}
       />

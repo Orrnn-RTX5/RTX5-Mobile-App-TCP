@@ -803,9 +803,10 @@ export class PublicMarketSocketService {
       feedTickAt: update.timestampSource === 'feed' ? normalizedTickMs ?? undefined : undefined, transport
     };
 
-    // Save the price in the trading store, so every screen can show it. The
-    // decimals and volume are marked as coming from the server when known.
-    useTradingState.getState().setQuote(raw, {
+    // Save the price in the trading store, so every screen can show it. On iOS,
+    // coalesce rapid guest ticks (~64ms) instead of cloning `{ ...quotes }`
+    // synchronously on every incoming frame while keeping symbol listeners immediate.
+    this.stageTradingStateQuote(raw, {
       bid: tick.bid, ask: tick.ask, lastTickAt: tick.timestamp, lastReceivedAt: tick.receivedAt, feedTickAt: tick.feedTickAt,
       ...(tick.high !== undefined ? { high: tick.high } : {}),
       ...(tick.low !== undefined ? { low: tick.low } : {}),
@@ -822,6 +823,43 @@ export class PublicMarketSocketService {
 
     // Give the price to every listener of this symbol, at once.
     this.quoteListeners.get(normalizeSymbol(raw))?.forEach(listener => listener(tick));
+  }
+
+  private pendingIosStoreQuotes = new Map<string, any>();
+  private pendingIosStoreFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private stageTradingStateQuote(symbol: string, patch: any) {
+    let isIos = false;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rn = require('react-native') as { Platform?: { OS?: string } };
+      isIos = rn?.Platform?.OS === 'ios';
+    } catch {
+      isIos = false;
+    }
+    if (!isIos) {
+      useTradingState.getState().setQuote(symbol, patch);
+      return;
+    }
+    this.pendingIosStoreQuotes.set(symbol, patch);
+    if (this.pendingIosStoreFlushTimer !== null) return;
+    this.pendingIosStoreFlushTimer = setTimeout(() => {
+      this.pendingIosStoreFlushTimer = null;
+      if (this.pendingIosStoreQuotes.size === 0) return;
+      const batch = this.pendingIosStoreQuotes;
+      this.pendingIosStoreQuotes = new Map();
+      useTradingState.setState((state) => {
+        const nextQuotes = { ...state.quotes };
+        let count = 0;
+        batch.forEach((data, sym) => {
+          const existing = nextQuotes[sym];
+          nextQuotes[sym] = existing ? { ...existing, ...data, symbol: sym } : { symbol: sym, ...data };
+          count += 1;
+        });
+        if (count === 0) return state;
+        return { quotes: nextQuotes, tickCount: state.tickCount + count };
+      });
+    }, 64);
   }
 
   // Cleans one raw candle row and sends it to the listeners of one demand.

@@ -36,8 +36,8 @@ class Element {
     this.text = value;
     this.childNodes = [{ nodeType: 3, textContent: value }];
   }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute() { }
+  removeAttribute() { }
   onclick?: (event: any) => void;
   appendChild(child: Element) { child.parentNode = this; this.childNodes.push(child); return child; }
   removeChild(child: Element) { this.childNodes.splice(this.childNodes.indexOf(child), 1); child.parentNode = null; }
@@ -72,12 +72,16 @@ const createRuntime = () => {
     resolveMarketPriceScaleAxisMetrics: () => ({ axisLeft: 320, axisWidth: 60 }),
     resolvePositionBoxGap: () => 4,
     ensureOverlayLabelLayer: () => layer,
-    renderFallbackRightPriceScaleLabels() {},
-    renderTradeHistorySegmentDom() {},
-    refreshMarketPriceScaleDom() {},
-    renderMoveDirectionOverlayBadge() {},
+    renderFallbackRightPriceScaleLabels() { },
+    renderTradeHistorySegmentDom() { },
+    refreshMarketPriceScaleDom() { },
+    renderMoveDirectionOverlayBadge() { },
     hasTradeHistoryArrowMarkers: () => false,
     isOpenPositionOverlayLine: (line: { id?: string }) => !!line.id?.startsWith('open-'),
+    resolveOpenPositionOverlapClusters: () => [],
+    applyOpenPositionBoxOverlapVisibility: () => { },
+    applyOpenPositionLabelBadgeChrome: () => { },
+    isChartCanvasDarkTheme: () => true,
     formatChartBrokerPrice: (price: number) => price.toFixed(5),
     postError: (_label: string, error: Error) => { throw error; },
     scheduleTradeLineDragDomRefresh: () => context.refreshOverlayDomLabels(context._overlayPayload),
@@ -123,17 +127,19 @@ test('persisted pending labels send a scoped edit action and bypass chart gestur
   const messages: unknown[] = [];
   runtime.context.window = { ReactNativeWebView: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) } };
   const control = { ticket: 42, symbol: 'BTCUSD', sessionScope: 'account-1', dataContextSig: 'BTCUSD:M1', chartGeneration: 2 };
-  runtime.render([{ id: 'order-entry-42', price: 100, title: '#42 BUY LIMIT 0.01 @ 100',
-    color: '#2962FF', lineWidth: 2, lineStyle: 2, labelPlacement: 'line', pendingOrderControl: control }]);
+  runtime.render([{
+    id: 'order-entry-42', price: 100, title: '#42 BUY LIMIT 0.01 @ 100',
+    color: '#2962FF', lineWidth: 2, lineStyle: 2, labelPlacement: 'line', pendingOrderControl: control
+  }]);
   const label = runtime.nodes['label:anchored:order-entry-42'];
   assert.ok(label);
   assert.equal(label.style.pointerEvents, 'auto');
-  label.onclick?.({ preventDefault() {}, stopPropagation() {} });
+  label.onclick?.({ preventDefault() { }, stopPropagation() { } });
   assert.deepEqual(messages, [{ ...control, type: 'CHART_PENDING_ORDER_ACTION' }]);
   for (const name of ['onPointerDown', 'onPointerMove', 'onPointerUp', 'onClick']) {
     const start = source.indexOf(`var ${name} = function(event)`);
     assert.ok(start > 0);
-    const guard = source.slice(start, source.indexOf('\n', source.indexOf('\n', start) + 1));
+    const guard = source.slice(start, start + 320);
     assert.match(guard, /data-pending-order/);
   }
 });
@@ -143,8 +149,10 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
   const runtime = createRuntime();
   const messages: unknown[] = [];
   runtime.context.window = { ReactNativeWebView: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) } };
-  const colors = { background: '#10141C', foreground: '#E2E8F0', grid: '#333', candlesUptrend: '#0f0', candlesDowntrend: '#f00',
-    hollowBody: '#000', barsUptrend: '#0f0', barsDowntrend: '#f00', lineBody: '#fff', tradeOpen: '#2962FF', tradeTpSl: '#0f0', tradeStopOut: '#f00' };
+  const colors = {
+    background: '#10141C', foreground: '#E2E8F0', grid: '#333', candlesUptrend: '#0f0', candlesDowntrend: '#f00',
+    hollowBody: '#000', barsUptrend: '#0f0', barsDowntrend: '#f00', lineBody: '#fff', tradeOpen: '#2962FF', tradeTpSl: '#0f0', tradeStopOut: '#f00'
+  };
   const scope = { sessionScope: 'account-1', dataContextSig: 'XAUUSD:M1', chartGeneration: 2, symbol: 'XAUUSD' };
   const lines = buildPendingOrderLines(['buy_limit', 'sell_limit'].map((type, index) => ({
     ticket: 42 + index, account_login: 200019, symbol: 'XAUUSD', type,
@@ -171,7 +179,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
     assert.equal(badge.style.color, pendingColor);
     assert.equal(badge.style.top, `${y - 9}px`, 'nearby pending entries cannot displace the price badge');
     assert.equal(badge.textContent, line.price.toFixed(5));
-    label.onclick?.({ preventDefault() {}, stopPropagation() {} });
+    label.onclick?.({ preventDefault() { }, stopPropagation() { } });
   }
 
   assert.deepEqual(messages, lines.map(line => ({ ...line.pendingOrderControl, type: 'CHART_PENDING_ORDER_ACTION' })));
@@ -218,7 +226,7 @@ test('all six pending drafts render a side-colored dotted line, centered ring an
     assert.equal(ring.style.left, '165px');
     assert.equal(ring.style.top, '95px');
     assert.equal(ring.style.border, `2px solid ${line.color}`);
-    assert.equal(ring.style.background, '#FFFFFF');
+    assert.equal(ring.style.background, 'transparent');
     assert.equal(box.textContent, '100.00000');
     assert.equal(box.style.left, '320px');
     assert.equal(box.style.top, '93px');

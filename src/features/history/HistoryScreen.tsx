@@ -1593,7 +1593,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
             {profit !== null ? (
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit={Platform.OS !== 'ios'}
+                adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit) >= 1000}
                 minimumFontScale={0.82}
                 style={[rStyles.pnlText, { color: profit >= 0 ? T.trading.profit : T.down }]}
               >
@@ -1717,7 +1717,7 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
           <View style={cpStyles.rightCol}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit={Platform.OS !== 'ios'}
+              adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit) >= 1000}
               minimumFontScale={0.82}
               style={[cpStyles.pnl, { color: profit >= 0 ? T.trading.profit : T.trading.loss }]}
             >
@@ -2022,8 +2022,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: accountSummaryCardBg, borderWidth: 1, borderColor: T.border,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8, elevation: isDark ? 5 : 2,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.06),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 8), elevation: isDark ? 5 : 2,
       zIndex: 1, // Keep the balance above the scrolling details in both themes.
       overflow: 'hidden',
     },
@@ -2068,8 +2068,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8, elevation: isDark ? 4 : 1,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.06),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 8), elevation: isDark ? 4 : 1,
       overflow: 'hidden',
     },
 
@@ -2089,8 +2089,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? T.glass2 : cardBg, padding: 6, paddingBottom: 8,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8, elevation: isDark ? 4 : 1,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.06),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 8), elevation: isDark ? 4 : 1,
     },
 
     // Top line of the controls card, the two icon buttons and the tab switch with its buttons.

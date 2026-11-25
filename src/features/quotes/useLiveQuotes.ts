@@ -78,6 +78,7 @@ import {
   buildInitialLiveQuoteSnapshot,
   getQuoteFreshnessAnchor,
   hasDisplayableLiveQuotePrice,
+  LIVE_QUOTE_STALE_MS,
   type LiveQuoteSnapshot,
 } from './liveQuoteSnapshot';
 
@@ -571,15 +572,74 @@ const subscribeSnapshot = (symbol: string, listener: SnapshotListener): (() => v
   };
 };
 
-// Finds the best snapshot for a symbol across its store keys: the first one that has an update
-// time, otherwise the first one found at all.
+const isLiveExecutableWebsocketSnapshot = (
+  snapshot: LiveQuoteSnapshot | undefined,
+  now = Date.now(),
+): boolean => {
+  if (
+    !snapshot ||
+    snapshot.transport !== 'websocket' ||
+    snapshot.stale === true ||
+    snapshot.degraded === true ||
+    snapshot.tradable === false
+  ) {
+    return false;
+  }
+
+  const anchor = getQuoteFreshnessAnchor(snapshot);
+  return anchor !== undefined && now - anchor >= -5_000 && now - anchor <= LIVE_QUOTE_STALE_MS;
+};
+
+// Finds the best snapshot for a symbol across its store keys: prefers a fresh executable live
+// websocket snapshot over a REST/unavailable snapshot, then prefers the newest updateSeq/anchor,
+// keeping the exact symbol key on ties.
 const resolveSnapshot = (symbol: string): LiveQuoteSnapshot | undefined => {
   const keys = getSnapshotKeys(symbol);
   const snapshots = keys
     .map((key) => ensureSnapshot(key))
     .filter((snapshot): snapshot is LiveQuoteSnapshot => snapshot !== undefined);
 
-  return snapshots.find((snapshot) => getQuoteFreshnessAnchor(snapshot) !== undefined) ?? snapshots[0];
+  if (snapshots.length <= 1) {
+    return snapshots[0];
+  }
+
+  const now = Date.now();
+  let best = snapshots[0];
+  let bestLive = isLiveExecutableWebsocketSnapshot(best, now);
+  let bestAnchor = getQuoteFreshnessAnchor(best);
+  let bestSeq = best.updateSeq ?? -1;
+
+  for (let i = 1; i < snapshots.length; i += 1) {
+    const candidate = snapshots[i];
+    const candidateLive = isLiveExecutableWebsocketSnapshot(candidate, now);
+    const candidateAnchor = getQuoteFreshnessAnchor(candidate);
+    const candidateSeq = candidate.updateSeq ?? -1;
+
+    if (candidateLive !== bestLive) {
+      if (candidateLive) {
+        best = candidate;
+        bestLive = candidateLive;
+        bestAnchor = candidateAnchor;
+        bestSeq = candidateSeq;
+      }
+      continue;
+    }
+
+    if (bestAnchor === undefined && candidateAnchor !== undefined) {
+      best = candidate;
+      bestAnchor = candidateAnchor;
+      bestSeq = candidateSeq;
+      continue;
+    }
+
+    if (candidateSeq > bestSeq || (candidateSeq === bestSeq && (candidateAnchor ?? -1) > (bestAnchor ?? -1))) {
+      best = candidate;
+      bestAnchor = candidateAnchor;
+      bestSeq = candidateSeq;
+    }
+  }
+
+  return best;
 };
 
 // Reads the newest stored price right now, without waiting for any batched redraw. Used to check
@@ -722,6 +782,13 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
 // data is unusable.
 const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boolean => {
   const now = Date.now();
+
+  // Never downgrade an already-fresh live websocket quote to a non-tradable REST snapshot;
+  // backfill only backend volume instead so Buy/Sell stay enabled while live prices stream.
+  if (isLiveExecutableWebsocketSnapshot(resolveSnapshot(requestedSymbol), now)) {
+    ingestRestQuoteVolumeOnly(requestedSymbol, payload);
+    return false;
+  }
 
   // Clean up the server data into the standard tick shape. The requested symbol is added first, so
   // it is used when the server row has no symbol field of its own.
@@ -1067,10 +1134,16 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
   return [];
 };
 
-// True when the symbol has no price yet, or its last update is older than 2 seconds.
+// True when the symbol has no price yet, or its last update is older than 2 seconds (or 15 seconds
+// when an active executable websocket quote is already present, so REST repair never downgrades
+// live tradable quotes to non-tradable REST snapshots after a 2-second quiet pause).
 const isRestQuotePriceStale = (symbol: string, now = Date.now()): boolean => {
   const snapshot = resolveSnapshot(symbol);
   const freshnessAnchor = getQuoteFreshnessAnchor(snapshot);
+  if (isLiveExecutableWebsocketSnapshot(snapshot, now)) {
+    return false;
+  }
+
   return freshnessAnchor === undefined || now - freshnessAnchor > QUOTE_REST_SNAPSHOT_STALE_MS;
 };
 

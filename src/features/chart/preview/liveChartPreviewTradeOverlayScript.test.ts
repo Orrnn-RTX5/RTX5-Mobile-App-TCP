@@ -242,15 +242,15 @@ test('preview runtime renders a keyed split trade label, DOM line, and price box
   assert.equal(tradeLine.style.transform, 'scaleY(0.5)');
   assert.equal(tradeLine.style.transformOrigin, 'top left');
 
-  // The label: first part is the side text, last part is the P/L text. Both use the loss color
-  // because the value is negative.
+  // The label: first part keeps the BUY side color (#2962FF), last part uses the loss color
+  // because the P/L value is negative.
   const label = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
   );
 
   assert.ok(label);
   assert.equal(label.children[0].textContent, 'BUY 0.03');
-  assert.equal(label.children[0].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
+  assert.equal(label.children[0].style.color, '#2962FF');
   assert.equal(label.children[0].style.backgroundColor, '#FFFFFF');
   assert.equal(label.children[2].textContent, '-0.31 USD');
   assert.equal(label.children[2].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
@@ -341,7 +341,7 @@ test('preview runtime patches the same keyed label and prunes a closed trade', (
   harness.window.setPreviewTradeOverlayLines([openPositionLine('-0.31 USD')]);
   harness.flush();
 
-  // First draw: both label parts use the loss color.
+  // First draw: side tag keeps BUY blue (#2962FF), while P/L value uses the loss red color.
   const layer = harness.chartHost.children[0];
   const firstLabel = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
@@ -349,13 +349,13 @@ test('preview runtime patches the same keyed label and prunes a closed trade', (
 
   assert.ok(firstLabel);
   assert.equal(firstLabel.children[2].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
-  assert.equal(firstLabel.children[0].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
+  assert.equal(firstLabel.children[0].style.color, '#2962FF');
 
   // Send the same trade again, now in profit.
   harness.window.setPreviewTradeOverlayLines([openPositionLine('+0.25 USD')]);
   harness.flush();
 
-  // Same element as before, now with the profit text and profit color on both parts.
+  // Same element as before: BUY side stays #2962FF while P/L value flips to profit blue.
   const updatedLabel = layer.children.find(
     (child) => child.className === 'rtx5-preview-trade-label',
   );
@@ -364,7 +364,7 @@ test('preview runtime patches the same keyed label and prunes a closed trade', (
   assert.equal(updatedLabel?.children[2].textContent, '+0.25 USD');
   assert.equal(updatedLabel?.children[2].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.profit);
   assert.equal(updatedLabel?.children[2].style.backgroundColor, '#FFFFFF');
-  assert.equal(updatedLabel?.children[0].style.color, LIVE_CHART_PNL_COLORS.lightCanvas.profit);
+  assert.equal(updatedLabel?.children[0].style.color, '#2962FF');
   assert.equal(updatedLabel?.children[0].textContent, 'BUY 0.03');
 
   // The trade is closed: send an empty list.
@@ -410,9 +410,9 @@ test('50-60 overlapping trades keep stable, opaque Buy/Sell, lot and P/L rows in
       assert.equal(label.children[2].style.color, lines[index].labelValueColor);
       assert.equal(label.children[2].style.backgroundColor, background);
       assert.equal(label.children[0].textContent, lines[index].labelSideText);
-      assert.equal(label.children[0].style.color, lines[index].labelValueColor);
+      assert.equal(label.children[0].style.color, lines[index].labelSideColor);
       assert.equal(label.children[0].style.backgroundColor, background);
-      assert.equal(label.children[1].style.color, lines[index].labelValueColor);
+      assert.equal(label.children[1].style.color, lines[index].labelSideColor);
       assert.equal(label.children[1].style.backgroundColor, background);
       assert.equal(label.style.display, 'flex');
       assert.equal(label.children[0].style.flex, '0 0 auto');

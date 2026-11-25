@@ -40,7 +40,7 @@ import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
   loadOrderTicketScreenRoute,
 } from '../../../trade/orderTicketScreenPreload';
-import { useExecutableQuote } from '../../../quotes/useExecutableQuote';
+import { toExecutableQuoteInput, useExecutableQuote } from '../../../quotes/useExecutableQuote';
 import { getChartTradeAction } from '../../chartTradeActions';
 import {
   resolveFooterLotChevronPressBehavior,
@@ -66,8 +66,8 @@ const LOT_VALUE_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 0 } as const;
 // Move the lot arrows a little toward the middle on wide screens.
 const LOT_CHEVRON_INWARD_MARGIN = 20;
 
-// Frame-rate commits so bid/ask motion is visible while still coalescing bursts.
-const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;
+// Frame-rate commits on Android; ~12.5Hz on iOS to prevent 60Hz CoreText re-layout during chart pan/zoom.
+const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = Platform.OS === 'ios' ? 80 : 16;
 
 // Prices are always white on the colored tiles.
 const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF';
@@ -165,7 +165,7 @@ const ChartTradeButtonPriceText = React.memo(function ChartTradeButtonPriceText(
         },
       ]}
       numberOfLines={1}
-      adjustsFontSizeToFit
+      adjustsFontSizeToFit={Platform.OS !== 'ios' || text.length > 7}
       testID={testID}
     >
       {priceParts.leading}
@@ -665,7 +665,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
 
   // May we trade with the price of this redraw? Used to enable or disable the buttons.
   const quoteActionAvailability = resolveChartTradeQuoteAvailability({
-    quote: liveQuote,
+    quote: toExecutableQuoteInput(liveQuote),
     isPublicDemoTradePrompt,
   });
 
@@ -675,7 +675,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     const current = getCurrentExecutableQuoteState();
 
     return resolveChartTradeQuoteAvailability({
-      quote: current.quote,
+      quote: toExecutableQuoteInput(current.quote),
       isPublicDemoTradePrompt,
     });
   }, [getCurrentExecutableQuoteState, isPublicDemoTradePrompt]);

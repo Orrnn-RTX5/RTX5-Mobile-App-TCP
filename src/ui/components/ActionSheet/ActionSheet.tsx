@@ -1076,6 +1076,7 @@ export function ActionSheet({
         // earlier `{ opacity: 0 }` cached in `nativeProps_DEPRECATED` and snaps
         // open sheets invisible on the next child render while blocking touches.
         const isIosPlatform = typeof Platform !== 'undefined' && Platform.OS === 'ios';
+        const isParkedMt5Reveal = activeEntryMotion === 'mt5Slide' && mt5ConfigSwapHostParkedRef.current;
         overlayLayerRef.current?.setNativeProps({
           ...(isIosPlatform
             ? { style: { opacity: 1 } }
@@ -1085,8 +1086,11 @@ export function ActionSheet({
           pointerEvents: 'auto',
         });
 
-        setVisibilityBarrierNow(true);
-        sheetBodyRef.current?.setNativeProps({ pointerEvents: 'auto' });
+        setVisibilityBarrierNow(!isParkedMt5Reveal);
+        sheetBodyRef.current?.setNativeProps({ pointerEvents: isParkedMt5Reveal ? 'none' : 'auto' });
+        if (isParkedMt5Reveal) {
+          overlayLayerRef.current?.setNativeProps({ pointerEvents: 'none' });
+        }
         hostHiddenImperativelyRef.current = false;
       }
 
@@ -1113,6 +1117,8 @@ export function ActionSheet({
               // React opacity diff can take most of the 210 ms animation on a
               // busy Android frame, making a smooth slide look like a pop.
               overlayLayerRef.current?.setNativeProps({ style: { opacity: 1 } });
+              overlayLayerRef.current?.setNativeProps({ pointerEvents: 'auto' });
+              sheetBodyRef.current?.setNativeProps({ pointerEvents: 'auto' });
               setVisibilityBarrierNow(true);
               refreshMt5ConfigSwapGuard((revision) => revision + 1);
               if (
@@ -2013,7 +2019,8 @@ export function ActionSheet({
     onClose();
   }, [hideMt5ActionSheetNow, onClose]);
 
-  const resetActionSheetForLifecycle = useCallback(() => {
+  const resetActionSheetForLifecycle = useCallback((phase: 'suspend' | 'resume') => {
+    if (phase !== 'suspend') return;
     const shouldClose = reactVisibleRef.current || retainedVisualOwnerRef.current !== null;
 
     // Stop old passive effects and queued reveal/action callbacks before

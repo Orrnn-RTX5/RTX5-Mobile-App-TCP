@@ -32,6 +32,7 @@ import {
 import { FastPressable as Pressable } from './FastPressable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { isIosScrollPaused } from '../../utils/iosScrollPauseState';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
 import { performConnectionNetworkRescan } from '../../services/connectionNetworkRescan';
@@ -116,6 +117,9 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
 
     setNow(Date.now());
     const id = setInterval(() => {
+      if (Platform.OS === 'ios' && isIosScrollPaused()) {
+        return;
+      }
       setNow(Date.now());
     }, 1_000);
     return () => clearInterval(id);
@@ -214,13 +218,14 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
         </Text>
       </FastPressable>
 
-      <Modal
-        visible={sheetOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={handleCloseSheet}
-        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
-      >
+      {sheetOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={handleCloseSheet}
+          supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+        >
         <Pressable style={styles.backdrop} onPress={handleCloseSheet}>
           <Pressable
             style={[
@@ -347,6 +352,7 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
           </Pressable>
         </Pressable>
       </Modal>
+      ) : null}
     </>
   );
 });

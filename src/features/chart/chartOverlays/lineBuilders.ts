@@ -62,9 +62,9 @@ export const buildPendingOrderLines = (
     const stopLimitValue = Number(order.stopLimitPrice ?? order.stop_limit_price ?? order.price_stop_limit);
 
     // Order type in capitals, for example "SELL LIMIT". The order counts as a sell when its side
-    // says so or its type starts with SELL.
+    // says so or its type contains SELL.
     const pendingType = normalizeOrderType(order.type).toUpperCase();
-    const isSell = order.side === 'sell' || /^SELL\b/.test(pendingType);
+    const isSell = order.side === 'sell' || /\bSELL\b/.test(pendingType);
     const entryColor = isSell ? (sellColor || '#DC2626') : (colors.tradeOpen || '#2962FF');
 
     // Label for the side part, for example "BUY LIMIT". Adds the side in front when the type does
@@ -109,7 +109,7 @@ export const buildPendingOrderLines = (
         axisLabelVisible: false,
 
         // Label such as "BUY STOP LIMIT 0.10".
-        title: `${order.side === 'buy' ? 'BUY' : 'SELL'} STOP LIMIT ${Number(order.volume).toFixed(2)}`,
+        title: `${isSell ? 'SELL' : 'BUY'} STOP LIMIT ${Number(order.volume).toFixed(2)}`,
         labelPlacement: 'line',
       });
     }

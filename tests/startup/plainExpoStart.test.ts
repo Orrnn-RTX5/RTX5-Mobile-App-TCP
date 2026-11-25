@@ -97,6 +97,12 @@ test('plain npx expo start shows an Expo Go LAN QR and preserves explicit hosts'
   // Short aliases (`-p`, `-m`, `-a`) are expanded to `--port`, `--host`, and `--android`.
   assert.deepEqual(getPlainExpoStartArgs(['start', '-p', '8082', '-m', 'localhost', '-a'], projectRoot, projectRoot),
     ['--go', '--port', '8082', '--host', 'localhost', '--android']);
+
+  // PowerShell-style single-dash long flags (`-tunnel`, `-lan`, `-clear`, `-port`, `-tunnel=ngrok`) normalize to `--...`.
+  assert.deepEqual(getPlainExpoStartArgs(['start', '-tunnel'], projectRoot, projectRoot), ['--go', '--tunnel']);
+  assert.deepEqual(getPlainExpoStartArgs(['start', '-tunnel', 'ngrok'], projectRoot, projectRoot), ['--go', '--tunnel', 'ngrok']);
+  assert.deepEqual(getPlainExpoStartArgs(['start', '-tunnel=expo', '-clear'], projectRoot, projectRoot), ['--go', '--tunnel=expo', '--clear']);
+  assert.deepEqual(getPlainExpoStartArgs(['start', '-lan', '-port', '8082'], projectRoot, projectRoot), ['--go', '--lan', '--port', '8082']);
 });
 
 // TEST 4: If a runtime, platform, or help flag is already passed, return `null` so normal Expo CLI handles it (preventing recursion).

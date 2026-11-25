@@ -24,12 +24,12 @@ import {
   Linking,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
@@ -1136,7 +1136,8 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
       onRequestClose={onClose}
       supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
     >
-      <SafeAreaView style={styles.backdrop}>
+      <SafeAreaProvider>
+        <SafeAreaView style={styles.backdrop} edges={['top', 'bottom', 'left', 'right']}>
         <View style={styles.dialogContainer} testID="symbol-specification-dialog">
           {/* Header */}
           <View style={styles.header}>
@@ -1181,7 +1182,8 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
             </Pressable>
           </View>
         </View>
-      </SafeAreaView>
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 };

@@ -42,17 +42,19 @@ import { BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER } from '../../ui/layout/bottomTabB
 import { FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Loss highlight color and 500ms quote-commit throttle to keep the global tab bar lightweight.
-const TAB_PNL_DOWN_COLOR = '#F23645';
+export const TAB_PNL_DOWN_COLOR = '#F23645';
 const TAB_PNL_QUOTE_COMMIT_INTERVAL_MS = 500;
 
 // Shared context holding the live floating P/L number, or `null` when no positions are open.
 const TradeTabFloatingPnlContext = createContext<number | null>(null);
 
-// Native tab chrome keeps active and inactive labels mounted together. Own
-// their live data once, so those two presentations do not duplicate account
-// subscriptions, per-symbol quote listeners, or position/P&L calculations.
-// The unchanged children keep quote updates below the native opacity layers.
-export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children: React.ReactNode }) => {
+/**
+ * Shared throttled (500ms) floating P/L hook used by both the JS tab bar
+ * (`TradeTabFloatingPnlProvider`) and Apple's native iOS 26 `UITabBarController`
+ * (`IosNativeLiquidGlassTabs`) so the Trade tab displays live floating P/L
+ * whenever positions are open and restores "Trade" when flat.
+ */
+export function useTradeTabFloatingPnlValue(): number | null {
   const appForeground = useAppForeground();
 
   // Read open positions and hydrated login together using a shallow selector.
@@ -105,11 +107,19 @@ export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children:
   // or the finite throttled floating P/L during steady-state ticks.
   const useImmediateQuoteFloating =
     renderablePositions.length > 0 && Date.now() <= immediateQuoteUntilRef.current;
-  const floating = renderablePositions.length === 0
+  return renderablePositions.length === 0
     ? null
     : useImmediateQuoteFloating && immediateFloating !== null && Number.isFinite(immediateFloating)
       ? immediateFloating
       : Number.isFinite(account.floating) ? account.floating : 0;
+}
+
+// Native tab chrome keeps active and inactive labels mounted together. Own
+// their live data once, so those two presentations do not duplicate account
+// subscriptions, per-symbol quote listeners, or position/P&L calculations.
+// The unchanged children keep quote updates below the native opacity layers.
+export const TradeTabFloatingPnlProvider = React.memo(({ children }: { children: React.ReactNode }) => {
+  const floating = useTradeTabFloatingPnlValue();
 
   return (
     <TradeTabFloatingPnlContext.Provider value={floating}>

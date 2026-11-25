@@ -72,11 +72,12 @@ import { allowLocalChartNavigation, parseChartBridgeMessage } from '../chartWebV
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewProps } from 'react-native-webview';
 import { useLiveCandles } from '../../../domain/candles/hooks/useLiveCandles';
 import { ChartColorsConfig, ChartDisplaySettings } from '../../../state/userPreferences';
 import { useInstrumentMeta } from '../../../query/instruments';
 import { useAppForeground } from '../../../hooks/useAppForeground';
+import { isIosScrollPaused } from '../../../utils/iosScrollPauseState';
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../../dev/devRefreshKey';
 import {
@@ -138,11 +139,30 @@ import {
   type ChartWindowPaneGesture,
 } from '../chartWindowRadialMenu';
 
+// Strictly iOS WKWebView props. Passing a string `dataDetectorTypes` prop on Android
+// Fabric crashes `RNCWebViewManagerDelegate.setProperty` with a fatal
+// `ClassCastException: java.lang.String cannot be cast to com.facebook.react.bridge.ReadableArray`
+// because `WebView.android.js` forwards unknown props straight to `RNCWebView` without
+// normalizing strings into arrays like `WebView.ios.tsx` does.
+const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
+  Platform.OS === 'ios'
+    ? {
+        allowsLinkPreview: false,
+        textInteractionEnabled: false,
+        dataDetectorTypes: ['none'],
+      }
+    : undefined;
+
 
 // The whole HTML page loaded into the WebView, with its script. See the map in the file header.
-// Values written with a dollar sign and braces are filled in once when the app starts (the
-// libraries and the constants), not on every render.
-const CH_HTML = `
+// Built lazily on first preview mount so importing the module does not pin a ~550KB HTML
+// string in RAM before a split chart or settings preview is ever opened.
+let cachedPreviewHtml: string | null = null;
+function getPreviewHtml(): string {
+  if (cachedPreviewHtml !== null) {
+    return cachedPreviewHtml;
+  }
+  cachedPreviewHtml = `
 <!DOCTYPE html>
 <html>
 <head>
@@ -1131,12 +1151,14 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 </body>
 </html>
 `;
+  return cachedPreviewHtml;
+}
 
 // A key for the WebView. During development it changes when the HTML text changes, so a code
 // reload also reloads the page; in release builds it stays fixed.
 const PREVIEW_DEV_SOURCE_KEY = getDevRefreshKey(
   'chart-preview-webview',
-  typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
+  typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(getPreviewHtml()) : '',
 );
 
 // How long a single tap waits (in ms) for a possible second tap before it counts as a single tap.
@@ -1258,6 +1280,13 @@ export default function LiveChartPreviewNative({
   // useState = a value the screen remembers; changing it redraws. Here: has the page said READY?
   const [webViewReady, setWebViewReady] = useState(false);
 
+  // Remount generation incremented ONLY when iOS/Android terminates the WebView content process.
+  // On iOS WKWebView loaded via `source={{ html, baseUrl: 'about:blank' }}`, calling `reload()`
+  // reloads an empty `about:blank` forever; remounting cleanly re-injects the inline HTML.
+  const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const pendingProcessRecoveryRef = useRef(false);
+  const previewSource = useMemo(() => ({ html: getPreviewHtml(), baseUrl: 'about:blank' }), []);
+
   // Which account is logged in (a key) and its query session.
   const brokerCredentialScopeKey = useActiveBrokerCredentialScopeKey();
   const activeBrokerQuerySession = useActiveBrokerQuerySession();
@@ -1271,6 +1300,8 @@ export default function LiveChartPreviewNative({
   // Pause all subscriptions, timers, and WebView injections while the app is backgrounded.
   const appForeground = useAppForeground();
   const runtimeActive = active && appForeground;
+  const runtimeActiveRef = useRef(runtimeActive);
+  runtimeActiveRef.current = runtimeActive;
 
   // Live candles for this symbol and timeframe (handed over at most every commitIntervalMs),
   // whether history arrived, loading state, and a function to load older candles.
@@ -1691,12 +1722,24 @@ export default function LiveChartPreviewNative({
     lastPreviewLineDirectionRef.current = 'up';
   }, [clearPendingPaneSingleTap]);
 
-  // The WebView's browser process died (the system can kill it to free memory): reset and reload
-  // the page. It will say READY again and get a fresh chart.
+  // The WebView's browser process died (the system can kill it to free memory): reset and remount
+  // the WebView cleanly (deferred until foreground/active so background memory pressure never
+  // triggers a remount loop, and avoiding `reload()` which reloads empty `about:blank` on iOS).
   const recoverWebViewProcess = useCallback(() => {
     resetWebViewBridgeState();
-    webViewRef.current?.reload();
+    if (!runtimeActiveRef.current) {
+      pendingProcessRecoveryRef.current = true;
+      return;
+    }
+    pendingProcessRecoveryRef.current = false;
+    setWebViewGeneration((generation) => generation + 1);
   }, [resetWebViewBridgeState]);
+
+  useEffect(() => {
+    if (!runtimeActive || !pendingProcessRecoveryRef.current) return;
+    pendingProcessRecoveryRef.current = false;
+    setWebViewGeneration((generation) => generation + 1);
+  }, [runtimeActive]);
 
   // A tap arrived: wait a short time; if no double tap comes, report it as a single tap.
   const schedulePaneSingleTap = useCallback((gesture: ChartWindowPaneGesture) => {
@@ -1933,79 +1976,118 @@ export default function LiveChartPreviewNative({
   // Divided panes follow the full chart's active-candle direction. Standalone
   // settings previews retain their historical last-tick presentation.
 
+  const lastIosPriceLineInjectAtRef = useRef(0);
+  const pendingIosPriceLineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (pendingIosPriceLineTimerRef.current !== null) {
+      clearTimeout(pendingIosPriceLineTimerRef.current);
+      pendingIosPriceLineTimerRef.current = null;
+    }
+  }, []);
+
   // Price lines and the candle countdown: build the list of lines (trade lines plus the live price
-  // line) and send it with the countdown settings. Runs on every new bid / ask.
+  // line) and send it with the countdown settings. Runs on every new bid / ask, throttled on iOS
+  // so high-frequency live ticks do not saturate WKWebView XPC IPC.
   useEffect(() => {
     // The page is not ready yet or the app is backgrounded: wait.
     if (!runtimeActive || !webViewReady || !webViewRef.current) return;
 
-    // Start with the caller's trade lines.
-    const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
+    const flushPriceLinesScript = () => {
+      if (!runtimeActiveRef.current || !webViewRef.current) return;
+      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
 
-    // Show a live price line when any of the live / bid / ask line settings is on. Its price is
-    // the bid or the ask, as the user chose.
-    const shouldShowSelectedPriceLine =
-      display.showLivePriceLine || display.showBidPriceLine || display.showAskPriceLine;
-    const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
-    const hasSelectedPrice = typeof selectedPrice === 'number' && selectedPrice > 0;
+      // Start with the caller's trade lines.
+      const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
 
-    // Remember whether the price went up or down since the last one (for the line color).
-    if (shouldShowSelectedPriceLine && hasSelectedPrice) {
-      const previousPrice = lastPreviewLinePriceRef.current;
-      if (previousPrice !== null && selectedPrice !== previousPrice) {
-        lastPreviewLineDirectionRef.current = selectedPrice > previousPrice ? 'up' : 'down';
+      // Show a live price line when any of the live / bid / ask line settings is on. Its price is
+      // the bid or the ask, as the user chose.
+      const shouldShowSelectedPriceLine =
+        display.showLivePriceLine || display.showBidPriceLine || display.showAskPriceLine;
+      const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
+      const hasSelectedPrice = typeof selectedPrice === 'number' && selectedPrice > 0;
+
+      // Remember whether the price went up or down since the last one (for the line color).
+      if (shouldShowSelectedPriceLine && hasSelectedPrice) {
+        const previousPrice = lastPreviewLinePriceRef.current;
+        if (previousPrice !== null && selectedPrice !== previousPrice) {
+          lastPreviewLineDirectionRef.current = selectedPrice > previousPrice ? 'up' : 'down';
+        }
+
+        lastPreviewLinePriceRef.current = selectedPrice;
       }
 
-      lastPreviewLinePriceRef.current = selectedPrice;
-    }
-
-    // Line color: from the newest candle in full-chart mode, otherwise from the last price move.
-    const liveColor = resolvePreviewLivePriceColor({
-      fullChartParity,
-      latestCandle: latestPreviewCandle,
-      fallbackDirection: lastPreviewLineDirectionRef.current,
-      colors,
-    });
-
-    // Add the live price line: thin, solid, with its axis label.
-    if (shouldShowSelectedPriceLine && hasSelectedPrice) {
-      lines.push({
-        price: selectedPrice,
-        color: liveColor,
-        lineWidth: 1,
-        lineStyle: 0,
-        axisLabelVisible: true,
-        title: '',
-        role: 'live',
+      // Line color: from the newest candle in full-chart mode, otherwise from the last price move.
+      const liveColor = resolvePreviewLivePriceColor({
+        fullChartParity,
+        latestCandle: latestPreviewCandle,
+        fallbackDirection: lastPreviewLineDirectionRef.current,
+        colors,
       });
+
+      // Add the live price line: thin, solid, with its axis label.
+      if (shouldShowSelectedPriceLine && hasSelectedPrice) {
+        lines.push({
+          price: selectedPrice,
+          color: liveColor,
+          lineWidth: 1,
+          lineStyle: 0,
+          axisLabelVisible: true,
+          title: '',
+          role: 'live',
+        });
+      }
+
+      lastIosPriceLineInjectAtRef.current = Date.now();
+
+      // Send the countdown settings (timeframe, on/off, price, color, decimals) and the price lines.
+      webViewRef.current.injectJavaScript(
+        `
+          if (typeof setPreviewCandleCountdown === 'function') {
+            setPreviewCandleCountdown(
+              ${JSON.stringify(timeframe)},
+              ${candleCountdownActive && runtimeActive},
+              ${JSON.stringify(
+                typeof selectedPrice === 'number' && selectedPrice > 0 ? selectedPrice : null,
+              )},
+              ${JSON.stringify(liveColor)},
+              ${displayDecimals},
+              ${JSON.stringify(previewDataContextKey)},
+              ${previewDataGeneration}
+            );
+          }
+          if (typeof setPriceLines === 'function') {
+            setPriceLines(
+              ${JSON.stringify(lines)},
+              ${JSON.stringify(previewDataContextKey)},
+              ${previewDataGeneration}
+            );
+          }
+          true;
+        `,
+      );
+    };
+
+    if (Platform.OS === 'ios') {
+      const IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS = 120;
+      const elapsed = Date.now() - lastIosPriceLineInjectAtRef.current;
+      if (elapsed < IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS) {
+        if (pendingIosPriceLineTimerRef.current !== null) {
+          clearTimeout(pendingIosPriceLineTimerRef.current);
+        }
+        pendingIosPriceLineTimerRef.current = setTimeout(() => {
+          pendingIosPriceLineTimerRef.current = null;
+          flushPriceLinesScript();
+        }, IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS - elapsed);
+        return;
+      }
     }
 
-    // Send the countdown settings (timeframe, on/off, price, color, decimals) and the price lines.
-    webViewRef.current.injectJavaScript(
-      `
-        if (typeof setPreviewCandleCountdown === 'function') {
-          setPreviewCandleCountdown(
-            ${JSON.stringify(timeframe)},
-            ${candleCountdownActive && runtimeActive},
-            ${JSON.stringify(
-              typeof selectedPrice === 'number' && selectedPrice > 0 ? selectedPrice : null,
-            )},
-            ${JSON.stringify(liveColor)},
-            ${displayDecimals},
-            ${JSON.stringify(previewDataContextKey)},
-            ${previewDataGeneration}
-          );
-        }
-        if (typeof setPriceLines === 'function') {
-          setPriceLines(
-            ${JSON.stringify(lines)},
-            ${JSON.stringify(previewDataContextKey)},
-            ${previewDataGeneration}
-          );
-        }
-        true;
-      `,
-    );
+    if (pendingIosPriceLineTimerRef.current !== null) {
+      clearTimeout(pendingIosPriceLineTimerRef.current);
+      pendingIosPriceLineTimerRef.current = null;
+    }
+    flushPriceLinesScript();
   }, [
     candleCountdownActive,
     colors.candlesDowntrend,
@@ -2030,7 +2112,8 @@ export default function LiveChartPreviewNative({
   // The preview: a view with the chart background holding the WebView.
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {/* The WebView that shows the chart page. */}
+      {/* The WebView that shows the chart page. Fragment key remounts cleanly only after OS process termination. */}
+      <React.Fragment key={webViewGeneration}>
       <WebView
 
         // Reload the page when the dev key changes (development only).
@@ -2038,12 +2121,13 @@ export default function LiveChartPreviewNative({
         ref={webViewRef}
 
         // Load the HTML text directly, as a blank local page.
-        source={{ html: CH_HTML, baseUrl: 'about:blank' }}
+        source={previewSource}
         originWhitelist={['*']}
         style={{ flex: 1, backgroundColor: 'transparent' }}
 
         // Block the page from opening any other web address.
         onShouldStartLoadWithRequest={allowLocalChartNavigation}
+        {...IOS_ONLY_PREVIEW_WEBVIEW_PROPS}
 
         // Messages from the page.
         onMessage={(event) => {
@@ -2123,6 +2207,7 @@ export default function LiveChartPreviewNative({
         androidLayerType="hardware"
         textZoom={Platform.OS === 'android' ? 100 : undefined}
       />
+      </React.Fragment>
     </View>
   );
 }

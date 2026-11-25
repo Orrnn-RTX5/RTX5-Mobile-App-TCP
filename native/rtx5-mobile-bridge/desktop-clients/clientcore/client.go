@@ -33,6 +33,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -123,6 +124,11 @@ type DesktopClient struct {
 	mainListener    net.Listener
 	fastListenerMu  sync.Mutex
 	fastListener    net.Listener
+	mainSrv         *http.Server
+	fastSrv         *http.Server
+	suspended       atomic.Bool
+	suspendMu       sync.Mutex
+	resumeCh        chan struct{}
 	wakeMu          sync.Mutex
 	lastWakeAt      time.Time
 }
@@ -160,6 +166,23 @@ func probeLocalListener(addr string, timeout time.Duration) bool {
 	return true
 }
 
+func (c *DesktopClient) waitIfSuspended() {
+	for c.suspended.Load() {
+		c.suspendMu.Lock()
+		if !c.suspended.Load() {
+			c.suspendMu.Unlock()
+			return
+		}
+		ch := c.resumeCh
+		if ch == nil {
+			ch = make(chan struct{})
+			c.resumeCh = ch
+		}
+		c.suspendMu.Unlock()
+		<-ch
+	}
+}
+
 func (c *DesktopClient) serveLoopMobileListener(
 	srv *http.Server,
 	mu *sync.Mutex,
@@ -169,6 +192,8 @@ func (c *DesktopClient) serveLoopMobileListener(
 ) {
 	backoff := 50 * time.Millisecond
 	for {
+		c.waitIfSuspended()
+
 		mu.Lock()
 		curLn := *lnSlot
 		mu.Unlock()
@@ -176,6 +201,9 @@ func (c *DesktopClient) serveLoopMobileListener(
 		if curLn == nil {
 			rawLn, err := net.Listen("tcp", listenAddr)
 			if err != nil {
+				if c.suspended.Load() {
+					continue
+				}
 				log.Printf("[RTX5TCP] mobile %s listener rebind (%s) failed: %v", label, listenAddr, err)
 				time.Sleep(backoff)
 				if backoff < 500*time.Millisecond {
@@ -201,6 +229,10 @@ func (c *DesktopClient) serveLoopMobileListener(
 		if serr == http.ErrServerClosed {
 			return
 		}
+		if c.suspended.Load() {
+			backoff = 50 * time.Millisecond
+			continue
+		}
 		if time.Since(startedAt) > 2*time.Second {
 			backoff = 50 * time.Millisecond
 		}
@@ -222,6 +254,61 @@ func kickMobileListener(mu *sync.Mutex, lnSlot *net.Listener) {
 	}
 }
 
+// SuspendMobileBridge cleanly quiesces background goroutines, upstream TCP tunnels,
+// and loopback listeners when iOS/Android moves the app to the background so the OS
+// never terminates the suspended app for active sockets, CPU wakeups, or Jetsam RAM.
+func SuspendMobileBridge() {
+	c := activeMobileClient.Load()
+	if c == nil {
+		return
+	}
+	c.suspendMu.Lock()
+	if !c.suspended.Swap(true) {
+		c.resumeCh = make(chan struct{})
+	}
+	mainSrv := c.mainSrv
+	fastSrv := c.fastSrv
+	c.suspendMu.Unlock()
+
+	c.mu.Lock()
+	actSess := c.activeMux
+	ordSess := c.orderMux
+	c.activeMux = nil
+	c.orderMux = nil
+	c.mu.Unlock()
+	if actSess != nil {
+		_ = actSess.Close()
+	}
+	if ordSess != nil && ordSess != actSess {
+		_ = ordSess.Close()
+	}
+
+	kickMobileListener(&c.mainListenerMu, &c.mainListener)
+	kickMobileListener(&c.fastListenerMu, &c.fastListener)
+	if mainSrv != nil {
+		mainSrv.CloseIdleConnections()
+	}
+	if fastSrv != nil {
+		fastSrv.CloseIdleConnections()
+	}
+	if c.binHub != nil {
+		c.binHub.closeAllSubscribers()
+		c.binHub.clearCache()
+	}
+	debug.FreeOSMemory()
+	log.Printf("[RTX5TCP] mobile bridge suspended cleanly for background")
+}
+
+// TrimMobileBridgeMemory releases cached binary tick maps and returns Go heap pages
+// to iOS immediately upon UIApplicationDidReceiveMemoryWarningNotification.
+func TrimMobileBridgeMemory() {
+	c := activeMobileClient.Load()
+	if c != nil && c.binHub != nil {
+		c.binHub.clearCache()
+	}
+	debug.FreeOSMemory()
+}
+
 // EnsureMobileBridgeActive verifies and self-heals the mobile loopback listeners
 // (127.0.0.1:18404 & 18414), upstream Encrypted Binary TCP mux tunnels, and
 // cached broker directory after iOS/Android background suspension.
@@ -230,8 +317,16 @@ func EnsureMobileBridgeActive() bool {
 	if c == nil {
 		return false
 	}
+	c.suspendMu.Lock()
+	wasSuspended := c.suspended.Swap(false)
+	if c.resumeCh != nil {
+		close(c.resumeCh)
+		c.resumeCh = nil
+	}
+	c.suspendMu.Unlock()
+
 	c.wakeMu.Lock()
-	if time.Since(c.lastWakeAt) < 400*time.Millisecond {
+	if !wasSuspended && time.Since(c.lastWakeAt) < 400*time.Millisecond {
 		c.wakeMu.Unlock()
 		return true
 	}
@@ -256,13 +351,23 @@ func EnsureMobileBridgeActive() bool {
 	}
 
 	go func() {
+		if c.suspended.Load() {
+			return
+		}
 		c.mu.RLock()
 		actSess := c.activeMux
 		ordSess := c.orderMux
 		c.mu.RUnlock()
 
 		if actSess != nil {
-			if _, perr := actSess.MeasurePingRTT(1500 * time.Millisecond); perr != nil {
+			if wasSuspended {
+				_ = actSess.Close()
+				c.mu.Lock()
+				if c.activeMux == actSess {
+					c.activeMux = nil
+				}
+				c.mu.Unlock()
+			} else if _, perr := actSess.MeasurePingRTT(800 * time.Millisecond); perr != nil {
 				_ = actSess.Close()
 				c.mu.Lock()
 				if c.activeMux == actSess {
@@ -274,7 +379,14 @@ func EnsureMobileBridgeActive() bool {
 		_, _ = c.getOrDialSession()
 
 		if ordSess != nil && ordSess != actSess {
-			if _, perr := ordSess.MeasurePingRTT(1200 * time.Millisecond); perr != nil {
+			if wasSuspended {
+				_ = ordSess.Close()
+				c.mu.Lock()
+				if c.orderMux == ordSess {
+					c.orderMux = nil
+				}
+				c.mu.Unlock()
+			} else if _, perr := ordSess.MeasurePingRTT(800 * time.Millisecond); perr != nil {
 				_ = ordSess.Close()
 				c.mu.Lock()
 				if c.orderMux == ordSess {
@@ -285,7 +397,7 @@ func EnsureMobileBridgeActive() bool {
 		}
 		_, _ = c.getOrDialOrderSession()
 
-		if c.cfg.Kind != KindSuperAdmin {
+		if c.cfg.Kind != KindSuperAdmin && !c.suspended.Load() {
 			c.refreshBrokerDirectory(false)
 		}
 	}()
@@ -546,6 +658,9 @@ func Run(cfg AppConfig) {
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       180 * time.Second,
 	}
+	dc.suspendMu.Lock()
+	dc.mainSrv = httpSrv
+	dc.suspendMu.Unlock()
 	if isMobileRuntime {
 		go dc.serveLoopMobileListener(httpSrv, &dc.mainListenerMu, &dc.mainListener, dc.localListenAddr, "main")
 	} else {
@@ -562,6 +677,9 @@ func Run(cfg AppConfig) {
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       180 * time.Second,
 		}
+		dc.suspendMu.Lock()
+		dc.fastSrv = fastOrderSrv
+		dc.suspendMu.Unlock()
 		if isMobileRuntime {
 			go dc.serveLoopMobileListener(fastOrderSrv, &dc.fastListenerMu, &dc.fastListener, dc.fastListenAddr, "fast-order")
 		} else {
@@ -690,6 +808,8 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 	firstBoot := true
 	lastDirRefresh := time.Now()
 	for {
+		c.waitIfSuspended()
+
 		warmOrderFastLane := c.cfg.Kind == KindTerminal || c.cfg.Kind == KindManager || c.cfg.Kind == KindMobile
 		var wg sync.WaitGroup
 		if firstBoot && warmOrderFastLane {
@@ -710,22 +830,47 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 					c.avgRTTMs = c.avgRTTMs*0.7 + rtt*0.3
 				}
 				c.mu.Unlock()
+			} else if perr != nil && !c.suspended.Load() {
+				// Close half-open zombie tunnel immediately on ping failure so subsequent
+				// RPCs/WebSockets do not hang for 90s waiting on a dead socket.
+				_ = sess.Close()
+				c.mu.Lock()
+				if c.activeMux == sess {
+					c.activeMux = nil
+				}
+				c.mu.Unlock()
 			}
 		}
 
 		if firstBoot && warmOrderFastLane {
 			wg.Wait()
 			firstBoot = false
-		} else if warmOrderFastLane {
+		} else if warmOrderFastLane && !c.suspended.Load() {
 			c.mu.RLock()
 			actSess := c.activeMux
 			c.mu.RUnlock()
 			if orderSess, oerr := c.getOrDialOrderSession(); oerr == nil && orderSess != nil && orderSess != actSess {
-				_, _ = orderSess.MeasurePingRTT(1500 * time.Millisecond)
+				if _, perr := orderSess.MeasurePingRTT(1500 * time.Millisecond); perr != nil && !c.suspended.Load() {
+					_ = orderSess.Close()
+					c.mu.Lock()
+					if c.orderMux == orderSess {
+						c.orderMux = nil
+					}
+					c.mu.Unlock()
+				}
 			}
 		}
 
-		if c.cfg.Kind != KindSuperAdmin && time.Since(lastDirRefresh) >= 5*time.Second {
+		dirRefreshInterval := 5 * time.Second
+		if c.cfg.Kind == KindMobile {
+			c.mu.RLock()
+			hasCachedBrokers := len(c.cachedBrokers) > 0
+			c.mu.RUnlock()
+			if hasCachedBrokers {
+				dirRefreshInterval = 60 * time.Second
+			}
+		}
+		if c.cfg.Kind != KindSuperAdmin && !c.suspended.Load() && time.Since(lastDirRefresh) >= dirRefreshInterval {
 			lastDirRefresh = time.Now()
 			go c.refreshBrokerDirectory(false)
 		}

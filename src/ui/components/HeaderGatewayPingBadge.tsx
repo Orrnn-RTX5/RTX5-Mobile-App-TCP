@@ -19,9 +19,10 @@
 // =============================================================================
 
 import React, { memo, useContext, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, type StyleProp, type TextStyle } from 'react-native';
+import { StyleSheet, Text, Platform, type StyleProp, type TextStyle } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { isIosScrollPaused } from '../../utils/iosScrollPauseState';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -94,10 +95,12 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
   const wsLatencyMeasuredAt = useConnectionTelemetryStore((s) => s.wsLatencyMeasuredAt);
 
   // 1-second local expiry clock strictly inside this tiny memoized badge while focused and foregrounded.
+  // Skips ticks during active iOS scrolling so ScrollView/Chart gestures see zero background renders.
   useEffect(() => {
     if (!isLiveActive) return;
     setNow(Date.now());
     const id = setInterval(() => {
+      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
       setNow(Date.now());
     }, 1_000);
     return () => clearInterval(id);

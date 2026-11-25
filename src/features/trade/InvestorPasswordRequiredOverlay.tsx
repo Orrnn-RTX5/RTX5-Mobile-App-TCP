@@ -41,40 +41,59 @@ const PresentedInvestorPasswordRequiredOverlay = memo(function PresentedInvestor
   const { height: windowHeight } = useWindowDimensions();
   const [nativeVisible, setNativeVisible] = useState(true);
   const actionPhaseRef = useRef<'open' | 'dismissing' | 'complete'>('open');
+  const dismissFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+
+  const clearDismissFallback = useCallback(() => {
+    if (dismissFallbackTimerRef.current !== null) {
+      clearTimeout(dismissFallbackTimerRef.current);
+      dismissFallbackTimerRef.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      clearDismissFallback();
     };
-  }, []);
+  }, [clearDismissFallback]);
 
   const handleCancel = useCallback(() => {
+    clearDismissFallback();
     if (!mountedRef.current || actionPhaseRef.current === 'complete') return;
     actionPhaseRef.current = 'complete';
     onCancel();
-  }, [onCancel]);
+  }, [clearDismissFallback, onCancel]);
 
   const handleLogin = useCallback(() => {
     if (!mountedRef.current || actionPhaseRef.current !== 'open') return;
     if (Platform.OS === 'ios') {
       // GuestFlowHost presents another native Modal for Login. Keep this Modal
-      // mounted until UIKit fires `onDismiss`, then open Login cleanly.
+      // mounted until UIKit fires `onDismiss`, with a bounded fallback in case
+      // iOS Fabric omits `onDismiss` when `animationType="none"`.
       actionPhaseRef.current = 'dismissing';
       setNativeVisible(false);
+      clearDismissFallback();
+      dismissFallbackTimerRef.current = setTimeout(() => {
+        dismissFallbackTimerRef.current = null;
+        if (!mountedRef.current || actionPhaseRef.current !== 'dismissing') return;
+        actionPhaseRef.current = 'complete';
+        onLogin();
+      }, 250);
       return;
     }
 
     actionPhaseRef.current = 'complete';
     onLogin();
-  }, [onLogin]);
+  }, [clearDismissFallback, onLogin]);
 
   const handleDismiss = useCallback(() => {
+    clearDismissFallback();
     if (!mountedRef.current || actionPhaseRef.current !== 'dismissing') return;
     actionPhaseRef.current = 'complete';
     onLogin();
-  }, [onLogin]);
+  }, [clearDismissFallback, onLogin]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {

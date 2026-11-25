@@ -119,7 +119,7 @@ function loadOtaUpdatesModule(overrides?: {
       case './otaReload':
         return { createOtaReloadCoordinator: (fn: unknown) => fn };
       case '../config/appDisplayVersion':
-        return { APP_DISPLAY_VERSION: '1.1.74' };
+        return { APP_DISPLAY_VERSION: '1.1.79' };
       case './startupDiagnostics':
         return {
           logStartupDiagnostic: () => undefined,

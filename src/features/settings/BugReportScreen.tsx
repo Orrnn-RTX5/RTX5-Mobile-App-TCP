@@ -375,8 +375,9 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       </View>
     </KeyboardAvoidingView>}
 
-    {/* Full-screen attachment review popup so users inspect images or scrubbed text logs before sending */}
-    <Modal visible={!!previewFile && active} onRequestClose={() => setPreview(undefined)} animationType="none" supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
+    {/* Full-screen attachment review popup (conditionally mounted so nested UIKit Modal never conflicts when opened from ShakeToReportBugHost) */}
+    {!!previewFile && active ? (
+    <Modal visible transparent={false} presentationStyle="overFullScreen" onRequestClose={() => setPreview(undefined)} animationType="none" supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       <View
         style={[
           styles.screen,
@@ -396,6 +397,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
         </View>
       </View>
     </Modal>
+    ) : null}
   </Screen>;
 }
 
@@ -413,7 +415,8 @@ function Options({ label, items, value, onChange, error, disabled, active, style
     <FastPressable disabled={disabled} onPress={() => { Keyboard.dismiss(); setOpen(true); }} style={[styles.selectorRow, disabled && styles.disabled]} accessibilityRole="button" accessibilityLabel={`${label}: ${selected?.label ?? ''}`} accessibilityState={{ disabled, expanded: open }}>
       <Text style={styles.selectorLabel}>{label}</Text><Text style={[styles.selectorValue, styles.flex]} numberOfLines={1}>{selected?.label ?? t('Select')}</Text><Ionicons name="chevron-down" size={16} color={styles.help.color} />
     </FastPressable>{error ? <Text style={styles.selectorError}>{error}</Text> : null}
-    <Modal visible={active && open && !disabled} transparent animationType="none" onRequestClose={() => setOpen(false)} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
+    {active && open && !disabled ? (
+    <Modal visible transparent presentationStyle="overFullScreen" animationType="none" onRequestClose={() => setOpen(false)} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       <View style={[styles.modal, { paddingTop: insets.top + 12 }]}>
         <FastPressable style={StyleSheet.absoluteFill} onPress={() => setOpen(false)} accessibilityLabel={t('Close selection')} />
         <View
@@ -438,5 +441,6 @@ function Options({ label, items, value, onChange, error, disabled, active, style
         </View>
       </View>
     </Modal>
+    ) : null}
   </View>;
 }

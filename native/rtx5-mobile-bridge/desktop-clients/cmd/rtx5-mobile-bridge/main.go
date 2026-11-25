@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 
@@ -20,6 +21,11 @@ func envOrDefault(key, fallback string) string {
 
 func startMobileBridge(customDataDir string) {
 	bridgeOnce.Do(func() {
+		// Cap Go heap growth on 3-4GB mobile devices (iPhone SE/11/12 mini/13 mini)
+		// so the in-process bridge never contributes to iOS Jetsam termination.
+		debug.SetGCPercent(50)
+		debug.SetMemoryLimit(48 << 20)
+
 		dataDir := strings.TrimSpace(customDataDir)
 		if dataDir == "" {
 			dataDir = strings.TrimSpace(os.Getenv("RTX5_MOBILE_DATA_DIR"))
@@ -48,6 +54,14 @@ func ensureMobileBridgeActive(customDataDir string) bool {
 	}
 	startMobileBridge(customDataDir)
 	return clientcore.EnsureMobileBridgeActive()
+}
+
+func suspendMobileBridge() {
+	clientcore.SuspendMobileBridge()
+}
+
+func trimMobileBridgeMemory() {
+	clientcore.TrimMobileBridgeMemory()
 }
 
 func main() {

@@ -187,3 +187,57 @@ test('full quote reset clears prices without discarding account or candle histor
   assert.strictEqual(state.candles['EURUSD.M1'], candles);
   assert.strictEqual(state.account, account);
 });
+
+// Verify that a live websocket tick omitting optional status flags clears prior poisoned
+// `stale: true, tradable: false, degraded: true, marketState: 'delayed', transport: 'rest_snapshot'`
+// flags so Sell & Buy buttons re-enable immediately when live prices arrive, while volume-only
+// patches preserve existing status flags.
+test('live websocket tick clears prior REST/unavailable status flags even when optional flags are omitted', () => {
+  resetTradingState();
+  const now = 1_800_000_000_000;
+
+  // Seed a non-tradable REST snapshot, then mark market data unavailable as happens on disconnect.
+  useTradingState.getState().setQuote('XAUUSD', {
+    bid: 2700.1,
+    ask: 2700.4,
+    transport: 'rest_snapshot',
+    stale: true,
+    tradable: false,
+    degraded: true,
+    degradationReason: 'missing_ask',
+    marketState: 'delayed',
+    ageMs: 45_000,
+    ageSec: 45,
+    lastReceivedAt: now - 5_000,
+  });
+  markQuoteMarketDataUnavailable('XAUUSD');
+
+  // A volume-only patch must preserve existing unavailable flags without upgrading to live.
+  useTradingState.getState().setQuote('XAUUSD', { volume: 1200 });
+  const afterVolumeOnly = useTradingState.getState().quotes.XAUUSD;
+  assert.equal(afterVolumeOnly.transport, 'rest_snapshot');
+  assert.equal(afterVolumeOnly.tradable, false);
+  assert.equal(afterVolumeOnly.stale, true);
+  assert.equal(afterVolumeOnly.degraded, true);
+  assert.equal(afterVolumeOnly.volume, 1200);
+
+  // A fresh live WS tick arrives carrying only bid/ask/transport/timestamps (omitting optional flags).
+  useTradingState.getState().setQuote('XAUUSD', {
+    bid: 2700.5,
+    ask: 2700.8,
+    transport: 'websocket',
+    lastReceivedAt: now,
+    feedTickAt: now,
+  });
+
+  const live = useTradingState.getState().quotes.XAUUSD;
+  assert.equal(live.transport, 'websocket');
+  assert.equal(live.stale, undefined);
+  assert.equal(live.tradable, undefined);
+  assert.equal(live.degraded, undefined);
+  assert.equal(live.degradationReason, undefined);
+  assert.equal(live.marketState, undefined);
+  assert.equal(live.ageMs, undefined);
+  assert.equal(live.ageSec, undefined);
+  assert.equal(live.volume, 1200);
+});

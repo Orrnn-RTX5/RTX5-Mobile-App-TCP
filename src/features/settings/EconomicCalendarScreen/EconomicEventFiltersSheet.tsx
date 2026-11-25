@@ -111,12 +111,22 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
   const visibleRef = useRef(false);
   const closingRef = useRef(false);
   const hostRef = useRef<View>(null);
-  const sheetHeightRef = useRef(Dimensions.get('window').height);
+  const sheetHeightRef = useRef(windowHeight || Dimensions.get('window').height);
   const translateY = useRef(new Animated.Value(sheetHeightRef.current)).current;
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const motionRef = useRef<Animated.CompositeAnimation | null>(null);
   const motionGenerationRef = useRef(0);
   const reduceMotionRef = useRef(false);
+
+  // Keep parked offscreen sheet height synced across iPhone portrait/landscape rotation and iPad Split View.
+  useEffect(() => {
+    if (windowHeight > 0 && windowHeight !== sheetHeightRef.current) {
+      sheetHeightRef.current = windowHeight;
+      if (!visibleRef.current) {
+        translateY.setValue(windowHeight);
+      }
+    }
+  }, [translateY, windowHeight]);
   const selectedImpactsRef = useRef(selectedImpacts);
   selectedImpactsRef.current = selectedImpacts;
   const openedAtRef = useRef(0);
@@ -207,7 +217,12 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     ]);
 
     motionRef.current.start(({ finished }) => {
-      if (finished && generation === motionGenerationRef.current) hideNow();
+      if (generation !== motionGenerationRef.current || visibleRef.current) return;
+      if (!finished) {
+        translateY.setValue(sheetHeightRef.current);
+        backdropOpacity.setValue(0);
+      }
+      hideNow();
     });
 
     return true;

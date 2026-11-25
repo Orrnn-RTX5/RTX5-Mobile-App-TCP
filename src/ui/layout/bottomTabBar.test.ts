@@ -169,6 +169,17 @@ test('iOS floating centered Liquid Glass tab bar uses centered capsule geometry 
     iphoneFaceId.height,
   );
 
+  // Native iOS 26 UITabBarController child SafeAreaProvider already bakes tab bar height (~83pt)
+  // into safeAreaBottom — never double-add pillHeight on top of it.
+  assert.equal(
+    resolveBottomTabBarHeight({ safeAreaBottom: 83, viewportHeight: 852, platform: 'ios', isChartTab: true }),
+    83,
+  );
+  assert.equal(
+    resolveBottomTabBarHeight({ safeAreaBottom: 90, viewportHeight: 932, platform: 'ios' }),
+    90,
+  );
+
   // Android portrait height stays 100% unchanged (84 + 24 + 2 = 110).
   assert.equal(
     resolveBottomTabBarHeight({ safeAreaBottom: 24, viewportHeight: 852, platform: 'android' }),

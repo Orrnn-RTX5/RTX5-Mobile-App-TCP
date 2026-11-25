@@ -2100,6 +2100,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._handlePointerEnd = this._handlePointerEnd.bind(this);
     this._handlePointerCancel = this._handlePointerCancel.bind(this);
     this._handlePointerTouchGuard = this._handlePointerTouchGuard.bind(this);
+    this._handleWindowLifecycleReset = this._handleWindowLifecycleReset.bind(this);
+    this._handleVisibilityReset = this._handleVisibilityReset.bind(this);
     this._handleTouchStart = this._handleTouchStart.bind(this);
     this._handleTouchMove = this._handleTouchMove.bind(this);
     this._handleTouchEnd = this._handleTouchEnd.bind(this);
@@ -2257,7 +2259,40 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         host.addEventListener('touchend', this._handleTouchEnd, { capture: true, passive: false });
         host.addEventListener('touchcancel', this._handleTouchCancel, { capture: true, passive: false });
       }
+      try {
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('blur', this._handleWindowLifecycleReset);
+          window.addEventListener('pagehide', this._handleWindowLifecycleReset);
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', this._handleVisibilityReset);
+        }
+      } catch (_lifecycleBindError) {}
     }
+  };
+
+  AdvancedDrawingToolsManager.prototype._resetPointerTouchState = function () {
+    this._releaseCapturedPointer();
+    this._activeTouchId = null;
+    this._activePointerTouches = {};
+    this._activePointerTouchCount = 0;
+    this._singlePointerTouch = null;
+    this._capturedPointerId = null;
+    this._gestureHadMultitouch = false;
+    this._touchGestureMode = 'idle';
+    this._browseTapRecordId = null;
+    this._touchDidMove = false;
+  };
+
+  AdvancedDrawingToolsManager.prototype._handleWindowLifecycleReset = function () {
+    this._resetPointerTouchState();
+  };
+
+  AdvancedDrawingToolsManager.prototype._handleVisibilityReset = function () {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      return;
+    }
+    this._resetPointerTouchState();
   };
 
   AdvancedDrawingToolsManager.prototype._unbindTouchBridge = function () {
@@ -2277,6 +2312,15 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._chartHost.removeEventListener('touchmove', this._handleTouchMove, true);
     this._chartHost.removeEventListener('touchend', this._handleTouchEnd, true);
     this._chartHost.removeEventListener('touchcancel', this._handleTouchCancel, true);
+    try {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('blur', this._handleWindowLifecycleReset);
+        window.removeEventListener('pagehide', this._handleWindowLifecycleReset);
+      }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', this._handleVisibilityReset);
+      }
+    } catch (_lifecycleUnbindError) {}
 
     try {
       this._chartHost.style.touchAction = '';
@@ -3702,6 +3746,16 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     var key = String(touch.identifier);
     var map = this._activePointerTouches || (this._activePointerTouches = {});
     if (phase === 'start' || phase === 'move') {
+      // On iOS WKWebView, a dropped pointerup/pointercancel can leave a stale
+      // pointerId in _activePointerTouches. When a new primary pointer starts
+      // (event.isPrimary === true) with a different id, clear stale leaked entries
+      // so single-finger drawing/tapping is never permanently treated as multitouch.
+      if (phase === 'start' && event && event.isPrimary === true && !Object.prototype.hasOwnProperty.call(map, key)) {
+        map = {};
+        this._activePointerTouches = map;
+        this._activePointerTouchCount = 0;
+        this._singlePointerTouch = null;
+      }
       var existed = Object.prototype.hasOwnProperty.call(map, key);
       map[key] = touch;
       if (!existed) {
@@ -4512,6 +4566,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
             this._touchGestureMode = 'browse-tap-empty';
           } else {
             this._touchGestureMode = 'idle';
+            this._activeTouchId = null;
           }
           return;
         }

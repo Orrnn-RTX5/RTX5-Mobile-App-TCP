@@ -70,23 +70,43 @@ import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrol
 // REST polls (positions, orders, account, candles) never trigger mid-scroll or
 // mid-glide Fabric ShadowTree commits.
 const MAX_PENDING_IOS_SCROLL_QUERY_CALLBACKS = 128;
-const IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE = 16;
+const IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE = 12;
 let resetPendingIosScrollQueryCallbacks = () => {};
 
 if (Platform.OS === 'android' || Platform.OS === 'ios') {
   const pendingIosScrollQueryCallbacks = new Set<() => void>();
   let iosScrollQueryUnsubscribe: (() => void) | null = null;
   let flushBatchTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushBatchRaf: number | null = null;
 
   const clearFlushBatchTimer = () => {
     if (flushBatchTimer !== null) {
       clearTimeout(flushBatchTimer);
       flushBatchTimer = null;
     }
+    if (flushBatchRaf !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(flushBatchRaf);
+      }
+      flushBatchRaf = null;
+    }
+  };
+
+  const scheduleNextQueryBatchFrame = () => {
+    if (flushBatchRaf !== null || flushBatchTimer !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      flushBatchRaf = requestAnimationFrame(() => {
+        flushBatchRaf = null;
+        drainNextIosScrollQueryBatch();
+      });
+    } else {
+      flushBatchTimer = setTimeout(drainNextIosScrollQueryBatch, 16);
+    }
   };
 
   const drainNextIosScrollQueryBatch = () => {
     flushBatchTimer = null;
+    flushBatchRaf = null;
     if (pendingIosScrollQueryCallbacks.size === 0 || isIosScrollPaused()) {
       return;
     }
@@ -106,7 +126,9 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
       }
     });
     if (pendingIosScrollQueryCallbacks.size > 0 && !isIosScrollPaused()) {
-      flushBatchTimer = setTimeout(drainNextIosScrollQueryBatch, 0);
+      // Yield a real display frame between query chunks so post-scroll settle
+      // never causes a multi-chunk thundering-herd hitch on iPhone.
+      scheduleNextQueryBatchFrame();
     }
   };
 
@@ -114,8 +136,13 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
     if (pendingIosScrollQueryCallbacks.size === 0 || isIosScrollPaused()) {
       return;
     }
-    if (flushBatchTimer === null) {
-      flushBatchTimer = setTimeout(drainNextIosScrollQueryBatch, 0);
+    // Stagger query observer flushing 1 frame behind live-quote row commits
+    // so scroll-end settle stays smooth across 60/120Hz frames.
+    if (flushBatchTimer === null && flushBatchRaf === null) {
+      flushBatchTimer = setTimeout(() => {
+        flushBatchTimer = null;
+        scheduleNextQueryBatchFrame();
+      }, 24);
     }
   };
 
@@ -282,11 +309,41 @@ export function AppProviders({ children }: PropsWithChildren) {
       };
     }
 
+    // On iOS, proactively shed inactive candle/history query caches when the OS
+    // raises a memory warning so Jetsam is far less likely to terminate the app.
+    const memoryWarningSubscription = Platform.OS === 'ios'
+      ? AppState.addEventListener('memoryWarning', () => {
+        try {
+          appQueryClient.removeQueries({
+            type: 'inactive',
+            predicate: (query) => {
+              const head = query.queryKey[0];
+              return (
+                head === 'candles' ||
+                head === 'deals' ||
+                head === 'accountDeals' ||
+                head === 'positionHistory' ||
+                head === 'ordersByLogin' ||
+                head === 'accountOrders' ||
+                head === 'equityHistory' ||
+                head === 'transactions' ||
+                head === 'history' ||
+                head === 'orders'
+              );
+            },
+          });
+        } catch {
+          // Best-effort memory trimming must never throw.
+        }
+      })
+      : null;
+
     // Clean up native listeners and any queued scroll query callbacks when unmounting.
     return () => {
       unbindInteractions();
       unbindQueryFocus();
       unbindOnlineManager();
+      memoryWarningSubscription?.remove();
       resetPendingIosScrollQueryCallbacks();
     };
   }, []);

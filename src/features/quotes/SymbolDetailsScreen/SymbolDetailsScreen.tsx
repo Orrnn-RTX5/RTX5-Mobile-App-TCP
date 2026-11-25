@@ -51,6 +51,7 @@ import { Alert, ScrollView, Share, StyleSheet, Text, View, Platform } from 'reac
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { useMarketData } from '../../../query/websocket';
 import { useIsDarkTheme } from '../../../state/themeMode';
+import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { useUserPreferences } from '../../../state/userPreferences';
 import {
   captureActiveBrokerSessionProvenance,
@@ -425,6 +426,7 @@ export function SymbolDetailsInteractiveContent({
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
   const s = useMemo(() => makeSymbolDetailsStyles(T, isDark), [T, isDark]);
 
   // Screen background color.
@@ -825,6 +827,10 @@ export function SymbolDetailsInteractiveContent({
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
+        onScrollBeginDrag={iosScrollPauseHandlers.onScrollBeginDrag}
+        onScrollEndDrag={iosScrollPauseHandlers.onScrollEndDrag}
+        onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
+        onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingBottom: Math.max(60, insets.bottom + 24),
@@ -841,9 +847,10 @@ export function SymbolDetailsInteractiveContent({
           style={{ marginHorizontal: 12, marginBottom: 8 }}
         />
 
-        {/* The big "glass" card. In dark mode it gets a blur, a soft gradient and a light top edge. */}
+        {/* The big "glass" card. Skip live BlurView inside ScrollView on iOS so CoreAnimation
+            never runs nested multi-pass UIVisualEffectView re-blurs on every scroll & price-tick frame. */}
         <View style={s.glassHero.container}>
-          {isDark && <BlurView intensity={20} tint="dark" style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]} />}
+          {isDark && Platform.OS !== 'ios' && <BlurView intensity={20} tint="dark" style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]} />}
           {isDark && (
             <LinearGradient
               colors={['rgba(255,255,255,0.035)', 'rgba(255,255,255,0.008)', 'transparent']}
@@ -897,7 +904,7 @@ export function SymbolDetailsInteractiveContent({
 
           {/* Trading panel: spread badge, SELL and BUY buttons, and the market status line. */}
           <View style={s.ticker.container}>
-            {isDark && <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFillObject} />}
+            {isDark && Platform.OS !== 'ios' && <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFillObject} />}
             {isDark && <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />}
 
             {/* Spread badge at the top. */}

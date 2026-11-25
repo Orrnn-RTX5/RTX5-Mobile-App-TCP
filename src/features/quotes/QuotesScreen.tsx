@@ -94,7 +94,7 @@ import {
   QUOTE_INITIAL_LIVE_ROW_COUNT,
   type QuoteRowVisibilityStore,
 } from './quoteRowActivity';
-import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 
 // The same fast-tap button is imported twice: every "Pressable" in this file is really the app's
 // FastPressable, which reacts to touches with less delay than the standard one.
@@ -402,6 +402,19 @@ const QUOTES_LIGHT_CARD_HIGHLIGHT: [string, string] = [
 // The display name of a symbol (a traded instrument such as EURUSD or XAUUSD).
 const pairLabel = (symbol: string) => fmt.symbol(symbol);
 
+// Fast zero-locale integer thousands formatting (avoids Hermes ICU `toLocaleString` on every quote tick).
+const formatFastThousands = (n: number): string => {
+  const s = String(n);
+  if (s.length <= 3) return s;
+  let out = '';
+  let rem = s.length % 3;
+  if (rem > 0) out = s.slice(0, rem);
+  for (let i = rem; i < s.length; i += 3) {
+    out += (out ? ',' : '') + s.slice(i, i + 3);
+  }
+  return out;
+};
+
 // Turns the traded volume into short text for a row.
 const volumeLabel = (volume?: number) => {
   // No volume from the server, or a broken value: show "--".
@@ -410,7 +423,7 @@ const volumeLabel = (volume?: number) => {
   const rounded = Math.round(volume);
   // Millions are shortened, for example 2.4M. Smaller numbers get rounded integers with thousands separators.
   if (rounded >= 1_000_000) return `${(rounded / 1_000_000).toFixed(1)}M`;
-  return rounded.toLocaleString('en-US');
+  return formatFastThousands(rounded);
 };
 
 /** Selects the symbol that Chart should show and returns its saved timeframe. */
@@ -1019,9 +1032,14 @@ const QuoteCard = React.memo(function QuoteCard({
   // The name to look up in the price store: the broker's name when known.
   const liveSymbol = feedSymbol ?? symbol;
 
-  // Follows the latest price of this symbol while the row is live. Every new tick redraws this
-  // row.
-  const observedLiveItem = useLiveQuoteSnapshot(liveSymbol, liveUpdatesActive);
+  // Follows the latest price of this symbol while the row is live. On iOS, cap per-card
+  // React/Fabric commits to ~12.5Hz (80ms) so active multi-symbol feeds never saturate
+  // CoreText / ShadowTree during 120Hz scrolling while staying visually crisp.
+  const observedLiveItem = useLiveQuoteSnapshot(
+    liveSymbol,
+    liveUpdatesActive,
+    Platform.OS === 'ios' ? 80 : 0,
+  );
 
   // The price to show: the followed one, or, for a paused row, the last price still in memory.
   // Display continuity only: hidden rows remain unsubscribed, but their last
@@ -1094,13 +1112,13 @@ const QuoteCard = React.memo(function QuoteCard({
     };
   }, [hasLiveItem, liveUpdatesActive, rowFreshness.status]);
 
-  // Speed measurement: after a new price is drawn, record when the next frame appears. This
-  // measures how long a tick takes to become visible on screen.
+  // Speed measurement (dev-only): after a new price is drawn, record when the next frame appears.
+  // Skipping per-card rAF scheduling in release builds eliminates 100+ redundant rAF callbacks/sec on iOS.
   useEffect(() => {
     const currentUpdateSeq = liveItem?.updateSeq;
 
-    // Paused rows, inactive latency sessions, and prices without an update number are not measured.
-    if (!liveUpdatesActive || !latencySessionKey || typeof currentUpdateSeq !== 'number') {
+    // Paused rows, release builds, inactive latency sessions, and prices without an update number are not measured.
+    if (!__DEV__ || !liveUpdatesActive || !latencySessionKey || typeof currentUpdateSeq !== 'number') {
       return;
     }
 
@@ -1365,8 +1383,8 @@ const QuoteCard = React.memo(function QuoteCard({
         />
       ) : null}
 
-      {/* The faint shine over the card (skipped in dark mode where highlight is transparent). */}
-      {!isDark ? (
+      {/* The faint shine over the card (skipped in dark mode and on iOS where per-row CAGradientLayer hurts 120Hz scroll). */}
+      {!isDark && Platform.OS !== 'ios' ? (
         <LinearGradient
           pointerEvents="none"
           colors={cardHighlight}
@@ -1450,18 +1468,29 @@ const QuoteCard = React.memo(function QuoteCard({
               )}
             </View>
 
-            {/* The bid price, shrunk to fit if needed. */}
+            {/* The bid price, shrunk to fit if needed (84pt column fits standard prices natively;
+                only engage CoreText shrinking on iOS for extra-long 9+ char prices or narrow stacked/zoomed rows). */}
             <Text
               style={[sc.priceValue, { color: bidColor }]}
               numberOfLines={1}
-              adjustsFontSizeToFit={shouldAdjustFontSize}
+              adjustsFontSizeToFit={
+                shouldAdjustFontSize ||
+                (!noData && formatBackendPrice(item.bid, '--', quotePriceDigits).length > 8)
+              }
             >
               {noData ? '--' : formatBackendPrice(item.bid, '--', quotePriceDigits)}
             </Text>
 
             {/* Today's lowest price, shown under the bid. */}
             {!isSimpleMode && !noData && item.low > 0 && (
-              <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit={shouldAdjustFontSize}>
+              <Text
+                style={[sc.lowHighText, { color: mutedText }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit={
+                  shouldAdjustFontSize ||
+                  formatBackendPrice(item.low, '--', quotePriceDigits).length > 8
+                }
+              >
                 L: {formatBackendPrice(item.low, '--', quotePriceDigits)}
               </Text>
             )}
@@ -1485,14 +1514,24 @@ const QuoteCard = React.memo(function QuoteCard({
             <Text
               style={[sc.priceValue, { color: askColor }]}
               numberOfLines={1}
-              adjustsFontSizeToFit={shouldAdjustFontSize}
+              adjustsFontSizeToFit={
+                shouldAdjustFontSize ||
+                (!noData && formatBackendPrice(item.ask, '--', quotePriceDigits).length > 8)
+              }
             >
               {noData ? '--' : formatBackendPrice(item.ask, '--', quotePriceDigits)}
             </Text>
 
             {/* Today's highest price, shown under the ask. */}
             {!isSimpleMode && !noData && item.high > 0 && (
-              <Text style={[sc.lowHighText, { color: mutedText }]} numberOfLines={1} adjustsFontSizeToFit={shouldAdjustFontSize}>
+              <Text
+                style={[sc.lowHighText, { color: mutedText }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit={
+                  shouldAdjustFontSize ||
+                  formatBackendPrice(item.high, '--', quotePriceDigits).length > 8
+                }
+              >
                 H: {formatBackendPrice(item.high, '--', quotePriceDigits)}
               </Text>
             )}
@@ -1731,6 +1770,9 @@ function LegacyAddSymbolModal({
             work even while the keyboard is open. */}
         <FlatList
           keyboardShouldPersistTaps="always"
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={5}
           data={available}
           keyExtractor={(sym) => sym}
 
@@ -5674,9 +5716,12 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
     if (!active || !appForeground) return;
 
     // Reads the newest broker tick time of the watchlist symbols from the price store.
-    const readServerTime = () => setUpdatedTime(formatQuoteUpdatedTime(
-      symbolsKey.split('|').filter(Boolean).map(getCurrentLiveQuoteSnapshot),
-    ));
+    const readServerTime = () => {
+      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+      setUpdatedTime(formatQuoteUpdatedTime(
+        symbolsKey.split('|').filter(Boolean).map(getCurrentLiveQuoteSnapshot),
+      ));
+    };
 
     readServerTime();
     const id = setInterval(readServerTime, 1000);
@@ -5684,8 +5729,8 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
     return () => clearInterval(id);
   }, [active, appForeground, symbolsKey]);
 
-  // One line of text that shrinks a little if it does not fit.
-  return <Text style={style} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{t('Server Time')}: {updatedTime}</Text>;
+  // One line of text that shrinks a little if it does not fit (skip CoreText binary-search on iOS).
+  return <Text style={style} numberOfLines={1} adjustsFontSizeToFit={Platform.OS !== 'ios'} minimumFontScale={0.75}>{t('Server Time')}: {updatedTime}</Text>;
 }
 
 // Clickable Ping readout on the right side of the Quotes subheader:
@@ -5739,7 +5784,7 @@ function QuotesPingControl({
       accessibilityLabel={`${labelText}: ${formattedLatency}`}
       style={s.pingToggleButton}
     >
-      <Text style={s.subRight} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+      <Text style={s.subRight} numberOfLines={1} adjustsFontSizeToFit={Platform.OS !== 'ios'} minimumFontScale={0.75}>
         <Text style={[s.subGrey, { color: palette.secondaryText }]}>{labelText}:</Text>
         {' '}
         <Text style={[s.subLive, { color: valueColor }]}>{formattedLatency}</Text>

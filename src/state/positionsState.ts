@@ -85,6 +85,7 @@ import {
   arePositionItemsShallowEqual,
   buildOpenPositionsCacheSignature,
   buildMergedPositions,
+  comparePositionsNewestFirst,
   dedupePositionsById,
   findExistingPosition,
   isTerminalPositionUpdate,
@@ -462,9 +463,9 @@ const parseOpenTimeMs = (item: Pick<PositionItem, 'openTime'>): number => {
   return resolved;
 };
 
-// Returns a new array of positions sorted from newest `openTime` to oldest.
+// Returns a new array of positions sorted from newest `openTime` to oldest with deterministic ticket-ID tie-breaking.
 const sortPositionsNewestFirst = (positions: PositionItem[]): PositionItem[] =>
-  [...positions].sort((a, b) => parseOpenTimeMs(b) - parseOpenTimeMs(a));
+  [...positions].sort((a, b) => comparePositionsNewestFirst(a, b, parseOpenTimeMs(a), parseOpenTimeMs(b)));
 
 // Filters out any positions that are currently marked as optimistically closing.
 const withoutOptimisticallyClosingPositions = (positions: PositionItem[]): PositionItem[] => {
@@ -1657,7 +1658,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         const sortedPositions = canSkipResort
           ? nextPositions
           : dedupePositionsById(nextPositions).sort(
-              (a, b) => parseOpenTimeMs(b) - parseOpenTimeMs(a),
+              (a, b) => comparePositionsNewestFirst(a, b, parseOpenTimeMs(a), parseOpenTimeMs(b)),
             );
 
         const cacheSignificantChanged =

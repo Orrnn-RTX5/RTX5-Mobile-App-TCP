@@ -140,11 +140,11 @@ const requestedPlatforms =
 // Live App Store binaries MUST come first so an unbuilt local fingerprint can never block production delivery.
 const KNOWN_ACTIVE_RUNTIME_VERSIONS = {
   android: [
-    '6ff3938d8ec6e12854ea2b9e4f678a505e5c08fa',
-    'f26fb777d10fde6c32ee156452385d183cf1f880',
-    '384381de875a1a4be7680794719599614959c7fd',
+    '384381de875a1a4be7680794719599614959c7fd', // Play Store v1.1.64 (Build #102 — LIVE)
+    '96733e20cee025b8c23f760897f6c1f25a524d5b', // Play Store v1.1.64 (Builds #101 & #46)
+    'f26fb777d10fde6c32ee156452385d183cf1f880', // Internal APK v1.1.64 (Build #44)
+    '6ff3938d8ec6e12854ea2b9e4f678a505e5c08fa', // Current local Android runtime
     'bea1de6dff255b3cd4be4717b2c8547c67336455',
-    '96733e20cee025b8c23f760897f6c1f25a524d5b',
     '115307da06df1f56892043541d8821bd8f79cd47',
     '0ede5f3627b4e737014547aee294921bd11c3740',
   ],
@@ -164,7 +164,10 @@ const REQUIRED_LIVE_STORE_RUNTIMES = {
     '85e4fb75e0d9955e669e05f7c78b4143c14359b9', // App Store v1.1.64 (Build #42)
   ]),
   android: new Set([
-    '6ff3938d8ec6e12854ea2b9e4f678a505e5c08fa',
+    '384381de875a1a4be7680794719599614959c7fd', // Play Store v1.1.64 (Build #102 — LIVE)
+    '96733e20cee025b8c23f760897f6c1f25a524d5b', // Play Store v1.1.64 (Builds #101 & #46)
+    'f26fb777d10fde6c32ee156452385d183cf1f880', // Internal APK v1.1.64 (Build #44)
+    '6ff3938d8ec6e12854ea2b9e4f678a505e5c08fa', // Current local Android runtime
   ]),
 };
 

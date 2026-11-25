@@ -56,12 +56,23 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   const frame = layout;
   const [nativeVisible, setNativeVisible] = useState(true);
   const confirmPhase = useRef<'open' | 'dismissing' | 'complete'>('open');
+  const dismissFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
+
+  const clearDismissFallback = () => {
+    if (dismissFallbackTimer.current !== null) {
+      clearTimeout(dismissFallbackTimer.current);
+      dismissFallbackTimer.current = null;
+    }
+  };
 
   // Track mount status synchronously so delayed native dismissal callbacks never fire after unmount.
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      clearDismissFallback();
+    };
   }, []);
 
   // Confirms logout once: on iOS hides this overlay first so UIKit finishes dismissing before Login opens.
@@ -69,9 +80,17 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
     if (!mounted.current || confirmPhase.current !== 'open') return;
     if (Platform.OS === 'ios') {
       // Login presents another native overlay. Keep this component mounted until
-      // UIKit acknowledges its dismissal, then let the session guard log out.
+      // UIKit acknowledges its dismissal, with a bounded fallback in case iOS
+      // Fabric skips `onDismiss` for `animationType="none"`.
       confirmPhase.current = 'dismissing';
       setNativeVisible(false);
+      clearDismissFallback();
+      dismissFallbackTimer.current = setTimeout(() => {
+        dismissFallbackTimer.current = null;
+        if (!mounted.current || confirmPhase.current !== 'dismissing') return;
+        confirmPhase.current = 'complete';
+        onConfirm();
+      }, 250);
       return;
     }
 
@@ -81,6 +100,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 
   // Fires on iOS once UIKit finishes closing this overlay, completing the deferred logout handoff.
   const handleDismiss = () => {
+    clearDismissFallback();
     if (!mounted.current || confirmPhase.current !== 'dismissing') return;
     confirmPhase.current = 'complete';
     onConfirm();
@@ -88,6 +108,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 
   // Dismisses the confirmation popup without signing the user out.
   const handleCancel = () => {
+    clearDismissFallback();
     if (!mounted.current || confirmPhase.current === 'complete') return;
     confirmPhase.current = 'complete';
     onCancel();

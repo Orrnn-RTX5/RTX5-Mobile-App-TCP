@@ -83,17 +83,27 @@ function harness() {
       if (name === 'react-native') return native;
       if (name.endsWith('/FastPressable')) return { FastPressable: 'Pressable' };
       if (name === './chartTradeReceiptStackController') return receiptController;
+      if (name.endsWith('/typography')) {
+        return {
+          FONT_SIZE: { xs: 11, sm: 12 },
+          FONT_WEIGHT: { regular: '400', medium: '500', semibold: '600', bold: '700' },
+        };
+      }
       throw new Error(`Unexpected import ${name}`);
     },
   });
 
   // Draws the stack, finds its list, gives the list a fake scroll function that counts calls (and
   // must not animate), then runs the layout effects.
-  const render = () => {
+  const render = (overrides: { isDark?: boolean } = {}) => {
     cursor = 0;
     effects = [];
     const host = module.exports.ChartTradeReceiptStack({
-      controller, isDark: true, buyColor: 'blue', sellColor: 'red', pendingLabel: 'sent',
+      controller,
+      isDark: overrides.isDark ?? true,
+      buyColor: 'blue',
+      sellColor: 'red',
+      pendingLabel: 'sent',
     }) as Element | null;
 
     const list = host?.children.find(child => child?.type === 'FlatList') as Element | undefined;
@@ -266,6 +276,65 @@ test('rapid 20-tap bursts expand initialNumToRender and maxToRenderPerBatch sync
       assert.ok(list.props.initialNumToRender >= queueId, 'every appended popup must be within initialNumToRender');
       assert.ok(list.props.maxToRenderPerBatch >= queueId, 'every appended popup must render in the same batch');
       assert.equal(list.props.updateCellsBatchingPeriod, 0);
+    }
+  } finally { h.controller.dispose(); }
+});
+
+// Rule: confirmed trades always mark "done" in blue (buyColor) and failed trades mark
+// "order failed" in red inside a non-clipping status slot while preserving exact 32pt card height.
+test('confirmed receipts render done in blue and failed receipts render order failed in red without clipping', () => {
+  const h = harness();
+  try {
+    h.controller.applyEvent({ queueId: 1, status: 'confirmed', side: 'buy', symbol: 'XAUUSD', volume: 0.01 });
+    h.controller.applyEvent({ queueId: 2, status: 'confirmed', side: 'sell', symbol: 'XAUUSD', volume: 0.01 });
+    h.controller.applyEvent({ queueId: 3, status: 'failed', side: 'buy', symbol: 'XAUUSD', volume: 0.01 });
+    h.controller.applyEvent({ queueId: 4, status: 'failed', side: 'sell', symbol: 'XAUUSD', volume: 0.01 });
+
+    const inspectRow = (isDark: boolean, index: number) => {
+      const { list } = h.render({ isDark });
+      assert.ok(list);
+      const item = list.props.data[index];
+      const rowComponent = list.props.renderItem({ item, index });
+      const row = rowComponent.type(rowComponent.props) as Element;
+      const rowStyle = flattenStyle(row.props.style({ pressed: false }));
+      const statusSlot = row.children.at(-1) as Element;
+      const statusSlotStyle = flattenStyle(statusSlot.props.style);
+      const statusText = statusSlot.children[0] as Element;
+      const statusTextStyle = flattenStyle(statusText.props.style);
+      return {
+        label: statusText.children.join(''),
+        color: statusTextStyle.color,
+        rowHeight: rowStyle.height,
+        borderColor: rowStyle.borderColor,
+        statusSlotStyle,
+        accessibilityLabel: row.props.accessibilityLabel as string,
+      };
+    };
+
+    // Confirmed buy and sell rows both display "done" in blue.
+    for (const index of [0, 1]) {
+      const darkRow = inspectRow(true, index);
+      assert.equal(darkRow.label, 'done');
+      assert.equal(darkRow.color, 'blue');
+      assert.equal(darkRow.rowHeight, 32);
+    }
+
+    // Failed buy and sell rows display "order failed" in red without a fixed narrow width clipping it.
+    for (const index of [2, 3]) {
+      const darkRow = inspectRow(true, index);
+      assert.equal(darkRow.label, 'order failed');
+      assert.equal(darkRow.color, '#EF4444');
+      assert.equal(darkRow.borderColor, 'rgba(239,68,68,0.45)');
+      assert.equal(darkRow.rowHeight, 32);
+      assert.equal(darkRow.statusSlotStyle.width, undefined);
+      assert.equal(darkRow.statusSlotStyle.minWidth, 48);
+      assert.equal(darkRow.statusSlotStyle.flexShrink, 0);
+      assert.match(darkRow.accessibilityLabel, /order failed$/);
+
+      const lightRow = inspectRow(false, index);
+      assert.equal(lightRow.label, 'order failed');
+      assert.equal(lightRow.color, '#DC2626');
+      assert.equal(lightRow.borderColor, 'rgba(220,38,38,0.35)');
     }
   } finally { h.controller.dispose(); }
 });

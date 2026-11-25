@@ -613,6 +613,9 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
         <FlatList
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          initialNumToRender={10}
+          maxToRenderPerBatch={8}
+          windowSize={5}
           style={styles.brokerList}
           data={visibleBrokers}
           keyExtractor={brokerKeyExtractor}

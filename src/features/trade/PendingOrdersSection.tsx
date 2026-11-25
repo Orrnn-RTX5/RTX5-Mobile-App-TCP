@@ -182,8 +182,6 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
           <View style={styles.priceProgressionRow}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit={Platform.OS !== 'ios'}
-              minimumFontScale={0.75}
               style={[styles.orderPriceText, { color: T.text }]}
             >
               {formatPendingPrice(order.price)}
@@ -191,8 +189,6 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
             <Ionicons name="arrow-forward-outline" size={13} color={T.textMuted} style={styles.priceArrow} />
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit={Platform.OS !== 'ios'}
-              minimumFontScale={0.75}
               style={[styles.livePriceText, { color: T.textSub }]}
             >
               {formatPendingPrice(liveMarketPrice)}
@@ -493,6 +489,7 @@ const styles = StyleSheet.create({
   priceProgressionRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 4,
     minWidth: 0,
     marginTop: 1,

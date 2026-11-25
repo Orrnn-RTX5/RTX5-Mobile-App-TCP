@@ -9,7 +9,11 @@
  * Memoized so neither half re-renders on every position-row tick.
  */
 import React, { useCallback, useMemo } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Animated, Platform, Text, View } from 'react-native';
+
+// Frame-0 height estimate for the iOS sticky Floating Profit/Loss overlay
+// (`paddingTop: 16 + summaryTop: 58 + top border: 1`), refined immediately by `onLayout`.
+export const IOS_STICKY_HERO_DEFAULT_HEIGHT = 75;
 import { useShallow } from 'zustand/shallow';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { PositionItem } from '../../../domain/tradingModels';
@@ -77,7 +81,7 @@ function SummaryMetricRow({ label, currency, value, s, T }: { label: string; cur
   );
 }
 
-const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisible, hasOpenPositions, onToggleDetails }: { account: TradeAccountSummary; s: TradeScreenStyles; T: ThemeColors; isDark: boolean; detailsVisible: boolean; hasOpenPositions: boolean; onToggleDetails: () => void }) => {
+const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisible, hasOpenPositions, onToggleDetails, iosStickyHero = false }: { account: TradeAccountSummary; s: TradeScreenStyles; T: ThemeColors; isDark: boolean; detailsVisible: boolean; hasOpenPositions: boolean; onToggleDetails: () => void; iosStickyHero?: boolean }) => {
   const { t } = useTranslation();
   const safeFloating = Number.isFinite(account.floating) ? account.floating : 0;
   const accountCurrency = account.currency || 'USD';
@@ -92,6 +96,7 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
     <View
       style={[
         s.summaryBlock,
+        iosStickyHero && s.summaryBlockIosSticky,
         detailsVisible && s.summaryBlockFused,
         {
           borderLeftWidth: 1,
@@ -118,8 +123,7 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
         <View style={s.summaryHeadlineRow}>
           <Text
             numberOfLines={1}
-            adjustsFontSizeToFit={typeof Platform === 'undefined' || Platform.OS !== 'ios'}
-            minimumFontScale={0.76}
+            ellipsizeMode="tail"
             style={[s.summaryHeadlineLabel, { color: T.textSub }]}
           >
             {t('Floating Profit/Loss')}
@@ -128,8 +132,6 @@ const LiveUnrealizedPnLHeader = React.memo(({ account, s, T, isDark, detailsVisi
             {hasOpenPositions ? (
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit={typeof Platform === 'undefined' || Platform.OS !== 'ios'}
-                minimumFontScale={0.72}
                 style={[s.summaryHeadlineValue, { color: safeFloating >= 0 ? T.up : T.down }]}
               >
                 {fmt.pnlPrecise(safeFloating)} {accountCurrency}
@@ -157,6 +159,7 @@ export const TradeSummaryDetailsHeader = React.memo(({
   onBulkPress,
   bulkDisabled: bulkDisabledProp,
   scrollSummary = false,
+  iosStickyHeroSpacerHeight,
   activeSection = 'positions',
   onSelectSection,
   pendingOrdersCount = 0,
@@ -169,6 +172,7 @@ export const TradeSummaryDetailsHeader = React.memo(({
   onBulkPress: () => void;
   bulkDisabled?: boolean;
   scrollSummary?: boolean;
+  iosStickyHeroSpacerHeight?: number;
   activeSection?: 'positions' | 'pending';
   onSelectSection?: (section: 'positions' | 'pending') => void;
   pendingOrdersCount?: number;
@@ -195,15 +199,22 @@ export const TradeSummaryDetailsHeader = React.memo(({
   // When flat (no open positions), the Floating P/L toggle header is hidden, so
   // always keep the settled Balance/Equity/Free Margin card visible as a standalone card.
   const showSummaryDetails = !hasOpenPositions || detailsVisible;
+  const useIosStickySpacer =
+    !scrollSummary &&
+    typeof iosStickyHeroSpacerHeight === 'number' &&
+    iosStickyHeroSpacerHeight > 0 &&
+    hasOpenPositions;
 
   return (
     <>
       {scrollSummary ? <TradeFloatingSummaryHeader positions={positions} s={s} T={T} isDark={isDark} /> : null}
+      {useIosStickySpacer ? <View pointerEvents="none" style={{ height: iosStickyHeroSpacerHeight }} /> : null}
       {showSummaryDetails ? (
         <View
           style={[
             s.summaryDetailsCard,
             scrollSummary && s.summaryDetailsCardScrolling,
+            useIosStickySpacer && s.summaryDetailsCardIosSticky,
             !hasOpenPositions && s.summaryDetailsCardStandalone,
             {
               borderLeftWidth: 1,
@@ -606,7 +617,35 @@ export const useTradeLiveAccountSummary = ({
  * last TradeScreen render, so React bails out on the list and only the context
  * consumers re-render.
  */
-export const TradeSummaryHeader = React.memo(({ positions, hydratedLogin, resolvedLogin, s, T, isDark, active, restAccountSummary, children, scrollSummary = false }: { positions: PositionItem[]; hydratedLogin: string | null; resolvedLogin: number | undefined; s: TradeScreenStyles; T: ThemeColors; isDark: boolean; active: boolean; restAccountSummary?: ApiAccountSummary; children: React.ReactNode; scrollSummary?: boolean }) => {
+export const TradeSummaryHeader = React.memo(({
+  positions,
+  hydratedLogin,
+  resolvedLogin,
+  s,
+  T,
+  isDark,
+  active,
+  restAccountSummary,
+  children,
+  scrollSummary = false,
+  iosStickyHero = false,
+  iosHeroTranslateY,
+  onIosHeroLayout,
+}: {
+  positions: PositionItem[];
+  hydratedLogin: string | null;
+  resolvedLogin: number | undefined;
+  s: TradeScreenStyles;
+  T: ThemeColors;
+  isDark: boolean;
+  active: boolean;
+  restAccountSummary?: ApiAccountSummary;
+  children: React.ReactNode;
+  scrollSummary?: boolean;
+  iosStickyHero?: boolean;
+  iosHeroTranslateY?: Animated.AnimatedInterpolation<number>;
+  onIosHeroLayout?: (height: number) => void;
+}) => {
   const account = useTradeLiveAccountSummary({
     positions,
     hydratedLogin,
@@ -616,6 +655,33 @@ export const TradeSummaryHeader = React.memo(({ positions, hydratedLogin, resolv
     quoteCommitIntervalMs: Platform.OS === 'ios' ? 100 : 0,
   });
 
+  if (iosStickyHero && !scrollSummary) {
+    return (
+      <TradeAccountSummaryContext.Provider value={account}>
+        <View style={s.iosStickySummaryHost}>
+          {children}
+          {positions.length > 0 ? (
+            <Animated.View
+              pointerEvents="box-none"
+              onLayout={(event) => {
+                const measuredHeight = event.nativeEvent.layout.height;
+                if (Number.isFinite(measuredHeight) && measuredHeight > 0) {
+                  onIosHeroLayout?.(measuredHeight);
+                }
+              }}
+              style={[
+                s.iosStickyHeroOverlay,
+                iosHeroTranslateY ? { transform: [{ translateY: iosHeroTranslateY }] } : null,
+              ]}
+            >
+              <TradeFloatingSummaryHeader positions={positions} s={s} T={T} isDark={isDark} iosStickyHero />
+            </Animated.View>
+          ) : null}
+        </View>
+      </TradeAccountSummaryContext.Provider>
+    );
+  }
+
   return (
     <TradeAccountSummaryContext.Provider value={account}>
       {!scrollSummary ? <TradeFloatingSummaryHeader positions={positions} s={s} T={T} isDark={isDark} /> : null}
@@ -624,7 +690,7 @@ export const TradeSummaryHeader = React.memo(({ positions, hydratedLogin, resolv
   );
 });
 
-const TradeFloatingSummaryHeader = React.memo(({ positions, s, T, isDark }: { positions: PositionItem[]; s: TradeScreenStyles; T: ThemeColors; isDark: boolean }) => {
+const TradeFloatingSummaryHeader = React.memo(({ positions, s, T, isDark, iosStickyHero = false }: { positions: PositionItem[]; s: TradeScreenStyles; T: ThemeColors; isDark: boolean; iosStickyHero?: boolean }) => {
   const account = React.useContext(TradeAccountSummaryContext);
   const detailsVisible = useUserPreferences((state) => state.tradeSummaryDetailsVisible);
   const setTradeSummaryDetailsVisible = useUserPreferences((state) => state.setTradeSummaryDetailsVisible);
@@ -632,5 +698,5 @@ const TradeFloatingSummaryHeader = React.memo(({ positions, s, T, isDark }: { po
     setTradeSummaryDetailsVisible(!detailsVisible);
   }, [detailsVisible, setTradeSummaryDetailsVisible]);
 
-  return <LiveUnrealizedPnLHeader account={account} s={s} T={T} isDark={isDark} detailsVisible={detailsVisible} hasOpenPositions={positions.length > 0} onToggleDetails={toggleSummaryDetails} />;
+  return <LiveUnrealizedPnLHeader account={account} s={s} T={T} isDark={isDark} detailsVisible={detailsVisible} hasOpenPositions={positions.length > 0} onToggleDetails={toggleSummaryDetails} iosStickyHero={iosStickyHero} />;
 });

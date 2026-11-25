@@ -113,6 +113,7 @@ import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useLatchedFlag } from '../../hooks/useLatchedFlag';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { beginIosScrollPause, endIosScrollPause, isIosScrollPaused } from '../../utils/iosScrollPauseState';
 import { useChartSurfaceStartupBoot } from './useChartSurfaceStartupBoot';
 
 // Chart menus: the round menu that opens when you tap the chart, and the timeframe picker (M1, M5,
@@ -324,7 +325,7 @@ import { hasProtectedPositionsMutation } from '../../state/positionsMutationBarr
 // Lightweight Charts library. The app and the page talk by sending messages to each other (the
 // "bridge"). Next come the live quote (price) hooks. A quote has a bid (sell price) and an ask
 // (buy price); the gap between them is the spread.
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewProps } from 'react-native-webview';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../query/websocket';
 import {
   getCurrentLiveQuoteSnapshot,
@@ -649,6 +650,20 @@ const getSentimentForSymbol = (symbol: string) => {
 
 // What the chart WebView loads: the built-in chart HTML, with no real web address.
 const CHART_SOURCE = { html: CH_HTML, baseUrl: 'about:blank' };
+
+// Strictly iOS WKWebView props. Passing a string `dataDetectorTypes` prop on Android
+// Fabric crashes `RNCWebViewManagerDelegate.setProperty` with a fatal
+// `ClassCastException: java.lang.String cannot be cast to com.facebook.react.bridge.ReadableArray`
+// because `WebView.android.js` forwards unknown props straight to `RNCWebView` without
+// normalizing strings into arrays like `WebView.ios.tsx` does.
+const IOS_ONLY_CHART_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
+  Platform.OS === 'ios'
+    ? {
+        allowsLinkPreview: false,
+        textInteractionEnabled: false,
+        dataDetectorTypes: ['none'],
+      }
+    : undefined;
 
 // One shared scheduler that refreshes account data after a trade. Several trades close together
 // cause only one refresh, deferred while additional orders in the same burst are still running.
@@ -2440,9 +2455,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     feedback: TradeFeedbackState,
     suppressConfirmedReceipt = false,
   ) => {
-    // Errors always show the popup.
+    // Errors only open the popup when not already represented by an inline receipt row.
     if (feedback.type !== 'success') {
-      setTradeFeedback(feedback);
+      if (!suppressConfirmedReceipt) {
+        setTradeFeedback(feedback);
+      }
       return;
     }
 
@@ -2662,11 +2679,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    // A confirmed one-click fill is already represented by its exact stack
-    // row. Rejections and incomplete broker evidence retain the detailed modal.
+    // Confirmed fills ("done" in blue) and failed orders ("order failed" in red) are
+    // already represented by their exact stack row without opening a blocking modal.
     handleChartTradeExecutionResult(
       event.feedback,
-      event.status === 'confirmed',
+      event.status === 'confirmed' || event.status === 'failed',
     );
   }, [chartTradeReceiptStackController, handleChartTradeExecutionResult]);
 
@@ -3296,6 +3313,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // (about 100 ms each on a phone), which also held back the tap menu. The ref changes
   // synchronously so duplicate native and WebView touch messages can be coalesced.
   const chartViewportTouchActiveRef = useRef(false);
+  const chartTouchScrollPauseHeldRef = useRef(false);
+  const chartTradeLineDragActiveRef = useRef(false);
 
   // A drawing tool or command chosen on another screen, waiting to be applied here.
   const pendingChartDrawingTool = useUIState((s) => s.pendingChartDrawingTool);
@@ -3472,6 +3491,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartViewportTouchFailsafeTimerRef.current = setTimeout(() => {
       chartViewportTouchFailsafeTimerRef.current = null;
       chartViewportTouchActiveRef.current = false;
+      chartTradeLineDragActiveRef.current = false;
+      if (chartTouchScrollPauseHeldRef.current) {
+        chartTouchScrollPauseHeldRef.current = false;
+        endIosScrollPause(50);
+      }
     }, CHART_VIEWPORT_TOUCH_FAILSAFE_MS);
 
     // The user was busy with the lot field or picker: this tap only closes it, so block the tap
@@ -3493,8 +3517,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }
 
-    // Mark the touch as active.
+    // Mark the touch as active and engage iOS scroll-pause so background
+    // React Query, Zustand stores, and ping timers yield the JS thread during pan/pinch.
     chartViewportTouchActiveRef.current = true;
+    if (Platform.OS === 'ios' && !chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = true;
+      beginIosScrollPause();
+    }
   }, [dismissAndroidFooterLotSmoothly, footerLotEditorFocused, footerLotEditorOpening, footerLotPickerMode, showChartTradeSheet]);
 
   // The finger left the chart.
@@ -3517,6 +3546,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Clear the touch state on the next frame and flush any live tick deferred during iOS scroll.
     chartViewportTouchActiveRef.current = false;
+    chartTradeLineDragActiveRef.current = false;
+    if (chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = false;
+      endIosScrollPause(50);
+    }
     chartViewportTouchReleaseFrameRef.current = requestAnimationFrame(() => {
       chartViewportTouchReleaseFrameRef.current = null;
       if (Platform.OS === 'ios') {
@@ -3541,7 +3575,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     chartViewportTouchActiveRef.current = false;
+    if (chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = false;
+      endIosScrollPause(0);
+    }
   }, []);
+
+  // Guarantee iOS chart-touch scroll pause is always released if the Chart blurs or unmounts mid-gesture.
+  useEffect(() => {
+    if (!chartRuntimeActive && chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = false;
+      endIosScrollPause(0);
+    }
+    return () => {
+      if (chartTouchScrollPauseHeldRef.current) {
+        chartTouchScrollPauseHeldRef.current = false;
+        endIosScrollPause(0);
+      }
+    };
+  }, [chartRuntimeActive]);
 
   // Copy the tap menu limits and chart frame into refs so callbacks can read the newest values.
   useEffect(() => {
@@ -5569,6 +5621,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const next = !isVerticalScrollingLocked;
     setChartVerticalScrollingLocked(next);
     injectChartScript(`setVerticalScrollingLocked(${next});`);
+    if (!next && isChartAutoScaleEnabled) {
+      setChartAutoScaleEnabled(false);
+      injectChartScript('setChartAutoScaleEnabled(false);');
+    }
   };
 
   // Asks the chart page to scroll to the newest candle.
@@ -7094,7 +7150,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         // Cleanup/unmount must not resurrect a receipt from an old chart.
         if (!chartTradeReceiptStackController.getSnapshot().some(row => row.queueId === receipt.queueId)) return;
         chartTradeReceiptStackController.applyEvent({ ...receipt, status, feedback });
-        handleChartTradeResult(feedback, status === 'placed');
+        handleChartTradeResult(feedback, status === 'placed' || status === 'failed');
       };
 
       // Send the order now, during the tap, then show the receipt and the busy state.
@@ -8674,9 +8730,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return true;
       }
 
-      // Drag started: close direct SL/TP mode and the tap menu, and select this position in the
-      // trade sheet.
-      if (msg?.phase === 'start') {
+      const phase = msg?.phase;
+      const dragPreviewKey = buildChartPositionStopDragKey(
+        target.positionId,
+        target.kind,
+      );
+      const oppositeKind: 'sl' | 'tp' = target.kind === 'sl' ? 'tp' : 'sl';
+      const oppositePreviewKey = buildChartPositionStopDragKey(
+        target.positionId,
+        oppositeKind,
+      );
+
+      // Drag started: close direct SL/TP mode and the tap menu, release iOS scroll-pause so live
+      // Bid/Ask ticks keep streaming during SL/TP drag (matching Android), and select this position.
+      if (phase === 'start') {
+        chartTradeLineDragActiveRef.current = true;
+        if (Platform.OS === 'ios' && chartTouchScrollPauseHeldRef.current) {
+          chartTouchScrollPauseHeldRef.current = false;
+          endIosScrollPause(0);
+        }
+        if (Object.prototype.hasOwnProperty.call(chartPositionStopPreviewValuesRef.current, oppositePreviewKey)) {
+          clearChartPositionStopDragPreview(oppositePreviewKey);
+        }
         clearChartDirectProtectionDraft();
         closeChartTapMenu();
         if (selectedChartPositionTicket !== target.positionId) {
@@ -8684,18 +8759,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
 
-      const phase = msg?.phase;
-
       // Drag cancelled: drop the preview and snap the WebView line back.
       if (phase === 'cancel') {
-        const cancelKey = buildChartPositionStopDragKey(target.positionId, target.kind);
-        clearChartPositionStopDragPreview(cancelKey);
-        revertChartPositionStopOverlayInWebView(cancelKey);
+        clearChartPositionStopDragPreview(dragPreviewKey);
+        revertChartPositionStopOverlayInWebView(dragPreviewKey);
+        if (Object.keys(chartPositionStopPreviewValuesRef.current).length === 0) {
+          chartTradeLineDragActiveRef.current = false;
+        }
         return true;
       }
 
       // Unknown phase: ignore.
       if (phase !== 'start' && phase !== 'move' && phase !== 'end') {
+        return true;
+      }
+
+      // Ignore a stale in-flight 'move' whose dragKey was already cancelled/flipped to the
+      // opposite SL/TP side (prevents async bridge latency on iOS from showing both SL & TP).
+      if (
+        phase === 'move' &&
+        !Object.prototype.hasOwnProperty.call(chartPositionStopPreviewValuesRef.current, dragPreviewKey)
+      ) {
         return true;
       }
 
@@ -8707,18 +8791,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       // Store the rounded price as the preview, so the line and label show it while dragging.
       const roundedNextPrice = roundTradePrice(nextPrice);
-      const dragPreviewKey = buildChartPositionStopDragKey(
-        target.positionId,
-        target.kind,
-      );
 
-      setChartPositionStopDragPreviews((current) => (
-        current[dragPreviewKey] === roundedNextPrice
-          ? current
-          : { ...current, [dragPreviewKey]: roundedNextPrice }
-      ));
+      setChartPositionStopDragPreviews((current) => {
+        const hasOpposite = Object.prototype.hasOwnProperty.call(current, oppositePreviewKey);
+        if (!hasOpposite && current[dragPreviewKey] === roundedNextPrice) {
+          return current;
+        }
+        const next = { ...current, [dragPreviewKey]: roundedNextPrice };
+        if (hasOpposite) {
+          delete next[oppositePreviewKey];
+        }
+        return next;
+      });
 
-      chartPositionStopPreviewValuesRef.current = { ...chartPositionStopPreviewValuesRef.current, [dragPreviewKey]: roundedNextPrice };
+      const nextPreviewMap = { ...chartPositionStopPreviewValuesRef.current, [dragPreviewKey]: roundedNextPrice };
+      delete nextPreviewMap[oppositePreviewKey];
+      chartPositionStopPreviewValuesRef.current = nextPreviewMap;
 
       // If the trade sheet shows this position, update its SL/TP field live as well.
       if (String(chartTradePositionStopTarget?.id) === target.positionId) {
@@ -8733,6 +8821,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       // Finger lifted: send the new level to the server.
       if (phase === 'end') {
+        chartTradeLineDragActiveRef.current = false;
         commitChartPositionStopDrag(target, nextPrice);
       }
 
@@ -12217,6 +12306,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // When the app comes back from a real background suspension and the chart is focused, recover cleanly.
   useEffect(() => {
+    const trimIosWebViewMemory = () => {
+      if (Platform.OS !== 'ios') return;
+      const keepSig = chartDataContextSigRef.current;
+      const lru = paintedChartContextLruRef.current;
+      const kept = keepSig ? lru.get(keepSig) : undefined;
+      lru.clear();
+      if (keepSig && kept) {
+        lru.set(keepSig, kept);
+      }
+      try {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.trimChartMemoryForBackground === 'function') {
+            window.trimChartMemoryForBackground();
+          }
+          true;
+        `);
+      } catch (_trimError) {}
+    };
+
     let wasBackgrounded = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (state) => {
       if (Platform.OS === 'ios' && state === 'inactive') {
@@ -12224,6 +12332,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       if (state !== 'active') {
         wasBackgrounded = true;
+        if (Platform.OS === 'ios' && state === 'background') {
+          trimIosWebViewMemory();
+        }
         return;
       }
       if (!wasBackgrounded) {
@@ -12232,12 +12343,19 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       wasBackgrounded = false;
       if (isScreenFocused) {
         refreshShowOnChartSources();
-        requestChartViewportRecovery(3);
+        requestChartViewportRecovery(Platform.OS === 'ios' ? 1 : 3);
         paintCanonicalLiveTickRef.current?.(true);
       }
     });
 
-    return () => subscription.remove();
+    const memoryWarningSub = Platform.OS === 'ios'
+      ? AppState.addEventListener('memoryWarning', trimIosWebViewMemory)
+      : null;
+
+    return () => {
+      subscription.remove();
+      memoryWarningSub?.remove();
+    };
   }, [isScreenFocused, refreshShowOnChartSources, requestChartViewportRecovery]);
 
   // While the app is in the background its live prices are paused, so the candles of that time
@@ -12934,6 +13052,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Keep that time up to date when the tab focus or app state (foreground/background) changes.
   useEffect(() => {
     const syncChartVisibility = (appState: AppStateStatus) => {
+      if (Platform.OS === 'ios' && appState === 'inactive') {
+        return;
+      }
       const visible = isScreenFocused && appState === 'active';
       if (!visible) {
         chartVisibleSinceRef.current = null;
@@ -13145,12 +13266,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // A terminated native renderer cannot be reused. Recreate the WebView by
     // key, but never parse the large chart document behind another active tab
     // under the same memory pressure that killed it.
-    if (!isScreenFocused) {
+    if (!isScreenFocused || !isAppForegroundRef.current) {
       pendingChartWebViewRecoveryRef.current = true;
       return;
     }
 
-    // Chart visible: rebuild the WebView now.
+    // Chart visible and foregrounded: rebuild the WebView now.
     pendingChartWebViewRecoveryRef.current = false;
     setChartWebViewGeneration((generation) => generation + 1);
   }, [isScreenFocused, resetChartBridgeState]);
@@ -13215,7 +13336,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Same rule as above: rebuild only while the chart is visible.
     // Match native process-loss recovery: never allocate and parse a replacement
     // chart surface behind another active tab.
-    if (!isScreenFocusedRef.current) {
+    if (!isScreenFocusedRef.current || !isAppForegroundRef.current) {
       pendingChartWebViewRecoveryRef.current = true;
       return true;
     }
@@ -13226,15 +13347,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return true;
   }, [resetChartBridgeState]);
 
-  // When the chart becomes visible again and a rebuild is waiting, do it now.
+  // When the chart becomes visible and foregrounded again and a rebuild is waiting, do it now.
   useEffect(() => {
-    if (!isScreenFocused || !pendingChartWebViewRecoveryRef.current) {
+    if (!isScreenFocused || !isAppForeground || !pendingChartWebViewRecoveryRef.current) {
       return;
     }
 
     pendingChartWebViewRecoveryRef.current = false;
     setChartWebViewGeneration((generation) => generation + 1);
-  }, [isScreenFocused]);
+  }, [isAppForeground, isScreenFocused]);
 
   // Each time new candles arrive, remember them (with the live candle) for this context. In debug
   // builds the counts are also logged.
@@ -13423,6 +13544,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       lru.delete(oldestKey);
+    }
+    if (Platform.OS === 'ios') {
+      while (lru.size > 4) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
     }
   }, [chartWebViewGeneration, currentSig, displayDecimals, chartSymbol, chartTimeframe, chartMarketDataCacheNamespace]);
 
@@ -13738,7 +13866,7 @@ const chartTimeframePreloadReady =
   && lastPaintedChartDataContextSig === chartDataContextSig;
 
 useEffect(() => {
-  if (!chartTimeframePreloadReady) {
+  if (!chartTimeframePreloadReady || !isAppForeground) {
     return undefined;
   }
 
@@ -13753,6 +13881,11 @@ useEffect(() => {
     .filter((timeframe, index, list) => (
       Boolean(timeframe) && timeframe !== currentTimeframe && list.indexOf(timeframe) === index
     ));
+  // On iOS, cap eager background timeframe preloading to 2 adjacent timeframes
+  // so WKWebView WebContent RAM stays well below Jetsam pressure thresholds.
+  if (Platform.OS === 'ios' && queue.length > 2) {
+    queue.length = 2;
+  }
 
   let cancelled = false;
   let cancelScheduled: (() => void) | null = null;
@@ -13763,6 +13896,7 @@ useEffect(() => {
     && chartWebViewGenerationRef.current === generation
     && chartVisualShellSigRef.current === visualShellSig
     && chartInitializedRef.current
+    && isAppForegroundRef.current
     && Boolean(webViewRef.current)
   );
 
@@ -13792,6 +13926,13 @@ useEffect(() => {
       const oldestKey = lru.keys().next().value as string | undefined;
       if (!oldestKey) break;
       lru.delete(oldestKey);
+    }
+    if (Platform.OS === 'ios') {
+      while (lru.size > 4) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
     }
   };
 
@@ -13851,6 +13992,7 @@ useEffect(() => {
   chartWebViewGeneration,
   currentSig,
   displayDecimals,
+  isAppForeground,
 ]);
 
 // Handles the WebView's "context activated" answer to a warm switch.
@@ -14321,6 +14463,7 @@ useEffect(() => {
   // (logged out) needs no session.
   if (
     !marketDemandAllowed ||
+    !chartRuntimeActive ||
     !chartSurfaceReady ||
     (!isPublicDemoMarket && (!isLoggedIn || !activeChartSessionCacheNamespace))
   ) {
@@ -14640,14 +14783,21 @@ useEffect(() => {
     }
   };
 
+  let lastIosCanonicalLivePaintAt = 0;
+
   // Runs the planned paint now (called by the next frame or by the backup timer, whichever is
   // first).
   const flushCanonicalLivePaint = () => {
     cancelLivePaintSchedule();
     if (disposed || !livePaintPending) return;
+    if (Platform.OS === 'ios' && isIosScrollPaused() && !chartTradeLineDragActiveRef.current) {
+      livePaintTimer = setTimeout(flushCanonicalLivePaint, 120);
+      return;
+    }
     const allowUnchangedSnapshot = pendingAllowUnchangedSnapshot;
     livePaintPending = false;
     pendingAllowUnchangedSnapshot = false;
+    lastIosCanonicalLivePaintAt = Date.now();
     paintCanonicalLiveTick(allowUnchangedSnapshot);
   };
 
@@ -14661,11 +14811,18 @@ useEffect(() => {
     // A paint is already planned; it will use the newest data anyway.
     if (livePaintFrame !== null || livePaintTimer !== null) return;
 
-    // On iOS, coalesce live tick WebView IPC while the user is actively panning/scrolling
-    // the chart so WKWebView main-thread frames stay locked at 60/120fps.
-    if (Platform.OS === 'ios' && chartViewportTouchActiveRef.current) {
-      livePaintTimer = setTimeout(flushCanonicalLivePaint, 120);
-      return;
+    // On iOS, coalesce live tick WebView IPC during touch/scroll and cap resting
+    // WKWebView evaluateJavaScript cadence (~80ms) to prevent XPC saturation.
+    if (Platform.OS === 'ios') {
+      if (!chartTradeLineDragActiveRef.current && (chartViewportTouchActiveRef.current || isIosScrollPaused())) {
+        livePaintTimer = setTimeout(flushCanonicalLivePaint, 150);
+        return;
+      }
+      const elapsed = Date.now() - lastIosCanonicalLivePaintAt;
+      if (elapsed < 80) {
+        livePaintTimer = setTimeout(flushCanonicalLivePaint, 80 - elapsed);
+        return;
+      }
     }
 
     // Backup timer, plus the normal next-frame request (requestAnimationFrame = run just before
@@ -14782,6 +14939,7 @@ useEffect(() => {
   chartHasHistoryCandles,
   chartDisplay.showLivePriceLine,
   chartReadyEpoch,
+  chartRuntimeActive,
   chartSurfaceReady,
   chartSymbol,
   chartTradeDisplayQuoteScopeKey,
@@ -15205,18 +15363,18 @@ useEffect(() => {
       clearInterval(watchdogRef.current);
       watchdogRef.current = null;
     }
-    if (!isAppForeground && pendingChartDataPaintRef.current.token) {
-      pendingChartDataPaintRef.current = {
-        token: '',
-        dataContextSig: '',
-        confirmsUsableChart: false,
-        retryScript: '',
-        startedAt: 0,
-        ackRetryCount: 0,
-        lastAckRetryAt: 0,
-      };
-    }
     return;
+  }
+
+  // Rebase any in-flight paint timer when returning to foreground so suspended OS time
+  // does not falsely count toward a paint-stall timeout, while keeping the token intact
+  // so CHART_DATA_PAINTED (or a retry) cleanly reveals the chart on iOS.
+  if (pendingChartDataPaintRef.current.token) {
+    pendingChartDataPaintRef.current = {
+      ...pendingChartDataPaintRef.current,
+      startedAt: Date.now(),
+      lastAckRetryAt: 0,
+    };
   }
 
   // Only one watchdog at a time.
@@ -15721,8 +15879,19 @@ const overlayPriceLines = useMemo(
       };
     });
 
+    // Never render a duplicate trade-sheet preview line for an SL/TP dragKey already
+    // represented by a position's live line or synthesized hold-drag preview.
+    const baseDragKeys = new Set(
+      combinedBasePriceLines
+        .map((line) => line.dragKey)
+        .filter((key): key is string => typeof key === 'string' && key.length > 0),
+    );
+    const dedupedScopedPreviewLines = scopedPreviewLines.filter(
+      (line) => !(line.dragKey && baseDragKeys.has(line.dragKey)),
+    );
+
     // Join all lines and sort them by price.
-    return [...combinedBasePriceLines, ...scopedPreviewLines]
+    return [...combinedBasePriceLines, ...dedupedScopedPreviewLines]
       .sort((left, right) => left.price - right.price);
   },
   [
@@ -16161,7 +16330,7 @@ useEffect(() => {
           }
           true;
         `);
-    }, 5000);
+    }, Platform.OS === 'ios' ? 15000 : 5000);
   };
 
   // Diagnostics after the user changed a position's SL/TP: log once that the chart was redrawn
@@ -17553,6 +17722,7 @@ return (
                     // caching is off in development so changes show up.
                     originWhitelist={['*']}
                     onShouldStartLoadWithRequest={allowLocalChartNavigation}
+                    {...IOS_ONLY_CHART_WEBVIEW_PROPS}
                     javaScriptEnabled={true}
                     cacheEnabled={false}
 
@@ -18386,6 +18556,7 @@ return (
                               && msg.chartGeneration === chartPositionControlScope.chartGeneration
                               && msg.sessionScope === chartPositionControlScope.sessionScope) {
                               clearChartPositionStopDragPreview(msg.dragKey);
+                              revertChartPositionStopOverlayInWebView(msg.dragKey);
                             }
 
                             return;

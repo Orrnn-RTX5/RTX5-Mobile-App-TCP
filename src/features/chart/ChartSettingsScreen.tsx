@@ -299,8 +299,13 @@ export function ChartSettingsScreen({
     (enabled: boolean) => {
       // The switch says "movement allowed", but the setting is saved as "locked", so flip it.
       setChartVerticalScrollingLocked(!enabled);
+      // Turning Vertical movement ON must disable Auto-scale if it was active so manual up/down
+      // panning works immediately instead of remaining silently blocked by Auto-scale.
+      if (enabled && chartAutoScaleEnabled) {
+        setChartAutoScaleEnabled(false);
+      }
     },
-    [setChartVerticalScrollingLocked],
+    [chartAutoScaleEnabled, setChartAutoScaleEnabled, setChartVerticalScrollingLocked],
   );
 
   // Save a buy trade or sell trade switch.

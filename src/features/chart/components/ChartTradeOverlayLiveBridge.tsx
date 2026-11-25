@@ -52,7 +52,9 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     symbol,
     onQuote,
   }: ChartTradeOverlayLiveBridgeProps) {
-    // Subscribe to the live price of the symbol and coalesce/throttle WebView bridge pushes below.
+    // Subscribe to the live price of the symbol. This component renders null (zero views)
+    // and coalesces/throttles all WebView bridge pushes to CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS
+    // (120ms on iOS) while deferring pushes during iOS scroll pauses.
     const liveQuote = useLiveSymbolQuote(symbol, active, 0);
 
     // Build a short signature from every open position on this symbol (matching broker suffixes

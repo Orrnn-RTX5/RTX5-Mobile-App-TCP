@@ -24,7 +24,7 @@
 //   Till Date — expires at a user-picked calendar date & time).
 // =============================================================================
 
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -66,7 +66,7 @@ function formatDisplayPrice(value: number | undefined, _rules: PendingPriceRules
 }
 
 // Price input row with -/+ tick steppers, decimal keyboard entry, and optional clear button.
-export function PendingPriceField({
+export const PendingPriceField = memo(function PendingPriceField({
   label,
   value,
   onChange,
@@ -229,10 +229,10 @@ export function PendingPriceField({
       </FastPressable>
     </View>
   </View>;
-}
+});
 
 // Segmented GTC / Today / Specified expiration selector with date calendar and HH:mm time input.
-export function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
+export const PendingExpirationPicker = memo(function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
   value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean;
 }) {
   const T = useTheme() as Record<string, any>;
@@ -361,7 +361,7 @@ export function PendingExpirationPicker({ value, expiry, onChange, disabled = fa
       />
     </View> : null}
   </View>;
-}
+});
 
 // Combined pending-order form section showing Bid/Ask, Trigger/Stop-Limit prices, SL/TP, Expiration, and Comment.
 export function PendingOrderFields(props: {

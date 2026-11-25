@@ -40,7 +40,7 @@
 // - Investor read-only session: View-only login; disables Save and Delete.
 // =============================================================================
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
@@ -52,8 +52,8 @@ import { useAccountSummary } from '../../query/account';
 import { useActiveBrokerQuerySession, invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
 import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent } from '../../state/activeBrokerSession';
 import { useInstrumentMeta } from '../../query/instruments';
-import { useLiveSymbolQuote } from '../../query/websocket';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
+import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { cancelPendingOrder, modifyPendingOrder } from '../../api/orders/pendingOrders';
 import { pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { PendingOrderFields } from './PendingOrderFields';
@@ -64,7 +64,6 @@ import { Screen } from '../../ui/components/Screen';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
-import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // All six supported pending order types shown in the horizontal pill bar at the top of the screen.
@@ -186,14 +185,17 @@ export function PendingOrderScreen() {
 
   const order = scopeCurrent ? orders.find(row => String(row.ticket) === params.ticket) : undefined;
   const { data: meta } = useInstrumentMeta(order?.symbol ?? '', focused && scopeCurrent);
-  const liveQuote = useLiveSymbolQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
-  const { quote, getCurrentAvailability } = useExecutableQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
-  const displayBid = liveQuote?.bid && liveQuote.bid > 0 ? liveQuote.bid : quote?.bid;
-  const displayAsk = liveQuote?.ask && liveQuote.ask > 0 ? liveQuote.ask : quote?.ask;
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
+  // Use a single throttled live quote subscription (`useExecutableQuote` already reads the live symbol stream)
+  // instead of double-subscribing via `useLiveSymbolQuote` + `useExecutableQuote`.
+  const { quote, getCurrentAvailability } = useExecutableQuote(
+    order?.symbol ?? '',
+    focused && scopeCurrent,
+    Platform.OS === 'ios' ? 120 : 100,
+  );
+  const displayBid = quote?.bid;
+  const displayAsk = quote?.ask;
   const displayTickTimestamp =
-    liveQuote?.feedTickAt ??
-    liveQuote?.lastTickAt ??
-    liveQuote?.lastReceivedAt ??
     quote?.feedTickAt ??
     quote?.lastTickAt ??
     quote?.lastReceivedAt ??
@@ -211,6 +213,7 @@ export function PendingOrderScreen() {
   const [volumeDisplayMode, setVolumeDisplayMode] = useState<'lots' | 'margin'>('lots');
   const [sliderDragging, setSliderDragging] = useState(false);
   const [sliderDragRatio, setSliderDragRatio] = useState<number | null>(null);
+  const [sliderTrackWidth, setSliderTrackWidth] = useState(0);
   const sliderWidthRef = useRef(0);
   const sliderRafRef = useRef<number | null>(null);
   const pendingRatioRef = useRef<number | null>(null);
@@ -239,7 +242,16 @@ export function PendingOrderScreen() {
   }, [order]);
 
   // Validates price rules and account ownership, then sends either a Cancel (delete) or Modify request to the broker.
-  const rules = { digits: meta?.digits, tickSize: meta?.tickSize, stopsLevel: meta?.stopsLevel };
+  // Memoize `rules` and `handleExpiration` so memoized `PendingPriceField` and `PendingExpirationPicker`
+  // (and its 42-day Calendar) do not re-render on every incoming Bid/Ask tick.
+  const rules = useMemo(
+    () => ({ digits: meta?.digits, tickSize: meta?.tickSize, stopsLevel: meta?.stopsLevel }),
+    [meta?.digits, meta?.stopsLevel, meta?.tickSize],
+  );
+  const handleExpiration = useCallback((mode: PendingTimeInForce, timestamp: number | null) => {
+    setTimeInForce(mode);
+    setExpiry(timestamp);
+  }, []);
   const submit = async (cancel: boolean) => {
     // Guard 1: Ensure screen is still active, no duplicate submission is running, account matches, and login is not read-only.
     if (!navigation.isFocused() || backNavigationStarted.current || !order || busy || submitLock.current || !scopeCurrent || blockInvestorTradeAction()) return;
@@ -258,9 +270,11 @@ export function PendingOrderScreen() {
       const quoteState = getCurrentAvailability();
       const changesTrigger = roundedPrice !== Number(order.price);
       if (changesTrigger && !quoteState.allowed) { setError('Wait for a fresh live Bid/Ask quote before changing the trigger price.'); return; }
-      const validation = validatePendingOrder({ ...rules, type: order.type, price: roundedPrice, priceLimit: roundedLimit,
+      const validation = validatePendingOrder({
+        ...rules, type: order.type, price: roundedPrice, priceLimit: roundedLimit,
         sl: roundedSl, tp: roundedTp, bid: quoteState.allowed ? quoteState.bid : undefined,
-        ask: quoteState.allowed ? quoteState.ask : undefined, validateTrigger: changesTrigger });
+        ask: quoteState.allowed ? quoteState.ask : undefined, validateTrigger: changesTrigger
+      });
 
       if (validation) { setError(validation); return; }
     }
@@ -342,13 +356,6 @@ export function PendingOrderScreen() {
     }
   }, [stopVolumeHold]);
 
-  // Stop any held volume stepper interval immediately when the app suspends or backgrounds.
-  useEffect(() => registerInteractionLifecycleHandler((phase) => {
-    if (phase === 'suspend') {
-      stopVolumeHold();
-    }
-  }), [stopVolumeHold]);
-
   // Adjusts the displayed lot volume up or down by one step, clamped safely between 0.01 and 100 lots.
   const stepVolumeBy = useCallback((direction: -1 | 1, stepAmount = 0.01) => {
     setTradeVolume(prev => {
@@ -412,7 +419,7 @@ export function PendingOrderScreen() {
     }
   }, []);
 
-  return <Screen>
+  return <Screen noBottomInset>
     <Stack.Screen options={{ headerShown: false }} />
 
     {/* Top Navigation Header */}
@@ -435,6 +442,11 @@ export function PendingOrderScreen() {
       scrollEnabled={!sliderDragging}
       keyboardShouldPersistTaps="always"
       canCancelContentTouches={Platform.OS === 'ios'}
+      onScrollBeginDrag={iosScrollPauseHandlers.onScrollBeginDrag}
+      onScrollEndDrag={iosScrollPauseHandlers.onScrollEndDrag}
+      onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
+      onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
+      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: Math.max(16, insets.bottom + 10), gap: 8 }}
     >
@@ -604,7 +616,9 @@ export function PendingOrderScreen() {
               paddingHorizontal: 14,
             }}
             onLayout={event => {
-              sliderWidthRef.current = event.nativeEvent.layout.width;
+              const nextWidth = event.nativeEvent.layout.width;
+              sliderWidthRef.current = nextWidth;
+              setSliderTrackWidth(nextWidth);
             }}
             onStartShouldSetResponder={() => !(busy || investorReadOnly)}
             onMoveShouldSetResponder={() => !(busy || investorReadOnly)}
@@ -645,8 +659,15 @@ export function PendingOrderScreen() {
               pointerEvents="none"
               style={[
                 styles.sliderThumb,
+                sliderTrackWidth > 36
+                  ? {
+                      marginLeft: 0,
+                      left: 12 + volumeSliderRatio * Math.max(0, sliderTrackWidth - 24 - 12),
+                    }
+                  : {
+                      left: `${Number((volumeSliderRatio * 93.5).toFixed(2))}%`,
+                    },
                 {
-                  left: `${Number((volumeSliderRatio * 93.5).toFixed(2))}%`,
                   backgroundColor: buyColor,
                   transform: [{ scale: sliderDragging ? 1.18 : 1 }],
                 },
@@ -712,7 +733,7 @@ export function PendingOrderScreen() {
           ask={displayAsk}
           timeInForce={timeInForce}
           expiry={expiry}
-          onExpiration={(mode, timestamp) => { setTimeInForce(mode); setExpiry(timestamp); }}
+          onExpiration={handleExpiration}
           disabled={busy || investorReadOnly}
         />
 

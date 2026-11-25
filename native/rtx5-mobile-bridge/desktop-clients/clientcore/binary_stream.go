@@ -3,6 +3,7 @@ package clientcore
 import (
 	"encoding/binary"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,9 +12,11 @@ import (
 )
 
 type localBinaryStreamSub struct {
-	prioCh chan []byte
-	ch     chan []byte
-	closed atomic.Bool
+	prioCh    chan []byte
+	ch        chan []byte
+	doneCh    chan struct{}
+	tradeOnly bool
+	closed    atomic.Bool
 }
 
 type clientBinaryMarketHub struct {
@@ -105,6 +108,9 @@ func (h *clientBinaryMarketHub) broadcastPacket(pkt []byte) {
 			}
 			continue
 		}
+		if s.tradeOnly {
+			continue
+		}
 		select {
 		case s.ch <- pkt:
 		default:
@@ -116,6 +122,21 @@ func (h *clientBinaryMarketHub) clearCache() {
 	h.mu.Lock()
 	h.latestTicks = make(map[string]rtx5tcp.BinaryTick, 256)
 	h.mu.Unlock()
+}
+
+func (h *clientBinaryMarketHub) closeAllSubscribers() {
+	h.mu.Lock()
+	subs := make([]*localBinaryStreamSub, 0, len(h.subs))
+	for s := range h.subs {
+		subs = append(subs, s)
+		delete(h.subs, s)
+	}
+	h.mu.Unlock()
+	for _, s := range subs {
+		if !s.closed.Swap(true) && s.doneCh != nil {
+			close(s.doneCh)
+		}
+	}
 }
 
 func (c *DesktopClient) handleServerControlFrame(_ *rtx5tcp.MuxSession, frameType uint8, _ uint32, _ uint8, payload []byte) {
@@ -142,16 +163,22 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
 
+	tradeOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("only")), "trade")
 	sub := &localBinaryStreamSub{
-		prioCh: make(chan []byte, 512),
-		ch:     make(chan []byte, 2048),
+		prioCh:    make(chan []byte, 512),
+		ch:        make(chan []byte, 2048),
+		doneCh:    make(chan struct{}),
+		tradeOnly: tradeOnly,
 	}
 
 	c.binHub.mu.Lock()
 	c.binHub.subs[sub] = struct{}{}
-	snaps := make([]rtx5tcp.BinaryTick, 0, len(c.binHub.latestTicks))
-	for _, bt := range c.binHub.latestTicks {
-		snaps = append(snaps, bt)
+	var snaps []rtx5tcp.BinaryTick
+	if !tradeOnly {
+		snaps = make([]rtx5tcp.BinaryTick, 0, len(c.binHub.latestTicks))
+		for _, bt := range c.binHub.latestTicks {
+			snaps = append(snaps, bt)
+		}
 	}
 	c.binHub.mu.Unlock()
 
@@ -219,6 +246,8 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 
 		select {
 		case <-ctxDone:
+			return
+		case <-sub.doneCh:
 			return
 		case pkt := <-sub.prioCh:
 			if _, err := w.Write(pkt); err != nil {

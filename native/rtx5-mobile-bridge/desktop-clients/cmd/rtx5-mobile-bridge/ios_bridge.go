@@ -34,3 +34,13 @@ func Rtx5EnsureMobileBridgeActive(cDataDir *C.char) C.int {
 	}
 	return 0
 }
+
+//export Rtx5SuspendMobileBridge
+func Rtx5SuspendMobileBridge() {
+	suspendMobileBridge()
+}
+
+//export Rtx5TrimMobileBridgeMemory
+func Rtx5TrimMobileBridgeMemory() {
+	trimMobileBridgeMemory()
+}

@@ -390,3 +390,31 @@ test('pendingDismissMs starts each popup 1s timer on click and never leaves popu
     globalThis.clearTimeout = originalClearTimeout;
   }
 });
+
+test('default controller gives failed order receipts a longer 2s dismiss window than 1s confirmed receipts', () => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  const delays: number[] = [];
+  let nextTimerId = 1;
+
+  globalThis.setTimeout = ((_callback: (...args: any[]) => void, delay?: number) => {
+    delays.push(delay ?? -1);
+    return (nextTimerId++) as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = (() => undefined) as typeof clearTimeout;
+
+  try {
+    const controller = createChartTradeReceiptStackController();
+    controller.applyEvent(confirmedEvent(1));
+    controller.applyEvent({
+      ...pendingEvent(2),
+      status: 'failed',
+      feedback: { visible: true, type: 'error', message: 'Insufficient margin' },
+    });
+    assert.deepEqual(delays, [1_000, 2_000]);
+    controller.dispose();
+  } finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  }
+});

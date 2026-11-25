@@ -146,6 +146,9 @@ for (const surface of ['chart', 'ticket'] as const) for (const side of ['buy', '
         const rows = h.controller.getSnapshot();
         if (result === 'stale' || result === 'unmounted') assert.equal(rows.length, 0);
         else assert.equal(rows[0].status, result === 'rejected' ? 'failed' : 'unconfirmed');
+        if (surface === 'chart' && result === 'rejected') {
+          assert.ok(h.events.includes('compact-result'), 'failed chart pending orders must stay in the receipt stack without opening the blocking modal');
+        }
 
         assert.equal(h.scope.chartPendingSubmitLockRef.current, false);
         assert.equal(h.scope.tradeTapLockRef.current, false);
@@ -170,7 +173,7 @@ test('pending placement popup labels are distinct from executed one-click trades
   assert.equal(terminalLabel({ status: 'placed' }), 'placed');
   assert.equal(terminalLabel({ status: 'confirmed' }), 'done');
   assert.equal(terminalLabel({ status: 'unconfirmed' }), 'check');
-  assert.equal(terminalLabel({ status: 'failed' }), 'failed');
+  assert.equal(terminalLabel({ status: 'failed' }), 'order failed');
 });
 
 test('the pending Place row measures the popup above its button after scrolling', () => {

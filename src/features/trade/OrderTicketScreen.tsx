@@ -46,9 +46,10 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { useQueryClient } from '@tanstack/react-query';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -503,6 +504,17 @@ function OrderTicketInteractiveContent() {
     return options;
   }, [marketSymbols, symbol, symbolCatalogReady]);
 
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
+  const { width: ticketWindowWidth, height: ticketWindowHeight } = useWindowDimensions();
+  // Size the live tick graph adaptively so iPhone SE (667pt), 12/13 mini, and landscape viewports
+  // keep the primary SELL/BUY execution buttons easily reachable without excessive scrolling.
+  const executionGraphHeight =
+    ticketWindowHeight < 500 || ticketWindowWidth > ticketWindowHeight
+      ? 165
+      : ticketWindowHeight < 740
+        ? 210
+        : 280;
+
   // Opens the isolated symbol picker sheet immediately on touch without re-rendering the live quote graph.
   const handleOpenSymbolPicker = useCallback(() => {
     runImmediateAction('orderTicket.symbol.open', () => {
@@ -646,7 +658,9 @@ function OrderTicketInteractiveContent() {
   // looking at on the Quotes screen — so BID/ASK render real values in the
   // first frame instead of "--" while this route's own subscription warms up.
   useLiveQuoteSubscription(symbol, routeQueriesActive);
-  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused);
+  // On iOS, cap full-screen OrderTicket + 4-path SVG graph commits to ~8Hz (120ms) so keyboard
+  // typing and scrolling stay silky smooth while execution always reads live quote refs directly.
+  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, Platform.OS === 'ios' ? 120 : 0);
   const BID = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : 0;
   const ASK = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : 0;
   const tickTimestamp =
@@ -1672,10 +1686,20 @@ function OrderTicketInteractiveContent() {
           viewportTop: nativeEvent.layout.y, viewportHeight: nativeEvent.layout.height,
         })}
         onScroll={({ nativeEvent }) => orderTicketReceiptAnchor.update({ scrollOffset: nativeEvent.contentOffset.y })}
-        onScrollBeginDrag={({ nativeEvent }) => orderTicketReceiptAnchor.update({ scrollOffset: nativeEvent.contentOffset.y })}
-        onScrollEndDrag={({ nativeEvent }) => orderTicketReceiptAnchor.update({ scrollOffset: nativeEvent.contentOffset.y })}
-        onMomentumScrollEnd={({ nativeEvent }) => orderTicketReceiptAnchor.update({ scrollOffset: nativeEvent.contentOffset.y })}
-        scrollEventThrottle={16}
+        onScrollBeginDrag={(e) => {
+          iosScrollPauseHandlers.onScrollBeginDrag?.(e);
+          orderTicketReceiptAnchor.update({ scrollOffset: e.nativeEvent.contentOffset.y });
+        }}
+        onScrollEndDrag={(e) => {
+          iosScrollPauseHandlers.onScrollEndDrag?.(e);
+          orderTicketReceiptAnchor.update({ scrollOffset: e.nativeEvent.contentOffset.y });
+        }}
+        onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
+        onMomentumScrollEnd={(e) => {
+          iosScrollPauseHandlers.onMomentumScrollEnd?.(e);
+          orderTicketReceiptAnchor.update({ scrollOffset: e.nativeEvent.contentOffset.y });
+        }}
+        scrollEventThrottle={Platform.OS === 'ios' ? 32 : 16}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
@@ -1800,6 +1824,7 @@ function OrderTicketInteractiveContent() {
               <Text style={styles.sltpAction}>-</Text>
             </FastPressable>
             <FastPressable
+              style={{ flex: 1, minWidth: 0, alignItems: 'center' }}
               onPress={() => {
                 if (slEnabled) {
                   setSlEnabled(false);
@@ -1841,6 +1866,7 @@ function OrderTicketInteractiveContent() {
               <Text style={styles.sltpAction}>-</Text>
             </FastPressable>
             <FastPressable
+              style={{ flex: 1, minWidth: 0, alignItems: 'center' }}
               onPress={() => {
                 if (tpEnabled) {
                   setTpEnabled(false);
@@ -1890,7 +1916,7 @@ function OrderTicketInteractiveContent() {
                 priceDecimals={priceDecimals}
                 bidColor="#2563EB"
                 askColor="#EF4444"
-                height={300}
+                height={executionGraphHeight}
                 isDark={isDark}
                 backgroundColor={T.bg}
               />
@@ -2208,7 +2234,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Primary SELL / BUY and Place Pending Order buttons, tick graph wrapper, and pending summary card.
     execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
-    execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 6 },
+    execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: Platform.OS === 'ios' ? 0 : 0.3, shadowRadius: Platform.OS === 'ios' ? 0 : 8, elevation: 6 },
     execButtonContent: { alignItems: 'center' },
 
     // Mirrors the chart trade buttons' stale-quote dim (opacity 0.5) so the
@@ -2287,8 +2313,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)',
       shadowColor: '#000',
       shadowOffset: { width: 0, height: 20 },
-      shadowOpacity: 0.25,
-      shadowRadius: 40,
+      shadowOpacity: Platform.OS === 'ios' ? 0.14 : 0.25,
+      shadowRadius: Platform.OS === 'ios' ? 16 : 40,
       elevation: 16,
     },
 

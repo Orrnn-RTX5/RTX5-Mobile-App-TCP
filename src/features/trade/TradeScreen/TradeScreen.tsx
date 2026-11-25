@@ -16,7 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import React, { useMemo, useEffect, useCallback, useRef, useState } from 'react';
-import { Alert, Text, View, FlatList, Platform } from 'react-native';
+import { Alert, Animated, Text, View, FlatList, Platform } from 'react-native';
 import { useShallow } from 'zustand/shallow';
 import { Screen } from '../../../ui/components/Screen';
 import { AppHeader } from '../../../ui/components/AppHeader';
@@ -52,7 +52,7 @@ import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes, LiveSymbolQuoteCom
 import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
-import { TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
+import { IOS_STICKY_HERO_DEFAULT_HEIGHT, TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
 import { makeTradeScreenStyles } from './styles';
 import {
   captureActiveBrokerSession,
@@ -250,6 +250,36 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const scrollSummary = shouldScrollTradingSummary(useResponsiveLayout());
+  // Strictly iOS-only sticky Floating Profit/Loss hero:
+  // - Pulling down past top (`scrollY < 0`): translates down 1:1 on the native UI thread so
+  //   Floating Profit/Loss + its right-side value stay glued together with Balance/Equity/Margin.
+  // - Scrolling up (`scrollY >= 0`): clamps at `translateY = 0` so Floating Profit/Loss stays
+  //   fixed at the top while account details and position rows scroll smoothly underneath.
+  // Android keeps its existing pinned hero + plain FlatList completely untouched.
+  const isIosStickyHero = Platform.OS === 'ios' && !scrollSummary;
+  const iosScrollY = useRef(new Animated.Value(0)).current;
+  const iosHeroTranslateY = useMemo(
+    () =>
+      iosScrollY.interpolate({
+        inputRange: [-1000, 0, 1],
+        outputRange: [1000, 0, 0],
+        extrapolateLeft: 'extend',
+        extrapolateRight: 'clamp',
+      }),
+    [iosScrollY],
+  );
+  const iosHeroScrollEvent = useMemo(
+    () =>
+      Animated.event(
+        [{ nativeEvent: { contentOffset: { y: iosScrollY } } }],
+        { useNativeDriver: true },
+      ),
+    [iosScrollY],
+  );
+  const [iosStickyHeroHeight, setIosStickyHeroHeight] = useState(IOS_STICKY_HERO_DEFAULT_HEIGHT);
+  const handleIosHeroLayout = useCallback((height: number) => {
+    setIosStickyHeroHeight((current) => (Math.abs(current - height) < 0.5 ? current : height));
+  }, []);
   const s = useMemo(() => makeTradeScreenStyles(T, isDark), [T, isDark]);
   const bulkActionIconColor = isDark ? TRADE_BULK_ACTION_ICON_DARK : TRADE_BULK_ACTION_ICON_LIGHT;
   const positionCloseActionColor = isDark ? TRADE_POSITION_CLOSE_ACTION_DARK : TRADE_POSITION_CLOSE_ACTION_LIGHT;
@@ -463,10 +493,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     if (activeSection === 'positions') {
       return renderablePositions.length > 0
         ? renderablePositions.map((position) => ({
-            kind: 'position' as const,
-            key: `pos:${position.id}`,
-            position,
-          }))
+          kind: 'position' as const,
+          key: `pos:${position.id}`,
+          position,
+        }))
         : EMPTY_TRADE_LIST_ENTRIES;
     }
 
@@ -530,15 +560,9 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     }
   }, [activeSection, appForeground, isScreenFocused]);
 
-  // Close any open position swipe drawer as soon as the user begins scrolling the list vertically.
-  const handleTradeListScrollBeginDrag = useCallback(() => {
-    closeActiveTradeSwipeRow();
-  }, []);
-
-  // Pause live quote / store commits on iOS across drags and momentum deceleration.
-  const tradeIosScrollPauseHandlers = useIosScrollPauseHandlers({
-    onScrollBeginDrag: handleTradeListScrollBeginDrag,
-  });
+  // Pause live quote / store commits on iOS across drags and momentum deceleration while keeping
+  // any user-opened trade swipe drawers open across vertical scrolling.
+  const tradeIosScrollPauseHandlers = useIosScrollPauseHandlers();
 
   // Directly executes bulk-close for the chosen filter (all, profitable, losing, buy, or sell) in place without redirecting to a separate confirmation screen.
   const navigateToBulkMode = useCallback((mode: 'all' | 'profitable' | 'losing' | 'buy' | 'sell') => {
@@ -738,78 +762,78 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
           runActionAfterClose: false,
           actions: [
             ...([
-                {
-                  icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
-                  label: t('Close position'),
-                  textColor: positionCloseActionColor,
-                  textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
-                  onPress: () => {
+              {
+                icon: <Ionicons name="close-circle-outline" size={20} color={positionCloseActionColor} />,
+                label: t('Close position'),
+                textColor: positionCloseActionColor,
+                textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT,
+                onPress: () => {
+                  useUIState.getState().hideTradeActionSheet();
+                  if (blockInvestorTradeAction(t)) return;
+                  closePositionImmediately(item, {
+                    quote: getLatestLiveSymbolQuote(item.symbol),
+                    resolvedLogin: accountLoginString,
+                  });
+                },
+              },
+
+              // Edit Stop Loss / Take Profit (guarded if SL/TP editing is locked on the active broker).
+              {
+                icon: <Ionicons name="create-outline" size={20} color={textMuted} />,
+                label: t('Modify position'),
+                activateOnPressIn: true,
+                onPress: () => {
+                  if (
+                    requestOrrnnDemoTradeAuth({
+                      kind: 'position-action',
+                      symbol: item.symbol,
+                      action: 'modify',
+                    })
+                  ) {
+                    return;
+                  }
+                  if (blockInvestorTradeAction(t)) {
                     useUIState.getState().hideTradeActionSheet();
-                    if (blockInvestorTradeAction(t)) return;
-                    closePositionImmediately(item, {
-                      quote: getLatestLiveSymbolQuote(item.symbol),
-                      resolvedLogin: accountLoginString,
-                    });
-                  },
+                    return;
+                  }
+
+                  if (isExistingPositionModifyBackendLocked()) {
+                    Alert.alert(t(SLTP_COMING_SOON_TITLE), t(getActiveSltpUnavailableMessage()));
+                    return;
+                  }
+
+                  primePositionSnapshot(item);
+                  showTradePositionAction('modify', item.id);
                 },
+              },
+              {
+                icon: <Ionicons name="swap-horizontal-outline" size={20} color={textMuted} />,
+                label: t('Trade'),
+                activateOnPressIn: true,
+                onPress: () => {
+                  if (
+                    requestOrrnnDemoTradeAuth({
+                      kind: 'order-ticket',
+                      symbol: item.symbol,
+                      origin: 'trade',
+                    })
+                  ) {
+                    return;
+                  }
+                  if (blockInvestorTradeAction(t)) {
+                    useUIState.getState().hideTradeActionSheet();
+                    return;
+                  }
 
-                // Edit Stop Loss / Take Profit (guarded if SL/TP editing is locked on the active broker).
-                {
-                  icon: <Ionicons name="create-outline" size={20} color={textMuted} />,
-                  label: t('Modify position'),
-                  activateOnPressIn: true,
-                  onPress: () => {
-                    if (
-                      requestOrrnnDemoTradeAuth({
-                        kind: 'position-action',
-                        symbol: item.symbol,
-                        action: 'modify',
-                      })
-                    ) {
-                      return;
-                    }
-                    if (blockInvestorTradeAction(t)) {
-                      useUIState.getState().hideTradeActionSheet();
-                      return;
-                    }
+                  router.navigate({
+                    pathname: '/trade/order-ticket',
+                    params: { symbol: item.symbol, origin: 'trade' },
+                  });
 
-                    if (isExistingPositionModifyBackendLocked()) {
-                      Alert.alert(t(SLTP_COMING_SOON_TITLE), t(getActiveSltpUnavailableMessage()));
-                      return;
-                    }
-
-                    primePositionSnapshot(item);
-                    showTradePositionAction('modify', item.id);
-                  },
+                  prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
                 },
-                {
-                  icon: <Ionicons name="swap-horizontal-outline" size={20} color={textMuted} />,
-                  label: t('Trade'),
-                  activateOnPressIn: true,
-                  onPress: () => {
-                    if (
-                      requestOrrnnDemoTradeAuth({
-                        kind: 'order-ticket',
-                        symbol: item.symbol,
-                        origin: 'trade',
-                      })
-                    ) {
-                      return;
-                    }
-                    if (blockInvestorTradeAction(t)) {
-                      useUIState.getState().hideTradeActionSheet();
-                      return;
-                    }
-
-                    router.navigate({
-                      pathname: '/trade/order-ticket',
-                      params: { symbol: item.symbol, origin: 'trade' },
-                    });
-
-                    prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
-                  },
-                },
-              ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions']),
+              },
+            ] satisfies Parameters<typeof showTradeActionSheet>[0]['actions']),
 
             // Chart view is always available, even on read-only investor logins.
             {
@@ -914,6 +938,39 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     ],
   );
 
+  const tradeListHeaderComponent = useMemo(
+    () => (
+      <TradeSummaryDetailsHeader
+        positions={renderablePositions}
+        s={s}
+        T={T}
+        isDark={isDark}
+        totalVolume={totalVolume}
+        onBulkPress={handleBulkPress}
+        bulkDisabled={isBulkDisabled}
+        scrollSummary={scrollSummary}
+        iosStickyHeroSpacerHeight={isIosStickyHero ? iosStickyHeroHeight : undefined}
+        activeSection={activeSection}
+        onSelectSection={setActiveSection}
+        pendingOrdersCount={pendingOrders.length}
+      />
+    ),
+    [
+      T,
+      activeSection,
+      handleBulkPress,
+      iosStickyHeroHeight,
+      isBulkDisabled,
+      isDark,
+      isIosStickyHero,
+      pendingOrders.length,
+      renderablePositions,
+      s,
+      scrollSummary,
+      totalVolume,
+    ],
+  );
+
   return (
     <Screen noBottomInset style={s.screen}>
       {/* Top title bar and optional warning banner if the live quote stream is stale or disconnected. */}
@@ -939,55 +996,86 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       ) : null}
 
       {/* Pinned Floating P/L header + single live account summary context provider wrapping the scrolling FlatList. */}
-      <TradeSummaryHeader positions={renderablePositions} hydratedLogin={hydratedLogin} resolvedLogin={resolvedLogin} s={s} T={T} isDark={isDark} active={tradeLiveActive} restAccountSummary={accountSummary} scrollSummary={scrollSummary}>
+      <TradeSummaryHeader
+        positions={renderablePositions}
+        hydratedLogin={hydratedLogin}
+        resolvedLogin={resolvedLogin}
+        s={s}
+        T={T}
+        isDark={isDark}
+        active={tradeLiveActive}
+        restAccountSummary={accountSummary}
+        scrollSummary={scrollSummary}
+        iosStickyHero={isIosStickyHero}
+        iosHeroTranslateY={isIosStickyHero ? iosHeroTranslateY : undefined}
+        onIosHeroLayout={isIosStickyHero ? handleIosHeroLayout : undefined}
+      >
         {/* Main vertical scrolling list for the Trade screen:
             - `ListHeaderComponent` renders the collapsible account breakdown card + "Positions / Pending Orders" switcher.
             - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 66ms quote-commit throttling.
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
         <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : undefined}>
-          <FlatList
-            ref={flatListRef}
-            scrollEnabled={!rowSwipeActive}
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-            nestedScrollEnabled
-            overScrollMode="always"
-            bounces
-            style={s.list}
-            data={listEntries}
-            keyExtractor={tradeListKeyExtractor}
-            contentContainerStyle={s.listContent}
-            showsVerticalScrollIndicator={false}
-            initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
-            maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
-            windowSize={5}
-            updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
-            removeClippedSubviews={Platform.OS === 'android'}
-            viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
-            onViewableItemsChanged={handleViewablePositionRowsChanged}
-            scrollEventThrottle={16}
-            {...tradeIosScrollPauseHandlers}
-            extraData={flatListExtraData}
-            renderItem={renderPositionRow}
-            ListHeaderComponent={
-              <TradeSummaryDetailsHeader
-                positions={renderablePositions}
-                s={s}
-                T={T}
-                isDark={isDark}
-                totalVolume={totalVolume}
-                onBulkPress={handleBulkPress}
-                bulkDisabled={isBulkDisabled}
-                scrollSummary={scrollSummary}
-                activeSection={activeSection}
-                onSelectSection={setActiveSection}
-                pendingOrdersCount={pendingOrders.length}
-              />
-            }
-            ListEmptyComponent={tradeListEmptyComponent}
-            ListFooterComponent={null}
-          />
+          {isIosStickyHero ? (
+            <Animated.FlatList
+              ref={flatListRef}
+              scrollEnabled={!rowSwipeActive}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches
+              nestedScrollEnabled
+              overScrollMode="always"
+              bounces
+              style={s.list}
+              data={listEntries}
+              keyExtractor={tradeListKeyExtractor}
+              contentContainerStyle={s.listContent}
+              showsVerticalScrollIndicator={false}
+              initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
+              maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
+              windowSize={5}
+              updateCellsBatchingPeriod={50}
+              removeClippedSubviews={false}
+              viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
+              onViewableItemsChanged={handleViewablePositionRowsChanged}
+              scrollEventThrottle={1}
+              onScroll={iosHeroScrollEvent}
+              {...tradeIosScrollPauseHandlers}
+              extraData={flatListExtraData}
+              renderItem={renderPositionRow}
+              ListHeaderComponent={tradeListHeaderComponent}
+              ListEmptyComponent={tradeListEmptyComponent}
+              ListFooterComponent={null}
+            />
+          ) : (
+            <FlatList
+              ref={flatListRef}
+              scrollEnabled={!rowSwipeActive}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+              nestedScrollEnabled
+              overScrollMode="always"
+              bounces
+              style={s.list}
+              data={listEntries}
+              keyExtractor={tradeListKeyExtractor}
+              contentContainerStyle={s.listContent}
+              showsVerticalScrollIndicator={false}
+              initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
+              maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
+              windowSize={5}
+              updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+              removeClippedSubviews={Platform.OS === 'android'}
+              viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
+              onViewableItemsChanged={handleViewablePositionRowsChanged}
+              scrollEventThrottle={Platform.OS === 'ios' ? 50 : 16}
+              {...tradeIosScrollPauseHandlers}
+              extraData={flatListExtraData}
+              renderItem={renderPositionRow}
+              ListHeaderComponent={tradeListHeaderComponent}
+              ListEmptyComponent={tradeListEmptyComponent}
+              ListFooterComponent={null}
+            />
+          )}
         </LiveSymbolQuoteCommitIntervalProvider>
       </TradeSummaryHeader>
     </Screen>

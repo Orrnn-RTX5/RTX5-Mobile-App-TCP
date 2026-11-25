@@ -20,8 +20,8 @@
  * ============================================================================
  */
 
-// Import AppState and AppStateStatus from React Native to observe foreground/background transitions.
-import { AppState, type AppStateStatus } from 'react-native';
+// Import AppState, Platform, and AppStateStatus from React Native to observe foreground/background transitions.
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 // Import auth flow state getter and subscriber to pause background work during login/registration.
 import { getAuthFlowState, subscribeAuthFlow } from '../features/trade/authFlowState';
@@ -65,6 +65,7 @@ export function subscribeStartupBackgroundWork(listener: () => void): () => void
     };
 
     const appSubscription = AppState.addEventListener('change', state => {
+      if (Platform.OS === 'ios' && state === 'inactive') return;
       observedAppState = state;
       notify();
     });

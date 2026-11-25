@@ -50,6 +50,7 @@ import {
   resolveTabIndexForTrackX,
 } from './iosLiquidGlassMath';
 import { loadNativeIosGlassRuntime } from './iosLiquidGlassRuntime';
+import { resolveIosNativeLiquidGlassTabsRuntime } from './iosNativeTabsRuntime';
 
 const readSource = (relPath: string) =>
   readFileSync(resolve(process.cwd(), relPath), 'utf8');
@@ -370,7 +371,68 @@ test('native iOS 26 Liquid Glass tab bar fixes all 8 Swift-verified defects and 
     /previous\.descriptor\.options\.sceneStyle === next\.descriptor\.options\.sceneStyle/,
   );
 
-  // Quotes sheet blur-target contract & Chart iOS bottom dock reserve remain intact.
+  // Quotes sheet blur-target contract, Chart iOS bottom dock reserve, and 120Hz UI-thread blue scrub highlight remain intact.
   assert.match(layoutSource, /import \{ BlurTargetView \} from 'expo-blur'/);
   assert.match(layoutSource, /Platform\.OS === 'ios' && !shouldHideMenu[\s\S]*paddingBottom: tabBarHeight/);
+  assert.match(layoutSource, /const IosLiquidGlassFastTabLayers = memo/);
+  assert.match(layoutSource, /highlightedIndexShared\.value === slotIndex \? 1 : 0/);
+  assert.match(iosBarSource, /const highlightedIndexShared = useSharedValue\(state\.index\)/);
+  assert.match(iosBarSource, /IosLiquidGlassTabSlotHighlightContext\.Provider/);
+  // Zero white border shadow / hazy inner glow bands around the circular glass pill or lifted droplet.
+  assert.doesNotMatch(
+    iosBarSource,
+    /lensSideFresnelGradient|lensMeniscusGradient|dropletTopCaustic|dropletInnerRim|restingPillTopSheen|topSheenGradient/,
+  );
+  assert.match(iosBarSource, /borderWidth:\s*0\.75,\s*borderColor:\s*glass\.lensEdgeBorder/);
+});
+
+test('iOS 26 built-in NativeTabs Liquid Glass runtime activates safely on iOS 26+ binaries and stays strictly off on Android/Web/legacy iOS', () => {
+  const fakeNativeTabs = (() => null) as any;
+
+  // Android and Web NEVER load native iOS tabs.
+  assert.equal(resolveIosNativeLiquidGlassTabsRuntime('android'), null);
+  assert.equal(resolveIosNativeLiquidGlassTabsRuntime('web'), null);
+
+  // iOS < 26 (no native Liquid Glass) stays on FastTabs + IosLiquidGlassTabBar fallback.
+  assert.equal(
+    resolveIosNativeLiquidGlassTabsRuntime('ios', {
+      isIos26LiquidGlassAvailable: () => false,
+      hasNativeComponent: () => true,
+      loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
+    }),
+    null,
+  );
+
+  // Older App Store iOS binary missing RNSTabsHostIOS / RNSTabsScreenIOS never crashes via OTA.
+  assert.equal(
+    resolveIosNativeLiquidGlassTabsRuntime('ios', {
+      isIos26LiquidGlassAvailable: () => true,
+      hasNativeComponent: (name) => name === 'RNSTabsHostIOS',
+      loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
+    }),
+    null,
+  );
+
+  // iOS 26+ binary with Liquid Glass + RNSTabsHostIOS + RNSTabsScreenIOS activates Apple's real UITabBarController.
+  const resolved = resolveIosNativeLiquidGlassTabsRuntime('ios', {
+    isIos26LiquidGlassAvailable: () => true,
+    hasNativeComponent: (name) => name === 'RNSTabsHostIOS' || name === 'RNSTabsScreenIOS',
+    loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
+  });
+  assert.equal(resolved?.NativeTabs, fakeNativeTabs);
+
+  const nativeTabsSource = readSource('src/ui/navigation/IosNativeLiquidGlassTabs.tsx');
+  assert.match(nativeTabsSource, /colorScheme:\s*\(isDark \? 'dark' : 'light'\)/);
+  assert.match(nativeTabsSource, /tintColor=\{activeColor\}/);
+  assert.match(nativeTabsSource, /hidden=\{hidden\}/);
+  assert.match(nativeTabsSource, /minimizeBehavior="never"/);
+  assert.match(nativeTabsSource, /disableAutomaticContentInsets/);
+  assert.match(nativeTabsSource, /BottomTabBarHeightContext\.Provider/);
+  assert.match(nativeTabsSource, /useTradeTabFloatingPnlValue/);
+  // Keep Apple's built-in iOS 26 adaptive Liquid Glass vibrancy for unselected tabs and
+  // avoid rebuilding UITabBarAppearance on every 500ms P/L tick.
+  assert.doesNotMatch(nativeTabsSource, /\biconColor=|\blabelStyle=/);
+  assert.match(nativeTabsSource, /\[tradePnlColor\]/);
+  assert.match(layoutSource, /loadIosNativeLiquidGlassTabsRuntime\(Platform\.OS\)/);
+  assert.match(layoutSource, /<IosNativeLiquidGlassTabs/);
 });

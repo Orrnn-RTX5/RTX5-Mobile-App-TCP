@@ -150,9 +150,11 @@ export function useExecutableQuote(
   const executableQuote = useMemo(() => toExecutableQuoteInput(quote), [quote]);
 
   // Run the trade check again when the price, the clock or the feed health changes. The check also
-  // makes sure the price belongs to the logged-in session.
+  // makes sure the price belongs to the logged-in session. Always clamp `now` up to `Date.now()`
+  // so a fresh tick arriving after the 1s clock was paused (hidden tab, background, or keyboard
+  // glide) is never rejected as a future-skewed stale quote.
   const availability = useMemo<QuoteActionAvailability>(
-    () => resolveSessionQuoteActionAvailability(executableQuote, now),
+    () => resolveSessionQuoteActionAvailability(executableQuote, Math.max(now, Date.now())),
     [health, now, executableQuote],
   );
 

@@ -668,7 +668,6 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     ]).start(({ finished }) => {
       if (
         animationGeneration !== drawerAnimationGenerationRef.current
-        || !finished
         || animatedVisibleRef.current
       ) {
         if (animationGeneration === drawerAnimationGenerationRef.current) {
@@ -679,6 +678,14 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         // lock. Never apply stale close state to a newly reopened drawer.
         afterClose?.();
         return;
+      }
+
+      // If iOS interrupts/cancels the native close animation (`finished === false`)
+      // without a newer reopen taking over, still finalize closed state and
+      // imperative opacity/pointerEvents so Fabric cannot leave a stuck overlay.
+      if (!finished) {
+        slideAnim.setValue(DRAWER_CLOSED_TRANSLATE_X);
+        overlayAnim.setValue(0);
       }
 
       onClose();
@@ -757,7 +764,8 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     scheduleLiveWorkResumeAfterClose();
   }, [hideInteractiveNow, onClose, scheduleLiveWorkResumeAfterClose, snapClosedForNavigation]);
 
-  const resetDrawerForLifecycle = useCallback(() => {
+  const resetDrawerForLifecycle = useCallback((phase: 'suspend' | 'resume') => {
+    if (phase !== 'suspend') return;
     // A native close animation can be suspended without its completion
     // callback. Settle its values/flags and input barrier synchronously.
     snapClosedForNavigation();
@@ -966,7 +974,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         <Animated.View
           pointerEvents="box-none"
           renderToHardwareTextureAndroid
-          needsOffscreenAlphaCompositing
+          needsOffscreenAlphaCompositing={Platform.OS !== 'ios'}
           style={[
             ds.overlay,
             { opacity: overlayAnim },

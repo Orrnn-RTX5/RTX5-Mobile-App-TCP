@@ -154,20 +154,20 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
   accServer: { color: themeMode === 'dark' ? SETTINGS_DARK_MUTED_TEXT : T.textMuted, ...TYPE.caption, letterSpacing: 0.1 },
   accServerRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', marginTop: 2, gap: 12 },
 
-  chipRow: { flexDirection: 'row', gap: 8 },
-  chip: { flexDirection: 'row', alignItems: 'center', backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : 'rgba(255,255,255,0.05)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, gap: 5, borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : 'rgba(255,255,255,0.1)' },
-  chipText: { color: T.textSub, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, ...TEXT_METRICS },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, backgroundColor: themeMode === 'dark' ? SETTINGS_DARK_ICON_BOX_BACKGROUND : 'rgba(255,255,255,0.05)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, gap: 5, borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : 'rgba(255,255,255,0.1)' },
+  chipText: { color: T.textSub, flexShrink: 1, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, ...TEXT_METRICS },
 
   // --- Quick Action Metric Tiles ---
   metricsRow: { flexDirection: 'row', gap: 10, marginHorizontal: 16, marginTop: 14 },
   metricBlock: {
     flex: 1, backgroundColor: settingsCardBackground, borderRadius: themeMode === 'dark' ? 22 : 16,
-    paddingVertical: 4, paddingHorizontal: 5,
+    paddingVertical: 6, paddingHorizontal: 6,
     borderWidth: 1, borderColor: themeMode === 'dark' ? SETTINGS_DARK_BORDER : T.border, overflow: 'hidden',
-    position: 'relative', gap: -5,
+    position: 'relative', gap: 2,
   },
 
-  metricTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  metricTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   metricBlockActive: {
     borderColor: T.trading.buy.primary, backgroundColor: settingsCardBackground,
     ...(Platform?.OS === 'ios'
@@ -191,7 +191,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
     borderColor: themeMode === 'dark' ? SETTINGS_DARK_ACCENT : 'rgba(59, 130, 246, 0.3)',
   },
 
-  metricLabel: { color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, letterSpacing: LETTER_SPACING.normal, ...TEXT_METRICS },
+  metricLabel: { flexShrink: 1, color: themeMode === 'dark' ? SETTINGS_DARK_SECONDARY_TEXT : T.textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, letterSpacing: LETTER_SPACING.normal, ...TEXT_METRICS },
   metricValue: {
     color: themeMode === 'dark' ? SETTINGS_DARK_PRIMARY_TEXT : T.text, ...TYPE.kpiCompact, textAlign: 'center',
   },

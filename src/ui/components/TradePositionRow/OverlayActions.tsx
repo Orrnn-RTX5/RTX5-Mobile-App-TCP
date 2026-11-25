@@ -31,6 +31,7 @@
 import { FastPressable as Pressable } from '../FastPressable';
 
 // Standard React Native View container and platform detection for the circular icon badges.
+import { memo } from 'react';
 import { Platform, View } from 'react-native';
 
 // Vector icon pack used to render the Close, Modify, Add, Chart, Bulk, and Close Sell icons.
@@ -91,7 +92,8 @@ export type OverlayActionsProps = {
 };
 
 // Renders the animated right-hand swipe drawer containing up to 6 circular trade action buttons.
-export function OverlayActions({
+// Memoized so high-frequency live quote ticks on the parent row do not re-reconcile 19 drawer views.
+export const OverlayActions = memo(function OverlayActions({
   T,
   isDark,
   dividerColor,
@@ -267,4 +269,4 @@ export function OverlayActions({
       )}
     </Animated.View>
   );
-}
+});

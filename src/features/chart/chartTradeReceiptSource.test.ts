@@ -221,7 +221,12 @@ test('rapid chart trades use one uncapped MT5-style receipt row per accepted tap
   assert.match(stackSource, /useSyncExternalStore\([\s\S]*controller\.subscribe/);
   assert.match(
     stackSource,
-    /const preferredListWidth = Math\.min\(238, Math\.max\(208, windowWidth \* 0\.54\)\);[\s\S]*Number\(paneWidth\) - 12/,
+    /const preferredListWidth = Math\.min\(268, Math\.max\(244, windowWidth \* 0\.64\)\);[\s\S]*Number\(paneWidth\) - 12/,
+  );
+  assert.match(stackSource, /case 'failed':\s*return 'order failed';/);
+  assert.match(
+    chartSource,
+    /handleChartTradeQueueEvent[\s\S]*event\.status === 'confirmed' \|\| event\.status === 'failed'/,
   );
 
   // Each trade remembers which chart pane sent it, and each stack only shows receipts of its pane.

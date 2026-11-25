@@ -23,6 +23,7 @@ const { spawnSync } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
 const { isIP } = require('node:net');
+const { normalizeStartArgs } = require('../expoStartOptions');
 
 function sameProjectRoot(left, right, platform = process.platform) {
   if (!left || !right) return false;
@@ -35,16 +36,17 @@ function sameProjectRoot(left, right, platform = process.platform) {
 
 // Parses launcher-only control flags (`--reuse-only`, `--restart`) and detects cache-clear restarts (`--clear`/`-c`).
 function parseLauncherFlags(argv) {
-  const reuseOnly = argv.includes('--reuse-only');
-  const hasRestartFlag = argv.includes('--restart');
-  const hasClearFlag = argv.includes('--clear') || argv.includes('-c');
+  const normalizedArgv = normalizeStartArgs(argv);
+  const reuseOnly = normalizedArgv.includes('--reuse-only');
+  const hasRestartFlag = normalizedArgv.includes('--restart');
+  const hasClearFlag = normalizedArgv.includes('--clear') || normalizedArgv.includes('-c');
   if (reuseOnly && (hasRestartFlag || hasClearFlag)) {
     throw new Error('Cannot combine --reuse-only with --restart or --clear.');
   }
   return {
     reuseOnly,
     forceRestart: hasRestartFlag || hasClearFlag,
-    forwardedArgs: argv.filter((arg) => arg !== '--reuse-only' && arg !== '--restart'),
+    forwardedArgs: normalizedArgv.filter((arg) => arg !== '--reuse-only' && arg !== '--restart'),
   };
 }
 

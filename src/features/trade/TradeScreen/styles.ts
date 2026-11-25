@@ -54,6 +54,29 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     // `minHeight: 0` ensures the flex child FlatList shrinks to viewport height so vertical scrolling always works.
     list: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
 
+    // iOS-only viewport wrapper holding the scrolling list and the native-driver sticky Floating P/L overlay.
+    iosStickySummaryHost: {
+      flex: 1,
+      minHeight: 0,
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: screenBg,
+    },
+
+    // iOS-only native-driver Floating Profit/Loss sticky overlay:
+    // - Opaque `screenBg` + `paddingTop: spacing.md` masks scrolled rows cleanly above the rounded top corners.
+    // - Translates down 1:1 on pull-down overscroll (`scrollY < 0`) so it stays glued to Balance/Equity/Margin,
+    //   and clamps at `translateY = 0` when scrolling up (`scrollY >= 0`) so Floating P/L stays fixed at the top.
+    iosStickyHeroOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 2,
+      backgroundColor: screenBg,
+      paddingTop: spacing.md,
+    },
+
     // `flexGrow: 1` allows touch-scrolling even when few items are open; extra iOS bottom room clears the floating Liquid Glass tab bar.
     listContent: { flexGrow: 1, paddingBottom: Platform?.OS === 'ios' ? 116 : 96 },
 
@@ -135,12 +158,18 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     summaryDetailsCardScrolling: { marginTop: 0, paddingTop: 0 },
+    // On iOS sticky mode, tuck the fused details card 1px behind the opaque `zIndex: 2` hero
+    // (net content height unchanged) so fractional 2x/3x Retina scroll offsets never show a hairline seam.
+    summaryDetailsCardIosSticky: { marginTop: -1, paddingTop: 1 },
     summaryDetailsCardStandalone: {
       marginTop: spacing.md,
       paddingTop: 0,
       borderTopWidth: 1,
       borderTopLeftRadius: 16,
       borderTopRightRadius: 16,
+    },
+    summaryBlockIosSticky: {
+      marginTop: 0,
     },
     summaryBlock: {
       marginTop: spacing.md,
@@ -183,7 +212,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       alignItems: 'center',
       width: '100%',
-      height: 28,
+      minHeight: 30,
       gap: 12,
     },
 
@@ -195,8 +224,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     summaryHeadlineRight: {
-      minWidth: 0,
-      flexShrink: 1,
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'flex-end',
@@ -206,8 +234,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     summaryHeadlineValue: {
       ...TYPE.kpi,
       textAlign: 'right',
-      minWidth: 0,
-      flexShrink: 1,
+      flexShrink: 0,
     },
 
     // --- Account Balance, Equity, Margin & Free Margin Metric Rows ---
@@ -216,7 +243,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      height: 20,
+      minHeight: 20,
       flexWrap: 'nowrap',
       columnGap: 8,
       rowGap: 4,
@@ -432,8 +459,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 8 },
-      shadowOpacity: isDark ? 0.08 : 0.08,
-      shadowRadius: isDark ? 16 : 24,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.08),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 24),
       elevation: 4,
     },
 
@@ -492,8 +519,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 10,
       shadowColor: '#2563EB',
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.35,
-      shadowRadius: 6,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : 0.35,
+      shadowRadius: Platform.OS === 'ios' ? 0 : 6,
       elevation: 5,
     },
 
@@ -551,8 +578,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: cardBg,
       shadowColor: isDark ? '#000' : '#64748B',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0.3 : 0.08,
-      shadowRadius: 24,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.3 : 0.08),
+      shadowRadius: Platform.OS === 'ios' ? 0 : 24,
       elevation: 4,
     },
 

@@ -62,6 +62,7 @@ import { useTheme } from '../../theme/useTheme';
 
 // Symbol and number formatting utility (`fmt.symbol`).
 import { fmt } from '../../../utils/format';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 
 // Formatter that renders backend prices with exact instrument decimal precision.
 import { formatBackendPrice } from '../../../utils/backendPrice';
@@ -174,16 +175,16 @@ const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: [number, number] = Platform.OS === 'ios' ? 
 // Cooldown window (ms) after a swipe gesture during which trailing taps/long-presses must not toggle `expanded`.
 const TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS = 350;
 
-// Lightweight single-open-row coordinator so opening a swipe drawer on one row cleanly closes
-// any previously open row, and starting a FlatList scroll closes any open drawer without parent re-renders.
-let activeOpenSwipeRowId: string | null = null;
+// Multi-open-row registry so any number of trade rows can remain swiped open simultaneously,
+// while tab blur, section switching, or backgrounding can still close every open drawer cleanly.
+const openSwipeRowIds = new Set<string>();
 const swipeRowCloseHandlers = new Map<string, () => void>();
 
 export function closeActiveTradeSwipeRow(exceptRowId?: string): void {
-  if (activeOpenSwipeRowId && activeOpenSwipeRowId !== exceptRowId) {
-    const closePrev = swipeRowCloseHandlers.get(activeOpenSwipeRowId);
-    activeOpenSwipeRowId = null;
-    closePrev?.();
+  for (const openRowId of Array.from(openSwipeRowIds)) {
+    if (exceptRowId && openRowId === exceptRowId) continue;
+    openSwipeRowIds.delete(openRowId);
+    swipeRowCloseHandlers.get(openRowId)?.();
   }
 }
 
@@ -317,6 +318,11 @@ function TradePositionRowComponent({
   // Tracks finger start coordinates on the card body so vertical scroll drags do not accidentally trigger `toggleExpand`.
   const rowTouchStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
+  // Plain JS mirrors of the iOS horizontal swipe offset so 60-120Hz `onPanResponderMove`
+  // never synchronously reads Reanimated SharedValues across `WorkletRuntime::runtimeMutex_`.
+  const iosStartXRef = useRef(TRADE_ROW_ACTIONS_WIDTH);
+  const iosCurrentXRef = useRef(TRADE_ROW_ACTIONS_WIDTH);
+
   // Shared Reanimated horizontal offset for the swipe drawer (`270` = hidden off the right edge, `0` = fully open).
   const translateX = useSharedValue(TRADE_ROW_ACTIONS_WIDTH); // Start deeply closed (pushed right)
 
@@ -353,23 +359,22 @@ function TradePositionRowComponent({
   const markOverlayClosed = useCallback(() => {
     overlayOpenRef.current = false;
     overlayAnimatingRef.current = false;
-    if (activeOpenSwipeRowId === rowId) {
-      activeOpenSwipeRowId = null;
-    }
+    iosCurrentXRef.current = TRADE_ROW_ACTIONS_WIDTH;
+    openSwipeRowIds.delete(rowId);
   }, [rowId]);
 
   // Clears the in-flight animation flag once an opening spring finishes.
   const markOverlayOpenSettled = useCallback(() => {
     overlayAnimatingRef.current = false;
+    iosCurrentXRef.current = 0;
   }, []);
 
   // Springs the right-hand action drawer back to its closed position (`translateX = 270`).
   const closeOverlay = useCallback(() => {
     overlayAnimatingRef.current = true;
+    iosCurrentXRef.current = TRADE_ROW_ACTIONS_WIDTH;
     overlayOpenShared.value = false;
-    if (activeOpenSwipeRowId === rowId) {
-      activeOpenSwipeRowId = null;
-    }
+    openSwipeRowIds.delete(rowId);
     translateX.value = withSpring(
       TRADE_ROW_ACTIONS_WIDTH,
       { damping: 20, stiffness: 200, overshootClamping: true },
@@ -383,10 +388,10 @@ function TradePositionRowComponent({
 
   // Springs the right-hand action drawer into its fully visible open position (`translateX = 0`).
   const openOverlay = useCallback(() => {
-    closeActiveTradeSwipeRow(rowId);
-    activeOpenSwipeRowId = rowId;
+    openSwipeRowIds.add(rowId);
     overlayOpenRef.current = true;
     overlayAnimatingRef.current = true;
+    iosCurrentXRef.current = 0;
     overlayOpenShared.value = true;
     translateX.value = withSpring(
       0,
@@ -399,12 +404,12 @@ function TradePositionRowComponent({
     );
   }, [markOverlayOpenSettled, overlayOpenShared, rowId, translateX]);
 
-  // Shared swipe-start bookkeeping on JS: suppress tap-to-expand, close any previously open row, and lock FlatList scroll.
+  // Shared swipe-start bookkeeping on JS: suppress tap-to-expand and lock FlatList scroll
+  // while leaving any other open swipe drawers open so multiple rows stay open simultaneously.
   const handleSwipeGestureStart = useCallback(() => {
     markSwipeInteraction();
-    closeActiveTradeSwipeRow(rowId);
     notifySwipeActive(true);
-  }, [markSwipeInteraction, notifySwipeActive, rowId]);
+  }, [markSwipeInteraction, notifySwipeActive]);
 
   // Shared swipe-end bookkeeping on JS: suppress trailing tap-to-expand, unlock FlatList scroll, and sync open-row state.
   const handleSwipeGestureEnd = useCallback((opened: boolean) => {
@@ -413,41 +418,55 @@ function TradePositionRowComponent({
     overlayOpenRef.current = opened;
     overlayAnimatingRef.current = false;
     if (opened) {
-      activeOpenSwipeRowId = rowId;
-    } else if (activeOpenSwipeRowId === rowId) {
-      activeOpenSwipeRowId = null;
+      openSwipeRowIds.add(rowId);
+    } else {
+      openSwipeRowIds.delete(rowId);
     }
   }, [markSwipeInteraction, notifySwipeActive, rowId]);
 
-  // Register this row's close handler for single-open-row coordination and guarantee scroll-lock release on unmount.
+  // Register this row's close handler for tab-blur/background cleanup and guarantee scroll-lock release on unmount.
   useEffect(() => {
     swipeRowCloseHandlers.set(rowId, closeOverlay);
     return () => {
       if (swipeRowCloseHandlers.get(rowId) === closeOverlay) {
         swipeRowCloseHandlers.delete(rowId);
       }
-      if (activeOpenSwipeRowId === rowId) {
-        activeOpenSwipeRowId = null;
-      }
+      openSwipeRowIds.delete(rowId);
       notifySwipeActive(false);
     };
   }, [closeOverlay, notifySwipeActive, rowId]);
 
-  // Reset drawer position cleanly when the row leaves the active viewport/tab and release any scroll lock.
+  // Release any scroll lock when the row leaves the active viewport/tab, collapsing only rows
+  // that are no longer registered as intentionally open (tab blur/background clears `openSwipeRowIds`).
   useEffect(() => {
     if (!active) {
-      cancelAnimation(translateX);
-      overlayOpenRef.current = false;
-      overlayAnimatingRef.current = false;
-      overlayOpenShared.value = false;
-      panLockedList.value = false;
-      translateX.value = TRADE_ROW_ACTIONS_WIDTH;
-      if (activeOpenSwipeRowId === rowId) {
-        activeOpenSwipeRowId = null;
+      if (!openSwipeRowIds.has(rowId)) {
+        cancelAnimation(translateX);
+        overlayOpenRef.current = false;
+        overlayAnimatingRef.current = false;
+        iosStartXRef.current = TRADE_ROW_ACTIONS_WIDTH;
+        iosCurrentXRef.current = TRADE_ROW_ACTIONS_WIDTH;
+        overlayOpenShared.value = false;
+        panLockedList.value = false;
+        translateX.value = TRADE_ROW_ACTIONS_WIDTH;
       }
       notifySwipeActive(false);
     }
   }, [active, notifySwipeActive, overlayOpenShared, panLockedList, rowId, translateX]);
+
+  // Release any parent FlatList scroll lock if the OS interrupts an in-flight swipe
+  // (e.g., iOS Face ID, Control Center, notification sheet, or backgrounding).
+  useEffect(() => {
+    return registerInteractionLifecycleHandler((phase) => {
+      if (phase !== 'suspend' || !swipeActiveRef.current) return;
+      notifySwipeActive(false);
+      if (iosCurrentXRef.current < TRADE_ROW_ACTIONS_WIDTH / 2) {
+        openOverlay();
+      } else {
+        closeOverlay();
+      }
+    });
+  }, [closeOverlay, notifySwipeActive, openOverlay]);
 
   // Clear any pending drawer-unlock timeout if the row unmounts while locked.
   useEffect(() => () => {
@@ -635,14 +654,18 @@ function TradePositionRowComponent({
           cancelAnimation(translateX);
           overlayAnimatingRef.current = false;
           claimDxRef.current = gestureState.dx;
-          startX.value = overlayOpenRef.current ? translateX.value : TRADE_ROW_ACTIONS_WIDTH;
+          const initialX = overlayOpenRef.current ? iosCurrentXRef.current : TRADE_ROW_ACTIONS_WIDTH;
+          iosStartXRef.current = initialX;
+          iosCurrentXRef.current = initialX;
+          startX.value = initialX;
         },
 
         // Follow the user's finger horizontally between `0` (open) and `270` (closed) relative to claimDx with zero 8px jump.
         onPanResponderMove: (_event, gestureState) => {
           markSwipeInteraction();
           const deltaX = gestureState.dx - claimDxRef.current;
-          const nextX = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, startX.value + deltaX));
+          const nextX = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, iosStartXRef.current + deltaX));
+          iosCurrentXRef.current = nextX;
           translateX.value = nextX;
           const isOpen = nextX < TRADE_ROW_ACTIONS_WIDTH - 1;
           overlayOpenRef.current = isOpen;
@@ -655,7 +678,7 @@ function TradePositionRowComponent({
           notifySwipeActive(false);
           const shouldClose =
             gestureState.vx > TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X ||
-            (gestureState.vx >= TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X && translateX.value >= TRADE_ROW_ACTIONS_WIDTH / 2);
+            (gestureState.vx >= TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X && iosCurrentXRef.current >= TRADE_ROW_ACTIONS_WIDTH / 2);
           if (shouldClose) {
             closeOverlay();
           } else {
@@ -791,6 +814,71 @@ function TradePositionRowComponent({
     prefetchOrderTicketData(tradingLogin, item.symbol);
   };
 
+  // Keep latest live closure values in a ref so the 6 callbacks passed to `React.memo(OverlayActions)`
+  // retain stable identities across 10-30Hz live quote ticks, skipping 19-view overlay re-renders per tick.
+  const overlayActionCtxRef = useRef({
+    runOverlayAction,
+    item,
+    liveQuote,
+    tradingLogin,
+    navigateToModifyPosition,
+    navigateToOrderTicket,
+    setChartSymbol,
+    onBulkPress,
+    onCloseSellPress,
+  });
+  overlayActionCtxRef.current = {
+    runOverlayAction,
+    item,
+    liveQuote,
+    tradingLogin,
+    navigateToModifyPosition,
+    navigateToOrderTicket,
+    setChartSymbol,
+    onBulkPress,
+    onCloseSellPress,
+  };
+
+  const handleOverlayClose = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(() => closePositionImmediately(ctx.item, {
+      quote: ctx.liveQuote,
+      resolvedLogin: ctx.tradingLogin,
+    }));
+  }, []);
+
+  const handleOverlayModify = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(ctx.navigateToModifyPosition);
+  }, []);
+
+  const handleOverlayOrderTicket = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(ctx.navigateToOrderTicket);
+  }, []);
+
+  const handleOverlayOpenChart = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    ctx.runOverlayAction(() => {
+      ctx.setChartSymbol(ctx.item.symbol);
+      router.push('/(tabs)/chart');
+    });
+  }, [router]);
+
+  const handleOverlayBulk = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    if (ctx.onBulkPress) {
+      ctx.runOverlayAction(ctx.onBulkPress);
+    }
+  }, []);
+
+  const handleOverlayCloseSell = useCallback(() => {
+    const ctx = overlayActionCtxRef.current;
+    if (ctx.onCloseSellPress) {
+      ctx.runOverlayAction(ctx.onCloseSellPress);
+    }
+  }, []);
+
   // Reference unused props for parameter destructuring without lint warnings.
   void onPress;
 
@@ -915,8 +1003,6 @@ function TradePositionRowComponent({
             {/* Live floating P/L with currency code, colored green when >= 0 and red when < 0. */}
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit={Platform.OS !== 'ios'}
-              minimumFontScale={0.82}
               style={[styles.pnl, { color: displayPnl >= 0 ? T.trading.profit : T.trading.loss }]}
             >
               {formatLivePositionPnl(displayPnl)} {pnlCurrency}
@@ -1016,18 +1102,12 @@ function TradePositionRowComponent({
             dividerColor={dividerColor}
             overlayActionLocked={overlayActionLocked}
             overlayStyle={overlayStyle}
-            onClose={() => runOverlayAction(() => closePositionImmediately(item, {
-              quote: liveQuote,
-              resolvedLogin: tradingLogin,
-            }))}
-            onModify={() => runOverlayAction(navigateToModifyPosition)}
-            onOrderTicket={() => runOverlayAction(navigateToOrderTicket)}
-            onOpenChart={() => runOverlayAction(() => {
-              setChartSymbol(item.symbol);
-              router.push('/(tabs)/chart');
-            })}
-            onBulk={onBulkPress ? () => runOverlayAction(onBulkPress) : undefined}
-            onCloseSell={onCloseSellPress ? () => runOverlayAction(onCloseSellPress) : undefined}
+            onClose={handleOverlayClose}
+            onModify={handleOverlayModify}
+            onOrderTicket={handleOverlayOrderTicket}
+            onOpenChart={handleOverlayOpenChart}
+            onBulk={onBulkPress ? handleOverlayBulk : undefined}
+            onCloseSell={onCloseSellPress ? handleOverlayCloseSell : undefined}
             closeSellDisabled={closeSellDisabled}
           />
         </View>

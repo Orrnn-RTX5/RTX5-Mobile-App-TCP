@@ -243,9 +243,11 @@ export const tradePositionRowStyles = StyleSheet.create({
   },
 
   // Typography for both `openPrice` and `livePrice` in the `openPrice -> livePrice` line.
+  // Allow controlled shrinking on 320pt Display Zoom / narrow SE screens so long BTCUSD prices
+  // never collide with the right-hand P/L column.
   price: {
     ...TYPE.dataValue,
-    flexShrink: 0,
+    flexShrink: 1,
   },
 
   // Spacing for the `->` (`arrow-forward-outline`) icon between open price and live price.

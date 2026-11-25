@@ -67,6 +67,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { forceClearIosScrollPause } from '../../utils/iosScrollPauseState';
 import { resolveIosFloatingTabBarMetrics } from '../layout/bottomTabBar';
 import {
   clearFastTabChromePreview,
@@ -80,6 +82,7 @@ import {
   isIosHapticsDevice,
   isIphoneDevice,
 } from './iosLiquidGlassHaptics';
+import { IosLiquidGlassTabSlotHighlightContext } from './iosLiquidGlassHighlightContext';
 import {
   computeLiquidJellyScale,
   computeRubberBandCenterX,
@@ -104,10 +107,10 @@ const LENS_EXTRA_HEIGHT = 10;
 const LENS_WIDTH_MULTIPLIER = 1.12;
 
 // Minimum movement (pt) that transitions immediately from a tap into live Liquid Glass scrubbing.
-const SCRUB_START_DISTANCE_PX = 4;
+const SCRUB_START_DISTANCE_PX = 3;
 
 // Hold duration (ms) before a stationary press inflates the Liquid Glass droplet in place.
-const HOLD_LENS_DELAY_MS = 100;
+const HOLD_LENS_DELAY_MS = 85;
 
 // Horizontal overshoot threshold (pt) past the first/last tab center before triggering the elastic edge bump.
 const EDGE_BUMP_OVERSHOOT_PX = 6;
@@ -132,28 +135,18 @@ const LENS_INFLATE_SPRING = {
 };
 
 // Crystal-clear Apple iOS 26 Liquid Glass tokens:
-// Pure neutral monochrome glass physics (zero fake cyan/peach rainbow tint,
-// zero BlurView fog inside the lifted droplet, zero dark shadow smudge).
+// Pure neutral monochrome glass with ZERO white inner-border shadow/glow bands,
+// zero fake cyan/peach rainbow tint, zero BlurView fog inside the lifted droplet,
+// and zero dark shadow smudge — matching Apple's actual clear iOS 26 UITabBar lens.
 function resolveGlassPalette(isDark: boolean) {
   if (isDark) {
     return {
       blurTint: 'systemThinMaterialDark' as const,
       blurIntensity: 48,
-      bodyGradient: ['rgba(255, 255, 255, 0.06)', 'rgba(14, 17, 23, 0.22)'] as const,
-      topSheenGradient: ['rgba(255, 255, 255, 0.12)', 'rgba(255, 255, 255, 0.00)'] as const,
-      outerBorderColor: 'rgba(255, 255, 255, 0.24)',
+      bodyGradient: ['rgba(255, 255, 255, 0.03)', 'rgba(14, 17, 23, 0.16)'] as const,
+      outerBorderColor: 'rgba(255, 255, 255, 0.16)',
       activePillBg: 'rgba(255, 255, 255, 0.16)',
-      activePillBorder: 'rgba(255, 255, 255, 0.14)',
-      lensMeniscusGradient: [
-        'rgba(255, 255, 255, 0.18)',
-        'rgba(255, 255, 255, 0.03)',
-        'rgba(255, 255, 255, 0.00)',
-        'rgba(255, 255, 255, 0.00)',
-        'rgba(255, 255, 255, 0.02)',
-        'rgba(255, 255, 255, 0.12)',
-      ] as const,
-      lensSpecularBorder: 'rgba(255, 255, 255, 0.78)',
-      lensInnerBorder: 'rgba(255, 255, 255, 0.22)',
+      lensEdgeBorder: 'rgba(255, 255, 255, 0.34)',
       reducedTransparencyBg: 'rgba(22, 24, 29, 0.94)',
     };
   }
@@ -161,21 +154,10 @@ function resolveGlassPalette(isDark: boolean) {
   return {
     blurTint: 'systemThinMaterialLight' as const,
     blurIntensity: 56,
-    bodyGradient: ['rgba(255, 255, 255, 0.42)', 'rgba(248, 250, 252, 0.28)'] as const,
-    topSheenGradient: ['rgba(255, 255, 255, 0.46)', 'rgba(255, 255, 255, 0.00)'] as const,
-    outerBorderColor: 'rgba(255, 255, 255, 0.85)',
+    bodyGradient: ['rgba(255, 255, 255, 0.24)', 'rgba(248, 250, 252, 0.18)'] as const,
+    outerBorderColor: 'rgba(15, 23, 42, 0.08)',
     activePillBg: 'rgba(15, 23, 42, 0.065)',
-    activePillBorder: 'rgba(255, 255, 255, 0.72)',
-    lensMeniscusGradient: [
-      'rgba(255, 255, 255, 0.36)',
-      'rgba(255, 255, 255, 0.06)',
-      'rgba(255, 255, 255, 0.00)',
-      'rgba(255, 255, 255, 0.00)',
-      'rgba(255, 255, 255, 0.04)',
-      'rgba(255, 255, 255, 0.22)',
-    ] as const,
-    lensSpecularBorder: 'rgba(255, 255, 255, 0.96)',
-    lensInnerBorder: 'rgba(15, 23, 42, 0.08)',
+    lensEdgeBorder: 'rgba(15, 23, 42, 0.14)',
     reducedTransparencyBg: 'rgba(248, 250, 252, 0.96)',
   };
 }
@@ -234,6 +216,7 @@ const IosLiquidGlassTabSlot = memo(function IosLiquidGlassTabSlot({
   slotWidthShared,
   lensCenterX,
   lensProgress,
+  highlightedIndexShared,
 }: {
   route: BottomTabBarProps['state']['routes'][number];
   index: number;
@@ -245,6 +228,7 @@ const IosLiquidGlassTabSlot = memo(function IosLiquidGlassTabSlot({
   slotWidthShared: SharedValue<number>;
   lensCenterX: SharedValue<number>;
   lensProgress: SharedValue<number>;
+  highlightedIndexShared: SharedValue<number>;
 }) {
   const { options } = descriptor;
   const renderTabButton = options.tabBarButton!;
@@ -269,6 +253,10 @@ const IosLiquidGlassTabSlot = memo(function IosLiquidGlassTabSlot({
     () => buildHref(route.name, route.params),
     [buildHref, route.name, route.params],
   );
+  const slotHighlightValue = useMemo(
+    () => ({ slotIndex: index, highlightedIndexShared }),
+    [highlightedIndexShared, index],
+  );
 
   return (
     <TabSlotMagnifier
@@ -277,20 +265,22 @@ const IosLiquidGlassTabSlot = memo(function IosLiquidGlassTabSlot({
       lensCenterX={lensCenterX}
       lensProgress={lensProgress}
     >
-      <NavigationProvider route={route} navigation={descriptor.navigation}>
-        {renderTabButton({
-          href,
-          onPress: handlePress,
-          onLongPress: handleLongPress,
-          accessibilityRole: 'tab',
-          accessibilityState,
-          'aria-selected': focused,
-          accessibilityLabel: options.tabBarAccessibilityLabel,
-          testID: options.tabBarButtonTestID,
-          style: buttonStyle,
-          children: null,
-        })}
-      </NavigationProvider>
+      <IosLiquidGlassTabSlotHighlightContext.Provider value={slotHighlightValue}>
+        <NavigationProvider route={route} navigation={descriptor.navigation}>
+          {renderTabButton({
+            href,
+            onPress: handlePress,
+            onLongPress: handleLongPress,
+            accessibilityRole: 'tab',
+            accessibilityState,
+            'aria-selected': focused,
+            accessibilityLabel: options.tabBarAccessibilityLabel,
+            testID: options.tabBarButtonTestID,
+            style: buttonStyle,
+            children: null,
+          })}
+        </NavigationProvider>
+      </IosLiquidGlassTabSlotHighlightContext.Provider>
     </TabSlotMagnifier>
   );
 });
@@ -442,6 +432,8 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
 
   const routesRef = useRef(state.routes);
   routesRef.current = state.routes;
+  const stateIndexRef = useRef(state.index);
+  stateIndexRef.current = state.index;
   const stateKeyRef = useRef(state.key);
   stateKeyRef.current = state.key;
   const navigationRef = useRef(navigation);
@@ -453,9 +445,11 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
   const hoveredIndexRef = useRef<number | null>(null);
   const grantLocalXRef = useRef(0);
   const lastMoveLocalXRef = useRef(0);
+  const lastJellySpringAtRef = useRef(0);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // UI-thread Reanimated shared values driving the unified resting capsule & lifted watch-crystal droplet at 120Hz.
+  // UI-thread Reanimated shared values driving the unified resting capsule, lifted watch-crystal
+  // droplet, and live hovered blue tab highlight at 120Hz (100% iOS Fabric-safe, zero React re-renders).
   const initialCenterX = (state.index + 0.5) * slotWidth;
   const slotWidthShared = useSharedValue(slotWidth);
   const lensWidthShared = useSharedValue(lensWidth);
@@ -465,6 +459,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
   const lensProgress = useSharedValue(0);
   const stretchX = useSharedValue(1);
   const squishY = useSharedValue(1);
+  const highlightedIndexShared = useSharedValue(state.index);
 
   useEffect(() => {
     slotWidthShared.value = slotWidth;
@@ -490,18 +485,21 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
   }, []);
 
   const previewHoveredTab = useCallback((index: number) => {
+    highlightedIndexShared.value = index;
     if (hoveredIndexRef.current === index) return;
     hoveredIndexRef.current = index;
     const hoveredRoute = routesRef.current[index];
     if (hoveredRoute) {
       previewFastTabChrome(hoveredRoute.name as FastTabRouteName);
     }
-  }, []);
+  }, [highlightedIndexShared]);
 
   const clearHoveredTabPreview = useCallback(() => {
     hoveredIndexRef.current = null;
+    const count = Math.max(1, routesRef.current.length);
+    highlightedIndexShared.value = Math.max(0, Math.min(count - 1, stateIndexRef.current));
     clearFastTabChromePreview();
-  }, []);
+  }, [highlightedIndexShared]);
 
   useEffect(
     () => () => {
@@ -511,6 +509,35 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
     },
     [clearHoldTimer, clearHoveredTabPreview],
   );
+
+  // Reset any in-flight touch/scrub gesture when iOS interrupts the app (Face ID,
+  // Control Center, Home-indicator swipe, or backgrounding) without delivering
+  // `onPanResponderTerminate`, so `isTouchingRef`/`isScrubbingRef` never freeze the pill.
+  useEffect(() => {
+    return registerInteractionLifecycleHandler((phase) => {
+      if (phase !== 'suspend') return;
+      clearHoldTimer();
+      const wasActive = isTouchingRef.current || isScrubbingRef.current || hoveredIndexRef.current !== null;
+      isTouchingRef.current = false;
+      isScrubbingRef.current = false;
+      clearHoveredTabPreview();
+      hapticsRef.current?.reset();
+      if (!wasActive) return;
+      const { slotWidth: sw, tabCount: count } = geometryRef.current;
+      if (sw > 0 && count > 0) {
+        const activeIdx = Math.max(0, Math.min(count - 1, stateIndexRef.current));
+        activeIndexRef.current = activeIdx;
+        cancelAnimation(lensCenterX);
+        cancelAnimation(lensProgress);
+        cancelAnimation(stretchX);
+        cancelAnimation(squishY);
+        lensCenterX.value = (activeIdx + 0.5) * sw;
+        lensProgress.value = 0;
+        stretchX.value = 1;
+        squishY.value = 1;
+      }
+    });
+  }, [clearHoldTimer, clearHoveredTabPreview, lensCenterX, lensProgress, squishY, stretchX]);
 
   const animateToIndex = useCallback(
     (nextIndex: number, pulseLens: boolean) => {
@@ -522,6 +549,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
       activeIndexRef.current = clampedIndex;
 
       if (isScrubbingRef.current) return;
+      highlightedIndexShared.value = clampedIndex;
 
       if (reduced) {
         lensCenterX.value = targetCenter;
@@ -548,19 +576,20 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
         );
       }
     },
-    [lensCenterX, lensProgress, squishY, stretchX],
+    [highlightedIndexShared, lensCenterX, lensProgress, squishY, stretchX],
   );
 
   useEffect(() => {
     if (slotWidth <= 0 || isTouchingRef.current || isScrubbingRef.current) return;
     const clampedIndex = Math.max(0, Math.min(tabCount - 1, state.index));
     const targetCenter = (clampedIndex + 0.5) * slotWidth;
+    highlightedIndexShared.value = clampedIndex;
     if (activeIndexRef.current !== clampedIndex) {
       animateToIndex(clampedIndex, true);
     } else {
       lensCenterX.value = targetCenter;
     }
-  }, [animateToIndex, lensCenterX, slotWidth, state.index, tabCount]);
+  }, [animateToIndex, highlightedIndexShared, lensCenterX, slotWidth, state.index, tabCount]);
 
   useEffect(() => {
     return fastTabVisualController.subscribe(() => {
@@ -577,8 +606,13 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
   const commitTabAtIndex = useCallback((index: number) => {
     const route = routesRef.current[index];
     if (!route) return;
+    forceClearIosScrollPause();
     useUIState.getState().hideActionSheet();
-    showFastTabVisual(route.name as FastTabRouteName);
+    // Only engage optimistic visual tab override when actually switching tabs;
+    // tapping the already-active tab must not lock a 5s visual override.
+    if (index !== stateIndexRef.current) {
+      showFastTabVisual(route.name as FastTabRouteName);
+    }
     const nav = navigationRef.current;
     const event = nav.emit({
       type: 'tabPress',
@@ -647,9 +681,15 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
       // Smooth critically-damped spring follow eliminates steppy JS-touch jitter between 120Hz display frames.
       lensCenterX.value = withSpring(nextCenter, DRAG_FOLLOW_SPRING);
 
-      const jelly = computeLiquidJellyScale(velocityX);
-      stretchX.value = withSpring(jelly.scaleX, { damping: 18, stiffness: 320, mass: 0.45 });
-      squishY.value = withSpring(jelly.scaleY, { damping: 18, stiffness: 320, mass: 0.45 });
+      // Coalesce secondary jelly scale springs (~32ms) so rapid 120Hz touch moves do not spawn
+      // 3 overlapping Reanimated spring objects from JS on every touch sample.
+      const nowMs = Date.now();
+      if (nowMs - lastJellySpringAtRef.current >= 32) {
+        lastJellySpringAtRef.current = nowMs;
+        const jelly = computeLiquidJellyScale(velocityX);
+        stretchX.value = withSpring(jelly.scaleX, { damping: 18, stiffness: 320, mass: 0.45 });
+        squishY.value = withSpring(jelly.scaleY, { damping: 18, stiffness: 320, mass: 0.45 });
+      }
     };
 
     const settleLens = (finalLocalX: number, isCancel = false) => {
@@ -688,6 +728,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
       const finalIdx = resolveTabIndexForTrackX(finalLocalX, tw, count);
       const prevIdx = activeIndexRef.current;
       activeIndexRef.current = finalIdx;
+      highlightedIndexShared.value = finalIdx;
       const targetCenter = (finalIdx + 0.5) * sw;
 
       // Smooth cushioned Taptic confirmation on quick tab tap as well as continuous scrub.
@@ -735,11 +776,13 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
       onStartShouldSetPanResponderCapture: () => true,
       onMoveShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponderCapture: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onShouldBlockNativeResponder: () => true,
+      onPanResponderTerminationRequest: () => !isScrubbingRef.current,
+      onShouldBlockNativeResponder: () => isScrubbingRef.current,
 
       onPanResponderGrant: (evt: GestureResponderEvent) => {
-        measurePillWindowLeft();
+        if (pillWindowLeftXRef.current <= 0) {
+          measurePillWindowLeft();
+        }
         clearHoldTimer();
 
         isTouchingRef.current = true;
@@ -753,6 +796,8 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
         const { trackWidth: tw, tabCount: count } = geometryRef.current;
         const landingIdx = resolveTabIndexForTrackX(localX, tw, count);
         hapticsRef.current?.beginGesture(landingIdx, localX);
+        // Immediately highlight the touched tab in active blue on finger-down so dragging from any tab lights up cleanly.
+        previewHoveredTab(landingIdx);
 
         // If finger holds steady on the pill, smoothly inflate the watch-crystal droplet right under the finger.
         holdTimerRef.current = setTimeout(() => {
@@ -779,6 +824,8 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
 
         const { slotWidth: sw, trackWidth: tw, tabCount: count } = geometryRef.current;
         const hoveredIdx = resolveTabIndexForTrackX(localX, tw, count);
+        // Always update the live blue highlight immediately as the finger moves across tabs without lifting.
+        previewHoveredTab(hoveredIdx);
         const minCenter = sw * 0.5;
         const maxCenter = Math.max(minCenter, tw - sw * 0.5);
         const atEdge =
@@ -823,6 +870,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
     clearHoldTimer,
     clearHoveredTabPreview,
     commitTabAtIndex,
+    highlightedIndexShared,
     lensCenterX,
     lensProgress,
     measurePillWindowLeft,
@@ -966,8 +1014,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
                   style={StyleSheet.absoluteFillObject}
                 />
                 <LinearGradient
-                  colors={[glass.topSheenGradient[0], glass.bodyGradient[0], glass.bodyGradient[1]]}
-                  locations={[0, 0.44, 1]}
+                  colors={[glass.bodyGradient[0], glass.bodyGradient[1]]}
                   start={{ x: 0.5, y: 0 }}
                   end={{ x: 0.5, y: 1 }}
                   style={StyleSheet.absoluteFillObject}
@@ -996,7 +1043,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
               unifiedLensAnimatedStyle,
             ]}
           >
-            {/* Resting Apple iOS 26 inset selection pill (dissolves cleanly as droplet lifts) */}
+            {/* Resting Apple iOS 26 inset selection pill (clean uniform tint, zero white border shadow) */}
             <Animated.View
               style={[
                 styles.restingPillFill,
@@ -1004,43 +1051,24 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
                   borderRadius: lensHeight / 2,
                   borderCurve: 'continuous',
                   backgroundColor: glass.activePillBg,
-                  borderColor: glass.activePillBorder,
                 },
                 restingFillAnimatedStyle,
               ]}
             />
 
-            {/* Lifted crystal-clear watch-crystal glass droplet (transparent interior, crisp pure-white continuous Fresnel rim & meniscus) */}
+            {/* Lifted crystal-clear iOS glass droplet: 100% transparent interior with a single razor-thin hairline edge (zero white border shadow/glow) */}
             <Animated.View
               style={[
                 styles.dropletShell,
                 {
                   borderRadius: lensHeight / 2,
                   borderCurve: 'continuous',
-                  borderWidth: isDark ? 1.15 : 1.25,
-                  borderColor: glass.lensSpecularBorder,
+                  borderWidth: 0.75,
+                  borderColor: glass.lensEdgeBorder,
                 },
                 dropletShellAnimatedStyle,
               ]}
-            >
-              <LinearGradient
-                colors={glass.lensMeniscusGradient}
-                locations={[0, 0.14, 0.28, 0.74, 0.88, 1]}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={StyleSheet.absoluteFillObject}
-              />
-              <View
-                style={[
-                  styles.dropletInnerRim,
-                  {
-                    borderRadius: Math.max(0, lensHeight / 2 - 1.25),
-                    borderCurve: 'continuous',
-                    borderColor: glass.lensInnerBorder,
-                  },
-                ]}
-              />
-            </Animated.View>
+            />
           </Animated.View>
         ) : null}
 
@@ -1069,6 +1097,7 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
               slotWidthShared={slotWidthShared}
               lensCenterX={lensCenterX}
               lensProgress={lensProgress}
+              highlightedIndexShared={highlightedIndexShared}
             />
           ))}
         </View>
@@ -1117,22 +1146,13 @@ const styles = StyleSheet.create({
 
   restingPillFill: {
     ...StyleSheet.absoluteFillObject,
-    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
 
   dropletShell: {
     ...StyleSheet.absoluteFillObject,
     overflow: 'hidden',
     backgroundColor: 'transparent',
-  },
-
-  dropletInnerRim: {
-    position: 'absolute',
-    top: 1.25,
-    right: 1.25,
-    bottom: 1.25,
-    left: 1.25,
-    borderWidth: StyleSheet.hairlineWidth,
   },
 
   tabRow: {

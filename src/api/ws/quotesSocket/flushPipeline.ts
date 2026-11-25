@@ -109,6 +109,21 @@ function getIosScrollPause(): IosScrollPauseModule | null {
   return cachedIosScrollPause;
 }
 
+let cachedIsIosRuntime: boolean | undefined;
+function isIosRuntime(): boolean {
+  if (cachedIsIosRuntime !== undefined) {
+    return cachedIsIosRuntime;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    cachedIsIosRuntime = rn?.Platform?.OS === 'ios';
+  } catch {
+    cachedIsIosRuntime = false;
+  }
+  return cachedIsIosRuntime;
+}
+
 // ----------------------------------------------------------------------------
 // SECTION 2: TIMING CONSTANTS
 // ----------------------------------------------------------------------------
@@ -116,6 +131,10 @@ function getIosScrollPause(): IosScrollPauseModule | null {
 // Wait time when the screen frame helper does not exist (for example in
 // tests). 16 ms is about one frame at 60 frames per second.
 const QUOTE_STORE_FLUSH_INTERVAL_MS = 16;
+
+// On iOS ProMotion (60-120Hz), cap full `{ ...quotes }` store map clones to
+// ~15Hz (64ms) instead of 60-120 rAF+setTimeout pairs per second.
+const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 64;
 
 // Backup wait time. If the screen frame callback has not run after 100 ms
 // (frames can be paused or lost), this timer does the flush instead, so
@@ -161,6 +180,26 @@ export interface FlushPipelineState {
 // ----------------------------------------------------------------------------
 
 export const scheduleFlush = (state: FlushPipelineState): void => {
+  // While an iOS scroll view is actively dragging or decelerating, avoid arming
+  // requestAnimationFrame + 100ms fallback timers on every incoming quote tick.
+  // Register a single one-shot scroll-settle wakeup instead so ticks coalesce
+  // with zero per-tick timer/rAF churn during iOS momentum scrolling.
+  const iosScrollPause = getIosScrollPause();
+  if (iosScrollPause?.isIosScrollPaused()) {
+    if (!state.iosScrollPauseUnsubscribe) {
+      state.iosScrollPauseUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+        if (!paused) {
+          state.iosScrollPauseUnsubscribe?.();
+          state.iosScrollPauseUnsubscribe = null;
+          if (state.pendingUpdates.size > 0) {
+            scheduleFlush(state);
+          }
+        }
+      });
+    }
+    return;
+  }
+
   // A flush is already planned. It will also write the new prices, so there
   // is nothing more to do.
   if (state.flushScheduled) {
@@ -206,6 +245,13 @@ export const scheduleFlush = (state: FlushPipelineState): void => {
     // Write the waiting prices into the store now.
     flushUpdates(state);
   };
+
+  // On iOS, coalesce full `quotes` map clones onto a single 64ms timer (~15Hz)
+  // rather than arming both rAF and a 100ms fallback timer 60-120 times/sec.
+  if (isIosRuntime()) {
+    state.flushTimer = setTimeout(commitFlush, IOS_QUOTE_STORE_FLUSH_INTERVAL_MS);
+    return;
+  }
 
   // The normal case on a phone: the screen frame helper exists.
   if (typeof globalThis.requestAnimationFrame === 'function') {
@@ -485,6 +531,18 @@ export const flushUpdates = (state: FlushPipelineState): void => {
         updated.symbol = symbol;
         updated.bid = bid;
         updated.ask = ask;
+
+        // Live WebSocket ticks own their own integrity/freshness flags. Never inherit
+        // stale/degraded/non-tradable/delayed provenance from a prior REST snapshot or
+        // disconnect marker when a live tick omits those optional fields.
+        updated.transport = data.transport ?? 'websocket';
+        updated.stale = data.stale;
+        updated.tradable = data.tradable;
+        updated.degraded = data.degraded;
+        updated.degradationReason = data.degradationReason;
+        updated.marketState = data.marketState;
+        updated.ageMs = data.ageMs;
+        updated.ageSec = data.ageSec;
 
         // Store the digits when they are known.
         if (digits !== undefined) {

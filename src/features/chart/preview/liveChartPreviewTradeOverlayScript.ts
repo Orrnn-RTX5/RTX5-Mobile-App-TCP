@@ -225,9 +225,7 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
           label._rtx5SplitMode = true;
         }
         var isOpenPositionValue = isPreviewOpenPositionLine(item);
-        var sideColor = isOpenPositionValue
-          ? (item.labelValueColor || item.color)
-          : (item.labelSideColor || item.color);
+        var sideColor = item.labelSideColor || item.color;
         var valueColor = item.labelValueColor || item.color;
         var spanBg = isOpenPositionValue ? chartBackground : 'transparent';
         if (side._rtx5Text !== item.labelSideText) { side._rtx5Text = item.labelSideText; side.textContent = item.labelSideText; }

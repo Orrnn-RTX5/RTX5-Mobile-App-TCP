@@ -11,11 +11,13 @@
 // are implemented inside `src/features/quotes/QuotesScreen`.
 // =============================================================================
 
-// Import the main QuotesScreen component that renders the live market watchlist and bid/ask prices.
+import { memo } from 'react';
 import { QuotesScreen } from '../../src/features/quotes/QuotesScreen';
+
+const MemoQuotesScreen = memo(QuotesScreen);
 
 // Export the default route component required by Expo Router for the `/quotes` tab.
 export default function QuotesRoute() {
-  // Render the main QuotesScreen component inside the Quotes tab slot.
-  return <QuotesScreen />;
+  // Render the memoized QuotesScreen component inside the Quotes tab slot.
+  return <MemoQuotesScreen />;
 }

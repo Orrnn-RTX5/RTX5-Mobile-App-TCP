@@ -39,16 +39,20 @@ test('TradePositionRow fixes right-swipe shrinking, close velocity, mid-drag mou
   assert.match(rowSource, /\.onFinalize\(\(_event,\s*success\)\s*=>\s*\{/);
   assert.match(rowSource, /event\.translationX - startDragX\.value/);
 
-  // 3. Swipe interactions suppress accidental toggleExpand (which would resize this row and move all rows below it)
-  //    and coordinate single-open-row + parent FlatList vertical scroll locking.
+  // 3. Swipe interactions suppress accidental toggleExpand (which would resize this row and move all rows below it),
+  //    allow any number of trade rows to stay swiped open simultaneously (no single-row auto-close),
+  //    and keep parent FlatList vertical scroll locking + tab-blur cleanup intact.
   assert.match(rowSource, /TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS/);
   assert.match(rowSource, /export function closeActiveTradeSwipeRow/);
+  assert.match(rowSource, /const openSwipeRowIds = new Set<string>\(\)/);
+  assert.doesNotMatch(rowSource, /closeActiveTradeSwipeRow\(rowId\)/);
   assert.match(rowSource, /removeClippedSubviews=\{false\}/);
 
   const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   assert.match(tradeScreenSource, /scrollEnabled=\{!rowSwipeActive\}/);
   assert.match(tradeScreenSource, /onSwipeActiveChange=\{handleRowSwipeActiveChange\}/);
   assert.match(tradeScreenSource, /closeActiveTradeSwipeRow\(\)/);
+  assert.doesNotMatch(tradeScreenSource, /handleTradeListScrollBeginDrag[\s\S]*closeActiveTradeSwipeRow\(\)/);
 });
 
 test('ActionSheet and SidebarDrawer eliminate Android stale host height shrink, fontScale clipping, and iOS double keyboard subtraction', () => {

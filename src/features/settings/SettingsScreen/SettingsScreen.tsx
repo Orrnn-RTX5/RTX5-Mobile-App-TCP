@@ -351,7 +351,8 @@ const ACCOUNT_CARD_GRADIENT_DARK = ['#1E1E1E', '#1E1E1E'] as const;
 const DARK_CARD_HIGHLIGHT_STYLE_VISIBLE = [StyleSheet.absoluteFillObject, { opacity: 1 }];
 
 // Pre-created visible LinearGradient element reused across cards in Dark Mode to avoid extra allocations.
-const DARK_CARD_HIGHLIGHT_VISIBLE = (
+// Skipped on iOS so 9 CAGradientLayer shimmer overlays never compete with 120Hz Settings scrolling.
+const DARK_CARD_HIGHLIGHT_VISIBLE = Platform.OS === 'ios' ? null : (
   <LinearGradient
 
     // Ignore touch events so this decorative layer never blocks taps on the card underneath.
@@ -1738,7 +1739,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <View style={styles.metricIconCircle}>
                     <Ionicons name="list" size={18} color={settingsAccent} />
                   </View>
-                  <Text style={styles.metricLabel}>{t('Quotes')}</Text>
+                  <Text style={styles.metricLabel} numberOfLines={1}>{t('Quotes')}</Text>
                 </View>
                 <Text style={styles.metricValue}>{quoteSymbolCount}</Text>
               </View>
@@ -1750,7 +1751,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <View style={styles.metricIconCircle}>
                     <Ionicons name="analytics" size={18} color={settingsAccent} />
                   </View>
-                  <Text style={styles.metricLabel}>{t('Drawings')}</Text>
+                  <Text style={styles.metricLabel} numberOfLines={1}>{t('Drawings')}</Text>
                 </View>
                 <Text style={styles.metricValue}>{chartDrawingCount}</Text>
               </View>
@@ -1762,7 +1763,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <View style={[styles.metricIconCircle, oneClickAccepted && styles.metricIconCircleActive]}>
                     <Ionicons name="flash" size={18} color={oneClickAccepted ? settingsAccentActive : settingsAccent} />
                   </View>
-                  <Text style={styles.metricLabel}>{t('One-Click')}</Text>
+                  <Text style={styles.metricLabel} numberOfLines={1}>{t('One-Click')}</Text>
                 </View>
 
                 {/* Row showing "On" / "Off" label beside the native Switch control. */}

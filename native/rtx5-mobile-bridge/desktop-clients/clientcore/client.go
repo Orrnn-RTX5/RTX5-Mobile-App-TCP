@@ -295,6 +295,7 @@ func SuspendMobileBridge() {
 		c.binHub.closeAllSubscribers()
 		c.binHub.clearCache()
 	}
+	c.closeAllBinaryOrderWS()
 	debug.FreeOSMemory()
 	log.Printf("[RTX5TCP] mobile bridge suspended cleanly for background")
 }
@@ -419,8 +420,12 @@ func (l tcpNoDelayListener) Accept() (net.Conn, error) {
 	}
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
-		_ = tc.SetReadBuffer(256 * 1024)
-		_ = tc.SetWriteBuffer(256 * 1024)
+		bufBytes := 256 * 1024
+		if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+			bufBytes = 32 * 1024
+		}
+		_ = tc.SetReadBuffer(bufBytes)
+		_ = tc.SetWriteBuffer(bufBytes)
 	}
 	return conn, nil
 }
@@ -653,10 +658,14 @@ func Run(cfg AppConfig) {
 	log.Printf("[%s] Guard DLL Verified (%.12s..) | Local Loopback Bridge: %s (FastOrder: %s) ===> Binary TCP (Magic: RTX\\x05): %s",
 		cfg.WindowTitle, guard.DLLSHA256(), localOrigin, fastOrderOrigin, dc.getTargetTCP())
 
+	loopbackIdleTimeout := 180 * time.Second
+	if isMobileRuntime {
+		loopbackIdleTimeout = 30 * time.Second
+	}
 	httpSrv := &http.Server{
 		Handler:           http.HandlerFunc(dc.serveHTTP),
 		ReadHeaderTimeout: 15 * time.Second,
-		IdleTimeout:       180 * time.Second,
+		IdleTimeout:       loopbackIdleTimeout,
 	}
 	dc.suspendMu.Lock()
 	dc.mainSrv = httpSrv
@@ -675,7 +684,7 @@ func Run(cfg AppConfig) {
 		fastOrderSrv := &http.Server{
 			Handler:           http.HandlerFunc(dc.serveFastOrderHTTP),
 			ReadHeaderTimeout: 10 * time.Second,
-			IdleTimeout:       180 * time.Second,
+			IdleTimeout:       loopbackIdleTimeout,
 		}
 		dc.suspendMu.Lock()
 		dc.fastSrv = fastOrderSrv
@@ -939,8 +948,18 @@ func (c *DesktopClient) resolveBrokerFromCache(brokerID, brokerName, tcpAddr str
 
 func (c *DesktopClient) switchBrokerTarget(brokerID, brokerName, tcpAddr string) {
 	brokerID, brokerName, tcpAddr = c.resolveBrokerFromCache(brokerID, brokerName, tcpAddr)
-	c.orderFastLaneUnsupported.Store(false)
 	c.mu.Lock()
+	alreadyOnTarget := c.activeMux != nil &&
+		(brokerID == "" || c.activeBrokerID == brokerID) &&
+		(tcpAddr == "" || c.targetTCPAddr == tcpAddr)
+	if alreadyOnTarget {
+		if brokerName != "" {
+			c.activeBrokerName = brokerName
+		}
+		c.mu.Unlock()
+		return
+	}
+	c.orderFastLaneUnsupported.Store(false)
 	if tcpAddr != "" {
 		c.targetTCPAddr = tcpAddr
 	}

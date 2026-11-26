@@ -4204,8 +4204,28 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     });
   };
 
+  AdvancedDrawingToolsManager.prototype._getVisibleDrawingCount = function () {
+    if (this._hidden || !Array.isArray(this._records) || this._records.length === 0) {
+      return 0;
+    }
+    var visibleCount = 0;
+    for (var i = 0; i < this._records.length; i += 1) {
+      if (this._isRecordPresentationVisible(this._records[i])) {
+        visibleCount += 1;
+      }
+    }
+    return visibleCount;
+  };
+
   AdvancedDrawingToolsManager.prototype._notifyDrawingQuickActions = function () {
-    safeNotify('DRAWING_QUICK_ACTIONS_REQUEST', { drawingCount: this._records.length });
+    var visibleCount = this._getVisibleDrawingCount();
+    if (visibleCount <= 0) {
+      return;
+    }
+    safeNotify('DRAWING_QUICK_ACTIONS_REQUEST', {
+      drawingCount: this._records.length,
+      visibleDrawingCount: visibleCount
+    });
   };
 
   AdvancedDrawingToolsManager.prototype._handleHostDoubleClick = function (event) {
@@ -4215,7 +4235,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     var hit = this._hitTestEditableDrawingAtPoint(point);
     if (!hit || !hit.record) {
-      if (this._records.length > 0) {
+      if (this._getVisibleDrawingCount() > 0) {
         this._consumeTouchEvent(event);
         this._suppressHostTapMenu();
         this._notifyDrawingQuickActions();
@@ -4554,12 +4574,16 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           return;
         } else {
           this._lastDrawingTap = null;
-          if (this._records.length > 0 && this._registerEmptyChartDoubleTap(browseTouch)) {
-            this._touchGestureMode = 'idle';
-            this._suppressHostTapMenu();
-            this._notifyDrawingQuickActions();
-            this._consumeTouchEvent(event);
-            return;
+          if (this._getVisibleDrawingCount() > 0) {
+            if (this._registerEmptyChartDoubleTap(browseTouch)) {
+              this._touchGestureMode = 'idle';
+              this._suppressHostTapMenu();
+              this._notifyDrawingQuickActions();
+              this._consumeTouchEvent(event);
+              return;
+            }
+          } else {
+            this._lastEmptyChartTap = null;
           }
           if (this._selectedRecordId) {
             // Leave chart pan unblocked if the user drags; deselect on a clean tap.
@@ -5584,7 +5608,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       ? cloneSerializable(snapshot, [])
       : this._createRecordsSnapshot();
     this._undoSnapshots.push(nextSnapshot);
-    if (this._undoSnapshots.length > 50) {
+    if (this._undoSnapshots.length > 20) {
       this._undoSnapshots.shift();
     }
     this._redoSnapshots = [];
@@ -5595,7 +5619,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       ? cloneSerializable(snapshot, [])
       : this._createRecordsSnapshot();
     this._redoSnapshots.push(nextSnapshot);
-    if (this._redoSnapshots.length > 50) {
+    if (this._redoSnapshots.length > 20) {
       this._redoSnapshots.shift();
     }
   };
@@ -5946,6 +5970,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     record.hidden = nextHidden;
     record.visible = !nextHidden;
     record.updatedAt = Date.now();
+    if (nextHidden) { this._lastEmptyChartTap = null; }
     if (nextHidden && this._selectedRecordId === record.id) {
       this._selectedRecordId = null;
       record.selected = false;
@@ -6300,6 +6325,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     this._hidden = nextHidden;
     if (this._hidden) {
+      this._lastEmptyChartTap = null;
       this._endLineEdit(false);
       this._endTextRecordEdit(false);
       this._selectRecord(null);
@@ -6348,6 +6374,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._endTextRecordEdit(false);
     this._undoSnapshots = [];
     this._redoSnapshots = [];
+    this._lastEmptyChartTap = null;
+    this._lastDrawingTap = null;
     this._crosshairLocked = false;
     this._pendingCrosshairState = null;
     this._lastCrosshairState = null;
@@ -6391,6 +6419,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._records = [];
     this._drawingCounter = {};
     this._selectedRecordId = null;
+    this._lastEmptyChartTap = null;
+    this._lastDrawingTap = null;
     this.setActiveTool('none');
     this._emitDrawingsChanged();
     this._emitSelectionChanged();

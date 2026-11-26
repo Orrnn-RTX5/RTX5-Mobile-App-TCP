@@ -183,6 +183,7 @@ export function useOrdersByLoginQuery(
       );
     },
     enabled,
+    structuralSharing: false,
     subscribed: options.subscribed,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
     refetchOnMount: options.refetchOnMount,
@@ -218,6 +219,7 @@ export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
       () => ordersApi.getAccountOrders(),
     ),
     enabled,
+    structuralSharing: false,
     subscribed: options.subscribed,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
   });

@@ -61,6 +61,12 @@ const MAX_PERSISTED_POSITIONS = 500;
 const MAX_PERSISTED_DEALS = 1000;
 const MAX_PERSISTED_ORDERS = 500;
 
+// Bound background login prewarm to the newest deals page (1,000 rows) and newest
+// closed-position window (90 days) so heavy accounts do not load 50k+ rows into RAM
+// before the user ever opens History. Opening History seamlessly streams older pages.
+const PREWARM_DEALS_MAX_PAGES = 1;
+const PREWARM_POSITIONS_MAX_WINDOWS = 1;
+
 /**
  * Closed positions restored from disk are only a first paint: an older,
  * capped copy of the history. They are stamped as never fetched, so the first
@@ -290,6 +296,7 @@ export function hydrateAndPrewarmTradeHistory(
         let result: DealHistoryResult;
         try {
           result = await fetchAccountDealHistory({
+            maxPages: PREWARM_DEALS_MAX_PAGES,
             onProgress: (partial) => {
               if (!isActiveBrokerSessionProvenanceCurrent(provenance) || partial.deals.length === 0) return;
               appQueryClient.setQueryData(getChartDealsQueryKey(cacheNamespace, loginNum), partial);
@@ -349,14 +356,25 @@ export function hydrateAndPrewarmTradeHistory(
         const closedPositions = await positionsApi.getPositionHistory(loginNum, {
           from: posFrom,
           to: posTo,
+          maxWindows: PREWARM_POSITIONS_MAX_WINDOWS,
           onProgress: (partial) => {
             if (!isActiveBrokerSessionProvenanceCurrent(provenance) || partial.length === 0) return;
-            appQueryClient.setQueryData(posKey, partial);
+            appQueryClient.setQueryData(posKey, partial, {
+              updatedAt: PERSISTED_POSITIONS_UPDATED_AT,
+            });
           },
         });
 
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-        appQueryClient.setQueryData(posKey, closedPositions);
+        // Mark the bounded all-time prewarm as stale (`updatedAt: 0`) so opening History
+        // paints the newest 90 days immediately and seamlessly loads older windows if needed.
+        appQueryClient.setQueryData(
+          posKey,
+          closedPositions,
+          posFrom === undefined && posTo === undefined
+            ? { updatedAt: PERSISTED_POSITIONS_UPDATED_AT }
+            : undefined,
+        );
 
         // Persist closed positions to disk only when fetched without a date-range filter.
         if (posFrom === undefined && posTo === undefined) {

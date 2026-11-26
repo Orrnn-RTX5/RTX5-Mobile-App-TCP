@@ -28,12 +28,15 @@
 // and styles), the shell component, the launch controller and back-navigation helpers.
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { BackHandler, StyleSheet, type ViewProps } from 'react-native';
+import { BackHandler, Dimensions, Platform, StyleSheet, type ViewProps } from 'react-native';
 import Animated, {
+  Easing,
+  cancelAnimation,
   executeOnUIRuntimeSync,
   makeMutable,
   useAnimatedProps,
   useAnimatedStyle,
+  withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import { QuoteInfoLaunchShell } from './QuoteInfoLaunchShell';
@@ -49,6 +52,7 @@ import {
 // The global object with one extra field: the shared value that says which shell is shown.
 type QuoteInfoLaunchHostGlobal = typeof globalThis & {
   __rtx5QuoteInfoLaunchDestination?: SharedValue<number>;
+  __rtx5QuoteInfoLaunchTranslateX?: SharedValue<number>;
 };
 
 // Create the shared value once (starting at 0 = nothing shown) and keep it on the global object,
@@ -58,7 +62,11 @@ const hostGlobal = globalThis as QuoteInfoLaunchHostGlobal;
 const quoteInfoLaunchDestination =
   hostGlobal.__rtx5QuoteInfoLaunchDestination ?? makeMutable(0);
 
+const quoteInfoLaunchTranslateX =
+  hostGlobal.__rtx5QuoteInfoLaunchTranslateX ?? makeMutable(0);
+
 hostGlobal.__rtx5QuoteInfoLaunchDestination = quoteInfoLaunchDestination;
+hostGlobal.__rtx5QuoteInfoLaunchTranslateX = quoteInfoLaunchTranslateX;
 
 // Turns a destination into the number stored in the shared value: Properties = 1, Market
 // Statistics = 2, none = 0.
@@ -71,19 +79,33 @@ const destinationToIndex = (
 };
 
 // The "visual applier" given to the launch controller. Shows the shell for a destination, or hides
-// both with null, on the UI thread right away.
+// both with null, on the UI thread right away. On iOS, slides smoothly from the right edge.
 function writeQuoteInfoLaunchDestinationNow(
   destination: QuoteInfoLaunchDestination | null,
 ) {
   // The number to write.
   const nextValue = destinationToIndex(destination);
+  const isIos = Platform.OS === 'ios';
+  const startOffset = isIos && nextValue !== 0
+    ? Math.round(Math.min(Math.max((Dimensions.get('window').width || 390) * 0.28, 84), 160))
+    : 0;
   try {
     // Run a tiny function on the UI thread and wait for it, so the new value is in place before
     // this tap's frame is painted.
-    executeOnUIRuntimeSync((value: number) => {
+    executeOnUIRuntimeSync((value: number, iosSlideOffset: number) => {
       'worklet';
+      cancelAnimation(quoteInfoLaunchTranslateX);
       quoteInfoLaunchDestination.value = value;
-    })(nextValue);
+      if (value !== 0 && iosSlideOffset > 0) {
+        quoteInfoLaunchTranslateX.value = iosSlideOffset;
+        quoteInfoLaunchTranslateX.value = withTiming(0, {
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+        });
+      } else {
+        quoteInfoLaunchTranslateX.value = 0;
+      }
+    })(nextValue, startOffset);
 
   // If writing on the UI thread directly is not possible, log it in development and set the value
   // the normal way (it then arrives a little later).
@@ -93,6 +115,7 @@ function writeQuoteInfoLaunchDestinationNow(
     }
 
     quoteInfoLaunchDestination.value = nextValue;
+    quoteInfoLaunchTranslateX.value = 0;
   }
 }
 
@@ -137,6 +160,7 @@ export function QuoteInfoLaunchHost() {
       elevation: visible ? 48 : 0,
       opacity: visible ? 1 : 0,
       zIndex: visible ? 48 : 0,
+      transform: [{ translateX: quoteInfoLaunchTranslateX.value }],
     };
   });
 

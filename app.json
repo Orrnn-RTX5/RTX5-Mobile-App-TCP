@@ -2,7 +2,7 @@
   "expo": {
     "name": "RTX5",
     "slug": "rtx5-app",
-    "version": "1.1.80",
+    "version": "1.1.81",
     "platforms": [
       "ios",
       "android"
@@ -98,7 +98,7 @@
         {
           "fonts": [
             "./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.ttf",
-            "./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/MaterialCommunityIcons.ttf"
+            "./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/MaterialIcons.ttf"
           ]
         }
       ],

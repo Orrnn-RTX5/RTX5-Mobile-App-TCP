@@ -12,5 +12,20 @@
  *   - `SummaryHeader.tsx`   — live floating Profit/Loss + balance/equity/margin header
  *   - `styles.ts`           — co-located StyleSheet
  */
+import { createElement, type ComponentType } from 'react';
+
+// Lazily evaluate the full Trade tab module graph on first render instead of
+// blocking cold app startup before the initial Quotes tab paints.
+let cachedTradeScreen: ComponentType | null = null;
+
+function loadTradeScreen(): ComponentType {
+  if (!cachedTradeScreen) {
+    cachedTradeScreen = (require('./TradeScreen') as typeof import('./TradeScreen')).TradeScreen;
+  }
+  return cachedTradeScreen;
+}
+
 // Re-export the main Trade tab screen component.
-export { TradeScreen } from './TradeScreen';
+export const TradeScreen: ComponentType = function LazyTradeScreen() {
+  return createElement(loadTradeScreen());
+};

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,8 @@ import (
 )
 
 const rpcChunkSize = 64 * 1024 // 64 KB streaming chunks inside AES-256-GCM tunnel
+
+var isMobileMuxRuntime = runtime.GOOS == "ios" || runtime.GOOS == "android"
 
 // RPCRequestMeta is serialized inside FrameRPCReq (followed by optional raw body or chunked frames).
 type RPCRequestMeta struct {
@@ -112,45 +115,49 @@ type MuxSession struct {
 }
 
 func NewMuxSession(tunnel *TunnelConn, isServer bool, resolver TargetResolver, onControl ControlFrameHandler) *MuxSession {
-	dialer := &net.Dialer{
-		Timeout:   5 * time.Second,
-		KeepAlive: 60 * time.Second,
-	}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := dialer.DialContext(ctx, network, addr)
-			if err != nil {
-				return nil, err
-			}
-			if tc, ok := conn.(*net.TCPConn); ok {
-				_ = tc.SetNoDelay(true)
-				_ = tc.SetReadBuffer(256 * 1024)
-				_ = tc.SetWriteBuffer(256 * 1024)
-			}
-			return conn, nil
-		},
-		MaxIdleConns:        1024,
-		MaxIdleConnsPerHost: 256,
-		MaxConnsPerHost:     0,
-		IdleConnTimeout:     180 * time.Second,
-		DisableCompression:  true,
-		WriteBufferSize:     64 * 1024,
-		ReadBufferSize:      64 * 1024,
-		ForceAttemptHTTP2:   false,
-	}
-
-	s := &MuxSession{
-		tunnel:    tunnel,
-		isServer:  isServer,
-		resolver:  resolver,
-		onControl: onControl,
-		httpClient: &http.Client{
+	var httpClient *http.Client
+	if isServer || resolver != nil {
+		dialer := &net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 60 * time.Second,
+		}
+		transport := &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				if tc, ok := conn.(*net.TCPConn); ok {
+					_ = tc.SetNoDelay(true)
+					_ = tc.SetReadBuffer(256 * 1024)
+					_ = tc.SetWriteBuffer(256 * 1024)
+				}
+				return conn, nil
+			},
+			MaxIdleConns:        1024,
+			MaxIdleConnsPerHost: 256,
+			MaxConnsPerHost:     0,
+			IdleConnTimeout:     180 * time.Second,
+			DisableCompression:  true,
+			WriteBufferSize:     64 * 1024,
+			ReadBufferSize:      64 * 1024,
+			ForceAttemptHTTP2:   false,
+		}
+		httpClient = &http.Client{
 			Timeout:   0, // No fixed global timeout so SSE / long reports stream cleanly
 			Transport: transport,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}
+	}
+
+	s := &MuxSession{
+		tunnel:          tunnel,
+		isServer:        isServer,
+		resolver:        resolver,
+		onControl:       onControl,
+		httpClient:      httpClient,
 		rpcWaiters:      make(map[uint32]*rpcWaiter),
 		wsStreams:       make(map[uint32]*wsTunnelStream),
 		pingWaiters:     make(map[uint32]chan struct{}),
@@ -477,9 +484,13 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 	}
 
 	sid := s.allocStreamID()
+	chunkCap := 128
+	if isMobileMuxRuntime {
+		chunkCap = 16
+	}
 	waiter := &rpcWaiter{
 		hdrCh:   make(chan RPCResponseMeta, 1),
-		chunkCh: make(chan rpcChunk, 128),
+		chunkCh: make(chan rpcChunk, chunkCap),
 	}
 	s.rpcMu.Lock()
 	s.rpcWaiters[sid] = waiter
@@ -793,10 +804,14 @@ func (s *MuxSession) proxyWebSocketClient(w http.ResponseWriter, r *http.Request
 	}
 
 	sid := s.allocStreamID()
+	wsMsgCap := 2048
+	if isMobileMuxRuntime {
+		wsMsgCap = 128
+	}
 	wsStream := &wsTunnelStream{
 		id:     sid,
 		ackCh:  make(chan WSOpenAckMeta, 1),
-		msgCh:  make(chan wsFrameMsg, 2048),
+		msgCh:  make(chan wsFrameMsg, wsMsgCap),
 		doneCh: make(chan struct{}),
 	}
 	s.wsMu.Lock()
@@ -848,9 +863,13 @@ func (s *MuxSession) proxyWebSocketClient(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	wsBufSize := 64 * 1024
+	if isMobileMuxRuntime {
+		wsBufSize = 8 * 1024
+	}
 	upgrader := websocket.Upgrader{
-		ReadBufferSize:  64 * 1024,
-		WriteBufferSize: 64 * 1024,
+		ReadBufferSize:  wsBufSize,
+		WriteBufferSize: wsBufSize,
 		CheckOrigin:     func(req *http.Request) bool { return true },
 	}
 	if ack.Subprotocol != "" {
@@ -963,8 +982,12 @@ func (s *MuxSession) handleInboundWSOpen(sid uint32, payload []byte) {
 func (s *MuxSession) bridgeWebSocketPump(wsConn *websocket.Conn, stream *wsTunnelStream) {
 	if tc, ok := wsConn.UnderlyingConn().(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
-		_ = tc.SetReadBuffer(256 * 1024)
-		_ = tc.SetWriteBuffer(256 * 1024)
+		tcpBufSize := 256 * 1024
+		if isMobileMuxRuntime {
+			tcpBufSize = 32 * 1024
+		}
+		_ = tc.SetReadBuffer(tcpBufSize)
+		_ = tc.SetWriteBuffer(tcpBufSize)
 	}
 
 	var wsWriteMu sync.Mutex

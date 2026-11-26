@@ -142,12 +142,16 @@ const scheduleInitialHistoryRetry = (
     // Never fire background HTTP history retries while suspended; defer until
     // the app returns to foreground and re-verify entry/request ownership.
     if (!interactionLifecycle.isForeground()) {
+      retryEntry.historyRetryResumeUnsubscribe?.();
       const unsubscribe = registerInteractionLifecycleHandler((phase) => {
         if (phase !== 'resume' || !interactionLifecycle.isForeground()) {
           return;
         }
         unsubscribe();
         const resumedEntry = manager.entries.get(entry.key);
+        if (resumedEntry && resumedEntry.historyRetryResumeUnsubscribe === unsubscribe) {
+          resumedEntry.historyRetryResumeUnsubscribe = null;
+        }
         if (
           !resumedEntry ||
           resumedEntry.requestId !== requestId ||
@@ -162,6 +166,7 @@ const scheduleInitialHistoryRetry = (
         });
         runLoadHistory(manager, resumedEntry, limit, { isRetry: true });
       });
+      retryEntry.historyRetryResumeUnsubscribe = unsubscribe;
       return;
     }
 

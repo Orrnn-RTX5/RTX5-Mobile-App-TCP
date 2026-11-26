@@ -45,7 +45,7 @@ test('retained preview WebView keys every data transaction by broker, symbol, an
 test('preview replacement compares the complete candle series and keeps the WebView mounted', () => {
   assert.match(
     source,
-    /const previewDataSignature = useMemo\([\s\S]*JSON\.stringify\(\{[\s\S]*candles: previewCandles,[\s\S]*renkoBrickSize:/,
+    /const previewDataSignature = useMemo\([\s\S]*buildPreviewDataSignature\([\s\S]*previewCandles,[\s\S]*renkoBrickSize/,
   );
 
   assert.match(source, /lastRenderedDataSignatureRef\.current !== previewDataSignature/);

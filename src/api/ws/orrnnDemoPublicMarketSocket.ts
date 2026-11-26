@@ -74,9 +74,13 @@ export type { OrrnnDemoPublicCandleListener } from './publicMarketSocketCore';
 // ----------------------------------------------------------------------------
 
 export const orrnnDemoPublicMarketSocket = new PublicMarketSocketService({
-  // Start active when the app state is still unknown (empty) or when the app
-  // is on screen. In the background the service stays quiet.
-  initialActive: AppState.currentState == null || AppState.currentState === 'active',
+  // Start active when the app state is still unknown (empty), active, or on iOS
+  // transient 'inactive' (launch/banner/Face ID) matching subscribeVisibility below.
+  // In 'background' the service stays quiet.
+  initialActive:
+    AppState.currentState == null ||
+    AppState.currentState === 'active' ||
+    (Platform.OS === 'ios' && AppState.currentState === 'inactive'),
 
   // Answers "is the user a guest of the chosen broker?". It reads the user's
   // settings, and the answer is yes only when the user is NOT logged in AND

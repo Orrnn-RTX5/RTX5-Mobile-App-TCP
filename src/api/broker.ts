@@ -1814,8 +1814,20 @@ export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
   );
 }
 
+export interface GetBrokerDirectoryForBrokerOptions {
+  /**
+   * When true and the primary directory already contains the requested broker,
+   * return immediately without awaiting the secondary SuperAdmin logo fetch
+   * (warming the logo cache asynchronously in the background instead).
+   */
+  skipAdditionalLogos?: boolean;
+}
+
 /** Revalidates one broker without waiting for an unrelated optional directory. */
-export async function getBrokerDirectoryForBroker(brokerId: string): Promise<BrokerDirectoryResult> {
+export async function getBrokerDirectoryForBroker(
+  brokerId: string,
+  options?: GetBrokerDirectoryForBrokerOptions,
+): Promise<BrokerDirectoryResult> {
   if (!PUBLIC_BROKER_DIRECTORY_BASE_URL) {
     throw new BrokerConfigError(0, 'Broker directory is not configured for this release.');
   }
@@ -1840,14 +1852,28 @@ export async function getBrokerDirectoryForBroker(brokerId: string): Promise<Bro
       return primary;
     }
 
-    const additional = await additionalBrokerDirectoryReadCache.read(
-      ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
-      () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
-    ).catch(() => null);
+    if (options?.skipAdditionalLogos) {
+      void additionalBrokerDirectoryReadCache.read(
+        ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+        () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+      ).catch(() => null);
+      return primary;
+    }
+
+    // Never block single-broker validation / login commit on remote SuperAdmin logos.
+    // Apply already-cached logos synchronously when warm, otherwise warm in the background.
+    const cachedAdditional = additionalBrokerDirectoryReadCache.peek(ADDITIONAL_BROKER_DIRECTORY_BASE_URL);
+    if (!cachedAdditional) {
+      void additionalBrokerDirectoryReadCache.read(
+        ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
+        () => fetchAdditionalBrokerDirectoryAndLogos(ADDITIONAL_BROKER_DIRECTORY_BASE_URL),
+      ).catch(() => null);
+      return primary;
+    }
 
     return applySuperAdminBrokerLogosToDirectory(
       primary,
-      additional?.logos ?? EMPTY_SUPER_ADMIN_LOGOS,
+      cachedAdditional.logos ?? EMPTY_SUPER_ADMIN_LOGOS,
       ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
     );
   }

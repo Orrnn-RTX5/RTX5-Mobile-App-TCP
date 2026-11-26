@@ -24,6 +24,7 @@ import { normalizePriceDigits, resolveDecimalsFromPriceStep } from '../utils/pri
 
 // Import helper to derive the 10^-digits quote point from broker digits.
 import { derivePointFromDigits } from '../utils/pricePoint';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 /**
  * Normalized metadata DTO for a single trading instrument.
@@ -119,8 +120,21 @@ export interface InstrumentMetaDTO {
   sessions?: Array<[string, string]>;
 }
 
-// In-memory map storing normalized InstrumentMetaDTO objects keyed by `<sessionScope>:<symbolKey>`.
+// Bounded LRU map storing normalized InstrumentMetaDTO objects keyed by `<sessionScope>:<symbolKey>`.
+const MAX_INSTRUMENT_META_CACHE_ENTRIES = 600;
 const instrumentMetaCache = new Map<string, InstrumentMetaDTO>();
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning') {
+    instrumentMetaCache.clear();
+    return;
+  }
+  while (instrumentMetaCache.size > 200) {
+    const oldestKey = instrumentMetaCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    instrumentMetaCache.delete(oldestKey);
+  }
+});
 
 // Bootstrap, symbol discovery and metadata queries can consume the same parsed
 // response. Normalize it once without retaining response objects after their
@@ -516,15 +530,25 @@ const getScopedCacheKey = (scope: string | undefined, symbol: string) =>
  * Stores a normalized `InstrumentMetaDTO` in the in-memory cache under both its
  * exact quote symbol key and its uppercase normalized symbol key for the given session scope.
  */
+const setBoundedInstrumentMeta = (cacheKey: string, meta: InstrumentMetaDTO) => {
+  instrumentMetaCache.delete(cacheKey);
+  instrumentMetaCache.set(cacheKey, meta);
+  while (instrumentMetaCache.size > MAX_INSTRUMENT_META_CACHE_ENTRIES) {
+    const oldestKey = instrumentMetaCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    instrumentMetaCache.delete(oldestKey);
+  }
+};
+
 export const cacheInstrumentMeta = (meta: InstrumentMetaDTO, scope?: string) => {
   const exactKey = normalizeQuoteSymbolKey(meta.symbol);
   const normalizedKey = normalizeSymbol(meta.symbol);
   if (exactKey) {
-    instrumentMetaCache.set(getScopedCacheKey(scope, exactKey), meta);
+    setBoundedInstrumentMeta(getScopedCacheKey(scope, exactKey), meta);
   }
 
-  if (normalizedKey) {
-    instrumentMetaCache.set(getScopedCacheKey(scope, normalizedKey), meta);
+  if (normalizedKey && normalizedKey !== exactKey) {
+    setBoundedInstrumentMeta(getScopedCacheKey(scope, normalizedKey), meta);
   }
 };
 

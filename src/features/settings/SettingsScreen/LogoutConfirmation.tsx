@@ -25,9 +25,10 @@ import { getLogoutDialogLayout } from './logoutDialogLayout';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Public logout confirmation popup wrapper that computes safe-area dialog bounds when visible.
-export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
+export function LogoutConfirmation({ visible, T, isDark, onCancel, onConfirm }: {
   visible: boolean;
   T: ThemeColors;
+  isDark?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -37,19 +38,26 @@ export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
 
   return <PresentedLogoutConfirmation
     layout={getLogoutDialogLayout(width, height, fontScale, insets)}
-    T={T} onCancel={onCancel} onConfirm={onConfirm}
+    T={T} isDark={isDark} onCancel={onCancel} onConfirm={onConfirm}
   />;
 }
 
 // Inner dialog instance sized reactively to the live viewport layout.
-function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
+function PresentedLogoutConfirmation({ layout, T, isDark, onCancel, onConfirm }: {
   layout: ReturnType<typeof getLogoutDialogLayout>;
   T: ThemeColors;
+  isDark?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const { t } = useTranslation();
-  const isDark = T.bg !== '#F2F2F7';
+  // Prefer an explicit `isDark` prop, and fall back safely to light-palette tokens
+  // (`GLight.bg` = `#F2F4F8`, `GLight.glass2` = `#FFFFFF`) so light theme never
+  // mis-detects as dark on either Android or iOS.
+  const resolvedIsDark =
+    typeof isDark === 'boolean'
+      ? isDark
+      : T.bg !== '#F2F4F8' && T.bg !== '#F2F2F7' && T.glass2 !== '#FFFFFF';
 
   // Follow live viewport, safe-area, and Dynamic Type changes across rotation,
   // iPad Split View, Slide Over, and Stage Manager without remounting the modal.
@@ -141,7 +149,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
               width: frame.width,
               maxHeight: frame.maxHeight,
               backgroundColor: T.glass2,
-              borderColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.09)',
+              borderColor: resolvedIsDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.09)',
             },
           ]}
         >
@@ -170,7 +178,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
               accessible={false}
               style={[
                 styles.divider,
-                { backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)' },
+                { backgroundColor: resolvedIsDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)' },
               ]}
             />
             <View style={[styles.actions, frame.stackActions && styles.actionsStacked]}>
@@ -183,10 +191,10 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
                   styles.button,
                   !frame.stackActions && styles.buttonInline,
                   {
-                    borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)',
+                    borderColor: resolvedIsDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)',
                     backgroundColor: pressed
-                      ? T.inputBg
-                      : (isDark ? '#2A2A2D' : '#F1F5F9'),
+                      ? (resolvedIsDark ? T.inputBg : '#E2E8F0')
+                      : (resolvedIsDark ? '#2A2A2D' : '#F1F5F9'),
                   },
                   pressed && styles.pressed,
                 ]}

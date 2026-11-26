@@ -262,6 +262,7 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
       };
     },
     enabled,
+    structuralSharing: false,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
     refetchOnMount: options.refetchOnMount,
     staleTime: options.staleTime ?? 15_000,
@@ -320,6 +321,7 @@ export function useChartDealsQuery(
       },
     ),
     enabled,
+    structuralSharing: false,
     refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
@@ -358,6 +360,7 @@ export function useDealsQuery(
       () => fetchAccountDealsWithLoginFallback(login, from, to),
     ),
     enabled,
+    structuralSharing: false,
     refetchInterval: resolvePollingRefetchInterval(enabled, 5000, options.refetchInterval),
     refetchOnMount: options.refetchOnMount,
     staleTime: options.staleTime,

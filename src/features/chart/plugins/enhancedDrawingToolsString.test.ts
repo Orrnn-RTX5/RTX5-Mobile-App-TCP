@@ -3824,6 +3824,56 @@ test('Empty-chart double tap stays silent while no drawings exist', () => {
   assert.equal(quickRequests.length, 0);
 });
 
+// Double-tap on empty chart space must stay silent when drawings exist in storage
+// but none are visible (all hidden globally or individually) or after clearing all drawings.
+test('Empty-chart double tap stays silent when all drawings are hidden or cleared', () => {
+  const harness = createFakeChartEnvironment({ touch: true });
+
+  harness.manager.setActiveTool('horizontalLine');
+  harness.touchStart(35, 90);
+  harness.touchEnd(35, 90);
+  harness.manager.setActiveTool('none');
+
+  const quickRequests = () =>
+    harness.messages.filter((message) => message.type === 'DRAWING_QUICK_ACTIONS_REQUEST');
+
+  // Hide all drawings -> double-tap must NOT request quick actions.
+  harness.manager.setDrawingsHidden(true);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  assert.equal(quickRequests().length, 0);
+
+  // Show drawings again -> double-tap opens quick actions with visibleDrawingCount === 1.
+  harness.manager.setDrawingsHidden(false);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  assert.equal(quickRequests().length, 1);
+  assert.equal(quickRequests()[0].visibleDrawingCount, 1);
+
+  // Individually hide the only drawing -> double-tap must NOT request quick actions.
+  harness.touchStart(35, 90);
+  harness.touchEnd(35, 90);
+  harness.manager.setSelectedDrawingHidden(true);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  assert.equal(quickRequests().length, 1);
+
+  // Restore visibility then clear all drawings -> double-tap must NOT request quick actions.
+  harness.manager.setDrawingsHidden(false);
+  harness.manager.removeAllDrawings();
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  harness.touchStart(300, 300);
+  harness.touchEnd(300, 300);
+  assert.equal(quickRequests().length, 1);
+});
+
 // On a phone, the manager adds exactly one listener of each kind (click, move and the four touch
 // events). Switching tools many times keeps exactly one of each, and removing the manager removes
 // them all.

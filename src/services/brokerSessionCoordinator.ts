@@ -84,6 +84,10 @@ import { resetInstrumentMetaCache } from '../api/instrumentMeta';
 import { resetAcceptedMarketOrderSymbolCache } from '../api/orders/placeMarketOrder';
 import { resetAcceptedPendingOrderSymbolCache } from '../api/orders/placePendingOrder';
 import { resetOrderCommandRealtimeCache } from '../api/orders/orderCommands';
+import { clearSuperAdminBrokerLogoCache } from '../api/superAdminBrokerLogos';
+import { clearEconomicCalendarCache } from '../api/economicCalendar';
+import { resetPendingOrdersSessionState } from '../state/pendingOrdersState';
+import { clearOrderLatencyTelemetry } from '../state/orderLatencyTelemetry';
 
 // Query keys/namespaces for session-independent public data (broker list and public demo market) preserved across teardown.
 import { BROKER_SERVERS_KEY } from '../query/broker';
@@ -365,6 +369,10 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   resetAcceptedPendingOrderSymbolCache();
   resetOrderCommandRealtimeCache();
   resetPersistedCandleCacheSession();
+  resetPendingOrdersSessionState();
+  clearSuperAdminBrokerLogoCache();
+  clearOrderLatencyTelemetry();
+  clearEconomicCalendarCache();
 
   // Clear live account metrics displayed in the UI header.
   useLiveAccountState.getState().resetMetrics();
@@ -724,12 +732,14 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
     // Retry transient network/directory fetch failures before failing closed so the user
     // is not logged out unnecessarily on cold relaunch.
     try {
-      const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [400, 1200] as const;
+      const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [80, 250, 800] as const;
       let directory: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>> | null = null;
       let lastDirectoryError: unknown = null;
       for (let attempt = 0; attempt <= DIRECTORY_RESTORE_RETRY_DELAYS_MS.length; attempt++) {
         try {
-          directory = await getBrokerDirectoryForBroker(manifest.brokerId);
+          directory = await getBrokerDirectoryForBroker(manifest.brokerId, {
+            skipAdditionalLogos: true,
+          });
           break;
         } catch (err) {
           lastDirectoryError = err;

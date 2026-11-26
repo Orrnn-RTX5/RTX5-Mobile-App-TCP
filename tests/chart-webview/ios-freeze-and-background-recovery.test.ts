@@ -229,7 +229,7 @@ test('all iPhone models (SE, mini, base, Plus, Pro, Pro Max, Display Zoom, lands
   assert.match(pluginSource, /UIApplicationDidReceiveMemoryWarningNotification/);
   assert.match(pluginSource, /finishBgTaskOnMain/);
   assert.match(pluginSource, /_Rtx5TrimMobileBridgeMemory/);
-  assert.match(mainGo, /debug\.SetMemoryLimit\(48 << 20\)/);
+  assert.match(mainGo, /debug\.SetMemoryLimit\(24 << 20\)/);
   assert.match(iosBridgeGo, /func Rtx5TrimMobileBridgeMemory\(\)/);
   assert.match(clientGo, /func TrimMobileBridgeMemory\(\)/);
   assert.match(clientGo, /dirRefreshInterval = 60 \* time\.Second/);

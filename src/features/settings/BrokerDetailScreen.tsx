@@ -72,7 +72,8 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { useSavedAccounts, setSavedAccountPassword } from '../../state/savedAccounts';
 import { isLoginRequestAbortedError, loginAPI } from '../../api/auth';
 
-import { getBrokerConfig, type BrokerServer } from '../../api/broker';
+import { getBrokerConfig, switchTcpBroker, type BrokerServer } from '../../api/broker';
+import { clearLegacyAuthSessionCredentials } from '../../state/brokerSessionStorage';
 import {
   isBrokerServerUrlForApiBase,
   normalizeBrokerServerUrl,
@@ -700,6 +701,25 @@ function BrokerDetailInteractiveContent({
       return matchingOption ?? current;
     });
   }, [serverOptions]);
+
+  // Pre-warm the local Binary TCP bridge for the selected broker while the user enters
+  // credentials so pressing Login skips the cold TCP switch and tunnel redial wait.
+  useEffect(() => {
+    const brokerId = selectedServer.brokerId.trim();
+    const tcpAddr = selectedServer.endpoints?.tcpAddr;
+    if (!brokerId && !tcpAddr) return;
+    void switchTcpBroker({
+      brokerId,
+      name: selectedServer.brokerName || selectedServer.label,
+      tcpAddr,
+    });
+  }, [selectedServer.brokerId, selectedServer.brokerName, selectedServer.label, selectedServer.endpoints?.tcpAddr]);
+
+  // Pre-scrub any retired legacy SecureStore keys while the login screen is open so iOS
+  // Keychain does not serialize 7 redundant SecItemDelete XPC calls during login commit.
+  useEffect(() => {
+    void clearLegacyAuthSessionCredentials().catch(() => undefined);
+  }, []);
 
   // Lazy-load any previously saved login on first focus so returning users
   // see their credentials pre-filled (mirrors the standalone /login screen).

@@ -183,6 +183,9 @@ export function decodeBinaryTradeEvent(payload: Uint8Array): DecodedBinaryTradeE
   });
 }
 
+const MAX_ACCUM_CAPACITY = 4 * 1024 * 1024;
+const SHRINK_THRESHOLD_CAPACITY = INITIAL_ACCUM_CAPACITY * 2;
+
 export function createBinaryStreamAccumulator(): BinaryStreamAccumulator {
   return {
     buf: new Uint8Array(INITIAL_ACCUM_CAPACITY),
@@ -202,10 +205,23 @@ export function parseBinaryStreamTradeEvents(
     return [];
   }
 
-  const required = state.len + chunk.byteLength;
+  let required = state.len + chunk.byteLength;
+  if (required > MAX_ACCUM_CAPACITY) {
+    // Hard safety cap: drop corrupted/unbounded backlog instead of growing heap without limit.
+    state.len = 0;
+    if (state.buf.byteLength > INITIAL_ACCUM_CAPACITY) {
+      state.buf = new Uint8Array(INITIAL_ACCUM_CAPACITY);
+    }
+    if (chunk.byteLength > MAX_ACCUM_CAPACITY) {
+      return [];
+    }
+    required = chunk.byteLength;
+  }
+
   if (required > state.buf.byteLength) {
     let nextCap = Math.max(INITIAL_ACCUM_CAPACITY, state.buf.byteLength * 2);
     while (nextCap < required) nextCap *= 2;
+    nextCap = Math.min(nextCap, MAX_ACCUM_CAPACITY);
     const grown = new Uint8Array(nextCap);
     if (state.len > 0) {
       grown.set(state.buf.subarray(0, state.len), 0);
@@ -247,6 +263,11 @@ export function parseBinaryStreamTradeEvents(
     }
 
     state.len = remaining;
+  }
+
+  // Reclaim temporary burst capacity once the accumulator drains.
+  if (state.len === 0 && state.buf.byteLength > SHRINK_THRESHOLD_CAPACITY) {
+    state.buf = new Uint8Array(INITIAL_ACCUM_CAPACITY);
   }
 
   return events;

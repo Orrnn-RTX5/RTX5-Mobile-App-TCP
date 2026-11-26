@@ -36,6 +36,16 @@ const IOS_SECURE_STORE_WRITE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
+// In-memory cache of keys already confirmed absent in native SecureStore during this process.
+// Avoids repeating 7+ serialized iOS Keychain `securityd` XPC delete calls for retired legacy keys
+// on every login or account switch. Any write clears the key from this set immediately.
+const knownAbsentSecureKeys = new Set<string>();
+
+// Test-only helper to clear the absent-key cache between isolated unit tests.
+export const __resetKnownAbsentSecureKeysForTests = (): void => {
+  knownAbsentSecureKeys.clear();
+};
+
 // Guards against calling secure credential storage on web where hardware keystore is unavailable.
 const assertNativeSecureStorage = (): void => {
   if (Platform.OS === 'web') {
@@ -46,6 +56,7 @@ const assertNativeSecureStorage = (): void => {
 // Encrypts and writes `value` under `key` in native SecureStore.
 export const setSecureItemAsync = async (key: string, value: string): Promise<void> => {
   assertNativeSecureStorage();
+  knownAbsentSecureKeys.delete(key);
   await SecureStore.setItemAsync(
     key,
     value,
@@ -57,7 +68,13 @@ export const setSecureItemAsync = async (key: string, value: string): Promise<vo
 export const getSecureItemAsync = async (key: string, throwOnError = false): Promise<string | null> => {
   try {
     assertNativeSecureStorage();
-    return await SecureStore.getItemAsync(key);
+    const value = await SecureStore.getItemAsync(key);
+    if (value === null) {
+      knownAbsentSecureKeys.add(key);
+    } else {
+      knownAbsentSecureKeys.delete(key);
+    }
+    return value;
   } catch (error) {
     // Web has no secure store by design (expected); a native read failure is not.
     if (Platform.OS !== 'web') {
@@ -72,5 +89,9 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
 // Deletes the secret stored under `key` from native SecureStore.
 export const removeSecureItemAsync = async (key: string): Promise<void> => {
   assertNativeSecureStorage();
+  if (knownAbsentSecureKeys.has(key)) {
+    return;
+  }
   await SecureStore.deleteItemAsync(key);
+  knownAbsentSecureKeys.add(key);
 };

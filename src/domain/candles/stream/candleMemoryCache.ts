@@ -21,6 +21,7 @@ import {
   MAX_CANDLE_CACHE_ENTRIES,
   MAX_CANDLE_SERIES_LENGTH,
 } from '../core/candles';
+import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
 
 // Internal record stored for each cached (symbol, timeframe) chart series.
 type CacheEntry = {
@@ -28,6 +29,14 @@ type CacheEntry = {
   candles: Candle[];
   updatedAt: number;
 };
+
+// WeakSet tracking candle arrays already verified by `sanitizeCandlesForChart` so
+// 60Hz live commits skip a duplicate O(N) sanitization pass when writing to RAM cache.
+const preSanitizedCandleArrays = new WeakSet<readonly Candle[]>();
+
+export function markCandlesPreSanitized(candles: readonly Candle[]): void {
+  preSanitizedCandleArrays.add(candles);
+}
 
 // Bounded in-RAM LRU cache storing sanitized candle series per (symbol, timeframe).
 export class CandleMemoryCache {
@@ -58,7 +67,11 @@ export class CandleMemoryCache {
   // and evicts the least-recently-used chart if the cache exceeds `maxEntries`.
   set(symbol: string, timeframe: string, candles: readonly Candle[]): Candle[] {
     const key = createCandleStreamKey(symbol, timeframe);
-    const safeCandles = sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
+    const safeCandles = preSanitizedCandleArrays.has(candles)
+      ? (candles.length > this.maxCandlesPerEntry
+          ? candles.slice(-this.maxCandlesPerEntry)
+          : (candles as Candle[]))
+      : sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
     this.entries.set(key, {
       key,
       candles: safeCandles,
@@ -68,6 +81,47 @@ export class CandleMemoryCache {
     this.trim();
 
     return safeCandles;
+  }
+
+  // Fast path for callers (such as `LiveCandleStreamManager.commit`) that have
+  // already sanitized and capped the candle array, avoiding duplicate O(N) scans
+  // and object allocations on every live tick.
+  setSanitized(symbol: string, timeframe: string, sanitizedCandles: readonly Candle[]): Candle[] {
+    const key = createCandleStreamKey(symbol, timeframe);
+    const stored = sanitizedCandles.length > this.maxCandlesPerEntry
+      ? sanitizedCandles.slice(-this.maxCandlesPerEntry)
+      : (sanitizedCandles as Candle[]);
+    this.entries.set(key, {
+      key,
+      candles: stored,
+      updatedAt: this.nextUpdatedAt(),
+    });
+
+    this.trim();
+
+    return stored;
+  }
+
+  // Drops older cached contexts under OS memory pressure or backgrounding while
+  // preserving the `maxKeep` most recently used charts for instant resume.
+  trimToRecent(maxKeep = 2): void {
+    const limit = Math.max(0, maxKeep);
+    if (this.entries.size <= limit) {
+      return;
+    }
+
+    if (limit === 0) {
+      this.entries.clear();
+      return;
+    }
+
+    const ordered = Array.from(this.entries.values()).sort((left, right) => right.updatedAt - left.updatedAt);
+    const keep = new Set(ordered.slice(0, limit).map((entry) => entry.key));
+    for (const key of this.entries.keys()) {
+      if (!keep.has(key)) {
+        this.entries.delete(key);
+      }
+    }
   }
 
   // Removes one (symbol, timeframe) series from RAM (for example after a forced refresh).
@@ -105,3 +159,7 @@ export class CandleMemoryCache {
 
 // Shared singleton instance used across chart prefetching and live streams.
 export const candleMemoryCache = new CandleMemoryCache();
+
+registerMemoryPressureListener((reason) => {
+  candleMemoryCache.trimToRecent(reason === 'memoryWarning' ? 1 : 2);
+});

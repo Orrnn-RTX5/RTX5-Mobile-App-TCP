@@ -186,6 +186,7 @@ import {
 // do after some silence, and whether the market is open for our symbols.
 import {
   QUOTE_WS_SILENT_RECONNECT_MS,
+  QUOTE_WS_SILENT_STALE_MS,
   decideQuoteSocketSilenceAction,
   isMarketOpenForSymbols,
 } from './quoteSocketFailurePolicy';
@@ -292,10 +293,14 @@ const QUOTE_WS_RECONNECT_COOLDOWN_MS = 10_000;
 // How often the watchdog timer checks the socket for silence (3 seconds).
 // Watchdog (contract v3): 8 s silence => prices stale, socket kept open;
 // 60 s silence while /market/status shows the market open => reconnect.
+// On iOS, half-open TCP/WebSocket connections frequently stay in readyState=OPEN
+// without emitting onclose/onerror across transient overlays or network handoffs,
+// so verify market-open and reconnect after 15 s of silence on iOS.
 // Dead sockets are detected through onclose/onerror. No app-level ping is
 // sent: /ws/feed answers {"type":"ping"} with an unsupported_request error and
 // the server's own protocol pings are answered by React Native.
 const QUOTE_WS_WATCHDOG_INTERVAL_MS = 3_000;
+const IOS_QUOTE_WS_SILENT_RECONNECT_MS = 15_000;
 
 // How long a reconnect waits by default while the user is busy with a screen
 // animation (2.5 seconds). A new socket costs work on the main thread.
@@ -631,18 +636,25 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // The last accepted tick of each symbol. A new tick must be newer.
   private readonly lastAcceptedTickBySymbol = new Map<string, QuoteOrderCursor>();
 
-  // True while the app is on screen. Treat cold-start null/unknown states as active
-  // so initial subscriptions never stall before AppState settles.
+  // True while the app is on screen. Treat cold-start null/unknown states (and
+  // iOS transient 'inactive' launch/FaceID/banner states) as active so initial
+  // quote/candle subscriptions never deadlock on iOS before AppState settles.
   private isAppActive =
     AppState.currentState == null ||
     AppState.currentState === 'unknown' ||
-    AppState.currentState === 'active';
+    AppState.currentState === 'active' ||
+    (Platform.OS === 'ios' && AppState.currentState === 'inactive');
 
   // The clock time when the socket opened. Zero means "not open".
   private connectedAt = 0;
 
   // How many valid ticks arrived since the socket opened.
   private acceptedTicksSinceOpen = 0;
+
+  // Timestamp of the last fresh non-stale/non-degraded tick received across ANY
+  // subscribed symbol on this socket. Prevents one quiet/closed watchlist symbol
+  // with `stale: true` from poisoning global feed health while live symbols stream.
+  private lastFreshAcceptableTickAt = 0;
 
   // -------------------------------------------------------------------------
   // SECTION 5.2: START-UP (the constructor and its two listeners)
@@ -687,8 +699,16 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       }
 
       // If iOS returned from a brief 'inactive' overlay while the socket stayed
-      // open and healthy, avoid tearing down a live stream needlessly.
-      if (wasAppActive && this.ws?.readyState === WebSocket.OPEN) {
+      // open and is still receiving fresh frames, avoid tearing down a live stream.
+      // If the socket went silent (>8s) or was already marked stale during the
+      // transition, fall through to reconnect immediately so live data recovers.
+      const silentForOnResume = this.lastMessageAt > 0 ? Date.now() - this.lastMessageAt : 0;
+      if (
+        wasAppActive &&
+        this.ws?.readyState === WebSocket.OPEN &&
+        !this.silenceStaleReported &&
+        silentForOnResume <= QUOTE_WS_SILENT_STALE_MS
+      ) {
         return;
       }
 
@@ -1209,15 +1229,34 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.lastAcceptedTickBySymbol.set(symbol, result.cursor);
 
     // Tell the feed health state that a valid tick arrived, with its prices
-    // and its own stale and degraded flags from the server.
-    reportFeedLocalTick(identity, {
-      receivedAt,
-      bid: update.bid,
-      ask: update.ask,
-      transport: 'websocket',
-      stale: update.stale,
-      degraded: update.degraded,
-    });
+    // and its own stale and degraded flags from the server. If another symbol
+    // on the same socket just delivered a fresh acceptable tick (<4s ago), do
+    // not let one closed/illiquid watchlist symbol's `stale: true` flag poison
+    // session-wide feed health into "Stale Data".
+    const tickIsFreshAcceptable = update.stale !== true && update.degraded !== true;
+    if (tickIsFreshAcceptable) {
+      this.lastFreshAcceptableTickAt = receivedAt;
+      reportFeedLocalTick(identity, {
+        receivedAt,
+        bid: update.bid,
+        ask: update.ask,
+        transport: 'websocket',
+        stale: update.stale,
+        degraded: update.degraded,
+      });
+    } else if (
+      this.lastFreshAcceptableTickAt === 0 ||
+      receivedAt - this.lastFreshAcceptableTickAt > 4_000
+    ) {
+      reportFeedLocalTick(identity, {
+        receivedAt,
+        bid: update.bid,
+        ask: update.ask,
+        transport: 'websocket',
+        stale: update.stale,
+        degraded: update.degraded,
+      });
+    }
 
     // Count one more valid tick on this socket.
     this.acceptedTicksSinceOpen += 1;
@@ -1502,6 +1541,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // Both are needed to decide later that the socket is really healthy.
         this.connectedAt = Date.now();
         this.acceptedTicksSinceOpen = 0;
+        this.lastFreshAcceptableTickAt = 0;
 
         // Start the silence clock now, as if a message just arrived.
         this.lastMessageAt = Date.now();
@@ -1790,6 +1830,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Reset the "healthy connection" measurements.
     this.connectedAt = 0;
     this.acceptedTicksSinceOpen = 0;
+    this.lastFreshAcceptableTickAt = 0;
 
     // Close the socket.
     this.teardownSocket();
@@ -1854,8 +1895,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       }
 
       // Very long silence: check if the market is open before doing more.
-      if (action === 'check_market_then_reconnect') {
-        this.checkMarketThenReconnectAfterSilence(now);
+      // On iOS, check and recover half-open sockets at 15s (instead of waiting 60s)
+      // when /market/status confirms the market is open.
+      const silentReconnectWindowMs =
+        Platform.OS === 'ios' ? IOS_QUOTE_WS_SILENT_RECONNECT_MS : QUOTE_WS_SILENT_RECONNECT_MS;
+      if (
+        action === 'check_market_then_reconnect' ||
+        (Platform.OS === 'ios' && silentFor >= IOS_QUOTE_WS_SILENT_RECONNECT_MS)
+      ) {
+        this.checkMarketThenReconnectAfterSilence(now, silentReconnectWindowMs);
       }
     }, QUOTE_WS_WATCHDOG_INTERVAL_MS);
   }
@@ -1863,17 +1911,21 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // Runs after a very long silence. Asks the server for the market status
   // and rebuilds the socket only when the market is (or may be) open.
   /**
-   * QUOTE_WS_SILENT_RECONNECT_MS without any frame: reconnect only when
-   * /market/status shows a subscribed symbol open (unknown counts as open).
-   * The feed status endpoint is probed at the same moment for diagnostics
-   * only; its verdict never stops or restarts the socket.
+   * QUOTE_WS_SILENT_RECONNECT_MS (or IOS_QUOTE_WS_SILENT_RECONNECT_MS on iOS)
+   * without any frame: reconnect only when /market/status shows a subscribed
+   * symbol open (unknown counts as open). The feed status endpoint is probed at
+   * the same moment for diagnostics only; its verdict never stops or restarts
+   * the socket.
    */
-  private checkMarketThenReconnectAfterSilence(now: number): void {
+  private checkMarketThenReconnectAfterSilence(
+    now: number,
+    silentReconnectWindowMs: number = QUOTE_WS_SILENT_RECONNECT_MS,
+  ): void {
     // Do not start a second check while one is running, and do not check
     // again before another full silence window has passed since the last one.
     if (
       this.silenceCheckInFlight ||
-      (this.lastSilenceCheckAt > 0 && now - this.lastSilenceCheckAt < QUOTE_WS_SILENT_RECONNECT_MS)
+      (this.lastSilenceCheckAt > 0 && now - this.lastSilenceCheckAt < silentReconnectWindowMs)
     ) {
       return;
     }
@@ -1917,7 +1969,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         if (
           this.ws !== socket ||
           !isActiveBrokerSessionOwnerStampCurrent(owner) ||
-          Date.now() - this.lastMessageAt < QUOTE_WS_SILENT_RECONNECT_MS
+          Date.now() - this.lastMessageAt < silentReconnectWindowMs
         ) {
           return;
         }
@@ -1932,7 +1984,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // Write a developer note.
         if (shouldLogQuotesWsLifecycle()) {
           console.log(
-            `[Quotes WS] No frames for ${Math.round(QUOTE_WS_SILENT_RECONNECT_MS / 1000)}s while the market is open. Reconnecting.`,
+            `[Quotes WS] No frames for ${Math.round(silentReconnectWindowMs / 1000)}s while the market is open. Reconnecting.`,
           );
         }
 

@@ -56,6 +56,9 @@ import { bindNativeQueryFocus } from './nativeQueryFocus';
 
 // Lifecycle helper that resets stuck UI touch/press states when the app blurs, backgrounds, or resumes.
 import { bindNativeInteractionLifecycle } from '../../utils/interactionLifecycle';
+import { clearEconomicCalendarCache } from '../../api/economicCalendar';
+import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
+import { dispatchMemoryPressureTrim, type MemoryPressureReason } from '../../utils/memoryPressure';
 
 // Floating top UI alert banner that shows triggered/cancelled pending order notifications.
 import { PendingOrderEventBanner } from '../../ui/components/PendingOrderEventBanner';
@@ -251,8 +254,9 @@ export const appQueryClient = new QueryClient({
       // Keep fetched data fresh for 5 seconds so quick tab/screen switches reuse cached data.
       staleTime: 5_000,
 
-      // Retain unused query cache entries in memory for 10 minutes before garbage collection.
-      gcTime: 10 * 60_000,
+      // Retain unused query cache entries in memory for 3 minutes before garbage collection
+      // so large historical/candle payloads do not linger across tab switches on mobile devices.
+      gcTime: 3 * 60_000,
 
       // Use the status-aware retry rule defined above.
       retry: shouldRetryQuery,
@@ -309,33 +313,91 @@ export function AppProviders({ children }: PropsWithChildren) {
       };
     }
 
-    // On iOS, proactively shed inactive candle/history query caches when the OS
+    const isHeavyMemoryQueryHead = (head: unknown): boolean =>
+      head === 'candles' ||
+      head === 'deals' ||
+      head === 'accountDeals' ||
+      head === 'positionHistory' ||
+      head === 'ordersByLogin' ||
+      head === 'accountOrders' ||
+      head === 'equityHistory' ||
+      head === 'transactions' ||
+      head === 'history' ||
+      head === 'orders' ||
+      head === 'market' ||
+      head === 'instrument' ||
+      head === 'alerts';
+
+    const trimInactiveQueryCaches = (reason: MemoryPressureReason) => {
+      try {
+        appQueryClient.removeQueries({
+          type: 'inactive',
+          predicate: (query) => {
+            const head = query.queryKey[0];
+            return (
+              head === 'candles' ||
+              head === 'deals' ||
+              head === 'accountDeals' ||
+              head === 'positionHistory' ||
+              head === 'ordersByLogin' ||
+              head === 'accountOrders' ||
+              head === 'equityHistory' ||
+              head === 'transactions' ||
+              head === 'history' ||
+              head === 'orders' ||
+              head === 'market' ||
+              head === 'instrument' ||
+              head === 'alerts'
+            );
+          },
+        });
+      } catch {
+        // Best-effort memory trimming must never throw.
+      }
+      if (reason === 'memoryWarning') {
+        clearEconomicCalendarCache();
+      }
+      dispatchMemoryPressureTrim(reason);
+    };
+
+    // On iOS, proactively shed inactive caches + hidden retained trees when the OS
     // raises a memory warning so Jetsam is far less likely to terminate the app.
     const memoryWarningSubscription = Platform.OS === 'ios'
       ? AppState.addEventListener('memoryWarning', () => {
+        trimInactiveQueryCaches('memoryWarning');
+      })
+      : null;
+
+    // On both iOS and Android, trim non-essential caches and hidden retained hosts when entering
+    // true background so dirty RAM drops immediately instead of triggering OS background kills.
+    const backgroundTrimSubscription = Platform.OS !== 'web'
+      ? AppState.addEventListener('change', (state) => {
+        if (state === 'background') {
+          trimInactiveQueryCaches('background');
+        }
+      })
+      : null;
+
+    // Periodic foreground idle sweep: every 90s while active, prune inactive stale heavy queries
+    // (>90s old, zero active observers) and trim excess symbol candle caches so long 1-2h sessions
+    // stay flat in RAM with zero visible impact or latency penalty.
+    const foregroundIdleSweepInterval = Platform.OS !== 'web'
+      ? setInterval(() => {
+        if (AppState.currentState !== 'active') return;
+        const staleCutoffMs = Date.now() - 90_000;
         try {
           appQueryClient.removeQueries({
             type: 'inactive',
-            predicate: (query) => {
-              const head = query.queryKey[0];
-              return (
-                head === 'candles' ||
-                head === 'deals' ||
-                head === 'accountDeals' ||
-                head === 'positionHistory' ||
-                head === 'ordersByLogin' ||
-                head === 'accountOrders' ||
-                head === 'equityHistory' ||
-                head === 'transactions' ||
-                head === 'history' ||
-                head === 'orders'
-              );
-            },
+            predicate: (query) =>
+              isHeavyMemoryQueryHead(query.queryKey[0]) &&
+              query.state.dataUpdatedAt > 0 &&
+              query.state.dataUpdatedAt < staleCutoffMs,
           });
+          candleMemoryCache.trimToRecent(6);
         } catch {
-          // Best-effort memory trimming must never throw.
+          // Best-effort foreground housekeeping must never throw.
         }
-      })
+      }, 90_000)
       : null;
 
     // Clean up native listeners and any queued scroll query callbacks when unmounting.
@@ -344,6 +406,10 @@ export function AppProviders({ children }: PropsWithChildren) {
       unbindQueryFocus();
       unbindOnlineManager();
       memoryWarningSubscription?.remove();
+      backgroundTrimSubscription?.remove();
+      if (foregroundIdleSweepInterval !== null) {
+        clearInterval(foregroundIdleSweepInterval);
+      }
       resetPendingIosScrollQueryCallbacks();
     };
   }, []);

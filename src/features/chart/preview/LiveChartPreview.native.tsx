@@ -77,6 +77,7 @@ import { useLiveCandles } from '../../../domain/candles/hooks/useLiveCandles';
 import { ChartColorsConfig, ChartDisplaySettings } from '../../../state/userPreferences';
 import { useInstrumentMeta } from '../../../query/instruments';
 import { useAppForeground } from '../../../hooks/useAppForeground';
+import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
 import { isIosScrollPaused } from '../../../utils/iosScrollPauseState';
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../../dev/devRefreshKey';
@@ -123,6 +124,7 @@ import {
   CHART_BEARISH_CANDLE_RENDER_OPACITY,
   CHART_CANDLE_RENDER_OPACITY,
   CHART_DEFAULT_TIME_SCALE_BAR_SPACING,
+  CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
   CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
   CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET,
   CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
@@ -150,6 +152,7 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
         allowsLinkPreview: false,
         textInteractionEnabled: false,
         dataDetectorTypes: ['none'],
+        incognito: true,
       }
     : undefined;
 
@@ -158,20 +161,23 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
 // Built lazily on first preview mount so importing the module does not pin a ~550KB HTML
 // string in RAM before a split chart or settings preview is ever opened.
 let cachedPreviewHtml: string | null = null;
-function getPreviewHtml(): string {
-  if (cachedPreviewHtml !== null) {
-    return cachedPreviewHtml;
-  }
-  cachedPreviewHtml = `
+let cachedLightweightPreviewHtml: string | null = null;
+registerMemoryPressureListener(() => {
+  cachedPreviewHtml = null;
+  cachedLightweightPreviewHtml = null;
+});
+function buildPreviewHtml(includeDrawingTools: boolean): string {
+  return `
 <!DOCTYPE html>
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <script>(function(){try{var d=window.devicePixelRatio;if(typeof d==='number'&&d>2){Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:function(){return 2;}});}}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
     <script>${RTX5_CUSTOM_VOLUME_SERIES_WEBVIEW_JS}</script>
-    <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
+    ${includeDrawingTools ? `<script>${ENHANCED_DRAWING_TOOLS_JS}</script>` : ''}
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; touch-action: none !important; user-select: none; -webkit-user-select: none; }
       html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: none !important; user-select: none; -webkit-user-select: none; }
@@ -379,7 +385,21 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           return;
         }
         data.push(tick);
+        if (data.length > 1500) {
+          data.splice(0, data.length - 1200);
+        }
       }
+
+      window.trimPreviewMemoryForBackground = function() {
+        try {
+          if (typeof resetPaneTapPairing === 'function') {
+            resetPaneTapPairing();
+          }
+          if (Array.isArray(window._lastChartData) && window._lastChartData.length > 600) {
+            window._lastChartData.splice(0, window._lastChartData.length - 600);
+          }
+        } catch (_trimErr) {}
+      };
 
       function setVolumeSeriesData(data) {
         if (!volumeSeries) return;
@@ -1151,7 +1171,22 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 </body>
 </html>
 `;
+}
+
+function getPreviewHtml(): string {
+  if (cachedPreviewHtml !== null) {
+    return cachedPreviewHtml;
+  }
+  cachedPreviewHtml = buildPreviewHtml(true);
   return cachedPreviewHtml;
+}
+
+function getLightweightPreviewHtml(): string {
+  if (cachedLightweightPreviewHtml !== null) {
+    return cachedLightweightPreviewHtml;
+  }
+  cachedLightweightPreviewHtml = buildPreviewHtml(false);
+  return cachedLightweightPreviewHtml;
 }
 
 // A key for the WebView. During development it changes when the HTML text changes, so a code
@@ -1205,6 +1240,36 @@ export type PreviewOverlayPriceLine = Readonly<{
  * command such as "scroll to last bar". overlayPriceLines: trade lines. onLatestCandleChange /
  * onVisibleCandleCountChange: report the newest candle and how many candles are visible.
  */
+// Fast allocation-free numeric fingerprint covering every bar in the preview candle series
+// plus the Renko brick size. Replaces per-tick `JSON.stringify({ candles })` which allocated
+// 100-300KB temporary strings on every tick while still catching any historical or live bar edit.
+function buildPreviewDataSignature(
+  candles: readonly PreviewSourceCandle[],
+  renkoBrickSize: number | null | undefined,
+): string {
+  const len = candles.length;
+  let h1 = 2166136261 >>> 0;
+  let h2 = 0x9e3779b9 >>> 0;
+  for (let i = 0; i < len; i += 1) {
+    const c = candles[i];
+    const t = Math.trunc(c.time) | 0;
+    const o = Math.round(c.open * 1e5) | 0;
+    const hi = Math.round(c.high * 1e5) | 0;
+    const lo = Math.round(c.low * 1e5) | 0;
+    const cl = Math.round(c.close * 1e5) | 0;
+    const v = Math.round((c.volume ?? 0) * 1e2) | 0;
+    h1 = Math.imul(h1 ^ t, 16777619) >>> 0;
+    h1 = Math.imul(h1 ^ o, 16777619) >>> 0;
+    h1 = Math.imul(h1 ^ hi, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ lo, 2246822519) >>> 0;
+    h2 = Math.imul(h2 ^ cl, 2246822519) >>> 0;
+    h2 = Math.imul(h2 ^ v, 2246822519) >>> 0;
+  }
+  const last = len > 0 ? candles[len - 1] : null;
+  const lastTail = last ? `${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume ?? 0}` : '';
+  return `${len}:${h1.toString(36)}:${h2.toString(36)}:${lastTail}:${renkoBrickSize ?? 'null'}`;
+}
+
 export default function LiveChartPreviewNative({
   symbol,
   timeframe,
@@ -1285,7 +1350,16 @@ export default function LiveChartPreviewNative({
   // reloads an empty `about:blank` forever; remounting cleanly re-injects the inline HTML.
   const [webViewGeneration, setWebViewGeneration] = useState(0);
   const pendingProcessRecoveryRef = useRef(false);
-  const previewSource = useMemo(() => ({ html: getPreviewHtml(), baseUrl: 'about:blank' }), []);
+  // Skip parsing/JIT-compiling the 257KB drawing tools bundle in Schema & Colors previews
+  // where `fullChartParity` is false and no drawings are rendered.
+  const needsDrawingTools = fullChartParity || drawings.length > 0;
+  const previewSource = useMemo(
+    () => ({
+      html: needsDrawingTools ? getPreviewHtml() : getLightweightPreviewHtml(),
+      baseUrl: 'about:blank',
+    }),
+    [needsDrawingTools],
+  );
 
   // Which account is logged in (a key) and its query session.
   const brokerCredentialScopeKey = useActiveBrokerCredentialScopeKey();
@@ -1431,6 +1505,7 @@ export default function LiveChartPreviewNative({
       minBarSpacing: chartType === 'area'
         ? CHART_AREA_TIME_SCALE_MIN_BAR_SPACING
         : CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
+      maxBarSpacing: CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
       fixLeftEdge: fullChartParity ? CHART_TIME_SCALE_FIX_LEFT_EDGE : undefined,
       fixRightEdge: fullChartParity ? CHART_TIME_SCALE_FIX_RIGHT_EDGE : undefined,
     },
@@ -1648,14 +1723,12 @@ export default function LiveChartPreviewNative({
   );
 
   // Fingerprint of the data: the candles plus (for Renko) the brick size. When it changes, new
-  // data is sent to the page.
-  // Brick size is part of render identity: a changed ATR grid must repaint even
-  // when the underlying source candle array itself has not changed.
+  // data is sent to the page. Computed via allocation-free hashing over the full candle series.
   const previewDataSignature = useMemo(
-    () => JSON.stringify({
-      candles: previewCandles,
-      renkoBrickSize: chartType === 'renko' ? renkoBrickSize : null,
-    }),
+    () => buildPreviewDataSignature(
+      previewCandles,
+      chartType === 'renko' ? renkoBrickSize : null,
+    ),
     [chartType, previewCandles, renkoBrickSize],
   );
 
@@ -1736,7 +1809,18 @@ export default function LiveChartPreviewNative({
   }, [resetWebViewBridgeState]);
 
   useEffect(() => {
-    if (!runtimeActive || !pendingProcessRecoveryRef.current) return;
+    if (!runtimeActive) {
+      try {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.trimPreviewMemoryForBackground === 'function') {
+            window.trimPreviewMemoryForBackground();
+          }
+          true;
+        `);
+      } catch (_trimErr) {}
+      return;
+    }
+    if (!pendingProcessRecoveryRef.current) return;
     pendingProcessRecoveryRef.current = false;
     setWebViewGeneration((generation) => generation + 1);
   }, [runtimeActive]);
@@ -2202,7 +2286,7 @@ export default function LiveChartPreviewNative({
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
 
-        // Avoid stale WebView cache across iOS app updates; draw with hardware on Android.
+        // Avoid stale WebView cache; iOS also uses nonPersistentDataStore via IOS_ONLY_PREVIEW_WEBVIEW_PROPS.
         cacheEnabled={false}
         androidLayerType="hardware"
         textZoom={Platform.OS === 'android' ? 100 : undefined}

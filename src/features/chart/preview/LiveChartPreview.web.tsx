@@ -78,6 +78,7 @@ import {
 import {
   CHART_AREA_LINE_WIDTH,
   CHART_AREA_TIME_SCALE_MIN_BAR_SPACING,
+  CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
   CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
 } from '../ChartScreen.constants';
 import { useAreaChartHistoryExpansion } from '../useAreaChartHistoryExpansion';
@@ -342,6 +343,7 @@ export default function LiveChartPreviewWeb({
       minBarSpacing: chartType === 'area'
         ? CHART_AREA_TIME_SCALE_MIN_BAR_SPACING
         : CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
+      maxBarSpacing: CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
     },
 
     // Price axis: scale automatically. Leave room at the bottom for volume bars when they are

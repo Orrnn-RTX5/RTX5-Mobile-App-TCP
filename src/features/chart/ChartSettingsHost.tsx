@@ -17,6 +17,7 @@
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { ChartSettingsScreen } from './ChartSettingsScreen';
+import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import {
   chartSettingsHostController,
   hideChartSettingsHost,
@@ -110,13 +111,15 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
       >
         {/* Build the settings screen only while the panel is open, so it does no work while closed.
             "hosted" tells the screen it lives in this layer, and its back arrow calls closeHost. */}
-        {active ? (
-          <ChartSettingsScreen
-            hosted
-            hostedActive
-            onHostedBack={closeHost}
-          />
-        ) : null}
+        <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
+          {active ? (
+            <ChartSettingsScreen
+              hosted
+              hostedActive
+              onHostedBack={closeHost}
+            />
+          ) : null}
+        </IosRetainedSlideLayer>
       </View>
     </View>
   );

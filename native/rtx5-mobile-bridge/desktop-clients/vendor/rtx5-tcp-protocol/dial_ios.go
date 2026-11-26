@@ -84,6 +84,10 @@ import (
 	"unsafe"
 )
 
+// Bound concurrent CGO getaddrinfo() calls so a stalled Darwin mDNSResponder
+// cannot pile up unbounded OS threads (512 KiB - 1 MiB stack each) under reconnect loops.
+var nat64ResolveSem = make(chan struct{}, 2)
+
 func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil || host == "" || port == "" {
@@ -104,12 +108,20 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 		resolveBudget = 600 * time.Millisecond
 	}
 
+	select {
+	case nat64ResolveSem <- struct{}{}:
+	default:
+		// Both NAT64 resolver slots are already blocked in DNS; dial directly without spawning more pthreads.
+		return net.DialTimeout("tcp", addr, timeout)
+	}
+
 	type nat64Result struct {
 		rc  C.int
 		csv string
 	}
 	resCh := make(chan nat64Result, 1)
 	go func(h, p string) {
+		defer func() { <-nat64ResolveSem }()
 		cHost := C.CString(h)
 		cPort := C.CString(p)
 		defer C.free(unsafe.Pointer(cHost))

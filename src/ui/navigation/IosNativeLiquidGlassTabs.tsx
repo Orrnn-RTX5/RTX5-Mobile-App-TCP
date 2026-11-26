@@ -28,6 +28,9 @@ import {
   useTradeTabFloatingPnlValue,
 } from '../../features/trade/TradeTabFloatingPnl';
 import { useUIState } from '../../state/uiState';
+import { useUserPreferences } from '../../state/userPreferences';
+import { preloadChartScreenModule } from '../../features/chart/ChartScreen';
+import { prefetchChartSelectionHistory } from '../../utils/navigationPrefetch';
 import { fmt } from '../../utils/format';
 import { forceClearIosScrollPause } from '../../utils/iosScrollPauseState';
 import {
@@ -83,14 +86,24 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
     setFastTabActualRoute(pathname);
   }, [pathname]);
 
-  const handleNativeTabPress = useCallback(() => {
+  const handleNativeTabPress = useCallback((routeName?: string) => {
     forceClearIosScrollPause();
     useUIState.getState().hideActionSheet();
+    if (routeName === 'chart') {
+      preloadChartScreenModule();
+      const preferences = useUserPreferences.getState();
+      if (preferences.chartSymbol && preferences.chartTimeframe) {
+        void prefetchChartSelectionHistory(
+          preferences.chartSymbol,
+          preferences.chartTimeframe,
+        );
+      }
+    }
   }, []);
 
-  const screenListeners = useMemo(
-    () => ({
-      tabPress: handleNativeTabPress,
+  const screenListeners = useCallback(
+    ({ route }: { route?: { name?: string } }) => ({
+      tabPress: () => handleNativeTabPress(route?.name),
     }),
     [handleNativeTabPress],
   );

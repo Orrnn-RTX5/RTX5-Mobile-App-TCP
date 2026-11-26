@@ -28,6 +28,7 @@ import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'reac
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { DeveloperContactRequestScreen } from './AboutScreen';
 import { LegalDocumentScreen } from './LegalDocumentScreen';
+import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import { requestBugReportClose } from './bugReportRuntime';
 import {
   ABOUT_DETAIL_DESTINATIONS,
@@ -76,6 +77,10 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
     aboutDetailDestinationController.hide();
   }, []);
 
+  const closeContactDeveloperHost = useCallback(() => {
+    requestBugReportClose(closeHost);
+  }, [closeHost]);
+
   // Intercept the Android hardware Back button while an overlay is open.
   // For the bug-report form, ask the bug-report runtime first in case there are unsaved draft edits.
   useEffect(() => {
@@ -116,35 +121,40 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
             style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
             testID={`about-detail-destination-${destination}`}
           >
-            {/* Privacy Policy legal reader */}
-            {active && destination === 'privacy-policy' ? (
-              <LegalDocumentScreen
-                document="privacy"
-                hosted
-                hostedActive
-                onHostedBack={closeHost}
-              />
-            ) : null}
+            <IosRetainedSlideLayer
+              active={active}
+              onSwipeBack={destination === 'contact-developer' ? closeContactDeveloperHost : closeHost}
+            >
+              {/* Privacy Policy legal reader */}
+              {active && destination === 'privacy-policy' ? (
+                <LegalDocumentScreen
+                  document="privacy"
+                  hosted
+                  hostedActive
+                  onHostedBack={closeHost}
+                />
+              ) : null}
 
-            {/* Account Deletion request form */}
-            {active && destination === 'account-deletion' ? (
-              <DeveloperContactRequestScreen
-                mode="account-deletion"
-                hosted
-                hostedActive
-                onHostedBack={closeHost}
-              />
-            ) : null}
+              {/* Account Deletion request form */}
+              {active && destination === 'account-deletion' ? (
+                <DeveloperContactRequestScreen
+                  mode="account-deletion"
+                  hosted
+                  hostedActive
+                  onHostedBack={closeHost}
+                />
+              ) : null}
 
-            {/* Contact Developer / Bug Report form */}
-            {active && destination === 'contact-developer' ? (
-              <DeveloperContactRequestScreen
-                mode="contact-developer"
-                hosted
-                hostedActive
-                onHostedBack={closeHost}
-              />
-            ) : null}
+              {/* Contact Developer / Bug Report form */}
+              {active && destination === 'contact-developer' ? (
+                <DeveloperContactRequestScreen
+                  mode="contact-developer"
+                  hosted
+                  hostedActive
+                  onHostedBack={closeHost}
+                />
+              ) : null}
+            </IosRetainedSlideLayer>
           </View>
         );
       })}

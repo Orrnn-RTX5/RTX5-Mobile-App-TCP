@@ -331,7 +331,7 @@ export const dealsApi = {
 export const DEALS_HISTORY_CHUNK_SIZE = 500;
 
 // Maximum number of deal rows collected by `fetchDealsWithFallback`
-export const DEALS_HISTORY_MAX_ROWS = 500_000;
+export const DEALS_HISTORY_MAX_ROWS = 25_000;
 
 // Deduplicates an array of deal objects by their `ticket` / `deal` / `id` key while preserving order
 export function deduplicateDeals<T extends Record<string, any>>(deals: readonly T[]): T[] {

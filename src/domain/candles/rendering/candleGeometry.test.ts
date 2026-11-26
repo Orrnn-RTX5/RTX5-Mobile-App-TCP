@@ -289,3 +289,47 @@ test('candlestick width helpers preserve parity between body and wick widths', (
   assert.ok(bodyWidth >= wickWidth);
   assert.ok(borderWidth >= 2);
 });
+
+test('MT5 min zoom-out (0.875dp) keeps crisp 1px non-overlapping dense bars across 2x, 2.5x, and 3x DPR', () => {
+  for (const dpr of [2, 2.5, 3]) {
+    const barSpacing = 0.875;
+    const rawBodyWidth = getOptimalCandlestickBodyWidth(barSpacing, dpr);
+    const wickWidth = getOptimalCandlestickWickWidth(barSpacing, dpr, rawBodyWidth);
+    const bodyWidth = normalizeCandlestickBodyWidth(rawBodyWidth, wickWidth);
+
+    assert.equal(wickWidth, 1, `expected 1px physical dense bar at dpr=${dpr}`);
+    assert.equal(bodyWidth % 2, wickWidth % 2);
+
+    let previousWickRight: number | null = null;
+    for (let i = 0; i < 10; i += 1) {
+      const geometry = createCandleGeometry({
+        index: i,
+        roundedX: scaleToBitmapCoordinate(i * barSpacing, dpr),
+        bodyWidth,
+        wickWidth,
+        openY: 40,
+        closeY: 60,
+        highY: 20,
+        lowY: 80,
+        wickMinLeft: previousWickRight === null ? null : previousWickRight + 1,
+      });
+      assert.equal(geometry.wickWidth, 1, `candle ${i} at dpr=${dpr} must not collapse to width 0`);
+      assert.ok(hasCenteredWickInvariant(geometry));
+      previousWickRight = geometry.wickRight;
+    }
+  }
+});
+
+test('MT5 max zoom-in (28dp) preserves centered wick parity and non-overlapping candle bodies', () => {
+  for (const dpr of [2, 2.5, 3]) {
+    const barSpacing = 28;
+    const rawBodyWidth = getOptimalCandlestickBodyWidth(barSpacing, dpr);
+    const wickWidth = getOptimalCandlestickWickWidth(barSpacing, dpr, rawBodyWidth);
+    const bodyWidth = normalizeCandlestickBodyWidth(rawBodyWidth, wickWidth);
+    const spacingPx = Math.round(barSpacing * dpr);
+
+    assert.equal(wickWidth, Math.floor(dpr));
+    assert.equal(bodyWidth % 2, wickWidth % 2);
+    assert.ok(bodyWidth < spacingPx, `bodyWidth (${bodyWidth}) must leave a visible gap within ${spacingPx}px spacing`);
+  }
+});

@@ -216,11 +216,24 @@ test('drawing-management options stay conditional on chart drawing state', () =>
   assert.match(chartSource, /msg\.canUndo === true/);
 
   // Empty-chart double-tap shortcut: quick sheet carries only the management
-  // commands and reuses the exact same handlers as the full sheet.
+  // commands, reuses the exact same handlers as the full sheet, and ONLY opens
+  // when at least one drawing is visibly present on the chart.
   assert.match(chartSource, /msg\.type === 'DRAWING_QUICK_ACTIONS_REQUEST'/);
   assert.match(
     chartSource,
-    /const openDrawingQuickActionsSheet = useCallback\(\(\) => \{[\s\S]*?if \(!hasChartDrawings\)[\s\S]*?createDrawingQuickActionsSheetActions\(/,
+    /const hasVisibleChartDrawings = useMemo\([\s\S]*?!chartHideAll && chartDrawingRecords\.some\(\(record\) => record\.hidden !== true\)/,
+  );
+  assert.match(
+    chartSource,
+    /const openDrawingQuickActionsSheet = useCallback\(\(\) => \{[\s\S]*?if \(!hasChartDrawings\)[\s\S]*?if \(!hasVisibleChartDrawings\)[\s\S]*?createDrawingQuickActionsSheetActions\(/,
+  );
+  assert.match(
+    chartSource,
+    /const handleChartTapMenuDismiss = useCallback\(\(\) => \{[\s\S]*?hasChartDrawings[\s\S]*?hasVisibleChartDrawings[\s\S]*?openDrawingQuickActionsSheet\(\)/,
+  );
+  assert.match(
+    chartSource,
+    /msg\.type === 'DRAWING_QUICK_ACTIONS_REQUEST'[\s\S]*?reportedVisibleCount <= 0 \|\| !hasVisibleChartDrawings[\s\S]*?openDrawingQuickActionsSheet\(\)/,
   );
 
   // The quick sheet uses only the allowed command keys and the same handlers as the full sheet.

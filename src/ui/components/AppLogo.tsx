@@ -11,8 +11,8 @@
 // Import the React Native `Image` component and its prop type definition.
 import { Image, type ImageProps } from 'react-native';
 
-// Bundled static asset reference for the RTX5 adaptive icon PNG.
-export const APP_LOGO_SOURCE = require('../../../assets/adaptive-icon.png');
+// Bundled downscaled 192x192 UI asset for the RTX5 logo (~147 KB RGBA vs 4 MB for 1024x1024 adaptive-icon.png).
+export const APP_LOGO_SOURCE = require('../../../assets/app-logo-ui.png');
 
 // Accept all standard React Native `ImageProps` except `source`, which is fixed to `APP_LOGO_SOURCE`.
 type AppLogoProps = Omit<ImageProps, 'source'>;

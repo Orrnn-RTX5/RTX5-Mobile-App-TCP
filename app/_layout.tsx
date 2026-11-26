@@ -267,8 +267,18 @@ const NO_HEADER_SCREEN_OPTIONS = { headerShown: false } as const;
 // Screen options for the main bottom "(tabs)" route: no stack header, and never freeze tabs when blurred.
 const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: false } as const;
 
-// Screen options that both hide the top header and disable slide/fade transition animations for instant opening.
-const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS = { headerShown: false, animation: 'none' } as const;
+// Screen options that hide the top header. On iOS, use Apple's native UIKit push slide + swipe-back;
+// on Android, disable transition animations for instant opening.
+const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =
+  Platform.OS === 'ios'
+    ? ({
+      headerShown: false,
+      animation: 'ios_from_right',
+      presentation: 'card',
+      gestureEnabled: true,
+      fullScreenGestureEnabled: true,
+    } as const)
+    : ({ headerShown: false, animation: 'none' } as const);
 
 /**
  * Theme-bound navigator shell only. Retained hosts stay as siblings of this
@@ -296,63 +306,85 @@ function ThemedNavigatorShell() {
   // Select the pre-built React Navigation theme object matching the current light/dark state.
   const navigationTheme = isDark ? DARK_NAVIGATION_THEME : LIGHT_NAVIGATION_THEME;
 
-  // Memoize screen options shared by Chart sub-pages so they open instantly over the kept-alive Chart tab.
+  // On iOS, use native UIKit UINavigationController horizontal push/pop transitions and
+  // interactive edge swipe-back so opening options feels natively smooth like system iOS apps.
+  // Android keeps its animation-free retained-modal stack behavior untouched.
+  const isIosNativeStack = Platform.OS === 'ios';
+
+  // Memoize screen options shared by Chart sub-pages so they open cleanly over the kept-alive Chart tab.
   const chartPageScreenOptions = useMemo(() => ({
     // Hide the built-in stack header because each Chart sub-page draws its own header.
     headerShown: false,
 
-    // Disable transition animation so opening/closing feels instant.
-    animation: 'none',
+    // Use native UIKit push slide on iOS; animation-free instant open on Android.
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('none' as const),
 
-    // Keep the previous screen mounted underneath so popping back doesn't blank out Android views.
-    presentation: 'containedTransparentModal',
+    // Native card push on iOS; keep previous screen mounted underneath on Android.
+    presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
+
+    // Enable native interactive swipe-back on iOS.
+    gestureEnabled: isIosNativeStack,
+    fullScreenGestureEnabled: isIosNativeStack,
 
     // Do not freeze blurred screens in this flow so returning to the chart is immediate.
     freezeOnBlur: false,
 
     // Fill the route container with the active theme's background color.
     contentStyle: { backgroundColor: T.bg },
-  } as const), [T.bg]);
+  } as const), [T.bg, isIosNativeStack]);
 
   // Memoize screen options for History Filter and bulk-trade action routes.
   const historyFilterScreenOptions = useMemo(() => ({
     // Hide the default stack header because these screens render their own custom top bars.
     headerShown: false,
 
-    // Open and close without transition animations for instant response.
-    animation: 'none',
+    // Use native UIKit push slide on iOS; animation-free instant open on Android.
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('none' as const),
 
-    // Keep the History tab attached behind this opaque route. Without a
-    // retained previous screen, an animation-free Android pop can expose the
-    // Activity and navigator backgrounds before the tab is reattached.
-    presentation: 'containedTransparentModal',
+    // Native card push on iOS; keep the History tab attached behind this opaque route on Android.
+    presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
 
-    // Disable swipe-back gestures so accidental horizontal drags on filter controls don't pop the screen.
-    gestureEnabled: false,
+    // Allow native swipe-back on iOS; disable on Android to avoid accidental drags on filter controls.
+    gestureEnabled: isIosNativeStack,
 
     // Paint the route background using the current theme background color.
     contentStyle: { backgroundColor: T.bg },
-  } as const), [T.bg]);
+  } as const), [T.bg, isIosNativeStack]);
 
   // Screen options for sidebar detail routes that render their own full custom headers.
   const sidebarDetailScreenOptions = {
     // Hide the Stack's default header bar.
     headerShown: false,
-
-    // Open and close immediately with no animation delay.
-    animation: 'none',
-
-    // Keep the underlying tab screen mounted behind this modal layer.
-    presentation: 'containedTransparentModal',
+    ...(isIosNativeStack
+      ? {
+        animation: 'ios_from_right' as const,
+        presentation: 'card' as const,
+        gestureEnabled: true,
+        fullScreenGestureEnabled: true,
+      }
+      : {
+        // Open and close immediately with no animation delay on Android.
+        animation: 'none' as const,
+        // Keep the underlying tab screen mounted behind this modal layer on Android.
+        presentation: 'containedTransparentModal' as const,
+      }),
   } as const;
 
   // Screen options for sidebar routes (like Accounts) that DO use the Stack's built-in header bar.
   const sidebarHeaderScreenOptions = {
-    // Open and close immediately with no slide animation.
-    animation: 'none',
-
-    // Keep the underlying screen attached behind this route.
-    presentation: 'containedTransparentModal',
+    ...(isIosNativeStack
+      ? {
+        animation: 'ios_from_right' as const,
+        presentation: 'card' as const,
+        gestureEnabled: true,
+        fullScreenGestureEnabled: true,
+      }
+      : {
+        // Open and close immediately with no slide animation on Android.
+        animation: 'none' as const,
+        // Keep the underlying screen attached behind this route on Android.
+        presentation: 'containedTransparentModal' as const,
+      }),
   } as const;
 
   // Store the current theme background color used by broker and login/registration flows.
@@ -434,11 +466,15 @@ function ThemedNavigatorShell() {
 
   // Memoized default screenOptions applied to every <Stack.Screen> unless overridden individually below.
   const stackScreenOptions = useMemo(() => ({
-    // Turn off default slide animations across the root stack for snappy screen changes.
-    animation: 'none' as const,
+    // Native iOS UIKit horizontal push slide + interactive swipe-back on iOS; instant on Android.
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('none' as const),
 
-    // Keep underlying screens attached behind pushed routes to prevent blank flashes on back navigation.
-    presentation: 'containedTransparentModal' as const,
+    // Native card presentation on iOS; keep underlying screens attached behind pushed routes on Android.
+    presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
+
+    // Enable interactive edge swipe-back natively on iOS.
+    gestureEnabled: isIosNativeStack,
+    fullScreenGestureEnabled: isIosNativeStack,
 
     // Use standard left-to-right horizontal direction when swipe gestures are enabled.
     gestureDirection: 'horizontal' as const,
@@ -466,149 +502,149 @@ function ThemedNavigatorShell() {
 
     // Use our custom low-latency Back button on the left side of visible stack headers.
     headerLeft: renderStackHeaderLeft,
-  }), [T.bg, T.text, renderStackHeaderLeft]);
+  }), [T.bg, T.text, isIosNativeStack, renderStackHeaderLeft]);
 
   // Render the navigation ThemeProvider wrapping the root Expo Router Stack and all registered app screens.
   return (
-      <ThemeProvider value={navigationTheme}>
-        {/* Root Stack navigator holding the main tab bar plus all full-screen modal/detail routes. */}
-        <Stack screenOptions={stackScreenOptions}>
-          {/* Root "/" entry route (redirects immediately to "/quotes"). */}
-          <Stack.Screen name='index' options={NO_HEADER_SCREEN_OPTIONS} />
+    <ThemeProvider value={navigationTheme}>
+      {/* Root Stack navigator holding the main tab bar plus all full-screen modal/detail routes. */}
+      <Stack screenOptions={stackScreenOptions}>
+        {/* Root "/" entry route (redirects immediately to "/quotes"). */}
+        <Stack.Screen name='index' options={NO_HEADER_SCREEN_OPTIONS} />
 
-          {/* Main bottom-tab navigator group (Quotes, Chart, Trade, History, Settings). */}
-          <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
+        {/* Main bottom-tab navigator group (Quotes, Chart, Trade, History, Settings). */}
+        <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
 
-          {/* Symbol Properties / Contract Specification screen opened from Quotes. */}
-          <Stack.Screen name='quotes/details' options={{ headerShown: false, animation: 'none' }} />
+        {/* Symbol Properties / Contract Specification screen opened from Quotes. */}
+        <Stack.Screen name='quotes/details' options={{ headerShown: false, animation: 'none' }} />
 
-          {/* Market Statistics screen (session OHLC, volume, high/low) opened from Quotes. */}
-          <Stack.Screen name='quotes/market-statistics' options={{ headerShown: false, animation: 'none' }} />
+        {/* Market Statistics screen (session OHLC, volume, high/low) opened from Quotes. */}
+        <Stack.Screen name='quotes/market-statistics' options={{ headerShown: false, animation: 'none' }} />
 
-          {/* Full Order Ticket screen for placing market or pending trades. */}
-          <Stack.Screen name='trade/order-ticket' options={{ headerShown: false, animation: 'none' }} />
+        {/* Full Order Ticket screen for placing market or pending trades. */}
+        <Stack.Screen name='trade/order-ticket' options={{ headerShown: false, animation: 'none' }} />
 
-          {/* Dedicated Pending Order entry screen. */}
-          <Stack.Screen name='trade/pending-order' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
+        {/* Dedicated Pending Order entry screen. */}
+        <Stack.Screen name='trade/pending-order' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
-          {/* One Click Trading legal disclaimer & acceptance screen. */}
-          <Stack.Screen name='trade/one-click-terms' options={oneClickTermsScreenOptions} />
+        {/* One Click Trading legal disclaimer & acceptance screen. */}
+        <Stack.Screen name='trade/one-click-terms' options={oneClickTermsScreenOptions} />
 
-          {/* Close Position confirmation/partial-close screen. */}
-          <Stack.Screen name='trade/close-position' options={{ headerShown: false, animation: 'none' }} />
+        {/* Close Position confirmation/partial-close screen. */}
+        <Stack.Screen name='trade/close-position' options={{ headerShown: false, animation: 'none' }} />
 
-          {/* Close By (hedged opposite position closing) screen. */}
-          <Stack.Screen name='trade/close-by' options={{ headerShown: false, animation: 'none' }} />
+        {/* Close By (hedged opposite position closing) screen. */}
+        <Stack.Screen name='trade/close-by' options={{ headerShown: false, animation: 'none' }} />
 
-          {/* Modify Stop Loss / Take Profit screen for open positions or pending orders. */}
-          <Stack.Screen name='trade/modify-position' options={{ headerShown: false, animation: 'none' }} />
+        {/* Modify Stop Loss / Take Profit screen for open positions or pending orders. */}
+        <Stack.Screen name='trade/modify-position' options={{ headerShown: false, animation: 'none' }} />
 
-          {/* Bulk Position Operations screen (Close All, Close Profitable, Close Losing, etc.). */}
-          <Stack.Screen name='trade/bulk' options={historyFilterScreenOptions} />
+        {/* Bulk Position Operations screen (Close All, Close Profitable, Close Losing, etc.). */}
+        <Stack.Screen name='trade/bulk' options={historyFilterScreenOptions} />
 
-          {/* Bulk Pending Order Operations screen (Delete All Pending Orders, etc.). */}
-          <Stack.Screen name='trade/pending-bulk' options={historyFilterScreenOptions} />
+        {/* Bulk Pending Order Operations screen (Delete All Pending Orders, etc.). */}
+        <Stack.Screen name='trade/pending-bulk' options={historyFilterScreenOptions} />
 
-          {/* Account Login screen for signing into an existing trading account. */}
-          <Stack.Screen name='login' options={brokerFlowScreenOptions} />
+        {/* Account Login screen for signing into an existing trading account. */}
+        <Stack.Screen name='login' options={brokerFlowScreenOptions} />
 
-          {/* Fast handoff entry route for opening a new Demo trading account. */}
-          <Stack.Screen name='register-entry' options={registerScreenOptions} />
+        {/* Fast handoff entry route for opening a new Demo trading account. */}
+        <Stack.Screen name='register-entry' options={registerScreenOptions} />
 
-          {/* Direct Demo Account registration form route. */}
-          <Stack.Screen name='register' options={registerScreenOptions} />
+        {/* Direct Demo Account registration form route. */}
+        <Stack.Screen name='register' options={registerScreenOptions} />
 
-          {/* Drawing Objects manager screen for the Chart tab. */}
-          <Stack.Screen name='chart/objects' options={chartPageScreenOptions} />
+        {/* Drawing Objects manager screen for the Chart tab. */}
+        <Stack.Screen name='chart/objects' options={chartPageScreenOptions} />
 
-          {/* Main Chart Settings menu screen. */}
-          <Stack.Screen name='chart/settings' options={chartPageScreenOptions} />
+        {/* Main Chart Settings menu screen. */}
+        <Stack.Screen name='chart/settings' options={chartPageScreenOptions} />
 
-          {/* Detailed Chart Preferences toggle screen. */}
-          <Stack.Screen name='chart/preferences' options={chartPageScreenOptions} />
+        {/* Detailed Chart Preferences toggle screen. */}
+        <Stack.Screen name='chart/preferences' options={chartPageScreenOptions} />
 
-          {/* Chart color preset schema selector (Green/Red, Black/White, Custom, etc.). */}
-          <Stack.Screen name='chart/schema-colors' options={chartPageScreenOptions} />
+        {/* Chart color preset schema selector (Green/Red, Black/White, Custom, etc.). */}
+        <Stack.Screen name='chart/schema-colors' options={chartPageScreenOptions} />
 
-          {/* Individual candlestick/grid element color picker screen. */}
-          <Stack.Screen name='chart/colors' options={colorsScreenOptions} />
+        {/* Individual candlestick/grid element color picker screen. */}
+        <Stack.Screen name='chart/colors' options={colorsScreenOptions} />
 
-          {/* Chart Price Source selector (Bid vs. Last price). */}
-          <Stack.Screen name='chart/price-source' options={chartPageScreenOptions} />
+        {/* Chart Price Source selector (Bid vs. Last price). */}
+        <Stack.Screen name='chart/price-source' options={chartPageScreenOptions} />
 
-          {/* Chart Open Order Mode configuration screen. */}
-          <Stack.Screen name='chart/open-order-mode' options={chartPageScreenOptions} />
+        {/* Chart Open Order Mode configuration screen. */}
+        <Stack.Screen name='chart/open-order-mode' options={chartPageScreenOptions} />
 
-          {/* Built-in trading Margin / Pip / Risk Calculator screen accessible from Chart. */}
-          <Stack.Screen name='chart/calculator' options={chartPageScreenOptions} />
+        {/* Built-in trading Margin / Pip / Risk Calculator screen accessible from Chart. */}
+        <Stack.Screen name='chart/calculator' options={chartPageScreenOptions} />
 
-          {/* Chart Analytics summary screen. */}
-          <Stack.Screen name='chart/analytics' options={chartPageScreenOptions} />
+        {/* Chart Analytics summary screen. */}
+        <Stack.Screen name='chart/analytics' options={chartPageScreenOptions} />
 
-          {/* Technical Indicators list & picker screen for Chart. */}
-          <Stack.Screen name='chart/indicators' options={chartPageScreenOptions} />
+        {/* Technical Indicators list & picker screen for Chart. */}
+        <Stack.Screen name='chart/indicators' options={chartPageScreenOptions} />
 
-          {/* Parameter configuration screen for adding or editing a specific technical indicator. */}
-          <Stack.Screen name='chart/indicator-config' options={NO_HEADER_SCREEN_OPTIONS} />
+        {/* Parameter configuration screen for adding or editing a specific technical indicator. */}
+        <Stack.Screen name='chart/indicator-config' options={NO_HEADER_SCREEN_OPTIONS} />
 
-          {/* Line thickness/style picker for an indicator plot. */}
-          <Stack.Screen name='chart/indicator-line-style' options={NO_HEADER_SCREEN_OPTIONS} />
+        {/* Line thickness/style picker for an indicator plot. */}
+        <Stack.Screen name='chart/indicator-line-style' options={NO_HEADER_SCREEN_OPTIONS} />
 
-          {/* Horizontal overbought/oversold level editor for oscillator indicators. */}
-          <Stack.Screen name='chart/indicator-level' options={NO_HEADER_SCREEN_OPTIONS} />
+        {/* Horizontal overbought/oversold level editor for oscillator indicators. */}
+        <Stack.Screen name='chart/indicator-level' options={NO_HEADER_SCREEN_OPTIONS} />
 
-          {/* Symbol Specification screen launched from the Chart toolbar/menu. */}
-          <Stack.Screen name='chart/specification' options={chartPageScreenOptions} />
+        {/* Symbol Specification screen launched from the Chart toolbar/menu. */}
+        <Stack.Screen name='chart/specification' options={chartPageScreenOptions} />
 
-          {/* Price Alerts creation and management screen launched from Chart. */}
-          <Stack.Screen name='chart/alerts' options={chartPageScreenOptions} />
+        {/* Price Alerts creation and management screen launched from Chart. */}
+        <Stack.Screen name='chart/alerts' options={chartPageScreenOptions} />
 
-          {/* Radial / Chart toolbar menu-order customization screen. */}
-          <Stack.Screen name='chart/menu-order' options={chartPageScreenOptions} />
+        {/* Radial / Chart toolbar menu-order customization screen. */}
+        <Stack.Screen name='chart/menu-order' options={chartPageScreenOptions} />
 
-          {/* History date-range filter and Closed Trade Net P/L breakdown route. */}
-          <Stack.Screen name='history/filter' options={historyFilterScreenOptions} />
+        {/* History date-range filter and Closed Trade Net P/L breakdown route. */}
+        <Stack.Screen name='history/filter' options={historyFilterScreenOptions} />
 
-          {/* Saved Trading Accounts list and switcher screen. */}
-          <Stack.Screen name='settings/accounts' options={accountsScreenOptions} />
+        {/* Saved Trading Accounts list and switcher screen. */}
+        <Stack.Screen name='settings/accounts' options={accountsScreenOptions} />
 
-          {/* Broker Directory search & selection screen ("Find Broker"). */}
-          <Stack.Screen name='settings/brokers' options={brokerFlowScreenOptions} />
+        {/* Broker Directory search & selection screen ("Find Broker"). */}
+        <Stack.Screen name='settings/brokers' options={brokerFlowScreenOptions} />
 
-          {/* Selected Broker Detail screen (Login to Existing Account / Open Demo Account). */}
-          <Stack.Screen name='settings/broker-detail' options={brokerFlowScreenOptions} />
+        {/* Selected Broker Detail screen (Login to Existing Account / Open Demo Account). */}
+        <Stack.Screen name='settings/broker-detail' options={brokerFlowScreenOptions} />
 
-          {/* Chart Schema & Colors settings route opened from Settings. */}
-          <Stack.Screen name='settings/charts' options={chartsScreenOptions} />
+        {/* Chart Schema & Colors settings route opened from Settings. */}
+        <Stack.Screen name='settings/charts' options={chartsScreenOptions} />
 
-          {/* Economic Calendar screen showing upcoming macroeconomic news events. */}
-          <Stack.Screen name='settings/economic-calendar' options={sidebarDetailScreenOptions} />
+        {/* Economic Calendar screen showing upcoming macroeconomic news events. */}
+        <Stack.Screen name='settings/economic-calendar' options={sidebarDetailScreenOptions} />
 
-          {/* Interface Settings screen (Theme, Language, Haptics, Navigation layout). */}
-          <Stack.Screen name='settings/interface' options={sidebarDetailScreenOptions} />
+        {/* Interface Settings screen (Theme, Language, Haptics, Navigation layout). */}
+        <Stack.Screen name='settings/interface' options={sidebarDetailScreenOptions} />
 
-          {/* Terminal Journal log viewer screen showing account, trade, and connection events. */}
-          <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
+        {/* Terminal Journal log viewer screen showing account, trade, and connection events. */}
+        <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
 
-          {/* Built-in User Guide tutorial screen. */}
-          <Stack.Screen name='settings/user-guide' options={sidebarDetailScreenOptions} />
+        {/* Built-in User Guide tutorial screen. */}
+        <Stack.Screen name='settings/user-guide' options={sidebarDetailScreenOptions} />
 
-          {/* Help & FAQ support screen. */}
-          <Stack.Screen name='settings/help' options={sidebarDetailScreenOptions} />
+        {/* Help & FAQ support screen. */}
+        <Stack.Screen name='settings/help' options={sidebarDetailScreenOptions} />
 
-          {/* Legal documents screen (Terms & Conditions, Privacy Policy, Disclaimers). */}
-          <Stack.Screen name='settings/legal' options={sidebarDetailScreenOptions} />
+        {/* Legal documents screen (Terms & Conditions, Privacy Policy, Disclaimers). */}
+        <Stack.Screen name='settings/legal' options={sidebarDetailScreenOptions} />
 
-          {/* Account Deletion instructions & request screen (required for App Store / Play Store compliance). */}
-          <Stack.Screen name='settings/account-deletion' options={sidebarDetailScreenOptions} />
+        {/* Account Deletion instructions & request screen (required for App Store / Play Store compliance). */}
+        <Stack.Screen name='settings/account-deletion' options={sidebarDetailScreenOptions} />
 
-          {/* Contact Developer support screen. */}
-          <Stack.Screen name='settings/contact-developer' options={sidebarDetailScreenOptions} />
+        {/* Contact Developer support screen. */}
+        <Stack.Screen name='settings/contact-developer' options={sidebarDetailScreenOptions} />
 
-          {/* About RTX5 screen (app version, build info, legal links). */}
-          <Stack.Screen name='settings/about' options={sidebarDetailScreenOptions} />
-        </Stack>
-      </ThemeProvider>
+        {/* About RTX5 screen (app version, build info, legal links). */}
+        <Stack.Screen name='settings/about' options={sidebarDetailScreenOptions} />
+      </Stack>
+    </ThemeProvider>
   );
 }
 
@@ -713,49 +749,89 @@ const InnerLayout = memo(function InnerLayout() {
       {/* Renders the theme-aware Expo Router Stack with all screens. */}
       <ThemedNavigatorShell />
 
-      {/* Put all pre-mounted background hosts on 'retained' theme priority so toggling theme stays butter-smooth. */}
+      {/* Startup-critical overlays stay mounted on Frame 0 so logged-out guest feed bootstrap begins immediately. */}
       <ThemeModeRenderPriorityContext.Provider value="retained">
-        {/* Coordinates idle background pre-warming of retained screen hosts. */}
-        <RetainedRoutePrewarmProvider>
-        {/* Root-level retained handoffs cover every native broker-flow route. */}
-        <SidebarDestinationHost />
-
-        {/* About row details (Privacy / Contact / Deletion) — above About host. */}
-        <AboutDetailDestinationHost />
-
-        {/* Pre-mounted Brokers list host for zero-lag opening from Sidebar, Login, or Accounts. */}
-        <BrokersLaunchHost />
-
-        {/* Properties / Market Statistics — root-level so open/back covers the stack. */}
-        <QuoteInfoLaunchHost />
-
-        {/* Quotes '+' Add Symbol — retained host for instant zero-lag open/back. */}
-        <QuotesAddSymbolHost />
-
-        {/* History clock filter — retained host like Chart options. */}
-        <HistoryFilterHost />
-
-        {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
-        <TradePositionActionHost />
-
-        {/* Chart toolbar/radial action host (Indicators, Objects, Alerts, Specification). */}
-        <ChartActionLaunchHost />
-
-        {/* Chart Preferences + nested config rows (sidebar-style instant open/back). */}
-        <ChartSettingsHost />
-
-        {/* Nested Chart configuration sub-pages host (Colors, Calculator, Price Source, etc.). */}
-        <ChartConfigDestinationHost />
-        </RetainedRoutePrewarmProvider>
-
-        {/* Global accelerometer listener and modal for Shake-to-Report-Bug. */}
-        <ShakeToReportBugHost />
-
         {/* Manages guest-mode public market connection and broker picker prompts when logged out. */}
         <GuestFlowHost />
 
         {/* Centered popup shown when an investor (read-only) login tries to place or manage a trade. */}
         <InvestorPasswordRequiredHost />
+      </ThemeModeRenderPriorityContext.Provider>
+
+      {/* Non-visible retained overlay hosts & sidebar drawer defer until the first real screen paints, keeping Frame 0 dedicated to Quotes. */}
+      <DeferredRootRetainedHosts />
+    </>
+  );
+});
+
+// Tiny unmounted-once-ready gate so DeferredRootRetainedHosts never stays subscribed to route changes after cold launch.
+function DeferredHostsMountGate({ onReady }: { onReady: () => void }) {
+  const pathname = usePathname();
+  const firstScreenCommitted = pathname !== '/';
+
+  useEffect(() => {
+    if (firstScreenCommitted) {
+      return scheduleAfterVisualFrame(onReady);
+    }
+
+    const fallback = setTimeout(onReady, STARTUP_FIRST_SCREEN_FALLBACK_MS);
+    return () => clearTimeout(fallback);
+  }, [firstScreenCommitted, onReady]);
+
+  return null;
+}
+
+// Mounts the 12 invisible root overlay hosts and slide-out drawer right after the first real screen paints.
+// Combined with Metro `inlineRequires`, none of these host module trees evaluate or mount before Quotes reveals.
+const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
+  const [mounted, setMounted] = useState(false);
+  const handleReady = useCallback(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted) {
+    return <DeferredHostsMountGate onReady={handleReady} />;
+  }
+
+  return (
+    <>
+      {/* Put all pre-mounted background hosts on 'retained' theme priority so toggling theme stays butter-smooth. */}
+      <ThemeModeRenderPriorityContext.Provider value="retained">
+        {/* Coordinates idle background pre-warming of retained screen hosts. */}
+        <RetainedRoutePrewarmProvider>
+          {/* Root-level retained handoffs cover every native broker-flow route. */}
+          <SidebarDestinationHost />
+
+          {/* About row details (Privacy / Contact / Deletion) — above About host. */}
+          <AboutDetailDestinationHost />
+
+          {/* Pre-mounted Brokers list host for zero-lag opening from Sidebar, Login, or Accounts. */}
+          <BrokersLaunchHost />
+
+          {/* Properties / Market Statistics — root-level so open/back covers the stack. */}
+          <QuoteInfoLaunchHost />
+
+          {/* Quotes '+' Add Symbol — retained host for instant zero-lag open/back. */}
+          <QuotesAddSymbolHost />
+
+          {/* History clock filter — retained host like Chart options. */}
+          <HistoryFilterHost />
+
+          {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
+          <TradePositionActionHost />
+
+          {/* Chart toolbar/radial action host (Indicators, Objects, Alerts, Specification). */}
+          <ChartActionLaunchHost />
+
+          {/* Chart Preferences + nested config rows (sidebar-style instant open/back). */}
+          <ChartSettingsHost />
+
+          {/* Nested Chart configuration sub-pages host (Colors, Calculator, Price Source, etc.). */}
+          <ChartConfigDestinationHost />
+        </RetainedRoutePrewarmProvider>
+
+        {/* Global accelerometer listener and modal for Shake-to-Report-Bug. */}
+        <ShakeToReportBugHost />
       </ThemeModeRenderPriorityContext.Provider>
 
       {/* Slide-out left navigation drawer wrapped in its own open-aware theme priority scope. */}

@@ -173,7 +173,7 @@ import { ENHANCED_DRAWING_TOOLS_JS } from "../plugins/enhancedDrawingToolsString
 // Shared chart numbers: area line width, how many bars to show, bar spacing, grid spacing, axis
 // widths, candle opacity and magnet distance. They are copied into the page as numbers, so the app
 // and the page use the same values.
-import { CHART_AREA_LINE_WIDTH, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AREA_VISIBLE_BAR_MAX, CHART_AREA_VISIBLE_BAR_MIN, CHART_AREA_VISIBLE_BAR_TARGET_PX, CHART_AXIS_DIVIDER_STROKE_WIDTH, CHART_BEARISH_CANDLE_RENDER_OPACITY, CHART_CANDLE_RENDER_OPACITY, CHART_DEFAULT_VISIBLE_BAR_MAX, CHART_DEFAULT_VISIBLE_BAR_TARGET_PX, CHART_DEFAULT_VISIBLE_BAR_MIN, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_RESET_BAR_SPACING_MAX, CHART_DEFAULT_RESET_BAR_SPACING_MIN, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_DASH_PATTERN, CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET, CHART_GRID_HORIZONTAL_LINE_COUNT, CHART_GRID_HORIZONTAL_SPACING, CHART_GRID_STROKE_WIDTH, CHART_GRID_VERTICAL_SPACING, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE } from "../ChartScreen.constants";
+import { CHART_AREA_LINE_WIDTH, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AREA_VISIBLE_BAR_MAX, CHART_AREA_VISIBLE_BAR_MIN, CHART_AREA_VISIBLE_BAR_TARGET_PX, CHART_AXIS_DIVIDER_STROKE_WIDTH, CHART_BEARISH_CANDLE_RENDER_OPACITY, CHART_CANDLE_RENDER_OPACITY, CHART_DEFAULT_VISIBLE_BAR_MAX, CHART_DEFAULT_VISIBLE_BAR_TARGET_PX, CHART_DEFAULT_VISIBLE_BAR_MIN, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_RESET_BAR_SPACING_MAX, CHART_DEFAULT_RESET_BAR_SPACING_MIN, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_DASH_PATTERN, CHART_GRID_FIRST_INTERIOR_HORIZONTAL_OFFSET, CHART_GRID_HORIZONTAL_LINE_COUNT, CHART_GRID_HORIZONTAL_SPACING, CHART_GRID_STROKE_WIDTH, CHART_GRID_VERTICAL_SPACING, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE } from "../ChartScreen.constants";
 
 // Length of one candle in seconds for each timeframe, used by the countdown under the live price.
 import { CHART_CANDLE_COUNTDOWN_FIXED_SECONDS } from "../chartCandleCountdown";
@@ -205,6 +205,7 @@ export const CH_HTML = `
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
     <meta name="color-scheme" content="light dark">
+    <script>(function(){try{var d=window.devicePixelRatio;if(typeof d==='number'&&d>2){Object.defineProperty(window,'devicePixelRatio',{configurable:true,get:function(){return 2;}});}}catch(_dprErr){}try{var blockIosPageZoom=function(e){if(e&&typeof e.preventDefault==='function')e.preventDefault();};document.addEventListener('gesturestart',blockIosPageZoom,{passive:false});document.addEventListener('gesturechange',blockIosPageZoom,{passive:false});}catch(_gErr){}})();</script>
     <script>${VALUE_BASED_PRICE_WEBVIEW_JS}</script>
     <script>${LIGHTWEIGHT_CHARTS_JS}</script>
     <script>${RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS}</script>
@@ -432,7 +433,7 @@ export const CH_HTML = `
       var candleCountdownActive = false;
       var candleCountdownLiveDataActive = false;
       var candleCountdownTimer = null;
-      var LIVE_COUNTDOWN_STALE_MS = 3500;
+      var LIVE_COUNTDOWN_STALE_MS = 15000;
       var lastLiveTickWallClockMs = 0;
       var frozenCandleCountdownRemainingSeconds = null;
       var CANDLE_COUNTDOWN_FIXED_SECONDS = ${JSON.stringify(CHART_CANDLE_COUNTDOWN_FIXED_SECONDS)};
@@ -635,7 +636,7 @@ export const CH_HTML = `
       var PRICE_SCALE_ROBUST_TRIM_MIN_VALUES = 12;
       var PRICE_SCALE_ROBUST_TRIM_RATIO = 0.08;
       var PRICE_SCALE_ROBUST_TRIM_SPAN_MULTIPLE = 5;
-      var FRESH_SERIES_VERTICAL_CENTER_PADDING_RATIO = 0.12;
+      var FRESH_SERIES_VERTICAL_CENTER_PADDING_RATIO = 0.04;
       var FRESH_SERIES_ANCHOR_EDGE_MARGIN_RATIO = 0.12;
       var RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS = 6;
       var ACTIVE_SCROLL_PRICE_SCALE_CHECK_INTERVAL_MS = 48;
@@ -3571,7 +3572,7 @@ export const CH_HTML = `
         var fallbackMargins =
           typeof shouldUseMoveBarsPane === 'function' && typeof resolvePrimaryPriceScaleMargins === 'function'
             ? resolvePrimaryPriceScaleMargins(shouldUseMoveBarsPane())
-            : { top: 0, bottom: 0.34 };
+            : { top: 0.16, bottom: 0.24 };
         var scaleMargins =
           priceScaleOptions && priceScaleOptions.scaleMargins
             ? priceScaleOptions.scaleMargins
@@ -3688,11 +3689,8 @@ export const CH_HTML = `
           lastCappedDefaultMaxVisibleSpan = currentSpan;
           return normalized;
         }
-        var rawTargetSpan =
-          maxVisibleSpan > 0 && currentSpan > maxVisibleSpan
-            ? maxVisibleSpan
-            : currentSpan;
-        // FIX (Chart Shrinking Up/Down - Part 2):
+        var needsSpanCap = maxVisibleSpan > 0 && currentSpan > maxVisibleSpan;
+        var rawTargetSpan = needsSpanCap ? maxVisibleSpan : currentSpan;
         // Keep the vertical price span stable during live ticks as long as the raw span
         // stays within 12% of the cached span so candles never shrink or stretch on ticks.
         var effectiveSpan = rawTargetSpan;
@@ -3700,7 +3698,9 @@ export const CH_HTML = `
           lastCappedDefaultMaxVisibleSpan > 0 &&
           Math.abs(rawTargetSpan - lastCappedDefaultMaxVisibleSpan) <= lastCappedDefaultMaxVisibleSpan * 0.12
         ) {
-          effectiveSpan = lastCappedDefaultMaxVisibleSpan;
+          effectiveSpan = needsSpanCap
+            ? lastCappedDefaultMaxVisibleSpan
+            : Math.max(currentSpan, lastCappedDefaultMaxVisibleSpan);
         }
         var liveBadgePrice =
           typeof lastLivePrice === 'number' &&
@@ -3709,20 +3709,30 @@ export const CH_HTML = `
           isMarketPriceNearRange(lastLivePrice, normalized)
             ? lastLivePrice
             : anchorPrice;
-        // FIX (Live Price Line Highlight Centered in Middle of Right Price Scale):
-        // Position the visible price range [from, to] around liveBadgePrice so that
-        // series.priceToCoordinate(liveBadgePrice) lands at the exact vertical middle (50%)
-        // of the right-side price scale, keeping the green/red live price + countdown badge
-        // centered in the middle of the right scale.
-        var margins = resolveRightPriceScaleMarginFractions();
+        // Frame all visible candles cleanly from left to right inside the primary candle
+        // band (between the top OHLC header margin and the bottom volume-clearance margin).
+        // Never shift [from, to] around liveBadgePrice in a way that pushes real visible
+        // candles down into the volume histogram or up into the OHLC header.
         if (isValidPriceRange(lastCappedDefaultPriceRange)) {
           var cachedSpan = getPriceRangeSpan(lastCappedDefaultPriceRange);
-          var guardMargin = cachedSpan * 0.15;
+          var candlesFitCachedRange = needsSpanCap
+            ? (
+                !isValidPriceRange(actualCandleRange) ||
+                (
+                  actualCandleRange.from >= lastCappedDefaultPriceRange.from &&
+                  actualCandleRange.to <= lastCappedDefaultPriceRange.to
+                )
+              )
+            : (
+                normalized.from >= lastCappedDefaultPriceRange.from &&
+                normalized.to <= lastCappedDefaultPriceRange.to
+              );
           if (
             cachedSpan > 0 &&
             Math.abs(rawTargetSpan - cachedSpan) <= cachedSpan * 0.12 &&
-            liveBadgePrice >= lastCappedDefaultPriceRange.from + guardMargin &&
-            liveBadgePrice <= lastCappedDefaultPriceRange.to - guardMargin
+            candlesFitCachedRange &&
+            liveBadgePrice >= lastCappedDefaultPriceRange.from &&
+            liveBadgePrice <= lastCappedDefaultPriceRange.to
           ) {
             return {
               from: lastCappedDefaultPriceRange.from,
@@ -3730,12 +3740,39 @@ export const CH_HTML = `
             };
           }
         }
-        var topFraction = Math.max(
-          0.15,
-          Math.min(0.85, (0.5 - margins.top) / margins.candleHeightRatio)
-        );
-        var to = liveBadgePrice + effectiveSpan * topFraction;
-        var from = to - effectiveSpan;
+        var from;
+        var to;
+        if (!needsSpanCap) {
+          var visibleCenter = (normalized.from + normalized.to) / 2;
+          from = visibleCenter - effectiveSpan / 2;
+          to = visibleCenter + effectiveSpan / 2;
+          if (from > normalized.from) {
+            var shiftDown = from - normalized.from;
+            from -= shiftDown;
+            to -= shiftDown;
+          }
+          if (to < normalized.to) {
+            var shiftUp = normalized.to - to;
+            from += shiftUp;
+            to += shiftUp;
+          }
+        } else {
+          var capCenter = isValidPriceRange(actualCandleRange)
+            ? (actualCandleRange.from + actualCandleRange.to) / 2
+            : liveBadgePrice;
+          from = capCenter - effectiveSpan / 2;
+          to = capCenter + effectiveSpan / 2;
+          var liveGuard = effectiveSpan * 0.15;
+          if (liveBadgePrice > to - liveGuard) {
+            var raiseBy = liveBadgePrice - (to - liveGuard);
+            from += raiseBy;
+            to += raiseBy;
+          } else if (liveBadgePrice < from + liveGuard) {
+            var lowerBy = (from + liveGuard) - liveBadgePrice;
+            from -= lowerBy;
+            to -= lowerBy;
+          }
+        }
         var cappedRange = normalizePriceRange({ from: from, to: to });
         if (isValidPriceRange(cappedRange)) {
           lastCappedDefaultPriceRange = {
@@ -8319,6 +8356,7 @@ export const CH_HTML = `
             minBarSpacing: seriesType === 'area'
               ? ${CHART_AREA_TIME_SCALE_MIN_BAR_SPACING}
               : ${CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING},
+            maxBarSpacing: ${CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING},
             fixLeftEdge: ${CHART_TIME_SCALE_FIX_LEFT_EDGE},
             fixRightEdge: ${CHART_TIME_SCALE_FIX_RIGHT_EDGE},
           });
@@ -9427,6 +9465,7 @@ export const CH_HTML = `
         safeOpts.timeScale.minBarSpacing = seriesType === 'area'
           ? ${CHART_AREA_TIME_SCALE_MIN_BAR_SPACING}
           : ${CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING};
+        safeOpts.timeScale.maxBarSpacing = ${CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING};
         safeOpts.timeScale.tickMarkFormatter = formatChartTickMark;
         // Crosshair / tooltip formatter uses the backend candle timestamp
         // that the host sends to the series.
@@ -10076,8 +10115,8 @@ export const CH_HTML = `
 
       function resolvePrimaryPriceScaleMargins(hasLowerPane) {
         return {
-          top: hasLowerPane ? 0.05 : 0,
-          bottom: hasLowerPane ? 0.28 : 0,
+          top: hasLowerPane ? 0.16 : 0.14,
+          bottom: hasLowerPane ? 0.24 : 0.12,
         };
       }
 
@@ -10451,9 +10490,19 @@ export const CH_HTML = `
         };
         touchCachedChartContext(contextSig);
 
+        var isAndroidWebView = (function() {
+          try {
+            var ua = typeof navigator !== 'undefined' && navigator.userAgent ? navigator.userAgent : '';
+            return /Android/i.test(ua);
+          } catch (_androidDetectErr) {
+            return false;
+          }
+        })();
         var effectiveSnapshotCapacity = (typeof isIosWebView !== 'undefined' && isIosWebView)
-          ? Math.min(4, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
-          : CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY;
+          ? Math.min(2, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
+          : isAndroidWebView
+            ? Math.min(4, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
+            : CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY;
         while (cachedChartContextLru.length > effectiveSnapshotCapacity) {
           var evictedContextSig = cachedChartContextLru.shift();
           if (evictedContextSig) {
@@ -10524,6 +10573,9 @@ export const CH_HTML = `
           cached.data[cachedLastIndex] = cachedDatum;
         } else {
           cached.data.push(cachedDatum);
+          if (cached.data.length > 2600) {
+            cached.data.splice(0, cached.data.length - 2500);
+          }
         }
         if (
           typeof displayDecimals === 'number' &&
@@ -10567,6 +10619,9 @@ export const CH_HTML = `
         }
 
         lastRawSeriesData.push(normalized);
+        if (lastRawSeriesData.length > 4500) {
+          lastRawSeriesData.splice(0, lastRawSeriesData.length - 4000);
+        }
         updateCachedChartContextSnapshotWithDatum(
           lastInitDataContextSig,
           seriesType,
@@ -13935,6 +13990,12 @@ export const CH_HTML = `
 
       function discardTradeLineMagnifier() {
         hideTradeLineMagnifier();
+        if (_tradeLineMagnifierCanvas) {
+          try {
+            _tradeLineMagnifierCanvas.width = 0;
+            _tradeLineMagnifierCanvas.height = 0;
+          } catch (_canvasErr) {}
+        }
         if (_tradeLineMagnifier && _tradeLineMagnifier.parentNode) {
           try {
             _tradeLineMagnifier.parentNode.removeChild(_tradeLineMagnifier);
@@ -16267,10 +16328,29 @@ export const CH_HTML = `
           if (typeof hideTradeLineMagnifier === 'function') {
             hideTradeLineMagnifier();
           }
-          if (typeof discardTradeLineMagnifierSources === 'function') {
+          if (typeof discardTradeLineMagnifier === 'function') {
+            discardTradeLineMagnifier();
+          } else if (typeof discardTradeLineMagnifierSources === 'function') {
             discardTradeLineMagnifierSources();
           }
+          pendingChartDataReplacement = null;
+          if (window._drawingManager) {
+            if (Array.isArray(window._drawingManager._undoSnapshots) && window._drawingManager._undoSnapshots.length > 10) {
+              window._drawingManager._undoSnapshots.splice(0, window._drawingManager._undoSnapshots.length - 10);
+            }
+            if (Array.isArray(window._drawingManager._redoSnapshots)) {
+              window._drawingManager._redoSnapshots = [];
+            }
+          }
           var keepSig = appliedChartDataContextSig || lastInitDataContextSig || '';
+          if (typeof positionControlScopedStates === 'object' && positionControlScopedStates) {
+            for (var posStateKey in positionControlScopedStates) {
+              var posState = positionControlScopedStates[posStateKey];
+              if (!posState || (keepSig && posState.dataContextSig !== keepSig)) {
+                delete positionControlScopedStates[posStateKey];
+              }
+            }
+          }
           var nextSnapshots = Object.create(null);
           var nextLru = [];
           if (keepSig && cachedChartContextSnapshots[keepSig]) {

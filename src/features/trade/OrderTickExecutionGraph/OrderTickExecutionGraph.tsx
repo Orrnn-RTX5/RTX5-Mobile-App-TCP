@@ -149,12 +149,13 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     const total = visibleTicks.length;
     if (total === 0) return '';
 
-    let path = `M ${xForTick(0, total)} ${yForPrice(visibleTicks[0][side])}`;
+    const parts = new Array<string>(total);
+    parts[0] = `M ${xForTick(0, total)} ${yForPrice(visibleTicks[0][side])}`;
     for (let index = 1; index < total; index += 1) {
-      path += ` L ${xForTick(index, total)} ${yForPrice(visibleTicks[index][side])}`;
+      parts[index] = `L ${xForTick(index, total)} ${yForPrice(visibleTicks[index][side])}`;
     }
 
-    return path;
+    return parts.join(' ');
   };
 
   // Memoize the Ask and Bid SVG path strings so they rebuild only when ticks or layout change.

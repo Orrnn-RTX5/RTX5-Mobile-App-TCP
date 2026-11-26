@@ -92,25 +92,25 @@ const CHART_SETTINGS_DISPLAY_ITEMS: Array<{
   description: string;
   icon: keyof typeof Ionicons.glyphMap;
 }> = [
-  { key: 'showTicker', label: 'Show ticker', description: 'Show the symbol ticker on the chart', icon: 'pricetag-outline' },
-  { key: 'showOHLC', label: 'Show OHLC', description: 'Show open, high, low, and close values', icon: 'stats-chart-outline' },
-  { key: 'showQuickTradingButtons', label: 'Show quick trading buttons', description: 'Show quick buy and sell buttons on the chart', icon: 'flash-outline' },
-  { key: 'showLivePriceLine', label: 'Show live price line', description: 'Show the live Bid price line on the chart', icon: 'pulse-outline' },
-  { key: 'showAskPriceLine', label: 'Show Ask line', description: 'Show the Ask price used to trigger BUY pending orders', icon: 'trending-up-outline' },
-  { key: 'showLastPriceLine', label: 'Show last price line', description: 'Show the last price marker on the chart', icon: 'ellipse-outline' },
-  { key: 'showGrid', label: 'Show grid', description: 'Show the chart grid lines', icon: 'grid-outline' },
-  { key: 'periodSeparators', label: 'Period separators', description: 'Show period separator lines', icon: 'reorder-three-outline' },
-  { key: 'showTickVolumes', label: 'Show tick volumes', description: 'Show tick volume bars at the bottom of the chart', icon: 'bar-chart-outline' },
-  { key: 'showRealVolumes', label: 'Show real volumes', description: 'Show real exchange volume bars at the bottom of the chart', icon: 'podium-outline' },
-  { key: 'showObjectDescriptions', label: 'Show object descriptions', description: 'Show labels for chart objects', icon: 'text-outline' },
-  { key: 'showTradeLevels', label: 'Show trade levels', description: 'Show trade level lines on the chart', icon: 'shield-checkmark-outline' },
-  {
-    key: 'showTradeHistory',
-    label: 'Show trade history',
-    description: 'Show completed trade entry and exit arrows with a dotted connecting line',
-    icon: 'git-compare-outline',
-  },
-];
+    { key: 'showTicker', label: 'Show ticker', description: 'Show the symbol ticker on the chart', icon: 'pricetag-outline' },
+    { key: 'showOHLC', label: 'Show OHLC', description: 'Show open, high, low, and close values', icon: 'stats-chart-outline' },
+    { key: 'showQuickTradingButtons', label: 'Show quick trading buttons', description: 'Show quick buy and sell buttons on the chart', icon: 'flash-outline' },
+    { key: 'showLivePriceLine', label: 'Show live price line', description: 'Show the live Bid price line on the chart', icon: 'pulse-outline' },
+    { key: 'showAskPriceLine', label: 'Show Ask line', description: 'Show the Ask price used to trigger BUY pending orders', icon: 'trending-up-outline' },
+    { key: 'showLastPriceLine', label: 'Show last price line', description: 'Show the last price marker on the chart', icon: 'ellipse-outline' },
+    { key: 'showGrid', label: 'Show grid', description: 'Show the chart grid lines', icon: 'grid-outline' },
+    { key: 'periodSeparators', label: 'Period separators', description: 'Show period separator lines', icon: 'reorder-three-outline' },
+    { key: 'showTickVolumes', label: 'Show tick volumes', description: 'Show tick volume bars at the bottom of the chart', icon: 'bar-chart-outline' },
+    { key: 'showRealVolumes', label: 'Show real volumes', description: 'Show real exchange volume bars at the bottom of the chart', icon: 'podium-outline' },
+    { key: 'showObjectDescriptions', label: 'Show object descriptions', description: 'Show labels for chart objects', icon: 'text-outline' },
+    { key: 'showTradeLevels', label: 'Show trade levels', description: 'Show trade level lines on the chart', icon: 'shield-checkmark-outline' },
+    {
+      key: 'showTradeHistory',
+      label: 'Show trade history',
+      description: 'Show completed trade entry and exit arrows with a dotted connecting line',
+      icon: 'git-compare-outline',
+    },
+  ];
 
 // Display switches that are linked to a "show on chart" setting. "Show trade levels" and "SL/TP
 // levels" are the same thing, so both are kept in step.
@@ -401,184 +401,184 @@ export function ChartSettingsScreen({
 
 
 
-        {/* CHART CONFIGURATION section title. */}
-        <View style={styles.sectionHeader}>
-          <Ionicons name="build-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-          <Text style={styles.sectionTitle}>{t('CHART CONFIGURATION')}</Text>
-        </View>
+          {/* CHART CONFIGURATION section title. */}
+          <View style={styles.sectionHeader}>
+            <Ionicons name="build-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <Text style={styles.sectionTitle}>{t('CHART CONFIGURATION')}</Text>
+          </View>
 
-        {/* Links to the deeper settings pages. */}
-        <View style={styles.card}>
-          {/* Chart Schema & Colors page. */}
-          <NavRow
-            label="Chart Schema & Colors"
-            value=""
-            onPress={handleOpenSchemaColors}
-            styles={styles}
-          />
-          <View style={styles.separator} />
+          {/* Links to the deeper settings pages. */}
+          <View style={styles.card}>
+            {/* Chart Schema & Colors page. */}
+            <NavRow
+              label="Chart Schema & Colors"
+              value=""
+              onPress={handleOpenSchemaColors}
+              styles={styles}
+            />
+            <View style={styles.separator} />
 
-          {/* Chart: goes to the Chart tab. */}
-          <NavRow
-            label="Chart"
-            value="RTX-5"
-            onPress={handleOpenChartTab}
-            styles={styles}
-          />
-          <View style={styles.separator} />
+            {/* Chart: goes to the Chart tab. */}
+            <NavRow
+              label="Chart"
+              value="RTX-5"
+              onPress={handleOpenChartTab}
+              styles={styles}
+            />
+            <View style={styles.separator} />
 
-          {/* Price source: shows whether the chart uses bid or ask prices. */}
-          <NavRow
-            label="Price source"
-            value={priceSource === 'bid' ? t('Bid prices') : t('Ask prices')}
-            onPress={handleOpenPriceSource}
-            styles={styles}
-          />
-          <View style={styles.separator} />
+            {/* Price source: shows whether the chart uses bid or ask prices. */}
+            <NavRow
+              label="Price source"
+              value={priceSource === 'bid' ? t('Bid prices') : t('Ask prices')}
+              onPress={handleOpenPriceSource}
+              styles={styles}
+            />
+            <View style={styles.separator} />
 
-          {/* Open order mode: shows the current mode. */}
-          <NavRow
-            label="Open order mode"
-            value={t(openOrderMode)}
-            onPress={handleOpenOrderMode}
-            styles={styles}
-          />
-        </View>
+            {/* Open order mode: shows the current mode. */}
+            <NavRow
+              label="Open order mode"
+              value={t(openOrderMode)}
+              onPress={handleOpenOrderMode}
+              styles={styles}
+            />
+          </View>
 
-        {/* CHART SCALE section. */}
-        <View style={styles.sectionHeader}>
-          <Ionicons name="resize-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-          <Text style={styles.sectionTitle}>{t('CHART SCALE')}</Text>
-        </View>
-        <View style={styles.card}>
-          {/* Command: move the chart to the newest candle. */}
-          <ActionPreferenceRow
-            title="Scroll to last bar"
-            description="Move the chart to the newest candle"
-            iconName="arrow-forward-outline"
-            onPress={() => handleRunChartCommand('scrollToLastBar')}
-            styles={styles}
-            isDark={isDark}
-            latencyLabel="chartSettings.scrollToLastBar"
-          />
-          <View style={styles.separator} />
+          {/* CHART SCALE section. */}
+          <View style={styles.sectionHeader}>
+            <Ionicons name="resize-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <Text style={styles.sectionTitle}>{t('CHART SCALE')}</Text>
+          </View>
+          <View style={styles.card}>
+            {/* Command: move the chart to the newest candle. */}
+            <ActionPreferenceRow
+              title="Scroll to last bar"
+              description="Move the chart to the newest candle"
+              iconName="arrow-forward-outline"
+              onPress={() => handleRunChartCommand('scrollToLastBar')}
+              styles={styles}
+              isDark={isDark}
+              latencyLabel="chartSettings.scrollToLastBar"
+            />
+            <View style={styles.separator} />
 
-          {/* Command: fit the price scale again. */}
-          <ActionPreferenceRow
-            title="Reset vertical scale"
-            description="Fit the vertical price scale again"
-            iconName="refresh-outline"
-            onPress={() => handleRunChartCommand('resetVerticalScale')}
-            styles={styles}
-            isDark={isDark}
-            latencyLabel="chartSettings.resetVerticalScale"
-          />
-          <View style={styles.separator} />
+            {/* Command: fit the price scale again. */}
+            <ActionPreferenceRow
+              title="Reset vertical scale"
+              description="Fit the vertical price scale again"
+              iconName="refresh-outline"
+              onPress={() => handleRunChartCommand('resetVerticalScale')}
+              styles={styles}
+              isDark={isDark}
+              latencyLabel="chartSettings.resetVerticalScale"
+            />
+            <View style={styles.separator} />
 
-          {/* Switch: keep the price scale fitted to the visible prices. */}
-          <PreferenceToggleRow
-            title="Auto-scale"
-            description="Keep the vertical scale fitted to visible prices"
-            iconName="resize-outline"
-            enabled={chartAutoScaleEnabled}
-            isDark={isDark}
-            onValueChange={setChartAutoScaleEnabled}
-            styles={styles}
-            latencyLabel="chartSettings.autoScale"
-          />
-          <View style={styles.separator} />
+            {/* Switch: keep the price scale fitted to the visible prices. */}
+            <PreferenceToggleRow
+              title="Auto-scale"
+              description="Keep the vertical scale fitted to visible prices"
+              iconName="resize-outline"
+              enabled={chartAutoScaleEnabled}
+              isDark={isDark}
+              onValueChange={setChartAutoScaleEnabled}
+              styles={styles}
+              latencyLabel="chartSettings.autoScale"
+            />
+            <View style={styles.separator} />
 
-          {/* Switch: allow moving the chart up and down by hand. The lock icon changes with it. */}
-          <PreferenceToggleRow
-            title="Vertical movement"
-            description="Allow manual up and down chart movement"
-            iconName={chartVerticalScrollingLocked ? 'lock-closed-outline' : 'lock-open-outline'}
-            enabled={!chartVerticalScrollingLocked}
-            isDark={isDark}
-            onValueChange={handleToggleChartVerticalMovement}
-            styles={styles}
-            latencyLabel="chartSettings.verticalMovement"
-          />
-        </View>
+            {/* Switch: allow moving the chart up and down by hand. The lock icon changes with it. */}
+            <PreferenceToggleRow
+              title="Vertical movement"
+              description="Allow manual up and down chart movement"
+              iconName={chartVerticalScrollingLocked ? 'lock-closed-outline' : 'lock-open-outline'}
+              enabled={!chartVerticalScrollingLocked}
+              isDark={isDark}
+              onValueChange={handleToggleChartVerticalMovement}
+              styles={styles}
+              latencyLabel="chartSettings.verticalMovement"
+            />
+          </View>
 
-        {/* TRADING section. */}
-        <View style={styles.sectionHeader}>
-          <Ionicons name="swap-horizontal-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-          <Text style={styles.sectionTitle}>{t('TRADING')}</Text>
-        </View>
-        <View style={styles.card}>
-          {/* Switch: show the One Click buy / sell panel at the bottom of the chart. */}
-          <PreferenceToggleRow
-            title="One Click panel at the bottom"
-            description="Show one click trading panel at the bottom of the chart"
-            iconName="trail-sign-outline"
-            enabled={chartOneClickPanelAtBottom}
-            isDark={isDark}
-            onValueChange={setChartOneClickPanelAtBottom}
-            styles={styles}
-            latencyLabel="chartSettings.oneClickPanelAtBottom"
-          />
-        </View>
+          {/* TRADING section. */}
+          <View style={styles.sectionHeader}>
+            <Ionicons name="swap-horizontal-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <Text style={styles.sectionTitle}>{t('TRADING')}</Text>
+          </View>
+          <View style={styles.card}>
+            {/* Switch: show the One Click buy / sell panel at the bottom of the chart. */}
+            <PreferenceToggleRow
+              title="One Click panel at the bottom"
+              description="Show one click trading panel at the bottom of the chart"
+              iconName="trail-sign-outline"
+              enabled={chartOneClickPanelAtBottom}
+              isDark={isDark}
+              onValueChange={setChartOneClickPanelAtBottom}
+              styles={styles}
+              latencyLabel="chartSettings.oneClickPanelAtBottom"
+            />
+          </View>
 
-        {/* SHOW ON CHART section. */}
-        <View style={styles.sectionHeader}>
-          <Ionicons name="funnel-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-          <Text style={styles.sectionTitle}>{t('SHOW ON CHART')}</Text>
-        </View>
-        <View style={styles.card}>
-          {/* One switch row for each display setting, each followed by a thin line. */}
-          {CHART_SETTINGS_DISPLAY_ITEMS.map((item) => (
-            <React.Fragment key={item.key}>
-              <PreferenceToggleRow
-                title={item.label}
-                description={item.description}
-                iconName={item.icon}
-                enabled={getChartDisplaySettingEnabled(item.key)}
-                isDark={isDark}
-                onValueChange={(value) => handleToggleChartDisplaySetting(item.key, value)}
-                styles={styles}
-                latencyLabel={`chartSettings.display.${item.key}`}
-              />
-              <View style={styles.separator} />
-            </React.Fragment>
-          ))}
+          {/* SHOW ON CHART section. */}
+          <View style={styles.sectionHeader}>
+            <Ionicons name="funnel-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <Text style={styles.sectionTitle}>{t('SHOW ON CHART')}</Text>
+          </View>
+          <View style={styles.card}>
+            {/* One switch row for each display setting, each followed by a thin line. */}
+            {CHART_SETTINGS_DISPLAY_ITEMS.map((item) => (
+              <React.Fragment key={item.key}>
+                <PreferenceToggleRow
+                  title={item.label}
+                  description={item.description}
+                  iconName={item.icon}
+                  enabled={getChartDisplaySettingEnabled(item.key)}
+                  isDark={isDark}
+                  onValueChange={(value) => handleToggleChartDisplaySetting(item.key, value)}
+                  styles={styles}
+                  latencyLabel={`chartSettings.display.${item.key}`}
+                />
+                <View style={styles.separator} />
+              </React.Fragment>
+            ))}
 
-          {/* Then the buy trade and sell trade switches (no line after the last one). */}
-          {CHART_TRADE_VISIBILITY_ITEMS.map((item, index) => (
-            <React.Fragment key={item.key}>
-              <ToggleRow
-                item={item}
-                enabled={chartShowOnChart[item.key]}
-                isDark={isDark}
-                onValueChange={(value) => handleToggleShowOnChart(item.key, value)}
-                styles={styles}
-              />
-              {index < CHART_TRADE_VISIBILITY_ITEMS.length - 1 && <View style={styles.separator} />}
-            </React.Fragment>
-          ))}
-        </View>
+            {/* Then the buy trade and sell trade switches (no line after the last one). */}
+            {CHART_TRADE_VISIBILITY_ITEMS.map((item, index) => (
+              <React.Fragment key={item.key}>
+                <ToggleRow
+                  item={item}
+                  enabled={chartShowOnChart[item.key]}
+                  isDark={isDark}
+                  onValueChange={(value) => handleToggleShowOnChart(item.key, value)}
+                  styles={styles}
+                />
+                {index < CHART_TRADE_VISIBILITY_ITEMS.length - 1 && <View style={styles.separator} />}
+              </React.Fragment>
+            ))}
+          </View>
 
-        {/* ALERTS section with the Price Alerts link. */}
-        <View style={styles.sectionHeader}>
-          <Ionicons name="notifications-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-          <Text style={styles.sectionTitle}>{t('ALERTS')}</Text>
-        </View>
-        <View style={styles.card}>
-          <NavRow
-            label="Price Alerts"
-            value=""
-            onPress={handleOpenPriceAlerts}
-            styles={styles}
-          />
-        </View>
+          {/* ALERTS section with the Price Alerts link. */}
+          <View style={styles.sectionHeader}>
+            <Ionicons name="notifications-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
+            <Text style={styles.sectionTitle}>{t('ALERTS')}</Text>
+          </View>
+          <View style={styles.card}>
+            <NavRow
+              label="Price Alerts"
+              value=""
+              onPress={handleOpenPriceAlerts}
+              styles={styles}
+            />
+          </View>
 
-        {/* Small note at the bottom. */}
-        <View style={styles.noteRow}>
-          <Ionicons name="information-circle-outline" size={13} color={isDark ? '#475569' : '#94A3B8'} />
-          <Text style={styles.preferencesNote}>
-            {t('Chart preferences are applied to all trading accounts')}
-          </Text>
-        </View>
+          {/* Small note at the bottom. */}
+          <View style={styles.noteRow}>
+            <Ionicons name="information-circle-outline" size={13} color={isDark ? '#475569' : '#94A3B8'} />
+            <Text style={styles.preferencesNote}>
+              {t('Chart preferences are applied to all trading accounts')}
+            </Text>
+          </View>
         </ScrollView>
       </View>
     </Screen>
@@ -596,7 +596,7 @@ function ToggleRow({
   onValueChange,
   styles,
 
-// Types of the inputs: the switch item, its on / off state, theme, change handler and styles.
+  // Types of the inputs: the switch item, its on / off state, theme, change handler and styles.
 }: {
   item: (typeof CHART_SHOW_ON_CHART_ITEMS)[number];
   enabled: boolean;
@@ -608,6 +608,41 @@ function ToggleRow({
   const { t } = useTranslation();
   const iconName = SHOW_ON_CHART_ICONS[item.key];
   const accentColor = isDark ? '#60A5FA' : '#2563EB';
+  const offTrackColor = isDark ? 'rgba(148,163,184,0.24)' : '#CBD5E1';
+  const onTrackColor = isDark ? 'rgba(96,165,250,0.42)' : '#BFDBFE';
+  const thumbColor = enabled ? accentColor : (isDark ? '#CBD5E1' : '#FFFFFF');
+
+  // On iOS, let the native UISwitch receive touches directly (matching Settings -> One-Click)
+  // so iOS renders its native Liquid Glass toggle animation while tapping the left label also toggles.
+  if (Platform.OS === 'ios') {
+    return (
+      <View style={styles.toggleRow}>
+        <FastPressable
+          style={({ pressed }) => [styles.toggleLeft, pressed && styles.rowPressed]}
+          onPress={() => onValueChange(!enabled)}
+          unstable_pressDelay={0}
+          latencyLabel={`chartSettings.showOnChart.${item.key}`}
+        >
+          <View style={styles.toggleIconWrap}>
+            <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />
+          </View>
+          <View style={styles.preferenceToggleText}>
+            <Text style={styles.toggleLabel} numberOfLines={2}>{t(item.label)}</Text>
+            <Text style={styles.toggleDescription} numberOfLines={2}>{t(item.description)}</Text>
+          </View>
+        </FastPressable>
+
+        <Switch
+          value={enabled}
+          onValueChange={onValueChange}
+          trackColor={{ false: offTrackColor, true: onTrackColor }}
+          thumbColor={thumbColor}
+          style={styles.toggleSwitch}
+          {...({ activeThumbColor: accentColor, activeTrackColor: onTrackColor, thumbTintColor: thumbColor } as any)}
+        />
+      </View>
+    );
+  }
 
   return (
     // The whole row is the button. It reacts when the finger is lifted (not on touch-down), so
@@ -636,9 +671,9 @@ function ToggleRow({
         pointerEvents="none"
         value={enabled}
         onValueChange={onValueChange}
-        trackColor={{ false: isDark ? 'rgba(148,163,184,0.24)' : '#CBD5E1', true: isDark ? 'rgba(96,165,250,0.42)' : '#BFDBFE' }}
-        thumbColor={enabled ? accentColor : (isDark ? '#CBD5E1' : '#FFFFFF')}
-        ios_backgroundColor={isDark ? 'rgba(148,163,184,0.24)' : '#CBD5E1'}
+        trackColor={{ false: offTrackColor, true: onTrackColor }}
+        thumbColor={thumbColor}
+        ios_backgroundColor={offTrackColor}
         style={styles.toggleSwitch}
       />
     </FastPressable>
@@ -660,7 +695,7 @@ function PreferenceToggleRow({
   styles,
   latencyLabel,
 
-// Types of the inputs. "latencyLabel" names the tap for the speed measurement.
+  // Types of the inputs. "latencyLabel" names the tap for the speed measurement.
 }: {
   title: string;
   description: string;
@@ -674,6 +709,41 @@ function PreferenceToggleRow({
   // Translation, and the blue color of a switch that is on.
   const { t } = useTranslation();
   const accentColor = isDark ? '#60A5FA' : '#2563EB';
+  const offTrackColor = isDark ? 'rgba(148,163,184,0.24)' : '#CBD5E1';
+  const onTrackColor = isDark ? 'rgba(96,165,250,0.42)' : '#BFDBFE';
+  const thumbColor = enabled ? accentColor : (isDark ? '#CBD5E1' : '#FFFFFF');
+
+  // On iOS, let the native UISwitch receive touches directly (matching Settings -> One-Click)
+  // so iOS renders its native Liquid Glass toggle animation while tapping the left label also toggles.
+  if (Platform.OS === 'ios') {
+    return (
+      <View style={styles.preferenceToggleRow}>
+        <FastPressable
+          style={({ pressed }) => [styles.toggleLeft, pressed && styles.rowPressed]}
+          onPress={() => onValueChange(!enabled)}
+          unstable_pressDelay={0}
+          latencyLabel={latencyLabel}
+        >
+          <View style={styles.toggleIconWrap}>
+            <Ionicons name={iconName} size={17} color={isDark ? '#94A3B8' : '#64748B'} />
+          </View>
+          <View style={styles.preferenceToggleText}>
+            <Text style={styles.preferenceToggleTitle} numberOfLines={2}>{t(title)}</Text>
+            <Text style={styles.toggleDescription} numberOfLines={2}>{t(description)}</Text>
+          </View>
+        </FastPressable>
+
+        <Switch
+          value={enabled}
+          onValueChange={onValueChange}
+          trackColor={{ false: offTrackColor, true: onTrackColor }}
+          thumbColor={thumbColor}
+          style={styles.toggleSwitch}
+          {...({ activeThumbColor: accentColor, activeTrackColor: onTrackColor, thumbTintColor: thumbColor } as any)}
+        />
+      </View>
+    );
+  }
 
   return (
     // The whole row is the button; it reacts when the finger is lifted.
@@ -701,9 +771,9 @@ function PreferenceToggleRow({
         pointerEvents="none"
         value={enabled}
         onValueChange={onValueChange}
-        trackColor={{ false: isDark ? 'rgba(148,163,184,0.24)' : '#CBD5E1', true: isDark ? 'rgba(96,165,250,0.42)' : '#BFDBFE' }}
-        thumbColor={enabled ? accentColor : (isDark ? '#CBD5E1' : '#FFFFFF')}
-        ios_backgroundColor={isDark ? 'rgba(148,163,184,0.24)' : '#CBD5E1'}
+        trackColor={{ false: offTrackColor, true: onTrackColor }}
+        thumbColor={thumbColor}
+        ios_backgroundColor={offTrackColor}
         style={styles.toggleSwitch}
       />
     </FastPressable>
@@ -723,7 +793,7 @@ function ActionPreferenceRow({
   isDark,
   latencyLabel,
 
-// Types of the inputs: texts, icon, tap handler, styles, theme and the speed label.
+  // Types of the inputs: texts, icon, tap handler, styles, theme and the speed label.
 }: {
   title: string;
   description: string;
@@ -769,7 +839,7 @@ function NavRow({
   onPress,
   styles,
 
-// Types of the inputs.
+  // Types of the inputs.
 }: {
   label: string;
   value: string;

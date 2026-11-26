@@ -269,6 +269,7 @@ export function usePositionHistoryQuery(
       );
     },
     enabled,
+    structuralSharing: false,
     refetchInterval: enabled
       ? options.refetchInterval
         ?? ((query) => resolvePositionHistoryPollMs(query.state.status === 'error'))

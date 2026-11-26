@@ -43,3 +43,27 @@ func Java_com_rtx5_app_MainApplication_nativeStartRtx5Bridge(env *C.JNIEnv, thiz
 	}
 	startMobileBridge(dir)
 }
+
+//export Java_com_rtx5_app_MainApplication_nativeEnsureRtx5BridgeActive
+func Java_com_rtx5_app_MainApplication_nativeEnsureRtx5BridgeActive(env *C.JNIEnv, thiz C.jobject, jDataDir C.jstring) C.jboolean {
+	dir := ""
+	cStr := C.rtx5_get_utf(env, jDataDir)
+	if cStr != nil {
+		dir = C.GoString(cStr)
+		C.rtx5_release_utf(env, jDataDir, cStr)
+	}
+	if ensureMobileBridgeActive(dir) {
+		return C.JNI_TRUE
+	}
+	return C.JNI_FALSE
+}
+
+//export Java_com_rtx5_app_MainApplication_nativeSuspendRtx5Bridge
+func Java_com_rtx5_app_MainApplication_nativeSuspendRtx5Bridge(env *C.JNIEnv, thiz C.jobject) {
+	suspendMobileBridge()
+}
+
+//export Java_com_rtx5_app_MainApplication_nativeTrimRtx5BridgeMemory
+func Java_com_rtx5_app_MainApplication_nativeTrimRtx5BridgeMemory(env *C.JNIEnv, thiz C.jobject) {
+	trimMobileBridgeMemory()
+}

@@ -30,6 +30,7 @@ import { sanitizeCandlesForChart } from '../domain/candles/normalization/chartAd
 import { hasQuotePriceChange } from '../utils/quotePriceChange';
 import { calculateQuoteSpreadPoints, resolveQuoteDisplayDigits } from '../utils/quoteSpread';
 import { resolveBackendQuoteVolume } from '../utils/quoteVolume';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 // Bounds the number of cached `Symbol.Timeframe` candle arrays in memory to `MAX_CANDLE_CACHE_ENTRIES`, keeping `activeKey` and the newest entries.
 const trimCandleCacheEntries = (
@@ -384,3 +385,18 @@ export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
     return changed ? { quotes } : state;
   });
 };
+
+// Under memory pressure or backgrounding, retain only the most recently accessed candle context(s)
+// in Zustand RAM (disk + REST reload seamlessly if older symbols are revisited).
+registerMemoryPressureListener((reason) => {
+  const maxKeep = reason === 'memoryWarning' ? 1 : 2;
+  useTradingState.setState((state) => {
+    const entries = Object.entries(state.candles);
+    if (entries.length <= maxKeep) {
+      return state;
+    }
+    return {
+      candles: Object.fromEntries(entries.slice(-maxKeep)),
+    };
+  });
+});

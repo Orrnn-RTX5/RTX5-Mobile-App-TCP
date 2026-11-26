@@ -829,18 +829,19 @@ export class PublicMarketSocketService {
   private pendingIosStoreFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   private stageTradingStateQuote(symbol: string, patch: any) {
-    let isIos = false;
+    let platformOs: string | undefined;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const rn = require('react-native') as { Platform?: { OS?: string } };
-      isIos = rn?.Platform?.OS === 'ios';
+      platformOs = rn?.Platform?.OS;
     } catch {
-      isIos = false;
+      platformOs = undefined;
     }
-    if (!isIos) {
+    if (platformOs !== 'ios' && platformOs !== 'android') {
       useTradingState.getState().setQuote(symbol, patch);
       return;
     }
+    const flushDelayMs = platformOs === 'ios' ? 64 : 32;
     this.pendingIosStoreQuotes.set(symbol, patch);
     if (this.pendingIosStoreFlushTimer !== null) return;
     this.pendingIosStoreFlushTimer = setTimeout(() => {
@@ -859,7 +860,7 @@ export class PublicMarketSocketService {
         if (count === 0) return state;
         return { quotes: nextQuotes, tickCount: state.tickCount + count };
       });
-    }, 64);
+    }, flushDelayMs);
   }
 
   // Cleans one raw candle row and sends it to the listeners of one demand.
@@ -1086,6 +1087,13 @@ export class PublicMarketSocketService {
 
     // Cancel a planned reconnect (if any) and forget it.
     if (this.reconnect) clearTimeout(this.reconnect); this.reconnect = null;
+
+    // Discard any pending coalesced quote batch and timer so stopped sockets cannot fire late writes.
+    if (this.pendingIosStoreFlushTimer !== null) {
+      clearTimeout(this.pendingIosStoreFlushTimer);
+      this.pendingIosStoreFlushTimer = null;
+    }
+    this.pendingIosStoreQuotes.clear();
 
     // Forget all confirmations, the wanted server symbols and the channels.
     this.acknowledged.clear();

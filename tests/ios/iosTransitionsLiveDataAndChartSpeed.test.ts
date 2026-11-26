@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+
+import {
+  getQuoteRowFreshnessRefreshDelayMs,
+  resolveQuoteRowFreshness,
+} from '../../src/features/quotes/quoteRowFreshness';
+import { MARKET_QUOTE_STALE_AFTER_MS } from '../../src/market/quotePolicy';
+
+const readSource = (relativePath: string) =>
+  readFileSync(resolve(process.cwd(), relativePath), 'utf8');
+
+test('iOS uses native UIKit push transitions, smooth ActionSheet spring, and UI-thread slide layers for hosted destinations', () => {
+  const rootLayout = readSource('app/_layout.tsx');
+  const slideLayer = readSource('src/ui/components/IosRetainedSlideLayer.tsx');
+  const actionSheet = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  const orderHost = readSource('src/features/trade/OrderTicketLaunchHost.tsx');
+  const quoteInfoHost = readSource('src/features/quotes/QuoteInfoLaunchHost.tsx');
+
+  // 1. Root Stack enables Apple's built-in UIKit push slide & interactive swipe-back on iOS while keeping Android instant.
+  assert.match(rootLayout, /const isIosNativeStack = Platform\.OS === 'ios';/);
+  assert.match(rootLayout, /animation: isIosNativeStack \? \('ios_from_right' as const\) : \('none' as const\)/);
+  assert.match(rootLayout, /presentation: isIosNativeStack \? \('card' as const\) : \('containedTransparentModal' as const\)/);
+  assert.match(rootLayout, /fullScreenGestureEnabled: isIosNativeStack/);
+
+  // 2. Shared iOS UI-thread slide layer is strictly iOS-only (zero-overhead pass-through on Android) and supports left-edge swipe-back.
+  assert.match(slideLayer, /if \(Platform\.OS !== 'ios'\) \{\s*return <>\{props\.children\}<\/>;\s*\}/);
+  assert.match(slideLayer, /Gesture\.Pan\(\)/);
+  assert.match(slideLayer, /IOS_SWIPE_BACK_EDGE_WIDTH_PX/);
+
+  // 3. Every retained overlay host wraps its content with IosRetainedSlideLayer.
+  for (const hostPath of [
+    'src/ui/components/SidebarDestinationHost.tsx',
+    'src/features/chart/ChartSettingsHost.tsx',
+    'src/features/chart/ChartConfigDestinationHost.tsx',
+    'src/features/history/HistoryFilterHost.tsx',
+    'src/features/settings/AboutDetailDestinationHost.tsx',
+    'src/features/trade/TradePositionActionHost.tsx',
+  ]) {
+    assert.match(readSource(hostPath), /<IosRetainedSlideLayer\b/, `${hostPath} must wrap hosted screen in IosRetainedSlideLayer`);
+  }
+
+  // 4. ActionSheet uses smooth native-driver UIKit spring on iOS instead of instant snap or choppy 50ms timing.
+  assert.match(actionSheet, /if \(!isMt5Slide && Platform\.OS === 'ios'\) \{[\s\S]*Animated\.spring\(sheetTranslateY/);
+  assert.match(actionSheet, /Platform\.OS === 'ios' && mode === 'instant' \? 'standard' : mode/);
+
+  // 5. Launch hosts (New Order, Properties, Market Statistics) also apply iOS UI-thread horizontal slide-in.
+  assert.match(orderHost, /orderTicketLaunchTranslateX\.value = withTiming\(0,/);
+  assert.match(quoteInfoHost, /quoteInfoLaunchTranslateX\.value = withTiming\(0,/);
+});
+
+test('iOS live quotes stay live under minor clock skew or lagging broker feedTickAt while honestly turning STALE when backend stops', () => {
+  const NOW = 1_800_000_000_000;
+
+  // Case A: iPhone clock is 400ms behind broker server (`now < feedTickAt`) while live ticks stream.
+  const skewedFreshQuote = {
+    bid: 2650.12,
+    ask: 2650.42,
+    transport: 'websocket' as const,
+    tradable: true,
+    lastReceivedAt: NOW - 200,
+    lastTickAt: NOW - 200,
+    feedTickAt: NOW + 400,
+  };
+  assert.deepEqual(
+    resolveQuoteRowFreshness(skewedFreshQuote, { actionsAllowed: true }, NOW),
+    { status: 'live', label: null, executable: true },
+  );
+  // Expiry timer still arms cleanly (~14.8s) so if backend later stops, row still turns STALE on time.
+  const skewDelay = getQuoteRowFreshnessRefreshDelayMs(skewedFreshQuote, NOW);
+  assert.equal(skewDelay, MARKET_QUOTE_STALE_AFTER_MS - 200 + 1);
+
+  // Case B: Broker sends lagging feedTickAt/ageMs metadata while live WS receipt just arrived 500ms ago.
+  const laggingMetaLiveQuote = {
+    bid: 2650.15,
+    ask: 2650.45,
+    transport: 'websocket' as const,
+    tradable: true,
+    lastReceivedAt: NOW - 500,
+    lastTickAt: NOW - 500,
+    feedTickAt: NOW - 25_000,
+    ageMs: 25_000,
+  };
+  assert.deepEqual(
+    resolveQuoteRowFreshness(laggingMetaLiveQuote, { actionsAllowed: true }, NOW),
+    { status: 'live', label: null, executable: true },
+  );
+
+  // Case C: Backend genuinely stopped sending ticks >15s ago -> MUST honestly show STALE.
+  const trulyStoppedQuote = {
+    bid: 2650.15,
+    ask: 2650.45,
+    transport: 'websocket' as const,
+    tradable: true,
+    lastReceivedAt: NOW - 16_000,
+    lastTickAt: NOW - 16_000,
+    feedTickAt: NOW - 16_000,
+  };
+  assert.deepEqual(
+    resolveQuoteRowFreshness(trulyStoppedQuote, { actionsAllowed: true }, NOW),
+    { status: 'stale', label: 'STALE', executable: false },
+  );
+
+  // Case D: Server explicitly flags stale: true -> MUST honestly show STALE.
+  assert.deepEqual(
+    resolveQuoteRowFreshness({ ...skewedFreshQuote, stale: true }, { actionsAllowed: true }, NOW),
+    { status: 'stale', label: 'STALE', executable: false },
+  );
+});
+
+test('iOS live quote socket, public socket, and chart live candle pipeline avoid inactive deadlocks and false stale freezes', () => {
+  const quotesWs = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
+  const publicWs = readSource('src/api/ws/orrnnDemoPublicMarketSocket.ts');
+  const chartNative = readSource('src/features/chart/ChartScreen.native.tsx');
+  const chartHtml = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  const chartConstants = readSource('src/features/chart/ChartScreen.constants.ts');
+
+  // 1. iOS transient 'inactive' at cold start does not deadlock QuotesWebSocketService or public guest socket.
+  assert.match(quotesWs, /private isAppActive =[\s\S]{0,220}Platform\.OS === 'ios' && AppState\.currentState === 'inactive'/);
+  assert.match(publicWs, /initialActive:[\s\S]{0,200}Platform\.OS === 'ios' && AppState\.currentState === 'inactive'/);
+
+  // 2. Returning to 'active' on iOS reconnects if the socket went silent or stale while 'inactive'.
+  assert.match(quotesWs, /!this\.silenceStaleReported &&\s*silentForOnResume <= QUOTE_WS_SILENT_STALE_MS/);
+
+  // 3. Half-open silent iOS sockets verify market-open and reconnect at 15s instead of hanging 60s.
+  assert.match(quotesWs, /const IOS_QUOTE_WS_SILENT_RECONNECT_MS = 15_000;/);
+  assert.match(quotesWs, /Platform\.OS === 'ios' && silentFor >= IOS_QUOTE_WS_SILENT_RECONNECT_MS/);
+
+  // 4. One closed/stale watchlist symbol cannot poison global feed health while live symbols are actively ticking.
+  assert.match(quotesWs, /private lastFreshAcceptableTickAt = 0;/);
+  assert.match(quotesWs, /receivedAt - this\.lastFreshAcceptableTickAt > 4_000/);
+
+  // 5. Chart WebView runtime initializes active during iOS 'inactive', caps scroll-pause live-paint deferral,
+  //    refreshes flat-bid heartbeats, tightens touch failsafe, and aligns LIVE_COUNTDOWN_STALE_MS to 15s.
+  assert.match(chartNative, /syncRuntime\(AppState\.currentState, true\)/);
+  assert.match(chartNative, /sinceLastIosPaint < 450/);
+  assert.match(chartNative, /needsHeartbeatRefresh = nowTickMs - lastLiveTickHeartbeatPaintAt >= 3_000/);
+  assert.match(chartConstants, /export const CHART_VIEWPORT_TOUCH_FAILSAFE_MS = 2500;/);
+  assert.match(chartHtml, /var LIVE_COUNTDOWN_STALE_MS = 15000;/);
+});
+
+test('Chart boot pre-warms module + authenticated history from tabs shell and dispatches initChart immediately on READY', () => {
+  const chartEntry = readSource('src/features/chart/ChartScreen.ts');
+  const chartNative = readSource('src/features/chart/ChartScreen.native.tsx');
+  const startupBoot = readSource('src/features/chart/useChartSurfaceStartupBoot.ts');
+  const tabsLayout = readSource('app/(tabs)/_layout.tsx');
+  const iosNativeTabs = readSource('src/ui/navigation/IosNativeLiquidGlassTabs.tsx');
+
+  // 1. ChartScreen exports preloadChartScreenModule and ChartScreen.native exports preloadChartWebViewPayload.
+  assert.match(chartEntry, /export function preloadChartScreenModule\(\): void/);
+  assert.match(chartNative, /export function preloadChartWebViewPayload\(\): void/);
+
+  // 2. Tabs shell pre-warms both Chart module/HTML and authenticated chart history right after Quotes paints.
+  assert.match(tabsLayout, /const ChartStartupModuleAndHistoryWarmup = memo/);
+  assert.match(tabsLayout, /<ChartStartupModuleAndHistoryWarmup \/>/);
+  assert.match(tabsLayout, /preloadChartScreenModule\(\);/);
+
+  // 3. iOS 26 NativeTabs prefetches Chart module & candle history immediately on Chart tab press.
+  assert.match(iosNativeTabs, /if \(routeName === 'chart'\) \{[\s\S]*preloadChartScreenModule\(\);[\s\S]*prefetchChartSelectionHistory/);
+
+  // 4. READY dispatches initChart immediately without waiting for an extra full React commit cycle, and prod enables WebView cache.
+  assert.match(chartNative, /webViewReadyRef\.current = true;\s*setWebViewReady\(true\);[\s\S]{0,260}sendInitRef\.current\(\);/);
+  assert.match(chartNative, /cacheEnabled=\{!__DEV__\}/);
+  assert.match(startupBoot, /const CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS = 1500;/);
+});

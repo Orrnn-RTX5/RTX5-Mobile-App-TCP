@@ -46,8 +46,13 @@ export const RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS = String.raw`
   }
 
   function getOptimalCandlestickWickWidth(barSpacing, pixelRatio, bodyWidth) {
-    var pixelAlignedWidth = Math.floor(pixelRatio);
-    var requestedWidth = Math.min(pixelAlignedWidth, Math.floor(barSpacing * pixelRatio));
+    var pixelAlignedWidth = Math.max(1, Math.floor(pixelRatio));
+    var bitmapSpacing = barSpacing * pixelRatio;
+    if (bitmapSpacing < pixelAlignedWidth * 2) {
+      var denseWidth = Math.max(1, Math.floor(bitmapSpacing * 0.5));
+      return Math.max(1, Math.min(pixelAlignedWidth, denseWidth, bodyWidth));
+    }
+    var requestedWidth = Math.min(pixelAlignedWidth, Math.floor(bitmapSpacing));
     return Math.max(pixelAlignedWidth, Math.min(requestedWidth, bodyWidth));
   }
 

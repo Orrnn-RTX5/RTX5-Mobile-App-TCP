@@ -138,7 +138,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
                 {logoUri ? (
                   <Image
                     key={logoUri}
-                    source={{ uri: logoUri, cache: 'reload' }}
+                    source={{ uri: logoUri }}
                     style={styles.avatarImage}
                     resizeMode="contain"
                     fadeDuration={0}
@@ -210,6 +210,7 @@ export const BrokersLaunchShell = memo(function BrokersLaunchShell({
 
 // Cache of built StyleSheets keyed by "<light|dark>:<safeTop>" for instant re-opening.
 const BROKERS_LAUNCH_STYLES_CACHE = new Map<string, ReturnType<typeof buildBrokersLaunchStyles>>();
+const MAX_BROKERS_LAUNCH_STYLES_CACHE = 4;
 
 // Returns cached light/dark styles for the standard themes to keep opening instant.
 function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
@@ -221,6 +222,10 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
     }
 
     const created = buildBrokersLaunchStyles(T, isDark, safeTop);
+    if (BROKERS_LAUNCH_STYLES_CACHE.size >= MAX_BROKERS_LAUNCH_STYLES_CACHE) {
+      const oldestKey = BROKERS_LAUNCH_STYLES_CACHE.keys().next().value;
+      if (oldestKey !== undefined) BROKERS_LAUNCH_STYLES_CACHE.delete(oldestKey);
+    }
     BROKERS_LAUNCH_STYLES_CACHE.set(key, created);
 
     return created;

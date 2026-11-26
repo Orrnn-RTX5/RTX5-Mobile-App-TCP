@@ -26,6 +26,7 @@
 // =============================================================================
 
 import { createCoalescedWriter } from '../../../utils/coalescedWriter';
+import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { sanitizeCandlesForChart } from '../normalization/chartAdapter';
@@ -111,9 +112,12 @@ const normalizeCacheKey = (symbol: string, timeframe: string) => {
   };
 };
 
+/** Maximum number of bars persisted per chart context (4x viewport, 80% less RAM/JSON). */
+const MAX_PERSISTED_CANDLES_PER_ENTRY = Math.min(500, MAX_CANDLE_SERIES_LENGTH);
+
 /** Ensures a restored array of candles fits within safe memory limits. */
 const sanitizeCandles = (candles: Candle[], timeframe: string): Candle[] =>
-  sanitizeCandlesForChart(candles, { timeframe }).slice(-MAX_CANDLE_SERIES_LENGTH);
+  sanitizeCandlesForChart(candles, { timeframe }).slice(-MAX_PERSISTED_CANDLES_PER_ENTRY);
 
 /** 
  * Enforces a maximum number of cached chart series on disk. 
@@ -511,4 +515,11 @@ subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetPersistedCandleCacheSession();
   }
+});
+
+// Release the duplicate in-memory AsyncStorage snapshot under memory pressure or backgrounding;
+// disk data remains intact and reloads lazily if needed again.
+registerMemoryPressureListener(() => {
+  storageSnapshot = null;
+  storageReadPromise = null;
 });

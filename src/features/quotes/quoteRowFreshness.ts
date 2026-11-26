@@ -17,14 +17,19 @@
 // Used by: the Quotes screen.
 // =============================================================================
 
-// Imports: the shared "can this quote be traded" check, the 15-second stale limit, and the feed
-// health reason type.
+// Imports: the shared "can this quote be traded" check, the 15-second stale limit, timestamp
+// normalizer, and the feed health reason type.
+import { normalizeQuoteTickTimestampToMs } from '../../api/ws/quoteTimestamp';
 import {
   resolveQuoteActionAvailability,
   type ExecutableQuoteInput,
 } from '../../market/quoteIntegrity';
 import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
 import type { FeedHealthReasonCategory } from '../../market/feedHealthState';
+
+// Match quoteIntegrity.ts: allow up to 5s of minor phone-vs-broker clock skew without falsely
+// branding live WebSocket quotes STALE.
+const QUOTE_CLOCK_SKEW_TOLERANCE_MS = 5_000;
 
 // The three possible row statuses.
 export type QuoteRowFreshnessStatus = 'live' | 'stale' | 'delayed';
@@ -61,6 +66,19 @@ const positiveFiniteNumber = (value: unknown): number | null => {
   return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
 };
 
+// Normalizes seconds/ms/us timestamps into positive epoch ms, or null.
+const toNormalizedTimestampMs = (value: unknown): number | null => {
+  const ms = normalizeQuoteTickTimestampToMs(value);
+  return ms != null && ms > 0 ? ms : null;
+};
+
+// True when `timestampMs` is within [-5s skew, 15s stale limit] of `now`.
+const isTimestampFresh = (timestampMs: number | null, now: number): boolean => {
+  if (timestampMs === null) return false;
+  const ageMs = now - timestampMs;
+  return ageMs >= -QUOTE_CLOCK_SKEW_TOLERANCE_MS && ageMs <= MARKET_QUOTE_STALE_AFTER_MS;
+};
+
 // True when the quote's own times show it is too old.
 const quoteHasExpiredTimestamp = (
   quote: ExecutableQuoteInput | null | undefined,
@@ -69,19 +87,30 @@ const quoteHasExpiredTimestamp = (
   // No quote at all is not "expired" (it is just missing).
   if (!quote) return false;
 
+  // Explicit server stale flag always stays honest.
+  if (quote.stale === true) return true;
+
   // Read every time and age the quote carries: the receive time (or tick time), the server's tick
   // time, and the age the server reported in milliseconds or seconds.
-  const receivedAt = positiveFiniteNumber(quote.lastReceivedAt ?? quote.lastTickAt);
-  const feedTickAt = positiveFiniteNumber(quote.feedTickAt);
+  const receivedAt = toNormalizedTimestampMs(quote.lastReceivedAt ?? quote.lastTickAt);
+  const feedTickAt = toNormalizedTimestampMs(quote.feedTickAt);
+  const receiptFresh = isTimestampFresh(receivedAt, now);
+  const sourceFresh = isTimestampFresh(feedTickAt, now);
+
+  // Align with `resolveQuoteActionAvailability`: for live WebSocket quotes, either a fresh local
+  // receipt or a fresh broker clock proves ticks are actively arriving. Do not falsely flag STALE
+  // solely because iPhone clock trails broker server time by a few milliseconds (`now < feedTickAt`)
+  // or because broker metadata `feedTickAt`/`ageMs` lags while live ticks continue streaming.
+  if (quote.transport === 'websocket') {
+    return !receiptFresh && !sourceFresh;
+  }
+
   const reportedAgeMs = positiveFiniteNumber(quote.ageMs) ?? 0;
   const reportedAgeSec = positiveFiniteNumber(quote.ageSec) ?? 0;
 
-  // Expired when: the server flagged it stale; or the receive time or server time is in the future
-  // (wrong clock) or older than 15 seconds; or the server reported an age above 15 seconds.
   return Boolean(
-    quote.stale === true ||
-    (receivedAt && (now < receivedAt || now - receivedAt > MARKET_QUOTE_STALE_AFTER_MS)) ||
-    (feedTickAt && (now < feedTickAt || now - feedTickAt > MARKET_QUOTE_STALE_AFTER_MS)) ||
+    (receivedAt !== null && !receiptFresh) ||
+    (feedTickAt !== null && !sourceFresh) ||
     reportedAgeMs > MARKET_QUOTE_STALE_AFTER_MS ||
     reportedAgeSec * 1_000 > MARKET_QUOTE_STALE_AFTER_MS
   );
@@ -138,18 +167,24 @@ export const getQuoteRowFreshnessRefreshDelayMs = (
   // No quote, or already marked stale: no timer.
   if (!quote || quote.stale === true) return null;
 
-  // When the price was received. Missing, or in the future: no timer.
-  const receivedAt = positiveFiniteNumber(quote.lastReceivedAt ?? quote.lastTickAt);
-  if (!receivedAt || now < receivedAt) return null;
+  // When the price was received. Missing, or absurdly far in the future beyond clock-skew tolerance: no timer.
+  const receivedAt = toNormalizedTimestampMs(quote.lastReceivedAt ?? quote.lastTickAt);
+  if (!receivedAt || now - receivedAt < -QUOTE_CLOCK_SKEW_TOLERANCE_MS) return null;
 
-  // A live websocket price without a usable server tick time (missing or in the future): no timer.
-  const feedTickAt = positiveFiniteNumber(quote.feedTickAt);
-  if (quote.transport === 'websocket' && (!feedTickAt || now < feedTickAt)) {
-    return null;
+  // Time passed since the price arrived (clamped at 0 under small negative clock skew).
+  const elapsedSinceReceipt = Math.max(0, now - receivedAt);
+
+  // For live WebSocket ticks, receipt age governs when a quiet symbol genuinely crosses the 15s
+  // stale window (minor clock skew or lagging broker feedTickAt/ageMs must neither suppress the
+  // timer nor falsely expire an actively ticking row).
+  if (quote.transport === 'websocket') {
+    if (!Number.isFinite(elapsedSinceReceipt) || elapsedSinceReceipt > MARKET_QUOTE_STALE_AFTER_MS) {
+      return null;
+    }
+    return Math.max(1, MARKET_QUOTE_STALE_AFTER_MS - elapsedSinceReceipt + 1);
   }
 
-  // Time passed since the price arrived.
-  const elapsedSinceReceipt = now - receivedAt;
+  const feedTickAt = toNormalizedTimestampMs(quote.feedTickAt);
 
   // The age the server reported when it sent the price (in ms, and in seconds turned into ms).
   const reportedAgeMs = positiveFiniteNumber(quote.ageMs) ?? 0;
@@ -159,7 +194,7 @@ export const getQuoteRowFreshnessRefreshDelayMs = (
   // server tick, and the server-reported age plus the time since receipt.
   const effectiveAgeMs = Math.max(
     elapsedSinceReceipt,
-    feedTickAt ? now - feedTickAt : 0,
+    feedTickAt && now >= feedTickAt ? now - feedTickAt : 0,
     reportedAgeMs + elapsedSinceReceipt,
     reportedAgeSecMs + elapsedSinceReceipt,
   );

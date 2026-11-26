@@ -658,9 +658,9 @@ function OrderTicketInteractiveContent() {
   // looking at on the Quotes screen — so BID/ASK render real values in the
   // first frame instead of "--" while this route's own subscription warms up.
   useLiveQuoteSubscription(symbol, routeQueriesActive);
-  // On iOS, cap full-screen OrderTicket + 4-path SVG graph commits to ~8Hz (120ms) so keyboard
-  // typing and scrolling stay silky smooth while execution always reads live quote refs directly.
-  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, Platform.OS === 'ios' ? 120 : 0);
+  // Cap full-screen OrderTicket + 4-path SVG graph commits (~8Hz iOS, ~15Hz Android) so keyboard
+  // typing, scrolling, and GC stay lean while execution always reads live quote refs directly.
+  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, Platform.OS === 'ios' ? 120 : 64);
   const BID = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : 0;
   const ASK = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : 0;
   const tickTimestamp =

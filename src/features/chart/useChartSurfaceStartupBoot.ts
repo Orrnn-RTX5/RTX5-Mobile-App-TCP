@@ -46,7 +46,7 @@ import { scheduleIdleWork } from '../../utils/startupScheduler';
  * its existing session-safe lifecycle.
  */
 export const CHART_SURFACE_STARTUP_BOOT_DELAY_MS = 1000;
-const CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS = 3000;
+const CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS = 1500;
 
 /**
  * Returns true once the chart WebView may start in the background. surfaceAlreadyActivated: true

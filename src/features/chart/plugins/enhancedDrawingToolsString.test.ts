@@ -33,6 +33,7 @@
 // Test tools and the drawing tools script text under test.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { sanitizePersistedChartDrawings } from '../drawingPersistence';
 import { ENHANCED_DRAWING_TOOLS_JS } from './enhancedDrawingToolsString';
 
 // A point on the chart in pixels, and the data the chart library passes to click and move
@@ -47,6 +48,7 @@ type WebViewMessage = {
   candle?: { close: number | null; high: number | null; low: number | null; open: number | null; time: number | null };
   canRedo?: boolean;
   canUndo?: boolean;
+  drawing?: any;
   drawings?: Array<any>;
   drawingActive?: boolean;
   label?: string;
@@ -387,6 +389,7 @@ function createFakeChartEnvironment({
 // rounded rectangles and text, so tests can check what a drawing renderer painted. Text width is
 // faked as 7 pixels per letter.
 function createFakeBitmapTarget() {
+  const arcs: Array<{ radius: number; x: number; y: number }> = [];
   const ellipses: Array<{ centerX: number; centerY: number; radiusX: number; radiusY: number }> = [];
   const fillRects: Array<{ height: number; width: number; x: number; y: number }> = [];
   const moves: Array<{ x: number; y: number }> = [];
@@ -396,7 +399,9 @@ function createFakeBitmapTarget() {
 
   // Fake 2D canvas: drawing calls are either recorded in the lists above or ignored.
   const context = {
-    arc: () => undefined,
+    arc: (x: number, y: number, radius: number) => {
+      arcs.push({ radius, x, y });
+    },
     beginPath: () => undefined,
     clip: () => undefined,
     ellipse: (centerX: number, centerY: number, radiusX: number, radiusY: number) => {
@@ -424,6 +429,7 @@ function createFakeBitmapTarget() {
 
   // The recorded shapes, plus the target object to pass to a renderer.
   return {
+    arcs,
     ellipses,
     fillRects,
     lines,
@@ -492,7 +498,7 @@ test('Crosshair fixes the viewport until inspection is turned off', () => {
     assert.equal(restored.handleScroll.pressedMouseMove, true);
     assert.equal(restored.handleScale.pinch, true);
     assert.equal(restored.handleScale.mouseWheel, true);
-    assert.equal(restored.handleScale.axisPressedMouseMove, true);
+    assert.deepEqual(restored.handleScale.axisPressedMouseMove, { time: true, price: false });
     assert.equal(harness.manager._crosshairLocked, false);
   }
 });
@@ -515,7 +521,7 @@ test('Crosshair activation immediately shows a centered cursor with axis labels 
   assert.equal(vertical.style.left, '150px');
   assert.equal(horizontal.style.top, '148px');
   assert.equal(priceLabel.style.display, 'block');
-  assert.equal(priceLabel.textContent, '85.20');
+  assert.equal(priceLabel.textContent, '85.2');
   assert.equal(timeLabel.style.display, 'block');
   assert.notEqual(timeLabel.textContent, '');
   assert.equal(center.textContent, '');
@@ -799,14 +805,14 @@ test('Crosshair stationary tap starts a transient ruler with broker points and t
   assert.equal(anchor.style.top, '148px');
   assert.equal(anchor.style.width, '8px');
   assert.equal(anchor.style.height, '8px');
-  assert.equal(priceLabel.textContent, '189.94');
-  assert.equal(anchorPriceLabel.textContent, '190.00');
+  assert.equal(priceLabel.textContent, '189.945');
+  assert.equal(anchorPriceLabel.textContent, '190');
   assert.equal(anchorPriceLabel.style.display, 'block');
   assert.equal(anchorTimeLabel.style.display, 'block');
   assert.notEqual(anchorTimeLabel.textContent, timeLabel.textContent);
 
   // Info box text and its axis-label style (gray box, black text).
-  assert.equal(stats.textContent, '55 points (-0.03%, -0.0550)\n6 bars, 6m');
+  assert.equal(stats.textContent, '55 points (-0.03%, -0.055)\n6 bars, 6m');
   assert.equal(stats.style.background, '#D3D3D3');
   assert.equal(stats.style.color, '#000000');
   assert.equal(stats.style.font, '400 13px Arial, sans-serif');
@@ -837,7 +843,7 @@ test('Crosshair positive ruler uses a signed percent, blue fill, and a gray stat
   harness.touchStart(180, 147.57);
   harness.touchEnd(180, 147.57);
 
-  assert.match(overlay.children[11].textContent, /^43 points \(\+0.02%, \+0.0430\)/);
+  assert.match(overlay.children[11].textContent, /^43 points \(\+0.02%, \+0.043\)/);
   assert.equal(overlay.children[7].style.background, 'rgba(33, 150, 243, 0.20)');
   assert.equal(overlay.children[7].style.border, '0');
   assert.equal(overlay.children[11].style.left, '56px', 'label flips left when there is insufficient room to the right');
@@ -869,9 +875,9 @@ test('Crosshair ruler retains broker point precision while labels use value-base
   harness.touchStart(180, 149.612);
   harness.touchEnd(180, 149.612);
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
-  assert.equal(overlay.children[9].textContent, '61.73');
-  assert.equal(overlay.children[2].textContent, '61.57');
-  assert.match(overlay.children[11].textContent, /^162 points \(-0.26%, -0.1620\)/);
+  assert.equal(overlay.children[9].textContent, '61.728');
+  assert.equal(overlay.children[2].textContent, '61.566');
+  assert.match(overlay.children[11].textContent, /^162 points \(-0.26%, -0.162\)/);
   assert.equal(harness.manager._resolveCrosshairPointSize(), 0.001, 'digit point must not be replaced by a larger trading tick size');
 });
 
@@ -883,7 +889,7 @@ test('Crosshair tap on the current cursor shows a zero ruler and a second tap ex
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
   harness.touchStart(148, 148);
   harness.touchEnd(148, 148);
-  assert.equal(overlay.children[11].textContent, '0 points (0.00%, +0.0000)\n0 bars, 0m');
+  assert.equal(overlay.children[11].textContent, '0 points (0.00%, +0)\n0 bars, 0m');
   assert.ok(harness.manager._crosshairRulerAnchor);
 
   // The second tap.
@@ -917,7 +923,7 @@ test('Crosshair ruler taps inspect the exact pointer price even when drawing mag
   harness.touchStart(180, 164);
   harness.touchEnd(180, 164);
   const overlay = harness.host.children.find((child: any) => child['data-rtx5-crosshair-overlay'] === 'true');
-  assert.equal(overlay.children[2].textContent, '83.60');
+  assert.equal(overlay.children[2].textContent, '83.6');
   assert.equal(overlay.children[1].style.top, '164px');
   assert.deepEqual(harness.latestDrawings(), []);
 });
@@ -950,7 +956,7 @@ test('Crosshair ruler drag moves only the endpoint by touch delta and survives l
   assert.equal(overlay.children[8].style.left, '150px');
   assert.equal(overlay.children[8].style.top, '148px');
   assert.equal(harness.manager._crosshairRulerAnchor, originalAnchor);
-  assert.match(overlay.children[11].textContent, /^12 points \(-1.41%, -1.2000\)\n8 bars, 8s$/);
+  assert.match(overlay.children[11].textContent, /^12 points \(-1.41%, -1.2\)\n8 bars, 8s$/);
   assert.deepEqual(harness.latestDrawings(), []);
 });
 
@@ -1030,8 +1036,8 @@ test('Crosshair live-scale refresh keeps both ruler labels and measurement align
   assert.equal(overlay.children[1].style.top, '160px');
   assert.equal(overlay.children[8].style.left, '150px');
   assert.equal(overlay.children[8].style.top, '148px');
-  assert.equal(overlay.children[2].textContent, '102.00');
-  assert.equal(overlay.children[9].textContent, '102.60');
+  assert.equal(overlay.children[2].textContent, '102');
+  assert.equal(overlay.children[9].textContent, '102.6');
   assert.equal(harness.manager._crosshairRulerAnchor.time, 3615);
   assert.equal(harness.manager._lastCrosshairState.time, 3618);
   assert.match(overlay.children[11].textContent, /^60 points .*\n3 bars, 3s$/);
@@ -1216,7 +1222,7 @@ test('Area inspector seeds the latest point and snaps movement to the nearest Ar
   assert.equal(center.style.top, '30px');
   assert.equal(priceLabel.style.display, 'none');
   assert.equal(timeLabel.style.display, 'none');
-  assert.match(tooltip.innerHTML, /97\.00/);
+  assert.match(tooltip.innerHTML, />97</);
   assert.match(tooltip.innerHTML, /01 Jan 1970/);
   assert.doesNotMatch(tooltip.innerHTML, />O</);
 
@@ -1239,7 +1245,7 @@ test('Area inspector seeds the latest point and snaps movement to the nearest Ar
   assert.equal(vertical.style.left, '20px');
   assert.equal(center.style.left, '20px');
   assert.equal(center.style.top, '60px');
-  assert.match(tooltip.innerHTML, /94\.00/);
+  assert.match(tooltip.innerHTML, />94</);
   assert.equal(harness.crosshairMessages().at(-1)?.candle?.time, 2);
   assert.equal(harness.crosshairMessages().at(-1)?.candle?.close, 94);
 });
@@ -1275,7 +1281,7 @@ test('Area inspector retries its initial latest-point seed when data arrives aft
   assert.equal(vertical.style.left, '20px');
   assert.equal(horizontal.style.display, 'none');
   assert.equal(center.style.left, '20px');
-  assert.match(tooltip.innerHTML, /94\.00/);
+  assert.match(tooltip.innerHTML, />94</);
 });
 
 // A two-finger touch (pinch) hides the inspector and does not lock it. A tap locks it on the
@@ -1463,7 +1469,8 @@ test('Trend Line creates a two-point line and keeps only that tool selected', ()
   assert.equal(drawings[0].style.color, '#2962FF');
   assert.equal(typeof drawings[0].createdAt, 'number');
   assert.equal(typeof drawings[0].updatedAt, 'number');
-  assert.equal(harness.manager.getActiveTool(), 'trendline');
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  assert.equal(harness.manager.getSelectedDrawingId(), drawings[0].id);
   const toolMessages = harness.toolsChanged();
   assert.equal(toolMessages[toolMessages.length - 1]?.drawingActive, false);
 });
@@ -1550,7 +1557,8 @@ test('Trend Line supports direct mobile drag input without chart pan interferenc
   assert.equal(drawings.length, 1);
   assert.equal(drawings[0].kind, 'trendline');
   assert.equal(drawings[0].points.length, 2);
-  assert.equal(harness.manager.getActiveTool(), 'trendline');
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  assert.equal(harness.manager.getSelectedDrawingId(), drawings[0].id);
   const toolMessages = harness.toolsChanged();
   assert.equal(toolMessages[toolMessages.length - 1]?.drawingActive, false);
   assert.equal(startEvent.preventDefaultCalls, 1);
@@ -1765,7 +1773,8 @@ test('Highlight Box creates a two-point box drawing with persistence metadata', 
   assert.equal(drawings[0].alertMetadata.priceBottom, 90);
   assert.equal(typeof drawings[0].createdAt, 'number');
   assert.equal(typeof drawings[0].updatedAt, 'number');
-  assert.equal(harness.manager.getActiveTool(), 'brush');
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  assert.equal(harness.manager.getSelectedDrawingId(), drawings[0].id);
 });
 
 // The Rectangle is a plain shape, separate from the Highlight Box: it has gray styling, no label,
@@ -1791,7 +1800,8 @@ test('Rectangle creates a separate two-point shape drawing without highlight met
   assert.equal(drawings[0].style.fillColor, 'rgba(100, 116, 139, 0.12)');
   assert.equal(drawings[0].style.borderColor, '#64748B');
   assert.equal(drawings[0].style.showLabel, false);
-  assert.equal(harness.manager.getActiveTool(), 'rectangle');
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  assert.equal(harness.manager.getSelectedDrawingId(), drawings[0].id);
 });
 
 // Loading a saved rectangle and a saved highlight box keeps each one's own type and style (the
@@ -2160,7 +2170,8 @@ test('Highlight Box direct mobile drag creation and resize avoid React move spam
   assert.equal(startEvent.preventDefaultCalls, 1);
   assert.equal(moveEvent.preventDefaultCalls, 1);
   assert.equal(endEvent.preventDefaultCalls, 1);
-  assert.equal(harness.manager.getActiveTool(), 'brush');
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  assert.equal(harness.manager.getSelectedDrawingId(), drawings[0].id);
 
   // Draw once so the box can be hit, then drag its corner in crosshair mode.
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
@@ -2277,7 +2288,7 @@ test('Text Level creates a snapped one-point price level drawing', () => {
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
   primitive.updateAllViews();
   primitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
-  assert.equal(primitive.priceAxisViews()[0].text(), '90.00');
+  assert.equal(primitive.priceAxisViews()[0].text(), '90');
   assert.ok(primitive.getGeometry().labelBox.width > 0);
 });
 
@@ -2886,9 +2897,9 @@ test('Position drawings restore risk-reward plans with zones, labels and editabl
   const texts = drawTarget.texts.map((entry) => entry.text);
   assert.ok(texts.includes('Long RR 2.00'));
 
-  // Prices format at the series precision (5 in this fake environment).
-  assert.ok(texts.includes('Target 94.00 (+4.0000)'));
-  assert.ok(texts.includes('Stop 88.00 (-2.0000)'));
+  // Prices format with value-based precision (trailing zeros trimmed).
+  assert.ok(texts.includes('Target 94 (+4.0000)'));
+  assert.ok(texts.includes('Stop 88 (-2.0000)'));
 
   // Hit tests: first point, second point, the body (the stop zone below the entry), and empty
   // space.
@@ -2920,8 +2931,8 @@ test('Short position restore defaults the stop to a 1:1 mirror above the entry',
   primitive.paneViews()[0].renderer().draw(drawTarget.target);
   const texts = drawTarget.texts.map((entry) => entry.text);
   assert.ok(texts.includes('Short RR 1.00'));
-  assert.ok(texts.includes('Target 90.00 (+4.0000)'));
-  assert.ok(texts.includes('Stop 98.00 (-4.0000)'));
+  assert.ok(texts.includes('Target 90 (+4.0000)'));
+  assert.ok(texts.includes('Stop 98 (-4.0000)'));
 });
 
 // Three clicks make a pitchfork (purple, solid). It paints three lines that start at the three
@@ -3022,7 +3033,8 @@ test('Gann Fan creates a two-point fan of angle rays', () => {
   assert.equal(drawings[0].paneId, 'main');
   assert.equal(drawings[0].points.length, 2);
   assert.equal(drawings[0].style.color, '#EAB308');
-  assert.equal(harness.manager.getActiveTool(), 'gannFan');
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  assert.equal(harness.manager.getSelectedDrawingId(), drawings[0].id);
 
   const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
   primitive.updateAllViews();
@@ -3620,7 +3632,7 @@ test('DRAWINGS_CHANGED reports undo/redo availability and the selected drawing i
   let latest = harness.drawingMessages().at(-1);
   assert.equal(latest?.canUndo, true);
   assert.equal(latest?.canRedo, false);
-  assert.equal(latest?.selectedDrawingId, null);
+  assert.equal(latest?.selectedDrawingId, harness.latestDrawings()[0].id);
 
   // After undo: no drawings, undo is not possible, redo is possible.
   harness.manager.undoDrawingAction();
@@ -3747,9 +3759,9 @@ test('Selected-drawing commands lock, hide, and delete only the selected drawing
   assert.equal(drawings[0].points[0].price, 90);
 });
 
-// With no tool picked (browse mode), one tap on a drawing does nothing, so the chart can still be
-// panned. A double tap selects it and asks the app to show its action menu. A double tap on empty
-// chart space asks for the quick drawing actions sheet instead and does not select anything new.
+// With no tool picked (browse mode), a single tap on an unselected drawing selects it (without
+// opening the action menu), a double tap opens its action menu, a single tap on empty space
+// deselects the active drawing, and a double tap on empty space opens quick drawing actions.
 test('Double-tapping a drawing in browse mode selects it and requests the action menu', () => {
   const harness = createFakeChartEnvironment({ touch: true });
 
@@ -3757,18 +3769,20 @@ test('Double-tapping a drawing in browse mode selects it and requests the action
   harness.touchStart(10, 100);
   harness.touchMove(60, 80);
   harness.touchEnd(60, 80);
+  harness.manager.clearSelection();
   harness.manager.setActiveTool('none');
 
   // The action menu requests the script has sent so far.
   const menuRequests = () =>
     harness.messages.filter((message) => message.type === 'DRAWING_ACTION_MENU_REQUEST');
 
-  // First tap on the drawing must stay passive (panning keeps working).
+  // First tap on the unselected drawing selects it without opening the action menu.
   harness.touchStart(35, 90);
   harness.touchEnd(35, 90);
   assert.equal(menuRequests().length, 0);
+  assert.equal(harness.latestDrawings()[0].selected, true);
 
-  // Second tap on the same drawing selects it and asks the host for the menu.
+  // Second tap on the same drawing keeps it selected and asks the host for the menu.
   harness.touchStart(35, 90);
   harness.touchEnd(35, 90);
   assert.equal(menuRequests().length, 1);
@@ -3777,19 +3791,19 @@ test('Double-tapping a drawing in browse mode selects it and requests the action
   assert.equal(menuRequests()[0].locked, false);
   assert.equal(drawings[0].selected, true);
 
-  // The quick drawing actions requests the script has sent so far.
-  // Double-tapping empty chart space never selects a drawing; with drawings
-  // present it instead requests the quick drawing-actions shortcut sheet.
+  // First tap on empty chart space deselects the drawing; a second tap on empty space
+  // requests the quick drawing-actions shortcut sheet while keeping nothing selected.
   const quickRequests = () =>
     harness.messages.filter((message) => message.type === 'DRAWING_QUICK_ACTIONS_REQUEST');
   harness.touchStart(300, 300);
   harness.touchEnd(300, 300);
   assert.equal(quickRequests().length, 0);
+  assert.equal(harness.latestDrawings()[0].selected, false);
   harness.touchStart(300, 300);
   harness.touchEnd(300, 300);
   assert.equal(menuRequests().length, 1);
   assert.equal(quickRequests().length, 1);
-  assert.equal(harness.latestDrawings()[0].selected, true);
+  assert.equal(harness.latestDrawings()[0].selected, false);
 });
 
 // With no drawings on the chart, a double tap on empty space sends nothing, because there is no
@@ -3851,4 +3865,648 @@ test('Direct touch bridge stays single-bound through repeated drawing activation
     touchMove: 0,
     touchStart: 0,
   });
+});
+
+// Long Position and Short Position immediately instantiate RiskRewardPositionPrimitive on creation
+// (with Reward + Risk zones, Entry midline, R:R badge, and valid initialized position.stopPrice),
+// even when dragged in reverse, and auto-select on commit while exiting to browse mode ('none').
+test('Long and Short Position create live RiskRewardPositionPrimitive with valid initial stopPrice and auto-select', () => {
+  // Long Position normal drag: entry 90 (y=100), target 94 (y=60) -> stop 86 (1:1 mirror).
+  const longHarness = createFakeChartEnvironment({ touch: true });
+  longHarness.manager.setActiveTool('prediction');
+  longHarness.touchStart(40, 100);
+  longHarness.touchMove(160, 60);
+  longHarness.touchEnd(160, 60);
+
+  let longDrawings = longHarness.latestDrawings();
+  assert.equal(longDrawings.length, 1);
+  assert.equal(longDrawings[0].kind, 'prediction');
+  assert.equal(longDrawings[0].points[0].price, 90);
+  assert.equal(longDrawings[0].points[1].price, 94);
+  assert.equal(longDrawings[0].position.stopPrice, 86);
+  assert.equal(longDrawings[0].selected, true);
+  assert.equal(longHarness.manager.getActiveTool(), 'none');
+  assert.equal(longHarness.manager.getSelectedDrawingId(), longDrawings[0].id);
+
+  const longPrimitive: any = longHarness.attachedPrimitives[longHarness.attachedPrimitives.length - 1];
+  assert.equal(typeof longPrimitive.getHandleCoordinates, 'function');
+  longPrimitive.updateAllViews();
+  const longTarget = createFakeBitmapTarget();
+  longPrimitive.paneViews()[0].renderer().draw(longTarget.target);
+  const longTexts = longTarget.texts.map((entry) => entry.text);
+  assert.ok(longTexts.includes('Long RR 1.00'));
+  assert.ok(longTexts.some((t) => t.startsWith('Target 94')));
+  assert.ok(longTexts.some((t) => t.startsWith('Stop 86')));
+
+  // Reversed Long drag (target dragged below entry): normalizes so sl < entry < tp.
+  longHarness.manager.setActiveTool('prediction');
+  longHarness.touchStart(40, 100); // entry 90
+  longHarness.touchMove(160, 140); // dragged down to 86
+  longHarness.touchEnd(160, 140);
+  longDrawings = longHarness.latestDrawings();
+  assert.equal(longDrawings.length, 2);
+  const reversedLong = longDrawings[1];
+  assert.ok(reversedLong.position.stopPrice < reversedLong.points[0].price);
+  assert.ok(reversedLong.points[0].price < reversedLong.points[1].price);
+
+  // Short Position normal drag: entry 94 (y=60), target 90 (y=100) -> stop 98 (1:1 mirror above entry).
+  const shortHarness = createFakeChartEnvironment({ touch: true });
+  shortHarness.manager.setActiveTool('shortPosition');
+  shortHarness.touchStart(40, 60);
+  shortHarness.touchMove(160, 100);
+  shortHarness.touchEnd(160, 100);
+
+  let shortDrawings = shortHarness.latestDrawings();
+  assert.equal(shortDrawings.length, 1);
+  assert.equal(shortDrawings[0].kind, 'shortPosition');
+  assert.equal(shortDrawings[0].points[0].price, 94);
+  assert.equal(shortDrawings[0].points[1].price, 90);
+  assert.equal(shortDrawings[0].position.stopPrice, 98);
+  assert.equal(shortDrawings[0].selected, true);
+  assert.equal(shortHarness.manager.getActiveTool(), 'none');
+
+  const shortPrimitive: any = shortHarness.attachedPrimitives[shortHarness.attachedPrimitives.length - 1];
+  shortPrimitive.updateAllViews();
+  const shortTarget = createFakeBitmapTarget();
+  shortPrimitive.paneViews()[0].renderer().draw(shortTarget.target);
+  const shortTexts = shortTarget.texts.map((entry) => entry.text);
+  assert.ok(shortTexts.includes('Short RR 1.00'));
+  assert.ok(shortTexts.some((t) => t.startsWith('Target 90')));
+  assert.ok(shortTexts.some((t) => t.startsWith('Stop 98')));
+
+  // Reversed Short drag (target dragged above entry): normalizes so tp < entry < sl.
+  shortHarness.manager.setActiveTool('shortPosition');
+  shortHarness.touchStart(40, 100); // entry 90
+  shortHarness.touchMove(160, 60); // dragged up to 94
+  shortHarness.touchEnd(160, 60);
+  shortDrawings = shortHarness.latestDrawings();
+  const reversedShort = shortDrawings[1];
+  assert.ok(reversedShort.points[1].price < reversedShort.points[0].price);
+  assert.ok(reversedShort.points[0].price < reversedShort.position.stopPrice);
+});
+
+// Long Position supports all 5 independent handles (p1, entry, tp, sl, right) + whole-body drag
+// (inside both Reward and Risk boxes) directly in browse mode, clamps levels so they never cross,
+// and restores both points and position.stopPrice on undo/redo.
+test('Long Position supports 5 independent handles, whole-body drag, clamping, and undo/redo of stopPrice', () => {
+  const harness = createFakeChartEnvironment({ touch: true });
+  harness.manager.setActiveTool('prediction');
+  // Entry at (t=4, p=90) -> (40, 100), TP at (t=16, p=94) -> (160, 60), SL at p=86 -> y=140.
+  harness.touchStart(40, 100);
+  harness.touchMove(160, 60);
+  harness.touchEnd(160, 60);
+
+  const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+  const renderOnce = () => {
+    primitive.updateAllViews();
+    primitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  };
+  renderOnce();
+
+  // Verify touch hit-test prioritizes handles (28px touch radius) and detects Reward & Risk bodies.
+  assert.equal(primitive.hitTest({ x: 40, y: 100 }, { isTouch: true })?.part, 'p1');
+  assert.equal(primitive.hitTest({ x: 100, y: 100 }, { isTouch: true })?.part, 'entry');
+  assert.equal(primitive.hitTest({ x: 100, y: 60 }, { isTouch: true })?.part, 'tp');
+  assert.equal(primitive.hitTest({ x: 100, y: 140 }, { isTouch: true })?.part, 'sl');
+  assert.equal(primitive.hitTest({ x: 160, y: 100 }, { isTouch: true })?.part, 'right');
+  assert.equal(primitive.hitTest({ x: 70, y: 80 }, { isTouch: false })?.part, 'body'); // Reward zone
+  assert.equal(primitive.hitTest({ x: 70, y: 120 }, { isTouch: false })?.part, 'body'); // Risk zone
+
+  // 1. Drag 'tp' handle UP from y=60 (94) to y=40 (96) directly in browse mode (already selected!).
+  harness.touchStart(100, 60);
+  harness.touchMove(100, 40);
+  harness.touchEnd(100, 40);
+  let drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].price, 90);
+  assert.equal(drawing.points[1].price, 96);
+  assert.equal(drawing.position.stopPrice, 86);
+  assert.equal(drawing.points[0].time, 4);
+  assert.equal(drawing.points[1].time, 16);
+
+  // 2. Drag 'sl' handle DOWN from y=140 (86) to y=160 (84) -> updates position.stopPrice ONLY.
+  renderOnce();
+  harness.touchStart(100, 140);
+  harness.touchMove(100, 160);
+  harness.touchEnd(100, 160);
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].price, 90);
+  assert.equal(drawing.points[1].price, 96);
+  assert.equal(drawing.position.stopPrice, 84);
+
+  // 3. Drag 'entry' handle UP from y=100 (90) to y=80 (92) -> moves Entry ONLY, keeping TP=96 & SL=84.
+  renderOnce();
+  harness.touchStart(100, 100);
+  harness.touchMove(100, 80);
+  harness.touchEnd(100, 80);
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].price, 92);
+  assert.equal(drawing.points[1].price, 96);
+  assert.equal(drawing.position.stopPrice, 84);
+  assert.equal(drawing.points[0].time, 4);
+  assert.equal(drawing.points[1].time, 16);
+
+  // 4. Clamp check: drag 'entry' far above TP (y=10, price 99) -> safely clamped below TP (96).
+  renderOnce();
+  harness.touchStart(100, 80);
+  harness.touchMove(100, 10);
+  harness.touchEnd(100, 10);
+  drawing = harness.latestDrawings()[0];
+  assert.ok(drawing.points[0].price < drawing.points[1].price, 'Long entry stays strictly below TP');
+  assert.ok(drawing.points[0].price > drawing.position.stopPrice, 'Long entry stays strictly above SL');
+
+  // Undo the clamped entry drag so Entry returns to 92 cleanly.
+  harness.manager.undoDrawingAction();
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].price, 92);
+  assert.equal(drawing.position.stopPrice, 84);
+
+  // 5. Drag 'right' handle horizontally from x=160 (t=16) to x=220 (t=22) -> width ONLY!
+  const restoredPrimitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+  restoredPrimitive.updateAllViews();
+  restoredPrimitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  harness.manager._selectRecord(drawing.id);
+  harness.touchStart(160, 80);
+  harness.touchMove(220, 110); // vertical drift must be ignored by 'right' handle
+  harness.touchEnd(220, 110);
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[1].time, 22);
+  assert.equal(drawing.points[0].time, 4);
+  assert.equal(drawing.points[0].price, 92);
+  assert.equal(drawing.points[1].price, 96);
+  assert.equal(drawing.position.stopPrice, 84);
+
+  // 6. Drag 'p1' handle from (40, 80) to (60, 90) -> shifts left time to 6 and entry to 91.
+  restoredPrimitive.updateAllViews();
+  restoredPrimitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  harness.touchStart(40, 80);
+  harness.touchMove(60, 90);
+  harness.touchEnd(60, 90);
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].time, 6);
+  assert.equal(drawing.points[0].price, 91);
+  assert.equal(drawing.points[1].time, 22);
+  assert.equal(drawing.points[1].price, 96);
+  assert.equal(drawing.position.stopPrice, 84);
+
+  // 7. Drag 'body' inside Risk zone (x=100, y=130) by (+20px, -20px) -> +2 bars, +2 price across Entry, TP, AND SL!
+  restoredPrimitive.updateAllViews();
+  restoredPrimitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  harness.touchStart(100, 130);
+  harness.touchMove(120, 110);
+  harness.touchEnd(120, 110);
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].time, 8);
+  assert.equal(drawing.points[1].time, 24);
+  assert.equal(drawing.points[0].price, 93);
+  assert.equal(drawing.points[1].price, 98);
+  assert.equal(drawing.position.stopPrice, 86);
+
+  // 8. Undo & Redo preserve BOTH points AND position.stopPrice!
+  harness.manager.undoDrawingAction();
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].price, 91);
+  assert.equal(drawing.points[1].price, 96);
+  assert.equal(drawing.position.stopPrice, 84);
+
+  harness.manager.redoDrawingAction();
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].price, 93);
+  assert.equal(drawing.points[1].price, 98);
+  assert.equal(drawing.position.stopPrice, 86);
+});
+
+// Short Position supports independent sl/tp/entry/right/body drags with Short-direction clamping (tp < entry < sl).
+test('Short Position supports independent handles, clamping, and whole-body translation', () => {
+  const harness = createFakeChartEnvironment({ touch: true });
+  harness.manager.setActiveTool('shortPosition');
+  // Entry at (t=4, p=94) -> (40, 60), TP at (t=16, p=90) -> (160, 100), SL at p=98 -> y=20.
+  harness.touchStart(40, 60);
+  harness.touchMove(160, 100);
+  harness.touchEnd(160, 100);
+
+  const primitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+  const renderOnce = () => {
+    primitive.updateAllViews();
+    primitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  };
+  renderOnce();
+
+  // Drag Short SL handle up from y=20 (98) to y=10 (99).
+  harness.touchStart(100, 20);
+  harness.touchMove(100, 10);
+  harness.touchEnd(100, 10);
+  let drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.position.stopPrice, 99);
+  assert.equal(drawing.points[0].price, 94);
+  assert.equal(drawing.points[1].price, 90);
+
+  // Clamp check: attempt to drag Short TP above Entry (y=30, price 97) -> clamped strictly below Entry (94).
+  renderOnce();
+  harness.touchStart(100, 100);
+  harness.touchMove(100, 30);
+  harness.touchEnd(100, 30);
+  drawing = harness.latestDrawings()[0];
+  assert.ok(drawing.points[1].price < drawing.points[0].price, 'Short TP stays strictly below Entry');
+  assert.ok(drawing.position.stopPrice > drawing.points[0].price, 'Short SL stays strictly above Entry');
+
+  // Undo clamp drag, then drag body inside Reward zone (x=70, y=85) by (+20px, +10px) -> +2 bars, -1 price.
+  harness.manager.undoDrawingAction();
+  const currentPrimitive: any = harness.attachedPrimitives[harness.attachedPrimitives.length - 1];
+  harness.manager._selectRecord(harness.latestDrawings()[0].id);
+  currentPrimitive.updateAllViews();
+  currentPrimitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  harness.touchStart(70, 85);
+  harness.touchMove(90, 95);
+  harness.touchEnd(90, 95);
+  drawing = harness.latestDrawings()[0];
+  assert.equal(drawing.points[0].time, 6);
+  assert.equal(drawing.points[1].time, 18);
+  assert.equal(drawing.points[0].price, 93);
+  assert.equal(drawing.points[1].price, 89);
+  assert.equal(drawing.position.stopPrice, 98);
+});
+
+// Direct browse-mode touch editing works without Crosshair Mode: single tap selects & suppresses
+// radial menu, dragging selected drawing locks pan & edits smoothly, empty-space drag stays passive,
+// empty-space tap deselects, pointer-claim/touch-guard agree, and Magnet Mode never breaks hit-testing.
+test('Browse mode supports direct tap-select, drag-edit, empty-tap deselect, pointer claim, and Magnet hit-test isolation', () => {
+  const harness = createFakeChartEnvironment({
+    seriesData: Array.from({ length: 30 }, (_, index) => ({
+      time: index + 1, open: 80, high: 82, low: 78, close: 80,
+    })),
+    touch: true,
+  });
+
+  // Create a trendline from (20, 100) [p=90] to (120, 100) [p=90], then deselect.
+  harness.manager.setActiveTool('trendline');
+  harness.touchStart(20, 100);
+  harness.touchMove(120, 100);
+  harness.touchEnd(120, 100);
+  assert.equal(harness.manager.getActiveTool(), 'none');
+  const createdId = harness.latestDrawings()[0].id;
+  assert.equal(harness.manager.getSelectedDrawingId(), createdId);
+
+  const selectionMessages = () =>
+    harness.messages.filter((message) => message.type === 'DRAWING_SELECTION_CHANGED');
+  assert.equal(selectionMessages().at(-1)?.drawing?.id, createdId);
+
+  // Deselect via empty-space tap in browse mode; radial menu is suppressed on that deselect tap.
+  (globalThis as any).window.__rtx5SuppressChartTapUntil = 0;
+  const deselectStart = harness.touchStart(260, 260);
+  const deselectEnd = harness.touchEnd(260, 260);
+  assert.equal(deselectStart.preventDefaultCalls, 0);
+  assert.equal(deselectEnd.preventDefaultCalls, 0);
+  assert.equal(harness.manager.getSelectedDrawingId(), null);
+  assert.equal(selectionMessages().at(-1)?.drawing, null);
+  assert.ok((globalThis as any).window.__rtx5SuppressChartTapUntil > Date.now() - 50);
+
+  // Unselected drawing: isPointOverAnyDrawing is true, shouldClaimPointerDownAtClientPoint is false.
+  assert.equal(harness.manager.isPointOverAnyDrawing(70, 100), true);
+  assert.equal(harness.manager.isPointOverAnyDrawing(260, 260), false);
+  assert.equal(harness.manager.shouldClaimPointerDownAtClientPoint(70, 100), false);
+
+  // Enable Magnet Mode (with candle OHLC far away at price 80 / y=200) and verify tap still hits line at y=100!
+  harness.manager.setCrosshairConfig({
+    snap: { enabled: true, type: 'ohlc-nearest', thresholdPx: 120 },
+  });
+  (globalThis as any).window.__rtx5SuppressChartTapUntil = 0;
+  harness.touchStart(70, 100);
+  harness.touchEnd(70, 100);
+  assert.equal(harness.manager.getSelectedDrawingId(), createdId);
+  assert.ok((globalThis as any).window.__rtx5SuppressChartTapUntil > Date.now() - 50);
+
+  // Now that drawing is selected & unlocked, shouldClaimPointerDownAtClientPoint returns true on handle & body!
+  assert.equal(harness.manager.shouldClaimPointerDownAtClientPoint(120, 100), true);
+  assert.equal(harness.manager.shouldClaimPointerDownAtClientPoint(70, 100), true);
+  assert.equal(harness.manager.shouldClaimPointerDownAtClientPoint(260, 260), false);
+
+  // Dragging empty space leaves chart panning completely passive and keeps selection intact.
+  const panStart = harness.touchStart(260, 260);
+  const panMove = harness.touchMove(200, 260);
+  const panEnd = harness.touchEnd(200, 260);
+  assert.equal(panStart.preventDefaultCalls, 0);
+  assert.equal(panMove.preventDefaultCalls, 0);
+  assert.equal(panEnd.preventDefaultCalls, 0);
+  assert.equal(harness.manager.getSelectedDrawingId(), createdId);
+
+  // Dragging selected p2 handle in browse mode locks chart scroll, snaps to nearby OHLC high=82 (y=180), and unlocks cleanly.
+  const editStart = harness.touchStart(120, 100);
+  assert.equal(editStart.preventDefaultCalls, 1);
+  assert.equal((harness.appliedOptions.at(-1) as any).handleScroll.horzTouchDrag, false);
+  harness.touchMove(140, 175); // within 120px magnet threshold of high=82 (y=180)
+  harness.touchEnd(140, 175);
+  assert.equal(harness.latestDrawings()[0].points[1].price, 82);
+  const unlocked = harness.appliedOptions.at(-1) as any;
+  assert.equal(unlocked.handleScroll.horzTouchDrag, true);
+  assert.deepEqual(unlocked.handleScale.axisPressedMouseMove, { time: true, price: false });
+  assert.equal(harness.manager._touchGestureMode, 'idle');
+
+  // Touch guard protects raw touchstart during crosshair mode and selected-drawing drag, not empty browse pan.
+  const guardEventEmpty: any = {
+    touches: [{ clientX: 260, clientY: 260, identifier: 1 }],
+    preventDefaultCalls: 0,
+    preventDefault() { this.preventDefaultCalls += 1; },
+  };
+  harness.manager._handlePointerTouchGuard(guardEventEmpty);
+  assert.equal(guardEventEmpty.preventDefaultCalls, 0);
+
+  const guardEventHandle: any = {
+    touches: [{ clientX: 20, clientY: 100, identifier: 1 }],
+    preventDefaultCalls: 0,
+    preventDefault() { this.preventDefaultCalls += 1; },
+  };
+  harness.manager._handlePointerTouchGuard(guardEventHandle);
+  assert.equal(guardEventHandle.preventDefaultCalls, 1);
+
+  harness.manager.setActiveTool('crosshair');
+  const guardEventCrosshair: any = {
+    touches: [{ clientX: 260, clientY: 260, identifier: 1 }],
+    preventDefaultCalls: 0,
+    preventDefault() { this.preventDefaultCalls += 1; },
+  };
+  harness.manager._handlePointerTouchGuard(guardEventCrosshair);
+  assert.equal(guardEventCrosshair.preventDefaultCalls, 1);
+});
+
+// Per-tool editing fixes across ParallelChannel, Patterns, Pitchfork, TrendLine/Measure dynamic labels,
+// Text/Sticker editing, Horizontal/Vertical single handle, HighlightBox alertMetadata/handles, and Freehand.
+test('Per-tool editing fixes cover ParallelChannel, Patterns, Pitchfork, Measure, Text/Sticker, Axis lines, HighlightBox, and Freehand', () => {
+  // 1. ParallelChannel: interior fill hits 'body' and translates all 3 points cleanly.
+  const channelHarness = createFakeChartEnvironment({ touch: true });
+  channelHarness.manager.setSerializedDrawings([{
+    id: 'ch_1',
+    kind: 'parallelChannel',
+    points: [
+      { time: 2, price: 90 },
+      { time: 14, price: 90 },
+      { time: 8, price: 96 },
+    ],
+    selected: true,
+  }]);
+  const chPrimitive: any = channelHarness.attachedPrimitives[0];
+  chPrimitive.updateAllViews();
+  chPrimitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  // Mid-interior of channel: x=80 (t=8), y=70 (p=93) is inside between y=100 (90) and y=40 (96).
+  assert.equal(chPrimitive.hitTest({ x: 80, y: 70 }, { isTouch: false })?.part, 'body');
+  channelHarness.touchStart(80, 70);
+  channelHarness.touchMove(100, 60); // +2 bars, +1 price
+  channelHarness.touchEnd(100, 60);
+  const chPoints = channelHarness.latestDrawings()[0].points;
+  assert.equal(chPoints[0].time, 4);
+  assert.equal(chPoints[0].price, 91);
+  assert.equal(chPoints[1].time, 16);
+  assert.equal(chPoints[1].price, 91);
+  assert.equal(chPoints[2].time, 10);
+  assert.equal(chPoints[2].price, 97);
+
+  // 2. Patterns (PolylinePrimitive): 3rd vertex returns 'p3' (not 'body'), drags independently, updates label.
+  const patternHarness = createFakeChartEnvironment({ touch: true });
+  patternHarness.manager.setActiveTool('patterns');
+  patternHarness.touchStart(20, 100); patternHarness.touchEnd(20, 100);
+  patternHarness.touchStart(80, 60); patternHarness.touchEnd(80, 60);
+  patternHarness.touchStart(140, 90); patternHarness.touchEnd(140, 90);
+  const patPrimitive: any = patternHarness.attachedPrimitives[0];
+  const initialPatLabel = patPrimitive._options.label;
+  assert.equal(patPrimitive.hitTest({ x: 140, y: 90 }, { isTouch: true })?.part, 'p3');
+  patternHarness.touchStart(140, 90);
+  patternHarness.touchMove(160, 40);
+  patternHarness.touchEnd(160, 40);
+  const patPoints = patternHarness.latestDrawings()[0].points;
+  assert.equal(patPoints[0].price, 90);
+  assert.equal(patPoints[1].price, 94);
+  assert.equal(patPoints[2].time, 16);
+  assert.equal(patPoints[2].price, 96);
+  assert.notEqual(patPrimitive._options.label, initialPatLabel);
+
+  // 3. Pitchfork: 3rd vertex returns 'p3', drags independently, and rendered rays hit-test as 'body'.
+  const pfHarness = createFakeChartEnvironment({ touch: true });
+  pfHarness.manager.setActiveTool('pitchfork');
+  pfHarness.touchStart(40, 200); pfHarness.touchEnd(40, 200);
+  pfHarness.touchStart(120, 120); pfHarness.touchEnd(120, 120);
+  pfHarness.touchStart(120, 200); pfHarness.touchEnd(120, 200);
+  const pfPrimitive: any = pfHarness.attachedPrimitives[0];
+  pfPrimitive.updateAllViews();
+  pfPrimitive.paneViews()[0].renderer().draw(createFakeBitmapTarget().target);
+  assert.equal(pfPrimitive.hitTest({ x: 120, y: 200 }, { isTouch: true })?.part, 'p3');
+  // Midpoint of p2(120,120) and p3(120,200) is (120,160); median ray goes from (40,200) through (120,160) to (200,120).
+  assert.equal(pfPrimitive.hitTest({ x: 200, y: 120 }, { isTouch: false })?.part, 'body');
+  pfHarness.touchStart(120, 200);
+  pfHarness.touchMove(140, 220);
+  pfHarness.touchEnd(140, 220);
+  const pfPoints = pfHarness.latestDrawings()[0].points;
+  assert.equal(pfPoints[0].time, 4);
+  assert.equal(pfPoints[1].time, 12);
+  assert.equal(pfPoints[2].time, 14);
+  assert.equal(pfPoints[2].price, 78);
+
+  // 4. Measure & TrendLine: updatePoints dynamically recomputes measurement labels.
+  const measureHarness = createFakeChartEnvironment({ touch: true });
+  measureHarness.manager.setActiveTool('measure');
+  measureHarness.touchStart(20, 100);
+  measureHarness.touchMove(40, 80);
+  measureHarness.touchEnd(40, 80);
+  const measurePrimitive: any = measureHarness.attachedPrimitives[0];
+  const initialMeasureLabel = measurePrimitive._options.label;
+  measureHarness.touchStart(40, 80);
+  measureHarness.touchMove(80, 40);
+  measureHarness.touchEnd(80, 40);
+  assert.notEqual(measurePrimitive._options.label, initialMeasureLabel);
+  assert.match(measurePrimitive._options.label, /\+6\.0000/);
+
+  // 5. Text & Sticker (PointLabelPrimitive): getTextEditGeometry & applyTextRecordEdit update text cleanly.
+  for (const kind of ['text', 'smiley']) {
+    const labelHarness = createFakeChartEnvironment({ touch: true });
+    labelHarness.manager.setActiveTool(kind);
+    labelHarness.touchStart(60, 120);
+    labelHarness.touchEnd(60, 120);
+    const record = labelHarness.latestDrawings()[0];
+    const primitive: any = labelHarness.attachedPrimitives[0];
+    const editGeom = primitive.getTextEditGeometry();
+    assert.ok(editGeom && editGeom.labelBox.width > 0);
+    assert.equal(labelHarness.manager.applyTextRecordEdit(record.id, 'Breakout'), true);
+    assert.equal(labelHarness.latestDrawings()[0].text, 'Breakout');
+    assert.equal(primitive._options.text, 'Breakout');
+  }
+
+  // 6. HorizontalLine renders one clean handle circle when selected (not two overlapping circles).
+  const hlineHarness = createFakeChartEnvironment({ touch: true });
+  hlineHarness.manager.setActiveTool('horizontalLine');
+  hlineHarness.touchStart(60, 100);
+  hlineHarness.touchEnd(60, 100);
+  const hlinePrimitive: any = hlineHarness.attachedPrimitives[0];
+  hlinePrimitive.updateAllViews();
+  const hlineTarget = createFakeBitmapTarget();
+  hlinePrimitive.paneViews()[0].renderer().draw(hlineTarget.target);
+  assert.equal(hlineTarget.arcs.length, 1);
+
+  // 7. HighlightBox hides handles when unselected and refreshes alertMetadata after resize.
+  const boxHarness = createFakeChartEnvironment({ touch: true });
+  boxHarness.manager.setActiveTool('brush');
+  boxHarness.touchStart(20, 100);
+  boxHarness.touchMove(100, 60);
+  boxHarness.touchEnd(100, 60);
+  const boxPrimitive: any = boxHarness.attachedPrimitives[0];
+  // Deselect: zero handles drawn.
+  boxHarness.manager.clearSelection();
+  boxPrimitive.updateAllViews();
+  const unselectedBoxTarget = createFakeBitmapTarget();
+  boxPrimitive.paneViews()[0].renderer().draw(unselectedBoxTarget.target);
+  assert.equal(unselectedBoxTarget.arcs.length, 0);
+  // Select and drag top-right corner up to price 98 (y=20) -> alertMetadata.priceTop refreshes to 98!
+  boxHarness.manager._selectRecord(boxHarness.latestDrawings()[0].id);
+  boxPrimitive.updateAllViews();
+  const selectedBoxTarget = createFakeBitmapTarget();
+  boxPrimitive.paneViews()[0].renderer().draw(selectedBoxTarget.target);
+  assert.equal(selectedBoxTarget.arcs.length, 8);
+  boxHarness.touchStart(100, 60);
+  boxHarness.touchMove(120, 20);
+  boxHarness.touchEnd(120, 20);
+  assert.equal(boxHarness.latestDrawings()[0].alertMetadata.priceTop, 98);
+  assert.equal(boxHarness.latestDrawings()[0].alertMetadata.priceBottom, 90);
+
+  // 8. Freehand supports p1/p2 endpoint dragging and body translation when selected.
+  const freehandHarness = createFakeChartEnvironment({ touch: true });
+  freehandHarness.manager.setSerializedDrawings([{
+    id: 'fh_1',
+    kind: 'freehand',
+    points: [
+      { time: 2, price: 90 },
+      { time: 6, price: 92 },
+      { time: 12, price: 94 },
+    ],
+    selected: true,
+  }]);
+  const fhPrimitive: any = freehandHarness.attachedPrimitives[0];
+  fhPrimitive.updateAllViews();
+  assert.equal(fhPrimitive.hitTest({ x: 20, y: 100 }, { isTouch: true })?.part, 'p1');
+  assert.equal(fhPrimitive.hitTest({ x: 120, y: 60 }, { isTouch: true })?.part, 'p2');
+  freehandHarness.touchStart(120, 60);
+  freehandHarness.touchMove(140, 40);
+  freehandHarness.touchEnd(140, 40);
+  assert.equal(freehandHarness.latestDrawings()[0].points[2].time, 14);
+  assert.equal(freehandHarness.latestDrawings()[0].points[2].price, 96);
+});
+
+// Manager live APIs (updateSelectedDrawing, updateDrawingById, duplicateSelectedDrawing) emit
+// DRAWING_SELECTION_CHANGED, preserve undo/redo history, and style persistence keeps all custom keys.
+test('Manager live edit/duplicate APIs and style persistence preserve custom fields and undo history', () => {
+  const harness = createFakeChartEnvironment({ touch: true });
+  harness.manager.setActiveTool('prediction');
+  harness.touchStart(40, 100);
+  harness.touchMove(140, 60);
+  harness.touchEnd(140, 60);
+
+  const original = harness.latestDrawings()[0];
+  assert.equal(original.position.stopPrice, 86);
+
+  // Update selected drawing live (style + stopPrice + label).
+  assert.equal(harness.manager.updateSelectedDrawing({
+    label: 'Long Setup A',
+    position: { stopPrice: 87 },
+    style: {
+      rewardFillColor: 'rgba(16, 185, 129, 0.25)',
+      riskFillColor: 'rgba(239, 68, 68, 0.25)',
+      cornerRadius: 8,
+    },
+  }), true);
+
+  let updated = harness.latestDrawings()[0];
+  assert.equal(updated.label, 'Long Setup A');
+  assert.equal(updated.position.stopPrice, 87);
+  assert.equal(updated.style.rewardFillColor, 'rgba(16, 185, 129, 0.25)');
+  assert.equal(updated.style.cornerRadius, 8);
+  const selectionMsgs = harness.messages.filter((m) => m.type === 'DRAWING_SELECTION_CHANGED');
+  assert.equal(selectionMsgs.at(-1)?.drawing?.position?.stopPrice, 87);
+
+  // Duplicate selected drawing -> creates offset clone (including stopPrice) and selects clone.
+  const cloneId = harness.manager.duplicateSelectedDrawing();
+  assert.ok(typeof cloneId === 'string' && cloneId !== original.id);
+  const both = harness.latestDrawings();
+  assert.equal(both.length, 2);
+  const clone = both.find((d: any) => d.id === cloneId);
+  assert.ok(clone);
+  assert.equal(clone.selected, true);
+  assert.equal(harness.manager.getSelectedDrawingId(), cloneId);
+  assert.notEqual(clone.points[0].time, updated.points[0].time);
+  assert.notEqual(clone.position.stopPrice, updated.position.stopPrice);
+
+  // Undo removes duplicate, second undo reverts updateSelectedDrawing!
+  harness.manager.undoDrawingAction();
+  assert.equal(harness.latestDrawings().length, 1);
+  harness.manager.undoDrawingAction();
+  assert.equal(harness.latestDrawings()[0].position.stopPrice, 86);
+
+  // Verify sanitizePersistedChartDrawings preserves all new custom style fields on save/restore.
+  const sanitized = sanitizePersistedChartDrawings([{
+    id: 'style_persist_1',
+    kind: 'prediction',
+    label: 'Styled Position',
+    points: [{ time: 1, price: 90 }, { time: 5, price: 95 }],
+    position: { stopPrice: 85, accountSize: 10000, riskPercent: 1 },
+    style: {
+      rewardFillColor: 'rgba(16, 185, 129, 0.22)',
+      riskFillColor: 'rgba(239, 68, 68, 0.22)',
+      cornerRadius: 8,
+      handleStrokeColor: '#0F172A',
+      deviations: 2.5,
+      strutColor: '#F59E0B',
+      showRatios: true,
+      anchorColor: '#38BDF8',
+      labelPosition: 'topLeft',
+    },
+  }]);
+  assert.equal(sanitized.length, 1);
+  assert.equal(sanitized[0].style?.rewardFillColor, 'rgba(16, 185, 129, 0.22)');
+  assert.equal(sanitized[0].style?.riskFillColor, 'rgba(239, 68, 68, 0.22)');
+  assert.equal(sanitized[0].style?.cornerRadius, 8);
+  assert.equal(sanitized[0].style?.handleStrokeColor, '#0F172A');
+  assert.equal(sanitized[0].style?.deviations, 2.5);
+  assert.equal(sanitized[0].style?.strutColor, '#F59E0B');
+  assert.equal(sanitized[0].style?.showRatios, true);
+  assert.equal(sanitized[0].style?.anchorColor, '#38BDF8');
+  assert.equal(sanitized[0].style?.labelPosition, 'topLeft');
+});
+
+// Performance: drawing-badges range refreshes coalesce via rAF and defer during horizontal scroll motion,
+// and _activePointerTouchList reuses a single array for 0-1 active pointers.
+test('Performance guards coalesce badge updates during scroll motion and avoid single-pointer array churn', () => {
+  const harness = createFakeChartEnvironment({ deferredAnimationFrames: true, touch: true });
+  const manager: any = harness.manager;
+
+  // 1. Single-pointer touch list fast path reuses the same array instance.
+  const emptyA = manager._activePointerTouchList();
+  const emptyB = manager._activePointerTouchList();
+  assert.equal(emptyA, emptyB);
+  assert.equal(emptyA.length, 0);
+
+  const syntheticStart = manager._buildPointerTouchEvent(
+    { pointerType: 'touch', pointerId: 7, clientX: 50, clientY: 60 },
+    'start',
+  );
+  const syntheticMove = manager._buildPointerTouchEvent(
+    { pointerType: 'touch', pointerId: 7, clientX: 54, clientY: 64 },
+    'move',
+  );
+  assert.equal(syntheticStart.touches, syntheticMove.touches);
+  assert.equal(syntheticMove.touches.length, 1);
+  assert.equal(syntheticMove.touches[0].identifier, 7);
+
+  // 2. Badge refresh coalesces repeated range-change callbacks and defers while horizontal motion is active.
+  let badgeRenderCount = 0;
+  manager._refreshDrawingBadges = () => { badgeRenderCount += 1; };
+  (globalThis as any).window.__rtx5IsHorizontalScrollMotionActive = () => true;
+  manager._scheduleDrawingBadgesRefresh();
+  manager._scheduleDrawingBadgesRefresh();
+  harness.flushAnimationFrames();
+  assert.equal(badgeRenderCount, 0, 'badge render is deferred while scroll motion is active');
+
+  (globalThis as any).window.__rtx5IsHorizontalScrollMotionActive = () => false;
+  manager._scheduleDrawingBadgesRefresh();
+  manager._scheduleDrawingBadgesRefresh();
+  assert.equal(badgeRenderCount, 0);
+  harness.flushAnimationFrames();
+  assert.equal(badgeRenderCount, 1, 'multiple range notifications coalesce into one rAF render');
+
+  // Clean up any pending settle timer cleanly via remove().
+  manager.remove();
 });

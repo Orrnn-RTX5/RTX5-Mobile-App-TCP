@@ -24,6 +24,7 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useTranslation } from '../../i18n/useTranslation';
 import { ThemeColors } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /**
  * The "Order of menu items" page. It has a header and an empty body.
@@ -115,8 +116,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
     },
 

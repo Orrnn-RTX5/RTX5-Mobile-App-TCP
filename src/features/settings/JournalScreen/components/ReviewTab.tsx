@@ -34,6 +34,7 @@ import { View, Text, StyleSheet, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { fmt } from '../../../../utils/format';
 import type { TradeJournalEntry } from '../types';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Props, form field identifiers, and selectable review horizons.
 type ReviewTabProps = {
@@ -310,15 +311,15 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     eyebrow: {
       color: colors.accent,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     title: {
       color: colors.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 2,
     },
 
@@ -345,8 +346,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     periodText: {
       color: colors.subText,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     periodTextActive: {
@@ -373,14 +374,14 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     summaryLabel: {
       color: colors.subText,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     summaryValue: {
-      fontSize: 28,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.displaySm,
+      fontWeight: FONT_WEIGHT.semibold,
       marginTop: 4,
       fontVariant: ['tabular-nums'],
     },
@@ -397,8 +398,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     summaryBadgeText: {
       color: colors.subText,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     scoreGrid: {
@@ -418,15 +419,15 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     scoreLabel: {
       color: colors.muted,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     scoreValue: {
       color: colors.text,
-      fontSize: 18,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
       marginTop: 8,
       fontVariant: ['tabular-nums'],
     },
@@ -459,14 +460,14 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     cardTitle: {
       color: colors.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     cardSubtitle: {
       color: colors.subText,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 3,
     },
 
@@ -502,29 +503,29 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     tradeInsightLabel: {
       color: colors.muted,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     tradeInsightTitle: {
       color: colors.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 2,
     },
 
     tradeInsightText: {
       color: colors.subText,
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 2,
     },
 
     tradeInsightPnl: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -551,8 +552,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     promptTitle: {
       color: colors.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     input: {
@@ -564,9 +565,9 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
       borderWidth: 1,
       borderColor: colors.border,
       color: colors.text,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     actionPlan: {
@@ -581,8 +582,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     actionTitle: {
       color: colors.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 10,
     },
 
@@ -596,9 +597,9 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
     checkText: {
       flex: 1,
       color: colors.subText,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     saveBtn: {
@@ -617,14 +618,14 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     saveBtnText: {
       color: '#FFFFFF',
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     savedText: {
       color: colors.subText,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
       marginTop: 10,
     },

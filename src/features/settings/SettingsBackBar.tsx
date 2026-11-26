@@ -17,7 +17,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FastPressable } from '../../ui/components/FastPressable';
-import { spacing } from '../../ui/theme/index';
+import { TYPE, spacing } from '../../ui/theme/index';
 import { safeRouterBack } from '../../utils/navigation';
 
 /**
@@ -89,8 +89,6 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 17,
-    fontWeight: '500',
-    letterSpacing: 0,
+    ...TYPE.screenTitle,
   },
 });

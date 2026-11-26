@@ -137,6 +137,7 @@ import {
   getActiveBrokerSessionProvenance,
   isActiveBrokerSessionProvenanceCurrent,
 } from '../../state/activeBrokerSession';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Secure-storage key for pre-filling the last saved login and primary button color.
 const SAVED_LOGIN_KEY = 'rtx5_saved_login';
@@ -1202,8 +1203,8 @@ function BrokerDetailInteractiveContent({
                       pressed && styles.optionCommandPressed,
                     ]}
                     onPress={() => navigateToRegister('demo')}
-                    activateOnPressIn
-                    activateOnTouchStart
+                    activateOnPressIn={Platform.OS !== 'ios'}
+                    activateOnTouchStart={Platform.OS !== 'ios'}
                     latencyLabel="brokerDetail.openDemo"
                     unstable_pressDelay={0}
                   >
@@ -1234,7 +1235,7 @@ function BrokerDetailInteractiveContent({
                       navigateToRegister('real');
                     }}
                     disabled={hasActiveRealAccount}
-                    activateOnPressIn
+                    activateOnPressIn={Platform.OS !== 'ios'}
                     latencyLabel="brokerDetail.openReal"
                     unstable_pressDelay={0}
                   >
@@ -1289,7 +1290,7 @@ function BrokerDetailInteractiveContent({
                     <Ionicons name="person-outline" size={19} color={T.textMuted} />
                     <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
                       {autofillReset.isFieldShielded('login') ? (
-                        <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: 16 }}>
+                        <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: FONT_SIZE.xl }}>
                           {t('Login')}
                         </Text>
                       ) : null}
@@ -1333,7 +1334,7 @@ function BrokerDetailInteractiveContent({
                     <Ionicons name="lock-closed-outline" size={19} color={T.textMuted} />
                     <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
                       {autofillReset.isFieldShielded('password') ? (
-                        <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: 16 }}>
+                        <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: FONT_SIZE.xl }}>
                           {t('Password')}
                         </Text>
                       ) : null}
@@ -1371,7 +1372,7 @@ function BrokerDetailInteractiveContent({
                       style={styles.fieldIconButton}
                       onPress={() => setShowPassword((v) => !v)}
                       hitSlop={12}
-                      activateOnPressIn
+                      activateOnPressIn={Platform.OS !== 'ios'}
                       latencyLabel="brokerDetail.password.toggle"
                       unstable_pressDelay={0}
                     >
@@ -1391,7 +1392,7 @@ function BrokerDetailInteractiveContent({
                     style={styles.inputShell}
                     onPress={openServerSelector}
                     disabled={!hasServerChoices}
-                    activateOnPressIn
+                    activateOnPressIn={Platform.OS !== 'ios'}
                     latencyLabel="brokerDetail.server.open"
                     unstable_pressDelay={0}
                   >
@@ -1424,7 +1425,7 @@ function BrokerDetailInteractiveContent({
                   style={styles.checkboxRow}
                   onPress={() => setSavePassword((v) => !v)}
                   hitSlop={10}
-                  activateOnPressIn
+                  activateOnPressIn={Platform.OS !== 'ios'}
                   latencyLabel="brokerDetail.savePassword.toggle"
                   unstable_pressDelay={0}
                 >
@@ -1440,7 +1441,7 @@ function BrokerDetailInteractiveContent({
                   style={styles.forgotBtn}
                   onPress={handleForgotPassword}
                   hitSlop={10}
-                  activateOnPressIn
+                  activateOnPressIn={Platform.OS !== 'ios'}
                   latencyLabel="brokerDetail.forgotPassword.open"
                   unstable_pressDelay={0}
                 >
@@ -1456,7 +1457,7 @@ function BrokerDetailInteractiveContent({
                 ]}
                 onPress={submitLogin}
                 disabled={isLoading}
-                activateOnPressIn
+                activateOnPressIn={Platform.OS !== 'ios'}
                 latencyLabel="brokerDetail.login.submit"
                 journalActionLabel="pressed broker detail Login button"
                 journalActionSource="Actions"
@@ -1475,7 +1476,17 @@ function BrokerDetailInteractiveContent({
 
         {/* Login validation / error status popup overlay */}
         {modalState.visible && (
-          <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalOverlay,
+              Platform.OS === 'ios' && {
+                paddingTop: Math.max(24, insets.top + 12),
+                paddingBottom: Math.max(24, insets.bottom + 12),
+                paddingLeft: Math.max(24, insets.left + 16),
+                paddingRight: Math.max(24, insets.right + 16),
+              },
+            ]}
+          >
             <Pressable
               style={StyleSheet.absoluteFillObject}
               onPress={() => setModalState((p) => ({ ...p, visible: false }))}
@@ -1483,21 +1494,30 @@ function BrokerDetailInteractiveContent({
               latencyLabel="brokerDetail.modal.dismiss"
               unstable_pressDelay={0}
             />
-            <View style={styles.modalCard}>
-              <View
-                style={[
-                  styles.modalIcon,
-                  modalState.type === 'error' && { backgroundColor: T.trading.sell.primary },
-                ]}
+            <View style={[styles.modalCard, Platform.OS === 'ios' && { maxHeight: '100%' }]}>
+              <ScrollView
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                canCancelContentTouches={Platform.OS === 'ios'}
+                style={{ width: '100%' }}
+                contentContainerStyle={{ alignItems: 'center' }}
               >
-                <Ionicons
-                  name={modalState.type === 'success' ? 'checkmark' : 'close'}
-                  size={28}
-                  color="#FFFFFF"
-                />
-              </View>
-              <Text style={styles.modalTitle}>{modalState.title}</Text>
-              <Text style={styles.modalMessage}>{modalState.message}</Text>
+                <View
+                  style={[
+                    styles.modalIcon,
+                    modalState.type === 'error' && { backgroundColor: T.trading.sell.primary },
+                  ]}
+                >
+                  <Ionicons
+                    name={modalState.type === 'success' ? 'checkmark' : 'close'}
+                    size={28}
+                    color="#FFFFFF"
+                  />
+                </View>
+                <Text style={styles.modalTitle}>{modalState.title}</Text>
+                <Text style={styles.modalMessage}>{modalState.message}</Text>
+              </ScrollView>
             </View>
           </View>
         )}
@@ -1505,7 +1525,17 @@ function BrokerDetailInteractiveContent({
         {/* ── Forgot password popup ── MT5 parity: no icon, left-aligned text,
             single right-aligned "Skip" action. */}
         {forgotPasswordVisible && (
-          <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalOverlay,
+              Platform.OS === 'ios' && {
+                paddingTop: Math.max(24, insets.top + 12),
+                paddingBottom: Math.max(24, insets.bottom + 12),
+                paddingLeft: Math.max(24, insets.left + 16),
+                paddingRight: Math.max(24, insets.right + 16),
+              },
+            ]}
+          >
             <Pressable
               style={StyleSheet.absoluteFillObject}
               onPress={() => setForgotPasswordVisible(false)}
@@ -1513,22 +1543,29 @@ function BrokerDetailInteractiveContent({
               latencyLabel="brokerDetail.forgot.dismiss"
               unstable_pressDelay={0}
             />
-            <View style={styles.forgotCard}>
-              <Text style={styles.forgotTitle}>{t('Forgot password?')}</Text>
-              <Text style={styles.forgotBody}>
-                {t('Unfortunately, the password cannot be recovered. Please open a new demo account.')}
-              </Text>
-              <View style={styles.forgotActions}>
-                <Pressable
-                  hitSlop={10}
-                  onPress={() => setForgotPasswordVisible(false)}
-                  activateOnPressIn
-                  latencyLabel="brokerDetail.forgot.skip"
-                  unstable_pressDelay={0}
-                >
-                  <Text style={styles.forgotSkip}>{t('Skip')}</Text>
-                </Pressable>
-              </View>
+            <View style={[styles.forgotCard, Platform.OS === 'ios' && { maxHeight: '100%' }]}>
+              <ScrollView
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                canCancelContentTouches={Platform.OS === 'ios'}
+              >
+                <Text style={styles.forgotTitle}>{t('Forgot password?')}</Text>
+                <Text style={styles.forgotBody}>
+                  {t('Unfortunately, the password cannot be recovered. Please open a new demo account.')}
+                </Text>
+                <View style={styles.forgotActions}>
+                  <Pressable
+                    hitSlop={10}
+                    onPress={() => setForgotPasswordVisible(false)}
+                    activateOnPressIn={Platform.OS !== 'ios'}
+                    latencyLabel="brokerDetail.forgot.skip"
+                    unstable_pressDelay={0}
+                  >
+                    <Text style={styles.forgotSkip}>{t('Skip')}</Text>
+                  </Pressable>
+                </View>
+              </ScrollView>
             </View>
           </View>
         )}
@@ -1595,8 +1632,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     headerTitle: {
       flex: 1,
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     scrollContent: {
@@ -1652,8 +1689,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     brokerLogoText: {
       color: '#FFFFFF',
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -1677,8 +1714,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     brokerEyebrow: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
       marginBottom: 3,
@@ -1686,8 +1723,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     brokerName: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -1709,8 +1746,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     brokerServerLine: {
       color: T.textSub,
       flexShrink: 1,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     readyPill: {
@@ -1732,8 +1769,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     readyText: {
       color: T.trading.profit,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // ── Demo & Real account registration option card ─────────────────────────
@@ -1807,8 +1844,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     optionTitle: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 18,
     },
 
@@ -1818,7 +1855,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     optionSub: {
       color: T.textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
       marginTop: 3,
     },
@@ -1830,8 +1867,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     optionModePill: {
       overflow: 'hidden',
       color: '#2563EB',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       paddingHorizontal: 9,
       paddingVertical: 5,
       borderRadius: 12,
@@ -1888,8 +1925,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     panelEyebrow: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
@@ -1906,8 +1943,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     secureText: {
       color: T.trading.profit,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     sectionHeader: {
@@ -1917,8 +1954,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     sectionTitle: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       lineHeight: 22,
     },
@@ -1941,8 +1978,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     inputLabel: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
@@ -1962,7 +1999,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     input: {
       flex: 1,
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       padding: 0,
       paddingVertical: 12,
       backgroundColor: 'transparent',
@@ -1983,8 +2020,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     serverValue: {
       flex: 1,
       color: T.text,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     serverLogoIcon: {
@@ -2012,8 +2049,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     checkboxText: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     forgotBtn: {
@@ -2023,8 +2060,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     forgotText: {
       color: primaryBlue,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     loginBtn: {
@@ -2045,8 +2082,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
     loginBtnPressed: { opacity: 0.85 },
     loginBtnText: {
       color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -2084,14 +2121,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     modalTitle: {
       color: T.text,
-      fontSize: 18,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 8,
     },
 
     modalMessage: {
       color: T.textSub,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       textAlign: 'center',
       lineHeight: 18,
     },
@@ -2117,14 +2154,14 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     forgotTitle: {
       color: T.text,
-      fontSize: 20,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 14,
     },
 
     forgotBody: {
       color: T.textSub,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 22,
       marginBottom: 22,
     },
@@ -2137,8 +2174,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
 
     forgotSkip: {
       color: MT5_BLUE,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       paddingHorizontal: 8,
       paddingVertical: 6,

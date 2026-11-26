@@ -35,6 +35,7 @@
 // symbol name helpers, app state stores, session ("who is logged in") helpers, latency
 // diagnostics, and the snapshot helpers from the files next to this one.
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { apiClient } from '../../api/apiClient';
 import {
   extractBackendQuoteVolume,
@@ -69,6 +70,7 @@ import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { subscribePublicQuoteInvalidation } from '../../state/publicQuoteAvailability';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
 import { deferUntilAndroidKeyboardGlideSettled, isAndroidKeyboardGlidePaused } from '../../ui/components/androidKeyboardGlideState';
+import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrollPauseState';
 import { registerExecutionQuoteReader } from '../../market/executionQuoteSource';
 import { markQuoteSnapshotUnavailable, QuoteSnapshotContinuity } from './quoteSnapshotContinuity';
 import {
@@ -76,6 +78,7 @@ import {
   buildInitialLiveQuoteSnapshot,
   getQuoteFreshnessAnchor,
   hasDisplayableLiveQuotePrice,
+  LIVE_QUOTE_STALE_MS,
   type LiveQuoteSnapshot,
 } from './liveQuoteSnapshot';
 
@@ -279,6 +282,14 @@ const subscribeQuoteCacheNamespace = (listener: () => void): (() => void) => {
 // row is mounted. Hook subscriptions still own their normal render lifecycle.
 subscribeQuoteCacheNamespace(synchronizeQuoteSnapshotScope);
 
+// Flush any live quote notifications that were buffered during an active iOS
+// scroll deceleration as soon as the scroll view settles.
+subscribeIosScrollPause((paused) => {
+  if (!paused) {
+    flushPendingNotifications();
+  }
+});
+
 // Read the current credential key (and clean the store if it changed). Used by the hook below.
 const getQuoteCacheNamespaceSnapshot = (): string =>
   synchronizeQuoteSnapshotScope();
@@ -346,7 +357,7 @@ const flushPendingNotifications = (): void => {
   }
 
   // A pause is active: keep the list and wait until the pause ends.
-  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
+  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused() || isIosScrollPaused()) {
     if (isAndroidKeyboardGlidePaused()) {
       deferUntilAndroidKeyboardGlideSettled(flushPendingNotifications);
     }
@@ -454,7 +465,12 @@ subscribePublicQuoteInvalidation(symbol => {
 // timer.
 const scheduleSymbolNotification = (symbol: string, immediate = false): void => {
   // A pause is active: just remember the symbol. It is announced when the pause ends.
-  if (snapshotNotificationPauseDepth > 0 || isAndroidKeyboardGlidePaused()) {
+  if (snapshotNotificationPauseDepth > 0) {
+    pendingNotifySymbols.add(symbol);
+    return;
+  }
+
+  if (isAndroidKeyboardGlidePaused() || isIosScrollPaused()) {
     pendingNotifySymbols.add(symbol);
     if (isAndroidKeyboardGlidePaused()) {
       deferUntilAndroidKeyboardGlideSettled(flushPendingNotifications);
@@ -556,15 +572,74 @@ const subscribeSnapshot = (symbol: string, listener: SnapshotListener): (() => v
   };
 };
 
-// Finds the best snapshot for a symbol across its store keys: the first one that has an update
-// time, otherwise the first one found at all.
+const isLiveExecutableWebsocketSnapshot = (
+  snapshot: LiveQuoteSnapshot | undefined,
+  now = Date.now(),
+): boolean => {
+  if (
+    !snapshot ||
+    snapshot.transport !== 'websocket' ||
+    snapshot.stale === true ||
+    snapshot.degraded === true ||
+    snapshot.tradable === false
+  ) {
+    return false;
+  }
+
+  const anchor = getQuoteFreshnessAnchor(snapshot);
+  return anchor !== undefined && now - anchor >= -5_000 && now - anchor <= LIVE_QUOTE_STALE_MS;
+};
+
+// Finds the best snapshot for a symbol across its store keys: prefers a fresh executable live
+// websocket snapshot over a REST/unavailable snapshot, then prefers the newest updateSeq/anchor,
+// keeping the exact symbol key on ties.
 const resolveSnapshot = (symbol: string): LiveQuoteSnapshot | undefined => {
   const keys = getSnapshotKeys(symbol);
   const snapshots = keys
     .map((key) => ensureSnapshot(key))
     .filter((snapshot): snapshot is LiveQuoteSnapshot => snapshot !== undefined);
 
-  return snapshots.find((snapshot) => getQuoteFreshnessAnchor(snapshot) !== undefined) ?? snapshots[0];
+  if (snapshots.length <= 1) {
+    return snapshots[0];
+  }
+
+  const now = Date.now();
+  let best = snapshots[0];
+  let bestLive = isLiveExecutableWebsocketSnapshot(best, now);
+  let bestAnchor = getQuoteFreshnessAnchor(best);
+  let bestSeq = best.updateSeq ?? -1;
+
+  for (let i = 1; i < snapshots.length; i += 1) {
+    const candidate = snapshots[i];
+    const candidateLive = isLiveExecutableWebsocketSnapshot(candidate, now);
+    const candidateAnchor = getQuoteFreshnessAnchor(candidate);
+    const candidateSeq = candidate.updateSeq ?? -1;
+
+    if (candidateLive !== bestLive) {
+      if (candidateLive) {
+        best = candidate;
+        bestLive = candidateLive;
+        bestAnchor = candidateAnchor;
+        bestSeq = candidateSeq;
+      }
+      continue;
+    }
+
+    if (bestAnchor === undefined && candidateAnchor !== undefined) {
+      best = candidate;
+      bestAnchor = candidateAnchor;
+      bestSeq = candidateSeq;
+      continue;
+    }
+
+    if (candidateSeq > bestSeq || (candidateSeq === bestSeq && (candidateAnchor ?? -1) > (bestAnchor ?? -1))) {
+      best = candidate;
+      bestAnchor = candidateAnchor;
+      bestSeq = candidateSeq;
+    }
+  }
+
+  return best;
 };
 
 // Reads the newest stored price right now, without waiting for any batched redraw. Used to check
@@ -707,6 +782,13 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
 // data is unusable.
 const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boolean => {
   const now = Date.now();
+
+  // Never downgrade an already-fresh live websocket quote to a non-tradable REST snapshot;
+  // backfill only backend volume instead so Buy/Sell stay enabled while live prices stream.
+  if (isLiveExecutableWebsocketSnapshot(resolveSnapshot(requestedSymbol), now)) {
+    ingestRestQuoteVolumeOnly(requestedSymbol, payload);
+    return false;
+  }
 
   // Clean up the server data into the standard tick shape. The requested symbol is added first, so
   // it is used when the server row has no symbol field of its own.
@@ -1052,10 +1134,16 @@ const asQuoteSnapshotArray = (payload: unknown): unknown[] => {
   return [];
 };
 
-// True when the symbol has no price yet, or its last update is older than 2 seconds.
+// True when the symbol has no price yet, or its last update is older than 2 seconds (or 15 seconds
+// when an active executable websocket quote is already present, so REST repair never downgrades
+// live tradable quotes to non-tradable REST snapshots after a 2-second quiet pause).
 const isRestQuotePriceStale = (symbol: string, now = Date.now()): boolean => {
   const snapshot = resolveSnapshot(symbol);
   const freshnessAnchor = getQuoteFreshnessAnchor(snapshot);
+  if (isLiveExecutableWebsocketSnapshot(snapshot, now)) {
+    return false;
+  }
+
   return freshnessAnchor === undefined || now - freshnessAnchor > QUOTE_REST_SNAPSHOT_STALE_MS;
 };
 
@@ -1351,7 +1439,10 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
     // Subscribe and write each tick into the store (treated as a websocket tick if it does not
     // say). The returned function unsubscribes when the effect cleans up.
     return socket.subscribeToSymbol(symbol, (tick) => {
-      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' });
+      ingestLiveQuoteTick(
+        { ...tick, transport: tick.transport ?? 'websocket' },
+        Platform.OS !== 'ios',
+      );
     });
   }, [active, cacheNamespace, symbol, symbolKeysKey]);
 }
@@ -1409,7 +1500,11 @@ export function useWatchlistLiveQuotes(
         return;
       }
 
-      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
+      if (Platform.OS === 'ios') {
+        ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, false);
+      } else {
+        ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
+      }
     };
 
     // Guest public market: its socket takes the whole list in one call.
@@ -1513,7 +1608,19 @@ export function useLiveQuoteSnapshot(
 
       // The pending redraw timer, and a flag set on clean-up.
       let renderTimer: ReturnType<typeof setTimeout> | null = null;
+      let iosScrollUnsubscribe: (() => void) | null = null;
       let cancelled = false;
+
+      const commitRenderSnapshot = () => {
+        if (cancelled) {
+          return;
+        }
+        renderSnapshotRef.current = {
+          scopeKey: renderScopeKey,
+          value: resolveSnapshot(normalizedSymbol),
+        };
+        listener();
+      };
 
       // Called on every change. Starts one timer if none is running; when it fires, the newest
       // value is saved and React is told to redraw once. Changes during the wait are covered by
@@ -1540,24 +1647,24 @@ export function useLiveQuoteSnapshot(
             return;
           }
 
-          if (deferUntilAndroidKeyboardGlideSettled(() => {
-            if (!cancelled) {
-              renderSnapshotRef.current = {
-                scopeKey: renderScopeKey,
-                value: resolveSnapshot(normalizedSymbol),
-              };
-              listener();
+          if (isIosScrollPaused()) {
+            if (!iosScrollUnsubscribe) {
+              iosScrollUnsubscribe = subscribeIosScrollPause((paused) => {
+                if (!paused) {
+                  iosScrollUnsubscribe?.();
+                  iosScrollUnsubscribe = null;
+                  commitRenderSnapshot();
+                }
+              });
             }
-          })) {
             return;
           }
 
-          renderSnapshotRef.current = {
-            scopeKey: renderScopeKey,
-            value: resolveSnapshot(normalizedSymbol),
-          };
+          if (deferUntilAndroidKeyboardGlideSettled(commitRenderSnapshot)) {
+            return;
+          }
 
-          listener();
+          commitRenderSnapshot();
         }, delayMs);
 
         (renderTimer as { unref?: () => void }).unref?.();
@@ -1572,6 +1679,10 @@ export function useLiveQuoteSnapshot(
         if (renderTimer) {
           clearTimeout(renderTimer);
           renderTimer = null;
+        }
+        if (iosScrollUnsubscribe) {
+          iosScrollUnsubscribe();
+          iosScrollUnsubscribe = null;
         }
 
         unsubscribe();

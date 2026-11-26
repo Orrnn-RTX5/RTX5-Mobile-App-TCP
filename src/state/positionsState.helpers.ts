@@ -361,6 +361,51 @@ export function hasPositionPresenceConverged(
     : matchingPosition === undefined;
 }
 
+// Compares two ticket IDs deterministically (numeric ascending when both are integer strings,
+// else lexicographical ascending) so positions sharing the same `openTime` never shuffle across
+// partial WebSocket ticks or randomized REST map-iteration snapshots.
+export function comparePositionIdsAscending(leftId: unknown, rightId: unknown): number {
+  const left = String(leftId ?? '').trim();
+  const right = String(rightId ?? '').trim();
+  if (left === right) {
+    return 0;
+  }
+
+  const leftDigits = /^\d+$/.test(left);
+  const rightDigits = /^\d+$/.test(right);
+  if (leftDigits && rightDigits) {
+    const leftNorm = left.replace(/^0+(?=\d)/, '');
+    const rightNorm = right.replace(/^0+(?=\d)/, '');
+    if (leftNorm.length !== rightNorm.length) {
+      return leftNorm.length < rightNorm.length ? -1 : 1;
+    }
+    if (leftNorm !== rightNorm) {
+      return leftNorm < rightNorm ? -1 : 1;
+    }
+  }
+
+  return left < right ? -1 : 1;
+}
+
+// Deterministic comparator sorting positions newest `openTime` first, with a stable ticket-ID
+// tie-breaker so rows opened in the same second stay locked in place on every live tick/poll.
+export function comparePositionsNewestFirst(
+  a: Pick<PositionItem, 'id' | 'openTime'>,
+  b: Pick<PositionItem, 'id' | 'openTime'>,
+  openTimeMsA?: number,
+  openTimeMsB?: number,
+): number {
+  const rawA = openTimeMsA ?? Date.parse(a.openTime);
+  const rawB = openTimeMsB ?? Date.parse(b.openTime);
+  const timeA = Number.isFinite(rawA) ? rawA : 0;
+  const timeB = Number.isFinite(rawB) ? rawB : 0;
+  if (timeB !== timeA) {
+    return timeB - timeA;
+  }
+
+  return comparePositionIdsAscending(a.id, b.id);
+}
+
 // Merges incoming position `dtos` with `currentPositions`, preserving unchanged row/array identities.
 export function buildMergedPositions(
   currentPositions: PositionItem[],
@@ -484,9 +529,13 @@ export function buildMergedPositions(
   // Combine preserved and newly mapped positions, deduplicate by ID, and sort newest-first by `openTime`.
   const merged = dedupePositionsById([...preservedMissingPositions, ...mergedMapped]);
 
-  // Parse timestamps once per row rather than twice per sort comparison.
-  const openTimes = new Map(merged.map(position => [position, new Date(position.openTime).getTime()]));
-  merged.sort((a, b) => openTimes.get(b)! - openTimes.get(a)!);
+  // Parse timestamps once per row rather than twice per sort comparison, with a deterministic
+  // ticket-ID tie-breaker so equal-timestamp positions never jump or reorder on WS ticks / REST polls.
+  const openTimes = new Map(merged.map((position) => {
+    const parsed = Date.parse(position.openTime);
+    return [position, Number.isFinite(parsed) ? parsed : 0] as const;
+  }));
+  merged.sort((a, b) => comparePositionsNewestFirst(a, b, openTimes.get(a), openTimes.get(b)));
 
   // Refresh polls usually return the same ledger. Keeping the previous array
   // identity lets every subscribed screen (retained tabs, warmed action

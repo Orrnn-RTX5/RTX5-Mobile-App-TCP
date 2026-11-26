@@ -55,6 +55,7 @@ import { useTranslation } from '../../../i18n/useTranslation';
 // The portal moves the trade sheet so it draws above the bottom tab bar, without opening a native
 // modal window.
 import { ChartTradeSheetPortal } from '../../../ui/navigation/ChartTradeSheetPortal';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // How far above the bottom edge the footer lot picker pop-up sits (in screen points).
 const FOOTER_LOT_PICKER_BASE_OFFSET = 54;
@@ -363,7 +364,7 @@ function ChartTradeVolumeSection({
           }}
         >
           {/* "Volume" label. */}
-          <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>{t('Volume')}</Text>
+          <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>{t('Volume')}</Text>
 
           {/* Small box that joins the minus button, the text field and the plus button. */}
           <View
@@ -394,7 +395,7 @@ function ChartTradeVolumeSection({
                 justifyContent: 'center',
               }}
             >
-              <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>−</Text>
+              <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
             </Pressable>
 
             {/* Text field where the user can type a volume. While typing it shows the draft text;
@@ -408,8 +409,8 @@ function ChartTradeVolumeSection({
                 paddingVertical: 0,
                 color: textColor,
                 textAlign: 'center',
-                fontSize: 14,
-                fontWeight: '700',
+                fontSize: FONT_SIZE.base,
+                fontWeight: FONT_WEIGHT.uiSemibold,
                 fontVariant: ['tabular-nums'],
               }}
               value={sheet.chartTradeVolumeInputFocused ? sheet.chartTradeVolumeDraft : sheet.chartTradeVolumePrimaryDisplay}
@@ -442,7 +443,7 @@ function ChartTradeVolumeSection({
                 justifyContent: 'center',
               }}
             >
-              <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>+</Text>
+              <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
             </Pressable>
           </View>
         </View>
@@ -469,7 +470,7 @@ function ChartTradeVolumeSection({
           unstable_pressDelay={0}
         >
           <Text
-            style={{ color: textColor, fontSize: 13, fontWeight: '700' }}
+            style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold }}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
@@ -530,10 +531,10 @@ function ChartTradeVolumeSection({
       >
         {/* First column: margin in normal mode, lots in margin mode. */}
         <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
-          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
+          <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }} numberOfLines={1}>
             {primaryMetricLabel}
           </Text>
-          <Text style={{ color: textColor, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
             {primaryMetricValue}
           </Text>
         </View>
@@ -541,10 +542,10 @@ function ChartTradeVolumeSection({
 
         {/* Second column: balance in normal mode, maximum volume in margin mode. */}
         <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
-          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
+          <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }} numberOfLines={1}>
             {secondaryMetricLabel}
           </Text>
-          <Text style={{ color: textColor, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
             {secondaryMetricValue}
           </Text>
         </View>
@@ -552,10 +553,10 @@ function ChartTradeVolumeSection({
 
         {/* Third column: free margin (money still free for new trades) with the account currency. */}
         <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 5, alignItems: 'center', justifyContent: 'center', gap: 1 }}>
-          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '600' }} numberOfLines={1}>
+          <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }} numberOfLines={1}>
             {t('Free Margin')}
           </Text>
-          <Text style={{ color: textColor, fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={{ color: textColor, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }} numberOfLines={1} adjustsFontSizeToFit>
             {sheet.accountFreeMargin} {sheet.accountCurrency}
           </Text>
         </View>
@@ -702,7 +703,7 @@ function ChartTradeStopLevelsSection({
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
             <Text style={styles.chartTradeProtectionEyebrow}>{t('Position')}</Text>
             {modifyPhase !== 'idle' ? (
-              <Text style={{ color: textMuted, fontSize: 11, fontWeight: '600' }}>{protectionStatus}</Text>
+              <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium }}>{protectionStatus}</Text>
             ) : null}
           </View>
           <View style={styles.chartTradePositionSelectorList}>
@@ -788,8 +789,8 @@ function ChartTradeStopLevelsSection({
             numberOfLines={1}
             style={{
               color: textColor,
-              fontSize: 13,
-              fontWeight: '600',
+              fontSize: FONT_SIZE.md,
+              fontWeight: FONT_WEIGHT.medium,
               letterSpacing: 0.1,
             }}
           >
@@ -828,7 +829,7 @@ function ChartTradeStopLevelsSection({
               opacity: protectionControlsDisabled ? 0.45 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
           </Pressable>
 
           {/* The stop loss price. Tap it to open the price stepper. Shows "Not set" when no stop
@@ -854,8 +855,8 @@ function ChartTradeStopLevelsSection({
               adjustsFontSizeToFit
               style={{
                 color: slEnabled && sheet.chartTradeSlPrice > 0 ? textColor : textMuted,
-                fontSize: 14,
-                fontWeight: '700',
+                fontSize: FONT_SIZE.base,
+                fontWeight: FONT_WEIGHT.uiSemibold,
                 fontVariant: ['tabular-nums'],
               }}
             >
@@ -879,7 +880,7 @@ function ChartTradeStopLevelsSection({
                 opacity: protectionControlsDisabled ? 0.3 : 0.8,
               }}
             >
-              <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
+              <Text style={{ color: textMuted, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold }}>×</Text>
             </Pressable>
           ) : null}
 
@@ -900,7 +901,7 @@ function ChartTradeStopLevelsSection({
               opacity: protectionControlsDisabled ? 0.45 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
           </Pressable>
         </View>
       </View>
@@ -928,8 +929,8 @@ function ChartTradeStopLevelsSection({
             numberOfLines={1}
             style={{
               color: textColor,
-              fontSize: 13,
-              fontWeight: '600',
+              fontSize: FONT_SIZE.md,
+              fontWeight: FONT_WEIGHT.medium,
               letterSpacing: 0.1,
             }}
           >
@@ -968,7 +969,7 @@ function ChartTradeStopLevelsSection({
               opacity: protectionControlsDisabled ? 0.45 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
           </Pressable>
 
           {/* The take profit price. Tap it to open the price stepper. Shows "Not set" when none is
@@ -993,8 +994,8 @@ function ChartTradeStopLevelsSection({
               adjustsFontSizeToFit
               style={{
                 color: tpEnabled && sheet.chartTradeTpPrice > 0 ? textColor : textMuted,
-                fontSize: 14,
-                fontWeight: '700',
+                fontSize: FONT_SIZE.base,
+                fontWeight: FONT_WEIGHT.uiSemibold,
                 fontVariant: ['tabular-nums'],
               }}
             >
@@ -1018,7 +1019,7 @@ function ChartTradeStopLevelsSection({
                 opacity: protectionControlsDisabled ? 0.3 : 0.8,
               }}
             >
-              <Text style={{ color: textMuted, fontSize: 14, fontWeight: '700' }}>×</Text>
+              <Text style={{ color: textMuted, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold }}>×</Text>
             </Pressable>
           ) : null}
 
@@ -1039,7 +1040,7 @@ function ChartTradeStopLevelsSection({
               opacity: protectionControlsDisabled ? 0.45 : 1,
             }}
           >
-            <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
           </Pressable>
         </View>
       </View>
@@ -1204,6 +1205,8 @@ function ChartTradeSheetContent({
 
         // Taps on a tab work even while the keyboard is open.
         keyboardShouldPersistTaps="always"
+        {...(Platform.OS === 'ios' ? ({ delaysContentTouches: false } as object) : undefined)}
+        canCancelContentTouches={Platform.OS === 'ios'}
         showsHorizontalScrollIndicator={false}
         style={[
           styles.chartTradeTypeTabsScroll,
@@ -1308,8 +1311,8 @@ function ChartTradeSheetContent({
             }}
           >
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
-              <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Bid')}</Text>
-              <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+              <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Bid')}</Text>
+              <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
                 {sheet.chartBid > 0 ? formatBackendPrice(sheet.chartBid) : '—'}
               </Text>
             </View>
@@ -1317,8 +1320,8 @@ function ChartTradeSheetContent({
             {/* Thin divider between bid and ask. */}
             <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
-              <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Ask')}</Text>
-              <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+              <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Ask')}</Text>
+              <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
                 {sheet.chartAsk > 0 ? formatBackendPrice(sheet.chartAsk) : '—'}
               </Text>
             </View>
@@ -1341,7 +1344,7 @@ function ChartTradeSheetContent({
                 gap: 10,
               }}
             >
-              <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+              <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
                 {t('Trigger Price')}
               </Text>
 
@@ -1376,7 +1379,7 @@ function ChartTradeSheetContent({
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
                 </Pressable>
 
                 {/* The price itself. Tap it to open the fine price stepper. */}
@@ -1403,8 +1406,8 @@ function ChartTradeSheetContent({
                       adjustsFontSizeToFit
                       style={{
                         color: textColor,
-                        fontSize: 14,
-                        fontWeight: '700',
+                        fontSize: FONT_SIZE.base,
+                        fontWeight: FONT_WEIGHT.uiSemibold,
                         fontVariant: ['tabular-nums'],
                       }}
                     >
@@ -1433,7 +1436,7 @@ function ChartTradeSheetContent({
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
                 </Pressable>
               </View>
             </View>
@@ -1457,7 +1460,7 @@ function ChartTradeSheetContent({
                 gap: 10,
               }}
             >
-              <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+              <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
                 {t('Stop Limit Price')}
               </Text>
 
@@ -1491,7 +1494,7 @@ function ChartTradeSheetContent({
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
                 </Pressable>
 
                 {/* The stop limit price. Tap to open its stepper, or drag up or down to change it. */}
@@ -1518,8 +1521,8 @@ function ChartTradeSheetContent({
                       adjustsFontSizeToFit
                       style={{
                         color: textColor,
-                        fontSize: 14,
-                        fontWeight: '700',
+                        fontSize: FONT_SIZE.base,
+                        fontWeight: FONT_WEIGHT.uiSemibold,
                         fontVariant: ['tabular-nums'],
                       }}
                     >
@@ -1545,7 +1548,7 @@ function ChartTradeSheetContent({
                     justifyContent: 'center',
                   }}
                 >
-                  <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+                  <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
                 </Pressable>
               </View>
             </View>
@@ -1566,8 +1569,8 @@ function ChartTradeSheetContent({
           {sheet.showChartTradeExpiration ? (isPendingChartOrderType(sheet.chartTradeOrderType)
             ? <PendingExpirationPicker value={sheet.chartPendingTimeInForce ?? 'GTC'} expiry={sheet.chartPendingExpiry ?? null} onChange={handlers.onChangePendingExpiration} />
             : <Pressable style={[styles.chartTradeInfoRow, { minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor }]} onPress={handlers.onOpenExpirationMenu}>
-              <Text style={{ color: textColor, fontSize: 13, fontWeight: '600' }}>{t('Expiration')}</Text>
-              <Text style={{ color: colors.blue, fontSize: 12, fontWeight: '600' }}>{t(sheet.chartTradeExpiration)}</Text>
+              <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>{t('Expiration')}</Text>
+              <Text style={{ color: colors.blue, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>{t(sheet.chartTradeExpiration)}</Text>
             </Pressable>) : null}
 
           {/* Comment card: a short note saved with the order (at most 31 characters). */}
@@ -1633,7 +1636,7 @@ function ChartTradeSheetContent({
                   unstable_pressDelay={0}
                 >
                   {/* "Comment" label on the left. */}
-                  <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>
+                  <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>
                     {t('Comment')}
                   </Text>
 
@@ -1641,8 +1644,8 @@ function ChartTradeSheetContent({
                   <Text
                     style={{
                       color: sheet.chartTradeComment.trim() ? textColor : colors.blue,
-                      fontSize: 12,
-                      fontWeight: '600',
+                      fontSize: FONT_SIZE.sm,
+                      fontWeight: FONT_WEIGHT.medium,
                     }}
                     numberOfLines={1}
                   >
@@ -1769,17 +1772,17 @@ function ChartTradeSheetContent({
               backgroundColor: softColor,
             }}
           >
-            <Text style={{ color: textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.6 }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.6 }}>
               LIVE TICK EXECUTION
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB' }} />
-                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>{t('Bid')}</Text>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Bid')}</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#EF4444' }} />
-                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>{t('Ask')}</Text>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Ask')}</Text>
               </View>
             </View>
           </View>
@@ -1916,6 +1919,8 @@ function ChartTradeSheetPinnedHeader({
         nestedScrollEnabled
         directionalLockEnabled
         keyboardShouldPersistTaps="always"
+        {...(Platform.OS === 'ios' ? ({ delaysContentTouches: false } as object) : undefined)}
+        canCancelContentTouches={Platform.OS === 'ios'}
         showsHorizontalScrollIndicator={false}
         style={[
           styles.chartTradeTypeTabsScroll,
@@ -2106,8 +2111,8 @@ function ChartTradeSheetBody({
           }}
         >
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingRight: 12 }}>
-            <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Bid')}</Text>
-            <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Bid')}</Text>
+            <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
               {/* Use the sheet's bid, or the header's bid when the sheet has none yet. Two dashes
                   when there is no price at all. */}
               {(sheet.chartBid || symbolHeader.chartBid) > 0 ? formatBackendPrice(sheet.chartBid || symbolHeader.chartBid) : '--'}
@@ -2117,8 +2122,8 @@ function ChartTradeSheetBody({
           {/* Thin divider between bid and ask. */}
           <View style={{ width: 1, height: 16, backgroundColor: borderColor }} />
           <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12 }}>
-            <Text style={{ color: textMuted, fontSize: 11, fontWeight: '700', letterSpacing: 0.2 }}>{t('Ask')}</Text>
-            <Text numberOfLines={1} style={{ color: textColor, fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{t('Ask')}</Text>
+            <Text numberOfLines={1} style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
               {/* Same fallback for the ask price. */}
               {(sheet.chartAsk || symbolHeader.chartAsk) > 0 ? formatBackendPrice(sheet.chartAsk || symbolHeader.chartAsk) : '--'}
             </Text>
@@ -2142,7 +2147,7 @@ function ChartTradeSheetBody({
               gap: 10,
             }}
           >
-            <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+            <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
               {t('Trigger Price')}
             </Text>
 
@@ -2176,7 +2181,7 @@ function ChartTradeSheetBody({
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
               </Pressable>
 
               {/* The price. Tap to open the price stepper. */}
@@ -2203,8 +2208,8 @@ function ChartTradeSheetBody({
                     adjustsFontSizeToFit
                     style={{
                       color: textColor,
-                      fontSize: 14,
-                      fontWeight: '700',
+                      fontSize: FONT_SIZE.base,
+                      fontWeight: FONT_WEIGHT.uiSemibold,
                       fontVariant: ['tabular-nums'],
                     }}
                   >
@@ -2232,7 +2237,7 @@ function ChartTradeSheetBody({
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
               </Pressable>
             </View>
           </View>
@@ -2255,7 +2260,7 @@ function ChartTradeSheetBody({
               gap: 10,
             }}
           >
-            <Text style={{ color: textColor, fontSize: 13, fontWeight: '600', letterSpacing: 0.1 }}>
+            <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
               {t('Stop Limit Price')}
             </Text>
 
@@ -2289,7 +2294,7 @@ function ChartTradeSheetBody({
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>−</Text>
+                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>−</Text>
               </Pressable>
 
               {/* The stop limit price. Tap to open its stepper, or drag to change it. */}
@@ -2315,8 +2320,8 @@ function ChartTradeSheetBody({
                     adjustsFontSizeToFit
                     style={{
                       color: textColor,
-                      fontSize: 14,
-                      fontWeight: '700',
+                      fontSize: FONT_SIZE.base,
+                      fontWeight: FONT_WEIGHT.uiSemibold,
                       fontVariant: ['tabular-nums'],
                     }}
                   >
@@ -2342,7 +2347,7 @@ function ChartTradeSheetBody({
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ color: textSub, fontSize: 16, fontWeight: '600', lineHeight: 18 }}>+</Text>
+                <Text style={{ color: textSub, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, lineHeight: 18 }}>+</Text>
               </Pressable>
             </View>
           </View>
@@ -2374,8 +2379,8 @@ function ChartTradeSheetBody({
             style={[styles.chartTradeInfoRow, { minHeight: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor, backgroundColor: panelColor }]}
             onPress={handlers.onOpenExpirationMenu}
           >
-            <Text style={{ color: textColor, fontSize: 13, fontWeight: '600' }}>{t('Expiration')}</Text>
-            <Text style={{ color: textSub, fontSize: 12, fontWeight: '600' }}>{t(sheet.chartTradeExpiration)}</Text>
+            <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>{t('Expiration')}</Text>
+            <Text style={{ color: textSub, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>{t(sheet.chartTradeExpiration)}</Text>
           </Pressable>
         )) : null}
 
@@ -2440,7 +2445,7 @@ function ChartTradeSheetBody({
                 unstable_pressDelay={0}
               >
                 {/* "Comment" label on the left. */}
-                <Text style={{ color: textMuted, fontSize: 12, fontWeight: '600' }}>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium }}>
                   {t('Comment')}
                 </Text>
 
@@ -2448,8 +2453,8 @@ function ChartTradeSheetBody({
                 <Text
                   style={{
                     color: sheet.chartTradeComment.trim() ? textColor : colors.blue,
-                    fontSize: 12,
-                    fontWeight: '600',
+                    fontSize: FONT_SIZE.sm,
+                    fontWeight: FONT_WEIGHT.medium,
                   }}
                   numberOfLines={1}
                 >
@@ -2558,17 +2563,17 @@ function ChartTradeSheetBody({
       >
         {/* Panel title with a small color key for bid and ask. */}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingTop: 7, paddingBottom: 2 }}>
-          <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700', letterSpacing: 0.4, textTransform: 'uppercase' }}>
+          <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.4, textTransform: 'uppercase' }}>
             {t('Live Tick Execution')}
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.blue }} />
-              <Text style={{ color: textSub, fontSize: 10, fontWeight: '600' }}>{t('Bid')}</Text>
+              <Text style={{ color: textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Bid')}</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sellPrimary }} />
-              <Text style={{ color: textSub, fontSize: 10, fontWeight: '600' }}>{t('Ask')}</Text>
+              <Text style={{ color: textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Ask')}</Text>
             </View>
           </View>
         </View>
@@ -2815,6 +2820,9 @@ export function ChartTradeOverlayLayer({
                 styles.chartTradeSheetInline,
                 styles.chartTradeSheetInlineFloating,
                 sheet.useMtPendingTradeSheetLayout && styles.chartTradeSheetPending,
+                Platform.OS === 'ios' && compactForAppMenu && sheet.chartTradeSheetIosCollapsedBottomInset > 0
+                  ? { paddingBottom: sheet.chartTradeSheetIosCollapsedBottomInset }
+                  : undefined,
               ]}
             >
               {/* Top part: drag handle and pinned header. When collapsed, it uses a style made for

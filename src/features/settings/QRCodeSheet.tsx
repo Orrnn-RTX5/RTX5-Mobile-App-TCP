@@ -20,7 +20,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
 import QRCode from 'react-native-qrcode-svg';
@@ -88,8 +88,8 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
   title: {
     textAlign: 'center',
     color: '#fff',
-    fontSize: 18,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.medium,
     marginBottom: 32,
   },
 
@@ -107,7 +107,7 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
 
   descText: {
     color: '#A0AEC0', // Soft grey text
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
     textAlign: 'center',
     marginBottom: 24,
     paddingHorizontal: 16,

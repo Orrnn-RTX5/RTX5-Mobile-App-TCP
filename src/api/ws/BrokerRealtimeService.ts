@@ -241,6 +241,29 @@ import {
 // Go bridge (127.0.0.1:18404) so WebTerminal closes reach mobile in <5ms.
 import { BinaryTradeEventSubscriber } from './binaryTradeEvents';
 
+// Cooldown window (ms) to deduplicate socket onopen invalidation against a recent foreground bootstrap.
+const FOREGROUND_BOOTSTRAP_DEDUPE_MS = 2_500;
+let lastForegroundBootstrapAt = 0;
+
+/** Records a foreground recovery bootstrap timestamp so imminent socket open skips duplicate invalidations. */
+export function noteBrokerRealtimeForegroundBootstrap(timestampMs = Date.now()): void {
+  if (Number.isFinite(timestampMs) && timestampMs > lastForegroundBootstrapAt) {
+    lastForegroundBootstrapAt = timestampMs;
+  }
+}
+
+const hasRecentForegroundBootstrap = (now = Date.now()): boolean => {
+  const globalStamp =
+    typeof globalThis !== 'undefined'
+      ? (globalThis as { __rtx5LastForegroundBootstrapAt?: unknown }).__rtx5LastForegroundBootstrapAt
+      : undefined;
+  const latestBootstrapAt = Math.max(
+    lastForegroundBootstrapAt,
+    typeof globalStamp === 'number' && Number.isFinite(globalStamp) ? globalStamp : 0,
+  );
+  return latestBootstrapAt > 0 && now - latestBootstrapAt < FOREGROUND_BOOTSTRAP_DEDUPE_MS;
+};
+
 // ----------------------------------------------------------------------------
 // SECTION 2: DEVELOPER LOG
 // ----------------------------------------------------------------------------
@@ -594,9 +617,9 @@ class BrokerRealtimeService {
   // True when somebody wants the socket. False after logout or a login error.
   private shouldReconnect = false;
 
-  // True while the app is in the background. It starts as true when the app
-  // is not on screen at the moment this object is created.
-  private isSuspended = AppState.currentState !== 'active';
+  // True while the app is in the background. On iOS cold launch AppState.currentState
+  // can initially be 'unknown' or 'inactive', so only treat explicit 'background' as suspended.
+  private isSuspended = AppState.currentState === 'background';
 
   // True while we wait for the broker API to give us the socket address.
   // It stops two open attempts from running at the same time.
@@ -844,6 +867,10 @@ class BrokerRealtimeService {
     // Cancel a waiting reconnect try.
     this.clearReconnectTimer();
 
+    // Cancel pending routine/urgent REST positions reconcile timers so backgrounded
+    // apps never fire HTTP refreshPositions() calls.
+    this.clearPositionsReconcileTimer(false);
+
     // Pause the parallel binary TCP trade-event stream without unbinding account demand.
     this.binaryTradeEvents.stop(false);
 
@@ -996,12 +1023,15 @@ class BrokerRealtimeService {
         this.send({ action: 'ping' });
 
         // News may have been missed while the socket was shut, so plan a
-        // REST reload of the positions list.
-        this.schedulePositionsReconciliation(identity);
+        // REST reload of positions and invalidate cached lists — unless a
+        // foreground recovery bootstrap just ran within the deduplication window.
+        if (!hasRecentForegroundBootstrap(this.connectedAt)) {
+          this.schedulePositionsReconciliation(identity);
 
-        // For the same reason, mark the account summary, order and history
-        // lists as old, so they are loaded again.
-        this.invalidateLifecycleQueryRoots(identity);
+          // For the same reason, mark the account summary, order and history
+          // lists as old, so they are loaded again.
+          this.invalidateLifecycleQueryRoots(identity);
+        }
       };
 
       // ---- EVENT: a message arrived ---------------------------------------
@@ -1514,9 +1544,60 @@ class BrokerRealtimeService {
 
     // A partial close, or an account level event like a margin call.
     if (positionEventKind === 'partial_close' || positionEventKind === 'account') {
-      // position_partial_close rows do not guarantee remaining-volume
-      // semantics and margin_call carries account data: reconcile from REST.
-      // So the row is not applied. Plan an urgent REST reload of the positions.
+      // On `position_partial_close`, immediately reflect any explicit remaining volume
+      // in local open positions so the UI updates at 0ms while authoritative REST reconciles.
+      if (positionEventKind === 'partial_close') {
+        const partialRow =
+          asRecord(record.position) ??
+          asRecord(record.closed_position) ??
+          asRecord(record.result) ??
+          asRecord(record.data) ??
+          record;
+        const partialTicket = extractPositionCloseTicket({ ...record, ...partialRow });
+        const positionsState = usePositionsState.getState();
+        const existingPos =
+          partialTicket && Array.isArray(positionsState.positions)
+            ? positionsState.positions.find((pos) => String(pos.id) === String(partialTicket))
+            : undefined;
+        if (existingPos && typeof positionsState.upsertPosition === 'function') {
+          const readNum = (value: unknown): number | undefined => {
+            const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+            return Number.isFinite(parsed) ? parsed : undefined;
+          };
+          const explicitRemaining =
+            readNum(partialRow.volume_remaining) ??
+            readNum(partialRow.remaining_volume) ??
+            readNum(partialRow.new_volume) ??
+            readNum(record.volume_remaining) ??
+            readNum(record.remaining_volume);
+          const closedVolume =
+            readNum(partialRow.volume_closed) ??
+            readNum(partialRow.closed_volume) ??
+            readNum(record.volume_closed);
+          const nextVolume =
+            explicitRemaining !== undefined && explicitRemaining > 0
+              ? explicitRemaining
+              : closedVolume !== undefined && closedVolume > 0 && existingPos.volume > closedVolume
+                ? Math.round((existingPos.volume - closedVolume) * 1e8) / 1e8
+                : undefined;
+
+          if (nextVolume !== undefined && nextVolume > 0 && nextVolume < existingPos.volume) {
+            positionsState.upsertPosition({
+              ticket: partialTicket,
+              symbol: existingPos.symbol,
+              side: existingPos.side,
+              volume: nextVolume,
+              price_open: existingPos.openPrice,
+              price_current: existingPos.currentPrice,
+              profit: existingPos.pnl,
+              swap: existingPos.swap,
+              commission: existingPos.commission,
+            });
+          }
+        }
+      }
+
+      // Reconcile authoritative state from REST.
       this.schedulePositionsReconciliation(identity);
       if (positionEventKind === 'partial_close') {
         this.scheduleUrgentPositionsReconciliation(identity);
@@ -1614,6 +1695,67 @@ class BrokerRealtimeService {
     // close or reversal. In every other case the position is really gone,
     // so remove it from the list now (and finish a close the user started).
     if (closeReason !== 'netting_close' && closeReason !== 'netting_reverse') {
+      const positionsState = usePositionsState.getState();
+      const openPositions = Array.isArray(positionsState.positions) ? positionsState.positions : [];
+      const existingPosition = openPositions.find((pos) => String(pos.id) === String(ticket));
+
+      // If this close arrived remotely (not already optimistically removed locally),
+      // immediately record its closed trade/deal and reflect realized P/L + margin at 0ms.
+      if (existingPosition) {
+        const readNum = (value: unknown): number | undefined => {
+          const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+          return Number.isFinite(parsed) ? parsed : undefined;
+        };
+        const closePrice =
+          readNum(row.price_close) ??
+          readNum(row.close_price) ??
+          readNum(row.price) ??
+          readNum(row.price_current);
+        const rowProfit = readNum(row.profit);
+        const resolvedSwap = readNum(row.swap) ?? (Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0);
+        const resolvedCommission =
+          readNum(row.commission) ?? (Number.isFinite(existingPosition.commission) ? (existingPosition.commission ?? 0) : 0);
+        const resolvedFee = readNum(row.fee) ?? 0;
+        const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
+        const realizedNetPnl =
+          rowProfit !== undefined
+            ? rowProfit + resolvedSwap + resolvedCommission + resolvedFee
+            : (Number.isFinite(existingPosition.pnl) ? existingPosition.pnl : 0);
+        const grossProfit =
+          rowProfit !== undefined
+            ? rowProfit
+            : realizedNetPnl - resolvedSwap - resolvedCommission;
+
+        positionsState.recordClosedPosition?.(existingPosition, {
+          closePrice: closePrice !== undefined && closePrice > 0 ? closePrice : undefined,
+          profit: grossProfit,
+          swap: resolvedSwap,
+          commission: resolvedCommission,
+          fee: resolvedFee,
+          dealTicket: (row.deal_ticket ?? row.dealTicket) as number | string | undefined,
+          orderTicket: (row.order_ticket ?? row.orderTicket) as number | string | undefined,
+          closeTimeSeconds: closeTimeSeconds !== undefined && closeTimeSeconds > 0 ? closeTimeSeconds : undefined,
+          accountLogin: identity.accountLogin,
+        });
+
+        const remainingPositions = openPositions.filter((pos) => String(pos.id) !== String(ticket));
+        const remainingFloating = remainingPositions.reduce(
+          (sum, pos) => sum + (Number.isFinite(pos.pnl) ? pos.pnl : 0),
+          0,
+        );
+        const explicitMargin =
+          readNum(row.margin) ??
+          readNum(row.used_margin) ??
+          readNum((existingPosition as unknown as Record<string, unknown>).margin);
+
+        useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(realizedNetPnl, {
+          remainingOpenPositions: remainingPositions.length,
+          freedMargin: explicitMargin !== undefined && explicitMargin > 0 ? explicitMargin : undefined,
+          remainingFloating,
+          ticketIds: [ticket],
+        });
+      }
+
       usePositionsState.getState().finishOptimisticClose(ticket);
     }
 

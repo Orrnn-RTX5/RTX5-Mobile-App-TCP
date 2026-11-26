@@ -29,6 +29,7 @@ import { StyleSheet, Text, View, ViewStyle } from 'react-native';
 import Svg, { Line } from 'react-native-svg';
 import { ThemeColors } from '../../../ui/theme/glass';
 import { LineStyle } from '../indicatorRegistry';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * A short sample line (60 points wide by default) drawn with the chosen color, thickness and
@@ -218,8 +219,8 @@ const s = StyleSheet.create({
   },
 
   sectionTitle: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 1.1,
   },
 
@@ -243,8 +244,8 @@ const s = StyleSheet.create({
   // Label takes the free space; the right part groups value, custom part and arrow.
   rowLabel: {
     flex: 1,
-    fontSize: 15,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   rowRight: {
@@ -255,8 +256,8 @@ const s = StyleSheet.create({
 
   // Value text with digits of equal width so numbers line up.
   rowValue: {
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
   },
 });

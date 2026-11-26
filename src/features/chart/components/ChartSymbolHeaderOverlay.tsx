@@ -24,6 +24,7 @@ import {
 } from '../chartSymbolMetadata';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Colors for the High value (green) and the Low value (red).
 export const CHART_OHLC_HIGH_COLOR = GDark.trading.profit;
@@ -189,15 +190,15 @@ const styles = StyleSheet.create({
   // Symbol name text; smaller and bolder in compact mode.
   symbolText: {
     flexShrink: 1,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     lineHeight: 16,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   symbolTextCompact: {
-    fontSize: 10,
+    fontSize: FONT_SIZE.micro,
     lineHeight: 13,
-    fontWeight: '700',
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Small rounded badge with a thin border for the category.
@@ -211,17 +212,17 @@ const styles = StyleSheet.create({
   },
 
   categoryText: {
-    fontSize: 8,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Full name text under the symbol.
   fullNameText: {
     minWidth: 0,
     marginTop: 1,
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 14,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // The OHLC row: items in a line with small gaps, wrapping when there is no room.
@@ -246,15 +247,15 @@ const styles = StyleSheet.create({
   // not jump when the price changes.
   ohlcLabel: {
     color: '#64748B',
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
   },
 
   ohlcValue: {
     marginLeft: 1,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
   },
 });

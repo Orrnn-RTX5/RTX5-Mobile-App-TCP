@@ -94,20 +94,49 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 		return net.DialTimeout("tcp", addr, timeout)
 	}
 
-	cHost := C.CString(host)
-	cPort := C.CString(port)
-	defer C.free(unsafe.Pointer(cHost))
-	defer C.free(unsafe.Pointer(cPort))
-
-	var buf [1024]C.char
-	rc := C.rtx5ResolveAddressNAT64(cHost, cPort, &buf[0], C.size_t(len(buf)))
-	if rc != 0 {
-		return net.DialTimeout("tcp", addr, timeout)
+	// Bound Darwin CGO getaddrinfo() so an unresponsive DNS/mDNSResponder on
+	// wake or Wi-Fi/cellular transition cannot stall c.dialMu for 30-60 seconds.
+	resolveBudget := timeout / 2
+	if resolveBudget > 2500*time.Millisecond {
+		resolveBudget = 2500 * time.Millisecond
+	}
+	if resolveBudget < 600*time.Millisecond {
+		resolveBudget = 600 * time.Millisecond
 	}
 
-	resolvedCSV := C.GoString(&buf[0])
-	if resolvedCSV == "" {
-		return net.DialTimeout("tcp", addr, timeout)
+	type nat64Result struct {
+		rc  C.int
+		csv string
+	}
+	resCh := make(chan nat64Result, 1)
+	go func(h, p string) {
+		cHost := C.CString(h)
+		cPort := C.CString(p)
+		defer C.free(unsafe.Pointer(cHost))
+		defer C.free(unsafe.Pointer(cPort))
+
+		var buf [1024]C.char
+		rc := C.rtx5ResolveAddressNAT64(cHost, cPort, &buf[0], C.size_t(len(buf)))
+		csv := ""
+		if rc == 0 {
+			csv = C.GoString(&buf[0])
+		}
+		resCh <- nat64Result{rc: rc, csv: csv}
+	}(host, port)
+
+	var resolvedCSV string
+	select {
+	case res := <-resCh:
+		if res.rc != 0 || res.csv == "" {
+			return net.DialTimeout("tcp", addr, timeout)
+		}
+		resolvedCSV = res.csv
+	case <-time.After(resolveBudget):
+		remaining := timeout - resolveBudget
+		if remaining < time.Second {
+			remaining = time.Second
+		}
+		return net.DialTimeout("tcp", addr, remaining)
 	}
 
 	rawIPs := strings.Split(resolvedCSV, ",")

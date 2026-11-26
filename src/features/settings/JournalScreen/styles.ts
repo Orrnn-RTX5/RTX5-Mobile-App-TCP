@@ -14,6 +14,7 @@
 
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Builds the Journal screen stylesheet from the active theme's surface, text, and profit/loss colors.
 function createJournalStyles(T: ThemeColors) {
@@ -66,15 +67,15 @@ function createJournalStyles(T: ThemeColors) {
 
     headerTitle: {
       color: text,
-      fontSize: 22,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     headerSub: {
       color: textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
     },
 
@@ -128,8 +129,8 @@ function createJournalStyles(T: ThemeColors) {
 
     statusPillText: {
       color: action,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // --- Session Summary Card & KPI Metric Strip ---
@@ -172,15 +173,15 @@ function createJournalStyles(T: ThemeColors) {
 
     summaryTitle: {
       color: text,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
     summarySub: {
       color: textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
       fontVariant: ['tabular-nums'],
     },
@@ -199,8 +200,8 @@ function createJournalStyles(T: ThemeColors) {
 
     summaryStatusText: {
       color: action,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     summaryMetrics: {
@@ -224,8 +225,8 @@ function createJournalStyles(T: ThemeColors) {
 
     summaryLabel: {
       color: textMuted,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
       textAlign: 'center',
@@ -233,8 +234,8 @@ function createJournalStyles(T: ThemeColors) {
 
     summaryValue: {
       color: text,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       marginTop: 5,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
@@ -260,15 +261,15 @@ function createJournalStyles(T: ThemeColors) {
 
     activityToolbarTitle: {
       color: text,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
     activityToolbarSub: {
       color: textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
     },
 
@@ -287,8 +288,8 @@ function createJournalStyles(T: ThemeColors) {
 
     toolbarNoteText: {
       color: action,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     filterRow: {
@@ -317,8 +318,8 @@ function createJournalStyles(T: ThemeColors) {
 
     filterText: {
       color: textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     filterTextActive: {
@@ -327,8 +328,8 @@ function createJournalStyles(T: ThemeColors) {
 
     filterCount: {
       color: textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -340,8 +341,8 @@ function createJournalStyles(T: ThemeColors) {
 
     dateHeading: {
       color: textSub,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
       marginBottom: 7,
       paddingLeft: 2,
     },
@@ -365,24 +366,24 @@ function createJournalStyles(T: ThemeColors) {
 
     terminalLogText: {
       color: textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
 
     terminalLogTime: {
       color: textMuted,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
     terminalLogSource: {
       color: text,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     terminalLogSourceTrades: {
@@ -407,8 +408,8 @@ function createJournalStyles(T: ThemeColors) {
 
     terminalLogMessage: {
       color: textSub,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 17,
     },
 
@@ -456,8 +457,8 @@ function createJournalStyles(T: ThemeColors) {
 
     activityTime: {
       color: textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -470,8 +471,8 @@ function createJournalStyles(T: ThemeColors) {
     },
 
     actionPillText: {
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0.2,
     },
@@ -479,15 +480,15 @@ function createJournalStyles(T: ThemeColors) {
     activityTitle: {
       flex: 1,
       color: text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     symbolBadge: {
       color: text,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       paddingHorizontal: 8,
       paddingVertical: 4,
       borderRadius: 7,
@@ -510,16 +511,16 @@ function createJournalStyles(T: ThemeColors) {
 
     detailLabel: {
       color: textMuted,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       marginBottom: 3,
     },
 
     detailValue: {
       color: textSub,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -545,8 +546,8 @@ function createJournalStyles(T: ThemeColors) {
 
     addNoteText: {
       color: action,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     emptyCard: {
@@ -571,16 +572,16 @@ function createJournalStyles(T: ThemeColors) {
 
     emptyTitle: {
       color: text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
       textAlign: 'center',
     },
 
     emptySub: {
       color: textMuted,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
       textAlign: 'center',
       marginTop: 5,
     },
@@ -612,8 +613,8 @@ function createJournalStyles(T: ThemeColors) {
 
     noteTitle: {
       color: text,
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     noteClose: {
@@ -634,9 +635,9 @@ function createJournalStyles(T: ThemeColors) {
       backgroundColor: surface,
       borderWidth: 1,
       borderColor: border,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 20,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     saveNoteButton: {
@@ -654,8 +655,8 @@ function createJournalStyles(T: ThemeColors) {
 
     saveNoteText: {
       color: '#FFFFFF',
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // --- Date Picker Popup ---
@@ -695,8 +696,8 @@ function createJournalStyles(T: ThemeColors) {
 
     calendarTitle: {
       color: text,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     calendarClose: {
@@ -721,8 +722,8 @@ function createJournalStyles(T: ThemeColors) {
 
     calendarTodayText: {
       color: action,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // --- Semantic Color Accents (Profit, Loss, Buy, Sell, Note) ---

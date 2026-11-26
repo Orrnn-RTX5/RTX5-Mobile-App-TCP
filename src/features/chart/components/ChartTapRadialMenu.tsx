@@ -30,6 +30,7 @@ import {
   TvTileWindows,
 } from './ChartToolbarIcons';
 import { useTranslation } from '../../../i18n/useTranslation';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * The tap point on the chart (x, y in screen points) and, when known, the price at that point.
@@ -355,9 +356,9 @@ const createStyles = (isDark: boolean) =>
     // Theme-contrasted timeframe text so it reads clearly on the app-colored ring.
     timeframeText: {
       color: isDark ? '#FFFFFF' : '#111827',
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 14,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       opacity: 0.82,
       textAlign: 'center',
@@ -375,7 +376,7 @@ const createStyles = (isDark: boolean) =>
     // The current timeframe is emphasized at full opacity and bolder weight.
     timeframeTextActive: {
       opacity: 1,
-      fontWeight: '800',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // One icon box on the ring.
@@ -410,8 +411,8 @@ const createStyles = (isDark: boolean) =>
 
     centerActionLabel: {
       color: isDark ? '#FFFFFF' : '#111827',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
     },
 
@@ -500,6 +501,20 @@ function ChartTapRadialMenuComponent({
     (centerX: number, centerY: number) => {
       const clampedCenterX = clampMenuCenter(centerX, containerWidth);
       const clampedCenterY = clampMenuCenter(centerY, containerHeight);
+      const minRequired = CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2;
+      const fitsWidth = !(containerWidth > 0 && containerWidth < minRequired);
+      const fitsHeight = !(containerHeight > 0 && containerHeight < minRequired);
+
+      if (!fitsWidth || !fitsHeight) {
+        return {
+          left: fitsWidth
+            ? Math.round(clampedCenterX - CHART_TAP_MENU_SIZE / 2)
+            : Math.round(containerWidth / 2 - CHART_TAP_MENU_SIZE / 2),
+          top: fitsHeight
+            ? Math.round(clampedCenterY - CHART_TAP_MENU_SIZE / 2)
+            : Math.round(containerHeight / 2 - CHART_TAP_MENU_SIZE / 2),
+        };
+      }
 
       return {
         left: Math.round(clampedCenterX - CHART_TAP_MENU_SIZE / 2),
@@ -970,6 +985,16 @@ function ChartTapRadialMenuComponent({
     },
   ];
 
+  // Proportionally scale down when a split chart pane is narrower or shorter
+  // than the 244pt ring + padding footprint so the radial menu never overflows.
+  const minContainerBound = Math.min(
+    containerWidth > 0 ? containerWidth : Number.POSITIVE_INFINITY,
+    containerHeight > 0 ? containerHeight : Number.POSITIVE_INFINITY,
+  );
+  const splitPaneScale = minContainerBound < CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2
+    ? Math.max(0.55, (minContainerBound - CHART_TAP_MENU_PADDING * 2) / CHART_TAP_MENU_SIZE)
+    : 1;
+
   // What the menu draws.
   // Keep this native subtree mounted between taps. Opacity, pointer events and
   // accessibility hide it without paying a mount/layout cost on the next tap.
@@ -1004,6 +1029,7 @@ function ChartTapRadialMenuComponent({
             top: renderedMenuPosition.top,
             left: renderedMenuPosition.left,
           },
+          splitPaneScale < 1 && { transform: [{ scale: splitPaneScale }] },
         ]}
         {...panResponder.panHandlers}
       >

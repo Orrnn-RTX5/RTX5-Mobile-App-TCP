@@ -541,3 +541,55 @@ test('buildMergedPositions distinguishes authoritative protection omission from 
   assert.equal(authoritative[0]?.sl, 0);
   assert.equal(authoritative[0]?.tp, 0);
 });
+
+// Test 18: Equal-timestamp positions stay in one locked deterministic order across partial WS pnl ticks and randomized REST snapshots.
+test('buildMergedPositions keeps equal-openTime positions locked in deterministic order without shuffling or signature churn', () => {
+  const sharedOpenTime = '2026-11-24T19:00:08.000Z';
+  const makeDto = (ticket: number, profit: number) => ({
+    ticket,
+    symbol: 'EURUSD',
+    side: 'buy',
+    volume: 0.01,
+    price_open: 1.09621,
+    price_current: 1.09453,
+    profit,
+    swap: 0,
+    commission: 0,
+    openTime: sharedOpenTime,
+  });
+
+  // Initial full snapshot arrives in randomized Go map order.
+  const initial = buildMergedPositions([], [
+    makeDto(11862436, -1.68),
+    makeDto(11862430, -1.68),
+    makeDto(11862438, -1.68),
+    makeDto(11862434, -1.68),
+    makeDto(11862432, -1.68),
+  ]);
+  const expectedOrder = ['11862430', '11862432', '11862434', '11862436', '11862438'];
+  assert.deepEqual(initial.map((p) => p.id), expectedOrder);
+  const initialSignature = buildOpenPositionsCacheSignature(initial);
+
+  // Incremental WebSocket PnL update touching only a subset of tickets must keep the exact same row order and cache signature.
+  const afterWsTick = buildMergedPositions(
+    initial,
+    [
+      { ticket: 11862438, update_kind: 'pnl', price_current: 1.09460, profit: -1.61 },
+      { ticket: 11862434, update_kind: 'pnl', price_current: 1.09460, profit: -1.61 },
+    ],
+    { preserveMissingExisting: true },
+  );
+  assert.deepEqual(afterWsTick.map((p) => p.id), expectedOrder);
+  assert.equal(buildOpenPositionsCacheSignature(afterWsTick), initialSignature);
+
+  // Subsequent 3s REST poll arriving in yet another shuffled order must still preserve the exact same order and signature.
+  const afterShuffledRestPoll = buildMergedPositions(afterWsTick, [
+    makeDto(11862438, -1.59),
+    makeDto(11862434, -1.59),
+    makeDto(11862432, -1.59),
+    makeDto(11862436, -1.59),
+    makeDto(11862430, -1.59),
+  ]);
+  assert.deepEqual(afterShuffledRestPoll.map((p) => p.id), expectedOrder);
+  assert.equal(buildOpenPositionsCacheSignature(afterShuffledRestPoll), initialSignature);
+});

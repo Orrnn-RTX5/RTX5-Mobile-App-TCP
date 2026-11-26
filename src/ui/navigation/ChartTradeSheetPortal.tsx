@@ -35,6 +35,9 @@ import React, {
 // Import React Native layout container (`View`) and stylesheet utility (`StyleSheet`).
 import { StyleSheet, View } from 'react-native';
 
+// Import safe-area insets so the portaled trade sheet clears landscape notches and Dynamic Island.
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 // Import React Navigation hook to check whether the current screen is actively focused.
 import { useIsFocused } from '@react-navigation/native';
 
@@ -167,6 +170,7 @@ const SubscribedChartTradeSheetPortalHost = memo(function SubscribedChartTradeSh
     controller.getSnapshot,
     controller.getSnapshot,
   );
+  const insets = useSafeAreaInsets();
 
   // Render nothing in the UI if the sheet is not kept mounted or no owner is registered.
   if (!snapshot.keepMounted || !snapshot.renderCurrent) {
@@ -190,6 +194,8 @@ const SubscribedChartTradeSheetPortalHost = memo(function SubscribedChartTradeSh
           {
             top: snapshot.top,
             bottom: snapshot.bottom,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
             opacity: snapshot.visible ? 1 : 0,
           },
           snapshot.visible && styles.entryVisible,
@@ -209,6 +215,31 @@ export function ChartTradeSheetPortalHost() {
   return controller
     ? <SubscribedChartTradeSheetPortalHost controller={controller} />
     : null;
+}
+
+/**
+ * Returns `true` only while the portaled Chart SL/TP & Pending Order trade sheet
+ * is mounted and visible. Subscribes strictly to the boolean visibility state so
+ * live quote invalidations never re-render the tab chrome.
+ */
+export function useIsChartTradeSheetPortalVisible(): boolean {
+  const controller = useContext(ChartTradeSheetPortalContext);
+
+  const subscribe = useCallback(
+    (listener: () => void) => (controller ? controller.subscribe(listener) : () => {}),
+    [controller],
+  );
+
+  const getVisibilitySnapshot = useCallback(() => {
+    if (!controller) {
+      return false;
+    }
+
+    const snapshot = controller.getSnapshot();
+    return snapshot.keepMounted && snapshot.visible;
+  }, [controller]);
+
+  return useSyncExternalStore(subscribe, getVisibilitySnapshot, getVisibilitySnapshot);
 }
 
 // Props accepted by `ChartTradeFeedbackPortal`.

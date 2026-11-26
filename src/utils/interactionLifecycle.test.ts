@@ -170,6 +170,34 @@ test('unknown startup and web do not suppress interactions; background native st
   assert.equal(lifecycle.isActive(), false, 'disposed native listeners cannot revive a paused controller');
 });
 
+// Test 4b: Verify iOS transient 'inactive' (Face ID, Control Center, Notification Center, alerts) suspends active gestures while keeping `isForeground()` true until 'background'.
+test('iOS transient inactive resets gestures without disabling foreground taps or tearing down foreground hooks', () => {
+  const lifecycle = createInteractionLifecycle();
+  const source = nativeSource('active');
+  const events: string[] = [];
+  const unregister = lifecycle.register(phase => { events.push(phase); });
+  const dispose = bindNativeInteractionLifecycle('ios', source, lifecycle);
+  try {
+    source.emit('change', 'inactive');
+    assert.equal(lifecycle.isActive(), false, 'iOS inactive must suspend in-flight gestures');
+    assert.equal(lifecycle.isForeground(), true, 'iOS inactive must keep isForeground() true so taps and charts are not dropped');
+
+    source.emit('change', 'active');
+    assert.equal(lifecycle.isActive(), true);
+    assert.equal(lifecycle.isForeground(), true);
+
+    source.emit('change', 'inactive');
+    source.emit('change', 'background');
+    assert.equal(lifecycle.isActive(), false);
+    assert.equal(lifecycle.isForeground(), false, 'actual iOS backgrounding must clear foreground');
+
+    source.emit('change', 'active');
+    assert.equal(lifecycle.isActive(), true);
+    assert.equal(lifecycle.isForeground(), true);
+    assert.deepEqual(events, ['suspend', 'resume', 'suspend', 'suspend', 'resume']);
+  } finally { unregister(); dispose(); }
+});
+
 // Test 5: Verify an exception thrown by one registered handler does not block subsequent handlers from running.
 test('one failed recovery handler cannot prevent other menus/buttons recovering', () => {
   const lifecycle = createInteractionLifecycle();

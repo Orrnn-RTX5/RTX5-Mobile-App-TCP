@@ -49,6 +49,7 @@ import { useTheme } from '../../ui/theme/useTheme';
 import { useTranslation } from '../../i18n/useTranslation';
 import { safeRouterBack } from '../../utils/navigation';
 import { parsePendingBulkMode, PENDING_BULK_OPTIONS, runBulkPendingCancellation, selectPendingOrdersForBulk, type PendingBulkSummary } from './pendingBulkCancel';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Review and execution screen for cancelling multiple pending orders sequentially.
 export function PendingBulkOperationScreen() {
@@ -218,13 +219,13 @@ export function PendingBulkOperationScreen() {
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  title: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: 17, fontWeight: '500', paddingHorizontal: 8 },
+  title: { flex: 1, minWidth: 0, textAlign: 'center', fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, paddingHorizontal: 8 },
   scroll: { flex: 1 },
   content: { padding: 16, gap: 12, paddingBottom: 24 },
   card: { borderWidth: 1, borderRadius: 12, padding: 16, gap: 6 },
-  count: { fontSize: 17, fontWeight: '600' },
-  ticket: { fontSize: 15, fontWeight: '600' },
+  count: { fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium },
+  ticket: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold },
   progress: { gap: 10, alignItems: 'center', paddingVertical: 12 },
   execute: { minHeight: 48, padding: 16, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  executeText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  executeText: { color: '#FFFFFF', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, textAlign: 'center' },
 });

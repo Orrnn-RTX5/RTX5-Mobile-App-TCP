@@ -4,25 +4,35 @@
 // The Quotes-only Liquid Glass bottom ActionSheet that opens when the user taps
 // or long-presses a symbol row on the Quotes screen. It lists symbol options
 // (New Order, Chart, Properties, Market Statistics, view modes, Hide). Tapping
-// anywhere outside the floating glass card (or pressing Android Back) dismisses
-// it — there is no Cancel button below, and the full background Quotes screen
-// stays completely sharp (no full-screen background blur).
+// anywhere outside the floating glass card (or dragging down on iOS, tapping the
+// floating circular Liquid Glass close orb on iOS, or pressing Android Back)
+// dismisses it — there is no Cancel button below, and the full background
+// Quotes screen stays completely sharp (no full-screen background blur).
+//
+// Strictly iOS-only pure Apple Liquid Glass architecture:
+//   - iOS 26+ (Xcode 26+ builds with `ExpoGlassEffect` linked, probed safely
+//     via `loadNativeIosGlassRuntime('ios')` so 100% OTA-safe): renders genuine
+//     hardware UIKit `UIGlassEffect` (`GlassView` with `glassEffectStyle="regular"`
+//     — real optical frosted refraction + lensing + luminous specular rim, NEVER
+//     bare `.clear` transparency or nested `GlassContainer` wrapper interference,
+//     and keeping mounted ancestor `opacity: 1` so UIKit never drops `UIGlassEffect`).
+//   - iOS 16.4–18 / older binaries: automatically falls back with zero errors
+//     to full-intensity native UIKit frosted glass `<BlurView>`
+//     (`systemThinMaterialDark`/`Light` at intensity 94/96 — true silky frosted
+//     glass bokeh, never thin see-through transparency) paired with a crisp 1px
+//     diagonal Fresnel specular rim and matching floating circular glass `×` orb
+//     across all iPhones & iPads (SE, mini, base, Plus, Pro, Pro Max, Display
+//     Zoom, landscape, iPad).
+//   - iOS Reduce Transparency: degrades cleanly to a high-contrast solid card.
+//   - Interactive 120Hz UI-thread drag-to-dismiss + elastic upward rubber-band
+//     stretch via Reanimated + Gesture Handler so dragging the glass card moves
+//     it 1:1 over the live Quotes list just like built-in iOS sheets.
+//   - Android: keeps its existing `BlurView` (`dimezisBlurView` + shared
+//     `quotesSymbolActionSheetBlurTargetRef`) completely untouched.
 //
 // It belongs to Quotes only: it does not use the app's shared ActionSheet or
 // the shared UI store, so other screens keep their own sheet appearance and
 // cannot slow this one down.
-//
-// Parts, in order:
-// 1. A tiny external store (current sheet, revision number, open or closed)
-//    with present and hide functions, plus the blur target ref used exclusively
-//    by this Quotes sheet for native in-card optical refraction on Android.
-// 2. Small worklets that set and animate the sheet on the UI thread (Reanimated)
-//    so motion stays smooth even while JavaScript is busy with live prices.
-// 3. QuotesSymbolActionSheetHost: pre-mounted once in the tabs layout; renders
-//    the Liquid Glass light/dark floating card only while open.
-// 4. Local Liquid Glass theme specs (Fresnel specular rim gradient, curved top
-//    meniscus highlight, bottom caustic sheen, crystal optical blur, inset
-//    hairline dividers) and styles.
 // =============================================================================
 
 import { Ionicons } from '@expo/vector-icons';
@@ -51,12 +61,15 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   cancelAnimation,
   Easing as ReanimatedEasing,
   executeOnUIRuntimeSync,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -64,6 +77,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDeferredThemeMode, useThemeModeState } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
+import { resolveOptionalExpoHaptics } from '../../ui/navigation/iosLiquidGlassHaptics';
+import { loadNativeIosGlassRuntime } from '../../ui/navigation/iosLiquidGlassRuntime';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 
 export type QuotesSymbolActionSheetIconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -106,6 +122,24 @@ export const quotesSymbolActionSheetBlurTargetRef = createRef<ComponentRef<typeo
 const QUOTES_SHEET_OPEN_BACKDROP_MS = 160;
 const QUOTES_SHEET_OPEN_SURFACE_MS = 200;
 const QUOTES_SHEET_CLOSE_MS = 150;
+const QUOTES_IOS_DRAG_DISMISS_DISTANCE_PX = 72;
+const QUOTES_IOS_DRAG_DISMISS_VELOCITY_PX_S = 650;
+const QUOTES_IOS_RUBBER_BAND_MAX_PX = 36;
+const QUOTES_IOS_CLOSE_ORB_SIZE = 36;
+const QUOTES_IOS_CLOSE_ORB_GAP = 10;
+
+// Critically-damped, buoyant iOS 26 Liquid Glass spring configs.
+const QUOTES_IOS_OPEN_SPRING = {
+  damping: 24,
+  stiffness: 340,
+  mass: 0.74,
+};
+
+const QUOTES_IOS_SETTLE_SPRING = {
+  damping: 22,
+  stiffness: 360,
+  mass: 0.72,
+};
 
 // Layout dimensions used to compute the sheet's offscreen slide distance.
 const QUOTES_SHEET_HANDLE_HEIGHT = 20;
@@ -113,7 +147,7 @@ const QUOTES_SHEET_TITLE_HEIGHT = 40;
 const QUOTES_SHEET_ROW_HEIGHT = 51;
 const QUOTES_SHEET_MAX_WIDTH = 460;
 const QUOTES_SHEET_RADIUS = 28;
-const QUOTES_SHEET_RIM_WIDTH = 1.5;
+const QUOTES_SHEET_RIM_WIDTH = Platform.OS === 'ios' ? 1 : 1.5;
 
 // The tiny external store: listeners + immutable current snapshot.
 const listeners = new Set<() => void>();
@@ -173,29 +207,56 @@ export function hideQuotesSymbolActionSheet() {
   return commitHidden(snapshot.revision);
 }
 
+// Soft optional iOS Taptic feedback (100% OTA-safe; silent on Android or binaries without ExpoHaptics).
+const triggerIosGlassTaptic = (style: 'light' | 'soft' = 'light') => {
+  if (Platform.OS !== 'ios') {
+    return;
+  }
+  try {
+    const haptics = resolveOptionalExpoHaptics(Platform);
+    if (haptics && typeof haptics.impactAsync === 'function') {
+      void Promise.resolve(haptics.impactAsync(style)).catch(() => { });
+    }
+  } catch {
+    // Silent fallback when ExpoHaptics is unavailable.
+  }
+};
+
 // Puts the sheet in its hidden position immediately on the UI thread.
 const writeHiddenValuesOnUI = (
   hostOpacity: SharedValue<number>,
   backdropOpacity: SharedValue<number>,
   sheetTranslateY: SharedValue<number>,
+  sheetScaleX: SharedValue<number>,
+  sheetScaleY: SharedValue<number>,
   entryTranslateY: number,
+  isIOS: boolean,
 ) => {
   executeOnUIRuntimeSync((
     host: SharedValue<number>,
     backdrop: SharedValue<number>,
     sheet: SharedValue<number>,
+    scaleX: SharedValue<number>,
+    scaleY: SharedValue<number>,
     entryY: number,
+    iosPlatform: boolean,
   ) => {
     'worklet';
 
     cancelAnimation(host);
     cancelAnimation(backdrop);
     cancelAnimation(sheet);
+    cancelAnimation(scaleX);
+    cancelAnimation(scaleY);
 
-    host.value = 0;
+    // CRITICAL iOS 26 invariant: keep host opacity strictly 1 on iOS so UIKit
+    // never permanently drops UIGlassEffect when ancestor alpha <= 0.02.
+    host.value = iosPlatform ? 1 : 0;
     backdrop.value = 0;
     sheet.value = entryY;
-  })(hostOpacity, backdropOpacity, sheetTranslateY, entryTranslateY);
+    scaleX.value = 1;
+    scaleY.value = 1;
+  })(hostOpacity, backdropOpacity, sheetTranslateY, sheetScaleX, sheetScaleY, entryTranslateY, isIOS);
 };
 
 // Starts the opening animation on the UI thread.
@@ -203,42 +264,69 @@ const startOpenAnimationOnUI = (
   hostOpacity: SharedValue<number>,
   backdropOpacity: SharedValue<number>,
   sheetTranslateY: SharedValue<number>,
+  sheetScaleX: SharedValue<number>,
+  sheetScaleY: SharedValue<number>,
   entryTranslateY: number,
   reduceMotion: boolean,
+  isIOS: boolean,
 ) => {
   executeOnUIRuntimeSync((
     host: SharedValue<number>,
     backdrop: SharedValue<number>,
     sheet: SharedValue<number>,
+    scaleX: SharedValue<number>,
+    scaleY: SharedValue<number>,
     entryY: number,
     motionReduced: boolean,
+    iosPlatform: boolean,
   ) => {
     'worklet';
 
     cancelAnimation(host);
     cancelAnimation(backdrop);
     cancelAnimation(sheet);
+    cancelAnimation(scaleX);
+    cancelAnimation(scaleY);
     host.value = 1;
 
     if (motionReduced) {
       backdrop.value = 1;
       sheet.value = 0;
+      scaleX.value = 1;
+      scaleY.value = 1;
       return;
     }
 
     backdrop.value = 0;
     sheet.value = entryY;
+    scaleX.value = 1;
+    scaleY.value = 1;
 
     backdrop.value = withTiming(1, {
       duration: QUOTES_SHEET_OPEN_BACKDROP_MS,
       easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
     });
 
-    sheet.value = withTiming(0, {
-      duration: QUOTES_SHEET_OPEN_SURFACE_MS,
-      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
-    });
-  })(hostOpacity, backdropOpacity, sheetTranslateY, entryTranslateY, reduceMotion);
+    if (iosPlatform) {
+      // Pure 1:1 scale slide-in so UIKit UIGlassEffect & BlurView lay out at exact
+      // native geometry on frame 0 without distorted scaling artifacts.
+      sheet.value = withSpring(0, QUOTES_IOS_OPEN_SPRING);
+    } else {
+      sheet.value = withTiming(0, {
+        duration: QUOTES_SHEET_OPEN_SURFACE_MS,
+        easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+      });
+    }
+  })(
+    hostOpacity,
+    backdropOpacity,
+    sheetTranslateY,
+    sheetScaleX,
+    sheetScaleY,
+    entryTranslateY,
+    reduceMotion,
+    isIOS,
+  );
 };
 
 // Starts the closing animation on the UI thread.
@@ -246,39 +334,66 @@ const startCloseAnimationOnUI = (
   hostOpacity: SharedValue<number>,
   backdropOpacity: SharedValue<number>,
   sheetTranslateY: SharedValue<number>,
+  sheetScaleX: SharedValue<number>,
+  sheetScaleY: SharedValue<number>,
   entryTranslateY: number,
   reduceMotion: boolean,
+  isIOS: boolean,
+  durationMs: number = QUOTES_SHEET_CLOSE_MS,
 ) => {
   executeOnUIRuntimeSync((
     host: SharedValue<number>,
     backdrop: SharedValue<number>,
     sheet: SharedValue<number>,
+    scaleX: SharedValue<number>,
+    scaleY: SharedValue<number>,
     entryY: number,
     motionReduced: boolean,
+    iosPlatform: boolean,
+    closeDuration: number,
   ) => {
     'worklet';
 
     cancelAnimation(host);
     cancelAnimation(backdrop);
     cancelAnimation(sheet);
+    cancelAnimation(scaleX);
+    cancelAnimation(scaleY);
 
     if (motionReduced) {
-      host.value = 0;
+      host.value = iosPlatform ? 1 : 0;
       backdrop.value = 0;
       sheet.value = entryY;
+      scaleX.value = 1;
+      scaleY.value = 1;
       return;
     }
 
     backdrop.value = withTiming(0, {
-      duration: QUOTES_SHEET_CLOSE_MS,
+      duration: closeDuration,
       easing: ReanimatedEasing.in(ReanimatedEasing.quad),
     });
 
     sheet.value = withTiming(entryY, {
-      duration: QUOTES_SHEET_CLOSE_MS,
-      easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+      duration: closeDuration,
+      easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
     });
-  })(hostOpacity, backdropOpacity, sheetTranslateY, entryTranslateY, reduceMotion);
+
+    if (iosPlatform) {
+      scaleX.value = 1;
+      scaleY.value = 1;
+    }
+  })(
+    hostOpacity,
+    backdropOpacity,
+    sheetTranslateY,
+    sheetScaleX,
+    sheetScaleY,
+    entryTranslateY,
+    reduceMotion,
+    isIOS,
+    durationMs,
+  );
 };
 
 type LiquidGlassThemeSpec = Readonly<{
@@ -286,9 +401,11 @@ type LiquidGlassThemeSpec = Readonly<{
   blurTint: BlurTint;
   blurIntensity: number;
   blurReductionFactor: number;
-  // Crisp diagonal Liquid Glass rim border catching light cleanly around the curved edge.
+  // Crisp hairline glass contour accent paired with iOS 26 native UIGlassEffect(.regular).
+  nativeGlassHairlineBorderColor: string;
+  // Crisp diagonal Liquid Glass Fresnel rim border catching light around the curved corners.
   rimGradient: readonly [string, string, string, string];
-  // Clean, even translucent liquid crystal surface wash (no cloudy white top haze).
+  // Silky frosted glass surface wash (real Apple frosted glass depth, never bare transparency).
   bodyGradient: readonly [string, string];
   // Hairline inner glass edge bevel.
   innerBevelBorderColor: string;
@@ -305,6 +422,9 @@ type LiquidGlassThemeSpec = Readonly<{
   selectedCheckColor: string;
   pressedPillColor: string;
   pressedPillBorderColor: string;
+  closeOrbIconColor: string;
+  closeOrbPressedColor: string;
+  reducedTransparencyBg: string;
 }>;
 
 const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
@@ -314,69 +434,94 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
     return {
       // Completely transparent outside the card so the Quotes background does not dim or change at all.
       backdropColor: 'transparent',
-      // Optical crystal lens blur (~12px on Android, ultra-thin material on iOS)
-      // so underlying quote colors & cards refract vividly through the liquid glass.
-      blurTint: 'systemUltraThinMaterialDark',
-      blurIntensity: isIOS ? 64 : 46,
+      // iOS 16–18 fallback: full-strength UIKit `systemThinMaterialDark` at intensity 94
+      // (fractionComplete = 0.94) renders real silky Apple frosted glass bokeh so background
+      // quote prices melt softly instead of bleeding through like bare transparency.
+      // Android keeps its existing `systemUltraThinMaterialDark` + `dimezisBlurView` unchanged.
+      blurTint: isIOS ? 'systemThinMaterialDark' : 'systemUltraThinMaterialDark',
+      blurIntensity: isIOS ? 94 : 46,
       blurReductionFactor: 3.8,
-      rimGradient: [
-        'rgba(255, 255, 255, 0.36)',
-        'rgba(182, 220, 255, 0.22)',
-        'rgba(255, 255, 255, 0.14)',
-        'rgba(255, 255, 255, 0.28)',
-      ],
+      nativeGlassHairlineBorderColor: 'rgba(255, 255, 255, 0.24)',
+      // Apple Notification Centre diagonal Fresnel specular rim: bright silver-white top-left &
+      // bottom-right arcs fading smoothly into refined glass edges.
+      rimGradient: isIOS
+        ? [
+          'rgba(255, 255, 255, 0.56)',
+          'rgba(255, 255, 255, 0.14)',
+          'rgba(255, 255, 255, 0.08)',
+          'rgba(255, 255, 255, 0.46)',
+        ]
+        : [
+          'rgba(255, 255, 255, 0.36)',
+          'rgba(182, 220, 255, 0.22)',
+          'rgba(255, 255, 255, 0.14)',
+          'rgba(255, 255, 255, 0.28)',
+        ],
       bodyGradient: isIOS
-        ? ['rgba(20, 24, 34, 0.20)', 'rgba(14, 18, 26, 0.24)']
+        ? ['rgba(255, 255, 255, 0.09)', 'rgba(22, 26, 38, 0.34)']
         : ['rgba(18, 22, 32, 0.16)', 'rgba(14, 18, 26, 0.20)'],
-      innerBevelBorderColor: 'rgba(255, 255, 255, 0.10)',
+      innerBevelBorderColor: isIOS ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.10)',
       outerContactBorderColor: 'rgba(0, 0, 0, 0.46)',
       shadowColor: '#000000',
-      shadowOpacity: 0.46,
-      handleColor: 'rgba(255, 255, 255, 0.36)',
-      titleColor: 'rgba(255, 255, 255, 0.68)',
+      shadowOpacity: isIOS ? 0.48 : 0.46,
+      handleColor: 'rgba(255, 255, 255, 0.38)',
+      titleColor: 'rgba(255, 255, 255, 0.72)',
       dividerColor: 'rgba(255, 255, 255, 0.12)',
-      rowIconColor: 'rgba(255, 255, 255, 0.94)',
+      rowIconColor: 'rgba(255, 255, 255, 0.96)',
       rowTextColor: '#FFFFFF',
-      dangerColor: '#F87171',
-      disabledColor: 'rgba(255, 255, 255, 0.42)',
-      selectedCheckColor: 'rgba(255, 255, 255, 0.70)',
-      pressedPillColor: 'rgba(255, 255, 255, 0.12)',
-      pressedPillBorderColor: 'rgba(255, 255, 255, 0.20)',
+      dangerColor: '#FF6B6B',
+      disabledColor: 'rgba(255, 255, 255, 0.44)',
+      selectedCheckColor: 'rgba(255, 255, 255, 0.74)',
+      pressedPillColor: 'rgba(255, 255, 255, 0.14)',
+      pressedPillBorderColor: 'rgba(255, 255, 255, 0.24)',
+      closeOrbIconColor: '#FFFFFF',
+      closeOrbPressedColor: 'rgba(255, 255, 255, 0.18)',
+      reducedTransparencyBg: 'rgba(20, 24, 34, 0.96)',
     };
   }
 
   return {
     // Completely transparent outside the card so the Quotes background does not dim or change at all.
     backdropColor: 'transparent',
-    // On Android, `default` at intensity 44 applies a crystal-clear ~19% white
-    // tint with ~11.5px glossy lens blur — letting underlying blue/red prices and
-    // card contours shine vividly through the liquid glass.
-    blurTint: isIOS ? 'systemUltraThinMaterialLight' : 'default',
-    blurIntensity: isIOS ? 66 : 44,
+    // iOS 16–18 fallback: full-strength UIKit `systemThinMaterialLight` at intensity 96 gives
+    // luminous frosted Apple glass depth instead of plain see-through transparency.
+    blurTint: isIOS ? 'systemThinMaterialLight' : 'default',
+    blurIntensity: isIOS ? 96 : 44,
     blurReductionFactor: 3.8,
-    rimGradient: [
-      'rgba(255, 255, 255, 0.95)',
-      'rgba(205, 228, 255, 0.68)',
-      'rgba(15, 23, 42, 0.12)',
-      'rgba(255, 255, 255, 0.92)',
-    ],
+    nativeGlassHairlineBorderColor: 'rgba(255, 255, 255, 0.76)',
+    rimGradient: isIOS
+      ? [
+        'rgba(255, 255, 255, 0.98)',
+        'rgba(255, 255, 255, 0.54)',
+        'rgba(15, 23, 42, 0.10)',
+        'rgba(255, 255, 255, 0.94)',
+      ]
+      : [
+        'rgba(255, 255, 255, 0.95)',
+        'rgba(205, 228, 255, 0.68)',
+        'rgba(15, 23, 42, 0.12)',
+        'rgba(255, 255, 255, 0.92)',
+      ],
     bodyGradient: isIOS
-      ? ['rgba(255, 255, 255, 0.26)', 'rgba(246, 250, 255, 0.22)']
+      ? ['rgba(255, 255, 255, 0.56)', 'rgba(244, 248, 255, 0.42)']
       : ['rgba(255, 255, 255, 0.28)', 'rgba(246, 250, 255, 0.24)'],
-    innerBevelBorderColor: 'rgba(255, 255, 255, 0.56)',
+    innerBevelBorderColor: 'rgba(255, 255, 255, 0.58)',
     outerContactBorderColor: 'rgba(15, 23, 42, 0.13)',
     shadowColor: '#0F172A',
-    shadowOpacity: 0.15,
+    shadowOpacity: isIOS ? 0.16 : 0.15,
     handleColor: 'rgba(15, 23, 42, 0.28)',
-    titleColor: 'rgba(15, 23, 42, 0.62)',
+    titleColor: 'rgba(15, 23, 42, 0.64)',
     dividerColor: 'rgba(15, 23, 42, 0.09)',
     rowIconColor: '#0F172A',
     rowTextColor: '#0B1220',
     dangerColor: '#DC2626',
     disabledColor: 'rgba(15, 23, 42, 0.40)',
     selectedCheckColor: 'rgba(15, 23, 42, 0.58)',
-    pressedPillColor: 'rgba(255, 255, 255, 0.42)',
-    pressedPillBorderColor: 'rgba(255, 255, 255, 0.72)',
+    pressedPillColor: 'rgba(255, 255, 255, 0.48)',
+    pressedPillBorderColor: 'rgba(255, 255, 255, 0.78)',
+    closeOrbIconColor: '#0B1220',
+    closeOrbPressedColor: 'rgba(15, 23, 42, 0.08)',
+    reducedTransparencyBg: 'rgba(248, 250, 252, 0.97)',
   };
 };
 
@@ -388,6 +533,7 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
 export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheetHost() {
   const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const config = current.config;
+  const isIOS = Platform.OS === 'ios';
 
   // Theme: while open, follow the immediate theme; while closed, defer updates
   // by 140 ms so theme switches elsewhere never block the visible screen.
@@ -402,10 +548,18 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   const isDark = themeMode === 'dark';
   const glass = useMemo(() => buildLiquidGlassTheme(isDark), [isDark]);
 
+  // Safely resolve Apple's native iOS 26 `expo-glass-effect` runtime once (100% OTA-safe:
+  // returns null on Android, Web, iOS 16–18, or binaries built without Xcode 26 SDK).
+  const nativeIosGlass = useMemo(
+    () => (isIOS ? loadNativeIosGlassRuntime(Platform.OS) : null),
+    [isIOS],
+  );
+
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
 
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [reduceTransparency, setReduceTransparency] = useState(false);
 
   // On Android, ExpoBlurView resolves `blurTargetId` inside BlurView.componentDidMount
   // via setState. Switching `blurMethod` from 'none' -> 'dimezisBlurView' on the next
@@ -416,27 +570,30 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasWrittenHiddenRef = useRef(false);
 
-  const hostOpacity = useSharedValue(0);
+  const hostOpacity = useSharedValue(isIOS ? 1 : 0);
   const backdropOpacity = useSharedValue(0);
   const sheetTranslateY = useSharedValue(windowHeight);
+  const sheetScaleX = useSharedValue(1);
+  const sheetScaleY = useSharedValue(1);
 
   const actionCount = config?.actions.length ?? 0;
   const hasTitle = Boolean(config?.title?.trim());
   const bottomInset = Math.max(insets.bottom, 14);
+  const iosOrbReserveHeight = isIOS ? QUOTES_IOS_CLOSE_ORB_SIZE + QUOTES_IOS_CLOSE_ORB_GAP : 0;
   const estimatedMainCardHeight = QUOTES_SHEET_HANDLE_HEIGHT
     + (hasTitle ? QUOTES_SHEET_TITLE_HEIGHT : 0)
     + actionCount * QUOTES_SHEET_ROW_HEIGHT
     + 12;
 
   const maxMainCardHeight = Math.max(
-    200,
-    windowHeight - bottomInset - Math.max(insets.top, 24) - 24,
+    180,
+    windowHeight - bottomInset - Math.max(insets.top, 24) - iosOrbReserveHeight - 24,
   );
   const needsScroll = estimatedMainCardHeight > maxMainCardHeight;
 
   const entryTranslateY = Math.min(
-    windowHeight * 0.82,
-    Math.min(estimatedMainCardHeight, maxMainCardHeight) + bottomInset + 24,
+    windowHeight * 0.86,
+    Math.min(estimatedMainCardHeight, maxMainCardHeight) + iosOrbReserveHeight + bottomInset + 28,
   );
 
   const clearCloseTimer = useCallback(() => {
@@ -475,14 +632,26 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       }
     });
 
+    if (Platform.OS === 'ios' && typeof AccessibilityInfo.isReduceTransparencyEnabled === 'function') {
+      void AccessibilityInfo.isReduceTransparencyEnabled().then((enabled) => {
+        if (mounted) {
+          setReduceTransparency(enabled);
+        }
+      });
+    }
+
     const subscription = AccessibilityInfo.addEventListener(
       'reduceMotionChanged',
       setReduceMotion,
     );
+    const transparencySub = Platform.OS === 'ios'
+      ? AccessibilityInfo.addEventListener('reduceTransparencyChanged', setReduceTransparency)
+      : null;
 
     return () => {
       mounted = false;
       subscription.remove();
+      transparencySub?.remove();
     };
   }, []);
 
@@ -496,7 +665,10 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           hostOpacity,
           backdropOpacity,
           sheetTranslateY,
+          sheetScaleX,
+          sheetScaleY,
           entryTranslateY,
+          isIOS,
         );
       }
 
@@ -508,8 +680,11 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       hostOpacity,
       backdropOpacity,
       sheetTranslateY,
+      sheetScaleX,
+      sheetScaleY,
       entryTranslateY,
       reduceMotion,
+      isIOS,
     );
   }, [
     backdropOpacity,
@@ -519,15 +694,22 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     current.visible,
     entryTranslateY,
     hostOpacity,
+    isIOS,
     reduceMotion,
+    sheetScaleX,
+    sheetScaleY,
     sheetTranslateY,
   ]);
 
   useEffect(() => clearCloseTimer, [clearCloseTimer]);
 
-  const finishAnimatedClose = useCallback(() => {
+  const finishAnimatedCloseWithDuration = useCallback((durationMs: number, withHaptic: boolean) => {
     if (!current.visible) {
       return;
+    }
+
+    if (withHaptic) {
+      triggerIosGlassTaptic('light');
     }
 
     const revision = current.revision;
@@ -536,8 +718,12 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       hostOpacity,
       backdropOpacity,
       sheetTranslateY,
+      sheetScaleX,
+      sheetScaleY,
       entryTranslateY,
       reduceMotion,
+      isIOS,
+      durationMs,
     );
 
     if (reduceMotion) {
@@ -548,7 +734,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
       commitHidden(revision);
-    }, QUOTES_SHEET_CLOSE_MS);
+    }, durationMs);
   }, [
     backdropOpacity,
     clearCloseTimer,
@@ -556,9 +742,28 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     current.visible,
     entryTranslateY,
     hostOpacity,
+    isIOS,
     reduceMotion,
+    sheetScaleX,
+    sheetScaleY,
     sheetTranslateY,
   ]);
+
+  const finishAnimatedClose = useCallback(() => {
+    finishAnimatedCloseWithDuration(QUOTES_SHEET_CLOSE_MS, false);
+  }, [finishAnimatedCloseWithDuration]);
+
+  const handleCloseOrbPress = useCallback(() => {
+    finishAnimatedCloseWithDuration(QUOTES_SHEET_CLOSE_MS, true);
+  }, [finishAnimatedCloseWithDuration]);
+
+  const completeDragDismissFromUI = useCallback((velocityY: number) => {
+    const remainingMs = Math.max(
+      105,
+      Math.min(185, Math.round(QUOTES_SHEET_CLOSE_MS - Math.min(velocityY, 1600) * 0.03)),
+    );
+    finishAnimatedCloseWithDuration(remainingMs, true);
+  }, [finishAnimatedCloseWithDuration]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -578,9 +783,12 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       hostOpacity,
       backdropOpacity,
       sheetTranslateY,
+      sheetScaleX,
+      sheetScaleY,
       entryTranslateY,
+      isIOS,
     );
-  }, [backdropOpacity, entryTranslateY, hostOpacity, sheetTranslateY]);
+  }, [backdropOpacity, entryTranslateY, hostOpacity, isIOS, sheetScaleX, sheetScaleY, sheetTranslateY]);
 
   const runAction = useCallback((action: QuotesSymbolActionSheetAction) => {
     if (action.disabled || action.selected || !current.visible) {
@@ -598,8 +806,71 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     }
   }, [clearCloseTimer, current.revision, current.visible, hideImmediately]);
 
+  // Interactive 120Hz iOS-only drag-to-dismiss + elastic upward rubber-band gesture.
+  // Moving the floating glass card down glides it 1:1 with the finger so the Quotes list
+  // beneath refracts dynamically through the Liquid Glass just like native iOS sheets.
+  const iosDragPanGesture = useMemo(() => {
+    if (!isIOS) {
+      return null;
+    }
+
+    return Gesture.Pan()
+      .enabled(current.visible)
+      .activeOffsetY([-8, 8])
+      .failOffsetX([-24, 24])
+      .onUpdate((event) => {
+        'worklet';
+        const ty = event.translationY;
+        if (ty >= 0) {
+          sheetTranslateY.value = ty;
+          sheetScaleX.value = 1;
+          sheetScaleY.value = 1;
+          backdropOpacity.value = Math.max(0, 1 - ty / Math.max(180, entryTranslateY));
+        } else {
+          // Authentic iOS hyperbolic rubber-band pull with subtle liquid stretch.
+          const absUp = -ty;
+          const damped = QUOTES_IOS_RUBBER_BAND_MAX_PX * (1 - 1 / (1 + absUp / 96));
+          const stretch = Math.min(0.022, (damped / QUOTES_IOS_RUBBER_BAND_MAX_PX) * 0.022);
+          sheetTranslateY.value = -damped;
+          sheetScaleY.value = 1 + stretch;
+          sheetScaleX.value = 1 - stretch * 0.35;
+        }
+      })
+      .onEnd((event) => {
+        'worklet';
+        const shouldDismiss =
+          event.translationY > QUOTES_IOS_DRAG_DISMISS_DISTANCE_PX ||
+          event.velocityY > QUOTES_IOS_DRAG_DISMISS_VELOCITY_PX_S;
+        if (shouldDismiss) {
+          runOnJS(completeDragDismissFromUI)(Math.max(0, event.velocityY));
+          return;
+        }
+        sheetTranslateY.value = withSpring(0, QUOTES_IOS_SETTLE_SPRING);
+        sheetScaleX.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+        sheetScaleY.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+        backdropOpacity.value = withTiming(1, { duration: 160 });
+      })
+      .onFinalize((_event, success) => {
+        'worklet';
+        if (!success && sheetTranslateY.value < QUOTES_IOS_DRAG_DISMISS_DISTANCE_PX) {
+          sheetTranslateY.value = withSpring(0, QUOTES_IOS_SETTLE_SPRING);
+          sheetScaleX.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+          sheetScaleY.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+        }
+      });
+  }, [
+    backdropOpacity,
+    completeDragDismissFromUI,
+    current.visible,
+    entryTranslateY,
+    isIOS,
+    sheetScaleX,
+    sheetScaleY,
+    sheetTranslateY,
+  ]);
+
   const hostStyle = useAnimatedStyle(() => ({
-    opacity: hostOpacity.value,
+    opacity: isIOS ? 1 : hostOpacity.value,
   }));
 
   const backdropStyle = useAnimatedStyle(() => ({
@@ -607,20 +878,28 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   }));
 
   const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: sheetTranslateY.value }],
+    transform: [
+      { translateY: sheetTranslateY.value },
+      { scaleX: sheetScaleX.value },
+      { scaleY: sheetScaleY.value },
+    ],
   }));
 
-  const cardOuterStyle = Platform.OS === 'ios'
+  const useNativeIosLiquidGlass = Boolean(isIOS && nativeIosGlass && !reduceTransparency);
+  const NativeGlassView = useNativeIosLiquidGlass ? nativeIosGlass?.GlassView ?? null : null;
+  const glassColorScheme = isDark ? 'dark' : 'light';
+
+  const cardOuterStyle = isIOS
     ? {
-        shadowColor: glass.shadowColor,
-        shadowOpacity: glass.shadowOpacity,
-        shadowRadius: 24,
-        shadowOffset: { width: 0, height: 10 },
-      }
+      shadowColor: glass.shadowColor,
+      shadowOpacity: glass.shadowOpacity,
+      shadowRadius: 28,
+      shadowOffset: { width: 0, height: 12 },
+    }
     : {
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: glass.outerContactBorderColor,
-      };
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: glass.outerContactBorderColor,
+    };
 
   const renderActionRows = () => {
     if (!config) {
@@ -653,7 +932,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           <FastPressable
             accessibilityRole="button"
             accessibilityState={{ disabled, selected: action.selected === true }}
-            activateOnPressIn={action.activateOnPressIn === true && !disabled}
+            activateOnPressIn={!isIOS && action.activateOnPressIn === true && !disabled && !needsScroll}
             disabled={disabled}
             latencyLabel={`quotes.symbolSheet.${action.label}`}
             onPress={() => runAction(action)}
@@ -692,6 +971,313 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     });
   };
 
+  // Floating iOS-only circular Liquid Glass close orb (`×`) positioned cleanly above the
+  // top-right edge of the card, mirroring Apple's iOS 26 Notification Centre glass button.
+  const renderIosCloseOrb = () => {
+    if (!isIOS) {
+      return null;
+    }
+
+    const orbButtonContent = (
+      <FastPressable
+        accessibilityLabel="Close symbol actions"
+        accessibilityRole="button"
+        latencyLabel="quotes.symbolSheet.closeOrb"
+        onPress={handleCloseOrbPress}
+        style={({ pressed }) => [
+          localStyles.iosCloseOrbPressable,
+          pressed && { backgroundColor: glass.closeOrbPressedColor },
+        ]}
+        testID="quotes-symbol-action-sheet-close-orb"
+      >
+        <Ionicons name="close" size={19} color={glass.closeOrbIconColor} />
+      </FastPressable>
+    );
+
+    if (NativeGlassView) {
+      return (
+        <View style={localStyles.iosCloseOrbRow} pointerEvents="box-none">
+          <View
+            style={[
+              localStyles.iosCloseOrbShadow,
+              {
+                shadowColor: glass.shadowColor,
+                shadowOpacity: glass.shadowOpacity * 0.85,
+              },
+            ]}
+          >
+            <NativeGlassView
+              key={`ios-orb-glass-${glassColorScheme}-${current.revision}`}
+              glassEffectStyle="regular"
+              colorScheme={glassColorScheme}
+              style={[
+                localStyles.iosCloseOrbNativeGlass,
+                { borderColor: glass.nativeGlassHairlineBorderColor },
+              ]}
+            >
+              {orbButtonContent}
+            </NativeGlassView>
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View style={localStyles.iosCloseOrbRow} pointerEvents="box-none">
+        <View
+          style={[
+            localStyles.iosCloseOrbShadow,
+            {
+              shadowColor: glass.shadowColor,
+              shadowOpacity: glass.shadowOpacity * 0.85,
+            },
+          ]}
+        >
+          <LinearGradient
+            colors={glass.rimGradient}
+            locations={[0, 0.32, 0.68, 1]}
+            start={{ x: 0.04, y: 0 }}
+            end={{ x: 0.96, y: 1 }}
+            style={localStyles.iosCloseOrbRim}
+          >
+            <View
+              style={[
+                localStyles.iosCloseOrbSurface,
+                { borderColor: glass.innerBevelBorderColor },
+              ]}
+            >
+              {reduceTransparency ? (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFillObject,
+                    { backgroundColor: glass.reducedTransparencyBg },
+                  ]}
+                />
+              ) : (
+                <>
+                  <BlurView
+                    intensity={glass.blurIntensity}
+                    tint={glass.blurTint}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                  <LinearGradient
+                    colors={glass.bodyGradient}
+                    start={{ x: 0.5, y: 0 }}
+                    end={{ x: 0.5, y: 1 }}
+                    pointerEvents="none"
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                </>
+              )}
+              {orbButtonContent}
+            </View>
+          </LinearGradient>
+        </View>
+      </View>
+    );
+  };
+
+  // Top grab handle + compact symbol title header (individually wrapped in GestureDetector
+  // when the viewport is short enough to need an inner ScrollView).
+  const renderCardHeader = () => {
+    const headerContent = (
+      <View collapsable={false}>
+        {/* Top centered liquid grab handle pill. */}
+        <View style={localStyles.handleWrap} pointerEvents="none">
+          <View
+            style={[localStyles.handlePill, { backgroundColor: glass.handleColor }]}
+            testID="quotes-symbol-action-sheet-handle"
+          />
+        </View>
+
+        {/* Compact symbol header (e.g. "EURUSD: Euro vs US Dollar"). */}
+        {hasTitle && config ? (
+          <View style={localStyles.titleWrap}>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[localStyles.titleText, { color: glass.titleColor }]}
+            >
+              {config.title}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    );
+
+    if (isIOS && needsScroll && iosDragPanGesture) {
+      return (
+        <GestureDetector gesture={iosDragPanGesture}>
+          {headerContent}
+        </GestureDetector>
+      );
+    }
+
+    return headerContent;
+  };
+
+  const renderCardInnerBody = () => (
+    <>
+      {renderCardHeader()}
+
+      {/* Action rows (scrollable only on very short landscape viewports). */}
+      {needsScroll ? (
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={isIOS}
+          style={localStyles.actionsScroll}
+          contentContainerStyle={localStyles.actionsContent}
+        >
+          {renderActionRows()}
+        </ScrollView>
+      ) : (
+        <View style={localStyles.actionsContent}>
+          {renderActionRows()}
+        </View>
+      )}
+    </>
+  );
+
+  // Main floating Liquid Glass card:
+  //   - iOS 26+: Single pure native `GlassView` (`glassEffectStyle="regular"`, `colorScheme`,
+  //     matching `IosLiquidGlassTabBar`) — real Apple frosted refraction & lensing, never bare
+  //     `.clear` transparency or nested `GlassContainer` interference.
+  //   - iOS 16–18: Full-intensity UIKit frosted `<BlurView>` (`systemThinMaterialDark`/`Light`
+  //     at intensity 94/96) + frosted wash + 1px diagonal Fresnel specular rim.
+  //   - Android: Unchanged `BlurView` (`dimezisBlurView` + shared `quotesSymbolActionSheetBlurTargetRef`).
+  const renderMainGlassCard = () => {
+    if (NativeGlassView) {
+      return (
+        <View
+          style={[localStyles.mainCardOuter, cardOuterStyle]}
+          testID="quotes-symbol-action-sheet-card"
+        >
+          <View
+            style={[
+              localStyles.iosNativeGlassCardClip,
+              { maxHeight: maxMainCardHeight },
+            ]}
+          >
+            <NativeGlassView
+              key={`ios-card-glass-${glassColorScheme}-${current.revision}`}
+              glassEffectStyle="regular"
+              colorScheme={glassColorScheme}
+              style={localStyles.iosNativeGlassBackdrop}
+              testID="quotes-symbol-action-sheet-native-glass"
+            />
+            {/* Crisp hairline specular edge ring enhancing the iOS 26 Liquid Glass contour. */}
+            <View
+              pointerEvents="none"
+              style={[
+                localStyles.iosNativeGlassRimOverlay,
+                { borderColor: glass.nativeGlassHairlineBorderColor },
+              ]}
+              testID="quotes-symbol-action-sheet-liquid-rim"
+            />
+            {renderCardInnerBody()}
+          </View>
+        </View>
+      );
+    }
+
+    return (
+      <View
+        style={[localStyles.mainCardOuter, cardOuterStyle]}
+        testID="quotes-symbol-action-sheet-card"
+      >
+        {/* Diagonal Fresnel Liquid Glass rim border catching light around the curved edges. */}
+        <LinearGradient
+          colors={glass.rimGradient}
+          locations={[0, 0.34, 0.68, 1]}
+          start={{ x: 0.04, y: 0 }}
+          end={{ x: 0.96, y: 1 }}
+          style={localStyles.liquidRimFrame}
+          testID="quotes-symbol-action-sheet-liquid-rim"
+        >
+          <View
+            style={[
+              localStyles.mainCardSurface,
+              {
+                borderColor: glass.innerBevelBorderColor,
+                maxHeight: maxMainCardHeight,
+              },
+            ]}
+          >
+            {/* Live crystal optical lens blur clipped strictly inside the Liquid Glass card.
+                Respects iOS Reduce Transparency accessibility mode with a solid high-contrast backing. */}
+            {reduceTransparency ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  localStyles.mainBlurLayer,
+                  { backgroundColor: glass.reducedTransparencyBg },
+                ]}
+              />
+            ) : (
+              <BlurView
+                intensity={glass.blurIntensity}
+                tint={glass.blurTint}
+                blurReductionFactor={glass.blurReductionFactor}
+                blurMethod={
+                  Platform.OS === 'android'
+                    ? (androidBlurActive ? 'dimezisBlurView' : 'none')
+                    : undefined
+                }
+                blurTarget={
+                  Platform.OS === 'android'
+                    ? quotesSymbolActionSheetBlurTargetRef
+                    : undefined
+                }
+                style={localStyles.mainBlurLayer}
+              />
+            )}
+
+            {/* Clean, even translucent liquid crystal glass wash (no white top shadow). */}
+            <LinearGradient
+              colors={glass.bodyGradient}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              pointerEvents="none"
+              style={StyleSheet.absoluteFillObject}
+            />
+
+            {renderCardInnerBody()}
+          </View>
+        </LinearGradient>
+      </View>
+    );
+  };
+
+  const renderFloatingSheetContent = () => {
+    if (!config) {
+      return null;
+    }
+
+    // Do NOT nest non-direct-child Views inside `UIGlassContainerEffect` (can cause UIKit
+    // backdrop sampling collapse into bare transparency); let each `GlassView` sample directly.
+    const stack = (
+      <View style={localStyles.floatingStack} pointerEvents="box-none">
+        {renderIosCloseOrb()}
+        {renderMainGlassCard()}
+      </View>
+    );
+
+    if (isIOS && !needsScroll && iosDragPanGesture) {
+      return (
+        <GestureDetector gesture={iosDragPanGesture}>
+          <View collapsable={false} style={localStyles.dragGestureWrap} pointerEvents="box-none">
+            {stack}
+          </View>
+        </GestureDetector>
+      );
+    }
+
+    return stack;
+  };
+
   return (
     <View
       pointerEvents={current.visible ? 'box-none' : 'none'}
@@ -716,107 +1302,20 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           />
         </Reanimated.View>
 
-        {/* Single floating Liquid Glass card (no Cancel button below). */}
+        {/* Floating Liquid Glass sheet (no Cancel button below). */}
         <Reanimated.View
           pointerEvents={current.visible ? 'box-none' : 'none'}
           style={[
             localStyles.sheetPosition,
-            { paddingBottom: bottomInset },
+            {
+              paddingBottom: bottomInset,
+              paddingLeft: Math.max(16, insets.left + 8),
+              paddingRight: Math.max(16, insets.right + 8),
+            },
             sheetStyle,
           ]}
         >
-          {config ? (
-            <View style={localStyles.floatingStack} pointerEvents="box-none">
-              <View
-                style={[localStyles.mainCardOuter, cardOuterStyle]}
-                testID="quotes-symbol-action-sheet-card"
-              >
-                {/* Diagonal Fresnel Liquid Glass rim border catching light around the curved edges. */}
-                <LinearGradient
-                  colors={glass.rimGradient}
-                  locations={[0, 0.34, 0.68, 1]}
-                  start={{ x: 0.05, y: 0 }}
-                  end={{ x: 0.95, y: 1 }}
-                  style={localStyles.liquidRimFrame}
-                  testID="quotes-symbol-action-sheet-liquid-rim"
-                >
-                  <View
-                    style={[
-                      localStyles.mainCardSurface,
-                      {
-                        borderColor: glass.innerBevelBorderColor,
-                        maxHeight: maxMainCardHeight,
-                      },
-                    ]}
-                  >
-                    {/* Live crystal optical lens blur clipped strictly inside the Liquid Glass card. */}
-                    <BlurView
-                      intensity={glass.blurIntensity}
-                      tint={glass.blurTint}
-                      blurReductionFactor={glass.blurReductionFactor}
-                      blurMethod={
-                        Platform.OS === 'android'
-                          ? (androidBlurActive ? 'dimezisBlurView' : 'none')
-                          : undefined
-                      }
-                      blurTarget={
-                        Platform.OS === 'android'
-                          ? quotesSymbolActionSheetBlurTargetRef
-                          : undefined
-                      }
-                      style={localStyles.mainBlurLayer}
-                    />
-
-                    {/* Clean, even translucent liquid crystal glass wash (no white top shadow). */}
-                    <LinearGradient
-                      colors={glass.bodyGradient}
-                      start={{ x: 0.5, y: 0 }}
-                      end={{ x: 0.5, y: 1 }}
-                      pointerEvents="none"
-                      style={StyleSheet.absoluteFillObject}
-                    />
-
-                    {/* Top centered liquid grab handle pill. */}
-                    <View style={localStyles.handleWrap} pointerEvents="none">
-                      <View
-                        style={[localStyles.handlePill, { backgroundColor: glass.handleColor }]}
-                        testID="quotes-symbol-action-sheet-handle"
-                      />
-                    </View>
-
-                    {/* Compact symbol header (e.g. "EURUSD: Euro vs US Dollar"). */}
-                    {hasTitle ? (
-                      <View style={localStyles.titleWrap}>
-                        <Text
-                          numberOfLines={1}
-                          ellipsizeMode="tail"
-                          style={[localStyles.titleText, { color: glass.titleColor }]}
-                        >
-                          {config.title}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    {/* Action rows (scrollable only on very short landscape viewports). */}
-                    {needsScroll ? (
-                      <ScrollView
-                        bounces={false}
-                        showsVerticalScrollIndicator={false}
-                        style={localStyles.actionsScroll}
-                        contentContainerStyle={localStyles.actionsContent}
-                      >
-                        {renderActionRows()}
-                      </ScrollView>
-                    ) : (
-                      <View style={localStyles.actionsContent}>
-                        {renderActionRows()}
-                      </View>
-                    )}
-                  </View>
-                </LinearGradient>
-              </View>
-            </View>
-          ) : null}
+          {renderFloatingSheetContent()}
         </Reanimated.View>
       </Reanimated.View>
     </View>
@@ -829,7 +1328,7 @@ const localStyles = StyleSheet.create({
   },
 
   hiddenHost: {
-    // React owns this non-animated visibility barrier. Even if an interrupted
+    // React owns this non-animated visibility barrier on Android. Even if an interrupted
     // UI-thread animation restores stale child opacity after logical close,
     // no backdrop or sheet pixel can escape this transparent parent.
     opacity: 0,
@@ -844,9 +1343,14 @@ const localStyles = StyleSheet.create({
   sheetPosition: {
     bottom: 0,
     left: 0,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     position: 'absolute',
     right: 0,
+  },
+
+  dragGestureWrap: {
+    alignItems: 'center',
+    width: '100%',
   },
 
   floatingStack: {
@@ -855,18 +1359,86 @@ const localStyles = StyleSheet.create({
     width: '100%',
   },
 
+  iosCloseOrbRow: {
+    alignItems: 'flex-end',
+    marginBottom: QUOTES_IOS_CLOSE_ORB_GAP,
+    paddingRight: 2,
+    width: '100%',
+  },
+
+  iosCloseOrbShadow: {
+    borderRadius: QUOTES_IOS_CLOSE_ORB_SIZE / 2,
+    shadowOffset: { width: 0, height: 6 },
+    shadowRadius: 16,
+  },
+
+  iosCloseOrbNativeGlass: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: QUOTES_IOS_CLOSE_ORB_SIZE / 2,
+    borderWidth: 1,
+    height: QUOTES_IOS_CLOSE_ORB_SIZE,
+    justifyContent: 'center',
+    width: QUOTES_IOS_CLOSE_ORB_SIZE,
+  },
+
+  iosCloseOrbRim: {
+    borderCurve: 'continuous',
+    borderRadius: (QUOTES_IOS_CLOSE_ORB_SIZE + 2) / 2,
+    height: QUOTES_IOS_CLOSE_ORB_SIZE + 2,
+    padding: 1,
+    width: QUOTES_IOS_CLOSE_ORB_SIZE + 2,
+  },
+
+  iosCloseOrbSurface: {
+    alignItems: 'center',
+    borderCurve: 'continuous',
+    borderRadius: QUOTES_IOS_CLOSE_ORB_SIZE / 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    flex: 1,
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+
+  iosCloseOrbPressable: {
+    alignItems: 'center',
+    borderRadius: QUOTES_IOS_CLOSE_ORB_SIZE / 2,
+    height: QUOTES_IOS_CLOSE_ORB_SIZE,
+    justifyContent: 'center',
+    width: QUOTES_IOS_CLOSE_ORB_SIZE,
+  },
+
   mainCardOuter: {
     borderRadius: QUOTES_SHEET_RADIUS + QUOTES_SHEET_RIM_WIDTH,
   },
 
-  liquidRimFrame: {
+  iosNativeGlassCardClip: {
     borderCurve: 'continuous',
+    borderRadius: QUOTES_SHEET_RADIUS,
+  },
+
+  iosNativeGlassBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    borderCurve: 'continuous',
+    borderRadius: QUOTES_SHEET_RADIUS,
+  },
+
+  iosNativeGlassRimOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    borderCurve: 'continuous',
+    borderRadius: QUOTES_SHEET_RADIUS,
+    borderWidth: 1,
+    zIndex: 2,
+  },
+
+  liquidRimFrame: {
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as const } : undefined),
     borderRadius: QUOTES_SHEET_RADIUS + QUOTES_SHEET_RIM_WIDTH,
     padding: QUOTES_SHEET_RIM_WIDTH,
   },
 
   mainCardSurface: {
-    borderCurve: 'continuous',
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as const } : undefined),
     borderRadius: QUOTES_SHEET_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
@@ -897,10 +1469,11 @@ const localStyles = StyleSheet.create({
   },
 
   titleText: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.15,
-    lineHeight: 18,
+    lineHeight: LINE_HEIGHT.md,
+    ...TEXT_METRICS,
   },
 
   actionsScroll: {
@@ -919,7 +1492,8 @@ const localStyles = StyleSheet.create({
   actionRow: {
     alignItems: 'center',
     borderColor: 'transparent',
-    borderRadius: 16,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as const } : undefined),
+    borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 14,
@@ -937,10 +1511,11 @@ const localStyles = StyleSheet.create({
 
   actionLabel: {
     flex: 1,
-    fontSize: 16,
-    fontWeight: '500',
-    letterSpacing: -0.15,
-    lineHeight: 21,
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    lineHeight: LINE_HEIGHT.xl,
+    ...TEXT_METRICS,
   },
 
   selectedCheckIcon: {

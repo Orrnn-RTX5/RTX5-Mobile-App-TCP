@@ -56,6 +56,9 @@ import { getAccountSummary, hasRecentAccountSummarySync } from '../api/account';
 // Import the positions REST client and backend DTO types (`Position`, `ClosedPosition`).
 import { positionsApi, type ClosedPosition, type Position } from '../api/positions';
 
+// Import the backend `Deal` DTO type for synthesizing immediate 0ms closing deals on History -> Deals.
+import type { Deal } from '../api/deals';
+
 // Import the shared React Query client so terminal position events can invalidate history/deal queries.
 import { appQueryClient } from './providers/AppProviders';
 
@@ -82,6 +85,7 @@ import {
   arePositionItemsShallowEqual,
   buildOpenPositionsCacheSignature,
   buildMergedPositions,
+  comparePositionsNewestFirst,
   dedupePositionsById,
   findExistingPosition,
   isTerminalPositionUpdate,
@@ -116,7 +120,7 @@ export type ClosedPositionRecordDetails = Readonly<{
   // Final execution close price if reported by the close response.
   closePrice?: number;
 
-  // Final realized profit/loss if reported by the close response.
+  // Final realized gross profit/loss (excluding swap/commission/fee) if reported by the close response.
   profit?: number;
 
   // Final accumulated swap fee if reported by the close response.
@@ -124,6 +128,15 @@ export type ClosedPositionRecordDetails = Readonly<{
 
   // Final broker commission if reported by the close response.
   commission?: number;
+
+  // Final broker fee if reported by the close response.
+  fee?: number;
+
+  // Final closing deal ticket ID if reported by the close response.
+  dealTicket?: number | string;
+
+  // Final closing order ticket ID if reported by the close response.
+  orderTicket?: number | string;
 
   // Unix timestamp in seconds when the position closed.
   closeTimeSeconds?: number;
@@ -145,6 +158,9 @@ type PositionsState = {
 
   // UI: Locally synthesized closed positions merged into the History screen until backend history catches up.
   recentlyClosedPositions: ClosedPosition[];
+
+  // UI: Locally synthesized closing (`entry_out`) deals merged into History -> Deals at 0ms until backend deals catch up.
+  recentlyClosedDeals: Deal[];
 
   // UI: True while an authoritative REST positions refresh is in flight for the active account.
   isLoading: boolean;
@@ -447,9 +463,9 @@ const parseOpenTimeMs = (item: Pick<PositionItem, 'openTime'>): number => {
   return resolved;
 };
 
-// Returns a new array of positions sorted from newest `openTime` to oldest.
+// Returns a new array of positions sorted from newest `openTime` to oldest with deterministic ticket-ID tie-breaking.
 const sortPositionsNewestFirst = (positions: PositionItem[]): PositionItem[] =>
-  [...positions].sort((a, b) => parseOpenTimeMs(b) - parseOpenTimeMs(a));
+  [...positions].sort((a, b) => comparePositionsNewestFirst(a, b, parseOpenTimeMs(a), parseOpenTimeMs(b)));
 
 // Filters out any positions that are currently marked as optimistically closing.
 const withoutOptimisticallyClosingPositions = (positions: PositionItem[]): PositionItem[] => {
@@ -864,8 +880,111 @@ const upsertRecentlyClosedPositions = (
   return [...byTicket.values()].slice(0, MAX_RETAINED_SESSION_POSITIONS);
 };
 
+// Synthesizes a closing (`entry_out`) `Deal` alongside a synthesized `ClosedPosition`
+// so History -> Deals shows the closed trade at 0ms before backend deal history catches up.
+const buildSynthesizedClosedDeal = (
+  closed: ClosedPosition | null,
+  details?: ClosedPositionRecordDetails,
+  dto?: Record<string, unknown>,
+): Deal | null => {
+  if (!closed || !Number.isFinite(closed.ticket) || closed.ticket <= 0) {
+    return null;
+  }
+
+  const dealTicket =
+    toPositiveNumberOption(details?.dealTicket) ??
+    toPositiveNumberOption(dto?.deal_ticket) ??
+    toPositiveNumberOption(dto?.dealTicket) ??
+    closed.ticket;
+
+  const orderTicket =
+    toPositiveNumberOption(details?.orderTicket) ??
+    toPositiveNumberOption(dto?.order_ticket) ??
+    toPositiveNumberOption(dto?.orderTicket) ??
+    0;
+
+  const fee =
+    toFiniteNumberOption(details?.fee) ??
+    toFiniteNumberOption(dto?.fee) ??
+    0;
+
+  return {
+    ticket: dealTicket,
+    order_ticket: orderTicket,
+    position_ticket: closed.ticket,
+    account_login: closed.account_login,
+    symbol: closed.symbol,
+    action: closed.side === 'buy' ? 'deal_sell' : 'deal_buy',
+    entry: 'entry_out',
+    volume: closed.volume,
+    price: closed.price_close ?? closed.price_open,
+    profit: closed.profit,
+    swap: closed.swap,
+    commission: closed.commission ?? 0,
+    fee,
+    magic: closed.magic ?? 0,
+    comment: closed.comment ?? '',
+    time: closed.time_close ?? closed.time_update,
+  };
+};
+
+// Prepends newly synthesized closing `Deal` entries ahead of existing ones, deduped by `position_ticket` + `entry_out`.
+const upsertRecentlyClosedDeals = (
+  existing: Deal[],
+  additions: Deal[],
+): Deal[] => {
+  if (additions.length === 0) {
+    return existing;
+  }
+
+  const getKey = (deal: Deal): string => {
+    const posTicket =
+      typeof deal.position_ticket === 'number' && Number.isFinite(deal.position_ticket) && deal.position_ticket > 0
+        ? deal.position_ticket
+        : null;
+    if (posTicket !== null && deal.entry === 'entry_out') {
+      return `pos:${posTicket}:out`;
+    }
+
+    return `ticket:${deal.ticket}`;
+  };
+
+  const byKey = new Map<string, Deal>();
+  additions.forEach((deal) => {
+    if (Number.isFinite(deal.ticket) && deal.ticket > 0) {
+      byKey.set(getKey(deal), deal);
+    }
+  });
+
+  existing.forEach((deal) => {
+    const key = getKey(deal);
+    if (Number.isFinite(deal.ticket) && deal.ticket > 0 && !byKey.has(key)) {
+      byKey.set(key, deal);
+    }
+  });
+
+  return [...byKey.values()].slice(0, MAX_RETAINED_SESSION_POSITIONS);
+};
+
 let deferPositionsUiNotificationsDepth = 0;
 let positionsBurstCoalescer: BurstCoalescedSubscribeController | null = null;
+type PositionsSubscriber = (state: PositionsState, prevState: PositionsState) => void;
+const positionsSubscribers = new Set<PositionsSubscriber>();
+let lastNotifiedPositionsState: PositionsState | null = null;
+let getPositionsStateRef: (() => PositionsState) | null = null;
+
+// Immediately flushes any pending burst-coalesced notification to all positions subscribers at 0ms.
+export const flushPositionsSubscribersNow = (): void => {
+  positionsBurstCoalescer?.reset();
+  const currentState = getPositionsStateRef?.();
+  if (!currentState) return;
+  const prevState = lastNotifiedPositionsState ?? currentState;
+  if (Object.is(currentState, prevState)) return;
+  lastNotifiedPositionsState = currentState;
+  for (const listener of [...positionsSubscribers]) {
+    listener(currentState, prevState);
+  }
+};
 
 // Wraps Zustand's `api.subscribe` before `createStore` hands `api` to React's `useSyncExternalStore`
 // so `getState()` stays synchronous while live upsert renders coalesce off order settlement turns.
@@ -873,10 +992,31 @@ const installCoalescedPositionsSubscribe = (api: {
   getState: () => PositionsState;
   subscribe: (listener: (state: PositionsState, prevState: PositionsState) => void) => () => void;
 }) => {
+  getPositionsStateRef = api.getState;
   positionsBurstCoalescer = installBurstCoalescedSubscribe(api, {
     fallbackMs: 750,
     isDeferred: () => deferPositionsUiNotificationsDepth > 0,
   });
+
+  const coalescedSubscribe = api.subscribe;
+  api.subscribe = (listener) => {
+    if (positionsSubscribers.size === 0) {
+      lastNotifiedPositionsState = api.getState();
+    }
+
+    const trackedListener: PositionsSubscriber = (state, prevState) => {
+      lastNotifiedPositionsState = state;
+      listener(state, prevState);
+    };
+
+    positionsSubscribers.add(trackedListener);
+    const unsubscribe = coalescedSubscribe(trackedListener);
+
+    return () => {
+      positionsSubscribers.delete(trackedListener);
+      unsubscribe();
+    };
+  };
 };
 
 // Create the reactive Zustand store for open and recently closed positions.
@@ -887,6 +1027,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
   positionSnapshots: {},
   knownOpenPositions: [],
   recentlyClosedPositions: [],
+  recentlyClosedDeals: [],
   isLoading: false,
   lastFetchLogin: null,
   hydratedLogin: null,
@@ -910,6 +1051,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       positionSnapshots: {},
       knownOpenPositions: [],
       recentlyClosedPositions: [],
+      recentlyClosedDeals: [],
       isLoading: false,
       lastError: null,
       lastFetchLogin: null,
@@ -939,23 +1081,27 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       return { positionSnapshots: nextSnapshots };
     }),
 
-  // UI: Synthesizes and stores a `ClosedPosition` record so the History tab shows a just-closed trade right away.
+  // UI: Synthesizes and stores a `ClosedPosition` and closing `Deal` record so History shows a just-closed trade right away.
   recordClosedPosition: (position, details) =>
     set((state) => {
       const accountLogin =
         details?.accountLogin ?? state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
       const closedRecord = buildSynthesizedClosedPosition(position, accountLogin, details);
+      const closedDeal = buildSynthesizedClosedDeal(closedRecord, details);
 
       return {
         knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [position]),
         recentlyClosedPositions: closedRecord
           ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
           : state.recentlyClosedPositions,
+        recentlyClosedDeals: closedDeal
+          ? upsertRecentlyClosedDeals(state.recentlyClosedDeals, [closedDeal])
+          : state.recentlyClosedDeals,
       };
     }),
 
-  // UI: Removes `positionId` from `positions` and `positionSnapshots`, synthesizing a closed record if optimistically closing.
-  removePosition: (positionId) =>
+  // UI: Removes `positionId` from `positions` and `positionSnapshots`, synthesizing a closed record only if not already recorded.
+  removePosition: (positionId) => {
     set((state) => {
       const nextPositions = state.positions.filter((position) => String(position.id) !== String(positionId));
       const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
@@ -964,8 +1110,17 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         ? findKnownPositionById(state, positionId)
         : undefined;
 
-      const closedRecord = removedPosition
+      const targetTicket = Number(String(positionId).trim());
+      const alreadyRecorded =
+        Number.isFinite(targetTicket) &&
+        targetTicket > 0 &&
+        state.recentlyClosedPositions.some((item) => item.ticket === targetTicket);
+
+      const closedRecord = removedPosition && !alreadyRecorded
         ? buildSynthesizedClosedPosition(removedPosition, accountLogin)
+        : null;
+      const closedDeal = closedRecord
+        ? buildSynthesizedClosedDeal(closedRecord)
         : null;
 
       return {
@@ -979,8 +1134,13 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         recentlyClosedPositions: closedRecord
           ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
           : state.recentlyClosedPositions,
+        recentlyClosedDeals: closedDeal
+          ? upsertRecentlyClosedDeals(state.recentlyClosedDeals, [closedDeal])
+          : state.recentlyClosedDeals,
       };
-    }),
+    });
+    flushPositionsSubscribersNow();
+  },
 
   // UI: Marks `positionId` as optimistically closing for 60s and removes it immediately from the Trade/Chart UI.
   beginOptimisticClose: (positionId) => {
@@ -1011,6 +1171,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
 
       const batchPositions = entries.map((entry) => entry.position);
       const synthesizedRecords: ClosedPosition[] = [];
+      const synthesizedDeals: Deal[] = [];
       for (const entry of entries) {
         const record = buildSynthesizedClosedPosition(
           entry.position,
@@ -1019,6 +1180,10 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         );
         if (record) {
           synthesizedRecords.push(record);
+          const deal = buildSynthesizedClosedDeal(record, entry.details);
+          if (deal) {
+            synthesizedDeals.push(deal);
+          }
         }
       }
 
@@ -1036,8 +1201,12 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         recentlyClosedPositions: synthesizedRecords.length > 0
           ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedRecords)
           : state.recentlyClosedPositions,
+        recentlyClosedDeals: synthesizedDeals.length > 0
+          ? upsertRecentlyClosedDeals(state.recentlyClosedDeals, synthesizedDeals)
+          : state.recentlyClosedDeals,
       };
     });
+    flushPositionsSubscribersNow();
   },
 
   // Refreshes the 60s suppression window and ensures `positionId` is removed after close confirmation.
@@ -1081,6 +1250,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         positionSnapshots: nextSnapshots,
       };
     });
+    flushPositionsSubscribersNow();
   },
 
   // UI: Clears optimistic-close suppression and puts `position` back into the open list if the close request failed.
@@ -1106,8 +1276,14 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         recentlyClosedPositions: Number.isFinite(rolledBackTicket)
           ? state.recentlyClosedPositions.filter((item) => item.ticket !== rolledBackTicket)
           : state.recentlyClosedPositions,
+        recentlyClosedDeals: Number.isFinite(rolledBackTicket)
+          ? state.recentlyClosedDeals.filter(
+              (deal) => deal.position_ticket !== rolledBackTicket && deal.ticket !== rolledBackTicket,
+            )
+          : state.recentlyClosedDeals,
       };
     });
+    flushPositionsSubscribersNow();
   },
 
   // UI: Merges an array of position DTOs into the store, invalidating history queries and synthesizing closed rows for any removed tickets.
@@ -1164,19 +1340,25 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         : false;
 
       const synthesizedClosed: ClosedPosition[] = [];
+      const synthesizedDeals: Deal[] = [];
       if (!loginChanged && removedPositionIds.size > 0) {
         removedPositionIds.forEach((id) => {
           const knownPosition = findKnownPositionById(state, id);
           const matchingDto = incomingDtos.find((dto) => resolvePositionId(dto) === id);
+          const dtoObj = matchingDto && typeof matchingDto === 'object' ? (matchingDto as Record<string, unknown>) : undefined;
           const closedRecord = buildSynthesizedClosedPosition(
             knownPosition,
             nextLogin,
             undefined,
-            matchingDto && typeof matchingDto === 'object' ? (matchingDto as Record<string, unknown>) : undefined,
+            dtoObj,
           );
 
           if (closedRecord) {
             synthesizedClosed.push(closedRecord);
+            const closedDeal = buildSynthesizedClosedDeal(closedRecord, undefined, dtoObj);
+            if (closedDeal) {
+              synthesizedDeals.push(closedDeal);
+            }
           }
         });
       }
@@ -1198,6 +1380,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         recentlyClosedPositions: loginChanged
           ? []
           : upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedClosed),
+        recentlyClosedDeals: loginChanged
+          ? []
+          : upsertRecentlyClosedDeals(state.recentlyClosedDeals, synthesizedDeals),
         lastFetchLogin: accountLogin ?? state.lastFetchLogin,
         hydratedLogin: accountLogin ?? state.hydratedLogin,
         lastError: null,
@@ -1266,6 +1451,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           undefined,
           dto,
         );
+        const closedDeal = buildSynthesizedClosedDeal(closedRecord, undefined, dto);
 
         return {
           positions: nextPositions,
@@ -1275,6 +1461,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           recentlyClosedPositions: closedRecord
             ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
             : state.recentlyClosedPositions,
+          recentlyClosedDeals: closedDeal
+            ? upsertRecentlyClosedDeals(state.recentlyClosedDeals, [closedDeal])
+            : state.recentlyClosedDeals,
           lastFetchLogin: accountLogin ?? state.lastFetchLogin,
           hydratedLogin: accountLogin ?? state.hydratedLogin,
           lastError: null,
@@ -1354,12 +1543,14 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
 
           const nextPositions = state.positions.filter((position) => position.id !== existing.id);
           scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
+          const dtoObj = dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : undefined;
           const closedRecord = buildSynthesizedClosedPosition(
             existing,
             accountLogin,
             undefined,
-            dto && typeof dto === 'object' ? (dto as Record<string, unknown>) : undefined,
+            dtoObj,
           );
+          const closedDeal = buildSynthesizedClosedDeal(closedRecord, undefined, dtoObj);
 
           return {
             positions: nextPositions,
@@ -1369,6 +1560,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             recentlyClosedPositions: closedRecord
               ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
               : state.recentlyClosedPositions,
+            recentlyClosedDeals: closedDeal
+              ? upsertRecentlyClosedDeals(state.recentlyClosedDeals, [closedDeal])
+              : state.recentlyClosedDeals,
           };
         }
 
@@ -1464,7 +1658,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         const sortedPositions = canSkipResort
           ? nextPositions
           : dedupePositionsById(nextPositions).sort(
-              (a, b) => parseOpenTimeMs(b) - parseOpenTimeMs(a),
+              (a, b) => comparePositionsNewestFirst(a, b, parseOpenTimeMs(a), parseOpenTimeMs(b)),
             );
 
         const cacheSignificantChanged =
@@ -1573,6 +1767,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           sanitizedPositions,
         ),
         recentlyClosedPositions: loginChanged ? [] : latestState.recentlyClosedPositions,
+        recentlyClosedDeals: loginChanged ? [] : latestState.recentlyClosedDeals,
         lastFetchLogin: loginChanged ? normalizedLogin : latestState.lastFetchLogin ?? normalizedLogin,
         hydratedLogin: normalizedLogin,
         lastError: loginChanged ? null : latestState.lastError,
@@ -1645,6 +1840,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
                   recentlyClosedPositions: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
                     ? []
                     : latestState.recentlyClosedPositions,
+                  recentlyClosedDeals: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
+                    ? []
+                    : latestState.recentlyClosedDeals,
                   lastFetchLogin: normalizedLogin,
                   hydratedLogin: normalizedLogin,
                 }
@@ -1676,6 +1874,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
               recentlyClosedPositions: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
                 ? []
                 : latestState.recentlyClosedPositions,
+              recentlyClosedDeals: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
+                ? []
+                : latestState.recentlyClosedDeals,
               hydratedLogin: shouldClearPositionsForLoginSwitch(latestState.lastFetchLogin, normalizedLogin)
                 ? null
                 : latestState.hydratedLogin,
@@ -1812,6 +2013,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           const synthesizedClosed = disappearedOpenPositions
             .map((position) => buildSynthesizedClosedPosition(position, normalizedLogin))
             .filter((item): item is ClosedPosition => item !== null);
+          const synthesizedDeals = synthesizedClosed
+            .map((closed) => buildSynthesizedClosedDeal(closed))
+            .filter((item): item is Deal => item !== null);
 
           scheduleOpenPositionsCacheWrite(normalizedLogin, nextPositions);
 
@@ -1821,6 +2025,10 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             recentlyClosedPositions: upsertRecentlyClosedPositions(
               latestState.recentlyClosedPositions,
               synthesizedClosed,
+            ),
+            recentlyClosedDeals: upsertRecentlyClosedDeals(
+              latestState.recentlyClosedDeals,
+              synthesizedDeals,
             ),
             isLoading: false,
             hydratedLogin: normalizedLogin,
@@ -1904,6 +2112,7 @@ export const resetPositionsSessionState = (): void => {
     positionSnapshots: {},
     knownOpenPositions: [],
     recentlyClosedPositions: [],
+    recentlyClosedDeals: [],
     isLoading: false,
     lastFetchLogin: null,
     hydratedLogin: null,

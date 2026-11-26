@@ -10,6 +10,7 @@
 // StyleSheet builds the style objects; the theme type gives the color names.
 import { StyleSheet } from 'react-native';
 import type { useTheme } from '../../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * Builds the styles for the given background color, dark mode and theme colors.
@@ -37,11 +38,11 @@ export function makeIndicatorConfigStyles(
     // Back arrow area, the centered title area and the title text.
     headerBackBtn: { width: 40, height: 32, alignItems: 'center', justifyContent: 'center' },
     headerTitleWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-    headerTitle: { color: T.text, fontSize: 16, fontWeight: '500', letterSpacing: 0.2 },
+    headerTitle: { color: T.text, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 },
 
     // "Done" button and its bold text in the theme's buy color.
     headerDoneBtn: { minWidth: 56, height: 32, alignItems: 'flex-end', justifyContent: 'center' },
-    headerDoneText: { color: T.trading.buy.primary, fontSize: 16, fontWeight: '700' },
+    headerDoneText: { color: T.trading.buy.primary, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold },
 
     // Space at the bottom of the scrolling list, and an empty wrapper for switch rows.
     content: { paddingBottom: 40 },
@@ -53,7 +54,7 @@ export function makeIndicatorConfigStyles(
       flexDirection: 'row', alignItems: 'center', gap: 8,
     },
 
-    addRowText: { fontSize: 15, fontWeight: '600' },
+    addRowText: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold },
 
     // Dark see-through background of the number box, centering the card.
     modalBackdrop: {
@@ -71,14 +72,14 @@ export function makeIndicatorConfigStyles(
     },
 
     // Title of the number box.
-    modalTitle: { color: T.text, fontSize: 15, fontWeight: '700', marginBottom: 14 },
+    modalTitle: { color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold, marginBottom: 14 },
 
     // The number field: rounded border and light background.
     modalInput: {
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#E3E8F0',
       borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10,
-      fontSize: 16, color: T.text,
+      fontSize: FONT_SIZE.xl, color: T.text,
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F9FAFB',
     },
 
@@ -91,7 +92,7 @@ export function makeIndicatorConfigStyles(
     // Cancel / OK buttons; OK is filled with the theme's buy color and has white text.
     modalBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8 },
     modalBtnPrimary: { backgroundColor: T.trading.buy.primary },
-    modalBtnText: { color: T.text, fontSize: 14, fontWeight: '600' },
+    modalBtnText: { color: T.text, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold },
     modalBtnTextPrimary: { color: '#FFFFFF' },
   });
 }

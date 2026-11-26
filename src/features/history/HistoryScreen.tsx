@@ -42,9 +42,10 @@
  * Calculates and visualizes realized PL, Swaps, Commission, and Net Balance evolution.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { Screen } from '../../ui/components/Screen';
 import { AppHeader } from '../../ui/components/AppHeader';
@@ -74,7 +75,7 @@ import {
   resolveClosedPositionNetProfit,
   resolveDealBalanceOperation,
 } from './historyMoney';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
@@ -87,6 +88,7 @@ import { calculateWinRatePercentFromPnl } from '../../utils/winRate';
 import { showHistoryFilterHost } from './historyFilterHostController';
 import { useResponsiveLayout } from '../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../trade/summaryViewport';
+import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 
 // The four list tabs, and the sort choices offered in the "Sort By" sheet.
 type Tab = 'Positions' | 'Orders' | 'Deals' | 'Deals & Orders';
@@ -118,6 +120,11 @@ type HistoryRow = {
   volumeNum?: number;
   openPrice?: number;
   closePrice?: number;
+
+  /** Pre-parsed line1 tokens so scrolling row renders avoid repeated regex splits. */
+  parsedSymbol?: string;
+  parsedSide?: string;
+  parsedVolume?: string;
 };
 
 // Color mood of a metric pill: green (positive), red (negative) or plain (neutral).
@@ -388,9 +395,14 @@ function mapOrderToRow(o: LoginOrder): HistoryRow {
 
   // Row text: "symbol side size" on top and "type at price" below. Orders have no profit. The
   // status (filled, canceled, ...) is shown as a colored badge.
+  const line1 = `${o.symbol ?? ''} ${o.side ?? ''} ${(o.volume ?? 0).toFixed(2)}`;
+  const parsed = parseLine1(line1);
   return {
     ...identity,
-    line1: `${o.symbol ?? ''} ${o.side ?? ''} ${(o.volume ?? 0).toFixed(2)}`,
+    line1,
+    parsedSymbol: parsed.symbol,
+    parsedSide: parsed.side,
+    parsedVolume: parsed.volume,
     line2: `${o.type ?? 'market'} at ${formatBackendPrice(o.price_open ?? 0)}`,
     time: safeTimeStr(displayTime),
     openTime: safeTimeStr(o.time_setup ?? displayTime),
@@ -438,6 +450,9 @@ function mapDealToRow(d: Deal): HistoryRow {
     return {
       ...identity,
       line1: label,
+      parsedSymbol: label,
+      parsedSide: '',
+      parsedVolume: '',
       line2: `${fmt.pnlPrecise(balanceOperation.amount)} balance operation`,
       time: dealTimeStr,
       openTime: dealTimeStr,
@@ -466,9 +481,14 @@ function mapDealToRow(d: Deal): HistoryRow {
   const identity = buildHistoryRowIdentity('hd', source, [d.symbol, d.action, d.entry, d.time, d.volume]);
 
   // Row text: "EURUSD buy,in" on top and "size at price" below.
+  const line1 = `${d.symbol} ${direction},${entry}`;
+  const parsed = parseLine1(line1);
   return {
     ...identity,
-    line1: `${d.symbol} ${direction},${entry}`,
+    line1,
+    parsedSymbol: parsed.symbol,
+    parsedSide: parsed.side,
+    parsedVolume: parsed.volume,
     line2: `${(d.volume ?? 0).toFixed(2)} at ${formatBackendPrice(d.price ?? 0)}`,
     time: timeStr,
     openTime: timeStr,
@@ -513,9 +533,14 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
   const displayTimeStr = safeTimeStr(displayTime);
 
   // Build the row. Besides the display text, the raw values are kept for the closed-position card.
+  const line1 = `${symbol} ${side} ${volume.toFixed(2)}`;
+  const parsed = parseLine1(line1);
   return {
     ...identity,
-    line1: `${symbol} ${side} ${volume.toFixed(2)}`,
+    line1,
+    parsedSymbol: parsed.symbol,
+    parsedSide: parsed.side,
+    parsedVolume: parsed.volume,
     line2: `${formatBackendPrice(openPrice)} → ${formatBackendPrice(closePrice)}`,
     time: displayTimeStr,
     openTime: safeTimeStr(openTimeRaw ?? displayTime),
@@ -729,11 +754,32 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     subscribed: historySubscribed,
   });
 
-  // The balance from the live connection, used until the summary has arrived.
-  const liveBalance = useLiveAccountState((s) => s.balance);
+  // Prefer the real-time live balance whenever metrics have arrived so switching to History
+  // right after closing a trade never flashes a stale pre-close REST balance.
+  // Gate background updates on focus so hidden History never re-renders while scrolling other tabs.
+  const retainedLiveAccountRef = useRef<{ hasMetrics: boolean; balance: number } | null>(null);
+  if (retainedLiveAccountRef.current === null) {
+    const initialLiveAccount = useLiveAccountState.getState();
+    retainedLiveAccountRef.current = {
+      hasMetrics: initialLiveAccount.hasMetrics,
+      balance: initialLiveAccount.balance,
+    };
+  }
+  const liveAccountSnapshot = useLiveAccountState(
+    useShallow((s) => (
+      isScreenFocused
+        ? { hasMetrics: s.hasMetrics, balance: s.balance }
+        : retainedLiveAccountRef.current as { hasMetrics: boolean; balance: number }
+    )),
+  );
+  if (isScreenFocused) {
+    retainedLiveAccountRef.current = liveAccountSnapshot;
+  }
+  const hasLiveMetrics = liveAccountSnapshot.hasMetrics;
+  const liveBalance = liveAccountSnapshot.balance;
 
   // No account (not logged in): balance 0.
-  const balance = accountLogin !== undefined ? (accountSummary?.balance ?? liveBalance) : 0;
+  const balance = accountLogin !== undefined ? (hasLiveMetrics ? liveBalance : (accountSummary?.balance ?? liveBalance)) : 0;
 
   // Account currency; USD until the server says otherwise.
   const currency = accountSummary?.currency ?? 'USD';
@@ -750,7 +796,33 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // also rebuild closed positions from the deals stream and merge the two
   // sources. The history endpoint wins on collisions when it does return
   // a record. This is what makes freshly-closed demo trades show up here.
-  const recentlyClosedPositions = usePositionsState((s) => s.recentlyClosedPositions);
+  type RetainedRecentlyClosedState = Pick<
+    ReturnType<typeof usePositionsState.getState>,
+    'recentlyClosedPositions' | 'recentlyClosedDeals'
+  >;
+  const retainedRecentlyClosedRef = useRef<RetainedRecentlyClosedState | null>(null);
+  if (retainedRecentlyClosedRef.current === null) {
+    const initialPositions = usePositionsState.getState();
+    retainedRecentlyClosedRef.current = {
+      recentlyClosedPositions: initialPositions.recentlyClosedPositions,
+      recentlyClosedDeals: initialPositions.recentlyClosedDeals,
+    };
+  }
+  const recentlyClosedSnapshot = usePositionsState(
+    useShallow((s): RetainedRecentlyClosedState => (
+      isScreenFocused
+        ? {
+            recentlyClosedPositions: s.recentlyClosedPositions,
+            recentlyClosedDeals: s.recentlyClosedDeals,
+          }
+        : retainedRecentlyClosedRef.current as RetainedRecentlyClosedState
+    )),
+  );
+  if (isScreenFocused) {
+    retainedRecentlyClosedRef.current = recentlyClosedSnapshot;
+  }
+  const recentlyClosedPositions = recentlyClosedSnapshot.recentlyClosedPositions;
+  const recentlyClosedDeals = recentlyClosedSnapshot.recentlyClosedDeals;
 
   // Closed trades rebuilt from the deals.
   const derivedClosedPositions = useMemo(
@@ -774,10 +846,64 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [accountLogin, mergedClosedPositions, effectiveHistoryFromMs, effectiveHistoryToMs],
   );
 
+  // Merge locally synthesized closing (`entry_out`) deals with server deals so History -> Deals
+  // shows a freshly closed trade at 0ms while deduplicating cleanly once the server catches up.
+  const mergedDeals = useMemo(() => {
+    if (recentlyClosedDeals.length === 0) return rawDeals;
+    if (rawDeals.length === 0) return recentlyClosedDeals;
+
+    const seenTickets = new Set<number>();
+    const seenOutPositions = new Set<number>();
+    const outSignatures: Array<{ symbol: string; volume: number; time: number }> = [];
+
+    for (const deal of rawDeals) {
+      if (Number.isFinite(deal.ticket) && deal.ticket > 0) {
+        seenTickets.add(deal.ticket);
+      }
+      if (
+        deal.entry === 'entry_out' &&
+        typeof deal.position_ticket === 'number' &&
+        Number.isFinite(deal.position_ticket) &&
+        deal.position_ticket > 0
+      ) {
+        seenOutPositions.add(deal.position_ticket);
+      }
+      if (deal.entry === 'entry_out') {
+        outSignatures.push({
+          symbol: String(deal.symbol ?? '').trim().toUpperCase(),
+          volume: Number(deal.volume) || 0,
+          time: Number(deal.time) || 0,
+        });
+      }
+    }
+
+    const freshLocalDeals = recentlyClosedDeals.filter((deal) => {
+      if (Number.isFinite(deal.ticket) && deal.ticket > 0 && seenTickets.has(deal.ticket)) {
+        return false;
+      }
+      if (
+        deal.entry === 'entry_out' &&
+        typeof deal.position_ticket === 'number' &&
+        Number.isFinite(deal.position_ticket) &&
+        seenOutPositions.has(deal.position_ticket)
+      ) {
+        return false;
+      }
+      const sym = String(deal.symbol ?? '').trim().toUpperCase();
+      const vol = Number(deal.volume) || 0;
+      const dealTime = Number(deal.time) || 0;
+      return !outSignatures.some(
+        (sig) => sig.symbol === sym && Math.abs(sig.volume - vol) < 1e-4 && Math.abs(sig.time - dealTime) <= 2,
+      );
+    });
+
+    return freshLocalDeals.length > 0 ? [...freshLocalDeals, ...rawDeals] : rawDeals;
+  }, [rawDeals, recentlyClosedDeals]);
+
   // Deals inside the chosen period.
   const dealHistory = useMemo(
-    () => (accountLogin !== undefined ? filterClosedRecordsByDateRange(rawDeals, effectiveHistoryFromMs, effectiveHistoryToMs) : EMPTY_DEALS),
-    [accountLogin, rawDeals, effectiveHistoryFromMs, effectiveHistoryToMs],
+    () => (accountLogin !== undefined ? filterClosedRecordsByDateRange(mergedDeals, effectiveHistoryFromMs, effectiveHistoryToMs) : EMPTY_DEALS),
+    [accountLogin, mergedDeals, effectiveHistoryFromMs, effectiveHistoryToMs],
   );
 
   // Totals for the details grid: swap, commission, closed P/L and deposit.
@@ -867,6 +993,12 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [listT, currency, listIsDark],
   );
 
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
+
+  const handleSelectTab = useCallback((nextTab: Tab) => {
+    startTransition(() => setTab(nextTab));
+  }, []);
+
   // Opens the detailed Net Profit/Loss screen.
   const handleNetPnlPress = useCallback(() => {
     router.push({ pathname: '/history/filter', params: { view: 'net-pnl' } });
@@ -935,6 +1067,28 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // deals (does not matter for the Orders tab). None when there is no account.
   const historyNotice = accountLogin === undefined ? null : historyError ? t('Could not refresh history. Please retry.') : tab !== 'Orders' && historyComplete === false ? t('History is incomplete. Some records and totals may be missing.') : null;
 
+  // Dynamic iOS bottom clearance matching the active bottom tab bar height (falls back to 116 when outside tab context).
+  const bottomTabBarHeight = useContext(BottomTabBarHeightContext);
+  const listBottomPadding = Platform.OS === 'ios'
+    ? (typeof bottomTabBarHeight === 'number' && bottomTabBarHeight > 0 ? bottomTabBarHeight + 20 : 116)
+    : 32;
+
+  const listContentContainerStyle = useMemo(
+    () => [styles.listContent, { paddingBottom: listBottomPadding }],
+    [listBottomPadding, styles.listContent],
+  );
+
+  const listEmptyComponent = useMemo(
+    () => (
+      <View style={{ padding: 24, alignItems: 'center', gap: 12 }} accessibilityLiveRegion="polite">
+        {historyLoading ? <ActivityIndicator color={listT.accent} /> : null}
+        <Text style={[styles.emptyText, { color: listT.textMuted }]}>{historyLoading ? t('Loading history...') : historyNotice ?? t('No history records')}</Text>
+        {!historyLoading && historyNotice ? <FastPressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={retryHistory}><Text style={{ color: listT.accent }}>{t('Retry')}</Text></FastPressable> : null}
+      </View>
+    ),
+    [historyLoading, historyNotice, listT.accent, listT.textMuted, retryHistory, styles.emptyText, t],
+  );
+
   // Everything under the top bar, built once and only rebuilt when one of the listed values
   // changes.
   const historyBodyContent = useMemo(() => {
@@ -975,6 +1129,37 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       </>
     );
 
+    const listHeader = (
+      <HistoryListHeader
+        scrollSummary={scrollSummary}
+        summaryHeader={scrollSummary ? historySummaryHeader : null}
+        historySummaryDetailsVisible={historySummaryDetailsVisible}
+        styles={styles}
+        listIsDark={listIsDark}
+        listT={listT}
+        t={t}
+        accountLoginStr={accountLoginStr}
+        historySymbolLabel={historySymbolLabel}
+        deposit={deposit}
+        totalClosedPnl={totalClosedPnl}
+        closedSwap={closedSwap}
+        closedCommission={closedCommission}
+        historyRangeLabel={historyRangeLabel}
+        openHistoryFilter={openHistoryFilter}
+        openHistorySortSheet={openHistorySortSheet}
+        tab={tab}
+        onSelectTab={handleSelectTab}
+        historyLoading={historyLoading}
+        historyError={historyError}
+        dataLength={data.length}
+        filledCount={filledCount}
+        winRate={winRate}
+        netProfit={netProfit}
+        netTone={netTone}
+        handleNetPnlPress={handleNetPnlPress}
+      />
+    );
+
     return (
       <>
         {/* On normal screens the balance stays fixed above the list. */}
@@ -985,198 +1170,21 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             detached. */}
         <FlatList
           keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
           style={styles.list}
           data={data}
           keyExtractor={historyRowKey}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
           initialNumToRender={isScreenFocused ? 8 : 3}
           maxToRenderPerBatch={8}
-          windowSize={isScreenFocused ? 5 : 2}
-          removeClippedSubviews={true}
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 50}
+          windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 7 : 5) : 2}
+          removeClippedSubviews={Platform.OS === 'android'}
+          {...iosScrollPauseHandlers}
 
           // Everything above the rows scrolls with the list.
-          ListHeaderComponent={(
-            <>
-              {/* On small screens or with large text, the balance scrolls with the list instead of
-                  staying fixed. */}
-              {scrollSummary ? historySummaryHeader : null}
-
-              {/* Summary details grid, only while opened. It looks like the bottom half of the
-                  balance card. */}
-              {historySummaryDetailsVisible ? (
-                <View style={[styles.summaryDetailsCard, scrollSummary && styles.summaryDetailsCardScrolling]}>
-                  {/* Grid row: Account ID and Symbol. */}
-                  <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-                    {/* Each grid cell is a label with a value next to it; left cells have a thin
-                        line on their right. */}
-                    <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Account ID')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{accountLoginStr}</Text>
-                    </View>
-                    <View style={styles.gridCol}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Symbol')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{historySymbolLabel}</Text>
-                    </View>
-                  </View>
-
-                  {/* Grid row: Deposit and Closed P/L (green when zero or more, red when negative). */}
-                  <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-                    <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Deposit')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.int(deposit)}</Text>
-                    </View>
-                    <View style={styles.gridCol}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Closed P/L')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: totalClosedPnl >= 0 ? listT.up : listT.down, opacity: 0.9 }]}>{fmt.pnl(totalClosedPnl)}</Text>
-                    </View>
-                  </View>
-
-                  {/* Grid row: Swap and Commission of the closed trades. */}
-                  <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-                    <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Swap')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedSwap)}</Text>
-                    </View>
-                    <View style={styles.gridCol}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Commission')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedCommission)}</Text>
-                    </View>
-                  </View>
-
-                  {/* Grid row: the date Range in accent color. Tapping it opens the date filter. */}
-                  <View style={styles.gridRow}>
-                    <FastPressable
-                      style={styles.gridCol}
-                      onPress={openHistoryFilter}
-                      activateOnPressIn
-                      latencyLabel="history.filter.open"
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Range')}:</Text>
-                      </View>
-                      <Text style={[styles.gridValue, { color: listT.accent, opacity: 1 }]}>{historyRangeLabel}</Text>
-                    </FastPressable>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Controls card. */}
-              {/* ── Controls Card ── */}
-              <View style={styles.topBlock}>
-                {/* Top line: Sort button, tabs, filter (clock) button. */}
-                <View style={styles.topControlsRow}>
-                  {/* Sort button (up/down arrows). It reacts on the first touch. */}
-                  <FastPressable
-                    style={styles.iconButton}
-                    onPress={openHistorySortSheet}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('Sort By')}
-                    latencyLabel="history.sort.open"
-                    activateOnPressIn
-                    unstable_pressDelay={0}
-                  >
-                    <Ionicons name='swap-vertical-outline' size={20} color={listT.text} />
-                  </FastPressable>
-
-                  {/* The tab switch. "Deals & Orders" is a bit wider for its longer name. Switching
-                      tabs is a low-priority update so the tap stays smooth. */}
-                  <View style={styles.segment}>
-                    {TABS.map((item) => (
-                      <FastPressable
-                        key={item}
-                        style={[
-                          styles.segmentButton,
-                          item === 'Deals & Orders' && styles.segmentButtonWide,
-                          tab === item && styles.segmentButtonActive,
-                        ]}
-                        onPress={() => startTransition(() => setTab(item))}
-                        latencyLabel={`history.tab.${item}`}
-                      >
-                        {/* Tab name; it shrinks a little to fit on one line. */}
-                        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[styles.segmentText, { color: tab === item ? listT.text : listT.textMuted }]}>{t(item)}</Text>
-                      </FastPressable>
-                    ))}
-                  </View>
-
-                  {/* Clock button that opens the date filter. It fires on touch-down for an instant
-                      feel. */}
-                  <FastPressable
-                    style={styles.iconButton}
-                    onPress={openHistoryFilter}
-                    activateOnPressIn
-                    activateOnTouchStart
-                    unstable_pressDelay={0}
-                    latencyLabel="history.range.open"
-                  >
-                    <Ionicons name='time-outline' size={20} color={listT.text} />
-                  </FastPressable>
-                </View>
-
-                {/* Row of metric pills. */}
-                <View style={styles.metricsRow}>
-                  {/* Range pill: the chosen period; tapping it opens the date filter. */}
-                  <MetricPill
-                    label={t('Range')}
-                    value={historyRangeLabel}
-                    icon='calendar-outline'
-                    tone='neutral'
-                    T={listT}
-                    isDark={listIsDark}
-                    onPress={openHistoryFilter}
-                  />
-
-                  {/* Second pill: on Orders, filled orders out of all orders; on other tabs, the
-                      win rate. Shows "--" while loading or when loading failed with nothing to
-                      show. */}
-                  <MetricPill
-                    label={tab === 'Orders' ? t('Filled') : t('Win Rate')}
-                    value={historyLoading || (historyError && data.length === 0) ? '--' : tab === 'Orders' ? `${filledCount} / ${data.length}` : winRate}
-                    icon={tab === 'Orders' ? 'checkmark-done-outline' : 'stats-chart-outline'}
-                    tone={tab === 'Orders' ? (filledCount > 0 ? 'positive' : 'neutral') : 'positive'}
-                    T={listT}
-                    isDark={listIsDark}
-                  />
-
-                  {/* Trades pill: number of rows shown. */}
-                  <MetricPill label={t('Trades')} value={historyLoading || (historyError && data.length === 0) ? '--' : String(data.length)} icon='layers-outline' tone='neutral' T={listT} isDark={listIsDark} />
-
-                  {/* Net P/L pill, green or red. Only on the Positions tab it can be tapped to open
-                      the detailed Net Profit/Loss screen. */}
-                  <MetricPill
-                    label={t('Net P/L')}
-                    value={historyLoading || (historyError && data.length === 0) ? '--' : fmt.pnl(netProfit)}
-                    icon='wallet-outline'
-                    tone={netTone}
-                    T={listT}
-                    isDark={listIsDark}
-                    onPress={tab === 'Positions' ? handleNetPnlPress : undefined}
-                  />
-                </View>
-              </View>
-
-              {/* "Trade Records" title with the number of records. */}
-              {/* ── Section Header ── */}
-              <View style={[styles.sectionHeader, { borderBottomColor: listT.border }]}>
-                <View>
-                  <Text style={[styles.sectionTitle, { color: listT.text }]}>{t('Trade Records')}</Text>
-                  <Text style={[styles.sectionMeta, { color: listT.textMuted }]}>{data.length} {t('records')}</Text>
-                </View>
-              </View>
-            </>
-          )}
+          ListHeaderComponent={listHeader}
 
           // How each row is drawn.
           renderItem={renderHistoryRow}
@@ -1184,13 +1192,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           // Shown when the list is empty: a spinner and "Loading history...", or the
           // error/incomplete message with a Retry button, or "No history records". Screen readers
           // announce changes.
-          ListEmptyComponent={
-            <View style={{ padding: 24, alignItems: 'center', gap: 12 }} accessibilityLiveRegion="polite">
-              {historyLoading ? <ActivityIndicator color={listT.accent} /> : null}
-              <Text style={[styles.emptyText, { color: listT.textMuted }]}>{historyLoading ? t('Loading history...') : historyNotice ?? t('No history records')}</Text>
-              {!historyLoading && historyNotice ? <FastPressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={retryHistory}><Text style={{ color: listT.accent }}>{t('Retry')}</Text></FastPressable> : null}
-            </View>
-          }
+          ListEmptyComponent={listEmptyComponent}
         />
       </>
     );
@@ -1206,13 +1208,16 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     deposit,
     filledCount,
     handleNetPnlPress,
+    handleSelectTab,
     historyError,
     historyLoading,
-    historyNotice,
     historyRangeLabel,
     historySummaryDetailsVisible,
     historySymbolLabel,
+    iosScrollPauseHandlers,
     isScreenFocused,
+    listContentContainerStyle,
+    listEmptyComponent,
     listIsDark,
     listT,
     netProfit,
@@ -1220,7 +1225,6 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     openHistoryFilter,
     openHistorySortSheet,
     renderHistoryRow,
-    retryHistory,
     scrollSummary,
     styles,
     t,
@@ -1250,6 +1254,241 @@ export function HistoryScreen() {
   return <AccountPageGate page="History"><HistoryScreenInner isScreenFocused={deferredScreenFocused} /></AccountPageGate>;
 }
 
+const HistoryListHeader = memo(function HistoryListHeader({
+  scrollSummary,
+  summaryHeader,
+  historySummaryDetailsVisible,
+  styles,
+  listIsDark,
+  listT,
+  t,
+  accountLoginStr,
+  historySymbolLabel,
+  deposit,
+  totalClosedPnl,
+  closedSwap,
+  closedCommission,
+  historyRangeLabel,
+  openHistoryFilter,
+  openHistorySortSheet,
+  tab,
+  onSelectTab,
+  historyLoading,
+  historyError,
+  dataLength,
+  filledCount,
+  winRate,
+  netProfit,
+  netTone,
+  handleNetPnlPress,
+}: {
+  scrollSummary: boolean;
+  summaryHeader: ReactNode;
+  historySummaryDetailsVisible: boolean;
+  styles: ReturnType<typeof createHistoryStyles>;
+  listIsDark: boolean;
+  listT: ThemeColors;
+  t: (key: string) => string;
+  accountLoginStr: string;
+  historySymbolLabel: string;
+  deposit: number;
+  totalClosedPnl: number;
+  closedSwap: number;
+  closedCommission: number;
+  historyRangeLabel: string;
+  openHistoryFilter: () => void;
+  openHistorySortSheet: () => void;
+  tab: Tab;
+  onSelectTab: (nextTab: Tab) => void;
+  historyLoading: boolean;
+  historyError: boolean;
+  dataLength: number;
+  filledCount: number;
+  winRate: string;
+  netProfit: number;
+  netTone: Tone;
+  handleNetPnlPress: () => void;
+}) {
+  return (
+    <>
+      {/* On small screens or with large text, the balance scrolls with the list instead of
+          staying fixed. */}
+      {scrollSummary ? summaryHeader : null}
+
+      {/* Summary details grid, only while opened. It looks like the bottom half of the
+          balance card. */}
+      {historySummaryDetailsVisible ? (
+        <View style={[styles.summaryDetailsCard, scrollSummary && styles.summaryDetailsCardScrolling]}>
+          {/* Grid row: Account ID and Symbol. */}
+          <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+            <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Account ID')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{accountLoginStr}</Text>
+            </View>
+            <View style={styles.gridCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Symbol')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{historySymbolLabel}</Text>
+            </View>
+          </View>
+
+          {/* Grid row: Deposit and Closed P/L (green when zero or more, red when negative). */}
+          <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+            <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Deposit')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.int(deposit)}</Text>
+            </View>
+            <View style={styles.gridCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Closed P/L')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: totalClosedPnl >= 0 ? listT.up : listT.down, opacity: 0.9 }]}>{fmt.pnl(totalClosedPnl)}</Text>
+            </View>
+          </View>
+
+          {/* Grid row: Swap and Commission of the closed trades. */}
+          <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+            <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Swap')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedSwap)}</Text>
+            </View>
+            <View style={styles.gridCol}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Commission')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedCommission)}</Text>
+            </View>
+          </View>
+
+          {/* Grid row: the date Range in accent color. Tapping it opens the date filter. */}
+          <View style={styles.gridRow}>
+            <FastPressable
+              style={styles.gridCol}
+              onPress={openHistoryFilter}
+              activateOnPressIn={Platform.OS !== 'ios'}
+              latencyLabel="history.filter.open"
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Range')}:</Text>
+              </View>
+              <Text style={[styles.gridValue, { color: listT.accent, opacity: 1 }]}>{historyRangeLabel}</Text>
+            </FastPressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Controls card. */}
+      {/* ── Controls Card ── */}
+      <View style={styles.topBlock}>
+        {/* Top line: Sort button, tabs, filter (clock) button. */}
+        <View style={styles.topControlsRow}>
+          {/* Sort button (up/down arrows). On iOS fire on release so vertical drags never misfire. */}
+          <FastPressable
+            style={styles.iconButton}
+            onPress={openHistorySortSheet}
+            accessibilityRole="button"
+            accessibilityLabel={t('Sort By')}
+            latencyLabel="history.sort.open"
+            activateOnPressIn={Platform.OS !== 'ios'}
+            unstable_pressDelay={0}
+          >
+            <Ionicons name='swap-vertical-outline' size={20} color={listT.text} />
+          </FastPressable>
+
+          {/* The tab switch. "Deals & Orders" is a bit wider for its longer name. Switching
+              tabs is a low-priority update so the tap stays smooth. */}
+          <View style={styles.segment}>
+            {TABS.map((item) => (
+              <FastPressable
+                key={item}
+                style={[
+                  styles.segmentButton,
+                  item === 'Deals & Orders' && styles.segmentButtonWide,
+                  tab === item && styles.segmentButtonActive,
+                ]}
+                onPress={() => onSelectTab(item)}
+                latencyLabel={`history.tab.${item}`}
+              >
+                {/* Tab name; it shrinks a little to fit on one line. */}
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[styles.segmentText, { color: tab === item ? listT.text : listT.textMuted }]}>{t(item)}</Text>
+              </FastPressable>
+            ))}
+          </View>
+
+          {/* Clock button that opens the date filter. Gated on iOS so vertical list scrolling never misfires. */}
+          <FastPressable
+            style={styles.iconButton}
+            onPress={openHistoryFilter}
+            activateOnPressIn={Platform.OS !== 'ios'}
+            activateOnTouchStart={Platform.OS !== 'ios'}
+            unstable_pressDelay={0}
+            latencyLabel="history.range.open"
+          >
+            <Ionicons name='time-outline' size={20} color={listT.text} />
+          </FastPressable>
+        </View>
+
+        {/* Row of metric pills. */}
+        <View style={styles.metricsRow}>
+          {/* Range pill: the chosen period; tapping it opens the date filter. */}
+          <MetricPill
+            label={t('Range')}
+            value={historyRangeLabel}
+            icon='calendar-outline'
+            tone='neutral'
+            T={listT}
+            isDark={listIsDark}
+            onPress={openHistoryFilter}
+          />
+
+          {/* Second pill: on Orders, filled orders out of all orders; on other tabs, the
+              win rate. Shows "--" while loading or when loading failed with nothing to
+              show. */}
+          <MetricPill
+            label={tab === 'Orders' ? t('Filled') : t('Win Rate')}
+            value={historyLoading || (historyError && dataLength === 0) ? '--' : tab === 'Orders' ? `${filledCount} / ${dataLength}` : winRate}
+            icon={tab === 'Orders' ? 'checkmark-done-outline' : 'stats-chart-outline'}
+            tone={tab === 'Orders' ? (filledCount > 0 ? 'positive' : 'neutral') : 'positive'}
+            T={listT}
+            isDark={listIsDark}
+          />
+
+          {/* Trades pill: number of rows shown. */}
+          <MetricPill label={t('Trades')} value={historyLoading || (historyError && dataLength === 0) ? '--' : String(dataLength)} icon='layers-outline' tone='neutral' T={listT} isDark={listIsDark} />
+
+          {/* Net P/L pill, green or red. Only on the Positions tab it can be tapped to open
+              the detailed Net Profit/Loss screen. */}
+          <MetricPill
+            label={t('Net P/L')}
+            value={historyLoading || (historyError && dataLength === 0) ? '--' : fmt.pnl(netProfit)}
+            icon='wallet-outline'
+            tone={netTone}
+            T={listT}
+            isDark={listIsDark}
+            onPress={tab === 'Positions' ? handleNetPnlPress : undefined}
+          />
+        </View>
+      </View>
+
+      {/* "Trade Records" title with the number of records. */}
+      {/* ── Section Header ── */}
+      <View style={[styles.sectionHeader, { borderBottomColor: listT.border }]}>
+        <View>
+          <Text style={[styles.sectionTitle, { color: listT.text }]}>{t('Trade Records')}</Text>
+          <Text style={[styles.sectionMeta, { color: listT.textMuted }]}>{dataLength} {t('records')}</Text>
+        </View>
+      </View>
+    </>
+  );
+});
+
 // One card in the list. Closed positions use their own card (below); orders, deals and balance
 // rows use this general card.
 /**
@@ -1277,7 +1516,9 @@ const HistoryItemRow = memo(function HistoryItemRow({
   }
 
   // Split the top text into symbol, side and size, and work out if it is a buy or a sell.
-  const { symbol, side, volume } = parseLine1(item.line1);
+  const { symbol, side, volume } = item.parsedSymbol !== undefined
+    ? { symbol: item.parsedSymbol, side: item.parsedSide ?? '', volume: item.parsedVolume ?? '' }
+    : parseLine1(item.line1);
   const sideLower = side.toLowerCase().replace(',', '');
   const isBuy = sideLower.includes('buy');
   const isSell = sideLower.includes('sell');
@@ -1352,7 +1593,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
             {profit !== null ? (
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit
+                adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit) >= 1000}
                 minimumFontScale={0.82}
                 style={[rStyles.pnlText, { color: profit >= 0 ? T.trading.profit : T.down }]}
               >
@@ -1374,7 +1615,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, maxWidth: '100%' }}>
               <Text style={[rStyles.priceTrack, { color: T.textSub }]}>{item.line2.split('→')[0].trim()}</Text>
               <Ionicons name="arrow-forward-outline" size={16} color={T.textSub} />
-              <Text style={[rStyles.priceTrack, { color: T.text, fontWeight: '500' }]}>{item.line2.split('→')[1].trim()}</Text>
+              <Text style={[rStyles.priceTrack, { color: T.text, fontWeight: FONT_WEIGHT.medium }]}>{item.line2.split('→')[1].trim()}</Text>
             </View>
 
             // Plain price text (for example "market at 1.08500").
@@ -1406,12 +1647,14 @@ const HistoryItemRow = memo(function HistoryItemRow({
 const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, currency }: { item: HistoryRow; T: ThemeColors; isDark: boolean; currency: string }) {
   // Read the values for the card. Raw values are preferred; the display text is the backup. Prices
   // that are missing become "not a number" so they show as "---".
-  const symbol = item.symbolRaw ?? parseLine1(item.line1).symbol;
+  const symbol = item.symbolRaw ?? item.parsedSymbol ?? parseLine1(item.line1).symbol;
   const sideRaw = (item.sideRaw ?? '').toLowerCase();
   const isBuy = sideRaw === 'buy';
   const isSell = sideRaw === 'sell';
   const sideLabel = isBuy ? 'buy' : isSell ? 'sell' : sideRaw;
-  const volumeNum = typeof item.volumeNum === 'number' ? item.volumeNum : Number(parseLine1(item.line1).volume) || 0;
+  const volumeNum = typeof item.volumeNum === 'number'
+    ? item.volumeNum
+    : Number(item.parsedVolume ?? parseLine1(item.line1).volume) || 0;
   const openPrice = typeof item.openPrice === 'number' ? item.openPrice : NaN;
   const closePrice = typeof item.closePrice === 'number' ? item.closePrice : NaN;
 
@@ -1474,7 +1717,7 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
           <View style={cpStyles.rightCol}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit
+              adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit) >= 1000}
               minimumFontScale={0.82}
               style={[cpStyles.pnl, { color: profit >= 0 ? T.trading.profit : T.trading.loss }]}
             >
@@ -1620,18 +1863,22 @@ function sortHistoryRows<Row extends HistoryRow>(rows: Row[], sortBy: SortBy) {
   if (sortBy === 'Default') return sorted;
   sorted.sort((a, b) => {
     // Symbol: A to Z.
-    if (sortBy === 'Symbol') return parseLine1(a.line1).symbol.localeCompare(parseLine1(b.line1).symbol);
+    if (sortBy === 'Symbol') {
+      return (a.parsedSymbol ?? parseLine1(a.line1).symbol).localeCompare(b.parsedSymbol ?? parseLine1(b.line1).symbol);
+    }
 
     // Ticket: smallest number first ("numeric" makes 9 come before 10).
     if (sortBy === 'Ticket') return a.ticketLabel.localeCompare(b.ticketLabel, undefined, { numeric: true });
 
     // Type: buy before sell (alphabetical side).
-    if (sortBy === 'Type') return parseLine1(a.line1).side.localeCompare(parseLine1(b.line1).side);
+    if (sortBy === 'Type') {
+      return (a.parsedSide ?? parseLine1(a.line1).side).localeCompare(b.parsedSide ?? parseLine1(b.line1).side);
+    }
 
     // Volume: biggest size first.
     if (sortBy === 'Volume') {
-      const av = Number(parseLine1(a.line1).volume) || 0;
-      const bv = Number(parseLine1(b.line1).volume) || 0;
+      const av = Number(a.parsedVolume ?? parseLine1(a.line1).volume) || 0;
+      const bv = Number(b.parsedVolume ?? parseLine1(b.line1).volume) || 0;
       return bv - av;
     }
 
@@ -1659,40 +1906,44 @@ const rStyles = StyleSheet.create({
     borderRadius: 16, borderWidth: 1,
   },
 
-  cardShadowLight: { shadowColor: '#0F172A', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.03, shadowRadius: 10, elevation: 1 },
-  cardShadowDark: {
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    elevation: 4,
-  },
+  cardShadowLight: Platform.OS === 'ios'
+    ? {}
+    : { shadowColor: '#0F172A', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.03, shadowRadius: 10, elevation: 1 },
+  cardShadowDark: Platform.OS === 'ios'
+    ? {}
+    : {
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.08,
+        shadowRadius: 16,
+        elevation: 4,
+      },
 
   // Card content: corner ticket, top line, symbol, badges, size, status and the right column.
   // "tabular-nums" gives all digits the same width so numbers line up.
-  cornerId: { position: 'absolute', top: 4, left: 8, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'], letterSpacing: 0 },
+  cornerId: { position: 'absolute', top: 4, left: 8, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], letterSpacing: 0 },
   rowBody: { width: '100%' },
   rowTop: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'flex-start' },
   symbolLine: { flexDirection: 'row', alignItems: 'center', gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 140, flexWrap: 'wrap', minWidth: 0 },
-  symbolText: { fontSize: 16, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0, flexShrink: 1 },
+  symbolText: { fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, textTransform: 'uppercase', letterSpacing: 0, flexShrink: 1 },
   sideBadge: { borderRadius: 3, paddingHorizontal: 6, paddingVertical: 2 },
-  sideText: { fontSize: 11, fontWeight: '600', textTransform: 'lowercase', letterSpacing: 0 },
-  volumeText: { fontSize: 13, fontWeight: '500' },
+  sideText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, textTransform: 'lowercase', letterSpacing: 0 },
+  volumeText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
   statusBadge: { borderRadius: 3, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 2 },
-  statusText: { fontSize: 10, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0 },
+  statusText: { fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0 },
   rightCol: { alignItems: 'flex-end', justifyContent: 'flex-start', marginLeft: 'auto', maxWidth: '100%', flexShrink: 1 },
 
   // Profit, price line and time texts.
-  pnlText: { maxWidth: '100%', textAlign: 'right', fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  pnlText: { maxWidth: '100%', textAlign: 'right', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
   priceRow: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' },
-  priceTrack: { maxWidth: '100%', flexShrink: 1, fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
-  timeText: { maxWidth: '100%', marginLeft: 'auto', fontSize: 12, fontWeight: '500', textAlign: 'right', fontVariant: ['tabular-nums'] },
-  timeOnly: { fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  priceTrack: { maxWidth: '100%', flexShrink: 1, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
+  timeText: { maxWidth: '100%', marginLeft: 'auto', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  timeOnly: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
 
   // The optional comment line.
   /** Deal comment row — only rendered when a non-empty comment exists on the deal */
   noteRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
-  noteText: { fontSize: 11, fontWeight: '500', flex: 1 },
+  noteText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, flex: 1 },
 });
 
 // Styles of the closed-position card.
@@ -1710,36 +1961,40 @@ const cpStyles = StyleSheet.create({
     borderWidth: 1,
   },
 
-  shadowLight: { shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 1 },
-  shadowDark: { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 16, elevation: 4 },
+  shadowLight: Platform.OS === 'ios'
+    ? {}
+    : { shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 1 },
+  shadowDark: Platform.OS === 'ios'
+    ? {}
+    : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 16, elevation: 4 },
 
   // Card content: top line, symbol, side badge, size, profit, price line, arrow, close time,
   // corner ticket and comment line.
   body: { width: '100%' },
   headerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'flex-start' },
   symbolLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 },
-  symbol: { flexShrink: 1, maxWidth: '100%', fontSize: 16, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0 },
+  symbol: { flexShrink: 1, maxWidth: '100%', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, textTransform: 'uppercase', letterSpacing: 0 },
   sideBadge: { borderRadius: 3, paddingHorizontal: 6, paddingVertical: 2 },
-  sideText: { fontSize: 11, fontWeight: '600', textTransform: 'lowercase', letterSpacing: 0 },
-  volume: { fontSize: 13, fontWeight: '500' },
-  pnl: { maxWidth: '100%', textAlign: 'right', fontSize: 16, fontWeight: '600', letterSpacing: 0, fontVariant: ['tabular-nums'] },
+  sideText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, textTransform: 'lowercase', letterSpacing: 0 },
+  volume: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
+  pnl: { maxWidth: '100%', textAlign: 'right', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0, fontVariant: ['tabular-nums'] },
   priceRow: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' },
   priceLeft: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', alignItems: 'center', gap: 3 },
-  price: { flexShrink: 1, maxWidth: '100%', fontSize: 13, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  price: { flexShrink: 1, maxWidth: '100%', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
   arrow: { marginHorizontal: 4 },
-  dateRight: { maxWidth: '100%', marginLeft: 'auto', fontSize: 12, fontWeight: '500', textAlign: 'right', fontVariant: ['tabular-nums'] },
+  dateRight: { maxWidth: '100%', marginLeft: 'auto', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, textAlign: 'right', fontVariant: ['tabular-nums'] },
   rightCol: { alignItems: 'flex-end', justifyContent: 'flex-start', marginLeft: 'auto', maxWidth: '100%', flexShrink: 1 },
-  cornerId: { position: 'absolute', top: 4, left: 8, fontSize: 11, fontWeight: '500', fontVariant: ['tabular-nums'], letterSpacing: 0 },
+  cornerId: { position: 'absolute', top: 4, left: 8, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], letterSpacing: 0 },
   noteRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
-  noteText: { fontSize: 11, fontWeight: '500', flex: 1 },
+  noteText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, flex: 1 },
 });
 
 // Styles of the metric pills: the box, the icon-and-label line, the label and the value.
 const mpS = StyleSheet.create({
   metricPill: { flexGrow: 1, flexShrink: 1, flexBasis: 130, minWidth: 0, minHeight: 52, borderRadius: 10, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 6, alignItems: 'center', justifyContent: 'center' },
   metricTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 4, paddingHorizontal: 2 },
-  metricLabel: { marginLeft: 6, flexShrink: 1, fontSize: 10, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0 },
-  metricValue: { fontSize: 14, fontWeight: '600', textAlign: 'center', fontVariant: ['tabular-nums'] },
+  metricLabel: { marginLeft: 6, flexShrink: 1, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0 },
+  metricValue: { fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', fontVariant: ['tabular-nums'] },
 });
 
 // Builds the screen styles that depend on the theme colors.
@@ -1759,7 +2014,7 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     menuBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: T.glass1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
 
     // "Account Summary" title.
-    accountSummaryHeading: { color: T.text, fontSize: 19, fontWeight: '600', letterSpacing: 0, marginTop: 4, marginHorizontal: spacing.md, marginBottom: 8 },
+    accountSummaryHeading: { color: T.text, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0, marginTop: 4, marginHorizontal: spacing.md, marginBottom: 8 },
 
     // The balance card, kept above the details grid when they overlap.
     summaryBlock: {
@@ -1767,15 +2022,15 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: accountSummaryCardBg, borderWidth: 1, borderColor: T.border,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8, elevation: isDark ? 5 : 2,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.06),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 8), elevation: isDark ? 5 : 2,
       zIndex: 1, // Keep the balance above the scrolling details in both themes.
       overflow: 'hidden',
     },
 
     // Inside the balance card: label on the left, amount and currency on the right.
     summaryTop: { minHeight: 52, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'transparent', gap: 12 },
-    summaryLabel: { fontSize: 11, fontWeight: '600', letterSpacing: 0, textTransform: 'uppercase', marginTop: 1 },
+    summaryLabel: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0, textTransform: 'uppercase', marginTop: 1 },
     summaryBalanceInline: {
       flex: 1,
       minWidth: 0,
@@ -1785,8 +2040,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       gap: 4,
     },
 
-    summaryBalanceValue: { minWidth: 0, flexShrink: 1, fontSize: 24, fontWeight: '700', letterSpacing: 0, lineHeight: 30, marginTop: 1, fontVariant: ['tabular-nums'] },
-    balanceQuickCurrency: { fontSize: 13, fontWeight: '600', flexShrink: 0 },
+    summaryBalanceValue: { minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE.hero, fontWeight: FONT_WEIGHT.bold, letterSpacing: 0, lineHeight: 30, marginTop: 1, fontVariant: ['tabular-nums'] },
+    balanceQuickCurrency: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, flexShrink: 0 },
 
     /** Applied to the pinned balance card only while the details grid is expanded.
      *  It squares off the bottom edge and recolors it to the old in-card divider, so
@@ -1813,8 +2068,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8, elevation: isDark ? 4 : 1,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.06),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 8), elevation: isDark ? 4 : 1,
       overflow: 'hidden',
     },
 
@@ -1824,8 +2079,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     // Rows, columns, labels and values of the details grid.
     gridRow: { flexDirection: 'row' },
     gridCol: { flex: 1, minWidth: 0, flexWrap: 'wrap', gap: 4, paddingVertical: 10, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-    gridLabel: { maxWidth: '100%', flexShrink: 1, fontSize: 12, fontWeight: '500' },
-    gridValue: { maxWidth: '100%', flexShrink: 1, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'], letterSpacing: 0 },
+    gridLabel: { maxWidth: '100%', flexShrink: 1, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
+    gridValue: { maxWidth: '100%', flexShrink: 1, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'], letterSpacing: 0 },
 
     // The controls card.
     topBlock: {
@@ -1834,8 +2089,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? T.glass2 : cardBg, padding: 6, paddingBottom: 8,
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 2 },
-      shadowOpacity: isDark ? 0.08 : 0.06,
-      shadowRadius: isDark ? 16 : 8, elevation: isDark ? 4 : 1,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.06),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 8), elevation: isDark ? 4 : 1,
     },
 
     // Top line of the controls card, the two icon buttons and the tab switch with its buttons.
@@ -1845,16 +2100,16 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     segmentButton: { flex: 1, minWidth: 0, minHeight: 36, paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
     segmentButtonWide: { flex: 1.45 },
     segmentButtonActive: { backgroundColor: isDark ? T.glass3 : T.glass2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: isDark ? 0 : 0.05, shadowRadius: 2, elevation: 1 },
-    segmentText: { fontSize: 12.5, fontWeight: '600', textAlign: 'center' },
+    segmentText: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, textAlign: 'center' },
 
     // Metric pills row (it wraps to two lines on narrow screens).
     metricsRow: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 
     // "Trade Records" title area, and the empty-list text.
     sectionHeader: { marginTop: spacing.lg, marginHorizontal: spacing.md, paddingVertical: 8, paddingHorizontal: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1 },
-    sectionTitle: { fontSize: 19, fontWeight: '600', letterSpacing: 0 },
-    sectionMeta: { marginTop: 2, fontSize: 13, fontWeight: '500' },
-    emptyText: { marginTop: spacing.lg, textAlign: 'center', fontSize: 13 },
+    sectionTitle: { fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0 },
+    sectionMeta: { marginTop: 2, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
+    emptyText: { marginTop: spacing.lg, textAlign: 'center', fontSize: FONT_SIZE.md },
   });
 }
 

@@ -33,10 +33,10 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { z } from 'zod';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { View, Text, StyleSheet, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, useWindowDimensions } from 'react-native';
+import { View, Text, StyleSheet, TextInput, ActivityIndicator, Platform, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -159,9 +159,15 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
   };
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[styles.container, { maxHeight: Math.max(0, height - insets.top - 12) }]}
+    <View
+      style={[
+        styles.container,
+        {
+          maxHeight: Math.max(0, height - insets.top - 12),
+          paddingLeft: insets.left + 20,
+          paddingRight: insets.right + 20,
+        },
+      ]}
     >
       <ScrollView
         style={styles.scroll}
@@ -200,7 +206,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
                 render={({ field: { onChange, onBlur, value } }) => (
                   <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
                     {autofillReset.isFieldShielded('oldPassword') ? (
-                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: 15 }}>
+                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: FONT_SIZE.lg }}>
                         Enter current password
                       </Text>
                     ) : null}
@@ -251,7 +257,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
                 render={({ field: { onChange, onBlur, value } }) => (
                   <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
                     {autofillReset.isFieldShielded('newPassword') ? (
-                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: 15 }}>
+                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: FONT_SIZE.lg }}>
                         Enter new password
                       </Text>
                     ) : null}
@@ -330,7 +336,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
           </Pressable>
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -364,8 +370,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     flex: 1,
     minWidth: 0,
     color: T.text,
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   closeBtn: {
@@ -374,7 +380,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   subtitle: {
     color: T.textSub,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     marginBottom: 20,
     lineHeight: 18,
   },
@@ -391,8 +397,8 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   label: {
     color: T.text,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   inputWrapper: {
@@ -410,7 +416,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     color: T.text,
     paddingHorizontal: 16,
     paddingVertical: 14,
-    fontSize: 15,
+    fontSize: FONT_SIZE.lg,
     backgroundColor: 'transparent',
     borderWidth: 0,
     borderColor: 'transparent',
@@ -430,7 +436,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   fieldError: {
     color: T.down,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     marginTop: 2,
   },
 
@@ -446,7 +452,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
   },
 
   requirementText: {
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     flex: 1,
   },
 
@@ -464,7 +470,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
 
   errorText: {
     color: T.down,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     flex: 1,
   },
 
@@ -485,7 +491,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => StyleSheet.create({
     flexShrink: 1,
     textAlign: 'center',
     color: '#fff',
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 });

@@ -26,8 +26,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { MODAL_SUPPORTED_ORIENTATIONS } from '../../../ui/overlayModalProps';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * What the WebView asks to edit: which drawing (its id) and its current text.
@@ -84,6 +86,7 @@ export function TextLevelEditOverlay({
   // useRef = a box that keeps a value between redraws without causing a redraw. Here it points at
   // the text field so the code can focus it.
   const inputRef = useRef<TextInput>(null);
+  const insets = useSafeAreaInsets();
 
   // useState = a value the screen remembers; changing it redraws the screen. Here: the text being
   // typed.
@@ -156,7 +159,16 @@ export function TextLevelEditOverlay({
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         enabled={Platform.OS === 'ios'}
-        style={[styles.host, { backgroundColor: colors.backdrop }]}
+        style={[
+          styles.host,
+          { backgroundColor: colors.backdrop },
+          Platform.OS === 'ios' && {
+            paddingTop: 16 + insets.top,
+            paddingBottom: 16 + insets.bottom,
+            paddingLeft: 16 + insets.left,
+            paddingRight: 16 + insets.right,
+          },
+        ]}
       >
         {/* An invisible full-screen button behind the card: tapping outside the card cancels. */}
         <Pressable style={StyleSheet.absoluteFill} onPress={cancel} />
@@ -214,12 +226,15 @@ const styles = StyleSheet.create({
   // Full-screen area that keeps the card at the bottom, with a margin.
   host: {
     flex: 1,
+    alignItems: 'center',
     justifyContent: 'flex-end',
     padding: 16,
   },
 
   // The card: rounded corners, thin border and a soft shadow.
   panel: {
+    width: '100%',
+    maxWidth: 520,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 16,
@@ -232,8 +247,8 @@ const styles = StyleSheet.create({
 
   // Bold title text.
   title: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     marginBottom: 12,
   },
 
@@ -241,8 +256,8 @@ const styles = StyleSheet.create({
   input: {
     borderRadius: 8,
     borderWidth: 1,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.regular,
     minHeight: 48,
     paddingHorizontal: 12,
   },
@@ -263,8 +278,8 @@ const styles = StyleSheet.create({
   },
 
   cancelText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // The filled Done button and its white text.
@@ -279,7 +294,7 @@ const styles = StyleSheet.create({
 
   doneText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 });

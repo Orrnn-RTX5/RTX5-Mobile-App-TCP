@@ -79,11 +79,11 @@ export const ellipseEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       fontSize: isFiniteNumber(source.fontSize) ? Math.max(9, Math.min(15, source.fontSize)) : 11,
       labelBackgroundColor: typeof source.labelBackgroundColor === 'string' ? source.labelBackgroundColor : 'rgba(15, 23, 42, 0.92)',
       labelTextColor: typeof source.labelTextColor === 'string' ? source.labelTextColor : '#F8FAFC',
-      showHandles: source.showHandles === false ? false : true,
+      showHandles: source.showHandles === true,
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
       handleStrokeColor: typeof source.handleStrokeColor === 'string' ? source.handleStrokeColor : borderColor,
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(12, source.selectedHandleRadius)) : 5
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5
     };
   }
 
@@ -202,12 +202,12 @@ export const ellipseEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
           ctx.fillText(label, labelX + padding * 0.9, labelY + labelHeight - padding * 0.6, Math.max(10, labelWidth - padding * 1.6));
         }
 
-        if (source._options.selected || source._options.draft || style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || style.showHandles) {
           var radius = (source._options.selected ? style.selectedHandleRadius : style.handleRadius) * ratioX;
           var handleStroke = source._options.selected ? style.selectedBorderColor : style.handleStrokeColor;
           var handles = source.getHandleCoordinates();
           handles.forEach(function (handle) {
-            drawHighlightHandle(ctx, handle.x * ratioX, handle.y * ratioY, radius, style.handleFillColor, handleStroke, ratioX);
+            drawHighlightHandle(ctx, handle.x * ratioX, handle.y * ratioY, radius, style.handleFillColor, handleStroke, ratioX, source._options.selected);
           });
         }
         ctx.restore();
@@ -333,15 +333,27 @@ export const ellipseEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
+      var handleThreshold = isTouch ? 28 : 12;
       var edgeThreshold = isTouch ? 14 : 7;
       var handles = this.getHandleCoordinates();
+      var box = geometry.box || resolveEllipseRenderBox(geometry.p1, geometry.p2);
+      var minDim = Math.min(box.right - box.left, box.bottom - box.top);
+      var strictlyInside = point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom;
+      var effectiveHandleLimit = strictlyInside && minDim > 0 && minDim < handleThreshold * 2
+        ? Math.min(handleThreshold, Math.max(isTouch ? 12 : 6, minDim * 0.4))
+        : handleThreshold;
+      var bestHandle = null;
+      var bestHandleDist = Number.POSITIVE_INFINITY;
       for (var i = 0; i < handles.length; i += 1) {
-        if (distanceToHighlightPoint(point, handles[i]) <= handleThreshold) {
-          return { part: handles[i].part };
+        var dist = distanceToHighlightPoint(point, handles[i]);
+        if (dist <= effectiveHandleLimit && dist < bestHandleDist) {
+          bestHandleDist = dist;
+          bestHandle = handles[i].part;
         }
       }
-      var box = geometry.box || resolveEllipseRenderBox(geometry.p1, geometry.p2);
+      if (bestHandle) {
+        return { part: bestHandle };
+      }
       var radiusX = Math.max(1, (box.right - box.left) / 2);
       var radiusY = Math.max(1, (box.bottom - box.top) / 2);
       var centerX = box.left + radiusX;
@@ -365,8 +377,14 @@ export const ellipseEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       var rightIndex = leftIndex === 0 ? 1 : 0;
       var topIndex = next[0].price >= next[1].price ? 0 : 1;
       var bottomIndex = topIndex === 0 ? 1 : 0;
-      if (part === 'top-left' || part === 'left' || part === 'bottom-left') next[leftIndex].time = editPoint.time;
-      if (part === 'top-right' || part === 'right' || part === 'bottom-right') next[rightIndex].time = editPoint.time;
+      function applyTimeMetadata(targetPoint, sourcePoint) {
+        targetPoint.time = sourcePoint.time;
+        if (sourcePoint.timestamp !== undefined) targetPoint.timestamp = sourcePoint.timestamp;
+        else if (targetPoint.timestamp !== undefined && isFiniteNumber(sourcePoint.time)) targetPoint.timestamp = sourcePoint.time;
+        if (sourcePoint.dataIndex !== undefined) targetPoint.dataIndex = sourcePoint.dataIndex;
+      }
+      if (part === 'top-left' || part === 'left' || part === 'bottom-left') applyTimeMetadata(next[leftIndex], editPoint);
+      if (part === 'top-right' || part === 'right' || part === 'bottom-right') applyTimeMetadata(next[rightIndex], editPoint);
       if (part === 'top-left' || part === 'top' || part === 'top-right') next[topIndex].price = editPoint.price;
       if (part === 'bottom-left' || part === 'bottom' || part === 'bottom-right') next[bottomIndex].price = editPoint.price;
       return next;

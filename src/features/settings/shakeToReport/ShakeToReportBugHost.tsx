@@ -27,9 +27,35 @@ import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { BugReportScreen } from '../BugReportScreen';
 import { primeBugReportContext, requestBugReportClose } from '../bugReportRuntime';
 import { aboutDetailDestinationController } from '../aboutDetailDestinationController';
-import { subscribeToShake } from './shakeSubscription';
+import { subscribeToShake, type ShakeSensor } from './shakeSubscription';
 import { createReanimatedShakeSensorBridge } from './reanimatedShakeSensorBridge';
 import { ReanimatedShakeMotionSensor } from './ReanimatedShakeMotionSensor';
+
+async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise<ShakeSensor> {
+  // On iOS, prefer expo-sensors' native Accelerometer (which delivers CoreMotion
+  // updates on a dedicated background OperationQueue instead of Reanimated's
+  // `[NSOperationQueue mainQueue]` + `WorkletRuntime::runtimeMutex_` 20Hz loop).
+  // Fall back cleanly to Reanimated on older binaries that lack expo-sensors.
+  if (Platform.OS === 'ios') {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const expoSensors = require('expo-sensors') as { Accelerometer?: ShakeSensor };
+      const accel = expoSensors?.Accelerometer;
+      if (
+        accel
+        && typeof accel.isAvailableAsync === 'function'
+        && typeof accel.setUpdateInterval === 'function'
+        && typeof accel.addListener === 'function'
+        && await accel.isAvailableAsync()
+      ) {
+        return accel;
+      }
+    } catch {
+      // Fall back to Reanimated sensor on legacy native binaries.
+    }
+  }
+  return reanimatedFallback;
+}
 
 // Global host mounted near the app root that listens for phone shakes and opens the Bug Report overlay.
 export function ShakeToReportBugHost() {
@@ -51,7 +77,7 @@ export function ShakeToReportBugHost() {
     if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
 
     return subscribeToShake({
-      loadSensor: async () => sensorBridge.sensor,
+      loadSensor: () => loadPlatformShakeSensor(sensorBridge.sensor),
       lifecycle: AppState,
       canOpen: () => {
         const detail = aboutDetailDestinationController.getSnapshot();
@@ -86,17 +112,20 @@ export function ShakeToReportBugHost() {
         />
       ) : null}
 
-      {/* Full-screen Bug Report popup presented above whichever app screen the user shook from */}
-      <Modal
-        {...OVERLAY_MODAL_PROPS}
-        visible={visible}
-        animationType="none"
-        onRequestClose={() => requestBugReportClose(close)}
-      >
-        <SafeAreaProvider style={{ flex: 1, backgroundColor: T.bg }}>
-          {visible ? <ShakeBugReportPage onClose={close} /> : null}
-        </SafeAreaProvider>
-      </Modal>
+      {/* Full-screen Bug Report popup presented above whichever app screen the user shook from.
+          Conditionally mounted only while open so hidden native Modal hosts never sit in UIKit's root VC chain. */}
+      {visible ? (
+        <Modal
+          {...OVERLAY_MODAL_PROPS}
+          visible
+          animationType="none"
+          onRequestClose={() => requestBugReportClose(close)}
+        >
+          <SafeAreaProvider style={{ flex: 1, backgroundColor: T.bg }}>
+            <ShakeBugReportPage onClose={close} />
+          </SafeAreaProvider>
+        </Modal>
+      ) : null}
     </>
   );
 }

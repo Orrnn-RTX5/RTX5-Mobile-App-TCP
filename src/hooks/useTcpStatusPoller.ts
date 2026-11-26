@@ -12,14 +12,16 @@
 //     foreground or recovering network connectivity.
 // =============================================================================
 
-import { useCallback, useEffect, useRef } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { useCallback, useEffect } from 'react';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import {
   probeGatewayLatencyOnce,
   setConnectionNetworkOnline,
   subscribeConnectionLatency,
 } from '../state/connectionLatency';
+import { interactionLifecycle } from '../utils/interactionLifecycle';
+import { useAppForeground } from './useAppForeground';
 
 export interface UseTcpStatusPollerOptions {
   /** Only poll while the owning screen (Quotes / Chart) is focused and visible. */
@@ -35,66 +37,130 @@ export interface UseTcpStatusPollerOptions {
   sessionId?: string;
 }
 
-export function useTcpStatusPoller({
-  enabled = true,
-  baseUrl,
-  brokerId,
-  sessionId,
-}: UseTcpStatusPollerOptions = {}) {
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
-  const isOnlineRef = useRef(true);
+const SHARED_PROBE_DEBOUNCE_MS = 1_500;
 
-  const refreshNow = useCallback(async () => {
-    if (!enabled) return;
-    if (appStateRef.current !== 'active' || !isOnlineRef.current) return;
-    await probeGatewayLatencyOnce({ baseUrl, brokerId, sessionId });
-  }, [baseUrl, brokerId, enabled, sessionId]);
+let sharedSubscribers = 0;
+let sharedOnline = true;
+let sharedAppState: AppStateStatus = AppState.currentState;
+let sharedNetInfoUnsub: (() => void) | null = null;
+let sharedAppStateSub: { remove: () => void } | null = null;
+let sharedNetInfoFetchGeneration = 0;
+let lastSharedProbeAt = 0;
+let latestSharedProbeOptions: Omit<UseTcpStatusPollerOptions, 'enabled'> | undefined;
 
-  useEffect(() => {
-    if (!enabled) return;
+const isAppStateForeground = (state: AppStateStatus): boolean =>
+  Platform.OS === 'ios' ? state !== 'background' : state === 'active';
 
-    appStateRef.current = AppState.currentState;
-    const unsubscribeLatency = subscribeConnectionLatency(() => {});
+const triggerSharedProbe = (
+  options?: Omit<UseTcpStatusPollerOptions, 'enabled'>,
+  force = false,
+): Promise<void> => {
+  if (!sharedOnline || !interactionLifecycle.isForeground() || !isAppStateForeground(sharedAppState)) {
+    return Promise.resolve();
+  }
+  const now = Date.now();
+  if (!force && now - lastSharedProbeAt < SHARED_PROBE_DEBOUNCE_MS) {
+    return Promise.resolve();
+  }
+  lastSharedProbeAt = now;
+  return probeGatewayLatencyOnce(options);
+};
 
-    let disposed = false;
+const acquireSharedTcpStatusLifecycle = (
+  options?: Omit<UseTcpStatusPollerOptions, 'enabled'>,
+): (() => void) => {
+  if (options?.baseUrl || options?.brokerId || options?.sessionId) {
+    latestSharedProbeOptions = options;
+  }
+
+  sharedSubscribers += 1;
+  if (sharedSubscribers === 1) {
+    sharedAppState = AppState.currentState;
+    const fetchGeneration = ++sharedNetInfoFetchGeneration;
+
     void NetInfo.fetch()
       .then((state) => {
-        if (disposed) return;
+        if (fetchGeneration !== sharedNetInfoFetchGeneration || sharedSubscribers === 0) {
+          return;
+        }
         const online = Boolean(state.isConnected && state.isInternetReachable !== false);
-        isOnlineRef.current = online;
+        sharedOnline = online;
         setConnectionNetworkOnline(online);
       })
       .catch(() => {
         // Keep current online state if NetInfo probe fails in a test/dev environment.
       });
 
-    const unsubNet = NetInfo.addEventListener((state) => {
+    sharedNetInfoUnsub = NetInfo.addEventListener((state) => {
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
-      isOnlineRef.current = online;
+      sharedOnline = online;
       setConnectionNetworkOnline(online);
-      if (online && appStateRef.current === 'active') {
-        void probeGatewayLatencyOnce({ baseUrl, brokerId, sessionId });
+      if (online && interactionLifecycle.isForeground() && isAppStateForeground(sharedAppState)) {
+        void triggerSharedProbe(latestSharedProbeOptions);
       }
     });
 
-    const appSub = AppState.addEventListener('change', (nextState) => {
-      appStateRef.current = nextState;
-      if (nextState === 'active' && isOnlineRef.current) {
-        void probeGatewayLatencyOnce({ baseUrl, brokerId, sessionId });
+    sharedAppStateSub = AppState.addEventListener('change', (nextState) => {
+      // On iOS, ignore brief 'inactive' overlays (alerts, Face ID, Control Center).
+      if (Platform.OS === 'ios' && nextState === 'inactive') {
+        return;
       }
+      sharedAppState = nextState;
+      if (nextState === 'active' && sharedOnline && interactionLifecycle.isForeground()) {
+        void triggerSharedProbe(latestSharedProbeOptions);
+      }
+    });
+  }
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    sharedSubscribers = Math.max(0, sharedSubscribers - 1);
+    if (sharedSubscribers === 0) {
+      sharedNetInfoFetchGeneration += 1;
+      sharedNetInfoUnsub?.();
+      sharedNetInfoUnsub = null;
+      sharedAppStateSub?.remove();
+      sharedAppStateSub = null;
+      latestSharedProbeOptions = undefined;
+    }
+  };
+};
+
+export function useTcpStatusPoller({
+  enabled = true,
+  baseUrl,
+  brokerId,
+  sessionId,
+}: UseTcpStatusPollerOptions = {}) {
+  const appForeground = useAppForeground();
+  const effectiveEnabled = enabled && appForeground;
+
+  const refreshNow = useCallback(async () => {
+    if (!effectiveEnabled) return;
+    await triggerSharedProbe({ baseUrl, brokerId, sessionId }, true);
+  }, [baseUrl, brokerId, effectiveEnabled, sessionId]);
+
+  useEffect(() => {
+    if (!effectiveEnabled) return;
+
+    const unsubscribeLatency = subscribeConnectionLatency(() => {});
+    const releaseSharedLifecycle = acquireSharedTcpStatusLifecycle({
+      baseUrl,
+      brokerId,
+      sessionId,
     });
 
     if (baseUrl || brokerId || sessionId) {
-      void probeGatewayLatencyOnce({ baseUrl, brokerId, sessionId });
+      void triggerSharedProbe({ baseUrl, brokerId, sessionId });
     }
 
     return () => {
-      disposed = true;
       unsubscribeLatency();
-      appSub.remove();
-      unsubNet();
+      releaseSharedLifecycle();
     };
-  }, [baseUrl, brokerId, enabled, sessionId]);
+  }, [baseUrl, brokerId, effectiveEnabled, sessionId]);
 
   return { refreshNow };
 }

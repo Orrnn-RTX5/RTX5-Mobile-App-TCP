@@ -57,8 +57,13 @@ export function bindNativeQueryFocus(
     // lifecycle event rather than marking a visible startup as backgrounded.
     if (disposed || !state || state === 'unknown') return;
 
-    // Focus is `true` only when the app is `'active'`; `'background'` and `'inactive'` set `false`.
-    manager.setFocused(state === 'active');
+    // On iOS, transient 'inactive' transitions (alerts, Face ID, Control Center,
+    // notification banners) keep the app visible on screen; ignore them so they
+    // do not flip focusManager to false and trigger a focus-refetch storm when dismissed.
+    if (platform === 'ios' && state === 'inactive') return;
+
+    // On iOS only true 'background' pauses Query focus; on Android only 'active' is focused.
+    manager.setFocused(platform === 'ios' ? state !== 'background' : state === 'active');
   };
 
   // Subscribe to subsequent native `AppState` transitions.

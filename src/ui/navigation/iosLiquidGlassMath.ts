@@ -7,7 +7,7 @@
 // ============================================================================
 
 // Maximum horizontal rubber-band overshoot (pt) when dragging past the first or last tab.
-export const LENS_MAX_OVERSHOOT_PX = 20;
+export const LENS_MAX_OVERSHOOT_PX = 10;
 
 /**
  * Maps a raw horizontal touch `x` inside the floating pill track to a smooth
@@ -59,7 +59,7 @@ export function computeLiquidJellyScale(velocityX: number): { scaleX: number; sc
   const speed = Math.abs(Number.isFinite(velocityX) ? velocityX : 0);
   const normalized = Math.min(1, speed / 2200);
   return {
-    scaleX: 1 + normalized * 0.2,
-    scaleY: 1 - normalized * 0.08,
+    scaleX: 1 + normalized * 0.08,
+    scaleY: 1 - normalized * 0.04,
   };
 }

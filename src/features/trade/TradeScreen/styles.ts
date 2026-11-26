@@ -21,7 +21,7 @@
 // =============================================================================
 
 import { Platform, StyleSheet } from 'react-native';
-import { spacing } from '../../../ui/theme/index';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE, spacing } from '../../../ui/theme/index';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 
 // Institutional dark-mode surface tokens matching the Settings & History screens.
@@ -54,6 +54,29 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     // `minHeight: 0` ensures the flex child FlatList shrinks to viewport height so vertical scrolling always works.
     list: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
 
+    // iOS-only viewport wrapper holding the scrolling list and the native-driver sticky Floating P/L overlay.
+    iosStickySummaryHost: {
+      flex: 1,
+      minHeight: 0,
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: screenBg,
+    },
+
+    // iOS-only native-driver Floating Profit/Loss sticky overlay:
+    // - Opaque `screenBg` + `paddingTop: spacing.md` masks scrolled rows cleanly above the rounded top corners.
+    // - Translates down 1:1 on pull-down overscroll (`scrollY < 0`) so it stays glued to Balance/Equity/Margin,
+    //   and clamps at `translateY = 0` when scrolling up (`scrollY >= 0`) so Floating P/L stays fixed at the top.
+    iosStickyHeroOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 2,
+      backgroundColor: screenBg,
+      paddingTop: spacing.md,
+    },
+
     // `flexGrow: 1` allows touch-scrolling even when few items are open; extra iOS bottom room clears the floating Liquid Glass tab bar.
     listContent: { flexGrow: 1, paddingBottom: Platform?.OS === 'ios' ? 116 : 96 },
 
@@ -82,12 +105,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     marketDataBannerCopy: { flex: 1, minWidth: 0 },
-    marketDataBannerTitle: { fontSize: 13, fontWeight: '700' },
-    marketDataBannerReason: { marginTop: 2, fontSize: 11, fontWeight: '500' },
+    marketDataBannerTitle: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.semibold, ...TEXT_METRICS },
+    marketDataBannerReason: { marginTop: 2, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, ...TEXT_METRICS },
     marketDataBannerLastSuccess: {
       marginTop: 2,
-      fontSize: 10,
-      fontWeight: '400',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
+      ...TEXT_METRICS,
     },
 
     marketDataRetry: {
@@ -98,7 +122,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderColor: 'rgba(245,158,11,0.65)',
     },
 
-    marketDataRetryText: { color: '#F59E0B', fontSize: 11, fontWeight: '700' },
+    marketDataRetryText: { color: '#F59E0B', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold, ...TEXT_METRICS },
 
     // --- Pinned Floating P/L & Collapsible Account Breakdown Card ---
 
@@ -134,12 +158,18 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     summaryDetailsCardScrolling: { marginTop: 0, paddingTop: 0 },
+    // On iOS sticky mode, tuck the fused details card 1px behind the opaque `zIndex: 2` hero
+    // (net content height unchanged) so fractional 2x/3x Retina scroll offsets never show a hairline seam.
+    summaryDetailsCardIosSticky: { marginTop: -1, paddingTop: 1 },
     summaryDetailsCardStandalone: {
       marginTop: spacing.md,
       paddingTop: 0,
       borderTopWidth: 1,
       borderTopLeftRadius: 16,
       borderTopRightRadius: 16,
+    },
+    summaryBlockIosSticky: {
+      marginTop: 0,
     },
     summaryBlock: {
       marginTop: spacing.md,
@@ -182,22 +212,19 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       alignItems: 'center',
       width: '100%',
+      minHeight: 30,
       gap: 12,
     },
 
     summaryHeadlineLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      letterSpacing: 0,
-      textTransform: 'uppercase',
+      ...TYPE.overline,
       minWidth: 0,
       flex: 1,
       flexShrink: 1,
     },
 
     summaryHeadlineRight: {
-      minWidth: 0,
-      flexShrink: 1,
+      flexShrink: 0,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'flex-end',
@@ -205,13 +232,9 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     summaryHeadlineValue: {
-      fontSize: 23,
-      fontWeight: '700',
-      letterSpacing: 0,
-      fontVariant: ['tabular-nums'],
+      ...TYPE.kpi,
       textAlign: 'right',
-      minWidth: 0,
-      flexShrink: 1,
+      flexShrink: 0,
     },
 
     // --- Account Balance, Equity, Margin & Free Margin Metric Rows ---
@@ -221,50 +244,42 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       justifyContent: 'space-between',
       alignItems: 'center',
       minHeight: 20,
-      flexWrap: 'wrap',
+      flexWrap: 'nowrap',
       columnGap: 8,
       rowGap: 4,
     },
 
     summaryMetricLabel: {
-      fontSize: 11,
-      lineHeight: 18,
-      fontWeight: '600',
-      letterSpacing: 0,
+      fontSize: FONT_SIZE.xs,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: LETTER_SPACING.caps,
       textTransform: 'uppercase',
+      ...TEXT_METRICS,
       maxWidth: '100%',
       flexShrink: 1,
     },
 
     summaryMetricCurrency: {
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
+      ...TEXT_METRICS,
     },
 
     summaryMetricValue: {
-      fontSize: 13,
-      lineHeight: 18,
-      fontWeight: '600',
-      letterSpacing: 0,
-      fontVariant: ['tabular-nums'],
+      ...TYPE.dataValueStrong,
       textAlign: 'right',
       maxWidth: '100%',
       flexShrink: 1,
     },
 
     summaryLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      letterSpacing: 0,
-      textTransform: 'uppercase',
+      ...TYPE.overline,
     },
 
     // Large Floating P/L figure with profit (green/blue) and loss (red) color tokens.
     floating: {
-      fontSize: 24,
-      fontWeight: '600',
-      fontVariant: ['tabular-nums'],
-      letterSpacing: 0,
+      ...TYPE.kpi,
       marginTop: 2,
     },
 
@@ -272,9 +287,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     floatingNegative: { color: T.down },
     summaryHint: {
       marginTop: 4,
-      fontSize: 12,
-      fontWeight: '500',
-      fontVariant: ['tabular-nums'],
+      ...TYPE.caption,
+      fontVariant: TABULAR_NUMS,
     },
 
     // Container for the vertical metric stack and the two-column metrics grid below it.
@@ -299,14 +313,11 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
     },
 
-    gridLabel: { maxWidth: '100%', flexShrink: 1, fontSize: 12, fontWeight: '500' },
+    gridLabel: { maxWidth: '100%', flexShrink: 1, ...TYPE.caption },
     gridValue: {
       maxWidth: '100%',
       flexShrink: 1,
-      fontSize: 13,
-      fontWeight: '600',
-      fontVariant: ['tabular-nums'],
-      letterSpacing: 0,
+      ...TYPE.dataValueStrong,
     },
 
     // --- Positions / Pending Orders Section Switcher & Bulk Operations Bar ---
@@ -356,20 +367,18 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderColor: isDark ? 'rgba(255,255,255,0.10)' : T.border,
       shadowColor: '#000000',
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: isDark ? 0.22 : 0.06,
-      shadowRadius: 6,
+      shadowOpacity: Platform?.OS === 'ios' ? 0 : (isDark ? 0.22 : 0.06),
+      shadowRadius: Platform?.OS === 'ios' ? 0 : 6,
       elevation: 2,
     },
 
     sectionTabText: {
-      fontSize: 12,
-      fontWeight: '700',
-      letterSpacing: 0,
+      ...TYPE.buttonXs,
       flexShrink: 1,
     },
 
     sectionBadge: {
-      minWidth: 20,
+      minWidth: 24,
       height: 18,
       paddingHorizontal: 5,
       borderRadius: 999,
@@ -378,9 +387,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     sectionBadgeText: {
-      fontSize: 10.5,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'],
+      ...TYPE.badge,
+      fontVariant: TABULAR_NUMS,
     },
 
     // Left header group (title + total P/L badge) and the pill-shaped Bulk action button.
@@ -401,13 +409,14 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     totalPnlText: {
-      fontSize: 12,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'] as any,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: TABULAR_NUMS,
+      ...TEXT_METRICS,
     },
 
-    positionsTitle: { fontSize: 19, fontWeight: '600', letterSpacing: 0 },
-    positionsMeta: { marginTop: 2, fontSize: 13, fontWeight: '500' },
+    positionsTitle: { ...TYPE.sectionTitle },
+    positionsMeta: { marginTop: 2, ...TYPE.bodyCompact, fontVariant: TABULAR_NUMS },
     bulkButton: {
       paddingHorizontal: 12,
       paddingVertical: 7,
@@ -426,14 +435,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 60,
     },
 
-    emptyTitle: { fontSize: 16, fontWeight: '600', marginTop: 12 },
-    emptySub: { fontSize: 13, fontWeight: '500', marginTop: 4 },
+    emptyTitle: { ...TYPE.cardTitle, marginTop: 12 },
+    emptySub: { ...TYPE.bodyCompact, marginTop: 4 },
 
     // Label inside the pill-shaped "Bulk" button for closing or cancelling many trades at once.
     bulkButtonText: {
-      fontSize: 11,
-      fontWeight: '600',
-      letterSpacing: 0,
+      ...TYPE.badge,
+      letterSpacing: LETTER_SPACING.caps,
       textTransform: 'uppercase',
     },
 
@@ -451,13 +459,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       shadowColor: isDark ? '#000000' : '#64748B',
       shadowOffset: { width: 0, height: isDark ? 4 : 8 },
-      shadowOpacity: isDark ? 0.08 : 0.08,
-      shadowRadius: isDark ? 16 : 24,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.08 : 0.08),
+      shadowRadius: Platform.OS === 'ios' ? 0 : (isDark ? 16 : 24),
       elevation: 4,
     },
 
-    oneClickTitle: { fontSize: 15, fontWeight: '700' },
-    oneClickSub: { fontSize: 12, fontWeight: '500', marginTop: 2 },
+    oneClickTitle: { ...TYPE.rowTitle, fontWeight: FONT_WEIGHT.semibold },
+    oneClickSub: { ...TYPE.caption, marginTop: 2 },
     statusPill: {
       paddingHorizontal: 11,
       paddingVertical: 4,
@@ -465,7 +473,7 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       borderWidth: 1,
     },
 
-    statusPillText: { fontSize: 10, fontWeight: '600', letterSpacing: 0 },
+    statusPillText: { ...TYPE.micro, letterSpacing: LETTER_SPACING.caps },
 
     /* Top Navigation Header & Primary New Order Button */
     headerGrad: { paddingBottom: 0 },
@@ -511,13 +519,13 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 10,
       shadowColor: '#2563EB',
       shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.35,
-      shadowRadius: 6,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : 0.35,
+      shadowRadius: Platform.OS === 'ios' ? 0 : 6,
       elevation: 5,
     },
 
     newOrderHeaderBtnPressed: { backgroundColor: '#1D4ED8' },
-    newOrderHeaderText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+    newOrderHeaderText: { color: '#fff', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold, ...TEXT_METRICS },
 
     /* Floating Profit/Loss Headline & Trend Badge */
     plSection: { flex: 1 },
@@ -543,28 +551,20 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     /* Quick Balance & Equity Readout */
     balanceQuick: { alignItems: 'flex-end', justifyContent: 'center' },
     balanceQuickLabel: {
-      fontSize: 11,
-      fontWeight: '600',
-      textTransform: 'uppercase',
-      letterSpacing: 0,
+      ...TYPE.overline,
       marginBottom: 2,
     },
 
     balanceQuickValue: {
-      fontSize: 24,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'],
-      letterSpacing: 0,
+      ...TYPE.kpi,
       marginTop: 2,
     },
 
-    balanceQuickCurrency: { fontSize: 13, fontWeight: '600', marginBottom: 8 },
+    balanceQuickCurrency: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, marginBottom: 8, ...TEXT_METRICS },
     equityRow: { flexDirection: 'row', alignItems: 'center' },
-    equityLabel: { fontSize: 12, fontWeight: '600' },
+    equityLabel: { ...TYPE.caption },
     equityValue: {
-      fontSize: 14,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'],
+      ...TYPE.priceCompact,
     },
 
     /* Net Currency Exposure Breakdown Card */
@@ -578,8 +578,8 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: cardBg,
       shadowColor: isDark ? '#000' : '#64748B',
       shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: isDark ? 0.3 : 0.08,
-      shadowRadius: 24,
+      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.3 : 0.08),
+      shadowRadius: Platform.OS === 'ios' ? 0 : 24,
       elevation: 4,
     },
 
@@ -591,20 +591,17 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     },
 
     exposureSectionTitle: {
-      fontSize: 11,
-      fontWeight: '600',
-      letterSpacing: 0,
-      textTransform: 'uppercase',
+      ...TYPE.overline,
     },
 
-    exposureCount: { fontSize: 11, fontWeight: '600' },
+    exposureCount: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, fontVariant: TABULAR_NUMS, ...TEXT_METRICS },
     exposureRow: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 5,
     },
 
-    exposureSymbol: { width: 50, fontSize: 12, fontWeight: '700' },
+    exposureSymbol: { width: 50, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold, ...TEXT_METRICS },
     exposureBarWrap: {
       flex: 1,
       height: 10,
@@ -617,10 +614,11 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     exposureBar: { height: 10, borderRadius: 5 },
     exposureNet: {
       width: 80,
-      fontSize: 11,
-      fontWeight: '600',
-      fontVariant: ['tabular-nums'],
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: TABULAR_NUMS,
       textAlign: 'right',
+      ...TEXT_METRICS,
     },
   });
 }

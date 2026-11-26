@@ -52,6 +52,7 @@ import {
   getVisibleChartActionLaunchRevision,
   scheduleChartActionLaunchCovered,
 } from './chartActionLaunchController';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // One group on the screen: its title and the indicator names in it.
 type IndicatorSection = {
@@ -490,8 +491,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // The title text, a little to the right of the arrow.
     headerTitle: {
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       marginLeft: 8,
     },
 
@@ -513,8 +514,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     sectionTitle: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.4,
     },
 
@@ -542,8 +543,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // The indicator name text.
     itemText: {
       color: T.text,
-      fontSize: 15,
-      fontWeight: '400',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     activeRowWrap: {

@@ -64,7 +64,7 @@ import { usePathname, useRouter } from 'expo-router';
 
 // Basic React Native building blocks: spinner, alert box, Android back button,
 // scrolling list, image, platform check, styles, text and boxes (View).
-import { ActivityIndicator, Alert, BackHandler, FlatList, Image, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 // Screen = the app's standard page wrapper.
 import { Screen } from '../../ui/components/Screen';
@@ -211,6 +211,7 @@ import { translateAccountCardName } from '../../i18n/translations';
 
 // useDeferredActiveFlag = a true/false flag that turns on after a short wait.
 import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
+import { useAppForeground } from '../../hooks/useAppForeground';
 
 // runImmediateAction = runs a tap action at once and measures how fast it was.
 import { runImmediateAction } from '../../utils/actionLatency';
@@ -336,6 +337,8 @@ import {
   // the table of all badges.
   SETTINGS_ACCOUNT_ENVIRONMENT_BADGES,
 } from './SettingsScreen/accountEnvironmentBadge';
+import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // ---- B. CONSTANTS AND SMALL HELPERS -------------------------------------------
 // The message shown when the broker says that a saved account does not exist any more.
@@ -999,6 +1002,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   }, []);
 
   // Data is loaded while the screen is in use, or during the warm-up window.
+  const appForeground = useAppForeground();
   const screenDataActive = focusDataActive || (isLoggedIn && dataPrewarmWindowActive);
 
   // The id of the active broker.
@@ -1301,111 +1305,8 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   ]);
 
   // ---- C2. LIVE NUMBERS FOR THE ACTIVE CARD ---------------------------------------
-  // retainedLiveMetricsRef keeps the last live numbers. While the screen is hidden,
-  // it shows these kept numbers and does not redraw on every price change.
-  // ── Live WebSocket account metrics (real-time balance/equity from accountSocket) ──
-  const retainedLiveMetricsRef = React.useRef<RetainedAccountsLiveMetrics | null>(null);
-
-  // Fill it once, on the first draw, from the live account store.
-  if (retainedLiveMetricsRef.current === null) {
-    const initialMetrics = useLiveAccountState.getState();
-    retainedLiveMetricsRef.current = {
-      login: initialMetrics.login,
-      balance: initialMetrics.balance,
-      equity: initialMetrics.equity,
-      margin_free: initialMetrics.margin_free,
-      floating: initialMetrics.floating,
-      metricFlags: initialMetrics.metricFlags,
-      margin: initialMetrics.margin,
-      margin_level: initialMetrics.margin_level,
-    };
-  }
-
-  // Read the live numbers from the store:
-  const liveMetrics = useLiveAccountState(
-    useShallow((state): RetainedAccountsLiveMetrics => (
-      // while visible, read the newest values,
-      isScreenFocused
-        ? {
-          login: state.login,
-          balance: state.balance,
-          equity: state.equity,
-          margin_free: state.margin_free,
-          floating: state.floating,
-          metricFlags: state.metricFlags,
-          margin: state.margin,
-          margin_level: state.margin_level,
-        }
-
-        // while hidden, return the kept values (nothing changes, so nothing redraws).
-        : retainedLiveMetricsRef.current as RetainedAccountsLiveMetrics
-    )),
-  );
-
-  // While visible, keep the newest values in the box.
-  if (isScreenFocused) {
-    retainedLiveMetricsRef.current = liveMetrics;
-  }
-
-  // Take the single values out, with short names.
-  const {
-    login: liveLogin,
-    balance: liveBalance,
-    equity: liveEquity,
-    margin_free: liveMarginFree,
-    floating: liveFloating,
-    metricFlags: liveMetricFlags,
-    margin: liveMargin,
-    margin_level: liveMarginLevel,
-  } = liveMetrics;
-
-  // The same "keep while hidden" trick for the open positions list.
-  // The account WS only sends a one-time metrics snapshot, so equity/free-margin/
-  // floating from it are frozen. Recompute them live from open positions x live
-  // quotes (the same source the Trade screen uses) so the connected account's
-  // card updates on every tick. Falls back to the snapshot when positions are
-  // not hydrated for this login.
-  const retainedPositionsRef = React.useRef<RetainedAccountsPositions | null>(null);
-  if (retainedPositionsRef.current === null) {
-    const initialPositions = usePositionsState.getState();
-    retainedPositionsRef.current = {
-      positions: initialPositions.positions,
-      hydratedLogin: initialPositions.hydratedLogin,
-    };
-  }
-
-  // Read the positions: the newest while visible, the kept ones while hidden.
-  const livePositionState = usePositionsState(
-    useShallow((state): RetainedAccountsPositions => (
-      isScreenFocused
-        ? { positions: state.positions, hydratedLogin: state.hydratedLogin }
-        : retainedPositionsRef.current as RetainedAccountsPositions
-    )),
-  );
-
-  // While visible, keep the newest values.
-  if (isScreenFocused) {
-    retainedPositionsRef.current = livePositionState;
-  }
-
-  // Short names: the positions list and the login it belongs to.
-  const { positions: livePositions, hydratedLogin: liveHydratedLogin } = livePositionState;
-
-  // The same trick for the account numbers in the trading store.
-  const retainedTradingAccountRef = React.useRef(useTradingState.getState().account);
-
-  // The newest value while visible, the kept one while hidden.
-  const liveTradingAccount = useTradingState((state) => (
-    isScreenFocused ? state.account : retainedTradingAccountRef.current
-  ));
-
-  // While visible, keep the newest value.
-  if (isScreenFocused) {
-    retainedTradingAccountRef.current = liveTradingAccount;
-  }
-
-  // The texts shown on the active card. "---" means "not known yet".
-  // displayLogin = the login id.
+  // ── Live WebSocket account metrics (isolated inside ActiveAccountLiveMetrics so live ticks
+  //    never re-render AccountsScreenInner or its FlatList header/rows) ──
   // Extract the essential display values — prefer live WS data, fall back to REST API
   const displayLogin = activeAccount ? String(activeAccount.login) : (accountDetails?.id ?? '---');
 
@@ -1417,111 +1318,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
   // The currency (USD when not known).
   const displayCurrency = activeAccount?.currency ?? 'USD';
-
-  // True when the live numbers belong to the active account.
-  const liveMatchesActiveAccount = liveLogin !== 0 && (!activeAccount || liveLogin === activeAccount.login);
-
-  // The login id of the active account (from the server, or from the session).
-  const resolvedAccountLogin = activeAccount?.login ?? (accountDetails?.id ? Number(accountDetails.id) : undefined);
-
-  // The symbols that have open positions (each symbol once).
-  const livePositionSymbols = useMemo(
-    () => Array.from(new Set(livePositions.map((p) => p.symbol))),
-    [livePositions],
-  );
-
-  // Keep prices fresh only while visible, data is active and the live numbers match the account.
-  // Keep the open positions' symbols fresh (REST poll + WS) while viewing this
-  // account so the floating below reflects current prices and updates as the
-  // market moves — same source/cadence as the Trade summary header. Without this,
-  // useTradingState.quotes (what useMarketData reads) goes stale off the Quotes
-  // screen and the calc falls back to the frozen position-snapshot price.
-  const liveQuoteDataActive = isScreenFocused && screenDataActive && liveMatchesActiveAccount;
-
-  // Keep the prices of those symbols updated.
-  useWatchlistLiveQuotes(livePositionSymbols, liveQuoteDataActive);
-
-  // Read the latest prices of those symbols.
-  const liveQuotes = useMarketData(livePositionSymbols, liveQuoteDataActive);
-
-  // Build the live summary of the active account (the same helpers as the Trade screen).
-  // Live equity = balance + credit + (live floating); free margin = equity - margin.
-  const liveAccountSummary = useMemo(() => {
-    // First build the summary from the live numbers and the trading store.
-    const summary = buildTradeAccountSummary(
-      {
-        login: liveLogin,
-        balance: liveBalance,
-        equity: liveEquity,
-        margin: liveMargin,
-        margin_free: liveMarginFree,
-        margin_level: liveMarginLevel,
-        floating: liveFloating,
-        metricFlags: liveMetricFlags,
-      },
-      liveTradingAccount,
-    );
-
-    // Then pick the floating profit/loss (the backend value, or the sum of the position profits).
-    const floating = resolveTradeFloatingPnl(
-      summary.floating,
-      livePositions,
-      liveHydratedLogin,
-      resolvedAccountLogin,
-      liveQuotes,
-    );
-
-    // Return the final numbers, ready to show.
-    return resolveRenderableTradeAccountSummary(summary, floating);
-
-  // Calculate again only when one of these values changes.
-  }, [liveLogin, liveBalance, liveEquity, liveMargin, liveMarginFree, liveMarginLevel, liveFloating, liveMetricFlags, liveTradingAccount, livePositions, liveHydratedLogin, resolvedAccountLogin, liveQuotes]);
-
-  // Balance: the live value when it is known and matches the account, else the server value, else
-  // "---".
-  const displayBalance = liveMetricFlags.balance && liveMatchesActiveAccount ? fmt.price(liveBalance) : activeAccount ? fmt.price(activeAccount.balance) : '---';
-
-  // Equity: the live summary, else the server value, else "---".
-  const displayEquity = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.equity) : activeAccount ? fmt.price(activeAccount.equity) : '---';
-
-  // Leverage, shown like "1:100".
-  const displayLeverage = activeAccount ? `1:${activeAccount.leverage}` : '---';
-
-  // Free margin: the live summary, else the server value, else "---".
-  const displayFreeMargin = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.freeMargin) : activeAccount ? fmt.price(activeAccount.freeMargin) : '---';
-
-  // Floating profit/loss (a number, not text).
-  const displayFloatingPnl = liveMatchesActiveAccount ? liveAccountSummary.floating : (activeAccount?.floatingPnl ?? 0);
-
-  // True when the open positions list belongs to the active account.
-  // `GET /account/{login}` does not send open_positions (contract v3), so the
-  // count is the hydrated open-positions list length for the connected account
-  // (same source the Trade screen uses); fall back to the saved snapshot when
-  // positions aren't hydrated for this login.
-  const livePositionsMatchActive =
-    liveHydratedLogin != null &&
-    resolvedAccountLogin != null &&
-    liveHydratedLogin === String(resolvedAccountLogin);
-
-  // The number of open trades: the list length when it matches, else the server value, else 0.
-  const displayOpenPositions = livePositionsMatchActive
-    ? livePositions.length
-    : (activeAccount?.openPositions ?? 0);
-
-  // When the account changes, first load its positions saved on the phone (fast).
-  // Hydrate + refresh the connected account's positions while this screen is
-  // focused so the "N open" chip shows that account's live open-trade count and
-  // stays dynamic as trades open/close (same source/pattern as the Trade screen).
-  React.useEffect(() => {
-    if (resolvedAccountLogin == null) return;
-    void usePositionsState.getState().hydrateCachedPositions(String(resolvedAccountLogin));
-  }, [resolvedAccountLogin]);
-
-  // While data is active, ask the server for fresh positions of this account.
-  React.useEffect(() => {
-    if (!screenDataActive || resolvedAccountLogin == null) return;
-    void usePositionsState.getState().refreshPositions(String(resolvedAccountLogin));
-  }, [screenDataActive, resolvedAccountLogin]);
 
   // The gateway health (the dot is green when healthy).
   const { data: health } = useHealth(screenDataActive);
@@ -2530,6 +2326,218 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // True when the popup is about the current account.
   const deleteAccountIsCurrent = deleteTarget?.type === 'current';
 
+  // Pause background live-quote commits while scrolling the Accounts list on iOS.
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
+
+  // Stable refs + callbacks so memoized SecondaryAccountRow items never re-render when unrelated state updates.
+  const handleConnectSavedAccountRef = React.useRef(handleConnectSavedAccount);
+  handleConnectSavedAccountRef.current = handleConnectSavedAccount;
+  const openOtherAccountOptionsRef = React.useRef(openOtherAccountOptions);
+  openOtherAccountOptionsRef.current = openOtherAccountOptions;
+
+  const onConnectSavedAccount = React.useCallback((row: OtherAccountRow) => {
+    void handleConnectSavedAccountRef.current(row);
+  }, []);
+
+  const onOpenOtherAccountOptions = React.useCallback((row: OtherAccountRow) => {
+    openOtherAccountOptionsRef.current(row);
+  }, []);
+
+  const onToggleSavedAccountExpand = React.useCallback((row: OtherAccountRow, isExpanded: boolean) => {
+    if (!isExpanded) {
+      warmSavedAccountBroker(row);
+    }
+
+    setExpandedAccountKey(isExpanded ? null : row.key);
+  }, [warmSavedAccountBroker]);
+
+  const keyOtherAccountRow = React.useCallback((row: OtherAccountRow) => row.key, []);
+
+  const isGatewayHealthy = health?.status === 'healthy';
+
+  const accountsListHeader = React.useMemo(() => (
+    <>
+      {/* ACTIVE ACCOUNT CARD: the account the user is logged in to now. */}
+      {/* ── Active Account Card ── */}
+      <View style={styles.activeCard}>
+        {/* The diagonal ribbon in the top-right corner shows the account kind */}
+        {/* (Demo / Real / Contest / Undefined). */}
+        {/* Corner ribbons */}
+        <View
+          style={[
+            styles.ribbonRight,
+            {
+              backgroundColor: activeEnvironmentBadge.backgroundColor,
+              borderBottomWidth: activeEnvironmentBadge.borderColor ? 1 : 0,
+              borderBottomColor: activeEnvironmentBadge.borderColor ?? 'transparent',
+            },
+          ]}
+        >
+          <Text style={[styles.ribbonRightText, { color: activeEnvironmentBadge.color }]}>{activeRibbonLabel}</Text>
+        </View>
+
+        {/* Top: Avatar + Name + Connected badge */}
+        <View style={styles.activeTopRow}>
+          <View style={[styles.avatarWrap, activeBrokerLogoUrl && !brokerLogoFailed[activeBrokerLogoUrl] ? { backgroundColor: 'transparent', borderRadius: 12, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
+            <BrokerLogoAvatar
+              logoUri={activeBrokerLogoUrl}
+              label={displayBrokerName}
+              failed={activeBrokerLogoUrl ? !!brokerLogoFailed[activeBrokerLogoUrl] : false}
+              onError={handleBrokerLogoError}
+              variant="active"
+              styles={styles}
+            />
+          </View>
+
+          <View style={styles.activeInfoCol}>
+            <View style={styles.nameAndBadges}>
+              <Text style={styles.activeName} numberOfLines={1}>{displayName}</Text>
+
+              <View style={styles.badgesRow}>
+                {hasConnectedAccount ? (
+                  <View style={styles.connectedBadge}>
+                    <View style={styles.connectedDot} />
+                  </View>
+                ) : null}
+              </View>
+            </View>
+
+            <Text style={styles.activeCompany} numberOfLines={2}>{displayBrokerName}</Text>
+          </View>
+        </View>
+
+        {/* Balance — hero section + live metrics isolated in ActiveAccountLiveMetrics */}
+        <ActiveAccountLiveMetrics
+          isScreenFocused={isScreenFocused && appForeground}
+          screenDataActive={screenDataActive && appForeground}
+          activeAccount={activeAccount}
+          accountDetailsId={accountDetails?.id}
+          displayLogin={displayLogin}
+          displayServerName={displayServerName}
+          displayCurrency={displayCurrency}
+          T={T}
+          styles={styles}
+          t={t}
+        />
+
+        {/* Divider */}
+        <View style={styles.activeDivider} />
+
+        {/* Status + Actions row */}
+        <View style={styles.activeFooter}>
+          <View style={styles.statusRow}>
+            {/* The /api/mt5/status indicator was removed: that API does not exist (contract v3). */}
+            <View style={[styles.statusDot, { backgroundColor: isGatewayHealthy ? T.trading.profit : '#94A3B8' }]} />
+            <Text style={styles.statusText}>{t('Gateway')}</Text>
+          </View>
+
+          <View style={styles.activeActions}>
+            <Pressable
+              style={styles.actionIcon}
+              onPress={() => setTradeNotificationsSheetVisible(true)}
+              hitSlop={12}
+            >
+              <Ionicons
+                name={tradeNotificationsEnabled ? 'notifications' : 'notifications-outline'}
+                size={16}
+                color={tradeNotificationsEnabled ? T.accent : T.textMuted}
+              />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      {/* ── Other Accounts ── */}
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionLabel}>{t('Other Accounts')}</Text>
+        {otherRows.length > 0 && (
+          <Text style={styles.sectionCount}>{otherRows.length}</Text>
+        )}
+      </View>
+    </>
+  ), [
+    T,
+    accountDetails?.id,
+    activeAccount,
+    activeBrokerLogoUrl,
+    activeEnvironmentBadge.backgroundColor,
+    activeEnvironmentBadge.borderColor,
+    activeEnvironmentBadge.color,
+    activeRibbonLabel,
+    brokerLogoFailed,
+    displayBrokerName,
+    displayCurrency,
+    displayLogin,
+    displayName,
+    displayServerName,
+    handleBrokerLogoError,
+    hasConnectedAccount,
+    isDark,
+    isGatewayHealthy,
+    isScreenFocused,
+    otherRows.length,
+    screenDataActive,
+    styles,
+    t,
+    tradeNotificationsEnabled,
+  ]);
+
+  const accountsListEmpty = React.useMemo(() => (
+    <View style={styles.emptyOtherCard}>
+      <Ionicons name="people-outline" size={20} color={T.textDimmed} />
+      <Text style={styles.emptyOtherTitle}>{t('No other accounts yet')}</Text>
+      <Text style={styles.emptyOtherText}>
+        {t('Sign in to another real, demo or contest account to switch between them with one tap.')}
+      </Text>
+      <FastPressable
+        style={styles.emptyOtherButton}
+        onPress={handleConnectAccount}
+        latencyLabel="accounts.empty.connect.open"
+      >
+        <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
+        <Text style={styles.emptyOtherButtonText}>{t('Add account')}</Text>
+      </FastPressable>
+    </View>
+  ), [T.textDimmed, handleConnectAccount, styles, t]);
+
+  const renderOtherAccountItem = React.useCallback(({ item: row }: { item: OtherAccountRow }) => (
+    <SecondaryAccountCardRow
+      row={row}
+      accountsThemeMode={accountsThemeMode}
+      isDark={isDark}
+      isExpanded={expandedAccountKey === row.key}
+      isSwitching={connectingKey === row.key}
+      connectingKey={connectingKey}
+      logoFailed={row.logoUrl ? !!brokerLogoFailed[row.logoUrl] : false}
+      brokerServers={brokerServers}
+      isGatewayHealthy={isGatewayHealthy}
+      T={T}
+      styles={styles}
+      t={t}
+      onBrokerLogoError={handleBrokerLogoError}
+      warmSavedAccountBroker={warmSavedAccountBroker}
+      onConnectSavedAccount={onConnectSavedAccount}
+      onToggleExpand={onToggleSavedAccountExpand}
+      onOpenOptions={onOpenOtherAccountOptions}
+    />
+  ), [
+    T,
+    accountsThemeMode,
+    brokerLogoFailed,
+    brokerServers,
+    connectingKey,
+    expandedAccountKey,
+    handleBrokerLogoError,
+    isDark,
+    isGatewayHealthy,
+    onConnectSavedAccount,
+    onOpenOtherAccountOptions,
+    onToggleSavedAccountExpand,
+    styles,
+    t,
+    warmSavedAccountBroker,
+  ]);
+
   // ---- C6. WHAT IS DRAWN ON SCREEN (JSX) -------------------------------------------
   // JSX looks like HTML. Each tag is a box, a text, a button or an image.
   return (
@@ -2636,7 +2644,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           data={isScreenFocused ? otherRows : otherRows.slice(0, 2)}
 
           // the unique key of each row,
-          keyExtractor={(row) => row.key}
+          keyExtractor={keyOtherAccountRow}
 
           // rows drawn at first: 4 while visible, 2 while hidden,
           // Virtualize the other-accounts list: render only what fills the screen
@@ -2646,487 +2654,25 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           // at most 6 more rows per step,
           maxToRenderPerBatch={6}
 
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+
           // how much of the list (counted in screen heights) stays drawn,
           windowSize={isScreenFocused ? 9 : 3}
 
           // keep rows that are off screen attached.
           removeClippedSubviews={false}
 
+          {...iosScrollPauseHandlers}
+
           // ListHeaderComponent = what is drawn ABOVE the rows: the active card and the
           // "Other Accounts" title.
-          ListHeaderComponent={(
-            // A fragment groups items without adding an extra box.
-            <>
-          {/* ACTIVE ACCOUNT CARD: the account the user is logged in to now. */}
-          {/* ── Active Account Card ── */}
-          <View style={styles.activeCard}>
-            {/* The diagonal ribbon in the top-right corner shows the account kind */}
-            {/* (Demo / Real / Contest / Undefined). */}
-            {/* Corner ribbons */}
-            <View
-              style={[
-                // the ribbon shape and position,
-                styles.ribbonRight,
-                {
-                  // the badge background colour,
-                  backgroundColor: activeEnvironmentBadge.backgroundColor,
-
-                  // a 1 pixel border only when the badge has a border colour (light theme),
-                  borderBottomWidth: activeEnvironmentBadge.borderColor ? 1 : 0,
-
-                  // the border colour (none in dark theme).
-                  borderBottomColor: activeEnvironmentBadge.borderColor ?? 'transparent',
-                },
-              ]}
-            >
-              {/* The ribbon text, in the badge colour. */}
-              <Text style={[styles.ribbonRightText, { color: activeEnvironmentBadge.color }]}>{activeRibbonLabel}</Text>
-            </View>
-
-            {/* Top: Avatar + Name + Connected badge */}
-            <View style={styles.activeTopRow}>
-              {/* The broker logo (or letters when there is no logo). */}
-              <View style={[styles.avatarWrap, activeBrokerLogoUrl && !brokerLogoFailed[activeBrokerLogoUrl] ? { backgroundColor: 'transparent', borderRadius: 12, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
-                <BrokerLogoAvatar
-
-                  // the logo address,
-                  logoUri={activeBrokerLogoUrl}
-
-                  // the name used for the letters and for screen readers,
-                  label={displayBrokerName}
-
-                  // true when this logo failed to load before,
-                  failed={activeBrokerLogoUrl ? !!brokerLogoFailed[activeBrokerLogoUrl] : false}
-
-                  // called when the logo fails to load,
-                  onError={handleBrokerLogoError}
-
-                  // the big size,
-                  variant="active"
-
-                  // the styles.
-                  styles={styles}
-                />
-              </View>
-
-              {/* The name column. */}
-              <View style={styles.activeInfoCol}>
-                {/* The name and the badges, in one row. */}
-                <View style={styles.nameAndBadges}>
-                  {/* The account name (one line, cut with "..." when it is too long). */}
-                  <Text style={styles.activeName} numberOfLines={1}>{displayName}</Text>
-
-                  {/* The badges row. */}
-                  <View style={styles.badgesRow}>
-                    {/* The green connected status dot, only when the user is really logged in. */}
-                    {hasConnectedAccount ? (
-                      // the badge box,
-                      <View style={styles.connectedBadge}>
-                        {/* the green dot, */}
-                        <View style={styles.connectedDot} />
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-
-                {/* The broker (company) name under the name, at most 2 lines. */}
-                <Text style={styles.activeCompany} numberOfLines={2}>{displayBrokerName}</Text>
-              </View>
-            </View>
-
-            {/* The big money number: the account balance and its currency. */}
-            {/* Balance — hero section */}
-            <View style={styles.balanceSection}>
-              {/* The label. */}
-              <Text style={styles.balanceLabel}>{t('Balance')}</Text>
-
-              {/* The balance number, then the currency in a smaller style. */}
-              <Text style={styles.balanceValue}>{displayBalance} <Text style={styles.balanceCurrency}>{displayCurrency}</Text></Text>
-            </View>
-
-            {/* Four small boxes, two per row: */}
-            {/* Metrics grid */}
-            <View style={styles.metricsGrid}>
-              {/* box 1: Equity (what the account is worth right now), */}
-              <View style={styles.metricItem}>
-                <Text style={styles.metricLabel}>{t('Equity')}</Text>
-                <Text style={styles.metricValue}>{displayEquity}</Text>
-              </View>
-
-              {/* box 2: Free Margin (money still free for new trades), */}
-              <View style={styles.metricItem}>
-                <Text style={styles.metricLabel}>{t('Free Margin')}</Text>
-                <Text style={styles.metricValue}>{displayFreeMargin}</Text>
-              </View>
-
-              {/* box 3: Leverage, */}
-              <View style={styles.metricItem}>
-                <Text style={styles.metricLabel}>{t('Leverage')}</Text>
-                <Text style={styles.metricValue}>{displayLeverage}</Text>
-              </View>
-
-              {/* box 4: Floating Profit/Loss: green when 0 or more, red when below 0, with "+" */}
-              {/* for a profit. */}
-              <View style={styles.metricItem}>
-                <Text style={styles.metricLabel}>{t('Floating Profit/Loss')}</Text>
-                <Text style={[styles.metricValue, { color: displayFloatingPnl >= 0 ? T.trading.profit : '#EF4444' }]} numberOfLines={1}>{displayFloatingPnl >= 0 ? '+' : ''}{fmt.price(displayFloatingPnl)}</Text>
-              </View>
-            </View>
-
-            {/* Three small chips: */}
-            {/* Detail chips row */}
-            <View style={styles.detailChipsRow}>
-              {/* the login id (key icon), */}
-              <View style={styles.detailChip}>
-                <Ionicons name="key-outline" size={13} color={T.textMuted} />
-                <Text style={styles.detailChipText}>{displayLogin}</Text>
-              </View>
-
-              {/* the server name (server icon), */}
-              <View style={styles.detailChip}>
-                <Ionicons name="server-outline" size={13} color={T.textMuted} />
-                <Text style={styles.detailChipText} numberOfLines={2}>{displayServerName}</Text>
-              </View>
-
-              {/* and the number of open trades (briefcase icon). */}
-              <View style={styles.detailChip}>
-                <Ionicons name="briefcase-outline" size={13} color={T.textMuted} />
-                <Text style={styles.detailChipText}>{displayOpenPositions} {t('open')}</Text>
-              </View>
-            </View>
-
-            {/* A thin line. */}
-            {/* Divider */}
-            <View style={styles.activeDivider} />
-
-            {/* The bottom row of the card: the gateway status on the left, the bell button on */}
-            {/* the right. */}
-            {/* Status + Actions row */}
-            <View style={styles.activeFooter}>
-              <View style={styles.statusRow}>
-                {/* A small dot: green when the gateway is healthy, grey when not. */}
-                {/* The /api/mt5/status indicator was removed: that API does not exist (contract v3). */}
-                <View style={[styles.statusDot, { backgroundColor: health?.status === 'healthy' ? T.trading.profit : '#94A3B8' }]} />
-
-                {/* The word "Gateway". */}
-                <Text style={styles.statusText}>{t('Gateway')}</Text>
-              </View>
-
-              {/* The bell button: opens the trade notifications popup. */}
-              <View style={styles.activeActions}>
-                <Pressable
-                  style={styles.actionIcon}
-                  onPress={() => setTradeNotificationsSheetVisible(true)}
-                  hitSlop={12}
-                >
-                  {/* A filled bell when notifications are on, an outline bell when they are */}
-                  {/* off. */}
-                  <Ionicons
-                    name={tradeNotificationsEnabled ? 'notifications' : 'notifications-outline'}
-                    size={16}
-                    color={tradeNotificationsEnabled ? T.accent : T.textMuted}
-                  />
-                </Pressable>
-              </View>
-            </View>
-          </View>
-
-          {/* The title "Other Accounts" and how many there are. */}
-          {/* ── Other Accounts ── */}
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionLabel}>{t('Other Accounts')}</Text>
-
-            {/* The number is shown only when the list is not empty. */}
-            {otherRows.length > 0 && (
-              <Text style={styles.sectionCount}>{otherRows.length}</Text>
-            )}
-          </View>
-            </>
-          )}
+          ListHeaderComponent={accountsListHeader}
 
           // ListEmptyComponent = what is drawn when there are no other accounts.
-          ListEmptyComponent={(
-            // An empty-list card with:
-            <View style={styles.emptyOtherCard}>
-              {/* an icon of people, */}
-              <Ionicons name="people-outline" size={20} color={T.textDimmed} />
+          ListEmptyComponent={accountsListEmpty}
 
-              {/* a title, */}
-              <Text style={styles.emptyOtherTitle}>{t('No other accounts yet')}</Text>
-
-              {/* a short help text, */}
-              <Text style={styles.emptyOtherText}>
-                {t('Sign in to another real, demo or contest account to switch between them with one tap.')}
-              </Text>
-
-              {/* and an "Add account" button that opens the Brokers list (the same as "+"). */}
-              <FastPressable
-                style={styles.emptyOtherButton}
-                onPress={handleConnectAccount}
-                latencyLabel="accounts.empty.connect.open"
-              >
-                <Ionicons name="add-circle-outline" size={16} color="#FFFFFF" />
-                <Text style={styles.emptyOtherButtonText}>{t('Add account')}</Text>
-              </FastPressable>
-            </View>
-          )}
-
-          // renderItem = draws ONE row of the other accounts list. "row" is one OtherAccountRow.
-          renderItem={({ item: row }) => {
-            // The account kind of this saved row.
-            const environment = resolveSavedAccountEnvironmentForDisplay(row);
-
-            // The badge colours for the current theme.
-            const environmentBadge = resolveAccountEnvironmentBadgeTheme(
-              SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment],
-              accountsThemeMode,
-            );
-
-            // The translated badge text.
-            const ribbonLabel = t(environmentBadge.label);
-
-            // The account name (translated when it is a standard word).
-            const accountDisplayName = translateAccountCardName(row.name || `Account ${row.login}`, t);
-
-            // True when THIS row is switching now.
-            const isSwitching = connectingKey === row.key;
-
-            // Live numbers (always null today).
-            const live = row.liveAccount;
-
-            // The numbers to show: the live ones, or the saved snapshot.
-            const metrics = live ? buildSavedAccountSnapshot(live) : row.snapshot;
-
-            // True when this row is opened.
-            const isExpanded = expandedAccountKey === row.key;
-
-            // The ribbon style with the badge colours (the same as the active card).
-            const ribbonStyle = [
-              styles.ribbonRight,
-              {
-                backgroundColor: environmentBadge.backgroundColor,
-                borderBottomWidth: environmentBadge.borderColor ? 1 : 0,
-                borderBottomColor: environmentBadge.borderColor ?? 'transparent',
-              },
-            ];
-
-            // The server name of this row, or "Server unavailable".
-            const serverLabel = resolveAccountBrokerLabels({
-              brokerId: row.brokerId,
-              serverUrl: row.serverUrl,
-              directory: brokerServers,
-              savedServerName: row.server,
-            }).serverName || t('Server unavailable');
-
-            // The texts for the opened row: balance, equity, free margin, leverage,
-            // floating profit/loss and open trades. "---" when no numbers were saved.
-            const balanceText = metrics ? fmt.price(metrics.balance) : '---';
-            const equityText = metrics ? fmt.price(metrics.equity) : '---';
-            const freeMarginText = metrics ? fmt.price(metrics.freeMargin) : '---';
-            const leverageText = metrics ? `1:${metrics.leverage}` : '---';
-
-            // The floating profit/loss as a number (0 when unknown).
-            const floatingPnl = metrics?.floatingPnl ?? 0;
-            const floatingPnlText = metrics ? `${floatingPnl >= 0 ? '+' : ''}${fmt.price(floatingPnl)}` : '---';
-            const openPositionsText = metrics ? String(metrics.openPositions) : '---';
-
-            // The "Switch" button of this row (it is drawn later, in the footer of the opened row).
-            const switchButton = (
-              <Pressable
-
-                // for screen readers it is a button,
-                accessibilityRole="button"
-
-                // its spoken name,
-                accessibilityLabel={t('Switch to this account')}
-
-                // disabled while any switch runs, and busy while this row switches,
-                accessibilityState={{ disabled: isSwitching || !!connectingKey, busy: isSwitching }}
-
-                // the button look (faded while switching),
-                style={[styles.connectButton, isSwitching && styles.connectButtonBusy]}
-
-                // when the finger goes down: start the broker health check early,
-                onPressIn={() => warmSavedAccountBroker(row)}
-
-                // when the tap is done: switch to this account,
-                onPress={() => handleConnectSavedAccount(row)}
-
-                // no tapping while any switch runs,
-                disabled={isSwitching || !!connectingKey}
-
-                // a name used to measure tap speed,
-                latencyLabel="accounts.saved.switch"
-
-                // no press delay,
-                unstable_pressDelay={0}
-
-                // a slightly bigger touch area.
-                hitSlop={6}
-              >
-                {/* While switching: a white spinner. */}
-                {isSwitching ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  // Otherwise: the swap icon and the word "Switch".
-                  <>
-                    <Ionicons name="swap-horizontal" size={14} color="#FFFFFF" />
-                    <Text style={styles.connectButtonText}>{t('Switch')}</Text>
-                  </>
-                )}
-              </Pressable>
-            );
-
-            // The row card. Tap it to open or close it; hold it to get the menu.
-            return (
-              <Pressable
-
-                // the row key,
-                key={row.key}
-
-                // the card look: the "closed" look or the "opened" look,
-                style={[
-                  styles.secondaryCard,
-                  !isExpanded && styles.secondaryCardCollapsed,
-                  isExpanded && styles.secondaryCardExpanded,
-                ]}
-
-                // on tap:
-                onPress={() => {
-                  // when opening, start the broker health check early,
-                  if (!isExpanded) {
-                    warmSavedAccountBroker(row);
-                  }
-
-                  // then open this row (or close it when it was open),
-                  setExpandedAccountKey(isExpanded ? null : row.key);
-                }}
-
-                // on hold (long-press): open the menu with "Delete account",
-                onLongPress={() => openOtherAccountOptions(row)}
-
-                // hold for 400 ms to count as a long-press.
-                delayLongPress={400}
-              >
-                {/* The account kind ribbon in the corner (only when it has text). */}
-                {/* Diagonal ribbon */}
-                {!!ribbonLabel && (
-                  <View style={ribbonStyle}>
-                    <Text style={[styles.ribbonRightText, { color: environmentBadge.color }]}>{ribbonLabel}</Text>
-                  </View>
-                )}
-
-                {/* The top row: logo, name, "login · server", and an arrow. */}
-                {/* Top row: avatar + name + type pill — mirrors active card */}
-                <View style={styles.secondaryTopRow}>
-                  <View style={styles.secondaryLeft}>
-                    {/* The small broker logo. */}
-                    <View style={[styles.secondaryAvatar, row.logoUrl && !brokerLogoFailed[row.logoUrl] ? { backgroundColor: 'transparent', borderRadius: 10, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
-                      <BrokerLogoAvatar
-                        logoUri={row.logoUrl}
-                        label={serverLabel || row.brokerId}
-                        failed={row.logoUrl ? !!brokerLogoFailed[row.logoUrl] : false}
-                        onError={handleBrokerLogoError}
-                        variant="secondary"
-                        styles={styles}
-                      />
-                    </View>
-
-                    {/* The name, and below it "login · server". */}
-                    <View style={styles.secondaryInfo}>
-                      <View style={styles.nameAndBadges}>
-                        <Text style={styles.secondaryName} numberOfLines={1}>{accountDisplayName}</Text>
-                      </View>
-                      <Text style={styles.secondaryMeta} numberOfLines={1}>
-                        {row.login} · {serverLabel || row.brokerId}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* The arrow on the right: up when the row is open, down when it is closed. */}
-                  <View style={styles.secondaryActions}>
-                    <Ionicons
-                      name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                      size={18}
-                      color={T.textDimmed}
-                    />
-                  </View>
-                </View>
-
-                {/* The opened part, shown only while this row is open. It has the same layout */}
-                {/* as */}
-                {/* the active card, filled with the saved numbers: */}
-                {isExpanded && (
-                  <>
-                    {/* Balance hero — mirrors active card */}
-                    <View style={styles.balanceSection}>
-                      <Text style={styles.balanceLabel}>{t('Balance')}</Text>
-                      <Text style={styles.balanceValue}>
-                        {balanceText}{' '}
-                        {metrics ? <Text style={styles.balanceCurrency}>{metrics.currency}</Text> : null}
-                      </Text>
-                    </View>
-
-                    {/* Metrics grid — same fields as active card */}
-                    <View style={styles.metricsGrid}>
-                      <View style={styles.metricItem}>
-                        <Text style={styles.metricLabel}>{t('Equity')}</Text>
-                        <Text style={styles.metricValue}>{equityText}</Text>
-                      </View>
-                      <View style={styles.metricItem}>
-                        <Text style={styles.metricLabel}>{t('Free Margin')}</Text>
-                        <Text style={styles.metricValue}>{freeMarginText}</Text>
-                      </View>
-                      <View style={styles.metricItem}>
-                        <Text style={styles.metricLabel}>{t('Leverage')}</Text>
-                        <Text style={styles.metricValue}>{leverageText}</Text>
-                      </View>
-                      <View style={styles.metricItem}>
-                        <Text style={styles.metricLabel}>{t('Floating Profit/Loss')}</Text>
-                        <Text
-                          style={[styles.metricValue, metrics && { color: floatingPnl >= 0 ? T.trading.profit : '#EF4444' }]}
-                          numberOfLines={1}
-                        >
-                          {floatingPnlText}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Detail chips */}
-                    <View style={styles.detailChipsRow}>
-                      <View style={styles.detailChip}>
-                        <Ionicons name="key-outline" size={13} color={T.textMuted} />
-                        <Text style={styles.detailChipText}>{row.login}</Text>
-                      </View>
-                      <View style={styles.detailChip}>
-                        <Ionicons name="server-outline" size={13} color={T.textMuted} />
-                        <Text style={styles.detailChipText}>{serverLabel || row.brokerId}</Text>
-                      </View>
-                      <View style={styles.detailChip}>
-                        <Ionicons name="briefcase-outline" size={13} color={T.textMuted} />
-                        <Text style={styles.detailChipText}>{openPositionsText} {t('open')}</Text>
-                      </View>
-                    </View>
-
-                    {/* a thin line, */}
-                    <View style={styles.activeDivider} />
-
-                    {/* and the footer with the gateway status and the "Switch" button. */}
-                    {/* Footer: status + Switch button */}
-                    <View style={styles.activeFooter}>
-                      <View style={styles.statusRow}>
-                        <View style={[styles.statusDot, { backgroundColor: health?.status === 'healthy' ? T.trading.profit : '#94A3B8' }]} />
-                        <Text style={styles.statusText}>{t('Gateway')}</Text>
-                      </View>
-
-                      {/* The Switch button made above. */}
-                      {switchButton}
-                    </View>
-                  </>
-                )}
-              </Pressable>
-            );
-          }}
+          // renderItem = draws ONE memoized row of the other accounts list.
+          renderItem={renderOtherAccountItem}
         />
         ) : null}
       </View>
@@ -3135,7 +2681,11 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       {/* Change-password sheet (master or investor), at the bottom of the screen. */}
       {isScreenFocused && passwordSheetVisible && (
         // A dark layer over the page. "box-none" lets taps reach the items inside it.
-        <View style={styles.modalOverlay} pointerEvents="box-none">
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}
+          pointerEvents="box-none"
+        >
           {/* Tapping the dark area closes the sheet. */}
           {/* Background tap to close */}
           <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setPasswordSheetVisible(false)} />
@@ -3161,7 +2711,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
               }}
             />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       )}
 
       {/* The certification popup (ribbon button). */}
@@ -3177,47 +2727,67 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       {/* Trade Notifications Modal */}
       {isScreenFocused && tradeNotificationsSheetVisible && (
         // A dark layer that centres the popup.
-        <View style={[styles.modalOverlay, { justifyContent: 'center', alignItems: 'center', padding: 24 }]} pointerEvents="box-none">
+        <View
+          style={[
+            styles.modalOverlay,
+            {
+              justifyContent: 'center',
+              alignItems: 'center',
+              paddingTop: Math.max(24, insets.top + 12),
+              paddingBottom: Math.max(24, insets.bottom + 12),
+              paddingLeft: Math.max(24, insets.left + 16),
+              paddingRight: Math.max(24, insets.right + 16),
+            },
+          ]}
+          pointerEvents="box-none"
+        >
           {/* Tapping the dark area closes it. */}
           <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setTradeNotificationsSheetVisible(false)} />
-          <View style={styles.tradeNotifModal}>
-            {/* The title. */}
-            <Text style={styles.tradeNotifTitle}>{t('Trade notifications')}</Text>
+          <View style={[styles.tradeNotifModal, { maxHeight: '100%' }]}>
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+            >
+              {/* The title. */}
+              <Text style={styles.tradeNotifTitle}>{t('Trade notifications')}</Text>
 
-            {/* The explanation. */}
-            <Text style={styles.tradeNotifMessage}>
-              {t('Receive notifications about trading operations performed on this account. These may include information about orders, deals, deposits and withdrawals, depending on your broker\'s settings.')}
-            </Text>
+              {/* The explanation. */}
+              <Text style={styles.tradeNotifMessage}>
+                {t('Receive notifications about trading operations performed on this account. These may include information about orders, deals, deposits and withdrawals, depending on your broker\'s settings.')}
+              </Text>
 
-            {/* The buttons: */}
-            <View style={styles.tradeNotifActions}>
-              {/* "Cancel" closes the popup. */}
-              <Pressable
-                style={styles.tradeNotifTextBtn}
-                onPress={() => setTradeNotificationsSheetVisible(false)}
-                hitSlop={8}
-              >
-                <Text style={styles.tradeNotifTextBtnLabel}>{t('Cancel')}</Text>
-              </Pressable>
+              {/* The buttons: */}
+              <View style={styles.tradeNotifActions}>
+                {/* "Cancel" closes the popup. */}
+                <Pressable
+                  style={styles.tradeNotifTextBtn}
+                  onPress={() => setTradeNotificationsSheetVisible(false)}
+                  hitSlop={8}
+                >
+                  <Text style={styles.tradeNotifTextBtnLabel}>{t('Cancel')}</Text>
+                </Pressable>
 
-              {/* "Enable" / "Disable" switches notifications on or off for this account, then */}
-              {/* closes the popup. */}
-              <Pressable
-                style={styles.tradeNotifTextBtn}
-                onPress={() => {
-                  if (tradeNotificationKey) {
-                    setTradeNotificationsEnabled(tradeNotificationKey, !tradeNotificationsEnabled);
-                  }
+                {/* "Enable" / "Disable" switches notifications on or off for this account, then */}
+                {/* closes the popup. */}
+                <Pressable
+                  style={styles.tradeNotifTextBtn}
+                  onPress={() => {
+                    if (tradeNotificationKey) {
+                      setTradeNotificationsEnabled(tradeNotificationKey, !tradeNotificationsEnabled);
+                    }
 
-                  setTradeNotificationsSheetVisible(false);
-                }}
-                hitSlop={8}
-              >
-                <Text style={styles.tradeNotifTextBtnLabel}>
-                  {tradeNotificationsEnabled ? t('Disable') : t('Enable')}
-                </Text>
-              </Pressable>
-            </View>
+                    setTradeNotificationsSheetVisible(false);
+                  }}
+                  hitSlop={8}
+                >
+                  <Text style={styles.tradeNotifTextBtnLabel}>
+                    {tradeNotificationsEnabled ? t('Disable') : t('Enable')}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
           </View>
         </View>
       )}
@@ -3226,11 +2796,30 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       {/* Delete Account Confirmation Modal */}
       {isScreenFocused && deleteTarget && (
         // A dark layer that centres the popup.
-        <View style={[styles.modalOverlay, { justifyContent: 'center', alignItems: 'center', padding: 24 }]} pointerEvents="box-none">
+        <View
+          style={[
+            styles.modalOverlay,
+            {
+              justifyContent: 'center',
+              alignItems: 'center',
+              paddingTop: Math.max(24, insets.top + 12),
+              paddingBottom: Math.max(24, insets.bottom + 12),
+              paddingLeft: Math.max(24, insets.left + 16),
+              paddingRight: Math.max(24, insets.right + 16),
+            },
+          ]}
+          pointerEvents="box-none"
+        >
           {/* Tapping the dark area cancels. */}
           <Pressable style={StyleSheet.absoluteFillObject} onPress={handleDismissDeleteAccount} />
-          <View style={styles.deleteModal}>
-            <View style={styles.deleteModalBody}>
+          <View style={[styles.deleteModal, { maxHeight: '100%' }]}>
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+              contentContainerStyle={styles.deleteModalBody}
+            >
               {/* The header: a red bin icon, "Current account" or "Saved account", and a close */}
               {/* (X) button. */}
               <View style={styles.deleteHeaderRow}>
@@ -3300,7 +2889,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
                   <Text style={styles.deleteBtnPrimaryText}>{t('Delete account')}</Text>
                 </Pressable>
               </View>
-            </View>
+            </ScrollView>
           </View>
         </View>
       )}
@@ -3309,17 +2898,39 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       {/* successfully"). */}
       {/* Success Modal */}
       {isScreenFocused && !!successMessage && (
-        <View style={[styles.modalOverlay, { justifyContent: 'center', alignItems: 'center', padding: 24 }]} pointerEvents="box-none">
+        <View
+          style={[
+            styles.modalOverlay,
+            {
+              justifyContent: 'center',
+              alignItems: 'center',
+              paddingTop: Math.max(24, insets.top + 12),
+              paddingBottom: Math.max(24, insets.bottom + 12),
+              paddingLeft: Math.max(24, insets.left + 16),
+              paddingRight: Math.max(24, insets.right + 16),
+            },
+          ]}
+          pointerEvents="box-none"
+        >
           <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setSuccessMessage('')} />
-          <View style={styles.successModal}>
-            <View style={styles.successIconBox}>
-              <Ionicons name="checkmark" size={32} color="#fff" />
-            </View>
-            <Text style={styles.successTitle}>{t('Success')}</Text>
-            <Text style={styles.successDesc}>{successMessage}</Text>
-            <Pressable style={styles.successBtn} onPress={() => setSuccessMessage('')}>
-              <Text style={styles.successBtnText}>{t('OK')}</Text>
-            </Pressable>
+          <View style={[styles.successModal, { maxHeight: '100%' }]}>
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
+              canCancelContentTouches={Platform.OS === 'ios'}
+              style={{ width: '100%' }}
+              contentContainerStyle={{ alignItems: 'center' }}
+            >
+              <View style={styles.successIconBox}>
+                <Ionicons name="checkmark" size={32} color="#fff" />
+              </View>
+              <Text style={styles.successTitle}>{t('Success')}</Text>
+              <Text style={styles.successDesc}>{successMessage}</Text>
+              <Pressable style={styles.successBtn} onPress={() => setSuccessMessage('')}>
+                <Text style={styles.successBtnText}>{t('OK')}</Text>
+              </Pressable>
+            </ScrollView>
           </View>
         </View>
       )}
@@ -3327,6 +2938,433 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       {/* The bottom menu (action sheet) of this screen, only while visible. */}
       {isScreenFocused ? <AccountsActionSheetHost /> : null}
     </Screen>
+  );
+});
+
+// Dedicated memoized live-metrics island for the active account card so every WebSocket
+// quote/account tick updates only this small subtree instead of re-rendering AccountsScreenInner.
+const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
+  isScreenFocused,
+  screenDataActive,
+  activeAccount,
+  accountDetailsId,
+  displayLogin,
+  displayServerName,
+  displayCurrency,
+  T,
+  styles,
+  t,
+}: {
+  isScreenFocused: boolean;
+  screenDataActive: boolean;
+  activeAccount: TradingAccount | undefined;
+  accountDetailsId: string | undefined;
+  displayLogin: string;
+  displayServerName: string;
+  displayCurrency: string;
+  T: ThemeColors;
+  styles: ReturnType<typeof makeStyles>;
+  t: (key: string) => string;
+}) {
+  const retainedLiveMetricsRef = React.useRef<RetainedAccountsLiveMetrics | null>(null);
+  if (retainedLiveMetricsRef.current === null) {
+    const initialMetrics = useLiveAccountState.getState();
+    retainedLiveMetricsRef.current = {
+      login: initialMetrics.login,
+      balance: initialMetrics.balance,
+      equity: initialMetrics.equity,
+      margin_free: initialMetrics.margin_free,
+      floating: initialMetrics.floating,
+      metricFlags: initialMetrics.metricFlags,
+      margin: initialMetrics.margin,
+      margin_level: initialMetrics.margin_level,
+    };
+  }
+
+  const liveMetrics = useLiveAccountState(
+    useShallow((state): RetainedAccountsLiveMetrics => (
+      isScreenFocused
+        ? {
+          login: state.login,
+          balance: state.balance,
+          equity: state.equity,
+          margin_free: state.margin_free,
+          floating: state.floating,
+          metricFlags: state.metricFlags,
+          margin: state.margin,
+          margin_level: state.margin_level,
+        }
+        : retainedLiveMetricsRef.current as RetainedAccountsLiveMetrics
+    )),
+  );
+  if (isScreenFocused) {
+    retainedLiveMetricsRef.current = liveMetrics;
+  }
+
+  const {
+    login: liveLogin,
+    balance: liveBalance,
+    equity: liveEquity,
+    margin_free: liveMarginFree,
+    floating: liveFloating,
+    metricFlags: liveMetricFlags,
+    margin: liveMargin,
+    margin_level: liveMarginLevel,
+  } = liveMetrics;
+
+  const retainedPositionsRef = React.useRef<RetainedAccountsPositions | null>(null);
+  if (retainedPositionsRef.current === null) {
+    const initialPositions = usePositionsState.getState();
+    retainedPositionsRef.current = {
+      positions: initialPositions.positions,
+      hydratedLogin: initialPositions.hydratedLogin,
+    };
+  }
+
+  const livePositionState = usePositionsState(
+    useShallow((state): RetainedAccountsPositions => (
+      isScreenFocused
+        ? { positions: state.positions, hydratedLogin: state.hydratedLogin }
+        : retainedPositionsRef.current as RetainedAccountsPositions
+    )),
+  );
+  if (isScreenFocused) {
+    retainedPositionsRef.current = livePositionState;
+  }
+
+  const { positions: livePositions, hydratedLogin: liveHydratedLogin } = livePositionState;
+
+  const retainedTradingAccountRef = React.useRef(useTradingState.getState().account);
+  const liveTradingAccount = useTradingState((state) => (
+    isScreenFocused ? state.account : retainedTradingAccountRef.current
+  ));
+  if (isScreenFocused) {
+    retainedTradingAccountRef.current = liveTradingAccount;
+  }
+
+  const liveMatchesActiveAccount = liveLogin !== 0 && (!activeAccount || liveLogin === activeAccount.login);
+  const resolvedAccountLogin = activeAccount?.login ?? (accountDetailsId ? Number(accountDetailsId) : undefined);
+
+  const livePositionSymbols = useMemo(
+    () => Array.from(new Set(livePositions.map((p) => p.symbol))),
+    [livePositions],
+  );
+
+  const appForeground = useAppForeground();
+  const liveQuoteDataActive = isScreenFocused && screenDataActive && liveMatchesActiveAccount;
+  const foregroundLiveQuoteDataActive = liveQuoteDataActive && appForeground;
+
+  useWatchlistLiveQuotes(livePositionSymbols, foregroundLiveQuoteDataActive);
+  const liveQuotes = useMarketData(livePositionSymbols, foregroundLiveQuoteDataActive);
+
+  const liveAccountSummary = useMemo(() => {
+    const summary = buildTradeAccountSummary(
+      {
+        login: liveLogin,
+        balance: liveBalance,
+        equity: liveEquity,
+        margin: liveMargin,
+        margin_free: liveMarginFree,
+        margin_level: liveMarginLevel,
+        floating: liveFloating,
+        metricFlags: liveMetricFlags,
+      },
+      liveTradingAccount,
+    );
+
+    const floating = resolveTradeFloatingPnl(
+      summary.floating,
+      livePositions,
+      liveHydratedLogin,
+      resolvedAccountLogin,
+      liveQuotes,
+    );
+
+    return resolveRenderableTradeAccountSummary(summary, floating);
+  }, [liveLogin, liveBalance, liveEquity, liveMargin, liveMarginFree, liveMarginLevel, liveFloating, liveMetricFlags, liveTradingAccount, livePositions, liveHydratedLogin, resolvedAccountLogin, liveQuotes]);
+
+  const displayBalance = liveMetricFlags.balance && liveMatchesActiveAccount ? fmt.price(liveBalance) : activeAccount ? fmt.price(activeAccount.balance) : '---';
+  const displayEquity = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.equity) : activeAccount ? fmt.price(activeAccount.equity) : '---';
+  const displayLeverage = activeAccount ? `1:${activeAccount.leverage}` : '---';
+  const displayFreeMargin = liveMatchesActiveAccount ? fmt.price(liveAccountSummary.freeMargin) : activeAccount ? fmt.price(activeAccount.freeMargin) : '---';
+  const displayFloatingPnl = liveMatchesActiveAccount ? liveAccountSummary.floating : (activeAccount?.floatingPnl ?? 0);
+
+  const livePositionsMatchActive =
+    liveHydratedLogin != null &&
+    resolvedAccountLogin != null &&
+    liveHydratedLogin === String(resolvedAccountLogin);
+
+  const displayOpenPositions = livePositionsMatchActive
+    ? livePositions.length
+    : (activeAccount?.openPositions ?? 0);
+
+  React.useEffect(() => {
+    if (resolvedAccountLogin == null) return;
+    void usePositionsState.getState().hydrateCachedPositions(String(resolvedAccountLogin));
+  }, [resolvedAccountLogin]);
+
+  React.useEffect(() => {
+    if (!screenDataActive || resolvedAccountLogin == null) return;
+    void usePositionsState.getState().refreshPositions(String(resolvedAccountLogin));
+  }, [screenDataActive, resolvedAccountLogin]);
+
+  return (
+    <>
+      <View style={styles.balanceSection}>
+        <Text style={styles.balanceLabel}>{t('Balance')}</Text>
+        <Text style={styles.balanceValue}>{displayBalance} <Text style={styles.balanceCurrency}>{displayCurrency}</Text></Text>
+      </View>
+
+      <View style={styles.metricsGrid}>
+        <View style={styles.metricItem}>
+          <Text style={styles.metricLabel}>{t('Equity')}</Text>
+          <Text style={styles.metricValue}>{displayEquity}</Text>
+        </View>
+
+        <View style={styles.metricItem}>
+          <Text style={styles.metricLabel}>{t('Free Margin')}</Text>
+          <Text style={styles.metricValue}>{displayFreeMargin}</Text>
+        </View>
+
+        <View style={styles.metricItem}>
+          <Text style={styles.metricLabel}>{t('Leverage')}</Text>
+          <Text style={styles.metricValue}>{displayLeverage}</Text>
+        </View>
+
+        <View style={styles.metricItem}>
+          <Text style={styles.metricLabel}>{t('Floating Profit/Loss')}</Text>
+          <Text style={[styles.metricValue, { color: displayFloatingPnl >= 0 ? T.trading.profit : '#EF4444' }]} numberOfLines={1}>{displayFloatingPnl >= 0 ? '+' : ''}{fmt.price(displayFloatingPnl)}</Text>
+        </View>
+      </View>
+
+      <View style={styles.detailChipsRow}>
+        <View style={styles.detailChip}>
+          <Ionicons name="key-outline" size={13} color={T.textMuted} />
+          <Text style={styles.detailChipText}>{displayLogin}</Text>
+        </View>
+
+        <View style={styles.detailChip}>
+          <Ionicons name="server-outline" size={13} color={T.textMuted} />
+          <Text style={styles.detailChipText} numberOfLines={2}>{displayServerName}</Text>
+        </View>
+
+        <View style={styles.detailChip}>
+          <Ionicons name="briefcase-outline" size={13} color={T.textMuted} />
+          <Text style={styles.detailChipText}>{displayOpenPositions} {t('open')}</Text>
+        </View>
+      </View>
+    </>
+  );
+});
+
+// Memoized row for "Other Accounts" cards so expanding/switching one row never re-renders siblings.
+const SecondaryAccountCardRow = React.memo(function SecondaryAccountCardRow({
+  row,
+  accountsThemeMode,
+  isDark,
+  isExpanded,
+  isSwitching,
+  connectingKey,
+  logoFailed,
+  brokerServers,
+  isGatewayHealthy,
+  T,
+  styles,
+  t,
+  onBrokerLogoError,
+  warmSavedAccountBroker,
+  onConnectSavedAccount,
+  onToggleExpand,
+  onOpenOptions,
+}: {
+  row: OtherAccountRow;
+  accountsThemeMode: 'light' | 'dark';
+  isDark: boolean;
+  isExpanded: boolean;
+  isSwitching: boolean;
+  connectingKey: string | null;
+  logoFailed: boolean;
+  brokerServers: readonly BrokerServer[] | undefined;
+  isGatewayHealthy: boolean;
+  T: ThemeColors;
+  styles: ReturnType<typeof makeStyles>;
+  t: (key: string) => string;
+  onBrokerLogoError: (logoUri: string) => void;
+  warmSavedAccountBroker: (row: OtherAccountRow) => void;
+  onConnectSavedAccount: (row: OtherAccountRow) => void;
+  onToggleExpand: (row: OtherAccountRow, isExpanded: boolean) => void;
+  onOpenOptions: (row: OtherAccountRow) => void;
+}) {
+  const environment = resolveSavedAccountEnvironmentForDisplay(row);
+  const environmentBadge = resolveAccountEnvironmentBadgeTheme(
+    SETTINGS_ACCOUNT_ENVIRONMENT_BADGES[environment],
+    accountsThemeMode,
+  );
+  const ribbonLabel = t(environmentBadge.label);
+  const accountDisplayName = translateAccountCardName(row.name || `Account ${row.login}`, t);
+  const live = row.liveAccount;
+  const metrics = live ? buildSavedAccountSnapshot(live) : row.snapshot;
+
+  const ribbonStyle = [
+    styles.ribbonRight,
+    {
+      backgroundColor: environmentBadge.backgroundColor,
+      borderBottomWidth: environmentBadge.borderColor ? 1 : 0,
+      borderBottomColor: environmentBadge.borderColor ?? 'transparent',
+    },
+  ];
+
+  const serverLabel = resolveAccountBrokerLabels({
+    brokerId: row.brokerId,
+    serverUrl: row.serverUrl,
+    directory: brokerServers,
+    savedServerName: row.server,
+  }).serverName || t('Server unavailable');
+
+  const balanceText = metrics ? fmt.price(metrics.balance) : '---';
+  const equityText = metrics ? fmt.price(metrics.equity) : '---';
+  const freeMarginText = metrics ? fmt.price(metrics.freeMargin) : '---';
+  const leverageText = metrics ? `1:${metrics.leverage}` : '---';
+  const floatingPnl = metrics?.floatingPnl ?? 0;
+  const floatingPnlText = metrics ? `${floatingPnl >= 0 ? '+' : ''}${fmt.price(floatingPnl)}` : '---';
+  const openPositionsText = metrics ? String(metrics.openPositions) : '---';
+
+  const switchButton = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t('Switch to this account')}
+      accessibilityState={{ disabled: isSwitching || !!connectingKey, busy: isSwitching }}
+      style={[styles.connectButton, isSwitching && styles.connectButtonBusy]}
+      onPressIn={() => warmSavedAccountBroker(row)}
+      onPress={() => onConnectSavedAccount(row)}
+      disabled={isSwitching || !!connectingKey}
+      latencyLabel="accounts.saved.switch"
+      unstable_pressDelay={0}
+      hitSlop={6}
+    >
+      {isSwitching ? (
+        <ActivityIndicator size="small" color="#FFFFFF" />
+      ) : (
+        <>
+          <Ionicons name="swap-horizontal" size={14} color="#FFFFFF" />
+          <Text style={styles.connectButtonText}>{t('Switch')}</Text>
+        </>
+      )}
+    </Pressable>
+  );
+
+  return (
+    <Pressable
+      style={[
+        styles.secondaryCard,
+        !isExpanded && styles.secondaryCardCollapsed,
+        isExpanded && styles.secondaryCardExpanded,
+      ]}
+      onPress={() => onToggleExpand(row, isExpanded)}
+      onLongPress={() => onOpenOptions(row)}
+      delayLongPress={400}
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+    >
+      {!!ribbonLabel && (
+        <View style={ribbonStyle}>
+          <Text style={[styles.ribbonRightText, { color: environmentBadge.color }]}>{ribbonLabel}</Text>
+        </View>
+      )}
+
+      <View style={styles.secondaryTopRow}>
+        <View style={styles.secondaryLeft}>
+          <View style={[styles.secondaryAvatar, row.logoUrl && !logoFailed ? { backgroundColor: 'transparent', borderRadius: 10, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
+            <BrokerLogoAvatar
+              logoUri={row.logoUrl}
+              label={serverLabel || row.brokerId}
+              failed={logoFailed}
+              onError={onBrokerLogoError}
+              variant="secondary"
+              styles={styles}
+            />
+          </View>
+
+          <View style={styles.secondaryInfo}>
+            <View style={styles.nameAndBadges}>
+              <Text style={styles.secondaryName} numberOfLines={1}>{accountDisplayName}</Text>
+            </View>
+            <Text style={styles.secondaryMeta} numberOfLines={1}>
+              {row.login} · {serverLabel || row.brokerId}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.secondaryActions}>
+          <Ionicons
+            name={isExpanded ? 'chevron-up' : 'chevron-down'}
+            size={18}
+            color={T.textDimmed}
+          />
+        </View>
+      </View>
+
+      {isExpanded && (
+        <>
+          <View style={styles.balanceSection}>
+            <Text style={styles.balanceLabel}>{t('Balance')}</Text>
+            <Text style={styles.balanceValue}>
+              {balanceText}{' '}
+              {metrics ? <Text style={styles.balanceCurrency}>{metrics.currency}</Text> : null}
+            </Text>
+          </View>
+
+          <View style={styles.metricsGrid}>
+            <View style={styles.metricItem}>
+              <Text style={styles.metricLabel}>{t('Equity')}</Text>
+              <Text style={styles.metricValue}>{equityText}</Text>
+            </View>
+            <View style={styles.metricItem}>
+              <Text style={styles.metricLabel}>{t('Free Margin')}</Text>
+              <Text style={styles.metricValue}>{freeMarginText}</Text>
+            </View>
+            <View style={styles.metricItem}>
+              <Text style={styles.metricLabel}>{t('Leverage')}</Text>
+              <Text style={styles.metricValue}>{leverageText}</Text>
+            </View>
+            <View style={styles.metricItem}>
+              <Text style={styles.metricLabel}>{t('Floating Profit/Loss')}</Text>
+              <Text
+                style={[styles.metricValue, metrics && { color: floatingPnl >= 0 ? T.trading.profit : '#EF4444' }]}
+                numberOfLines={1}
+              >
+                {floatingPnlText}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.detailChipsRow}>
+            <View style={styles.detailChip}>
+              <Ionicons name="key-outline" size={13} color={T.textMuted} />
+              <Text style={styles.detailChipText}>{row.login}</Text>
+            </View>
+            <View style={styles.detailChip}>
+              <Ionicons name="server-outline" size={13} color={T.textMuted} />
+              <Text style={styles.detailChipText}>{serverLabel || row.brokerId}</Text>
+            </View>
+            <View style={styles.detailChip}>
+              <Ionicons name="briefcase-outline" size={13} color={T.textMuted} />
+              <Text style={styles.detailChipText}>{openPositionsText} {t('open')}</Text>
+            </View>
+          </View>
+
+          <View style={styles.activeDivider} />
+
+          <View style={styles.activeFooter}>
+            <View style={styles.statusRow}>
+              <View style={[styles.statusDot, { backgroundColor: isGatewayHealthy ? T.trading.profit : '#94A3B8' }]} />
+              <Text style={styles.statusText}>{t('Gateway')}</Text>
+            </View>
+
+            {switchButton}
+          </View>
+        </>
+      )}
+    </Pressable>
   );
 });
 
@@ -3496,15 +3534,15 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the title,
   successTitle: {
     color: T.text,
-    fontSize: 20,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.semibold,
     marginBottom: 8,
   },
 
   // the message,
   successDesc: {
     color: T.textSub,
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
     textAlign: 'center',
     marginBottom: 24,
     lineHeight: 20,
@@ -3522,8 +3560,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // and its text.
   successBtnText: {
     color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // DELETE POPUP: the box,
@@ -3578,8 +3616,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   deleteEyebrow: {
     flexShrink: 1,
     color: T.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
@@ -3587,8 +3625,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the question,
   deleteTitle: {
     color: T.text,
-    fontSize: 18,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 24,
     marginBottom: 8,
   },
@@ -3607,7 +3645,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the message,
   deleteMessage: {
     color: T.textSub,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     lineHeight: 19,
     marginBottom: 14,
   },
@@ -3645,16 +3683,16 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the account name,
   deleteAccountName: {
     color: T.text,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.medium,
     marginBottom: 3,
   },
 
   // the "login · server" line,
   deleteAccountMeta: {
     color: T.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   // the buttons row,
@@ -3683,8 +3721,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // its text,
   deleteBtnSecondaryText: {
     color: T.text,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // the red "Delete account" button,
@@ -3695,8 +3733,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // and its text.
   deleteBtnPrimaryText: {
     color: '#fff',
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // TRADE NOTIFICATIONS POPUP: the box,
@@ -3720,15 +3758,15 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the title,
   tradeNotifTitle: {
     color: T.text,
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     marginBottom: 12,
   },
 
   // the message,
   tradeNotifMessage: {
     color: T.textSub,
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
     lineHeight: 20,
     marginBottom: 8,
   },
@@ -3752,8 +3790,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // and its text.
   tradeNotifTextBtnLabel: {
     color: T.accent,
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.5,
     textTransform: 'uppercase',
   },
@@ -3773,8 +3811,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the "Accounts" title,
   headerTitle: {
     color: T.text,
-    fontSize: 20,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.medium,
     flex: 1,
     marginLeft: 8,
   },
@@ -3815,6 +3853,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowOpacity: isDark ? 0.08 : 0.06,
     shadowRadius: isDark ? 16 : 8,
     elevation: isDark ? 4 : 1,
+    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
     overflow: 'hidden',
   },
 
@@ -3834,8 +3873,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   // and its text.
   ribbonRightText: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.5,
   },
 
@@ -3853,8 +3892,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   ribbonLeftText: {
     color: '#fff',
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.5,
   },
 
@@ -3880,8 +3919,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the letters when there is no logo,
   avatarText: {
     color: T.accent,
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // the logo image,
@@ -3898,15 +3937,15 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the account name,
   activeName: {
     color: T.text,
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0,
   },
 
   // the broker (company) name,
   activeCompany: {
     color: T.textMuted,
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
     marginTop: 2,
   },
 
@@ -3954,8 +3993,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   demoBadgeActiveText: {
     color: T.trading.profit,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
@@ -3968,8 +4007,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the small label,
   balanceLabel: {
     color: T.textDimmed,
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'uppercase',
     letterSpacing: 0.8,
     marginBottom: 4,
@@ -3978,8 +4017,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the big balance number (all digits have the same width),
   balanceValue: {
     color: T.text,
-    fontSize: 26,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.hero,
+    fontWeight: FONT_WEIGHT.bold,
     letterSpacing: 0,
     fontVariant: ['tabular-nums'] as any,
   },
@@ -3987,8 +4026,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the currency next to it.
   balanceCurrency: {
     color: T.textDimmed,
-    fontSize: 18,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   // The grid of four boxes,
@@ -4013,8 +4052,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // its label,
   metricLabel: {
     color: T.textDimmed,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 3,
@@ -4023,8 +4062,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // its value.
   metricValue: {
     color: T.text,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'] as any,
   },
 
@@ -4053,8 +4092,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   detailChipText: {
     flexShrink: 1,
     color: T.textMuted,
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // The thin divider line.
@@ -4089,8 +4128,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the status text.
   statusText: {
     color: T.textDimmed,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // NOT USED right now: a small separator line.
@@ -4130,8 +4169,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the title text,
   sectionLabel: {
     color: T.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
@@ -4139,8 +4178,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the count bubble.
   sectionCount: {
     color: T.textDimmed,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     backgroundColor: isDark ? raisedBg : 'rgba(0,0,0,0.05)',
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -4163,6 +4202,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowOpacity: isDark ? 0 : 0.04,
     shadowRadius: 20,
     elevation: isDark ? 0 : 4,
+    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
   },
 
   // the look of a closed row,
@@ -4174,6 +4214,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowOpacity: isDark ? 0.08 : 0.06,
     shadowRadius: isDark ? 16 : 8,
     elevation: isDark ? 4 : 1,
+    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
   },
 
   // the left part (logo and text),
@@ -4199,8 +4240,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the letters when there is no logo,
   secondaryAvatarText: {
     color: T.textMuted,
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // the small logo image,
@@ -4231,8 +4272,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // The account name of a row.
   secondaryName: {
     color: T.text,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     flexShrink: 1,
   },
 
@@ -4246,8 +4287,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   tagDemoText: {
     color: T.trading.profit,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
@@ -4260,8 +4301,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   tagContestText: {
     color: T.accent,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
@@ -4274,15 +4315,15 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   tagReadonlyText: {
     color: T.textDimmed,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // The "login · server" line of a row.
   secondaryMeta: {
     color: T.textDimmed,
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 2,
   },
 
@@ -4301,15 +4342,15 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   secondaryBalance: {
     color: T.text,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'] as any,
   },
 
   secondaryCurrency: {
     color: T.textDimmed,
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 1,
   },
 
@@ -4322,6 +4363,7 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     shadowOpacity: isDark ? 0.08 : 0.06,
     shadowRadius: isDark ? 16 : 8,
     elevation: isDark ? 4 : 1,
+    ...(Platform.OS === 'ios' ? { shadowOpacity: 0, shadowRadius: 0 } : {}),
   },
 
   // The top row of a row card.
@@ -4359,8 +4401,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   expandedLabel: {
     color: T.textDimmed,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'uppercase',
     letterSpacing: 0.4,
     marginBottom: 2,
@@ -4368,8 +4410,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   expandedValue: {
     color: T.text,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'] as any,
   },
 
@@ -4393,8 +4435,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   cornerBadgeText: {
     color: '#fff',
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0,
   },
 
@@ -4420,8 +4462,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   expandedBalanceLabel: {
     color: T.textDimmed,
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
     textTransform: 'uppercase',
     letterSpacing: 0.6,
     marginBottom: 2,
@@ -4429,16 +4471,16 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
 
   expandedBalanceValue: {
     color: T.text,
-    fontSize: 20,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0,
     fontVariant: ['tabular-nums'] as any,
   },
 
   expandedBalanceCurrency: {
     color: T.textDimmed,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   expandedFooter: {
@@ -4478,8 +4520,8 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // its text.
   connectButtonText: {
     color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.3,
   },
 
@@ -4498,16 +4540,16 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // the title,
   emptyOtherTitle: {
     color: T.text,
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     marginTop: 4,
   },
 
   // the help text,
   emptyOtherText: {
     color: T.textDimmed,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
     lineHeight: 17,
   },
@@ -4527,16 +4569,16 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
   // its text.
   emptyOtherButtonText: {
     color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.3,
   },
 
   // NOT USED right now: two old styles.
   savedPlaceholderText: {
     color: T.textDimmed,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     lineHeight: 18,
     marginTop: 2,
   },

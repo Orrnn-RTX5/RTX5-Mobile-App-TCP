@@ -76,12 +76,14 @@ const BOTH_SIDES = { buyTrade: true, sellTrade: true, slTpLevels: true } as cons
 const NO_SIDES = { buyTrade: false, sellTrade: false, slTpLevels: false } as const;
 
 // For both buy and sell positions: the entry line is at the exact broker entry price (even
-// though the current price is far away), dashed, colored blue (`tradeOpen`) in profit and red
-// (`sellColor`) in loss regardless of side, and tied to the position id so it can be controlled.
-test('BUY and SELL entry controls use P/L-driven blue (profit) / red (loss) dashed line at exact broker entry', () => {
+// though the current price is far away), dashed, colored blue (`tradeOpen`) for BUY and red
+// (`sellColor`) for SELL, while the live P/L value (`labelValueColor`) is blue in profit and red
+// in loss regardless of trade direction.
+test('BUY lines stay blue and SELL lines stay red while live P/L flips blue (profit) / red (loss)', () => {
   // Custom non-default profit color (#FFA500) is preserved; default dark-canvas sell red upgrades to LIVE_CHART_PNL_COLORS.darkCanvas.loss.
   for (const side of ['buy', 'sell'] as const) {
-    for (const [pnl, expectedColor] of [[3, '#FFA500'], [-3, LIVE_CHART_PNL_COLORS.darkCanvas.loss]] as const) {
+    const expectedSideColor = side === 'sell' ? LIVE_CHART_PNL_COLORS.darkCanvas.loss : '#FFA500';
+    for (const [pnl, expectedPnlColor] of [[3, '#FFA500'], [-3, LIVE_CHART_PNL_COLORS.darkCanvas.loss]] as const) {
       const payload = buildChartOverlayPayload({
         chartSymbol: 'EURUSD', candles, colors: { ...TEST_CHART_COLORS, tradeOpen: '#FFA500' },
         sellColor: '#EF5350', showOnChart: BOTH_SIDES,
@@ -94,16 +96,16 @@ test('BUY and SELL entry controls use P/L-driven blue (profit) / red (loss) dash
 
       const entry = payload.priceLines.find((line) => line.id === 'open-21')!;
       assert.equal(entry.price, 1.123456);
-      assert.equal(entry.color, expectedColor);
+      assert.equal(entry.color, expectedSideColor);
       assert.equal(entry.lineStyle, CHART_LINE_STYLE.Dashed);
       assert.equal(entry.positionControl?.positionId, '21');
-      assert.equal(entry.labelSideColor, expectedColor);
-      assert.equal(entry.labelValueColor, expectedColor);
+      assert.equal(entry.labelSideColor, expectedSideColor);
+      assert.equal(entry.labelValueColor, expectedPnlColor);
     }
   }
 
-  // Light canvas (#FFFFFF) automatically selects high-contrast institutional light-canvas blue & red.
-  for (const [pnl, expectedLightColor] of [[5, LIVE_CHART_PNL_COLORS.lightCanvas.profit], [-5, LIVE_CHART_PNL_COLORS.lightCanvas.loss]] as const) {
+  // Light canvas (#FFFFFF) keeps SELL line red while flipping its P/L value blue in profit and red in loss.
+  for (const [pnl, expectedLightPnlColor] of [[5, LIVE_CHART_PNL_COLORS.lightCanvas.profit], [-5, LIVE_CHART_PNL_COLORS.lightCanvas.loss]] as const) {
     const lightPayload = buildChartOverlayPayload({
       chartSymbol: 'EURUSD',
       candles,
@@ -113,9 +115,9 @@ test('BUY and SELL entry controls use P/L-driven blue (profit) / red (loss) dash
       positions: [{ id: '22', symbol: 'EURUSD', side: 'sell', volume: 0.05, openPrice: 1.12, currentPrice: 1.12, pnl, swap: 0, openTime: '2026-01-01T00:00:00Z' }],
     });
     const entry = lightPayload.priceLines.find((line) => line.id === 'open-22')!;
-    assert.equal(entry.color, expectedLightColor);
-    assert.equal(entry.labelSideColor, expectedLightColor);
-    assert.equal(entry.labelValueColor, expectedLightColor);
+    assert.equal(entry.color, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
+    assert.equal(entry.labelSideColor, LIVE_CHART_PNL_COLORS.lightCanvas.loss);
+    assert.equal(entry.labelValueColor, expectedLightPnlColor);
   }
 });
 
@@ -540,22 +542,22 @@ test('buildChartOverlayPayload updates open position labels from live bid and as
   const valueTextById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueText]));
   const valueColorById = new Map(payload.priceLines.map((line: any) => [line.id, line.labelValueColor]));
 
-  // First buy: (61025.3 - 61000) * 0.01 - 0.01 - 0.02 = +0.223 -> +0.22 USD (profit -> blue).
+  // First buy: (61025.3 - 61000) * 0.01 - 0.01 - 0.02 = +0.223 -> +0.22 USD (BUY line blue, profit blue).
   assert.equal(titleById.get('open-buy-live'), 'BUY 0.01, +0.22 USD');
   assert.equal(colorById.get('open-buy-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(sideTextById.get('open-buy-live'), 'BUY 0.01');
   assert.equal(valueTextById.get('open-buy-live'), '+0.22 USD');
   assert.equal(valueColorById.get('open-buy-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
 
-  // Second buy: (61025.3 - 61030) * 0.01 = -0.047 -> -0.05 USD (loss -> red).
+  // Second buy: (61025.3 - 61030) * 0.01 = -0.047 -> -0.05 USD (BUY line stays blue, loss value red).
   assert.equal(titleById.get('open-buy-loss-live'), 'BUY 0.01, -0.05 USD');
-  assert.equal(colorById.get('open-buy-loss-live'), LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+  assert.equal(colorById.get('open-buy-loss-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   assert.equal(valueTextById.get('open-buy-loss-live'), '-0.05 USD');
   assert.equal(valueColorById.get('open-buy-loss-live'), LIVE_CHART_PNL_COLORS.darkCanvas.loss);
 
-  // Sell (with a broker suffix): (61020 - 60950) * 0.02 = +1.40 USD (profit -> blue).
+  // Sell (with a broker suffix): (61020 - 60950) * 0.02 = +1.40 USD (SELL line stays red, profit value blue).
   assert.equal(titleById.get('open-sell-live'), 'SELL 0.02, +1.40 USD');
-  assert.equal(colorById.get('open-sell-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
+  assert.equal(colorById.get('open-sell-live'), LIVE_CHART_PNL_COLORS.darkCanvas.loss);
   assert.equal(sideTextById.get('open-sell-live'), 'SELL 0.02');
   assert.equal(valueTextById.get('open-sell-live'), '+1.40 USD');
   assert.equal(valueColorById.get('open-sell-live'), LIVE_CHART_PNL_COLORS.darkCanvas.profit);
@@ -655,17 +657,23 @@ test('per-tick open-position patches update only label values and preserve line 
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-buy-tick')?.labelValueText, '-0.10 USD');
   assert.equal(secondPayload.priceLines.find((line) => line.id === 'open-sell-tick')?.labelValueText, '-0.20 USD');
 
-  // Profit flips the entire trade line to professional blue, loss flips the entire trade line to red
-  // for BOTH buy and sell on the dark canvas.
+  // BUY line & side tag stay blue, SELL line & side tag stay red, while the changing P/L value
+  // flips between blue (profit) and red (loss) on BOTH buy and sell lines.
   for (const line of firstPayload.priceLines) {
-    assert.equal(line.color, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
-    assert.equal(line.labelSideColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
+    const expectedSideColor = line.id === 'open-sell-tick'
+      ? LIVE_CHART_PNL_COLORS.darkCanvas.loss
+      : LIVE_CHART_PNL_COLORS.darkCanvas.profit;
+    assert.equal(line.color, expectedSideColor);
+    assert.equal(line.labelSideColor, expectedSideColor);
     assert.equal(line.labelValueColor, LIVE_CHART_PNL_COLORS.darkCanvas.profit);
   }
 
   for (const line of secondPayload.priceLines) {
-    assert.equal(line.color, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
-    assert.equal(line.labelSideColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
+    const expectedSideColor = line.id === 'open-sell-tick'
+      ? LIVE_CHART_PNL_COLORS.darkCanvas.loss
+      : LIVE_CHART_PNL_COLORS.darkCanvas.profit;
+    assert.equal(line.color, expectedSideColor);
+    assert.equal(line.labelSideColor, expectedSideColor);
     assert.equal(line.labelValueColor, LIVE_CHART_PNL_COLORS.darkCanvas.loss);
   }
 

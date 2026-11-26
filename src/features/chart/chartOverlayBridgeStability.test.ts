@@ -773,18 +773,18 @@ test('chart market execution only submits SL and TP that target a new order', ()
     'market payload builder must map selected levels to API price_sl and price_tp fields',
   );
 
-  // A rejected order keeps the detailed error pop-up.
+  // Non-receipt errors still reach the detailed error pop-up, while receipt-backed failures stay inline.
   assertSourceContains(
     chartTradeResultSource,
-    /if \(feedback\.type !== 'success'\) \{[\s\S]*setTradeFeedback\(feedback\);[\s\S]*return;[\s\S]*\}/,
-    'chart rejected market submit must keep the detailed error feedback modal',
+    /if \(feedback\.type !== 'success'\) \{[\s\S]*if \(!suppressConfirmedReceipt\) \{[\s\S]*setTradeFeedback\(feedback\);[\s\S]*\}[\s\S]*return;[\s\S]*\}/,
+    'chart non-receipt errors must keep detailed feedback while suppressing duplicate modals for receipt-backed failures',
   );
 
   // A success shows one receipt (not one per fill when fills stack up) and schedules one combined
   // refresh of closed positions and orders.
   assertSourceContains(
     chartTradeResultSource,
-    /if \(feedback\.type !== 'success'\) \{[\s\S]*setTradeFeedback\(feedback\);[\s\S]*return;[\s\S]*\}[\s\S]*if \(!suppressConfirmedReceipt\) \{[\s\S]*setTradeFeedback\(feedback\);[\s\S]*chartTradeResultRefreshScheduler\.schedule\([\s\S]*Promise\.allSettled\(\[[\s\S]*refetchClosedPositions\(\)[\s\S]*refetchOrders\(\)/,
+    /if \(feedback\.type !== 'success'\) \{[\s\S]*if \(!suppressConfirmedReceipt\) \{[\s\S]*setTradeFeedback\(feedback\);[\s\S]*\}[\s\S]*return;[\s\S]*\}[\s\S]*if \(!suppressConfirmedReceipt\) \{[\s\S]*setTradeFeedback\(feedback\);[\s\S]*chartTradeResultRefreshScheduler\.schedule\([\s\S]*Promise\.allSettled\(\[[\s\S]*refetchClosedPositions\(\)[\s\S]*refetchOrders\(\)/,
     'chart success must suppress duplicate single receipts only for stacked fills and coalesce dependent query refreshes',
   );
 

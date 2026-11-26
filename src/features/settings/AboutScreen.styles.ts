@@ -15,6 +15,7 @@
 
 import { StyleSheet } from 'react-native';
 import { GDark, GLight } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Accent icon colors reused directly by AboutScreen components.
 export const ABOUT_STAR = '#F5B400';
@@ -74,9 +75,9 @@ function buildAboutStyles(isDark = false) {
 
     headerTitle: {
       color: palette.text,
-      fontSize: 20,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 26,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -99,23 +100,23 @@ function buildAboutStyles(isDark = false) {
 
     appName: {
       color: palette.appName,
-      fontSize: 28,
+      fontSize: FONT_SIZE.displaySm,
       lineHeight: 34,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.bold,
       letterSpacing: 0,
       marginTop: 8,
     },
 
     appNameAccent: {
       color: '#E6A51A',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.bold,
     },
 
     buildLabel: {
       color: palette.text,
-      fontSize: 19,
+      fontSize: FONT_SIZE.title,
       lineHeight: 25,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 4,
     },
@@ -143,9 +144,9 @@ function buildAboutStyles(isDark = false) {
       flex: 1,
       minWidth: 0,
       color: palette.text,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 23,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -196,9 +197,9 @@ function buildAboutStyles(isDark = false) {
       flex: 1,
       minWidth: 0,
       color: palette.text,
-      fontSize: 19,
+      fontSize: FONT_SIZE.title,
       lineHeight: 24,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
     },
 
@@ -216,9 +217,9 @@ function buildAboutStyles(isDark = false) {
 
     contactHeaderBadgeText: {
       color: palette.accent,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.5,
     },
 
@@ -284,9 +285,9 @@ function buildAboutStyles(isDark = false) {
 
     contactHeroEyebrow: {
       color: palette.accent,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7,
       textTransform: 'uppercase',
       marginBottom: 2,
@@ -294,9 +295,9 @@ function buildAboutStyles(isDark = false) {
 
     contactHeroTitle: {
       color: palette.textStrong,
-      fontSize: 18,
+      fontSize: FONT_SIZE.title,
       lineHeight: 23,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
     },
 
@@ -313,18 +314,18 @@ function buildAboutStyles(isDark = false) {
 
     contactHeroMeta: {
       color: palette.textMuted,
-      fontSize: 10.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 14,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
 
     contactHeroText: {
       color: palette.textSoft,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 19,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 12,
       paddingTop: 12,
@@ -356,9 +357,9 @@ function buildAboutStyles(isDark = false) {
 
     contactHeroAssuranceText: {
       color: palette.textSoft,
-      fontSize: 10.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 13,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // ── Form field labels and single-line text input cards ───────────────────
@@ -376,9 +377,9 @@ function buildAboutStyles(isDark = false) {
 
     formFieldLabel: {
       color: palette.textSoft,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.6,
       marginBottom: 7,
       textTransform: 'uppercase',
@@ -386,9 +387,9 @@ function buildAboutStyles(isDark = false) {
 
     formFieldLabelInline: {
       color: palette.textSoft,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.6,
       textTransform: 'uppercase',
     },
@@ -404,9 +405,9 @@ function buildAboutStyles(isDark = false) {
 
     formFieldContextBadgeText: {
       color: palette.accent,
-      fontSize: 9.5,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 12,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -447,9 +448,9 @@ function buildAboutStyles(isDark = false) {
       minWidth: 0,
       height: 50,
       color: palette.textStrong,
-      fontSize: 14.5,
+      fontSize: FONT_SIZE.base,
       lineHeight: 20,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       paddingHorizontal: 0,
       paddingVertical: 0,
@@ -457,9 +458,9 @@ function buildAboutStyles(isDark = false) {
 
     formFieldError: {
       color: '#DC2626',
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       marginTop: 6,
     },
@@ -490,17 +491,17 @@ function buildAboutStyles(isDark = false) {
 
     categorySelectValue: {
       color: palette.textStrong,
-      fontSize: 14.5,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
     categorySelectHint: {
       color: palette.textMuted,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 2,
     },
@@ -519,9 +520,9 @@ function buildAboutStyles(isDark = false) {
 
     categoryLockedPillText: {
       color: palette.badgeGoldText,
-      fontSize: 9.5,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 12,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -533,9 +534,9 @@ function buildAboutStyles(isDark = false) {
       borderColor: palette.border,
       backgroundColor: palette.surface,
       color: palette.textStrong,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 19,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       paddingHorizontal: 13,
       paddingTop: 11,
@@ -561,9 +562,9 @@ function buildAboutStyles(isDark = false) {
       flex: 1,
       minWidth: 0,
       color: palette.textSoft,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18.5,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
@@ -606,9 +607,9 @@ function buildAboutStyles(isDark = false) {
 
     privacyText: {
       color: palette.textSoft,
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
@@ -624,9 +625,9 @@ function buildAboutStyles(isDark = false) {
 
     privacyLink: {
       color: palette.accent,
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -652,15 +653,15 @@ function buildAboutStyles(isDark = false) {
 
     inlineCategoryText: {
       color: palette.textStrong,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     inlineCategoryTextSelected: {
       color: palette.accent,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // ── Sticky bottom footer bar and SEND submit button ──────────────────────
@@ -684,9 +685,9 @@ function buildAboutStyles(isDark = false) {
       flex: 1,
       minWidth: 0,
       color: palette.textMuted,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 16,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
@@ -709,9 +710,9 @@ function buildAboutStyles(isDark = false) {
 
     contactSendText: {
       color: palette.textDim,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 18,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.4,
     },
 

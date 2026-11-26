@@ -44,6 +44,7 @@ import { ActionSheet } from '../../ui/components/ActionSheet';
 import type { DemoBrokerOption } from './demoBrokerOptions';
 import { DEFAULT_PHONE_COUNTRY, PHONE_COUNTRIES, phoneCountrySearchDetails } from './phoneCountries';
 import { useAutofillHighlightReset } from './autofillHighlightReset';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 const DEMO_AUTOFILL_FIELDS = ['email', 'password', 'confirmation', 'investorPassword'] as const;
 type DemoAutofillField = (typeof DEMO_AUTOFILL_FIELDS)[number];
@@ -268,7 +269,7 @@ export function DemoAccountScreen(props: Props) {
           <Ionicons name={icon} size={21} color={iconColor} style={styles.inputRowIcon} />
           <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
             {isCredentialField && autofillReset.isFieldShielded(key) ? (
-              <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: 16, fontWeight: '500' }}>
+              <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 0, right: 0, color: T.textMuted, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium }}>
                 {t(placeholder)}
               </Text>
             ) : null}

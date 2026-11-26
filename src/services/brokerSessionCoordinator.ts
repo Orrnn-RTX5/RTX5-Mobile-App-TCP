@@ -719,8 +719,30 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
     // Legacy versions lowercased IDs. Migrate only a unique directory identity
     // whose endpoints still match; stored addresses cannot authorize routing.
     // Step 3: Revalidate the stored broker and endpoints against the live broker directory.
+    // After an iOS Jetsam cold relaunch, the embedded local Go TCP bridge may still be
+    // warming its loopback listener/upstream tunnel for a few hundred milliseconds.
+    // Retry transient network/directory fetch failures before failing closed so the user
+    // is not logged out unnecessarily on cold relaunch.
     try {
-      const directory = await getBrokerDirectoryForBroker(manifest.brokerId);
+      const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [400, 1200] as const;
+      let directory: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>> | null = null;
+      let lastDirectoryError: unknown = null;
+      for (let attempt = 0; attempt <= DIRECTORY_RESTORE_RETRY_DELAYS_MS.length; attempt++) {
+        try {
+          directory = await getBrokerDirectoryForBroker(manifest.brokerId);
+          break;
+        } catch (err) {
+          lastDirectoryError = err;
+          if (attempt < DIRECTORY_RESTORE_RETRY_DELAYS_MS.length) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, DIRECTORY_RESTORE_RETRY_DELAYS_MS[attempt]);
+            });
+          }
+        }
+      }
+      if (!directory) {
+        throw lastDirectoryError ?? new Error('Broker directory unavailable during session restore.');
+      }
       const matches = directory.selectableServers.filter(row => {
         if (row.broker_id.toLowerCase() !== manifest!.brokerId.toLowerCase()) return false;
         try { const verified = createPublicBrokerContext(row); return verified.apiBase === manifest!.apiBase && verified.feedWsBase === manifest!.feedWsBase && verified.feedStatusUrl === manifest!.feedStatusUrl; } catch { return false; }

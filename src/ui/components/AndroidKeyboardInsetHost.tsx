@@ -29,7 +29,7 @@ import {
   useEffect,
   useMemo,
 } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
   KeyboardState,
   runOnJS,
@@ -304,9 +304,47 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
   );
 }
 
+function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
+  useEffect(() => {
+    const showSub = Keyboard.addListener('keyboardWillShow', () => {
+      pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
+    });
+    const didShowSub = Keyboard.addListener('keyboardDidShow', () => {
+      resumeAndroidKeyboardGlideLiveWork();
+    });
+    const hideSub = Keyboard.addListener('keyboardWillHide', () => {
+      pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
+    });
+    const didHideSub = Keyboard.addListener('keyboardDidHide', () => {
+      resumeAndroidKeyboardGlideLiveWork();
+    });
+
+    return () => {
+      showSub.remove();
+      didShowSub.remove();
+      hideSub.remove();
+      didHideSub.remove();
+      resumeAndroidKeyboardGlideLiveWork();
+    };
+  }, []);
+
+  return <View style={styles.host}>{children}</View>;
+}
+
 export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
   if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
     return <>{children}</>;
+  }
+
+  // On iOS, avoid mounting Reanimated's `useAnimatedKeyboard()` + root
+  // `<Animated.View>` wrapper (root `paddingBottom` was always 0 on iOS).
+  // Keep lightweight native keyboard-glide live-tick pausing via `Keyboard`.
+  if (Platform.OS === 'ios') {
+    return (
+      <AndroidKeyboardInsetHostIos>
+        {children}
+      </AndroidKeyboardInsetHostIos>
+    );
   }
 
   return (
@@ -316,30 +354,17 @@ export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
   );
 }
 
-/**
- * Pure GPU-compositor lift wrapper for the bottom tab bar on Android while the
- * Chart footer lot editor is active. Translating only the tab bar (instead of
- * animating root `paddingBottom`) avoids 5-tab Fabric shadow-tree re-layouts.
- * Only `transform` lives inside `useAnimatedStyle`, and an opaque theme-matched
- * skirt below the tab bar prevents chart content from ever peeking through a
- * sub-frame gap above Gboard (matching MT5's solid lower backdrop).
- */
-export const AndroidAnimatedTabBarLift = memo(function AndroidAnimatedTabBarLift({
+const AndroidAnimatedTabBarLiftInner = memo(function AndroidAnimatedTabBarLiftInner({
+  keyboardSync,
   children,
-}: PropsWithChildren) {
-  const keyboardSync = useAndroidChartFooterLotKeyboardSync();
+}: PropsWithChildren<{ keyboardSync: AndroidChartFooterLotKeyboardSync }>) {
   const themeMode = useThemeMode();
-  const fallbackZero = useSharedValue(0);
-  const lift = keyboardSync?.lift ?? fallbackZero;
-  const translateMode = keyboardSync?.chartFooterLotTranslateMode ?? fallbackZero;
+  const lift = keyboardSync.lift;
+  const translateMode = keyboardSync.chartFooterLotTranslateMode;
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateMode.value === 1 ? -lift.value : 0 }],
   }));
-
-  if (Platform.OS !== 'android' || !keyboardSync) {
-    return <>{children}</>;
-  }
 
   const skirtBackgroundColor = themeMode === 'dark' ? GDark.bg : '#ffffff';
 
@@ -354,6 +379,30 @@ export const AndroidAnimatedTabBarLift = memo(function AndroidAnimatedTabBarLift
         ]}
       />
     </Animated.View>
+  );
+});
+
+/**
+ * Pure GPU-compositor lift wrapper for the bottom tab bar on Android while the
+ * Chart footer lot editor is active. Translating only the tab bar (instead of
+ * animating root `paddingBottom`) avoids 5-tab Fabric shadow-tree re-layouts.
+ * Only `transform` lives inside `useAnimatedStyle`, and an opaque theme-matched
+ * skirt below the tab bar prevents chart content from ever peeking through a
+ * sub-frame gap above Gboard (matching MT5's solid lower backdrop).
+ */
+export const AndroidAnimatedTabBarLift = memo(function AndroidAnimatedTabBarLift({
+  children,
+}: PropsWithChildren) {
+  const keyboardSync = useAndroidChartFooterLotKeyboardSync();
+
+  if (Platform.OS !== 'android' || !keyboardSync) {
+    return <>{children}</>;
+  }
+
+  return (
+    <AndroidAnimatedTabBarLiftInner keyboardSync={keyboardSync}>
+      {children}
+    </AndroidAnimatedTabBarLiftInner>
   );
 });
 

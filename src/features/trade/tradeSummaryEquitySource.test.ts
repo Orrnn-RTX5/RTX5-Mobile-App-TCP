@@ -98,16 +98,24 @@ test('trade pins its hero when space permits and scrolls account details and pos
   assert.match(details, /s\.summaryDetailsCard[\s\S]*s\.positionsHeader/);
   assert.match(details, /latencyLabel="trade\.bulk\.open"[\s\S]*activateOnTouchStart/);
 
-  // It renders from the FlatList header, and the list is still threaded through
+  // It renders from the FlatList header (memoized), and the list is still threaded through
   // TradeSummaryHeader so the pinned hero stays its earlier sibling in the tree.
-  assert.match(tradeScreenSource, /ListHeaderComponent=\{\s*<TradeSummaryDetailsHeader/);
+  assert.match(tradeScreenSource, /const tradeListHeaderComponent = useMemo\(\s*\(\) => \(\s*<TradeSummaryDetailsHeader/);
+  assert.match(tradeScreenSource, /ListHeaderComponent=\{tradeListHeaderComponent\}/);
   assert.match(tradeScreenSource, /<TradeSummaryHeader[\s\S]*active=\{tradeLiveActive\}/);
-  assert.match(tradeScreenSource, /shouldScrollTradingSummary\(useResponsiveLayout\(\)\)/);
-  assert.match(tradeScreenSource, /<TradeSummaryHeader[^>]*scrollSummary=\{scrollSummary\}/);
-  assert.match(tradeScreenSource, /<TradeSummaryDetailsHeader[^>]*scrollSummary=\{scrollSummary\}/);
+  assert.match(tradeScreenSource, /const scrollSummary = shouldScrollTradingSummary\(useResponsiveLayout\(\)\);/);
+  assert.match(tradeScreenSource, /const isIosStickyHero = Platform\.OS === 'ios' && !scrollSummary;/);
+  assert.match(tradeScreenSource, /<TradeSummaryHeader[\s\S]*scrollSummary=\{scrollSummary\}/);
+  assert.match(tradeScreenSource, /<TradeSummaryDetailsHeader[\s\S]*scrollSummary=\{scrollSummary\}/);
+  assert.match(tradeScreenSource, /Animated\.event\(\s*\[\{ nativeEvent: \{ contentOffset: \{ y: iosScrollY \} \} \}\],\s*\{ useNativeDriver: true \}/);
+  assert.match(tradeScreenSource, /iosScrollY\.interpolate\(\{\s*inputRange: \[-1000, 0, 1\],\s*outputRange: \[1000, 0, 0\],\s*extrapolateLeft: 'extend',\s*extrapolateRight: 'clamp'/);
+  assert.match(tradeScreenSource, /<Animated\.FlatList[\s\S]*scrollEventThrottle=\{1\}[\s\S]*onScroll=\{iosHeroScrollEvent\}/);
+  assert.match(summarySource, /if \(iosStickyHero && !scrollSummary\)/);
+  assert.match(summarySource, /s\.iosStickyHeroOverlay/);
   assert.match(summarySource, /\{!scrollSummary \? <TradeFloatingSummaryHeader/);
   assert.match(details, /\{scrollSummary \? <TradeFloatingSummaryHeader/);
   assert.match(details, /scrollSummary && s\.summaryDetailsCardScrolling/);
+  assert.match(details, /useIosStickySpacer && s\.summaryDetailsCardIosSticky/);
   assert.ok(
     tradeScreenSource.indexOf('<TradeSummaryHeader') < tradeScreenSource.indexOf('<FlatList'),
     'the pinned hero must still precede the positions FlatList',

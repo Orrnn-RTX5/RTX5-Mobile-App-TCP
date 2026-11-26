@@ -71,11 +71,13 @@
 import { allowLocalChartNavigation, parseChartBridgeMessage } from '../chartWebViewBoundary';
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../../utils/backendPrice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { Platform, View } from 'react-native';
+import { WebView, type WebViewProps } from 'react-native-webview';
 import { useLiveCandles } from '../../../domain/candles/hooks/useLiveCandles';
 import { ChartColorsConfig, ChartDisplaySettings } from '../../../state/userPreferences';
 import { useInstrumentMeta } from '../../../query/instruments';
+import { useAppForeground } from '../../../hooks/useAppForeground';
+import { isIosScrollPaused } from '../../../utils/iosScrollPauseState';
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../../dev/devRefreshKey';
 import {
@@ -137,11 +139,30 @@ import {
   type ChartWindowPaneGesture,
 } from '../chartWindowRadialMenu';
 
+// Strictly iOS WKWebView props. Passing a string `dataDetectorTypes` prop on Android
+// Fabric crashes `RNCWebViewManagerDelegate.setProperty` with a fatal
+// `ClassCastException: java.lang.String cannot be cast to com.facebook.react.bridge.ReadableArray`
+// because `WebView.android.js` forwards unknown props straight to `RNCWebView` without
+// normalizing strings into arrays like `WebView.ios.tsx` does.
+const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
+  Platform.OS === 'ios'
+    ? {
+        allowsLinkPreview: false,
+        textInteractionEnabled: false,
+        dataDetectorTypes: ['none'],
+      }
+    : undefined;
+
 
 // The whole HTML page loaded into the WebView, with its script. See the map in the file header.
-// Values written with a dollar sign and braces are filled in once when the app starts (the
-// libraries and the constants), not on every render.
-const CH_HTML = `
+// Built lazily on first preview mount so importing the module does not pin a ~550KB HTML
+// string in RAM before a split chart or settings preview is ever opened.
+let cachedPreviewHtml: string | null = null;
+function getPreviewHtml(): string {
+  if (cachedPreviewHtml !== null) {
+    return cachedPreviewHtml;
+  }
+  cachedPreviewHtml = `
 <!DOCTYPE html>
 <html>
 <head>
@@ -153,8 +174,9 @@ const CH_HTML = `
     <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; touch-action: none !important; user-select: none; -webkit-user-select: none; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; touch-action: none !important; user-select: none; -webkit-user-select: none; }
-      #chart { position: relative; width: 100%; height: 100%; touch-action: none !important; user-select: none; -webkit-user-select: none; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: none !important; user-select: none; -webkit-user-select: none; }
+      #chart { position: relative; width: 100%; height: 100%; touch-action: none !important; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+      #chart, #chart canvas { -webkit-touch-callout: none; }
     </style>
 </head>
 <body>
@@ -167,6 +189,8 @@ const CH_HTML = `
       var volumeSeries = null;
       var previewDrawingManager = null;
       var priceLinesArr = [];
+      var priceLineEntries = [];
+      var previewLastValueVisible = null;
       var chartHost = document.getElementById('chart');
       window._displaySettings = {};
       window._customColors = {};
@@ -388,6 +412,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           try { series.removePriceLine(priceLine); } catch (_error) {}
         });
         priceLinesArr = [];
+        priceLineEntries = [];
       }
 
       function ensurePreviewDrawingManager() {
@@ -480,6 +505,8 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           series = null;
           volumeSeries = null;
           priceLinesArr = [];
+          priceLineEntries = [];
+          previewLastValueVisible = null;
           lastChartHostWidth = 0;
           lastChartHostHeight = 0;
           window._lastChartData = [];
@@ -855,9 +882,6 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           if (typeof schedulePreviewRightPriceAxisRefresh === 'function') {
             schedulePreviewRightPriceAxisRefresh();
           }
-          if (typeof schedulePreviewAxisDividersRefresh === 'function') {
-            schedulePreviewAxisDividersRefresh();
-          }
           if (typeof schedulePreviewTradeOverlayRefresh === 'function') {
             schedulePreviewTradeOverlayRefresh();
           }
@@ -868,32 +892,119 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         try {
           if (!acceptPreviewDataContext(dataContextKey, dataGeneration)) return;
           if (!series) return;
-          resetPriceLines();
+          var incomingLines = Array.isArray(lines) ? lines : [];
           if (typeof setPreviewTradeOverlayLines === 'function') {
             setPreviewTradeOverlayLines(lines || []);
           }
-          (lines || []).forEach(function(line) {
-            try {
-              if (
-                typeof isPreviewTradeOverlayLine === 'function' &&
-                isPreviewTradeOverlayLine(line)
-              ) return;
-              var priceLine = series.createPriceLine({
-                price: line.price,
-                color: line.color,
-                lineWidth: line.lineWidth || 1,
-                lineStyle: line.lineStyle !== undefined ? line.lineStyle : LightweightCharts.LineStyle.Solid,
-                axisLabelVisible:
-                  line.axisLabelVisible !== false &&
-                  !(line.role === 'live' && previewCountdownActive),
-                title: line.title || '',
-              });
-              priceLinesArr.push(priceLine);
-            } catch (_error) {}
+          var nativeLines = [];
+          incomingLines.forEach(function(line) {
+            if (
+              typeof isPreviewTradeOverlayLine === 'function' &&
+              isPreviewTradeOverlayLine(line)
+            ) return;
+            nativeLines.push(line);
           });
-          try {
-            series.applyOptions({ lastValueVisible: (lines || []).length === 0 });
-          } catch (_error) {}
+
+          // Fast path: update existing native price line(s) in place via applyOptions
+          // instead of tearing down and recreating every line on every live quote tick.
+          var canUpdateInPlace = nativeLines.length === priceLineEntries.length;
+          if (canUpdateInPlace) {
+            for (var checkIdx = 0; checkIdx < nativeLines.length; checkIdx += 1) {
+              var nextLineKey = String(nativeLines[checkIdx].id || nativeLines[checkIdx].role || checkIdx);
+              if (!priceLineEntries[checkIdx] || priceLineEntries[checkIdx].key !== nextLineKey) {
+                canUpdateInPlace = false;
+                break;
+              }
+            }
+          }
+
+          if (canUpdateInPlace) {
+            for (var updateIdx = 0; updateIdx < nativeLines.length; updateIdx += 1) {
+              var updateLine = nativeLines[updateIdx];
+              var entry = priceLineEntries[updateIdx];
+              var nextAxisLabelVisible =
+                updateLine.axisLabelVisible !== false &&
+                !(updateLine.role === 'live' && previewCountdownActive);
+              var nextLineStyle =
+                updateLine.lineStyle !== undefined
+                  ? updateLine.lineStyle
+                  : LightweightCharts.LineStyle.Solid;
+              var nextLineWidth = updateLine.lineWidth || 1;
+              var nextTitle = updateLine.title || '';
+              if (
+                entry.price !== updateLine.price ||
+                entry.color !== updateLine.color ||
+                entry.lineWidth !== nextLineWidth ||
+                entry.lineStyle !== nextLineStyle ||
+                entry.axisLabelVisible !== nextAxisLabelVisible ||
+                entry.title !== nextTitle
+              ) {
+                try {
+                  entry.api.applyOptions({
+                    price: updateLine.price,
+                    color: updateLine.color,
+                    lineWidth: nextLineWidth,
+                    lineStyle: nextLineStyle,
+                    axisLabelVisible: nextAxisLabelVisible,
+                    title: nextTitle,
+                  });
+                  entry.price = updateLine.price;
+                  entry.color = updateLine.color;
+                  entry.lineWidth = nextLineWidth;
+                  entry.lineStyle = nextLineStyle;
+                  entry.axisLabelVisible = nextAxisLabelVisible;
+                  entry.title = nextTitle;
+                } catch (_applyErr) {
+                  canUpdateInPlace = false;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (!canUpdateInPlace) {
+            resetPriceLines();
+            nativeLines.forEach(function(line, lineIndex) {
+              try {
+                var axisLabelVisible =
+                  line.axisLabelVisible !== false &&
+                  !(line.role === 'live' && previewCountdownActive);
+                var lineWidth = line.lineWidth || 1;
+                var lineStyle =
+                  line.lineStyle !== undefined
+                    ? line.lineStyle
+                    : LightweightCharts.LineStyle.Solid;
+                var title = line.title || '';
+                var priceLine = series.createPriceLine({
+                  price: line.price,
+                  color: line.color,
+                  lineWidth: lineWidth,
+                  lineStyle: lineStyle,
+                  axisLabelVisible: axisLabelVisible,
+                  title: title,
+                });
+                priceLinesArr.push(priceLine);
+                priceLineEntries.push({
+                  key: String(line.id || line.role || lineIndex),
+                  api: priceLine,
+                  price: line.price,
+                  color: line.color,
+                  lineWidth: lineWidth,
+                  lineStyle: lineStyle,
+                  axisLabelVisible: axisLabelVisible,
+                  title: title,
+                });
+              } catch (_error) {}
+            });
+          }
+
+          var nextLastValueVisible = incomingLines.length === 0;
+          if (previewLastValueVisible !== nextLastValueVisible) {
+            previewLastValueVisible = nextLastValueVisible;
+            try {
+              series.applyOptions({ lastValueVisible: nextLastValueVisible });
+            } catch (_error) {}
+          }
           renderPreviewLivePriceBadge();
         } catch (_error) {}
       }
@@ -954,35 +1065,84 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           dataGeneration: dataGeneration
         }));
       }
-      chartHost.addEventListener('touchstart', function(event) {
-        var touch = event.touches && event.touches.length === 1 ? event.touches[0] : null;
-        if (
-          touch &&
-          typeof shouldSuppressPreviewPaneTap === 'function' &&
-          shouldSuppressPreviewPaneTap(touch.clientX, touch.clientY)
-        ) {
+      if (typeof window.PointerEvent === 'function') {
+        chartHost.addEventListener('pointerdown', function(event) {
+          if (event.isPrimary === false) {
+            paneTouchStart = null;
+            return;
+          }
+          if (typeof event.button === 'number' && event.button > 0) {
+            paneTouchStart = null;
+            return;
+          }
+          if (
+            typeof shouldSuppressPreviewPaneTap === 'function' &&
+            shouldSuppressPreviewPaneTap(event.clientX, event.clientY)
+          ) {
+            paneTouchStart = null;
+            return;
+          }
+          paneTouchStart = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            at: Date.now()
+          };
+        }, { capture: true, passive: true });
+        chartHost.addEventListener('pointerup', function(event) {
+          if (!paneTouchStart) return;
+          if (paneTouchStart.pointerId !== undefined && event.pointerId !== paneTouchStart.pointerId) {
+            return;
+          }
+          var start = paneTouchStart;
           paneTouchStart = null;
-          return;
-        }
-        paneTouchStart = touch ? { x: touch.clientX, y: touch.clientY, at: Date.now() } : null;
-      }, { capture: true, passive: true });
-      chartHost.addEventListener('touchend', function(event) {
-        if (!paneTouchStart) return;
-        var touch = event.changedTouches && event.changedTouches[0];
-        var start = paneTouchStart;
-        paneTouchStart = null;
-        if (!touch) return;
-        if (
-          typeof shouldSuppressPreviewPaneTap === 'function' &&
-          shouldSuppressPreviewPaneTap(touch.clientX, touch.clientY)
-        ) {
-          return;
-        }
-        var moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
-        if (moved <= 14 && Date.now() - start.at <= 450) {
-          emitPaneTap(touch.clientX, touch.clientY);
-        }
-      }, { capture: true, passive: true });
+          if (
+            typeof shouldSuppressPreviewPaneTap === 'function' &&
+            shouldSuppressPreviewPaneTap(event.clientX, event.clientY)
+          ) {
+            return;
+          }
+          var moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+          if (moved <= 14 && Date.now() - start.at <= 450) {
+            emitPaneTap(event.clientX, event.clientY);
+          }
+        }, { capture: true, passive: true });
+        chartHost.addEventListener('pointercancel', function(event) {
+          if (paneTouchStart && (paneTouchStart.pointerId === undefined || event.pointerId === paneTouchStart.pointerId)) {
+            paneTouchStart = null;
+          }
+        }, { capture: true, passive: true });
+      } else {
+        chartHost.addEventListener('touchstart', function(event) {
+          var touch = event.touches && event.touches.length === 1 ? event.touches[0] : null;
+          if (
+            touch &&
+            typeof shouldSuppressPreviewPaneTap === 'function' &&
+            shouldSuppressPreviewPaneTap(touch.clientX, touch.clientY)
+          ) {
+            paneTouchStart = null;
+            return;
+          }
+          paneTouchStart = touch ? { x: touch.clientX, y: touch.clientY, at: Date.now() } : null;
+        }, { capture: true, passive: true });
+        chartHost.addEventListener('touchend', function(event) {
+          if (!paneTouchStart) return;
+          var touch = event.changedTouches && event.changedTouches[0];
+          var start = paneTouchStart;
+          paneTouchStart = null;
+          if (!touch) return;
+          if (
+            typeof shouldSuppressPreviewPaneTap === 'function' &&
+            shouldSuppressPreviewPaneTap(touch.clientX, touch.clientY)
+          ) {
+            return;
+          }
+          var moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+          if (moved <= 14 && Date.now() - start.at <= 450) {
+            emitPaneTap(touch.clientX, touch.clientY);
+          }
+        }, { capture: true, passive: true });
+      }
 
       window.setPreviewCandleCountdown = setPreviewCandleCountdown;
 
@@ -991,12 +1151,14 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 </body>
 </html>
 `;
+  return cachedPreviewHtml;
+}
 
 // A key for the WebView. During development it changes when the HTML text changes, so a code
 // reload also reloads the page; in release builds it stays fixed.
 const PREVIEW_DEV_SOURCE_KEY = getDevRefreshKey(
   'chart-preview-webview',
-  typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
+  typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(getPreviewHtml()) : '',
 );
 
 // How long a single tap waits (in ms) for a possible second tap before it counts as a single tap.
@@ -1118,6 +1280,13 @@ export default function LiveChartPreviewNative({
   // useState = a value the screen remembers; changing it redraws. Here: has the page said READY?
   const [webViewReady, setWebViewReady] = useState(false);
 
+  // Remount generation incremented ONLY when iOS/Android terminates the WebView content process.
+  // On iOS WKWebView loaded via `source={{ html, baseUrl: 'about:blank' }}`, calling `reload()`
+  // reloads an empty `about:blank` forever; remounting cleanly re-injects the inline HTML.
+  const [webViewGeneration, setWebViewGeneration] = useState(0);
+  const pendingProcessRecoveryRef = useRef(false);
+  const previewSource = useMemo(() => ({ html: getPreviewHtml(), baseUrl: 'about:blank' }), []);
+
   // Which account is logged in (a key) and its query session.
   const brokerCredentialScopeKey = useActiveBrokerCredentialScopeKey();
   const activeBrokerQuerySession = useActiveBrokerQuerySession();
@@ -1128,6 +1297,12 @@ export default function LiveChartPreviewNative({
     `${brokerCredentialScopeKey}:${normalizeSymbol(symbol)}:${normalizeTimeframeStrict(timeframe) ?? timeframe}`
   ), [brokerCredentialScopeKey, symbol, timeframe]);
 
+  // Pause all subscriptions, timers, and WebView injections while the app is backgrounded.
+  const appForeground = useAppForeground();
+  const runtimeActive = active && appForeground;
+  const runtimeActiveRef = useRef(runtimeActive);
+  runtimeActiveRef.current = runtimeActive;
+
   // Live candles for this symbol and timeframe (handed over at most every commitIntervalMs),
   // whether history arrived, loading state, and a function to load older candles.
   const {
@@ -1135,11 +1310,11 @@ export default function LiveChartPreviewNative({
     hasHistoryCandles,
     loading: historyLoading,
     paginate,
-  } = useLiveCandles(symbol, timeframe, active, commitIntervalMs);
+  } = useLiveCandles(symbol, timeframe, runtimeActive, commitIntervalMs);
 
   // For the area chart: how many bars to show. The hook loads more history once when needed.
   const areaVisibleBarTarget = useAreaChartHistoryExpansion({
-    active,
+    active: runtimeActive,
     chartType,
     symbol,
     timeframe,
@@ -1152,12 +1327,12 @@ export default function LiveChartPreviewNative({
   });
 
   // The live quote: from our own subscription, or from the caller when it manages quotes itself.
-  const liveQuotes = useMarketData([symbol], active && manageQuoteSubscription);
+  const liveQuotes = useMarketData([symbol], runtimeActive && manageQuoteSubscription);
   const liveQuote = manageQuoteSubscription ? liveQuotes[symbol] : liveQuoteOverride;
 
   // Symbol details (digits, point, tick size), whether the quote's digits came from the server,
   // and whether a real live quote exists.
-  const { data: instrumentMeta } = useInstrumentMeta(symbol, active);
+  const { data: instrumentMeta } = useInstrumentMeta(symbol, runtimeActive);
   const liveQuoteDigitsSource = (liveQuote as { digitsSource?: string } | undefined)?.digitsSource;
   const hasLivePreviewQuote = hasLiveQuoteFeedData(liveQuote);
 
@@ -1174,6 +1349,14 @@ export default function LiveChartPreviewNative({
   // Text "fingerprints" of what the page shows now (look, data), used to send only what changed.
   const chartSignatureRef = useRef('');
   const lastRenderedDataSignatureRef = useRef('');
+  const lastSentPreviewDataMetaRef = useRef<{
+    contextKey: string;
+    generation: number;
+    chartType: PreviewChartType;
+    length: number;
+    firstTime: number | null;
+    lastTime: number | null;
+  } | null>(null);
 
   // The current data context and its generation number.
   const previewBridgeContextRef = useRef({
@@ -1191,6 +1374,7 @@ export default function LiveChartPreviewNative({
 
     chartSignatureRef.current = '';
     lastRenderedDataSignatureRef.current = '';
+    lastSentPreviewDataMetaRef.current = null;
   }
 
   // The generation number sent with every command.
@@ -1533,16 +1717,29 @@ export default function LiveChartPreviewNative({
     structuralSignatureRef.current = '';
     drawingSignatureRef.current = '';
     lastRenderedDataSignatureRef.current = '';
+    lastSentPreviewDataMetaRef.current = null;
     lastPreviewLinePriceRef.current = null;
     lastPreviewLineDirectionRef.current = 'up';
   }, [clearPendingPaneSingleTap]);
 
-  // The WebView's browser process died (the system can kill it to free memory): reset and reload
-  // the page. It will say READY again and get a fresh chart.
+  // The WebView's browser process died (the system can kill it to free memory): reset and remount
+  // the WebView cleanly (deferred until foreground/active so background memory pressure never
+  // triggers a remount loop, and avoiding `reload()` which reloads empty `about:blank` on iOS).
   const recoverWebViewProcess = useCallback(() => {
     resetWebViewBridgeState();
-    webViewRef.current?.reload();
+    if (!runtimeActiveRef.current) {
+      pendingProcessRecoveryRef.current = true;
+      return;
+    }
+    pendingProcessRecoveryRef.current = false;
+    setWebViewGeneration((generation) => generation + 1);
   }, [resetWebViewBridgeState]);
+
+  useEffect(() => {
+    if (!runtimeActive || !pendingProcessRecoveryRef.current) return;
+    pendingProcessRecoveryRef.current = false;
+    setWebViewGeneration((generation) => generation + 1);
+  }, [runtimeActive]);
 
   // A tap arrived: wait a short time; if no double tap comes, report it as a single tap.
   const schedulePaneSingleTap = useCallback((gesture: ChartWindowPaneGesture) => {
@@ -1578,8 +1775,8 @@ export default function LiveChartPreviewNative({
 
   // Main sync with the page: decides between a full rebuild, a recolor and a data update.
   useEffect(() => {
-    // The page is not ready yet: wait.
-    if (!webViewReady || !webViewRef.current) return;
+    // The page is not ready yet or the app is backgrounded: wait.
+    if (!runtimeActive || !webViewReady || !webViewRef.current) return;
 
     // A full rebuild is needed when the structure changed; a recolor when only the look changed.
     const shouldInit = structuralSignatureRef.current !== structuralSignature;
@@ -1604,6 +1801,14 @@ export default function LiveChartPreviewNative({
       chartSignatureRef.current = chartSignature;
       drawingSignatureRef.current = drawingSignature;
       lastRenderedDataSignatureRef.current = previewDataSignature;
+      lastSentPreviewDataMetaRef.current = {
+        contextKey: previewDataContextKey,
+        generation: previewDataGeneration,
+        chartType,
+        length: mappedPreviewData.length,
+        firstTime: mappedPreviewData.length > 0 ? Number(mappedPreviewData[0]?.time) : null,
+        lastTime: mappedPreviewData.length > 0 ? Number(mappedPreviewData[mappedPreviewData.length - 1]?.time) : null,
+      };
 
       return;
     }
@@ -1618,16 +1823,70 @@ export default function LiveChartPreviewNative({
       chartSignatureRef.current = chartSignature;
     }
 
-    // The data changed: send the new data. The page itself decides between a fast tail update and
-    // a full replace.
+    // The data changed: when only the latest candle updated (or 1 new candle appended) on the
+    // same context, inject a tiny updateTick payload instead of serializing the entire history.
     if (lastRenderedDataSignatureRef.current !== previewDataSignature) {
-      webViewRef.current.injectJavaScript(
-        `updateChartData(${JSON.stringify(mappedPreviewData)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}, false); true;`,
-      );
+      const prevMeta = lastSentPreviewDataMetaRef.current;
+      const nextLength = mappedPreviewData.length;
+      const nextFirstTime = nextLength > 0 ? Number(mappedPreviewData[0]?.time) : null;
+      const nextLastBar = nextLength > 0 ? mappedPreviewData[nextLength - 1] : null;
+      const nextLastTime = nextLastBar ? Number(nextLastBar.time) : null;
+      const nextPrevBar = nextLength >= 2 ? mappedPreviewData[nextLength - 2] : null;
+      const nextPrevLastTime = nextPrevBar ? Number(nextPrevBar.time) : null;
+
+      const isSameTailUpdate =
+        chartType !== 'renko' &&
+        prevMeta !== null &&
+        prevMeta.contextKey === previewDataContextKey &&
+        prevMeta.generation === previewDataGeneration &&
+        prevMeta.chartType === chartType &&
+        prevMeta.length > 0 &&
+        prevMeta.firstTime !== null &&
+        prevMeta.firstTime === nextFirstTime &&
+        nextLastBar !== null &&
+        nextLength === prevMeta.length &&
+        prevMeta.lastTime === nextLastTime;
+
+      const isSingleAppendUpdate =
+        chartType !== 'renko' &&
+        prevMeta !== null &&
+        prevMeta.contextKey === previewDataContextKey &&
+        prevMeta.generation === previewDataGeneration &&
+        prevMeta.chartType === chartType &&
+        prevMeta.length > 0 &&
+        prevMeta.firstTime !== null &&
+        prevMeta.firstTime === nextFirstTime &&
+        nextLastBar !== null &&
+        nextPrevBar !== null &&
+        nextLength === prevMeta.length + 1 &&
+        prevMeta.lastTime === nextPrevLastTime;
+
+      if (isSameTailUpdate) {
+        webViewRef.current.injectJavaScript(
+          `if (typeof updateTick === 'function') updateTick(${JSON.stringify(nextLastBar)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); true;`,
+        );
+      } else if (isSingleAppendUpdate) {
+        webViewRef.current.injectJavaScript(
+          `if (typeof updateTick === 'function') { updateTick(${JSON.stringify(nextPrevBar)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); updateTick(${JSON.stringify(nextLastBar)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}); } true;`,
+        );
+      } else {
+        webViewRef.current.injectJavaScript(
+          `updateChartData(${JSON.stringify(mappedPreviewData)}, ${JSON.stringify(previewDataContextKey)}, ${previewDataGeneration}, false); true;`,
+        );
+      }
 
       lastRenderedDataSignatureRef.current = previewDataSignature;
+      lastSentPreviewDataMetaRef.current = {
+        contextKey: previewDataContextKey,
+        generation: previewDataGeneration,
+        chartType,
+        length: nextLength,
+        firstTime: nextFirstTime,
+        lastTime: nextLastTime,
+      };
     }
   }, [
+    runtimeActive,
     webViewReady,
     previewCandles,
     mappedPreviewData,
@@ -1652,7 +1911,7 @@ export default function LiveChartPreviewNative({
 
   // Send the window's drawings when they, their hidden state or their label setting change.
   useEffect(() => {
-    if (!webViewReady || !webViewRef.current) return;
+    if (!runtimeActive || !webViewReady || !webViewRef.current) return;
     const signature = JSON.stringify([
       drawings,
       drawingsHidden,
@@ -1673,6 +1932,7 @@ export default function LiveChartPreviewNative({
     drawingsHidden,
     previewDataContextKey,
     previewDataGeneration,
+    runtimeActive,
     showObjectDescriptions,
     webViewReady,
   ]);
@@ -1681,7 +1941,8 @@ export default function LiveChartPreviewNative({
   // is sent once.
   useEffect(() => {
     if (
-      !viewportCommand
+      !runtimeActive
+      || !viewportCommand
       || viewportCommand.revision <= lastViewportCommandRevisionRef.current
       || !webViewReady
       || !webViewRef.current
@@ -1694,11 +1955,11 @@ export default function LiveChartPreviewNative({
     webViewRef.current.injectJavaScript(
       `if (typeof applyPreviewWindowCommand === 'function') applyPreviewWindowCommand(${JSON.stringify(viewportCommand.type)}); true;`,
     );
-  }, [viewportCommand, webViewReady]);
+  }, [runtimeActive, viewportCommand, webViewReady]);
 
   // Full-chart windows: pass on the auto scale and vertical scroll lock settings when they change.
   useEffect(() => {
-    if (!fullChartParity || !webViewReady || !webViewRef.current) return;
+    if (!runtimeActive || !fullChartParity || !webViewReady || !webViewRef.current) return;
     webViewRef.current.injectJavaScript(
       `
         if (typeof setPreviewChartAutoScaleEnabled === 'function') {
@@ -1710,84 +1971,123 @@ export default function LiveChartPreviewNative({
         true;
       `,
     );
-  }, [autoScaleEnabled, fullChartParity, verticalScrollingLocked, webViewReady]);
+  }, [autoScaleEnabled, fullChartParity, runtimeActive, verticalScrollingLocked, webViewReady]);
 
   // Divided panes follow the full chart's active-candle direction. Standalone
   // settings previews retain their historical last-tick presentation.
 
+  const lastIosPriceLineInjectAtRef = useRef(0);
+  const pendingIosPriceLineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (pendingIosPriceLineTimerRef.current !== null) {
+      clearTimeout(pendingIosPriceLineTimerRef.current);
+      pendingIosPriceLineTimerRef.current = null;
+    }
+  }, []);
+
   // Price lines and the candle countdown: build the list of lines (trade lines plus the live price
-  // line) and send it with the countdown settings. Runs on every new bid / ask.
+  // line) and send it with the countdown settings. Runs on every new bid / ask, throttled on iOS
+  // so high-frequency live ticks do not saturate WKWebView XPC IPC.
   useEffect(() => {
-    // The page is not ready yet: wait.
-    if (!webViewReady || !webViewRef.current) return;
+    // The page is not ready yet or the app is backgrounded: wait.
+    if (!runtimeActive || !webViewReady || !webViewRef.current) return;
 
-    // Start with the caller's trade lines.
-    const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
+    const flushPriceLinesScript = () => {
+      if (!runtimeActiveRef.current || !webViewRef.current) return;
+      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
 
-    // Show a live price line when any of the live / bid / ask line settings is on. Its price is
-    // the bid or the ask, as the user chose.
-    const shouldShowSelectedPriceLine =
-      display.showLivePriceLine || display.showBidPriceLine || display.showAskPriceLine;
-    const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
-    const hasSelectedPrice = typeof selectedPrice === 'number' && selectedPrice > 0;
+      // Start with the caller's trade lines.
+      const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
 
-    // Remember whether the price went up or down since the last one (for the line color).
-    if (shouldShowSelectedPriceLine && hasSelectedPrice) {
-      const previousPrice = lastPreviewLinePriceRef.current;
-      if (previousPrice !== null && selectedPrice !== previousPrice) {
-        lastPreviewLineDirectionRef.current = selectedPrice > previousPrice ? 'up' : 'down';
+      // Show a live price line when any of the live / bid / ask line settings is on. Its price is
+      // the bid or the ask, as the user chose.
+      const shouldShowSelectedPriceLine =
+        display.showLivePriceLine || display.showBidPriceLine || display.showAskPriceLine;
+      const selectedPrice = priceSource === 'bid' ? liveQuote?.bid : liveQuote?.ask;
+      const hasSelectedPrice = typeof selectedPrice === 'number' && selectedPrice > 0;
+
+      // Remember whether the price went up or down since the last one (for the line color).
+      if (shouldShowSelectedPriceLine && hasSelectedPrice) {
+        const previousPrice = lastPreviewLinePriceRef.current;
+        if (previousPrice !== null && selectedPrice !== previousPrice) {
+          lastPreviewLineDirectionRef.current = selectedPrice > previousPrice ? 'up' : 'down';
+        }
+
+        lastPreviewLinePriceRef.current = selectedPrice;
       }
 
-      lastPreviewLinePriceRef.current = selectedPrice;
-    }
-
-    // Line color: from the newest candle in full-chart mode, otherwise from the last price move.
-    const liveColor = resolvePreviewLivePriceColor({
-      fullChartParity,
-      latestCandle: latestPreviewCandle,
-      fallbackDirection: lastPreviewLineDirectionRef.current,
-      colors,
-    });
-
-    // Add the live price line: thin, solid, with its axis label.
-    if (shouldShowSelectedPriceLine && hasSelectedPrice) {
-      lines.push({
-        price: selectedPrice,
-        color: liveColor,
-        lineWidth: 1,
-        lineStyle: 0,
-        axisLabelVisible: true,
-        title: '',
-        role: 'live',
+      // Line color: from the newest candle in full-chart mode, otherwise from the last price move.
+      const liveColor = resolvePreviewLivePriceColor({
+        fullChartParity,
+        latestCandle: latestPreviewCandle,
+        fallbackDirection: lastPreviewLineDirectionRef.current,
+        colors,
       });
+
+      // Add the live price line: thin, solid, with its axis label.
+      if (shouldShowSelectedPriceLine && hasSelectedPrice) {
+        lines.push({
+          price: selectedPrice,
+          color: liveColor,
+          lineWidth: 1,
+          lineStyle: 0,
+          axisLabelVisible: true,
+          title: '',
+          role: 'live',
+        });
+      }
+
+      lastIosPriceLineInjectAtRef.current = Date.now();
+
+      // Send the countdown settings (timeframe, on/off, price, color, decimals) and the price lines.
+      webViewRef.current.injectJavaScript(
+        `
+          if (typeof setPreviewCandleCountdown === 'function') {
+            setPreviewCandleCountdown(
+              ${JSON.stringify(timeframe)},
+              ${candleCountdownActive && runtimeActive},
+              ${JSON.stringify(
+                typeof selectedPrice === 'number' && selectedPrice > 0 ? selectedPrice : null,
+              )},
+              ${JSON.stringify(liveColor)},
+              ${displayDecimals},
+              ${JSON.stringify(previewDataContextKey)},
+              ${previewDataGeneration}
+            );
+          }
+          if (typeof setPriceLines === 'function') {
+            setPriceLines(
+              ${JSON.stringify(lines)},
+              ${JSON.stringify(previewDataContextKey)},
+              ${previewDataGeneration}
+            );
+          }
+          true;
+        `,
+      );
+    };
+
+    if (Platform.OS === 'ios') {
+      const IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS = 120;
+      const elapsed = Date.now() - lastIosPriceLineInjectAtRef.current;
+      if (elapsed < IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS) {
+        if (pendingIosPriceLineTimerRef.current !== null) {
+          clearTimeout(pendingIosPriceLineTimerRef.current);
+        }
+        pendingIosPriceLineTimerRef.current = setTimeout(() => {
+          pendingIosPriceLineTimerRef.current = null;
+          flushPriceLinesScript();
+        }, IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS - elapsed);
+        return;
+      }
     }
 
-    // Send the countdown settings (timeframe, on/off, price, color, decimals) and the price lines.
-    webViewRef.current.injectJavaScript(
-      `
-        if (typeof setPreviewCandleCountdown === 'function') {
-          setPreviewCandleCountdown(
-            ${JSON.stringify(timeframe)},
-            ${candleCountdownActive},
-            ${JSON.stringify(
-              typeof selectedPrice === 'number' && selectedPrice > 0 ? selectedPrice : null,
-            )},
-            ${JSON.stringify(liveColor)},
-            ${displayDecimals},
-            ${JSON.stringify(previewDataContextKey)},
-            ${previewDataGeneration}
-          );
-        }
-        if (typeof setPriceLines === 'function') {
-          setPriceLines(
-            ${JSON.stringify(lines)},
-            ${JSON.stringify(previewDataContextKey)},
-            ${previewDataGeneration}
-          );
-        }
-        true;
-      `,
-    );
+    if (pendingIosPriceLineTimerRef.current !== null) {
+      clearTimeout(pendingIosPriceLineTimerRef.current);
+      pendingIosPriceLineTimerRef.current = null;
+    }
+    flushPriceLinesScript();
   }, [
     candleCountdownActive,
     colors.candlesDowntrend,
@@ -1804,6 +2104,7 @@ export default function LiveChartPreviewNative({
     priceSource,
     previewDataContextKey,
     previewDataGeneration,
+    runtimeActive,
     timeframe,
     webViewReady,
   ]);
@@ -1811,7 +2112,8 @@ export default function LiveChartPreviewNative({
   // The preview: a view with the chart background holding the WebView.
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
-      {/* The WebView that shows the chart page. */}
+      {/* The WebView that shows the chart page. Fragment key remounts cleanly only after OS process termination. */}
+      <React.Fragment key={webViewGeneration}>
       <WebView
 
         // Reload the page when the dev key changes (development only).
@@ -1819,12 +2121,13 @@ export default function LiveChartPreviewNative({
         ref={webViewRef}
 
         // Load the HTML text directly, as a blank local page.
-        source={{ html: CH_HTML, baseUrl: 'about:blank' }}
+        source={previewSource}
         originWhitelist={['*']}
         style={{ flex: 1, backgroundColor: 'transparent' }}
 
         // Block the page from opening any other web address.
         onShouldStartLoadWithRequest={allowLocalChartNavigation}
+        {...IOS_ONLY_PREVIEW_WEBVIEW_PROPS}
 
         // Messages from the page.
         onMessage={(event) => {
@@ -1899,11 +2202,12 @@ export default function LiveChartPreviewNative({
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
 
-        // Cache in release builds only; draw with the graphics chip on Android for smoother
-        // charts.
-        cacheEnabled={!__DEV__}
+        // Avoid stale WebView cache across iOS app updates; draw with hardware on Android.
+        cacheEnabled={false}
         androidLayerType="hardware"
+        textZoom={Platform.OS === 'android' ? 100 : undefined}
       />
+      </React.Fragment>
     </View>
   );
 }

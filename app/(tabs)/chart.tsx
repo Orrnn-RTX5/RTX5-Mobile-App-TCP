@@ -12,11 +12,13 @@
 // which simply displays the main `ChartScreen` component.
 // =============================================================================
 
-// Import the full interactive candlestick/trading Chart screen from the chart feature module.
+import { memo } from 'react';
 import { ChartScreen } from '../../src/features/chart/ChartScreen';
+
+const MemoChartScreen = memo(ChartScreen);
 
 // Export the default route component required by Expo Router for the `/chart` tab.
 export default function ChartRoute() {
-  // Render the main ChartScreen component directly inside this tab slot.
-  return <ChartScreen />;
+  // Render the memoized ChartScreen component directly inside this tab slot.
+  return <MemoChartScreen />;
 }

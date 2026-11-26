@@ -262,6 +262,8 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     // header never flashes the underlying tab's hamburger during the swap.
     if (visualDestination) {
       layerRefs.current[visualDestination]?.setNativeProps({
+        accessibilityElementsHidden: false,
+        importantForAccessibility: 'auto',
         pointerEvents: 'auto',
         style: [styles.destination, styles.destinationVisible],
       });
@@ -269,6 +271,8 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
 
     if (previousDestination && previousDestination !== visualDestination) {
       layerRefs.current[previousDestination]?.setNativeProps({
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
         pointerEvents: 'none',
         style: [styles.destination, styles.destinationHidden],
       });

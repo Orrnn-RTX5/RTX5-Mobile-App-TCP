@@ -87,8 +87,10 @@ export function selectChartTradeReceiptSnapshotForPane(
   );
 }
 
-// A finished card stays on screen for one second.
+// A finished card stays on screen for one second; failed order receipts stay slightly longer so
+// the trader clearly sees the red "order failed" marker before it auto-dismisses.
 const TERMINAL_DISMISS_MS = 1_000;
+const FAILED_DISMISS_MS = 2_000;
 
 // True for the final stages (the trade will not change any more).
 const isTerminalStatus = (status: ChartTradeQueueStatus): boolean =>
@@ -185,6 +187,7 @@ export type ChartTradeReceiptStackController = {
  */
 export type ChartTradeReceiptStackControllerOptions = {
   terminalDismissMs?: number;
+  failedDismissMs?: number;
   pendingDismissMs?: number;
 };
 
@@ -196,9 +199,16 @@ export function createChartTradeReceiptStackController(
 ): ChartTradeReceiptStackController {
   // Use the given times when they are valid numbers. Without a pending time, pending cards stay
   // until their trade finishes.
-  const terminalDismissMs = Number.isFinite(options.terminalDismissMs)
+  const hasExplicitTerminalDismissMs = Number.isFinite(options.terminalDismissMs);
+  const terminalDismissMs = hasExplicitTerminalDismissMs
     ? Math.max(0, Number(options.terminalDismissMs))
     : TERMINAL_DISMISS_MS;
+
+  const failedDismissMs = Number.isFinite(options.failedDismissMs)
+    ? Math.max(0, Number(options.failedDismissMs))
+    : hasExplicitTerminalDismissMs
+      ? terminalDismissMs
+      : FAILED_DISMISS_MS;
 
   const pendingDismissMs = Number.isFinite(options.pendingDismissMs)
     ? Math.max(0, Number(options.pendingDismissMs))
@@ -281,7 +291,10 @@ export function createChartTradeReceiptStackController(
       } else if (event.status === 'pending' && pendingDismissMs !== null) {
         scheduleDismiss(event.queueId, pendingDismissMs);
       } else if (isTerminalStatus(event.status)) {
-        scheduleDismiss(event.queueId, terminalDismissMs);
+        scheduleDismiss(
+          event.queueId,
+          event.status === 'failed' ? failedDismissMs : terminalDismissMs,
+        );
       }
     },
     dismiss,

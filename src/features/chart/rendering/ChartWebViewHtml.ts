@@ -213,8 +213,10 @@ export const CH_HTML = `
     <script>${ENHANCED_DRAWING_TOOLS_JS}</script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; position: relative; }
-      #chart { width: 100%; height: 100%; position: relative; z-index: 1; background: transparent; }
+      html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; position: relative; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      #chart { width: 100%; height: 100%; position: relative; z-index: 1; background: transparent; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+      #chart canvas { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+      #chart .tv-lightweight-charts, #chart table, #chart td { touch-action: none; }
       [data-trade-stop-drag-key] { touch-action: none; user-select: none; -webkit-user-select: none; cursor: ns-resize; }
       [data-trade-stop-drag-key]::before { content: ''; position: absolute; inset: -12px 0; }
       .rtx5-anchored-trade-line[data-rtx5-line-style="dashed"] {
@@ -242,10 +244,12 @@ export const CH_HTML = `
         transform: scaleY(0.85) !important;
       }
       .rtx5-overlay-trade-label {
-        filter: brightness(1.24) saturate(1.15);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeSpeed;
       }
       .rtx5-position-price-scale-box {
-        filter: brightness(1.2) saturate(1.12);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeSpeed;
       }
       .rtx5-chart-pane-background {
         position: absolute;
@@ -384,6 +388,17 @@ export const CH_HTML = `
       // WebView. Revisiting one can display it immediately while fresh history
       // loads in the background. Remounting the WebView starts with an empty cache.
       var CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY = 16;
+      var isIosWebView = (function() {
+        try {
+          var ua = typeof navigator !== 'undefined' && navigator.userAgent ? navigator.userAgent : '';
+          var platform = typeof navigator !== 'undefined' && navigator.platform ? navigator.platform : '';
+          var touchPoints = typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0;
+          return /iP(hone|ad|od)/i.test(ua) || (platform === 'MacIntel' && touchPoints > 1);
+        } catch (_iosDetectErr) {
+          return false;
+        }
+      })();
+      var resetChartTapGestureState = null;
       var cachedChartContextSnapshots = Object.create(null);
       var cachedChartContextLru = [];
       // Full-series replacements can arrive while a visual-shell rebuild has
@@ -540,6 +555,8 @@ export const CH_HTML = `
       var AXIS_DIVIDER_STROKE_WIDTH = ${CHART_AXIS_DIVIDER_STROKE_WIDTH};
       var manualPriceScaleRangeActive = false;
       var verticalPricePanGestureActive = false;
+      var vertPanGlideActive = false;
+      var manualVerticalAutoScaleDisabled = false;
       // Set by the gesture layer; lets module-level resets (auto-scale toggle,
       // series replacement, manual-range clears) stop an in-flight kinetic
       // vertical glide.
@@ -554,6 +571,7 @@ export const CH_HTML = `
       var openPositionHoldAutoScaleActive = false;
       var activeOpenPositionHold = null;
       var pendingOpenPositionHold = null;
+      var suppressedHoldStopRole = null;
       var OPEN_POSITION_HOLD_DELAY_MS = 220;
       var OPEN_POSITION_HOLD_MOVE_CANCEL_PX = 10;
       var OPEN_POSITION_HOLD_DRAG_THRESHOLD_PX = 6;
@@ -651,7 +669,22 @@ export const CH_HTML = `
           : null;
       }
 
+      var _framePrimaryPaneMetricsCache = null;
+
+      function beginFramePrimaryPaneMetricsCache() {
+        _framePrimaryPaneMetricsCache = null;
+        _framePrimaryPaneMetricsCache = resolvePrimaryPaneMetrics();
+        return _framePrimaryPaneMetricsCache;
+      }
+
+      function endFramePrimaryPaneMetricsCache() {
+        _framePrimaryPaneMetricsCache = null;
+      }
+
       function resolvePrimaryPaneMetrics() {
+        if (_framePrimaryPaneMetricsCache) {
+          return _framePrimaryPaneMetricsCache;
+        }
         var chartElement = document.getElementById('chart');
         var paneSize = chart && typeof chart.paneSize === 'function' ? chart.paneSize(0) : null;
         var timeScaleApi =
@@ -675,19 +708,38 @@ export const CH_HTML = `
           timeScaleApi && typeof timeScaleApi.height === 'function'
             ? timeScaleApi.height()
             : 0;
+        // Prefer the cached host viewport dimensions (updated on init/resize) before touching
+        // chartElement.clientWidth/clientHeight so per-frame draw() repositioning never triggers
+        // a forced synchronous DOM layout recalculation inside WebKit on iPhone.
+        var cachedHostWidth =
+          typeof lastHostViewportSize !== 'undefined' && lastHostViewportSize && lastHostViewportSize.width > 0
+            ? lastHostViewportSize.width
+            : 0;
+        var cachedHostHeight =
+          typeof lastHostViewportSize !== 'undefined' && lastHostViewportSize && lastHostViewportSize.height > 0
+            ? lastHostViewportSize.height
+            : 0;
+        var resolvedElementWidth =
+          cachedHostWidth > 0
+            ? cachedHostWidth
+            : (chartElement && chartElement.clientWidth ? chartElement.clientWidth : 0);
+        var resolvedElementHeight =
+          cachedHostHeight > 0
+            ? cachedHostHeight
+            : (chartElement && chartElement.clientHeight ? chartElement.clientHeight : 0);
         var paneWidth =
           paneSize && typeof paneSize.width === 'number' && isFinite(paneSize.width) && paneSize.width > 0
             ? paneSize.width
             : Math.max(
                 0,
-                (chartElement && chartElement.clientWidth ? chartElement.clientWidth : 0) - leftAxisWidth - rightAxisWidth
+                resolvedElementWidth - leftAxisWidth - rightAxisWidth
               );
         var paneHeight =
           paneSize && typeof paneSize.height === 'number' && isFinite(paneSize.height) && paneSize.height > 0
             ? paneSize.height
             : Math.max(
                 0,
-                (chartElement && chartElement.clientHeight ? chartElement.clientHeight : 0) - timeScaleHeight
+                resolvedElementHeight - timeScaleHeight
               );
         var priceScaleOptions =
           rightPriceScaleApi && typeof rightPriceScaleApi.options === 'function'
@@ -706,8 +758,8 @@ export const CH_HTML = `
         var plotBottom = Math.max(plotTop + 1, Math.round(paneHeight * (1 - bottomMargin)));
 
         return {
-          chartWidth: chartElement && chartElement.clientWidth ? chartElement.clientWidth : leftAxisWidth + paneWidth + rightAxisWidth,
-          chartHeight: chartElement && chartElement.clientHeight ? chartElement.clientHeight : paneHeight + timeScaleHeight,
+          chartWidth: resolvedElementWidth > 0 ? resolvedElementWidth : leftAxisWidth + paneWidth + rightAxisWidth,
+          chartHeight: resolvedElementHeight > 0 ? resolvedElementHeight : paneHeight + timeScaleHeight,
           leftAxisWidth: leftAxisWidth,
           rightAxisWidth: rightAxisWidth,
           paneWidth: paneWidth,
@@ -1992,15 +2044,22 @@ export const CH_HTML = `
           var fontFamily = resolveRightPriceScaleFallbackFontFamily();
           var labelLeft = Math.max(0, Math.round(axisMetrics.axisLeft + 3));
           var labelWidth = Math.max(0, Math.round(Math.min(axisMetrics.axisWidth - 4, axisMetrics.chartWidth - labelLeft - 1)));
-          layer.style.display = 'block';
-          layer.style.position = 'absolute';
-          layer.style.left = '0px';
-          layer.style.top = '0px';
-          layer.style.right = '0px';
-          layer.style.bottom = '0px';
-          layer.style.pointerEvents = 'none';
-          layer.style.overflow = 'hidden';
-          layer.style.zIndex = '30';
+          if (!layer._rtx5StaticStyled) {
+            layer._rtx5StaticStyled = true;
+            layer.style.position = 'absolute';
+            layer.style.left = '0px';
+            layer.style.top = '0px';
+            layer.style.right = '0px';
+            layer.style.bottom = '0px';
+            layer.style.pointerEvents = 'none';
+            layer.style.overflow = 'hidden';
+            layer.style.zIndex = '30';
+            layer.style.contain = 'layout style';
+          }
+          if (layer._rtx5Display !== 'block') {
+            layer._rtx5Display = 'block';
+            layer.style.display = 'block';
+          }
           // metrics here comes from resolveFallbackPlotMetrics(), whose
           // plotTop/plotHeight already span the FULL pane height (candles plus
           // the move/volume region), so this background masks the native scale's
@@ -2013,12 +2072,26 @@ export const CH_HTML = `
             rightPriceScaleFallbackBackgroundNode = axisBackground;
             layer.insertBefore(axisBackground, layer.firstChild);
           }
-          axisBackground.style.left = Math.max(0, Math.round(axisMetrics.axisLeft)) + 'px';
-          axisBackground.style.top = Math.max(0, Math.round(metrics.plotTop || 0)) + 'px';
-          axisBackground.style.width = Math.max(0, Math.round(axisMetrics.axisWidth)) + 'px';
-          axisBackground.style.height = Math.max(0, Math.round(metrics.plotHeight || metrics.paneHeight || 0)) + 'px';
-          axisBackground.style.background = lastChartAxisBackgroundColor || lastChartBackgroundColor || '#FFFFFF';
-          axisBackground.style.display = 'block';
+          var axisBgGeomKey =
+            Math.max(0, Math.round(axisMetrics.axisLeft)) + ':' +
+            Math.max(0, Math.round(metrics.plotTop || 0)) + ':' +
+            Math.max(0, Math.round(axisMetrics.axisWidth)) + ':' +
+            Math.max(0, Math.round(metrics.plotHeight || metrics.paneHeight || 0));
+          var nextBgColor = lastChartAxisBackgroundColor || lastChartBackgroundColor || '#FFFFFF';
+          if (axisBackground._rtx5GeomKey !== axisBgGeomKey) {
+            axisBackground._rtx5GeomKey = axisBgGeomKey;
+            axisBackground.style.left = Math.max(0, Math.round(axisMetrics.axisLeft)) + 'px';
+            axisBackground.style.top = Math.max(0, Math.round(metrics.plotTop || 0)) + 'px';
+            axisBackground.style.width = Math.max(0, Math.round(axisMetrics.axisWidth)) + 'px';
+            axisBackground.style.height = Math.max(0, Math.round(metrics.plotHeight || metrics.paneHeight || 0)) + 'px';
+          }
+          if (axisBackground._rtx5Bg !== nextBgColor) {
+            axisBackground._rtx5Bg = nextBgColor;
+            axisBackground.style.background = lastChartAxisBackgroundColor || lastChartBackgroundColor || '#FFFFFF';
+          }
+          if (axisBackground._rtx5Display !== 'block') { axisBackground._rtx5Display = 'block'; axisBackground.style.display = 'block'; }
+          var labelLeftPx = labelLeft + 'px';
+          var labelWidthPx = labelWidth + 'px';
           for (var i = 0; i < ticks.length; i += 1) {
             var tick = ticks[i];
             var label = rightPriceScaleFallbackLabelNodes[i];
@@ -2029,26 +2102,38 @@ export const CH_HTML = `
               rightPriceScaleFallbackLabelNodes[i] = label;
               layer.appendChild(label);
             }
-            label.textContent = tick.text;
-            label.style.left = labelLeft + 'px';
-            label.style.top = Math.round(tick.y - RIGHT_PRICE_SCALE_FALLBACK_LABEL_HEIGHT / 2) + 'px';
-            label.style.width = labelWidth + 'px';
-            label.style.color = textColor;
-            label.style.fontFamily = fontFamily;
-            label.style.fontSize = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE + 'px';
-            label.style.lineHeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_HEIGHT + 'px';
-            label.style.textAlign = 'right';
-            label.style.fontWeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT;
-            label.style.letterSpacing = '0px';
-            label.style.fontVariantNumeric = 'tabular-nums';
-            label.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
-            label.style.opacity = RIGHT_PRICE_SCALE_FALLBACK_LABEL_OPACITY;
-            label.style.textShadow = 'none';
-            label.style.display = 'block';
+            if (label._rtx5StaticFontFamily !== fontFamily) {
+              label._rtx5StaticFontFamily = fontFamily;
+              label.style.fontFamily = fontFamily;
+              label.style.fontSize = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE + 'px';
+              label.style.lineHeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_HEIGHT + 'px';
+              label.style.textAlign = 'right';
+              label.style.fontWeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT;
+              label.style.letterSpacing = '0px';
+              label.style.fontVariantNumeric = 'tabular-nums';
+              label.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
+              label.style.webkitTextSizeAdjust = '100%';
+              label.style.textSizeAdjust = '100%';
+              label.style.opacity = RIGHT_PRICE_SCALE_FALLBACK_LABEL_OPACITY;
+              label.style.textShadow = 'none';
+              label.style.boxSizing = 'border-box';
+              label.style.whiteSpace = 'nowrap';
+              label.style.overflow = 'hidden';
+              label.style.pointerEvents = 'none';
+            }
+            var nextTopPx = Math.round(tick.y - RIGHT_PRICE_SCALE_FALLBACK_LABEL_HEIGHT / 2) + 'px';
+            if (label._rtx5Text !== tick.text) { label._rtx5Text = tick.text; label.textContent = tick.text; }
+            if (label._rtx5Left !== labelLeftPx) { label._rtx5Left = labelLeftPx; label.style.left = labelLeftPx; }
+            if (label._rtx5Top !== nextTopPx) { label._rtx5Top = nextTopPx; label.style.top = nextTopPx; }
+            if (label._rtx5Width !== labelWidthPx) { label._rtx5Width = labelWidthPx; label.style.width = labelWidthPx; }
+            if (label._rtx5Color !== textColor) { label._rtx5Color = textColor; label.style.color = textColor; }
+            if (label._rtx5Display !== 'block') { label._rtx5Display = 'block'; label.style.display = 'block'; }
           }
           for (var unusedIndex = ticks.length; unusedIndex < rightPriceScaleFallbackLabelNodes.length; unusedIndex += 1) {
-            if (rightPriceScaleFallbackLabelNodes[unusedIndex]) {
-              rightPriceScaleFallbackLabelNodes[unusedIndex].style.display = 'none';
+            var unusedLabel = rightPriceScaleFallbackLabelNodes[unusedIndex];
+            if (unusedLabel && unusedLabel._rtx5Display !== 'none') {
+              unusedLabel._rtx5Display = 'none';
+              unusedLabel.style.display = 'none';
             }
           }
           return true;
@@ -2072,8 +2157,19 @@ export const CH_HTML = `
         gestureRightPriceScaleFallbackTimer = null;
         gestureRightPriceScaleFallbackFrame = 0;
         lastGestureRightPriceScaleFallbackAt = Date.now();
-        renderFallbackRightPriceScaleLabels();
-        refreshMarketPriceScaleDom();
+        var didBeginCache = false;
+        try {
+          if (typeof beginFramePrimaryPaneMetricsCache === 'function') {
+            beginFramePrimaryPaneMetricsCache();
+            didBeginCache = true;
+          }
+          renderFallbackRightPriceScaleLabels();
+          refreshMarketPriceScaleDom();
+        } finally {
+          if (didBeginCache && typeof endFramePrimaryPaneMetricsCache === 'function') {
+            endFramePrimaryPaneMetricsCache();
+          }
+        }
       }
 
       function cancelGestureRightPriceScaleFallbackRefresh() {
@@ -2108,7 +2204,10 @@ export const CH_HTML = `
           gestureRightPriceScaleFallbackTimer = null;
           gestureRightPriceScaleFallbackFrame = requestAnimationFrame(flushGestureRightPriceScaleFallbackRefresh);
         };
-        if (delay > 0) {
+        // During active vertical panning, right-axis scaling, and kinetic vertical glide,
+        // lock right-axis labels & Bid/Ask badges directly onto hardware VSync (120Hz ProMotion
+        // / 60Hz) instead of inserting a setTimeout hop that lags behind moving candles.
+        if (!verticalPricePanGestureActive && !vertPanGlideActive && delay > 0) {
           gestureRightPriceScaleFallbackTimer = setTimeout(scheduleFrame, delay);
           return;
         }
@@ -2448,7 +2547,7 @@ export const CH_HTML = `
       function scheduleMovingVerticalGridUpdate(preferTransformOnly) {
         var transformOnly =
           preferTransformOnly === true ||
-          (preferTransformOnly !== false && isHorizontalScrollMotionActive());
+          (preferTransformOnly !== false && (isHorizontalScrollMotionActive() || (typeof chartScaleGestureActive !== 'undefined' && chartScaleGestureActive)));
         if (!movingVerticalGridRaf) {
           movingVerticalGridTransformOnlyPending = transformOnly;
         } else if (!transformOnly) {
@@ -2505,6 +2604,10 @@ export const CH_HTML = `
         var group = id === 'vertical' ? movingGridVerticalGroup : movingGridHorizontalGroup;
         if (!group || group.parentNode !== layer) {
           group = document.createElementNS(namespace, 'g');
+          if (id === 'vertical' && group.style) {
+            group.style.willChange = 'transform';
+          }
+          group.__rtx5TransformX = null;
           layer.appendChild(group);
           if (id === 'vertical') {
             movingGridVerticalGroup = group;
@@ -2516,9 +2619,13 @@ export const CH_HTML = `
       }
 
       function setMovingGridGroupTransform(group, x) {
-        var nextTransform = 'translate(' + Math.round(x) + ',0)';
-        if (group.getAttribute('transform') !== nextTransform) {
-          group.setAttribute('transform', nextTransform);
+        if (!group) return;
+        var roundedX = Math.round(x);
+        if (group.__rtx5TransformX === roundedX) return;
+        group.__rtx5TransformX = roundedX;
+        var nextTransform = 'translate3d(' + roundedX + 'px, 0, 0)';
+        if (group.style) {
+          group.style.transform = nextTransform;
         }
       }
 
@@ -2794,7 +2901,7 @@ export const CH_HTML = `
       function schedulePeriodSeparatorsUpdate(preferTransformOnly) {
         var transformOnly =
           preferTransformOnly === true ||
-          (preferTransformOnly !== false && isHorizontalScrollMotionActive());
+          (preferTransformOnly !== false && (isHorizontalScrollMotionActive() || (typeof chartScaleGestureActive !== 'undefined' && chartScaleGestureActive)));
         if (!periodSeparatorsRaf) {
           periodSeparatorsTransformOnlyPending = transformOnly;
         } else if (!transformOnly) {
@@ -2819,6 +2926,10 @@ export const CH_HTML = `
       function resolvePeriodSeparatorGroup(layer, namespace) {
         if (!periodSeparatorGroup || periodSeparatorGroup.parentNode !== layer) {
           periodSeparatorGroup = document.createElementNS(namespace, 'g');
+          if (periodSeparatorGroup.style) {
+            periodSeparatorGroup.style.willChange = 'transform';
+          }
+          periodSeparatorGroup.__rtx5TransformX = null;
           layer.appendChild(periodSeparatorGroup);
         }
         return periodSeparatorGroup;
@@ -2826,9 +2937,12 @@ export const CH_HTML = `
 
       function setPeriodSeparatorGroupTransform(group, x) {
         if (!group) return;
-        var nextTransform = 'translate(' + Math.round(x) + ',0)';
-        if (group.getAttribute('transform') !== nextTransform) {
-          group.setAttribute('transform', nextTransform);
+        var roundedX = Math.round(x);
+        if (group.__rtx5TransformX === roundedX) return;
+        group.__rtx5TransformX = roundedX;
+        var nextTransform = 'translate3d(' + roundedX + 'px, 0, 0)';
+        if (group.style) {
+          group.style.transform = nextTransform;
         }
       }
 
@@ -3899,8 +4013,14 @@ export const CH_HTML = `
         } catch (_e) {}
 
         if (toIndex < fromIndex) {
-          fromIndex = 0;
-          toIndex = lastRawSeriesData.length - 1;
+          var fallbackCount = Math.max(1, getRecentVisibleBars(lastRawSeriesData.length) || 40);
+          if (logicalRange && typeof logicalRange.from === 'number' && logicalRange.from > lastRawSeriesData.length - 1) {
+            fromIndex = Math.max(0, lastRawSeriesData.length - fallbackCount);
+            toIndex = lastRawSeriesData.length - 1;
+          } else {
+            fromIndex = 0;
+            toIndex = Math.min(lastRawSeriesData.length - 1, fallbackCount - 1);
+          }
         }
 
         var visibleBars = [];
@@ -4356,6 +4476,7 @@ export const CH_HTML = `
       function clearManualPriceScaleState() {
         manualPriceScaleRangeActive = false;
         verticalPricePanGestureActive = false;
+        manualVerticalAutoScaleDisabled = false;
         clearManualVerticalPanRange();
         syntheticRightPriceScaleFallbackRange = null;
         lastCappedDefaultPriceRange = null;
@@ -4412,9 +4533,84 @@ export const CH_HTML = `
           if (!manager) return false;
           if (isCrosshairInteractionActive()) return true;
           if (manager._lineEditState) return true;
+          var activeTouchGestureMode = manager._touchGestureMode;
+          var isPassiveBrowseTouch =
+            activeTouchGestureMode === 'idle' ||
+            activeTouchGestureMode === 'browse-tap-drawing' ||
+            activeTouchGestureMode === 'browse-tap-empty';
+          if (
+            !isPassiveBrowseTouch &&
+            manager._activeTouchId !== null &&
+            manager._activeTouchId !== undefined
+          ) {
+            return true;
+          }
+          if (manager._activeDragState || manager._draggingDrawing) return true;
+          if (typeof manager.isActivelyInteracting === 'function' && manager.isActivelyInteracting()) return true;
           return (
             typeof manager._isDrawingToolActive === 'function' &&
             manager._isDrawingToolActive()
+          );
+        } catch (_e) {
+          return false;
+        }
+      }
+
+      function shouldYieldPointerDownToDrawingManager(event) {
+        try {
+          if (isDrawingToolInteractionActive()) return true;
+          var manager = window._drawingManager;
+          if (!manager || typeof manager.shouldClaimPointerDownAtClientPoint !== 'function') {
+            return false;
+          }
+          var clientX = null;
+          var clientY = null;
+          if (event && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+            clientX = event.clientX;
+            clientY = event.clientY;
+          } else if (event && event.touches && event.touches[0]) {
+            clientX = event.touches[0].clientX;
+            clientY = event.touches[0].clientY;
+          } else if (event && event.changedTouches && event.changedTouches[0]) {
+            clientX = event.changedTouches[0].clientX;
+            clientY = event.changedTouches[0].clientY;
+          }
+          if (
+            typeof clientX !== 'number' ||
+            typeof clientY !== 'number' ||
+            !isFinite(clientX) ||
+            !isFinite(clientY)
+          ) {
+            return false;
+          }
+          return manager.shouldClaimPointerDownAtClientPoint(clientX, clientY) === true;
+        } catch (_e) {
+          return isDrawingToolInteractionActive();
+        }
+      }
+
+      function isPointOverAnyDrawingAtClientPoint(clientX, clientY) {
+        try {
+          var manager = window._drawingManager;
+          if (
+            manager &&
+            typeof manager.isPointOverAnyDrawing === 'function' &&
+            typeof clientX === 'number' &&
+            typeof clientY === 'number' &&
+            isFinite(clientX) &&
+            isFinite(clientY)
+          ) {
+            return manager.isPointOverAnyDrawing(clientX, clientY) === true;
+          }
+        } catch (_e) {}
+        return false;
+      }
+
+      function isDrawingTapSuppressedNow() {
+        try {
+          return (
+            typeof window.__rtx5SuppressChartTapUntil === 'number' &&
+            Date.now() <= window.__rtx5SuppressChartTapUntil
           );
         } catch (_e) {
           return false;
@@ -5224,8 +5420,20 @@ export const CH_HTML = `
           return null;
         };
 
+        var cachedChartElRect = null;
+        var cachedChartElRectAt = 0;
+        var getChartElRect = function(forceRefresh) {
+          var now = Date.now();
+          if (!forceRefresh && cachedChartElRect && now - cachedChartElRectAt < 250) {
+            return cachedChartElRect;
+          }
+          cachedChartElRect = el.getBoundingClientRect();
+          cachedChartElRectAt = now;
+          return cachedChartElRect;
+        };
+
         var getRelativePoint = function(clientX, clientY) {
-          var rect = el.getBoundingClientRect();
+          var rect = typeof getChartElRect === 'function' ? getChartElRect(false) : el.getBoundingClientRect();
           var x = clientX - rect.left;
           var y = clientY - rect.top;
           if (!isFinite(x) || !isFinite(y)) return null;
@@ -5238,7 +5446,7 @@ export const CH_HTML = `
         // active drags so the line keeps following the finger smoothly even
         // when dragged past the top/bottom of the plot area.
         var getClampedRelativePoint = function(clientX, clientY) {
-          var rect = el.getBoundingClientRect();
+          var rect = typeof getChartElRect === 'function' ? getChartElRect(false) : el.getBoundingClientRect();
           if (!isFinite(clientX) || !isFinite(clientY)) return null;
           var x = Math.max(0, Math.min(rect.width, clientX - rect.left));
           var y = Math.max(0, Math.min(rect.height, clientY - rect.top));
@@ -5246,7 +5454,7 @@ export const CH_HTML = `
         };
 
         var getTradeLineDragPoint = function(clientX, clientY) {
-          var rect = el.getBoundingClientRect();
+          var rect = typeof getChartElRect === 'function' ? getChartElRect(false) : el.getBoundingClientRect();
           if (!isFinite(clientX) || !isFinite(clientY)) return null;
           var maxVerticalOverscroll = Math.max(1, rect.height || 1);
           var x = Math.max(0, Math.min(rect.width, clientX - rect.left));
@@ -5320,6 +5528,18 @@ export const CH_HTML = `
             return;
           }
           var pointerKey = String(event.pointerId);
+          // iOS WKWebView can drop pointerup/pointercancel on Home-indicator peek, Control Center,
+          // or backgrounding, leaving a stale pointerId that makes every future single-finger touch
+          // look like a 2-finger pinch (freezing pan/tap/drag permanently). Prune stale entries
+          // whenever a fresh primary single-finger pointer starts.
+          if (event.isPrimary === true && !activePointerIds[pointerKey] && getTouchCount(event) <= 1) {
+            activePointerIds = {};
+            activePointerPositions = {};
+            activePointerCount = 0;
+            multiTouchPriceScaleState = null;
+            gestureHadMultitouch = false;
+            chartScaleGestureActive = false;
+          }
           activePointerIds[pointerKey] = true;
           var point = getClientPoint(event);
           if (point) {
@@ -5399,19 +5619,22 @@ export const CH_HTML = `
           vertPanPending = null;
         };
 
+        var nowHiResMs = function() {
+          return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+            ? performance.now()
+            : Date.now();
+        };
         var vertPanState = null; // { startY, startRange, latestRange, pricePerPixel, lastMoveY, lastMoveAt, velocityPxMs }
-        var VERT_PAN_THRESHOLD = 6; // px before we commit to a vertical pan
+        var VERT_PAN_THRESHOLD = 4; // px before we commit to a vertical pan (crisp 12px on 3x Retina iPhones)
         var VERT_PAN_PRICE_DELTA_MULTIPLIER = 1;
-        // MT5-style kinetic vertical glide. One finger-drag is limited to
-        // roughly a screen-height of price travel, which made far-away areas
-        // (long-ago trade entries) take dozens of swipes to reach. A fling now
-        // continues the pan with decaying velocity, so vertical reach is
-        // unlimited — repeated flings compound, and any touch stops the glide.
-        var VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS = 0.25;
-        var VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS = 5;
-        var VERT_PAN_GLIDE_DECAY_PER_FRAME = 0.97;
-        var VERT_PAN_GLIDE_STOP_VELOCITY_PX_MS = 0.02;
-        var vertPanGlide = null; // { v, lastAt, pricePerPixel, range, raf }
+        // MT5-style kinetic vertical glide tuned for native iOS UIScrollView ProMotion smoothness.
+        // Hardware-vsync timestamped decay gives identical silky deceleration on 60Hz and 120Hz iPhones.
+        var VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS = 0.16;
+        var VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS = 6;
+        var VERT_PAN_GLIDE_DECAY_PER_FRAME = 0.968;
+        var VERT_PAN_GLIDE_STOP_VELOCITY_PX_MS = 0.015;
+        var VERT_PAN_VEL_BUFFER_SIZE = 8;
+        var vertPanGlide = null; // { vy, vx, lastAt, pricePerPixel, logicalPerPixel, range, logicalRange, raf }
         var vertPanPending = null; // { startX, startY } - waiting for threshold
         var rightPriceScaleGestureActive = false;
         var rightPriceScaleGestureState = null; // { startX, startY, startRange, latestRange, anchorRatio, referenceSpan, plotHeight, minMove, moved, pointerId, previousTouchAction }
@@ -5623,6 +5846,7 @@ export const CH_HTML = `
           };
           rightPriceScaleGestureActive = true;
           verticalPricePanGestureActive = true;
+          manualVerticalAutoScaleDisabled = false;
           pendingPointerTap = null;
           vertPanState = null;
           vertPanPending = null;
@@ -5687,11 +5911,18 @@ export const CH_HTML = `
               ? vertPanPending.startX
               : (typeof lastVertPanClientX === 'number' && isFinite(lastVertPanClientX) ? lastVertPanClientX : null);
           var rangeSpan = range.to - range.from;
+          var panStartHiRes = nowHiResMs();
+          var velYBuf = new Array(VERT_PAN_VEL_BUFFER_SIZE);
+          var velXBuf = new Array(VERT_PAN_VEL_BUFFER_SIZE);
+          var velTBuf = new Array(VERT_PAN_VEL_BUFFER_SIZE);
+          velYBuf[0] = clientY;
+          velXBuf[0] = startClientX !== null ? startClientX : 0;
+          velTBuf[0] = panStartHiRes;
           vertPanState = {
             startX: startClientX,
             startY: clientY,
             lastMoveX: startClientX,
-            startAt: Date.now(),
+            startAt: panStartHiRes,
             startRange: { from: range.from, to: range.to },
             latestRange: { from: range.from, to: range.to },
             pricePerPixel: rangeSpan / chartHeight,
@@ -5699,17 +5930,78 @@ export const CH_HTML = `
             latestLogicalRange: logicalSpan > 0 ? { from: startLogicalRange.from, to: startLogicalRange.to } : null,
             logicalPerPixel: logicalSpan > 0 && chartPlotWidth > 0 ? logicalSpan / chartPlotWidth : 0,
             horizontalMoved: false,
+            velY: velYBuf,
+            velX: velXBuf,
+            velT: velTBuf,
+            velHead: 1,
+            velCount: 1,
           };
           vertPanPending = null;
           syntheticRightPriceScaleFallbackRange = null;
-          // Disable auto-scale so our manual range adjustments stick.
+          // Disable auto-scale once at gesture start so per-frame moves skip redundant option churn.
+          manualVerticalAutoScaleDisabled = false;
           if (typeof priceScaleApi.setAutoScale === 'function') {
-            priceScaleApi.setAutoScale(false);
+            try {
+              priceScaleApi.setAutoScale(false);
+              manualVerticalAutoScaleDisabled = true;
+            } catch (_beginAutoScaleErr) {}
           }
           if (typeof priceScaleApi.setVisibleRange === 'function') {
             priceScaleApi.setVisibleRange({ from: range.from, to: range.to });
           }
           return true;
+        };
+
+        var recordVerticalPanVelocitySample = function(clientY, clientX) {
+          if (!vertPanState || typeof clientY !== 'number' || !isFinite(clientY)) return;
+          var t = nowHiResMs();
+          var head = vertPanState.velHead % VERT_PAN_VEL_BUFFER_SIZE;
+          vertPanState.velY[head] = clientY;
+          vertPanState.velX[head] = (typeof clientX === 'number' && isFinite(clientX))
+            ? clientX
+            : (vertPanState.lastMoveX !== null ? vertPanState.lastMoveX : 0);
+          vertPanState.velT[head] = t;
+          vertPanState.velHead = (head + 1) % VERT_PAN_VEL_BUFFER_SIZE;
+          if (vertPanState.velCount < VERT_PAN_VEL_BUFFER_SIZE) {
+            vertPanState.velCount += 1;
+          }
+        };
+
+        var resolveVerticalPanReleaseVelocity = function(state) {
+          if (!state || !(state.velCount >= 2)) {
+            return { vy: 0, vx: 0 };
+          }
+          var now = nowHiResMs();
+          var newestIdx = (state.velHead - 1 + VERT_PAN_VEL_BUFFER_SIZE) % VERT_PAN_VEL_BUFFER_SIZE;
+          var newestT = state.velT[newestIdx];
+          if (typeof newestT !== 'number' || now - newestT > 95) {
+            // The finger paused on the glass before lifting — settle cleanly without a fling.
+            return { vy: 0, vx: 0 };
+          }
+          var newestY = state.velY[newestIdx];
+          var newestX = state.velX[newestIdx];
+          // Walk backwards across the last ~80ms window so a tiny finger-lift micro-stall on iOS
+          // never crushes genuine flick velocity.
+          var anchorIdx = newestIdx;
+          for (var offset = 1; offset < state.velCount; offset += 1) {
+            var idx = (state.velHead - 1 - offset + VERT_PAN_VEL_BUFFER_SIZE) % VERT_PAN_VEL_BUFFER_SIZE;
+            var dtWindow = newestT - state.velT[idx];
+            if (dtWindow > 90 && anchorIdx !== newestIdx) {
+              break;
+            }
+            anchorIdx = idx;
+            if (dtWindow >= 42) {
+              break;
+            }
+          }
+          var spanMs = newestT - state.velT[anchorIdx];
+          if (!(spanMs >= 4)) {
+            return { vy: 0, vx: 0 };
+          }
+          return {
+            vy: (newestY - state.velY[anchorIdx]) / spanMs,
+            vx: state.horizontalMoved ? (newestX - state.velX[anchorIdx]) / spanMs : 0,
+          };
         };
 
         var renderVerticalPanRange = function(nextRange) {
@@ -5718,8 +6010,11 @@ export const CH_HTML = `
           if (!priceScaleApi || typeof priceScaleApi.setVisibleRange !== 'function') return false;
           syntheticRightPriceScaleFallbackRange = null;
           rememberManualVerticalPanRange(nextRange);
-          if (typeof priceScaleApi.setAutoScale === 'function') {
-            try { priceScaleApi.setAutoScale(false); } catch (_autoScaleErr) {}
+          if (!manualVerticalAutoScaleDisabled && typeof priceScaleApi.setAutoScale === 'function') {
+            try {
+              priceScaleApi.setAutoScale(false);
+              manualVerticalAutoScaleDisabled = true;
+            } catch (_autoScaleErr) {}
           }
           priceScaleApi.setVisibleRange(nextRange);
           // MT5 parity: the price line moves with the visible range, and its
@@ -5897,15 +6192,15 @@ export const CH_HTML = `
 
         var applyVerticalPanAt = function(clientY) {
           if (!vertPanState || !chart || !series) return;
-          // Track fling velocity (px/ms, smoothed) for the kinetic glide.
-          var moveNow = Date.now();
+          // Track high-res frame timestamps for 60Hz/120Hz ProMotion smoothness.
+          var moveNow = nowHiResMs();
           if (typeof vertPanState.lastMoveAt === 'number') {
             var moveDt = moveNow - vertPanState.lastMoveAt;
             if (moveDt > 0 && moveDt < 120) {
               var instantVelocity = (clientY - vertPanState.lastMoveY) / moveDt;
               vertPanState.velocityPxMs =
                 typeof vertPanState.velocityPxMs === 'number'
-                  ? 0.6 * instantVelocity + 0.4 * vertPanState.velocityPxMs
+                  ? 0.55 * instantVelocity + 0.45 * vertPanState.velocityPxMs
                   : instantVelocity;
             } else if (moveDt >= 120) {
               // The finger paused — a lift now is a place, not a fling.
@@ -5971,8 +6266,7 @@ export const CH_HTML = `
             to: vertPanState.startRange.to + priceDelta,
           };
           vertPanState.latestRange = nextRange;
-          // Apply the range on the touchmove itself. Delaying this through a
-          // smoothing RAF made short MT5-style drags collapse into end jumps.
+          // Apply the range directly without smoothing lag.
           renderVerticalPanRange(nextRange);
         };
 
@@ -5982,56 +6276,134 @@ export const CH_HTML = `
               try { cancelAnimationFrame(vertPanGlide.raf); } catch (_e) {}
             }
             vertPanGlide = null;
+            vertPanGlideActive = false;
+            if (activePointerCount <= 0) {
+              postChartTouchState(false);
+            }
           }
         };
         stopVerticalPanGlideHook = stopVerticalPanGlide;
 
-        // Kinetic continuation of a vertical fling. Distance is unbounded —
-        // the range keeps shifting until the decayed velocity dies out or a
-        // touch/reset interrupts it, so any historical price level (long-ago
-        // trade entries included) is reachable with repeated flings.
-        var startVerticalPanGlide = function(velocityPxMs, pricePerPixel, startRange) {
+        // Kinetic continuation of a vertical/2D fling locked to WebKit CADisplayLink
+        // hardware VSync timestamps so 60Hz and 120Hz ProMotion iPhones glide without jitter.
+        var startVerticalPanGlide = function(
+          velocityPxMs,
+          pricePerPixel,
+          startRange,
+          velocityXPxMs,
+          logicalPerPixel,
+          startLogicalRange
+        ) {
           stopVerticalPanGlide();
           if (!isValidPriceRange(startRange) || !(pricePerPixel > 0)) return;
           if (typeof velocityPxMs !== 'number' || !isFinite(velocityPxMs)) return;
-          var clampedVelocity = Math.max(
+          var clampedVelocityY = Math.max(
             -VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS,
             Math.min(VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS, velocityPxMs)
           );
-          if (Math.abs(clampedVelocity) < VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS) return;
+          var clampedVelocityX =
+            typeof velocityXPxMs === 'number' &&
+            isFinite(velocityXPxMs) &&
+            typeof logicalPerPixel === 'number' &&
+            logicalPerPixel > 0 &&
+            startLogicalRange &&
+            startLogicalRange.to > startLogicalRange.from
+              ? Math.max(
+                  -VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS,
+                  Math.min(VERT_PAN_GLIDE_MAX_VELOCITY_PX_MS, velocityXPxMs)
+                )
+              : 0;
+          if (Math.abs(clampedVelocityX) < VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS) {
+            clampedVelocityX = 0;
+          }
+          if (Math.abs(clampedVelocityY) < VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS) return;
           if (isVerticalChartMovementBlocked()) return;
           var state = {
-            v: clampedVelocity,
-            lastAt: Date.now(),
+            v: clampedVelocityY,
+            vx: clampedVelocityX,
+            lastAt: 0,
             pricePerPixel: pricePerPixel,
+            logicalPerPixel: logicalPerPixel > 0 ? logicalPerPixel : 0,
             range: { from: startRange.from, to: startRange.to },
+            logicalRange: clampedVelocityX !== 0
+              ? { from: startLogicalRange.from, to: startLogicalRange.to }
+              : null,
             raf: 0,
           };
           vertPanGlide = state;
-          var step = function() {
+          vertPanGlideActive = true;
+          var step = function(frameTs) {
             if (vertPanGlide !== state) return;
             state.raf = 0;
             if (isVerticalChartMovementBlocked() || !chart || !series) {
               vertPanGlide = null;
+              vertPanGlideActive = false;
+              if (activePointerCount <= 0) {
+                postChartTouchState(false);
+              }
               return;
             }
-            var now = Date.now();
-            var dt = Math.max(1, Math.min(64, now - state.lastAt));
+            var now = (typeof frameTs === 'number' && isFinite(frameTs) && frameTs > 0)
+              ? frameTs
+              : nowHiResMs();
+            var dt = state.lastAt > 0
+              ? Math.max(1, Math.min(34, now - state.lastAt))
+              : 16.6667;
             state.lastAt = now;
+            if (
+              state.vx !== 0 &&
+              state.logicalRange &&
+              state.logicalPerPixel > 0 &&
+              chart.timeScale &&
+              typeof chart.timeScale === 'function' &&
+              typeof chart.timeScale().setVisibleLogicalRange === 'function'
+            ) {
+              var lSpan = state.logicalRange.to - state.logicalRange.from;
+              var lShift = -state.vx * dt * state.logicalPerPixel;
+              var nextLFrom = state.logicalRange.from + lShift;
+              var nextLTo = state.logicalRange.to + lShift;
+              var maxGlideRight = getBoundedLiveRightEdge();
+              if (maxGlideRight !== null && nextLTo > maxGlideRight) {
+                nextLTo = maxGlideRight;
+                nextLFrom = maxGlideRight - lSpan;
+                state.vx = 0;
+              }
+              if (nextLFrom < -0.5) {
+                nextLFrom = -0.5;
+                nextLTo = nextLFrom + lSpan;
+                state.vx = 0;
+              }
+              if (isFinite(nextLFrom) && isFinite(nextLTo) && nextLTo > nextLFrom) {
+                state.logicalRange = { from: nextLFrom, to: nextLTo };
+                markHorizontalScrollGestureActive();
+                try {
+                  chart.timeScale().setVisibleLogicalRange(state.logicalRange);
+                } catch (_glideHorzErr) {}
+              }
+            }
             var priceShift = state.v * dt * state.pricePerPixel * VERT_PAN_PRICE_DELTA_MULTIPLIER;
             state.range = {
               from: state.range.from + priceShift,
               to: state.range.to + priceShift,
             };
             renderVerticalPanRange(state.range);
-            state.v *= Math.pow(VERT_PAN_GLIDE_DECAY_PER_FRAME, dt / 16);
+            var decay = Math.pow(VERT_PAN_GLIDE_DECAY_PER_FRAME, dt / 16.6667);
+            state.v *= decay;
+            state.vx *= decay;
+            if (Math.abs(state.vx) <= VERT_PAN_GLIDE_STOP_VELOCITY_PX_MS) {
+              state.vx = 0;
+            }
             if (Math.abs(state.v) <= VERT_PAN_GLIDE_STOP_VELOCITY_PX_MS) {
               var settledRange = { from: state.range.from, to: state.range.to };
               vertPanGlide = null;
+              vertPanGlideActive = false;
               rememberManualVerticalPanRange(settledRange);
               syntheticRightPriceScaleFallbackRange = settledRange;
               applyManualVerticalPanLockedRange();
               settleVerticalPriceGestureDomWork();
+              if (activePointerCount <= 0) {
+                postChartTouchState(false);
+              }
               return;
             }
             state.raf = requestAnimationFrame(step);
@@ -6039,27 +6411,87 @@ export const CH_HTML = `
           state.raf = requestAnimationFrame(step);
         };
 
+        var vertPanFlushRaf = 0;
+        var vertPanLatestY = null;
+        var vertPanLatestX = null;
+
+        var cancelQueuedVerticalPanFrame = function() {
+          if (vertPanFlushRaf) {
+            try { cancelAnimationFrame(vertPanFlushRaf); } catch (_e) {}
+            vertPanFlushRaf = 0;
+          }
+          vertPanLatestY = null;
+          vertPanLatestX = null;
+        };
+
         var continueVerticalPan = function(clientY) {
           if (typeof clientY !== 'number' || !isFinite(clientY)) return;
+          // Capture every raw touch sample into the high-res velocity ring buffer
+          // before VSync coalescing so iOS ProMotion flings retain exact release speed.
+          recordVerticalPanVelocitySample(clientY, lastVertPanClientX);
           // Android WebView can postpone requestAnimationFrame callbacks while
-          // a long touch stream is active. Write the range from the move event
-          // itself so candles track the finger like MT5.
-          applyVerticalPanAt(clientY);
+          // a long touch stream is active. Write immediately on the first move
+          // (0ms initial response) or if rAF is delayed >=24ms, and coalesce
+          // continuous moves directly onto every hardware VSync frame (8.33ms on
+          // 120Hz ProMotion iPhones, 16.67ms on 60Hz) for zero beat-frequency judder.
+          var now = nowHiResMs();
+          var lastAppliedAt =
+            vertPanState && typeof vertPanState.lastMoveAt === 'number'
+              ? vertPanState.lastMoveAt
+              : 0;
+          if (!lastAppliedAt || now - lastAppliedAt >= 24) {
+            cancelQueuedVerticalPanFrame();
+            applyVerticalPanAt(clientY);
+            return;
+          }
+          vertPanLatestY = clientY;
+          vertPanLatestX = lastVertPanClientX;
+          if (vertPanFlushRaf) return;
+          vertPanFlushRaf = requestAnimationFrame(function() {
+            vertPanFlushRaf = 0;
+            var nextY = vertPanLatestY;
+            var nextX = vertPanLatestX;
+            vertPanLatestY = null;
+            vertPanLatestX = null;
+            if (typeof nextX === 'number' && isFinite(nextX)) {
+              lastVertPanClientX = nextX;
+            }
+            if (vertPanState && typeof nextY === 'number' && isFinite(nextY)) {
+              applyVerticalPanAt(nextY);
+            }
+          });
         };
 
         var endVerticalPan = function() {
+          if (vertPanFlushRaf) {
+            var flushedY = vertPanLatestY;
+            var flushedX = vertPanLatestX;
+            cancelQueuedVerticalPanFrame();
+            if (typeof flushedX === 'number' && isFinite(flushedX)) {
+              lastVertPanClientX = flushedX;
+            }
+            if (vertPanState && typeof flushedY === 'number' && isFinite(flushedY)) {
+              applyVerticalPanAt(flushedY);
+            }
+          }
           var finalRange =
             vertPanState && isValidPriceRange(vertPanState.latestRange)
               ? normalizePriceRange(vertPanState.latestRange)
               : null;
-          var flingVelocityPxMs =
+          var releaseVel = resolveVerticalPanReleaseVelocity(vertPanState);
+          var flingVelocityPxMs = releaseVel.vy;
+          var flingVelocityXPxMs = releaseVel.vx;
+          var nowEnd = nowHiResMs();
+          if (
+            Math.abs(flingVelocityPxMs) < VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS &&
             vertPanState &&
             typeof vertPanState.velocityPxMs === 'number' &&
             isFinite(vertPanState.velocityPxMs) &&
             typeof vertPanState.lastMoveAt === 'number' &&
-            Date.now() - vertPanState.lastMoveAt < 160
-              ? vertPanState.velocityPxMs
-              : 0;
+            nowEnd - vertPanState.lastMoveAt < 95
+          ) {
+            flingVelocityPxMs = vertPanState.velocityPxMs;
+          }
           // A busy JS thread can coalesce a fast fling into one or two move
           // events, leaving per-move velocity unset. Fall back to the whole
           // gesture's displacement/duration for short, fast strokes so a
@@ -6070,19 +6502,23 @@ export const CH_HTML = `
             typeof vertPanState.startAt === 'number' &&
             typeof vertPanState.lastMoveAt === 'number' &&
             typeof vertPanState.lastMoveY === 'number' &&
-            Date.now() - vertPanState.lastMoveAt < 160
+            nowEnd - vertPanState.lastMoveAt < 120
           ) {
             var gestureDurationMs = vertPanState.lastMoveAt - vertPanState.startAt;
             var gestureDisplacementPx = vertPanState.lastMoveY - vertPanState.startY;
             if (
               gestureDurationMs > 0 &&
               gestureDurationMs <= 350 &&
-              Math.abs(gestureDisplacementPx) >= 160
+              Math.abs(gestureDisplacementPx) >= 120
             ) {
               flingVelocityPxMs = gestureDisplacementPx / gestureDurationMs;
             }
           }
           var flingPricePerPixel = vertPanState ? vertPanState.pricePerPixel : 0;
+          var flingLogicalPerPixel = vertPanState ? vertPanState.logicalPerPixel : 0;
+          var flingLogicalRange = vertPanState && vertPanState.horizontalMoved
+            ? vertPanState.latestLogicalRange
+            : null;
           if (finalRange) {
             renderVerticalPanRange(finalRange);
           }
@@ -6097,18 +6533,27 @@ export const CH_HTML = `
           }
           vertPanState = null;
           vertPanPending = null;
-          if (finalRange && flingVelocityPxMs !== 0) {
-            // Hand the pan over to the kinetic glide for MT5-style reach.
-            startVerticalPanGlide(flingVelocityPxMs, flingPricePerPixel, finalRange);
+          if (finalRange && Math.abs(flingVelocityPxMs) >= VERT_PAN_GLIDE_MIN_VELOCITY_PX_MS) {
+            // Hand the pan over to the hardware-vsync kinetic glide for MT5-style reach.
+            startVerticalPanGlide(
+              flingVelocityPxMs,
+              flingPricePerPixel,
+              finalRange,
+              flingVelocityXPxMs,
+              flingLogicalPerPixel,
+              flingLogicalRange
+            );
           }
-          if (verticalGestureDomWorkPending || pendingVerticalOverlayApply) {
+          if (!vertPanGlide && (verticalGestureDomWorkPending || pendingVerticalOverlayApply)) {
             verticalGestureDomWorkPending = false;
             applyDeferredVerticalOverlayPayload();
           }
           scheduleGestureRightPriceScaleFallbackRefresh();
-          scheduleOverlayDomRefresh();
-          if (horizontalScrollMotionActive) {
-            scheduleVisibleRangeIdleWork();
+          if (!vertPanGlide) {
+            scheduleOverlayDomRefresh();
+            if (horizontalScrollMotionActive) {
+              scheduleVisibleRangeIdleWork();
+            }
           }
         };
 
@@ -6187,7 +6632,7 @@ export const CH_HTML = `
         };
 
         var settlePinchPriceScale = function() {
-          if (isCrosshairInteractionActive()) return;
+          if (isDrawingToolInteractionActive()) return;
           // Pinch owns the time scale, not an already user-owned vertical
           // window. Reassert that window after the library's pinch handler;
           // only an explicit reset/double-tap or Auto-scale may clear it.
@@ -6330,6 +6775,9 @@ export const CH_HTML = `
             roundOverlayDragPrice(activeTradeLineDrag.lastPrice) || activeTradeLineDrag.lastPrice
           );
           scheduleOverlayDomRefresh();
+          if (event && typeof event.stopImmediatePropagation === 'function') {
+            event.stopImmediatePropagation();
+          }
           stopChartEvent(event);
           return true;
         };
@@ -6469,15 +6917,25 @@ export const CH_HTML = `
 
         var restoreSyntheticHoldStopLine = function(hold, dragKey) {
           if (!hold || !dragKey) return;
+          var roleMatch = /^position-stop:(sl|tp):(.+)$/.exec(dragKey);
+          var role = roleMatch ? roleMatch[1] : null;
+          var lineId = roleMatch ? (roleMatch[1] + '-' + roleMatch[2]) : null;
+          var hasInitialSnapshot = Boolean(
+            role &&
+            hold.initialStopLinesByRole &&
+            Object.prototype.hasOwnProperty.call(hold.initialStopLinesByRole, role)
+          );
+          var hadOriginal = hold.originalLinesByDragKey && Object.prototype.hasOwnProperty.call(hold.originalLinesByDragKey, dragKey);
+          var originalLine = hasInitialSnapshot
+            ? hold.initialStopLinesByRole[role]
+            : (hadOriginal ? hold.originalLinesByDragKey[dragKey] : null);
           var restoreFromPayload = function(payload) {
             if (!payload || !Array.isArray(payload.priceLines)) return payload;
-            var hadOriginal = hold.originalLinesByDragKey && Object.prototype.hasOwnProperty.call(hold.originalLinesByDragKey, dragKey);
-            var originalLine = hadOriginal ? hold.originalLinesByDragKey[dragKey] : null;
             var nextLines = [];
             var restored = false;
             for (var i = 0; i < payload.priceLines.length; i++) {
               var ln = payload.priceLines[i];
-              if (ln && ln.dragKey === dragKey) {
+              if (ln && (ln.dragKey === dragKey || (lineId && ln.id === lineId))) {
                 if (originalLine && !restored) {
                   nextLines.push(originalLine);
                   restored = true;
@@ -6493,6 +6951,26 @@ export const CH_HTML = `
           };
           _overlayPayload = restoreFromPayload(_overlayPayload);
           _appliedOverlayPayload = restoreFromPayload(_appliedOverlayPayload);
+          var nativeEntry = _overlayPriceLinesByDragKey ? _overlayPriceLinesByDragKey[dragKey] : null;
+          var nativeApi = nativeEntry && (nativeEntry.api || nativeEntry.handle);
+          if (originalLine && typeof originalLine.price === 'number' && isFinite(originalLine.price) && originalLine.price > 0) {
+            if (nativeEntry && nativeEntry.line) {
+              nativeEntry.line.price = originalLine.price;
+            }
+            if (nativeApi && typeof nativeApi.applyOptions === 'function') {
+              try { nativeApi.applyOptions({ price: originalLine.price, axisLabelVisible: false, title: '' }); } catch (_restoreApplyErr) {}
+            }
+          } else {
+            if (nativeApi && series && typeof series.removePriceLine === 'function') {
+              try { series.removePriceLine(nativeApi); } catch (_restoreRemoveErr) {}
+            }
+            if (nativeApi && typeof _positionLinesArr !== 'undefined' && Array.isArray(_positionLinesArr)) {
+              _positionLinesArr = _positionLinesArr.filter(function(item) { return item !== nativeApi; });
+            }
+            if (_overlayPriceLinesByDragKey && Object.prototype.hasOwnProperty.call(_overlayPriceLinesByDragKey, dragKey)) {
+              delete _overlayPriceLinesByDragKey[dragKey];
+            }
+          }
           if (hold.originalLinesByDragKey) {
             delete hold.originalLinesByDragKey[dragKey];
           }
@@ -6641,6 +7119,26 @@ export const CH_HTML = `
             !controlBusy
           );
 
+          var preHoldLines = Array.isArray(_overlayPayload && _overlayPayload.priceLines)
+            ? _overlayPayload.priceLines
+            : [];
+          var initialSlLine = null;
+          var initialTpLine = null;
+          var slDragKeyInit = 'position-stop:sl:' + positionId;
+          var tpDragKeyInit = 'position-stop:tp:' + positionId;
+          var slIdInit = 'sl-' + positionId;
+          var tpIdInit = 'tp-' + positionId;
+          for (var initIdx = 0; initIdx < preHoldLines.length; initIdx++) {
+            var initLn = preHoldLines[initIdx];
+            if (!initLn) continue;
+            if (!initialSlLine && (initLn.dragKey === slDragKeyInit || initLn.id === slIdInit)) {
+              initialSlLine = Object.assign({}, initLn);
+            } else if (!initialTpLine && (initLn.dragKey === tpDragKeyInit || initLn.id === tpIdInit)) {
+              initialTpLine = Object.assign({}, initLn);
+            }
+          }
+
+          suppressedHoldStopRole = null;
           activeOpenPositionHold = {
             openId: openId,
             positionId: positionId,
@@ -6661,6 +7159,10 @@ export const CH_HTML = `
             activeRole: null,
             activeDragKey: null,
             lastPrice: null,
+            initialStopLinesByRole: {
+              sl: initialSlLine,
+              tp: initialTpLine,
+            },
             originalLinesByDragKey: Object.create(null),
           };
           applyHeldOpenPositionVisual(openId, true);
@@ -6737,12 +7239,28 @@ export const CH_HTML = `
             // Crossing the live price flips cleanly between TP and SL.
             if (hold.activeDragKey) {
               cancelChartTradeLineDragMove();
+              var prevRole = hold.activeRole;
               var prevOriginal = hold.originalLinesByDragKey && hold.originalLinesByDragKey[hold.activeDragKey];
               var cancelPrice = prevOriginal && typeof prevOriginal.price === 'number' && isFinite(prevOriginal.price) && prevOriginal.price > 0
                 ? prevOriginal.price
                 : (hold.lastPrice || hold.entryPrice);
+              if (prevRole === 'sl' || prevRole === 'tp') {
+                suppressedHoldStopRole = {
+                  positionId: hold.positionId,
+                  role: prevRole,
+                  until: Date.now() + 450,
+                  initialLine: hold.initialStopLinesByRole ? hold.initialStopLinesByRole[prevRole] : null,
+                };
+              }
               postChartTradeLineDrag('cancel', hold.activeDragKey, roundOverlayDragPrice(cancelPrice) || cancelPrice, hold.positionControl);
               restoreSyntheticHoldStopLine(hold, hold.activeDragKey);
+            }
+            if (
+              suppressedHoldStopRole &&
+              suppressedHoldStopRole.positionId === hold.positionId &&
+              suppressedHoldStopRole.role === nextRole
+            ) {
+              suppressedHoldStopRole = null;
             }
 
             var syntheticLine = upsertSyntheticHoldStopLine(hold, nextRole, rawPrice);
@@ -6861,9 +7379,24 @@ export const CH_HTML = `
             disableRightPriceAutoScaleForCurrentRange();
           }
 
+          if (hold.activeRole === 'sl' || hold.activeRole === 'tp') {
+            var inactiveRole = hold.activeRole === 'tp' ? 'sl' : 'tp';
+            restoreSyntheticHoldStopLine(hold, 'position-stop:' + inactiveRole + ':' + hold.positionId);
+            var roleToSuppress = cancelled ? hold.activeRole : inactiveRole;
+            suppressedHoldStopRole = {
+              positionId: hold.positionId,
+              role: roleToSuppress,
+              until: Date.now() + 450,
+              initialLine: hold.initialStopLinesByRole ? hold.initialStopLinesByRole[roleToSuppress] : null,
+            };
+          }
           pendingPointerTap = null;
           vertPanPending = null;
-          scheduleOverlayDomRefresh();
+          if (_overlayPayload && typeof applyOverlayPayload === 'function') {
+            applyOverlayPayload(_overlayPayload);
+          } else {
+            scheduleOverlayDomRefresh();
+          }
           postChartGeometry();
           stopChartEvent(event);
           return true;
@@ -6872,6 +7405,7 @@ export const CH_HTML = `
         var onPointerDown = function(event) {
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
+          if (typeof getChartElRect === 'function') getChartElRect(true);
           rememberPointerDown(event);
           cancelFreshSeriesVerticalCenter();
           // Touching the chart catches an in-flight kinetic vertical glide,
@@ -6888,7 +7422,7 @@ export const CH_HTML = `
           if (rightPriceScaleGestureActive) {
             finishRightPriceScaleGesture(true);
           }
-          if (isCrosshairInteractionActive()) {
+          if (isDrawingToolInteractionActive()) {
             pendingPointerTap = null;
             vertPanPending = null;
             clearCompletedChartTap();
@@ -6911,6 +7445,12 @@ export const CH_HTML = `
             suppressChartTapAfterScale();
             return;
           }
+          if (shouldYieldPointerDownToDrawingManager(event)) {
+            pendingPointerTap = null;
+            vertPanPending = null;
+            clearCompletedChartTap();
+            return;
+          }
           var point = getClientPoint(event);
           if (!point) return;
           lastVertPanClientX = point.x;
@@ -6920,6 +7460,9 @@ export const CH_HTML = `
           if (stopHandleHit && stopHandleHit.handle) {
             beginTradeLineDragFromHit(event, stopHandleHit);
             clearCompletedChartTap();
+            if (event && typeof event.stopImmediatePropagation === 'function') {
+              event.stopImmediatePropagation();
+            }
             stopChartEvent(event);
             return;
           }
@@ -6938,7 +7481,7 @@ export const CH_HTML = `
           // Axis ownership is resolved before the Y-only trade-line hit test;
           // an SL/TP crossing the same row must not steal a price-axis drag.
           clearCompletedRightPriceScaleTap();
-          var tradeLineHit = resolveTradeLineDragHitFromEvent(event);
+          var tradeLineHit = stopHandleHit;
           if (beginTradeLineDragFromHit(event, tradeLineHit)) {
             clearCompletedChartTap();
             return;
@@ -6982,7 +7525,7 @@ export const CH_HTML = `
               cancelPendingOpenPositionHold();
             }
           }
-          if (isCrosshairInteractionActive()) return;
+          if (isDrawingToolInteractionActive()) return;
           if (isScaleGestureEvent(event)) {
             finishOpenPositionHold(event, true);
             if (vertPanState) {
@@ -7049,6 +7592,20 @@ export const CH_HTML = `
                 stopChartEvent(event);
                 return;
               }
+            } else if (!activeHorizontalScrollGesture && dy > VERT_PAN_THRESHOLD * 2 && dy >= dx * 0.75) {
+              // Natural diagonal thumb swipe: seamlessly enter 2D pan without dead-zone stall.
+              pendingPointerTap = null;
+              if (isVerticalChartMovementBlocked()) {
+                clearCompletedChartTap();
+                vertPanPending = null;
+                stopChartEvent(event);
+                return;
+              }
+              if (beginVerticalPan(vertPanPending.startY)) {
+                continueVerticalPan(point.y);
+                stopChartEvent(event);
+                return;
+              }
             } else if (!activeHorizontalScrollGesture && dx > VERT_PAN_THRESHOLD && dx > dy * 1.2) {
               // Committed to a HORIZONTAL pan / scroll. Lightweight-charts
               // handles the actual time movement. Keep a user-owned vertical
@@ -7083,10 +7640,24 @@ export const CH_HTML = `
         };
 
         var onPointerUp = function(event) {
-          if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
-          if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
+          if (
+            event.target &&
+            typeof event.target.closest === 'function' &&
+            (event.target.closest('[data-pending-order]') || event.target.closest('.rtx5-overlay-trade-label button'))
+          ) {
+            releasePointer(event);
+            pendingPointerTap = null;
+            vertPanPending = null;
+            if (activePointerCount <= 0) {
+              gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
+              finishHorizontalScrollGesture();
+              postChartTouchState(false);
+            }
+            return;
+          }
           cancelPositionStopHold();
-          if (isCrosshairInteractionActive()) {
+          if (isDrawingToolInteractionActive()) {
             releasePointer(event);
             pendingPointerTap = null;
             vertPanPending = null;
@@ -7136,7 +7707,9 @@ export const CH_HTML = `
             finishHorizontalScrollGesture();
             if (activePointerCount <= 0) {
               chartScaleGestureActive = false;
-              postChartTouchState(false);
+              if (!vertPanGlide) {
+                postChartTouchState(false);
+              }
             }
             return;
           }
@@ -7152,6 +7725,7 @@ export const CH_HTML = `
               gestureHadMultitouch = false;
               chartScaleGestureActive = false;
               postChartTouchState(false);
+              scheduleVisibleRangeIdleWork();
             }
             return;
           }
@@ -7181,6 +7755,11 @@ export const CH_HTML = `
             if (activePointerCount <= 0) postChartTouchState(false);
             return;
           }
+          if (isDrawingTapSuppressedNow() || isPointOverAnyDrawingAtClientPoint(pointFromEvent.x, pointFromEvent.y)) {
+            clearCompletedChartTap();
+            if (activePointerCount <= 0) postChartTouchState(false);
+            return;
+          }
           if (consumeCompletedChartTap(point, Date.now())) {
             suppressNextChartClickUntil = Date.now() + 350;
             if (chartWindowSplitMode) {
@@ -7199,6 +7778,17 @@ export const CH_HTML = `
         var onPointerCancel = function(event) {
           cancelPositionStopHold();
           clearCompletedChartTap();
+          if (isDrawingToolInteractionActive()) {
+            releasePointer(event);
+            pendingPointerTap = null;
+            vertPanPending = null;
+            if (activePointerCount <= 0) {
+              gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
+              postChartTouchState(false);
+            }
+            return;
+          }
           if (finishOpenPositionHold(event, true)) {
             releasePointer(event);
             finishHorizontalScrollGesture();
@@ -7273,11 +7863,19 @@ export const CH_HTML = `
         var onClick = function(event) {
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-pending-order]')) return;
           if (event.target && typeof event.target.closest === 'function' && event.target.closest('.rtx5-overlay-trade-label button')) return;
-          if (Date.now() <= suppressNextChartClickUntil || Date.now() <= suppressChartTapUntil) {
+          if (isDrawingToolInteractionActive()) return;
+          if (
+            Date.now() <= suppressNextChartClickUntil ||
+            Date.now() <= suppressChartTapUntil ||
+            isDrawingTapSuppressedNow()
+          ) {
             return;
           }
           var pointFromEvent = getClientPoint(event);
           if (!pointFromEvent) return;
+          if (isPointOverAnyDrawingAtClientPoint(pointFromEvent.x, pointFromEvent.y)) {
+            return;
+          }
           var point = getRelativePoint(pointFromEvent.x, pointFromEvent.y);
           if (!point) return;
           scheduleOverlayDomRefresh();
@@ -7285,6 +7883,36 @@ export const CH_HTML = `
         };
 
         var onWindowPointerMove = function(event) {
+          // Avoid dual PointerEvent + TouchEvent collisions on iOS WKWebView and modern Android:
+          // when PointerEvents are supported, ignore TouchEvent moves here except to block
+          // LWC's native touch pan while our custom vertical pan / axis scale / trade drag is active.
+          if (supportsPointerEvents && event && event.type === 'touchmove') {
+            if (
+              vertPanState ||
+              rightPriceScaleGestureActive ||
+              activeTradeLineDrag ||
+              activeOpenPositionHold
+            ) {
+              stopChartEvent(event);
+            } else if (
+              vertPanPending &&
+              !isVerticalChartMovementBlocked() &&
+              (!event.touches || event.touches.length <= 1)
+            ) {
+              var pendingTouchPt = getClientPoint(event);
+              if (pendingTouchPt) {
+                var pendingDx = Math.abs(pendingTouchPt.x - vertPanPending.startX);
+                var pendingDy = Math.abs(pendingTouchPt.y - vertPanPending.startY);
+                if (
+                  (pendingDy > VERT_PAN_THRESHOLD && pendingDy > pendingDx * 1.2) ||
+                  (pendingDy > VERT_PAN_THRESHOLD * 2 && pendingDy >= pendingDx * 0.75)
+                ) {
+                  stopChartEvent(event);
+                }
+              }
+            }
+            return;
+          }
           if (pendingPositionStopHold) {
             var holdPoint = getClientPoint(event);
             if (!holdPoint || isScaleGestureEvent(event) || Math.hypot(holdPoint.x - pendingPositionStopHold.x, holdPoint.y - pendingPositionStopHold.y) > 8) cancelPositionStopHold();
@@ -7334,19 +7962,26 @@ export const CH_HTML = `
         };
 
         var onWindowPointerUp = function(event) {
+          if (supportsPointerEvents && event && event.type === 'touchend') {
+            return;
+          }
           cancelPositionStopHold();
           if (finishOpenPositionHold(event, false)) {
             releasePointer(event);
+            finishHorizontalScrollGesture();
             if (activePointerCount <= 0) {
               gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
               postChartTouchState(false);
             }
             return;
           }
           if (finishTradeLineDrag(event, false)) {
             releasePointer(event);
+            finishHorizontalScrollGesture();
             if (activePointerCount <= 0) {
               gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
               postChartTouchState(false);
             }
             return;
@@ -7356,6 +7991,7 @@ export const CH_HTML = `
             stopChartEvent(event);
             if (activePointerCount <= 0) {
               gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
               postChartTouchState(false);
             }
             return;
@@ -7367,25 +8003,58 @@ export const CH_HTML = `
             if (activePointerCount <= 0) {
               gestureHadMultitouch = false;
               chartScaleGestureActive = false;
+              if (!vertPanGlide) {
+                postChartTouchState(false);
+              }
+            }
+            return;
+          }
+          // Fix stranded gesture lock when lifting a finger outside #chart:
+          // el's capture pointerup will not fire for outside targets, so clear
+          // pointer tracking, horizontal scroll state, and touch lock here.
+          var targetInsideChart = Boolean(
+            event && event.target && el && typeof el.contains === 'function' && el.contains(event.target)
+          );
+          if (!targetInsideChart) {
+            releasePointer(event);
+            pendingPointerTap = null;
+            vertPanPending = null;
+            if (activePointerCount <= 0) {
+              activePointerIds = {};
+              activePointerPositions = {};
+              activePointerCount = 0;
+              if (gestureHadMultitouch || chartScaleGestureActive) {
+                settlePinchPriceScale();
+              }
+              gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
+              finishHorizontalScrollGesture();
               postChartTouchState(false);
             }
           }
         };
 
         var onWindowPointerCancel = function(event) {
+          if (supportsPointerEvents && event && event.type === 'touchcancel') {
+            return;
+          }
           cancelPositionStopHold();
           if (finishOpenPositionHold(event, true)) {
             releasePointer(event);
+            finishHorizontalScrollGesture();
             if (activePointerCount <= 0) {
               gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
               postChartTouchState(false);
             }
             return;
           }
           if (finishTradeLineDrag(event, true)) {
             releasePointer(event);
+            finishHorizontalScrollGesture();
             if (activePointerCount <= 0) {
               gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
               postChartTouchState(false);
             }
             return;
@@ -7398,6 +8067,7 @@ export const CH_HTML = `
                 settlePinchPriceScale();
               }
               gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
               postChartTouchState(false);
             }
             return;
@@ -7412,6 +8082,27 @@ export const CH_HTML = `
               }
               gestureHadMultitouch = false;
               chartScaleGestureActive = false;
+              postChartTouchState(false);
+            }
+            return;
+          }
+          var targetInsideChart = Boolean(
+            event && event.target && el && typeof el.contains === 'function' && el.contains(event.target)
+          );
+          if (!targetInsideChart) {
+            releasePointer(event);
+            pendingPointerTap = null;
+            vertPanPending = null;
+            if (activePointerCount <= 0) {
+              activePointerIds = {};
+              activePointerPositions = {};
+              activePointerCount = 0;
+              if (gestureHadMultitouch || chartScaleGestureActive) {
+                settlePinchPriceScale();
+              }
+              gestureHadMultitouch = false;
+              chartScaleGestureActive = false;
+              finishHorizontalScrollGesture();
               postChartTouchState(false);
             }
           }
@@ -7440,7 +8131,56 @@ export const CH_HTML = `
         window.addEventListener('touchend', onWindowPointerUp, listenerOptions);
         window.addEventListener('touchcancel', onWindowPointerCancel, listenerOptions);
         el.addEventListener('click', onClick, true);
+        var clearStrandedPointerGestureState = function() {
+          cancelQueuedVerticalPanFrame();
+          cancelPositionStopHold();
+          cancelPendingOpenPositionHold();
+          if (activeOpenPositionHold) {
+            try { finishOpenPositionHold(null, true); } catch (_e) {}
+          }
+          if (activeTradeLineDrag) {
+            try { finishTradeLineDrag(null, true); } catch (_e) {}
+          }
+          if (rightPriceScaleGestureActive) {
+            try { finishRightPriceScaleGesture(true); } catch (_e) {}
+          }
+          if (vertPanState) {
+            try { endVerticalPan(); } catch (_e) {}
+          }
+          if (typeof stopVerticalPanGlide === 'function') {
+            try { stopVerticalPanGlide(); } catch (_e) {}
+          }
+          activePointerIds = {};
+          activePointerPositions = {};
+          activePointerCount = 0;
+          multiTouchPriceScaleState = null;
+          pendingPointerTap = null;
+          vertPanPending = null;
+          gestureHadMultitouch = false;
+          chartScaleGestureActive = false;
+          activeHorizontalScrollGesture = false;
+          horizontalScrollMotionActive = false;
+          activeHorizontalScrollGestureUntil = 0;
+          verticalPricePanGestureActive = false;
+          verticalGestureDomWorkPending = false;
+          visibleRangeIdlePendingAfterGesture = false;
+          chartTouchInteractionSuspendDepth = 0;
+          if (drawingManager && typeof drawingManager._resetPointerTouchState === 'function') {
+            try { drawingManager._resetPointerTouchState(); } catch (_e) {}
+          }
+          postChartTouchState(false);
+        };
+        resetChartTapGestureState = clearStrandedPointerGestureState;
+        window.addEventListener('blur', clearStrandedPointerGestureState);
+        window.addEventListener('pagehide', clearStrandedPointerGestureState);
         detachChartTapListeners = function() {
+          if (resetChartTapGestureState === clearStrandedPointerGestureState) {
+            resetChartTapGestureState = null;
+          }
+          window.removeEventListener('blur', clearStrandedPointerGestureState);
+          window.removeEventListener('pagehide', clearStrandedPointerGestureState);
+          cancelQueuedVerticalPanFrame();
+          cachedChartElRect = null;
           cancelPositionStopHold();
           cancelPendingOpenPositionHold();
           if (supportsPointerEvents) {
@@ -7497,6 +8237,7 @@ export const CH_HTML = `
       }
 
       function postWebViewOverlayLog(message, data) {
+        if (!CHART_DEBUG_LOGS) return;
         try {
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'OVERLAY_LOG',
@@ -7602,44 +8343,12 @@ export const CH_HTML = `
       }
 
       function clampVisibleLogicalRangeToLiveEdge(range) {
-        try {
-          if (liveRightEdgeClampActive) return false;
-          // The library owns all active gesture frames, including momentum.
-          // The shared idle pass enforces the same boundary after release.
-          if (lastPostedChartTouchActive || isHorizontalScrollMotionActive()
-            || verticalPricePanGestureActive || chartScaleGestureActive || activeTradeLineDrag) return false;
-          if (!chart || !chart.timeScale || typeof chart.timeScale().setVisibleLogicalRange !== 'function') return false;
-          if (
-            !range ||
-            typeof range.from !== 'number' ||
-            typeof range.to !== 'number' ||
-            !isFinite(range.from) ||
-            !isFinite(range.to)
-          ) {
-            return false;
-          }
-          var maxRight = getBoundedLiveRightEdge();
-          if (maxRight === null || range.to <= maxRight + 0.001) {
-            return false;
-          }
-          var span = Math.max(1, range.to - range.from);
-          var nextFrom = maxRight - span;
-          if (!isFinite(nextFrom)) {
-            return false;
-          }
-          liveRightEdgeClampActive = true;
-          chart.timeScale().setVisibleLogicalRange({
-            from: nextFrom,
-            to: maxRight,
-          });
-          setTimeout(function() {
-            liveRightEdgeClampActive = false;
-          }, 0);
-          return true;
-        } catch (_e) {
-          liveRightEdgeClampActive = false;
-          return false;
-        }
+        // Free horizontal panning: allow the user to pull the chart freely to
+        // the left (including past the live candle or completely off-screen)
+        // and stay right where they left it without snapping back. Pulling
+        // rightward smoothly brings the candles back into view.
+        void range;
+        return false;
       }
 
       function applyRecentViewport(lengthOverride) {
@@ -7754,7 +8463,13 @@ export const CH_HTML = `
             return false;
           }
           var followTolerance = Math.max(1.25, ${CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET} + 0.25);
-          return range.to >= previousMaxRight - followTolerance;
+          // Only auto-follow when the user is parked near the live right edge.
+          // If the user pulled the chart left into future space (even off-screen),
+          // keep their exact position undisturbed when new bars arrive.
+          return (
+            range.to >= previousMaxRight - followTolerance &&
+            range.to <= previousMaxRight + 1.5
+          );
         } catch (_e) {}
         return false;
       }
@@ -8265,11 +8980,13 @@ export const CH_HTML = `
             }
           }
           if (rightPriceScaleFallbackBackgroundNode) {
+            rightPriceScaleFallbackBackgroundNode._rtx5Bg = lastChartAxisBackgroundColor;
             rightPriceScaleFallbackBackgroundNode.style.background = lastChartAxisBackgroundColor;
           }
           var fallbackTextColor = resolveReadableRightPriceScaleFallbackTextColor(chartTextColor);
           for (var labelIndex = 0; labelIndex < rightPriceScaleFallbackLabelNodes.length; labelIndex += 1) {
             if (rightPriceScaleFallbackLabelNodes[labelIndex]) {
+              rightPriceScaleFallbackLabelNodes[labelIndex]._rtx5Color = fallbackTextColor;
               rightPriceScaleFallbackLabelNodes[labelIndex].style.color = fallbackTextColor;
             }
           }
@@ -8779,6 +9496,15 @@ export const CH_HTML = `
                 scheduleVisibleRangeIdleWork();
                 return;
               }
+              if (chartScaleGestureActive) {
+                // Keep pinch-zoom on the same transform-only fast path so
+                // full SVG rebuilds, scale recovery, and history pagination
+                // never fire mid-pinch.
+                lastOverlayGestureDeferralActivityAt = Date.now();
+                visibleRangeIdlePendingAfterGesture = true;
+                scheduleVisibleRangeIdleWork();
+                return;
+              }
               scheduleActiveScrollPriceScaleRecovery('visible_range_active');
               scheduleVisibleRangeIdleWork();
               requestHistoryPaginationForVisibleRange(range);
@@ -8888,6 +9614,7 @@ export const CH_HTML = `
           });
         }
 
+        attachTradeOverlayFrameSyncPrimitive(series);
         syncVolumeSeriesPresentation();
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
           rememberManualVerticalPanRange(retainedManualPriceScaleRange);
@@ -8975,6 +9702,22 @@ export const CH_HTML = `
             chart.subscribeClick(function(param) {
               try {
                 if (!param || !param.point) return;
+                if (isDrawingToolInteractionActive()) return;
+                if (
+                  Date.now() <= suppressNextChartClickUntil ||
+                  Date.now() <= suppressChartTapUntil ||
+                  isDrawingTapSuppressedNow()
+                ) {
+                  return;
+                }
+                if (
+                  param.sourceEvent &&
+                  typeof param.sourceEvent.clientX === 'number' &&
+                  typeof param.sourceEvent.clientY === 'number' &&
+                  isPointOverAnyDrawingAtClientPoint(param.sourceEvent.clientX, param.sourceEvent.clientY)
+                ) {
+                  return;
+                }
                 emitChartTapAtPoint(param.point.x, param.point.y);
               } catch (_tapErr) {}
             });
@@ -9720,7 +10463,10 @@ export const CH_HTML = `
         };
         touchCachedChartContext(contextSig);
 
-        while (cachedChartContextLru.length > CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY) {
+        var effectiveSnapshotCapacity = (typeof isIosWebView !== 'undefined' && isIosWebView)
+          ? Math.min(4, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
+          : CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY;
+        while (cachedChartContextLru.length > effectiveSnapshotCapacity) {
           var evictedContextSig = cachedChartContextLru.shift();
           if (evictedContextSig) {
             delete cachedChartContextSnapshots[evictedContextSig];
@@ -10536,9 +11282,17 @@ export const CH_HTML = `
         if (window._drawingManager && typeof window._drawingManager.refreshCrosshairData === 'function') {
           try { window._drawingManager.refreshCrosshairData(); } catch (_crosshairRefreshErr) {}
         }
-        schedulePriceScaleHealthCheck('tick_update', false);
+        var isChartMotionActive =
+          isHorizontalScrollMotionActive() ||
+          chartScaleGestureActive ||
+          verticalPricePanGestureActive;
+        if (!isChartMotionActive) {
+          schedulePriceScaleHealthCheck('tick_update', false);
+        }
         currentSeriesLength = lastRawSeriesData.length;
-        schedulePeriodSeparatorsUpdate();
+        if (!isChartMotionActive) {
+          schedulePeriodSeparatorsUpdate();
+        }
         if (shouldFollowLiveEdge) {
           followLiveRightEdge(previousVisibleRange, currentSeriesLength);
         }
@@ -10552,7 +11306,9 @@ export const CH_HTML = `
         }
         refreshBidPriceLineColor();
         refreshDirectionPriceLine();
-        refreshOverlayDomLabelsWhenIdle(_overlayPayload);
+        if (!isChartMotionActive) {
+          refreshOverlayDomLabelsWhenIdle(_overlayPayload);
+        }
         return true;
       }
 
@@ -10607,12 +11363,10 @@ export const CH_HTML = `
           // Update lastLivePrice before applyTickUpdate(tick) runs series.update(bar).
           // That way Lightweight Charts' synchronous autoscale callback immediately sees the
           // newest live price and does not compute a mismatched intermediate range.
-          if (pending.syncLivePriceLine === true && pending.showLivePriceLine === true) {
-            var preSyncedLivePrice = normalizeMarketPriceLinePrice(pending.livePrice);
-            if (preSyncedLivePrice !== null) {
-              lastLivePrice = preSyncedLivePrice;
-              lastBidPrice = preSyncedLivePrice;
-            }
+          var preSyncedLivePrice = normalizeMarketPriceLinePrice(pending.livePrice);
+          if (preSyncedLivePrice !== null) {
+            lastLivePrice = preSyncedLivePrice;
+            lastBidPrice = preSyncedLivePrice;
           }
           if (typeof pending.liveAsk === 'number' && isFinite(pending.liveAsk) && pending.liveAsk > 0) {
             lastAskPrice = pending.liveAsk;
@@ -10723,7 +11477,9 @@ export const CH_HTML = `
         if (candleCountdownActive && candleCountdownTimeframe && candleCountdownTimer === null) {
           scheduleNextCandleCountdownTick();
         }
-        schedulePendingTickFlush();
+        if (!document.hidden) {
+          schedulePendingTickFlush();
+        }
       }
 
       // Area owns one performance color across its stroke, live guide, and
@@ -11222,7 +11978,9 @@ export const CH_HTML = `
           marketLiveColor = liveColor;
           lastLivePrice = normalizedPrice;
           lastBidPrice = normalizedPrice;
-          lastAskPrice = null;
+          if (normalizedPrice === null) {
+            lastAskPrice = null;
+          }
           marketPriceLinesVisible = lastLivePrice !== null;
           if (!series) return false;
           if (normalizedPrice === null) {
@@ -11357,7 +12115,7 @@ export const CH_HTML = `
       function setDrawingTool(tool, options) {
         if (window._drawingManager && typeof window._drawingManager.setActiveTool === 'function') {
           window._drawingManager.setActiveTool(tool, false, options);
-          if (isCrosshairInteractionActive() && stopVerticalPanGlideHook) {
+          if (isDrawingToolInteractionActive() && stopVerticalPanGlideHook) {
             stopVerticalPanGlideHook();
           }
         }
@@ -11406,6 +12164,24 @@ export const CH_HTML = `
         if (window._drawingManager && typeof window._drawingManager.setDrawingsHidden === 'function') {
           window._drawingManager.setDrawingsHidden(hidden);
         }
+      }
+      function updateDrawingById(drawingId, patch) {
+        if (window._drawingManager && typeof window._drawingManager.updateDrawingById === 'function') {
+          return window._drawingManager.updateDrawingById(drawingId, patch);
+        }
+        return false;
+      }
+      function updateSelectedDrawing(patch) {
+        if (window._drawingManager && typeof window._drawingManager.updateSelectedDrawing === 'function') {
+          return window._drawingManager.updateSelectedDrawing(patch);
+        }
+        return false;
+      }
+      function duplicateSelectedDrawing() {
+        if (window._drawingManager && typeof window._drawingManager.duplicateSelectedDrawing === 'function') {
+          return window._drawingManager.duplicateSelectedDrawing();
+        }
+        return false;
       }
       function removeSelectedDrawing() {
         if (window._drawingManager && typeof window._drawingManager.removeSelectedDrawing === 'function') {
@@ -11480,6 +12256,8 @@ export const CH_HTML = `
       var chartRuntimeActive = false;
       var _overlayLabelLayer = null;
       var _tradeHistoryPlotLayer = null;
+      var _tradeHistoryCanvasPrimitiveSeries = null;
+      var _tradeHistoryCanvasRequestUpdate = null;
       // Stable DOM nodes for trade labels/lines/boxes. Never wipe the whole
       // overlay layer on quote ticks — that was the visible horizontal blink
       // (open-trade lines are DOM-only with native lineVisible:false).
@@ -11722,6 +12500,7 @@ export const CH_HTML = `
         _overlayLabelLayer.style.right = '0';
         _overlayLabelLayer.style.pointerEvents = 'none';
         _overlayLabelLayer.style.zIndex = '40';
+        _overlayLabelLayer.style.contain = 'layout style';
         el.appendChild(_overlayLabelLayer);
         syncOverlayLabelLayerPaneClip(_overlayLabelLayer);
         return _overlayLabelLayer;
@@ -11740,6 +12519,7 @@ export const CH_HTML = `
         _tradeLineMagnifier = null;
         _tradeLineMagnifierCanvas = null;
         discardTradeLineMagnifierSources();
+        requestTradeHistoryCanvasRedraw();
       }
 
       function upsertOverlayDomNode(layer, key, className) {
@@ -11816,14 +12596,21 @@ export const CH_HTML = `
         if (!bounds) {
           // Fail open while chart metrics settle. The next ensure/refresh will
           // install the exact pane clip without destroying keyed overlay nodes.
-          layer.style.bottom = '0';
-          layer.style.height = 'auto';
-          layer.style.overflow = 'visible';
+          if (layer._rtx5ClipHeight !== 'auto') {
+            layer._rtx5ClipHeight = 'auto';
+            layer.style.bottom = '0';
+            layer.style.height = 'auto';
+            layer.style.overflow = 'visible';
+          }
           return;
         }
-        layer.style.bottom = 'auto';
-        layer.style.height = Math.max(0, Math.round(bounds.bottom)) + 'px';
-        layer.style.overflow = 'hidden';
+        var nextClipHeight = Math.max(0, Math.round(bounds.bottom)) + 'px';
+        if (layer._rtx5ClipHeight !== nextClipHeight) {
+          layer._rtx5ClipHeight = nextClipHeight;
+          layer.style.bottom = 'auto';
+          layer.style.height = Math.max(0, Math.round(bounds.bottom)) + 'px';
+          layer.style.overflow = 'hidden';
+        }
       }
 
       function isTradeOverlayYInsidePane(y, bounds) {
@@ -11885,15 +12672,19 @@ export const CH_HTML = `
           ? Math.round(axisMetrics.axisLeft)
           : plotLeft + Math.max(0, Math.round(metrics.paneWidth || 0));
         var plotWidth = Math.max(0, plotRight - plotLeft);
-        if (plotWidth > 4) {
-          plotLayer.style.left = plotLeft + 'px';
-          plotLayer.style.right = 'auto';
-          plotLayer.style.width = plotWidth + 'px';
-        } else {
-          // Metrics still settling: fail open to the parent layer.
-          plotLayer.style.left = '0';
-          plotLayer.style.right = '0';
-          plotLayer.style.width = 'auto';
+        var nextPlotSig = plotWidth > 4 ? (plotLeft + ':' + plotWidth) : 'full';
+        if (plotLayer._rtx5PlotClipSig !== nextPlotSig) {
+          plotLayer._rtx5PlotClipSig = nextPlotSig;
+          if (plotWidth > 4) {
+            plotLayer.style.left = plotLeft + 'px';
+            plotLayer.style.right = 'auto';
+            plotLayer.style.width = plotWidth + 'px';
+          } else {
+            // Metrics still settling: fail open to the parent layer.
+            plotLayer.style.left = '0';
+            plotLayer.style.right = '0';
+            plotLayer.style.width = 'auto';
+          }
         }
         return plotLayer;
       }
@@ -11920,6 +12711,21 @@ export const CH_HTML = `
           syncOverlayLabelLayerPaneClip(layer);
           // Arrows and connectors render into the plot-clipped child layer.
           layer = ensureTradeHistoryPlotLayer(layer) || layer;
+          // When the Lightweight Charts canvas primitive is attached to the active series,
+          // open/close arrows and ultra-thin dotted connectors paint directly onto the candle
+          // canvas in the exact same draw frame (zero lag, zero layer separation). Skip
+          // creating duplicate DOM nodes and prune any legacy ones cleanly.
+          if (
+            typeof _tradeHistoryCanvasPrimitiveSeries !== 'undefined' &&
+            _tradeHistoryCanvasPrimitiveSeries === series
+          ) {
+            if (pruneHistoryOnly === true) {
+              pruneTradeHistorySegmentDomNodes(liveHistoryKeys);
+            } else if (typeof requestTradeHistoryCanvasRedraw === 'function') {
+              requestTradeHistoryCanvasRedraw();
+            }
+            return;
+          }
           var timeScale = chart.timeScale();
           if (!timeScale || typeof timeScale.timeToCoordinate !== 'function') {
             if (pruneHistoryOnly === true) {
@@ -11993,30 +12799,50 @@ export const CH_HTML = `
               typeof segment.lineWidth === 'number' && isFinite(segment.lineWidth)
                 ? Math.max(0.25, Math.min(4, segment.lineWidth))
                 : 0.4;
-            var baseBorderWidth = lineWidth < 1 ? 1 : lineWidth;
+            var baseLineHeight = lineWidth < 1 ? 1 : lineWidth;
             var verticalScale = lineWidth < 1 ? lineWidth : 1;
             var color = typeof segment.color === 'string' && segment.color
               ? segment.color
               : '#2962FF';
-            line.setAttribute('data-rtx5-role', 'trade-history-segment');
-            line.setAttribute('aria-hidden', 'true');
-            line.style.position = 'absolute';
-            line.style.left = fromX + 'px';
-            line.style.top = fromY + 'px';
-            line.style.width = length + 'px';
-            line.style.height = '0';
-            line.style.boxSizing = 'border-box';
-            line.style.borderTopWidth = baseBorderWidth + 'px';
-            line.style.borderTopStyle = 'solid';
-            line.style.borderTopColor = color;
-            line.style.transformOrigin = '0 0';
-            line.style.transform = verticalScale < 1
+            if (!line._rtx5StaticStyled) {
+              line._rtx5StaticStyled = true;
+              line.setAttribute('data-rtx5-role', 'trade-history-segment');
+              line.setAttribute('data-rtx5-line-style', 'dotted');
+              line.setAttribute('aria-hidden', 'true');
+              line.style.position = 'absolute';
+              line.style.boxSizing = 'border-box';
+              line.style.borderTopStyle = 'none';
+              line.style.borderTopWidth = '0px';
+              line.style.backgroundColor = 'transparent';
+              line.style.backgroundRepeat = 'repeat-x';
+              line.style.transformOrigin = '0 0';
+              line.style.opacity = '0.9';
+              line.style.pointerEvents = 'none';
+              line.style.zIndex = '7';
+              line.style.visibility = 'visible';
+            }
+            var segLeft = fromX + 'px';
+            var segTop = fromY + 'px';
+            var segWidth = length + 'px';
+            var segHeight = baseLineHeight + 'px';
+            var segDottedBg = 'repeating-linear-gradient(to right, ' + color + ' 0px, ' + color + ' 1.6px, transparent 1.6px, transparent 4.6px)';
+            var segTransform = verticalScale < 1
               ? 'rotate(' + angle + 'rad) scaleY(' + verticalScale + ')'
               : 'rotate(' + angle + 'rad)';
-            line.style.opacity = '0.85';
-            line.style.pointerEvents = 'none';
-            line.style.zIndex = '7';
-            line.style.visibility = 'visible';
+            if (line._rtx5Left !== segLeft) { line._rtx5Left = segLeft; line.style.left = segLeft; }
+            if (line._rtx5Top !== segTop) { line._rtx5Top = segTop; line.style.top = segTop; }
+            if (line._rtx5Width !== segWidth) { line._rtx5Width = segWidth; line.style.width = length + 'px'; }
+            if (line._rtx5Height !== segHeight) { line._rtx5Height = segHeight; line.style.height = segHeight; }
+            if (line._rtx5Color !== color) {
+              line._rtx5Color = color;
+              line.style.backgroundImage = segDottedBg;
+            }
+            if (line._rtx5Transform !== segTransform) {
+              line._rtx5Transform = segTransform;
+              line.style.transform = verticalScale < 1
+                ? 'rotate(' + angle + 'rad) scaleY(' + verticalScale + ')'
+                : 'rotate(' + angle + 'rad)';
+            }
           }
 
           // Deal arrows: the tip sits exactly on the deal price at its candle
@@ -12060,22 +12886,249 @@ export const CH_HTML = `
               : '#2962FF';
             renderTradeHistoryArrowNode(arrowNode, arrowUp, arrowColor, arrowSize);
             var arrowInset = arrowSize.stroke / 2;
-            arrowNode.setAttribute('data-rtx5-role', 'trade-history-arrow');
-            arrowNode.setAttribute('aria-hidden', 'true');
-            arrowNode.style.position = 'absolute';
-            arrowNode.style.left = (arrowX - arrowSize.width / 2) + 'px';
-            arrowNode.style.top = (arrowUp
+            if (!arrowNode._rtx5StaticStyled) {
+              arrowNode._rtx5StaticStyled = true;
+              arrowNode.setAttribute('data-rtx5-role', 'trade-history-arrow');
+              arrowNode.setAttribute('aria-hidden', 'true');
+              arrowNode.style.position = 'absolute';
+              arrowNode.style.pointerEvents = 'none';
+              arrowNode.style.zIndex = '8';
+              arrowNode.style.visibility = 'visible';
+            }
+            var nextArrowLeft = (arrowX - arrowSize.width / 2) + 'px';
+            var nextArrowTop = (arrowUp
               ? arrowY - arrowInset
               : arrowY - arrowSize.height + arrowInset) + 'px';
-            arrowNode.style.width = arrowSize.width + 'px';
-            arrowNode.style.height = arrowSize.height + 'px';
-            arrowNode.style.pointerEvents = 'none';
-            arrowNode.style.zIndex = '8';
-            arrowNode.style.visibility = 'visible';
+            var nextArrowWidth = arrowSize.width + 'px';
+            var nextArrowHeight = arrowSize.height + 'px';
+            if (arrowNode._rtx5Left !== nextArrowLeft) { arrowNode._rtx5Left = nextArrowLeft; arrowNode.style.left = (arrowX - arrowSize.width / 2) + 'px'; }
+            if (arrowNode._rtx5Top !== nextArrowTop) {
+              arrowNode._rtx5Top = nextArrowTop;
+              arrowNode.style.top = (arrowUp
+                ? arrowY - arrowInset
+                : arrowY - arrowSize.height + arrowInset) + 'px';
+            }
+            if (arrowNode._rtx5Width !== nextArrowWidth) { arrowNode._rtx5Width = nextArrowWidth; arrowNode.style.width = nextArrowWidth; }
+            if (arrowNode._rtx5Height !== nextArrowHeight) { arrowNode._rtx5Height = nextArrowHeight; arrowNode.style.height = nextArrowHeight; }
           }
         } catch (_tradeHistorySegmentRenderError) {}
         if (pruneHistoryOnly === true) {
           pruneTradeHistorySegmentDomNodes(liveHistoryKeys);
+        }
+      }
+
+      function requestTradeHistoryCanvasRedraw() {
+        if (typeof _tradeHistoryCanvasRequestUpdate === 'function') {
+          try { _tradeHistoryCanvasRequestUpdate(); } catch (_redrawErr) {}
+        }
+      }
+
+      // Draws open/close trade arrows and ultra-thin dotted open-to-close connector lines
+      // directly onto Lightweight Charts' own 2D candle canvas inside paneViews().renderer().draw().
+      // Because they share the exact same bitmap frame as the candles, they move 100% locked
+      // with the chart on every pan, scroll, fling, and pinch frame (zero lag / zero drift).
+      function drawTradeHistoryOnCanvas(target) {
+        if (
+          !target ||
+          typeof target.useBitmapCoordinateSpace !== 'function' ||
+          !chart ||
+          !series ||
+          typeof chart.timeScale !== 'function' ||
+          typeof series.priceToCoordinate !== 'function'
+        ) {
+          return;
+        }
+        var appliedHasHistory =
+          _appliedOverlayPayload &&
+          (
+            (Array.isArray(_appliedOverlayPayload.tradeHistorySegments) &&
+              _appliedOverlayPayload.tradeHistorySegments.length > 0) ||
+            hasTradeHistoryArrowMarkers(_appliedOverlayPayload)
+          );
+        var payload = appliedHasHistory ? _appliedOverlayPayload : _overlayPayload;
+        if (!payload) return;
+        var segments = Array.isArray(payload.tradeHistorySegments) ? payload.tradeHistorySegments : [];
+        var arrowMarkers = Array.isArray(payload.markers) ? payload.markers : [];
+        if (segments.length === 0 && !hasTradeHistoryArrowMarkers(payload)) return;
+        var timeScale = chart.timeScale();
+        if (!timeScale || typeof timeScale.timeToCoordinate !== 'function') return;
+
+        target.useBitmapCoordinateSpace(function(scope) {
+          var ctx = scope && scope.context;
+          if (!ctx) return;
+          var hpr = scope.horizontalPixelRatio || 1;
+          var vpr = scope.verticalPixelRatio || 1;
+          var mediaWidth =
+            scope.mediaSize && typeof scope.mediaSize.width === 'number' && scope.mediaSize.width > 0
+              ? scope.mediaSize.width
+              : (scope.bitmapSize && scope.bitmapSize.width > 0 ? scope.bitmapSize.width / hpr : Infinity);
+          var minX = -24;
+          var maxX = isFinite(mediaWidth) ? mediaWidth + 24 : Infinity;
+          var MAX_RENDERED_HISTORY_SEGMENTS = 80;
+          var MAX_RENDERED_HISTORY_ARROWS = 160;
+          var dotPx = Math.max(1, Math.round(1.6 * hpr));
+          var gapPx = Math.max(2, Math.round(3.0 * hpr));
+
+          ctx.save();
+          try {
+            // 1. Ultra-thin dotted connector lines joining open deal -> close deal.
+            var renderedSegments = 0;
+            for (var i = segments.length - 1; i >= 0 && renderedSegments < MAX_RENDERED_HISTORY_SEGMENTS; i--) {
+              var segment = segments[i];
+              if (!segment || typeof segment.id !== 'string' || !segment.id) continue;
+              if (
+                typeof segment.fromTime !== 'number' || !isFinite(segment.fromTime) ||
+                typeof segment.fromPrice !== 'number' || !isFinite(segment.fromPrice) ||
+                typeof segment.toTime !== 'number' || !isFinite(segment.toTime) ||
+                typeof segment.toPrice !== 'number' || !isFinite(segment.toPrice)
+              ) {
+                continue;
+              }
+              var fromX = timeScale.timeToCoordinate(segment.fromTime);
+              var toX = timeScale.timeToCoordinate(segment.toTime);
+              if (
+                typeof fromX !== 'number' || !isFinite(fromX) ||
+                typeof toX !== 'number' || !isFinite(toX)
+              ) {
+                continue;
+              }
+              if ((fromX < minX && toX < minX) || (fromX > maxX && toX > maxX)) {
+                continue;
+              }
+              var fromY = series.priceToCoordinate(segment.fromPrice);
+              var toY = series.priceToCoordinate(segment.toPrice);
+              if (
+                typeof fromY !== 'number' || !isFinite(fromY) ||
+                typeof toY !== 'number' || !isFinite(toY)
+              ) {
+                continue;
+              }
+              renderedSegments += 1;
+              var lineWidth =
+                typeof segment.lineWidth === 'number' && isFinite(segment.lineWidth)
+                  ? Math.max(0.25, Math.min(4, segment.lineWidth))
+                  : 0.4;
+              var color = typeof segment.color === 'string' && segment.color ? segment.color : '#2962FF';
+              ctx.beginPath();
+              ctx.strokeStyle = color;
+              ctx.globalAlpha = 0.9;
+              ctx.lineWidth = Math.max(0.75, lineWidth * vpr);
+              ctx.lineCap = 'butt';
+              ctx.setLineDash([dotPx, gapPx]);
+              ctx.moveTo(fromX * hpr, fromY * vpr);
+              ctx.lineTo(toX * hpr, toY * vpr);
+              ctx.stroke();
+            }
+
+            // 2. Thin open/close buy & sell deal arrows anchored at exact (time, price).
+            ctx.setLineDash([]);
+            var arrowSize = null;
+            var renderedArrows = 0;
+            for (var m = arrowMarkers.length - 1; m >= 0 && renderedArrows < MAX_RENDERED_HISTORY_ARROWS; m--) {
+              var arrowMarker = arrowMarkers[m];
+              if (!isTradeHistoryArrowMarker(arrowMarker)) continue;
+              if (
+                typeof arrowMarker.time !== 'number' || !isFinite(arrowMarker.time) ||
+                typeof arrowMarker.price !== 'number' || !isFinite(arrowMarker.price)
+              ) {
+                continue;
+              }
+              var arrowX = timeScale.timeToCoordinate(arrowMarker.time);
+              if (
+                typeof arrowX !== 'number' || !isFinite(arrowX) ||
+                arrowX < minX || arrowX > maxX
+              ) {
+                continue;
+              }
+              var arrowY = series.priceToCoordinate(arrowMarker.price);
+              if (typeof arrowY !== 'number' || !isFinite(arrowY)) {
+                continue;
+              }
+              renderedArrows += 1;
+              if (!arrowSize) arrowSize = resolveTradeHistoryArrowSize(timeScale);
+              var arrowUp = arrowMarker.shape === 'arrowUp';
+              var arrowColor = typeof arrowMarker.color === 'string' && arrowMarker.color
+                ? arrowMarker.color
+                : '#2962FF';
+              var w = arrowSize.width;
+              var h = arrowSize.height;
+              var inset = arrowSize.stroke / 2;
+              var headDepth = Math.min(h * 0.45, w * 0.6);
+              var halfW = w / 2;
+              var dir = arrowUp ? 1 : -1;
+              var tipX = arrowX * hpr;
+              var tipY = arrowY * vpr;
+              var baseY = (arrowY + dir * (h - arrowSize.stroke)) * vpr;
+              var headY = (arrowY + dir * headDepth) * vpr;
+              var leftX = (arrowX - halfW + inset) * hpr;
+              var rightX = (arrowX + halfW - inset) * hpr;
+              ctx.beginPath();
+              ctx.strokeStyle = arrowColor;
+              ctx.globalAlpha = 1;
+              ctx.lineWidth = Math.max(1, arrowSize.stroke * hpr);
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.moveTo(tipX, baseY);
+              ctx.lineTo(tipX, tipY);
+              ctx.moveTo(leftX, headY);
+              ctx.lineTo(tipX, tipY);
+              ctx.lineTo(rightX, headY);
+              ctx.stroke();
+            }
+          } finally {
+            ctx.restore();
+          }
+        });
+      }
+
+      var _lastDrawRepositionedAtMs = 0;
+
+      // Lightweight Charts series primitive that paints trade history (open/close arrows and
+      // very-thin dotted connector lines) directly onto the candle canvas and synchronizes
+      // open-trade horizontal lines in the exact same render pass as the candles.
+      function attachTradeOverlayFrameSyncPrimitive(targetSeries) {
+        if (!targetSeries || typeof targetSeries.attachPrimitive !== 'function') return;
+        if (targetSeries._rtx5OverlayFrameSyncAttached) return;
+        targetSeries._rtx5OverlayFrameSyncAttached = true;
+        var paneView = {
+          zOrder: function() {
+            return 'top';
+          },
+          renderer: function() {
+            return {
+              draw: function(target) {
+                if (!series || series !== targetSeries) return;
+                drawTradeHistoryOnCanvas(target);
+                if (typeof repositionTradeOverlayDomNodes === 'function') {
+                  repositionTradeOverlayDomNodes();
+                  _lastDrawRepositionedAtMs = Date.now();
+                }
+              },
+            };
+          },
+        };
+        try {
+          targetSeries.attachPrimitive({
+            attached: function(param) {
+              _tradeHistoryCanvasPrimitiveSeries = targetSeries;
+              _tradeHistoryCanvasRequestUpdate =
+                param && typeof param.requestUpdate === 'function' ? param.requestUpdate : null;
+            },
+            detached: function() {
+              if (_tradeHistoryCanvasPrimitiveSeries === targetSeries) {
+                _tradeHistoryCanvasPrimitiveSeries = null;
+                _tradeHistoryCanvasRequestUpdate = null;
+              }
+            },
+            updateAllViews: function() {
+              // Coordinates are computed live inside draw(target) on every canvas frame.
+            },
+            paneViews: function() {
+              return [paneView];
+            },
+          });
+        } catch (_overlaySyncPrimitiveErr) {
+          targetSeries._rtx5OverlayFrameSyncAttached = false;
         }
       }
 
@@ -12089,8 +13142,15 @@ export const CH_HTML = `
       // keyed closed-trade connectors are recalculated from their two exact
       // coordinates and pruned independently when history changes.
       function repositionTradeOverlayDomNodes() {
+        if (repositionTradeOverlayDomNodes._running) return;
+        repositionTradeOverlayDomNodes._running = true;
+        var didBeginMetricsCache = false;
         try {
           if (!series || typeof series.priceToCoordinate !== 'function') return;
+          if (typeof beginFramePrimaryPaneMetricsCache === 'function') {
+            beginFramePrimaryPaneMetricsCache();
+            didBeginMetricsCache = true;
+          }
           var appliedHasDomGeometry =
             _appliedOverlayPayload &&
             (
@@ -12104,6 +13164,8 @@ export const CH_HTML = `
             appliedHasDomGeometry
               ? _appliedOverlayPayload
               : _overlayPayload;
+          // Always keep open/close arrows and dotted connectors frame-locked to
+          // the candles during horizontal pan, momentum glide, vertical pan, and pinch-zoom.
           var historyLayer = ensureOverlayLabelLayer();
           if (historyLayer) {
             renderTradeHistorySegmentDom(historyLayer, payload, null, true);
@@ -12128,18 +13190,31 @@ export const CH_HTML = `
             var isOpenPosition = isOpenPositionOverlayLine(ln);
             if (lineNode) {
               if (!isOpenPosition) {
-                lineNode.style.top = Math.round(y) + 'px';
+                var nextNonOpenLineTop = Math.round(y) + 'px';
+                if (lineNode._rtx5LastTop !== nextNonOpenLineTop) {
+                  lineNode._rtx5LastTop = nextNonOpenLineTop;
+                  lineNode.style.top = Math.round(y) + 'px';
+                }
               }
-              lineNode.style.visibility = visibility;
+              if (lineNode._rtx5LastVis !== visibility) {
+                lineNode._rtx5LastVis = visibility;
+                lineNode.style.visibility = visibility;
+              }
             }
             if (labelNode) {
-              applyAnchoredOverlayLabelLane(
-                labelNode,
-                isOpenPosition ? openPositionLabelLane : anchoredLabelLane
-              );
-              if (isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0) applyPendingOrderDraftLabelLayout(labelNode);
-              if (isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0) applyPendingOrderDraftLabelLayout(labelNode);
-              labelNode.style.visibility = visibility;
+              var isPendingDraftOrEntry = isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0;
+              if (isPendingDraftOrEntry) {
+                applyPendingOrderDraftLabelLayout(labelNode);
+              } else {
+                applyAnchoredOverlayLabelLane(
+                  labelNode,
+                  isOpenPosition ? openPositionLabelLane : anchoredLabelLane
+                );
+              }
+              if (labelNode._rtx5LastVis !== visibility) {
+                labelNode._rtx5LastVis = visibility;
+                labelNode.style.visibility = visibility;
+              }
             }
             if (labelNode || isOpenPosition) {
               anchoredLabelRecords.push({
@@ -12168,9 +13243,16 @@ export const CH_HTML = `
             if (boxNode) {
               if (!isOpenPosition) {
                 var boxHeight = isPendingOrderDraftLine(ln) ? 14 : OVERLAY_POSITION_BOX_HEIGHT;
-                boxNode.style.top = Math.round(y - boxHeight / 2) + 'px';
+                var nextNonOpenBoxTop = Math.round(y - boxHeight / 2) + 'px';
+                if (boxNode._rtx5LastTop !== nextNonOpenBoxTop) {
+                  boxNode._rtx5LastTop = nextNonOpenBoxTop;
+                  boxNode.style.top = nextNonOpenBoxTop;
+                }
               }
-              boxNode.style.visibility = visibility;
+              if (boxNode._rtx5LastVis !== visibility) {
+                boxNode._rtx5LastVis = visibility;
+                boxNode.style.visibility = visibility;
+              }
             }
           }
           anchoredLabelRecords.sort(function(left, right) { return left.y - right.y || String(left.id || '').localeCompare(String(right.id || '')); });
@@ -12182,52 +13264,68 @@ export const CH_HTML = `
             var labelTop = anchoredLabelTops[labelIndex];
             var overlapState = record.isOpenPosition ? repositionOverlap[labelIndex] : null;
             if (record.node) {
-              record.node.style.top = labelTop + 'px';
+              var nextLabelTopStr = labelTop + 'px';
+              if (record.node._rtx5LastTop !== nextLabelTopStr) {
+                record.node._rtx5LastTop = nextLabelTopStr;
+                record.node.style.top = labelTop + 'px';
+              }
               if (record.isOpenPosition) {
                 var effectiveRepositionColor =
                   (overlapState && overlapState.isCluster && overlapState.clusterColor)
                     ? overlapState.clusterColor
                     : (record.labelSideColor || record.color || '#2962FF');
+                var nextSideText = (overlapState && overlapState.isCluster && overlapState.clusterSideText)
+                  ? overlapState.clusterSideText
+                  : record.labelSideText;
+                var nextValueText = (overlapState && overlapState.isCluster && overlapState.clusterValueText)
+                  ? overlapState.clusterValueText
+                  : record.labelValueText;
+                var nextValueColor = (overlapState && overlapState.isCluster)
+                  ? effectiveRepositionColor
+                  : (record.labelValueColor || effectiveRepositionColor);
                 if (overlapState && overlapState.isCluster) {
                   record.node._rtx5ClusterMemberIds = overlapState.memberIds;
                   record.node._rtx5ClusterCurrency = overlapState.clusterCurrency || '';
                   record.node._rtx5ClusterProfitColor = overlapState.clusterProfitColor || '#2962FF';
                   record.node._rtx5ClusterLossColor = overlapState.clusterLossColor || '#DC2626';
-                  if (record.node.childNodes && record.node.childNodes.length === 3) {
-                    if (overlapState.clusterSideText) {
-                      record.node.childNodes[0].textContent = overlapState.clusterSideText;
-                    }
-                    if (overlapState.clusterValueText) {
-                      record.node.childNodes[2].textContent = overlapState.clusterValueText;
-                    }
-                    record.node.childNodes[0].style.color = effectiveRepositionColor;
-                    record.node.childNodes[1].style.color = effectiveRepositionColor;
-                    record.node.childNodes[2].style.color = effectiveRepositionColor;
-                  }
-                  record.node.style.color = effectiveRepositionColor;
                 } else {
                   record.node._rtx5ClusterMemberIds = null;
                   record.node._rtx5ClusterCurrency = '';
                   record.node._rtx5ClusterProfitColor = '';
                   record.node._rtx5ClusterLossColor = '';
-                  if (record.node.childNodes && record.node.childNodes.length === 3) {
-                    if (record.labelSideText) {
-                      record.node.childNodes[0].textContent = record.labelSideText;
-                    }
-                    if (record.labelValueText) {
-                      record.node.childNodes[2].textContent = record.labelValueText;
-                    }
+                }
+                if (record.node.childNodes && record.node.childNodes.length === 3) {
+                  if (nextSideText && record.node._rtx5LastSideText !== nextSideText) {
+                    record.node._rtx5LastSideText = nextSideText;
+                    record.node.childNodes[0].textContent = nextSideText;
+                  }
+                  if (nextValueText && record.node._rtx5LastValText !== nextValueText) {
+                    record.node._rtx5LastValText = nextValueText;
+                    record.node.childNodes[2].textContent = nextValueText;
+                  }
+                  if (record.node._rtx5LastColor !== effectiveRepositionColor) {
                     record.node.childNodes[0].style.color = effectiveRepositionColor;
                     record.node.childNodes[1].style.color = effectiveRepositionColor;
-                    record.node.childNodes[2].style.color = record.labelValueColor || effectiveRepositionColor;
+                    record.node.style.color = effectiveRepositionColor;
+                    record.node._rtx5LastColor = effectiveRepositionColor;
                   }
+                  if (record.node._rtx5LastValColor !== nextValueColor) {
+                    record.node.childNodes[2].style.color = nextValueColor;
+                    record.node._rtx5LastValColor = nextValueColor;
+                  }
+                } else if (record.node._rtx5LastColor !== effectiveRepositionColor) {
+                  record.node._rtx5LastColor = effectiveRepositionColor;
                   record.node.style.color = effectiveRepositionColor;
                 }
                 applyOpenPositionLabelBadgeChrome(record.node, effectiveRepositionColor);
-                record.node.style.visibility =
+                var nextNodeVis =
                   record.paneVisible && (!overlapState || overlapState.occludedLabel !== true)
                     ? 'visible'
                     : 'hidden';
+                if (record.node._rtx5LastVis !== nextNodeVis) {
+                  record.node._rtx5LastVis = nextNodeVis;
+                  record.node.style.visibility = nextNodeVis;
+                }
               }
             }
             if (record.isOpenPosition) {
@@ -12237,25 +13335,47 @@ export const CH_HTML = `
                   ? overlapState.clusterColor
                   : (record.labelSideColor || record.color || '#5CA8FF');
               if (record.lineNode) {
-                record.lineNode.style.top = rowY + 'px';
-                var rowStrokeColor = rowOutcomeColor;
-                record.lineNode.style.borderTop = '1px dashed ' + rowOutcomeColor;
-                record.lineNode.style.backgroundImage =
-                  'repeating-linear-gradient(to right, ' + rowStrokeColor + ' 0px, ' + rowStrokeColor + ' 4px, transparent 4px, transparent 8px)';
-                record.lineNode.style.visibility =
+                var rowYStr = rowY + 'px';
+                if (record.lineNode._rtx5LastTop !== rowYStr) {
+                  record.lineNode._rtx5LastTop = rowYStr;
+                  record.lineNode.style.top = rowY + 'px';
+                }
+                if (record.lineNode._rtx5LastLineColor !== rowOutcomeColor) {
+                  record.lineNode._rtx5LastLineColor = rowOutcomeColor;
+                  var rowStrokeColor = rowOutcomeColor;
+                  record.lineNode.style.borderTop = '1px dashed ' + rowOutcomeColor;
+                  record.lineNode.style.backgroundImage =
+                    'repeating-linear-gradient(to right, ' + rowStrokeColor + ' 0px, ' + rowStrokeColor + ' 4px, transparent 4px, transparent 8px)';
+                }
+                var nextLineVis =
                   record.paneVisible && (!overlapState || overlapState.occludedLine !== true)
                     ? 'visible'
                     : 'hidden';
-                record.lineNode.style.opacity =
+                if (record.lineNode._rtx5LastVis !== nextLineVis) {
+                  record.lineNode._rtx5LastVis = nextLineVis;
+                  record.lineNode.style.visibility = nextLineVis;
+                }
+                var nextLineOpacity =
                   overlapState && typeof overlapState.lineOpacity === 'string'
                     ? overlapState.lineOpacity
                     : '0.9';
+                if (record.lineNode._rtx5LastOpacity !== nextLineOpacity) {
+                  record.lineNode._rtx5LastOpacity = nextLineOpacity;
+                  record.lineNode.style.opacity = nextLineOpacity;
+                }
               }
               if (record.boxNode) {
-                record.boxNode.style.top = Math.round(rowY - OVERLAY_POSITION_BOX_HEIGHT / 2) + 'px';
-                record.boxNode.style.color = rowOutcomeColor;
-                record.boxNode.style.border = '1px solid ' + rowOutcomeColor;
                 var boxTop = Math.round(rowY - OVERLAY_POSITION_BOX_HEIGHT / 2);
+                var boxTopStr = boxTop + 'px';
+                if (record.boxNode._rtx5LastTop !== boxTopStr) {
+                  record.boxNode._rtx5LastTop = boxTopStr;
+                  record.boxNode.style.top = Math.round(rowY - OVERLAY_POSITION_BOX_HEIGHT / 2) + 'px';
+                }
+                if (record.boxNode._rtx5LastBoxColor !== rowOutcomeColor) {
+                  record.boxNode._rtx5LastBoxColor = rowOutcomeColor;
+                  record.boxNode.style.color = rowOutcomeColor;
+                  record.boxNode.style.border = '1px solid ' + rowOutcomeColor;
+                }
                 var boxOccluded = false;
                 if (record.paneVisible) {
                   if (
@@ -12267,20 +13387,38 @@ export const CH_HTML = `
                     lastVisibleRepositionBoxTop = boxTop;
                   }
                 }
-                record.boxNode.style.visibility = record.paneVisible && !boxOccluded ? 'visible' : 'hidden';
+                var nextBoxVis = record.paneVisible && !boxOccluded ? 'visible' : 'hidden';
+                if (record.boxNode._rtx5LastVis !== nextBoxVis) {
+                  record.boxNode._rtx5LastVis = nextBoxVis;
+                  record.boxNode.style.visibility = nextBoxVis;
+                }
               }
             }
           }
-        } catch (_repositionTradeOverlayErr) {}
+        } catch (_repositionTradeOverlayErr) {
+        } finally {
+          repositionTradeOverlayDomNodes._running = false;
+          if (didBeginMetricsCache && typeof endFramePrimaryPaneMetricsCache === 'function') {
+            endFramePrimaryPaneMetricsCache();
+          }
+        }
       }
 
       function scheduleTradeOverlayReposition() {
+        // When the canvas primitive is attached, paneView.renderer().draw() moves both the
+        // canvas trade-history layer and DOM trade lines on LWC's exact canvas paint frame;
+        // otherwise reposition immediately so fallback environments stay responsive too.
+        if (typeof _tradeHistoryCanvasPrimitiveSeries === 'undefined' || _tradeHistoryCanvasPrimitiveSeries !== series) {
+          repositionTradeOverlayDomNodes();
+        }
         if (tradeOverlayRepositionRaf) return;
         try {
           tradeOverlayRepositionRaf = requestAnimationFrame(function() {
             tradeOverlayRepositionRaf = 0;
             refreshTradeHistoryMarkerScale(false);
-            repositionTradeOverlayDomNodes();
+            if (Date.now() - _lastDrawRepositionedAtMs >= 14) {
+              repositionTradeOverlayDomNodes();
+            }
           });
         } catch (_scheduleTradeRepositionErr) {
           tradeOverlayRepositionRaf = 0;
@@ -12593,6 +13731,9 @@ export const CH_HTML = `
         var hasValidFallback =
           typeof fallbackPrice === 'number' && isFinite(fallbackPrice) && fallbackPrice > 0;
         var entry = _overlayPriceLinesByDragKey ? _overlayPriceLinesByDragKey[dragKey] : null;
+        var entryApi = entry && (entry.api || entry.handle);
+        var roleMatch = /^position-stop:(sl|tp):(.+)$/.exec(dragKey);
+        var lineId = roleMatch ? (roleMatch[1] + '-' + roleMatch[2]) : null;
         if (hasValidFallback) {
           if (typeof syncOverlayPayloadDragLinePrice === 'function') {
             syncOverlayPayloadDragLinePrice(dragKey, fallbackPrice);
@@ -12600,30 +13741,30 @@ export const CH_HTML = `
           if (entry && entry.line) {
             entry.line.price = fallbackPrice;
           }
-          if (entry && entry.handle && typeof entry.handle.applyOptions === 'function') {
-            try { entry.handle.applyOptions({ price: fallbackPrice }); } catch (_revertApplyErr) {}
+          if (entryApi && typeof entryApi.applyOptions === 'function') {
+            try { entryApi.applyOptions({ price: fallbackPrice, axisLabelVisible: false, title: '' }); } catch (_revertApplyErr) {}
           }
         } else {
           if (_overlayPayload && Array.isArray(_overlayPayload.priceLines)) {
             _overlayPayload = Object.assign({}, _overlayPayload, {
               priceLines: _overlayPayload.priceLines.filter(function(ln) {
-                return !(ln && ln.dragKey === dragKey);
+                return !(ln && (ln.dragKey === dragKey || (lineId && ln.id === lineId)));
               }),
             });
           }
           if (_appliedOverlayPayload && Array.isArray(_appliedOverlayPayload.priceLines)) {
             _appliedOverlayPayload = Object.assign({}, _appliedOverlayPayload, {
               priceLines: _appliedOverlayPayload.priceLines.filter(function(ln) {
-                return !(ln && ln.dragKey === dragKey);
+                return !(ln && (ln.dragKey === dragKey || (lineId && ln.id === lineId)));
               }),
             });
           }
-          if (entry && entry.handle && series && typeof series.removePriceLine === 'function') {
-            try { series.removePriceLine(entry.handle); } catch (_revertRemoveErr) {}
+          if (entryApi && series && typeof series.removePriceLine === 'function') {
+            try { series.removePriceLine(entryApi); } catch (_revertRemoveErr) {}
           }
-          if (entry && entry.handle && typeof _positionLinesArr !== 'undefined' && Array.isArray(_positionLinesArr)) {
+          if (entryApi && typeof _positionLinesArr !== 'undefined' && Array.isArray(_positionLinesArr)) {
             _positionLinesArr = _positionLinesArr.filter(function(handle) {
-              return handle !== entry.handle;
+              return handle !== entryApi;
             });
           }
           if (_overlayPriceLinesByDragKey && Object.prototype.hasOwnProperty.call(_overlayPriceLinesByDragKey, dragKey)) {
@@ -12666,18 +13807,66 @@ export const CH_HTML = `
       }
 
       function preserveActiveTradeLineDragPayload(payload) {
-        if (!activeTradeLineDrag || !payload || !Array.isArray(payload.priceLines)) {
+        if (!payload || !Array.isArray(payload.priceLines)) {
           return payload;
         }
-        var foundDragLine = false;
-        var nextLines = payload.priceLines.map(function(line) {
-          if (line && line.dragKey === activeTradeLineDrag.dragKey) {
-            foundDragLine = true;
-            return withDraggedOverlayLinePrice(line, activeTradeLineDrag.lastPrice);
+        var activeSuppressedHold = null;
+        if (typeof suppressedHoldStopRole !== 'undefined' && suppressedHoldStopRole) {
+          if (Date.now() < suppressedHoldStopRole.until) {
+            activeSuppressedHold = suppressedHoldStopRole;
+          } else {
+            suppressedHoldStopRole = null;
           }
-          return line;
-        });
-        if (!foundDragLine && activeTradeLineDrag.syntheticLine) {
+        }
+        if (!activeTradeLineDrag && !activeOpenPositionHold && !activeSuppressedHold) {
+          return payload;
+        }
+        var hold = activeOpenPositionHold;
+        var inactiveHoldRole = hold && (hold.activeRole === 'sl' || hold.activeRole === 'tp')
+          ? (hold.activeRole === 'tp' ? 'sl' : 'tp')
+          : (activeSuppressedHold ? activeSuppressedHold.role : null);
+        var inactiveHoldPositionId = hold && hold.positionId
+          ? hold.positionId
+          : (activeSuppressedHold ? activeSuppressedHold.positionId : null);
+        var inactiveHoldDragKey = inactiveHoldRole && inactiveHoldPositionId
+          ? ('position-stop:' + inactiveHoldRole + ':' + inactiveHoldPositionId)
+          : null;
+        var inactiveHoldLineId = inactiveHoldRole && inactiveHoldPositionId
+          ? (inactiveHoldRole + '-' + inactiveHoldPositionId)
+          : null;
+        var inactiveHoldInitialLine = hold && (hold.activeRole === 'sl' || hold.activeRole === 'tp') && hold.initialStopLinesByRole
+          ? hold.initialStopLinesByRole[inactiveHoldRole]
+          : (activeSuppressedHold ? activeSuppressedHold.initialLine : null);
+        var foundDragLine = false;
+        var restoredInactiveHoldLine = false;
+        var nextLines = [];
+        for (var i = 0; i < payload.priceLines.length; i++) {
+          var line = payload.priceLines[i];
+          if (activeTradeLineDrag && line && line.dragKey === activeTradeLineDrag.dragKey) {
+            foundDragLine = true;
+            nextLines.push(withDraggedOverlayLinePrice(line, activeTradeLineDrag.lastPrice));
+            continue;
+          }
+          // During an open-position hold-to-drag, an in-flight setChartOverlays from RN (especially
+          // across iOS WKWebView async XPC) can still carry the previously dragged opposite side.
+          // Never let that stale preview resurrect the opposite SL/TP line alongside the active drag.
+          if (
+            inactiveHoldDragKey &&
+            line &&
+            (line.dragKey === inactiveHoldDragKey || (inactiveHoldLineId && line.id === inactiveHoldLineId))
+          ) {
+            if (inactiveHoldInitialLine && !restoredInactiveHoldLine) {
+              nextLines.push(Object.assign({}, inactiveHoldInitialLine));
+              restoredInactiveHoldLine = true;
+            }
+            continue;
+          }
+          nextLines.push(line);
+        }
+        if (inactiveHoldInitialLine && !restoredInactiveHoldLine) {
+          nextLines.push(Object.assign({}, inactiveHoldInitialLine));
+        }
+        if (activeTradeLineDrag && !foundDragLine && activeTradeLineDrag.syntheticLine) {
           nextLines.push(withDraggedOverlayLinePrice(activeTradeLineDrag.syntheticLine, activeTradeLineDrag.lastPrice));
         }
         return Object.assign({}, payload, {
@@ -13132,6 +14321,8 @@ export const CH_HTML = `
 
       function applyOpenPositionLabelBadgeChrome(label, outcomeColor) {
         if (!label || !label.style) return;
+        if (label._rtx5OpenBadgeChromeApplied) return;
+        label._rtx5OpenBadgeChromeApplied = true;
         label.style.display = 'inline-flex';
         label.style.width = 'auto';
         label.style.alignItems = 'center';
@@ -13180,17 +14371,29 @@ export const CH_HTML = `
 
       function applyAnchoredOverlayLabelLane(label, lane) {
         if (!label || !lane) return;
+        var nextLeft = Math.round(lane.left);
+        var nextWidth = Math.max(0, Math.round(lane.width));
+        var laneKey = nextLeft + ':' + nextWidth;
+        if (label._rtx5LastLaneKey === laneKey) return;
+        label._rtx5LastLaneKey = laneKey;
+        label._rtx5LastDraftLayoutKey = '';
         label.style.left = Math.round(lane.left) + 'px';
-        label.style.width = Math.max(0, Math.round(lane.width)) + 'px';
-        label.style.maxWidth = Math.max(0, Math.round(lane.width)) + 'px';
+        label.style.width = nextWidth + 'px';
+        label.style.maxWidth = nextWidth + 'px';
         label.style.textAlign = 'center';
       }
 
       function applyPendingOrderDraftLabelLayout(label) {
         var metrics = resolvePrimaryPaneMetrics();
-        label.style.left = (Math.max(0, Math.round(metrics.leftAxisWidth || 0)) + 4) + 'px';
+        var nextLeft = Math.max(0, Math.round(metrics.leftAxisWidth || 0)) + 4;
+        var nextMaxWidth = Math.max(0, Math.round(metrics.paneWidth || 0) - 8);
+        var draftKey = nextLeft + ':' + nextMaxWidth;
+        if (label._rtx5LastDraftLayoutKey === draftKey) return;
+        label._rtx5LastDraftLayoutKey = draftKey;
+        label._rtx5LastLaneKey = '';
+        label.style.left = nextLeft + 'px';
         label.style.width = 'auto';
-        label.style.maxWidth = Math.max(0, Math.round(metrics.paneWidth || 0) - 8) + 'px';
+        label.style.maxWidth = nextMaxWidth + 'px';
         label.style.textAlign = 'left';
       }
 
@@ -13213,7 +14416,7 @@ export const CH_HTML = `
           ring.style.boxSizing = 'border-box';
           ring.style.border = '2px solid ' + (line.color || '#2962FF');
           ring.style.borderRadius = '50%';
-          ring.style.background = '#FFFFFF';
+          ring.style.background = 'transparent';
           ring.style.pointerEvents = 'none';
           ring.style.zIndex = '19';
           ring.style.visibility = visible ? 'visible' : 'hidden';
@@ -13382,6 +14585,7 @@ export const CH_HTML = `
               clusterValueText: null,
               clusterCurrency: '',
               clusterColor: null,
+              clusterValueColor: null,
               clusterProfitColor: '',
               clusterLossColor: '',
             };
@@ -13437,9 +14641,14 @@ export const CH_HTML = `
             var valueText = validPnlCount > 0
               ? formatOverlayClusterPnl(totalPnl, currency)
               : (items[leaderIdx].labelValueText || '');
-            var clusterColor = validPnlCount > 0
+            var clusterSideColor = allBuy
+              ? profitColor
+              : (allSell
+                ? lossColor
+                : (items[leaderIdx].labelSideColor || items[leaderIdx].color || (totalPnl < 0 ? lossColor : profitColor)));
+            var clusterValueColor = validPnlCount > 0
               ? (totalPnl < 0 ? lossColor : profitColor)
-              : (items[leaderIdx].color || profitColor);
+              : (items[leaderIdx].labelValueColor || clusterSideColor);
             var secondaryOpacity = count >= 4 ? '0.42' : '0.62';
             var lastVisibleLineY = items[leaderIdx].y;
 
@@ -13455,7 +14664,8 @@ export const CH_HTML = `
                   clusterSideText: sideHeader,
                   clusterValueText: valueText,
                   clusterCurrency: currency,
-                  clusterColor: clusterColor,
+                  clusterColor: clusterSideColor,
+                  clusterValueColor: clusterValueColor,
                   clusterProfitColor: profitColor,
                   clusterLossColor: lossColor,
                 };
@@ -13478,6 +14688,7 @@ export const CH_HTML = `
                   clusterValueText: null,
                   clusterCurrency: '',
                   clusterColor: null,
+                  clusterValueColor: null,
                   clusterProfitColor: '',
                   clusterLossColor: '',
                 };
@@ -13637,7 +14848,15 @@ export const CH_HTML = `
       }
 
       function clearMarketPriceScaleExtensions(layer) {
-        if (!layer || typeof layer.querySelectorAll !== 'function') {
+        if (!layer) {
+          return;
+        }
+        var cachedExt = layer._rtx5MarketExtensionNode;
+        layer._rtx5MarketExtensionNode = null;
+        if (cachedExt && cachedExt.parentNode) {
+          cachedExt.parentNode.removeChild(cachedExt);
+        }
+        if (typeof layer.querySelectorAll !== 'function') {
           return;
         }
         var extensions = layer.querySelectorAll('.rtx5-market-price-scale-extension');
@@ -13668,23 +14887,34 @@ export const CH_HTML = `
           return;
         }
 
-        // Reuse the existing extension node so live-price ticks do not flash.
-        var extension = layer.querySelector
-          ? layer.querySelector('.rtx5-market-price-scale-extension')
-          : null;
-        if (!extension) {
-          extension = document.createElement('div');
-          extension.className = 'rtx5-market-price-scale-extension';
-          layer.appendChild(extension);
+        // Reuse the cached extension node so live-price ticks do not querySelector or flash.
+        var extension = layer._rtx5MarketExtensionNode;
+        if (!extension || extension.parentNode !== layer) {
+          extension = layer.querySelector
+            ? layer.querySelector('.rtx5-market-price-scale-extension')
+            : null;
+          if (!extension) {
+            extension = document.createElement('div');
+            extension.className = 'rtx5-market-price-scale-extension';
+            layer.appendChild(extension);
+          }
+          layer._rtx5MarketExtensionNode = extension;
         }
-        extension.style.position = 'absolute';
-        extension.style.left = axisLeft + 'px';
-        extension.style.top = Math.round(y) + 'px';
-        extension.style.width = Math.min(axisWidth, Math.max(0, chartWidth - axisLeft)) + 'px';
-        extension.style.height = MARKET_PRICE_SCALE_EXTENSION_HEIGHT + 'px';
-        extension.style.background = color || '#2962FF';
-        extension.style.pointerEvents = 'none';
-        extension.style.zIndex = '8';
+        if (!extension._rtx5StaticStyled) {
+          extension._rtx5StaticStyled = true;
+          extension.style.position = 'absolute';
+          extension.style.height = MARKET_PRICE_SCALE_EXTENSION_HEIGHT + 'px';
+          extension.style.pointerEvents = 'none';
+          extension.style.zIndex = '8';
+        }
+        var nextExtLeft = axisLeft + 'px';
+        var nextExtTop = Math.round(y) + 'px';
+        var nextExtWidth = Math.min(axisWidth, Math.max(0, chartWidth - axisLeft)) + 'px';
+        var nextExtBg = color || '#2962FF';
+        if (extension._rtx5Left !== nextExtLeft) { extension._rtx5Left = nextExtLeft; extension.style.left = axisLeft + 'px'; }
+        if (extension._rtx5Top !== nextExtTop) { extension._rtx5Top = nextExtTop; extension.style.top = nextExtTop; }
+        if (extension._rtx5Width !== nextExtWidth) { extension._rtx5Width = nextExtWidth; extension.style.width = Math.min(axisWidth, Math.max(0, chartWidth - axisLeft)) + 'px'; }
+        if (extension._rtx5Bg !== nextExtBg) { extension._rtx5Bg = nextExtBg; extension.style.background = nextExtBg; }
       }
 
       function renderMarketPriceScaleExtensions(layer) {
@@ -13696,7 +14926,21 @@ export const CH_HTML = `
       }
 
       function clearMarketPriceScaleBadges(layer) {
-        if (!layer || typeof layer.querySelectorAll !== 'function') {
+        if (!layer) {
+          return;
+        }
+        if (layer._rtx5MarketBadgesByRole) {
+          for (var roleKey in layer._rtx5MarketBadgesByRole) {
+            if (Object.prototype.hasOwnProperty.call(layer._rtx5MarketBadgesByRole, roleKey)) {
+              var cachedBadge = layer._rtx5MarketBadgesByRole[roleKey];
+              if (cachedBadge && cachedBadge.parentNode) {
+                cachedBadge.parentNode.removeChild(cachedBadge);
+              }
+            }
+          }
+          layer._rtx5MarketBadgesByRole = null;
+        }
+        if (typeof layer.querySelectorAll !== 'function') {
           return;
         }
         var badges = layer.querySelectorAll('.rtx5-market-price-scale-badge');
@@ -13773,68 +15017,122 @@ export const CH_HTML = `
           return;
         }
         var roleClass = 'rtx5-market-price-scale-badge-' + badge.role;
-        var el = layer.querySelector
-          ? layer.querySelector('.rtx5-market-price-scale-badge.' + roleClass)
-          : null;
-        if (!el) {
-          el = document.createElement('div');
-          el.className = 'rtx5-market-price-scale-badge ' + roleClass;
-          layer.appendChild(el);
+        var badgeCache = layer._rtx5MarketBadgesByRole;
+        if (!badgeCache) {
+          badgeCache = Object.create(null);
+          layer._rtx5MarketBadgesByRole = badgeCache;
         }
-        el.setAttribute('data-rtx5-role', 'market-price-scale-' + badge.role);
-        var priceRow = el.querySelector
-          ? el.querySelector('.rtx5-market-price-scale-badge-price')
-          : null;
-        var countdownRow = el.querySelector
-          ? el.querySelector('.rtx5-market-price-scale-badge-countdown')
-          : null;
-        if (!priceRow || !countdownRow) {
-          el.textContent = '';
-          priceRow = document.createElement('span');
-          priceRow.className = 'rtx5-market-price-scale-badge-price';
-          countdownRow = document.createElement('span');
-          countdownRow.className = 'rtx5-market-price-scale-badge-countdown';
-          countdownRow.setAttribute('data-rtx5-role', 'candle-countdown');
-          el.appendChild(priceRow);
-          el.appendChild(countdownRow);
+        var el = badgeCache[roleClass];
+        if (!el || el.parentNode !== layer) {
+          el = layer.querySelector
+            ? layer.querySelector('.rtx5-market-price-scale-badge.' + roleClass)
+            : null;
+          if (!el) {
+            el = document.createElement('div');
+            el.className = 'rtx5-market-price-scale-badge ' + roleClass;
+            el.setAttribute('data-rtx5-role', 'market-price-scale-' + badge.role);
+            layer.appendChild(el);
+          }
+          badgeCache[roleClass] = el;
         }
-        priceRow.textContent = formatMarketPriceScaleBadgeLabel(badge.price);
-        countdownRow.textContent = badge.countdownLabel || '';
-        el.style.position = 'absolute';
-        el.style.left = axisMetrics.axisLeft + 'px';
-        el.style.top = Math.round(badge.top) + 'px';
-        el.style.width = axisMetrics.axisWidth + 'px';
-        el.style.height = badge.badgeHeight + 'px';
-        el.style.boxSizing = 'border-box';
-        el.style.padding = '0 ' + MARKET_PRICE_SCALE_BADGE_PADDING_X + 'px';
-        el.style.background = badge.color;
-        el.style.color = '#FFFFFF';
-        el.style.borderRadius = '2px';
-        el.style.fontSize = '12px';
-        el.style.fontWeight = '700';
-        el.style.fontVariantNumeric = 'tabular-nums';
-        el.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
-        el.style.textAlign = 'right';
-        el.style.whiteSpace = 'nowrap';
-        el.style.overflow = 'hidden';
-        el.style.pointerEvents = 'none';
-        el.style.zIndex = '14';
-        el.style.display = 'flex';
-        el.style.flexDirection = 'column';
-        el.style.alignItems = 'stretch';
-        priceRow.style.display = 'block';
-        priceRow.style.height = badge.priceRowHeight + 'px';
-        priceRow.style.lineHeight = badge.priceRowHeight + 'px';
-        // FIX (Center Price & Countdown Time Inside Right-Side Live Price Badge):
-        // Center both the live price text and the candle countdown timer horizontally
-        // inside the green/red right-axis highlight box so the time sits directly in the middle.
-        priceRow.style.textAlign = 'center';
-        countdownRow.style.display = badge.countdownLabel ? 'block' : 'none';
-        countdownRow.style.height = MARKET_LIVE_PRICE_BADGE_COUNTDOWN_ROW_HEIGHT + 'px';
-        countdownRow.style.lineHeight = MARKET_LIVE_PRICE_BADGE_COUNTDOWN_ROW_HEIGHT + 'px';
-        countdownRow.style.fontSize = badge.countdownLabel && badge.countdownLabel.length > 11 ? '8px' : '10px';
-        countdownRow.style.fontWeight = '700';
-        countdownRow.style.textAlign = 'center';
+        var priceRow = el._rtx5PriceRow;
+        var countdownRow = el._rtx5CountdownRow;
+        if (!priceRow || priceRow.parentNode !== el || !countdownRow || countdownRow.parentNode !== el) {
+          priceRow = el.querySelector
+            ? el.querySelector('.rtx5-market-price-scale-badge-price')
+            : null;
+          countdownRow = el.querySelector
+            ? el.querySelector('.rtx5-market-price-scale-badge-countdown')
+            : null;
+          if (!priceRow || !countdownRow) {
+            el.textContent = '';
+            priceRow = document.createElement('span');
+            priceRow.className = 'rtx5-market-price-scale-badge-price';
+            countdownRow = document.createElement('span');
+            countdownRow.className = 'rtx5-market-price-scale-badge-countdown';
+            countdownRow.setAttribute('data-rtx5-role', 'candle-countdown');
+            el.appendChild(priceRow);
+            el.appendChild(countdownRow);
+          }
+          el._rtx5PriceRow = priceRow;
+          el._rtx5CountdownRow = countdownRow;
+          el._rtx5StaticFontFamily = null;
+        }
+        var badgeFontFamily = resolveRightPriceScaleFallbackFontFamily();
+        var nextPriceText = formatMarketPriceScaleBadgeLabel(badge.price);
+        var nextCountdownText = badge.countdownLabel || '';
+        if (priceRow._rtx5Text !== nextPriceText) {
+          priceRow._rtx5Text = nextPriceText;
+          priceRow.textContent = formatMarketPriceScaleBadgeLabel(badge.price);
+        }
+        if (countdownRow._rtx5Text !== nextCountdownText) {
+          countdownRow._rtx5Text = nextCountdownText;
+          countdownRow.textContent = badge.countdownLabel || '';
+        }
+        var nextLeft = axisMetrics.axisLeft + 'px';
+        var nextTop = Math.round(badge.top) + 'px';
+        var nextWidth = axisMetrics.axisWidth + 'px';
+        var nextHeight = badge.badgeHeight + 'px';
+        if (el._rtx5Left !== nextLeft) { el._rtx5Left = nextLeft; el.style.left = axisMetrics.axisLeft + 'px'; }
+        if (el._rtx5Top !== nextTop) { el._rtx5Top = nextTop; el.style.top = nextTop; }
+        if (el._rtx5Width !== nextWidth) { el._rtx5Width = nextWidth; el.style.width = axisMetrics.axisWidth + 'px'; }
+        if (el._rtx5Height !== nextHeight) { el._rtx5Height = nextHeight; el.style.height = nextHeight; }
+        if (el._rtx5Bg !== badge.color) { el._rtx5Bg = badge.color; el.style.background = badge.color; }
+        if (el._rtx5StaticFontFamily !== badgeFontFamily) {
+          el._rtx5StaticFontFamily = badgeFontFamily;
+          el.style.position = 'absolute';
+          el.style.boxSizing = 'border-box';
+          el.style.padding = '0 ' + MARKET_PRICE_SCALE_BADGE_PADDING_X + 'px';
+          el.style.color = '#FFFFFF';
+          el.style.borderRadius = '2px';
+          el.style.fontFamily = badgeFontFamily;
+          el.style.fontSize = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE + 'px';
+          el.style.fontWeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT;
+          el.style.letterSpacing = '0px';
+          el.style.fontVariantNumeric = 'tabular-nums';
+          el.style.fontFeatureSettings = '"tnum" 1, "lnum" 1';
+          el.style.webkitTextSizeAdjust = '100%';
+          el.style.textSizeAdjust = '100%';
+          el.style.textAlign = 'right';
+          el.style.whiteSpace = 'nowrap';
+          el.style.overflow = 'hidden';
+          el.style.pointerEvents = 'none';
+          el.style.zIndex = '14';
+          el.style.display = 'flex';
+          el.style.flexDirection = 'column';
+          el.style.alignItems = 'stretch';
+          priceRow.style.display = 'block';
+          priceRow.style.fontFamily = badgeFontFamily;
+          priceRow.style.fontSize = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_SIZE + 'px';
+          priceRow.style.fontWeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT;
+          priceRow.style.letterSpacing = '0px';
+          // FIX (Center Price & Countdown Time Inside Right-Side Live Price Badge):
+          // Center both the live price text and the candle countdown timer horizontally
+          // inside the green/red right-axis highlight box so the time sits directly in the middle.
+          priceRow.style.textAlign = 'center';
+          countdownRow.style.height = MARKET_LIVE_PRICE_BADGE_COUNTDOWN_ROW_HEIGHT + 'px';
+          countdownRow.style.lineHeight = MARKET_LIVE_PRICE_BADGE_COUNTDOWN_ROW_HEIGHT + 'px';
+          countdownRow.style.fontFamily = badgeFontFamily;
+          countdownRow.style.fontWeight = RIGHT_PRICE_SCALE_FALLBACK_LABEL_FONT_WEIGHT;
+          countdownRow.style.letterSpacing = '0px';
+          countdownRow.style.textAlign = 'center';
+        }
+        var nextPriceRowHeight = badge.priceRowHeight + 'px';
+        if (priceRow._rtx5Height !== nextPriceRowHeight) {
+          priceRow._rtx5Height = nextPriceRowHeight;
+          priceRow.style.height = nextPriceRowHeight;
+          priceRow.style.lineHeight = nextPriceRowHeight;
+        }
+        var nextCountdownDisplay = badge.countdownLabel ? 'block' : 'none';
+        if (countdownRow._rtx5Display !== nextCountdownDisplay) {
+          countdownRow._rtx5Display = nextCountdownDisplay;
+          countdownRow.style.display = nextCountdownDisplay;
+        }
+        var nextCountdownFontSize = badge.countdownLabel && badge.countdownLabel.length > 11 ? '8px' : '10px';
+        if (countdownRow._rtx5FontSize !== nextCountdownFontSize) {
+          countdownRow._rtx5FontSize = nextCountdownFontSize;
+          countdownRow.style.fontSize = nextCountdownFontSize;
+        }
       }
 
       function renderMarketPriceScaleBadges(layer) {
@@ -14055,8 +15353,8 @@ export const CH_HTML = `
                 overlapMeta && overlapMeta.isCluster ? (overlapMeta.clusterProfitColor || '#2962FF') : '';
               label._rtx5ClusterLossColor =
                 overlapMeta && overlapMeta.isCluster ? (overlapMeta.clusterLossColor || '#DC2626') : '';
-              // Trade line color is driven by live P/L (blue in profit, red in loss)
-              // for both BUY and SELL.
+              // Trade line & side tag keep side color (BUY=blue, SELL=red),
+              // while the live P/L value uses blue (profit >= 0) / red (loss < 0).
               sideSpan.textContent = item.labelSideText;
               sideSpan.style.color = item.labelSideColor || item.color;
               sideSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
@@ -14076,7 +15374,9 @@ export const CH_HTML = `
                 if (overlapMeta.clusterColor) {
                   sideSpan.style.color = overlapMeta.clusterColor;
                   separatorSpan.style.color = overlapMeta.clusterColor;
-                  valueSpan.style.color = overlapMeta.clusterColor;
+                }
+                if (overlapMeta.clusterValueColor || overlapMeta.clusterColor) {
+                  valueSpan.style.color = overlapMeta.clusterValueColor || overlapMeta.clusterColor;
                 }
               }
               valueSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
@@ -14140,6 +15440,8 @@ export const CH_HTML = `
             label.style.border = 'none';
             label.style.borderRadius = '0';
             label.style.padding = '0';
+            label._rtx5LastTop = top + 'px';
+            label._rtx5OpenBadgeChromeApplied = false;
             if (isOpenPositionTradeLabel && hasSplitTradeLabel) {
               var badgeAccentColor =
                 (item._overlapPresentation && item._overlapPresentation.isCluster && item._overlapPresentation.clusterColor)
@@ -14490,6 +15792,7 @@ export const CH_HTML = `
           }
           _appliedOverlayPayload = payload;
           _lastAppliedOverlayNativeSignature = nextNativeSignature;
+          requestTradeHistoryCanvasRedraw();
           refreshOverlayDomLabels(_appliedOverlayPayload);
         } catch (e) {
           postError('applyOverlayPayload', e);
@@ -14503,13 +15806,15 @@ export const CH_HTML = `
         var nextOverlayPayload = payload && typeof payload === 'object'
           ? payload
           : { priceLines: [], markers: [], tradeHistorySegments: [] };
-        postWebViewOverlayLog('setChartOverlays received', {
-          priceLines: Array.isArray(nextOverlayPayload.priceLines) ? nextOverlayPayload.priceLines.length : 0,
-          markers: Array.isArray(nextOverlayPayload.markers) ? nextOverlayPayload.markers.length : 0,
-          tradeHistorySegments: Array.isArray(nextOverlayPayload.tradeHistorySegments)
-            ? nextOverlayPayload.tradeHistorySegments.length
-            : 0,
-        });
+        if (CHART_DEBUG_LOGS) {
+          postWebViewOverlayLog('setChartOverlays received', {
+            priceLines: Array.isArray(nextOverlayPayload.priceLines) ? nextOverlayPayload.priceLines.length : 0,
+            markers: Array.isArray(nextOverlayPayload.markers) ? nextOverlayPayload.markers.length : 0,
+            tradeHistorySegments: Array.isArray(nextOverlayPayload.tradeHistorySegments)
+              ? nextOverlayPayload.tradeHistorySegments.length
+              : 0,
+          });
+        }
         nextOverlayPayload = preserveActiveTradeLineDragPayload(nextOverlayPayload);
         _overlayPayload = nextOverlayPayload;
         if (isHorizontalScrollMotionActive()) {
@@ -14602,8 +15907,9 @@ export const CH_HTML = `
           _overlayPayload = patchOverlayTradeLabelPayload(_overlayPayload, patchById);
           _appliedOverlayPayload = patchOverlayTradeLabelPayload(_appliedOverlayPayload, patchById);
 
-          if (isHorizontalScrollMotionActive() || verticalPricePanGestureActive) {
-            if (isHorizontalScrollMotionActive()) {
+          var scaleGestureActive = typeof chartScaleGestureActive !== 'undefined' && chartScaleGestureActive;
+          if (isHorizontalScrollMotionActive() || verticalPricePanGestureActive || scaleGestureActive) {
+            if (isHorizontalScrollMotionActive() || scaleGestureActive) {
               visibleRangeIdlePendingAfterGesture = true;
             }
             return;
@@ -14612,14 +15918,16 @@ export const CH_HTML = `
           var applyTradeLineAndBoxColor = function(lineId, outcomeColor) {
             if (!outcomeColor || !lineId) return;
             var lineNode = _overlayDomNodesByKey['line:' + lineId];
-            if (lineNode && lineNode.style) {
+            if (lineNode && lineNode.style && lineNode._rtx5LastLineColor !== outcomeColor) {
+              lineNode._rtx5LastLineColor = outcomeColor;
               var strokeColor = outcomeColor;
               lineNode.style.borderTop = '1px dashed ' + outcomeColor;
               lineNode.style.backgroundImage =
                 'repeating-linear-gradient(to right, ' + strokeColor + ' 0px, ' + strokeColor + ' 4px, transparent 4px, transparent 8px)';
             }
             var boxNode = _overlayDomNodesByKey['box:' + lineId];
-            if (boxNode && boxNode.style) {
+            if (boxNode && boxNode.style && boxNode._rtx5LastBoxColor !== outcomeColor) {
+              boxNode._rtx5LastBoxColor = outcomeColor;
               boxNode.style.color = outcomeColor;
               boxNode.style.border = '1px solid ' + outcomeColor;
             }
@@ -14663,17 +15971,26 @@ export const CH_HTML = `
             }
             var valueSpan = label.childNodes[2];
             if (!valueSpan || valueSpan.nodeName !== 'SPAN') continue;
-            valueSpan.textContent = nextPatch.labelValueText;
-            valueSpan.style.color = nextPatch.labelValueColor;
+            if (label._rtx5LastValText !== nextPatch.labelValueText) {
+              label._rtx5LastValText = nextPatch.labelValueText;
+              valueSpan.textContent = nextPatch.labelValueText;
+            }
+            if (label._rtx5LastValColor !== nextPatch.labelValueColor) {
+              label._rtx5LastValColor = nextPatch.labelValueColor;
+              valueSpan.style.color = nextPatch.labelValueColor;
+            }
             if (nextTradeColor) {
-              if (label.childNodes[0] && label.childNodes[0].style) {
-                label.childNodes[0].style.color = nextTradeColor;
-              }
-              if (label.childNodes[1] && label.childNodes[1].style) {
-                label.childNodes[1].style.color = nextTradeColor;
-              }
-              if (label.style) {
-                label.style.color = nextTradeColor;
+              if (label._rtx5LastColor !== nextTradeColor) {
+                label._rtx5LastColor = nextTradeColor;
+                if (label.childNodes[0] && label.childNodes[0].style) {
+                  label.childNodes[0].style.color = nextTradeColor;
+                }
+                if (label.childNodes[1] && label.childNodes[1].style) {
+                  label.childNodes[1].style.color = nextTradeColor;
+                }
+                if (label.style) {
+                  label.style.color = nextTradeColor;
+                }
               }
               applyOpenLabelAccent(label, nextTradeColor);
               applyTradeLineAndBoxColor(id, nextTradeColor);
@@ -14710,22 +16027,9 @@ export const CH_HTML = `
               var clusterValueSpan = clusterLabel.childNodes[2];
               if (clusterValueSpan && clusterValueSpan.nodeName === 'SPAN') {
                 clusterValueSpan.textContent = clusterMetrics.text;
-              }
-              if (clusterMetrics.color) {
-                if (clusterLabel.childNodes[0] && clusterLabel.childNodes[0].style) {
-                  clusterLabel.childNodes[0].style.color = clusterMetrics.color;
-                }
-                if (clusterLabel.childNodes[1] && clusterLabel.childNodes[1].style) {
-                  clusterLabel.childNodes[1].style.color = clusterMetrics.color;
-                }
-                if (clusterValueSpan && clusterValueSpan.style) {
+                if (clusterMetrics.color && clusterValueSpan.style) {
                   clusterValueSpan.style.color = clusterMetrics.color;
                 }
-                if (clusterLabel.style) {
-                  clusterLabel.style.color = clusterMetrics.color;
-                }
-                applyOpenLabelAccent(clusterLabel, clusterMetrics.color);
-                applyTradeLineAndBoxColor(domKey.slice('label:anchored:'.length), clusterMetrics.color);
               }
             }
           }
@@ -14916,6 +16220,13 @@ export const CH_HTML = `
           // viewport and never come back. If deferral state is still active
           // long after both touch input and range-change activity stopped,
           // force one settle pass so markers always recover.
+          var touchLockStranded =
+            lastPostedChartTouchActive &&
+            !activeTradeLineDrag &&
+            Date.now() - lastOverlayGestureDeferralActivityAt > 8000;
+          if (touchLockStranded && typeof resetChartTapGestureState === 'function') {
+            resetChartTapGestureState();
+          }
           var overlayDeferralStranded =
             !lastPostedChartTouchActive &&
             !activeTradeLineDrag &&
@@ -14960,12 +16271,43 @@ export const CH_HTML = `
           }
         }, 4000);
       }
+      function trimChartMemoryForBackground() {
+        try {
+          if (typeof resetChartTapGestureState === 'function') {
+            resetChartTapGestureState();
+          }
+          if (typeof hideTradeLineMagnifier === 'function') {
+            hideTradeLineMagnifier();
+          }
+          if (typeof discardTradeLineMagnifierSources === 'function') {
+            discardTradeLineMagnifierSources();
+          }
+          var keepSig = appliedChartDataContextSig || lastInitDataContextSig || '';
+          var nextSnapshots = Object.create(null);
+          var nextLru = [];
+          if (keepSig && cachedChartContextSnapshots[keepSig]) {
+            nextSnapshots[keepSig] = cachedChartContextSnapshots[keepSig];
+            nextLru.push(keepSig);
+          }
+          cachedChartContextSnapshots = nextSnapshots;
+          cachedChartContextLru = nextLru;
+        } catch (_trimErr) {}
+      }
+
       function syncChartRuntimeTimers() {
         stopOverlayResync();
         stopCandleCountdownTicker();
-        if (!chartRuntimeActive || document.hidden) return;
+        if (!chartRuntimeActive || document.hidden) {
+          if (typeof resetChartTapGestureState === 'function') {
+            resetChartTapGestureState();
+          }
+          return;
+        }
         startOverlayResync();
         scheduleNextCandleCountdownTick();
+        if (pendingTick) {
+          schedulePendingTickFlush();
+        }
       }
 
       function setChartRuntimeActive(active) {
@@ -15463,6 +16805,7 @@ export const CH_HTML = `
 
       window.initChart = initChart;
       window.setChartRuntimeActive = setChartRuntimeActive;
+      window.trimChartMemoryForBackground = trimChartMemoryForBackground;
       window.applyChartVisualTheme = applyChartVisualTheme;
       window.__rtx5SetAreaDirectionOverride = setAreaDirectionOverride;
       window.refreshAreaSeriesDirection = refreshAreaSeriesDirection;
@@ -15484,6 +16827,7 @@ export const CH_HTML = `
       window.setVolumePaneVisible = setVolumePaneVisible;
       window.setChartVolumeConfig = setChartVolumeConfig;
       window.__rtx5GetRawSeriesCandleByTime = getRawSeriesCandleByTime;
+      window.__rtx5IsHorizontalScrollMotionActive = isHorizontalScrollMotionActive;
       window.setChartWindowSplitMode = setChartWindowSplitMode;
       window.setLastPriceLineVisible = setLastPriceLineVisible;
       window.setDrawingTool = setDrawingTool;
@@ -15496,6 +16840,14 @@ export const CH_HTML = `
       window.cancelDrawingTextEdit = cancelDrawingTextEdit;
       window.setDrawingsLocked = setDrawingsLocked;
       window.setDrawingsHidden = setDrawingsHidden;
+      window.updateDrawingById = updateDrawingById;
+      window.updateSelectedDrawing = updateSelectedDrawing;
+      window.duplicateSelectedDrawing = duplicateSelectedDrawing;
+      window.removeSelectedDrawing = removeSelectedDrawing;
+      window.clearDrawingSelection = clearDrawingSelection;
+      window.setSelectedDrawingLocked = setSelectedDrawingLocked;
+      window.setSelectedDrawingHidden = setSelectedDrawingHidden;
+      window.unlockAllDrawings = unlockAllDrawings;
       window.setShowObjectDescriptions = setShowObjectDescriptions;
       window.setStayInDrawingMode = setStayInDrawingMode;
       window.setDrawingMagnetMode = setDrawingMagnetMode;

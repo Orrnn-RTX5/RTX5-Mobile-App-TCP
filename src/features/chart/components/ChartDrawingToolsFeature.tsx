@@ -319,8 +319,8 @@ export function ChartDrawingToolsSidebar({
 
           // Tapping makes this the current drawing tool.
           onPress={() => onSelectTool(entry.definition.tool)}
-          activateOnPressIn
-          activateOnTouchStart
+          activateOnPressIn={Platform.OS !== 'ios'}
+          activateOnTouchStart={Platform.OS !== 'ios'}
           hitSlop={6}
           unstable_pressDelay={0}
         >
@@ -341,8 +341,8 @@ export function ChartDrawingToolsSidebar({
 
         // Tapping runs the command that matches this entry.
         onPress={commandHandlers[entry.definition.key]}
-        activateOnPressIn
-        activateOnTouchStart
+        activateOnPressIn={Platform.OS !== 'ios'}
+        activateOnTouchStart={Platform.OS !== 'ios'}
         hitSlop={6}
         unstable_pressDelay={0}
       >
@@ -386,8 +386,8 @@ export function ChartDrawingToolsSidebar({
           { backgroundColor: colors.blue, shadowColor: colors.blue },
         ]}
         onPress={onOpenDrawingTools}
-        activateOnPressIn
-        activateOnTouchStart
+        activateOnPressIn={Platform.OS !== 'ios'}
+        activateOnTouchStart={Platform.OS !== 'ios'}
         hitSlop={6}
         unstable_pressDelay={0}
       >

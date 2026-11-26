@@ -11,6 +11,7 @@
 // =============================================================================
 
 import { StyleSheet } from 'react-native';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../../ui/theme/typography';
 
 // Height of the Buy / Sell row in points (it grows with a bigger system text size).
 export const COMPACT_TRADE_FOOTER_ROW_HEIGHT = 40;
@@ -39,14 +40,16 @@ export const baseStyles = StyleSheet.create({
 
   // "mt5-market" texts: the side name (upper case) and the "lots · price" line under it.
   chartTradeMarketActionTitle: {
-    color: '#FFFFFF', fontSize: 12, fontWeight: '700',
-    letterSpacing: 0.2, textTransform: 'uppercase', textAlign: 'center',
+    color: '#FFFFFF', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.badge, textTransform: 'uppercase', textAlign: 'center',
+    ...TEXT_METRICS,
   },
 
   chartTradeMarketActionMeta: {
-    color: '#FFFFFF', fontSize: 10, fontWeight: '700',
-    marginTop: 1, fontVariant: ['tabular-nums'], textAlign: 'center',
+    color: '#FFFFFF', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium,
+    marginTop: 1, fontVariant: TABULAR_NUMS, textAlign: 'center',
     opacity: 0.95,
+    ...TEXT_METRICS,
   },
 
   // The normal Buy / Sell row: three parts side by side, gray lines on top and bottom.
@@ -191,17 +194,17 @@ export const baseStyles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center',
   },
 
-  actionBtnLabelTitle: { color: '#FFFFFF', fontSize: 9, fontWeight: '600', letterSpacing: 0.2 },
+  actionBtnLabelTitle: { color: '#FFFFFF', fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: LETTER_SPACING.badge, ...TEXT_METRICS },
 
   // Big white price on a tile, with a soft shadow. Digits have equal widths so the price does not
   // jump when it changes.
   actionBtnPriceText: {
     width: '100%',
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: FONT_SIZE.lg,
     lineHeight: 25,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
     textAlign: 'center',
     paddingHorizontal: 4,
     includeFontPadding: false,
@@ -217,17 +220,17 @@ export const baseStyles = StyleSheet.create({
 
   // Smaller price text in compact mode.
   actionBtnPriceTextCompact: {
-    fontSize: 11,
-    lineHeight: 18,
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.md,
     paddingHorizontal: 1,
   },
 
   // The bigger last two digits of the price.
   actionBtnPriceTrailingText: {
-    fontSize: 23,
+    fontSize: FONT_SIZE.hero,
     lineHeight: 25,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    fontWeight: FONT_WEIGHT.bold,
+    fontVariant: TABULAR_NUMS,
     includeFontPadding: false,
   },
 });
@@ -260,13 +263,13 @@ export const darkStyles = StyleSheet.create({
 
 // Text styles shared by both modes.
 export const textBaseStyles = StyleSheet.create({
-  // Bold lot value text, drawn above the buttons.
+  // Lot value text, drawn above the buttons.
   actionLotValue: {
     minWidth: 0,
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.lg,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
     textAlign: 'center',
     includeFontPadding: false,
     position: 'relative',
@@ -276,17 +279,18 @@ export const textBaseStyles = StyleSheet.create({
 
   // Lot text field text.
   actionLotInput: {
-    width: '100%', fontSize: 15, lineHeight: 20, fontWeight: '700',
-    fontVariant: ['tabular-nums'], textAlign: 'center', paddingVertical: 0,
+    width: '100%', fontSize: FONT_SIZE.lg, lineHeight: LINE_HEIGHT.base, fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS, textAlign: 'center', paddingVertical: 0,
     includeFontPadding: false,
   },
 
   // Blue "Apply" text.
   actionLotKeyboardAccessoryButtonText: {
     color: '#2563EB',
-    fontSize: 16,
-    lineHeight: 20,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
     textAlign: 'center',
+    ...TEXT_METRICS,
   },
 });

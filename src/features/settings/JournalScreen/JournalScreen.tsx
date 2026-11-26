@@ -88,7 +88,7 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   }, [hideActionSheet]);
 
   return (
-    <Screen style={styles.screen}>
+    <Screen noBottomInset style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <Pressable
           onPress={handleOpenMenu}

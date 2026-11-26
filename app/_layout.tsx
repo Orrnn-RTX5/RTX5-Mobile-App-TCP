@@ -100,6 +100,7 @@ import {
 
 // Import the app's dark (GDark) and light (GLight) color palettes.
 import { GDark, GLight } from '../src/ui/theme/glass';
+import { TYPE } from '../src/ui/theme/typography';
 
 // Import the translation hook `t(...)` used to localize screen header titles into the user's chosen language.
 import { useTranslation } from '../src/i18n/useTranslation';
@@ -454,8 +455,11 @@ function ThemedNavigatorShell() {
     // Paint every screen's root background container with the current theme's background color.
     contentStyle: { backgroundColor: T.bg },
 
-    // Style stack header titles with a clean medium-weight 17px font.
-    headerTitleStyle: { fontSize: 17, fontWeight: '500' as const },
+    // Style stack header titles with our global platform-calibrated navigation title typography.
+    headerTitleStyle: {
+      fontSize: TYPE.screenTitle.fontSize,
+      fontWeight: TYPE.screenTitle.fontWeight,
+    },
 
     // Center stack header titles horizontally on both iOS and Android.
     headerTitleAlign: 'center' as const,

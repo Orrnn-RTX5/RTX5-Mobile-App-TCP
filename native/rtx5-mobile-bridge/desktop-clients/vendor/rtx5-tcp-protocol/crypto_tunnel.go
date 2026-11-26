@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -115,13 +116,28 @@ type TunnelConn struct {
 	closed     atomic.Bool
 }
 
+const (
+	mobileTunnelWriteTimeout = 5 * time.Second
+	mobileTunnelReadTimeout  = 45 * time.Second
+)
+
+func isMobileOS() bool {
+	return runtime.GOOS == "ios" || runtime.GOOS == "android"
+}
+
 func configureTCPSocket(c net.Conn) {
 	if tc, ok := c.(*net.TCPConn); ok {
 		_ = tc.SetNoDelay(true)
 		_ = tc.SetKeepAlive(true)
 		_ = tc.SetKeepAlivePeriod(20 * time.Second)
-		_ = tc.SetReadBuffer(1024 * 1024)
-		_ = tc.SetWriteBuffer(1024 * 1024)
+		bufBytes := 1024 * 1024
+		if isMobileOS() {
+			// Keep mobile socket buffers lean (256 KiB instead of 1 MiB per direction)
+			// so dual tunnels do not inflate iOS Jetsam footprint.
+			bufBytes = 256 * 1024
+		}
+		_ = tc.SetReadBuffer(bufBytes)
+		_ = tc.SetWriteBuffer(bufBytes)
 	}
 }
 
@@ -416,6 +432,9 @@ func (t *TunnelConn) WriteMuxFrame(frameType uint8, streamID uint32, flags uint8
 	t.txSeq++
 
 	s := muxWriteScratchPool.Get().(*muxWriteScratch)
+	if isMobileOS() {
+		_ = t.raw.SetWriteDeadline(time.Now().Add(mobileTunnelWriteTimeout))
+	}
 	if len(payload) <= maxPooledMuxPayload && wireLen <= len(s.buf) {
 		t.sealMuxFrameInto(s.buf[:wireLen], s, seq, overhead, frameType, streamID, flags, payload)
 		err := writeFull(t.raw, s.buf[:wireLen])
@@ -487,6 +506,9 @@ func (t *TunnelConn) WriteMuxFramesBatch(items []MuxFrameBatchItem) error {
 		offset += frameWireLen
 	}
 
+	if isMobileOS() {
+		_ = t.raw.SetWriteDeadline(time.Now().Add(mobileTunnelWriteTimeout))
+	}
 	if pooledOut {
 		err := writeFull(t.raw, batchBuf)
 		muxWriteScratchPool.Put(s)
@@ -506,6 +528,11 @@ func (t *TunnelConn) ReadMuxFrame() (frameType uint8, streamID uint32, flags uin
 	var r io.Reader = t.raw
 	if t.br != nil {
 		r = t.br
+	}
+	if isMobileOS() {
+		// Enforce a bounded idle read deadline on mobile so half-open TCP connections
+		// after network handoffs or sleep fail promptly instead of hanging forever.
+		_ = t.raw.SetReadDeadline(time.Now().Add(mobileTunnelReadTimeout))
 	}
 
 	var hdr [8]byte

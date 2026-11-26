@@ -38,6 +38,7 @@ import type { ThemeColors } from '../../ui/theme/glass';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { safeRouterBack } from '../../utils/navigation';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /**
  * Props used only in hosted mode: "hosted" turns it on, "hostedActive" says whether the layer is
@@ -102,7 +103,16 @@ export function ChartOpenOrderModeScreen({
       <View style={{ height: insets.top, backgroundColor: screenBg }} />
 
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: screenBg }]}>
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: screenBg },
+          Platform.OS === 'ios' && {
+            paddingLeft: 12 + insets.left,
+            paddingRight: 12 + insets.right,
+          },
+        ]}
+      >
         {/* Back button. It reacts on the first touch with no delay and has a larger touch area. */}
         <Pressable
           onPress={handleBack}
@@ -125,7 +135,17 @@ export function ChartOpenOrderModeScreen({
       {/* Scrolling body with the card of choices. */}
       <ScrollView
         keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'} style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+        canCancelContentTouches={Platform.OS === 'ios'}
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          Platform.OS === 'ios' && {
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+            paddingBottom: Math.max(40, insets.bottom + 24),
+          },
+        ]}
+      >
         <View style={styles.card}>
           {/* "Regular" row, with a check mark when chosen. */}
           <Pressable style={styles.row} onPress={() => handleSelect('Regular')}>
@@ -183,7 +203,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
-    headerTitle: { flex: 1, fontSize: 17, fontWeight: '500', textAlign: 'center', letterSpacing: 0.2 },
+    headerTitle: { flex: 1, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', letterSpacing: 0.2 },
 
     // Scroll area and the space around its content.
     scrollView: {
@@ -217,8 +237,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Row label text.
     rowLabel: {
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       color: T.text,
     },
 

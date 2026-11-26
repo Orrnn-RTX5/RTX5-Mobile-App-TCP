@@ -98,6 +98,7 @@ import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 
 // Import lifecycle registrar so the sheet automatically closes and clears touch barriers if the app goes to the background.
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
+import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 
 // Import translation hook `t(...)` to localize sheet titles, search placeholders, and action row labels.
 import { useTranslation } from '../../../i18n/useTranslation';
@@ -1071,15 +1072,25 @@ export function ActionSheet({
         // imperative opacity mutation. The next sheet may be a default/search
         // picker rather than another MT5 presentation, so restore the shared
         // host on every visible edge, independent of the incoming style.
+        // On iOS (RN 0.88 Fabric), omitting `style: { opacity: 1 }` leaves the
+        // earlier `{ opacity: 0 }` cached in `nativeProps_DEPRECATED` and snaps
+        // open sheets invisible on the next child render while blocking touches.
+        const isIosPlatform = typeof Platform !== 'undefined' && Platform.OS === 'ios';
+        const isParkedMt5Reveal = activeEntryMotion === 'mt5Slide' && mt5ConfigSwapHostParkedRef.current;
         overlayLayerRef.current?.setNativeProps({
-          ...(activeEntryMotion === 'mt5Slide' ? {} : { style: { opacity: 1 } }),
+          ...(isIosPlatform
+            ? { style: { opacity: 1 } }
+            : (activeEntryMotion === 'mt5Slide' ? {} : { style: { opacity: 1 } })),
           accessibilityElementsHidden: false,
           importantForAccessibility: 'auto',
           pointerEvents: 'auto',
         });
 
-        setVisibilityBarrierNow(true);
-        sheetBodyRef.current?.setNativeProps({ pointerEvents: 'auto' });
+        setVisibilityBarrierNow(!isParkedMt5Reveal);
+        sheetBodyRef.current?.setNativeProps({ pointerEvents: isParkedMt5Reveal ? 'none' : 'auto' });
+        if (isParkedMt5Reveal) {
+          overlayLayerRef.current?.setNativeProps({ pointerEvents: 'none' });
+        }
         hostHiddenImperativelyRef.current = false;
       }
 
@@ -1106,6 +1117,8 @@ export function ActionSheet({
               // React opacity diff can take most of the 210 ms animation on a
               // busy Android frame, making a smooth slide look like a pop.
               overlayLayerRef.current?.setNativeProps({ style: { opacity: 1 } });
+              overlayLayerRef.current?.setNativeProps({ pointerEvents: 'auto' });
+              sheetBodyRef.current?.setNativeProps({ pointerEvents: 'auto' });
               setVisibilityBarrierNow(true);
               refreshMt5ConfigSwapGuard((revision) => revision + 1);
               if (
@@ -1451,7 +1464,7 @@ export function ActionSheet({
         // React now owns the visible state; a later unrelated controller hide
         // must not make this already-open sheet non-interactive.
         overlayLayerRef.current?.setNativeProps({
-          ...(activeEntryMotion === 'mt5Slide' ? {} : { style: { opacity: 1 } }),
+          style: { opacity: 1 },
           accessibilityElementsHidden: false,
           importantForAccessibility: 'auto',
           pointerEvents: 'auto',
@@ -1581,11 +1594,19 @@ export function ActionSheet({
   const unhandledKeyboardLift = Math.max(0, eventKeyboardLift - resizeKeyboardLift);
 
   // Visible vertical space available for the sheet after accounting for any active keyboard lift.
+  // On iOS searchable sheets wrapped in KeyboardAvoidingView (`behavior="padding"`), KAV already
+  // shrinks the inner `sheetHost` height (`currentSheetHostHeight`), so avoid subtracting `keyboardHeight` twice.
   const measuredVisibleHeight = androidSearchableSheet
     ? measuredHeight - effectiveKeyboardLift
     : keepFullHeightSheet
-      ? measuredHeight
-      : Math.min(measuredHeight, currentOverlayHeight || measuredHeight, currentSheetHostHeight || measuredHeight, windowHeight || measuredHeight);
+      ? (Platform.OS === 'ios' ? (windowHeight || measuredHeight) : measuredHeight)
+      : Platform.OS === 'ios'
+        ? (
+          iosKeyboardAvoidanceEnabled && currentSheetHostHeight > 0
+            ? Math.min(windowHeight || measuredHeight, currentSheetHostHeight)
+            : (windowHeight || measuredHeight)
+        )
+        : Math.min(measuredHeight, currentOverlayHeight || measuredHeight, currentSheetHostHeight || measuredHeight, windowHeight || measuredHeight);
 
   // Height of the solid bottom spacer View rendered underneath the sheet card to push it above an non-resizing Android keyboard.
   const bottomSpacerHeight = unhandledKeyboardLift;
@@ -1593,10 +1614,13 @@ export function ActionSheet({
   // Use the measured layout height from the in-tree overlay host.
   const availableWindowHeight = Math.max(0, measuredVisibleHeight);
 
-  // Maximum pixel height the sheet card is allowed to occupy while leaving `topInset` (tappable dismiss strip) and `bottomInset` clear.
+  // When an iOS keyboard is open inside KeyboardAvoidingView, the bottom edge sits above the keyboard rather than the Home Indicator.
+  const effectiveBottomInset = iosKeyboardAvoidanceEnabled && keyboardHeight > 0 ? 0 : bottomInset;
+
+  // Maximum pixel height the sheet card is allowed to occupy while leaving `topInset` (tappable dismiss strip) and `effectiveBottomInset` clear.
   const maxVisibleHeight = Math.max(
     0,
-    availableWindowHeight - topInset - bottomInset - 12,
+    availableWindowHeight - topInset - effectiveBottomInset - 12,
   );
 
   // Estimated pixel height consumed by the non-scrolling header chrome (drag handle + optional title + optional search bar).
@@ -1617,12 +1641,17 @@ export function ActionSheet({
       (Math.max(0, timeframeGridRows - 1) * ACTION_SHEET_TIMEFRAME_GRID_ROW_GAP)
     : 0;
 
+  // Scale row-height estimates with accessibility font scale so content-sized auto sheets never clip scaled labels.
+  const actionRowFontScale = Math.max(1, fontScale);
+
   // Total estimated pixel height of all filtered action rows (or the timeframe grid).
   const estimatedActionsHeight = isTimeframeGridPresentation
     ? estimatedTimeframeGridActionsHeight
     : filteredActions.reduce(
       (height, action) => height + (
-        action.subtitle ? ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT : actionRowMinHeight
+        action.subtitle
+          ? Math.ceil(ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT * actionRowFontScale)
+          : Math.ceil(actionRowMinHeight * actionRowFontScale)
       ),
       actionsContentExtraHeight,
     );
@@ -1637,6 +1666,15 @@ export function ActionSheet({
 
   // Bottom safe-area padding baked directly into the sheet card height for `auto` menus (or 0 when handled externally).
   const sheetBottomSafePad = contentSizedAutoSheet ? bottomInset : 0;
+
+  // On iOS, sheets that do not bake `sheetBottomSafePad` into the card (`adaptive`,
+  // `large`, `searchable`, and `mt5TimeframeGrid`) pad the bottom of their list/grid
+  // by `bottomInset` whenever the keyboard is not covering the bottom edge so the
+  // last rows never sit behind the iOS Home Indicator.
+  const iosListBottomSafePad =
+    Platform.OS === 'ios' && sheetBottomSafePad === 0 && keyboardHeight === 0
+      ? bottomInset
+      : 0;
 
   // Uncapped total height of the sheet if all rows were shown at once (header chrome + rows + bottom safe pad).
   const estimatedSheetHeight =
@@ -1663,7 +1701,9 @@ export function ActionSheet({
       .slice(0, maximumVisibleActionRowCount)
       .reduce(
         (height, action) => height + (
-          action.subtitle ? ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT : actionRowMinHeight
+          action.subtitle
+            ? Math.ceil(ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT * actionRowFontScale)
+            : Math.ceil(actionRowMinHeight * actionRowFontScale)
         ),
         actionsContentExtraHeight,
       ) + sheetBottomSafePad
@@ -1697,16 +1737,21 @@ export function ActionSheet({
     ? Math.min(sheetMaxHeight, estimatedSheetHeight)
     : sheetFloorMinHeight;
 
-  // Lock exact `{ height: sheetMaxHeight }` on `'large'` and content-sized `'auto'` sheets so they never shrink across layout passes.
-  const shouldLockSheetHeight = activeDetent === 'large' || contentSizedAutoSheet;
+  // Lock exact `{ height: sheetMaxHeight }` on `'large'` and unwrapped content-sized `'auto'` sheets so they never shrink across layout passes.
+  const shouldLockSheetHeight = activeDetent === 'large' || contentSizedAutoSheet && !wrapActionText;
+
+  // When wrapped text is enabled on an auto sheet, let `maxHeight` grow up to the capped visible viewport so wrapped rows never clip.
+  const effectiveSheetMaxHeight = contentSizedAutoSheet && wrapActionText
+    ? Math.min(maxVisibleHeight, reservedChromeHeight + maximumActionsViewportHeight)
+    : sheetMaxHeight;
 
   // Style object applied to the sheet card (`height` when locked, `maxHeight` otherwise).
   const sheetHeightStyle = shouldLockSheetHeight
     ? { height: sheetMaxHeight }
-    : { maxHeight: sheetMaxHeight };
+    : { maxHeight: effectiveSheetMaxHeight };
 
   // Maximum pixel height available for the scrollable action rows area inside the sheet card (below the header chrome).
-  const actionsMaxHeight = Math.max(0, sheetMaxHeight - reservedChromeHeight - sheetBottomSafePad);
+  const actionsMaxHeight = Math.max(0, effectiveSheetMaxHeight - reservedChromeHeight - sheetBottomSafePad);
 
   // Optional minimum pixel height for the action rows area when `sheetFloorMinHeight` is active.
   const actionsMinHeight = sheetFloorMinHeight
@@ -1727,28 +1772,68 @@ export function ActionSheet({
     ? ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT
     : actionRowMinHeight;
 
-  // Total estimated height of the currently filtered rows plus any full-height keyboard bottom padding.
+  // Total estimated height of the currently filtered rows plus any full-height keyboard or iOS Home Indicator bottom padding.
   const estimatedFilteredActionsHeight = filteredActions.reduce(
     (height, action) => height + (
-      action.subtitle ? ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT : actionRowMinHeight
+      action.subtitle
+        ? Math.ceil(ACTION_SHEET_SUBTITLE_ROW_MIN_HEIGHT * actionRowFontScale)
+        : Math.ceil(actionRowMinHeight * actionRowFontScale)
     ),
     actionsContentExtraHeight,
-  ) + fixedSheetKeyboardPadding;
+  ) + fixedSheetKeyboardPadding + iosListBottomSafePad;
 
   // FlatList only scrolls reliably when its layout height is strictly smaller
   // than content. maxHeight alone often expands to full content on Android and
   // the parent clips the rest — tools past the first screen never appear.
   const actionListNeedsScroll = scrollSheetChrome || estimatedFilteredActionsHeight > actionsMaxHeight + 0.5;
 
-  // Explicit height/maxHeight style applied to the `<FlatList>` so Android scrolling works reliably when content overflows.
-  const actionListSizeStyle = scrollSheetChrome
-    ? { height: Math.max(0, sheetMaxHeight - sheetBottomSafePad) }
-    : actionListNeedsScroll
-    ? { height: actionsMaxHeight }
-    : {
-        maxHeight: actionsMaxHeight,
-        ...(actionsMinHeight ? { minHeight: actionsMinHeight } : null),
-      };
+  // Explicit height/maxHeight style applied to the virtualized list so Android scrolling works reliably when content overflows.
+  const actionListSizeStyle = useMemo(
+    () => (
+      scrollSheetChrome
+        ? { height: Math.max(0, sheetMaxHeight - sheetBottomSafePad) }
+        : actionListNeedsScroll
+        ? { height: actionsMaxHeight }
+        : {
+            maxHeight: actionsMaxHeight,
+            ...(actionsMinHeight ? { minHeight: actionsMinHeight } : null),
+          }
+    ),
+    [actionListNeedsScroll, actionsMaxHeight, actionsMinHeight, scrollSheetChrome, sheetBottomSafePad, sheetMaxHeight],
+  );
+
+  const actionListStyle = useMemo(
+    () => [styles.actionsScroll, actionListSizeStyle],
+    [actionListSizeStyle, styles.actionsScroll],
+  );
+
+  const actionListContentContainerStyle = useMemo(
+    () => [
+      styles.actionsContent,
+      isMt5PlainPresentation ? styles.actionsContentMt5Plain : null,
+      fixedSheetKeyboardPadding > 0 ? { paddingBottom: actionsContentExtraHeight + fixedSheetKeyboardPadding } : null,
+      fixedSheetKeyboardPadding === 0 && iosListBottomSafePad > 0
+        ? { paddingBottom: actionsContentExtraHeight + iosListBottomSafePad }
+        : null,
+
+      // flexGrow on a scrollable list content container can pin the
+      // content height to the viewport and hide remaining rows.
+      !actionListNeedsScroll && sheetFloorMinHeight
+        ? styles.actionsContentLarge
+        : null,
+    ],
+    [
+      actionListNeedsScroll,
+      actionsContentExtraHeight,
+      fixedSheetKeyboardPadding,
+      iosListBottomSafePad,
+      isMt5PlainPresentation,
+      sheetFloorMinHeight,
+      styles.actionsContent,
+      styles.actionsContentLarge,
+      styles.actionsContentMt5Plain,
+    ],
+  );
 
   // Count how many action rows fit inside the visible `actionsMaxHeight` viewport on open.
   const estimatedVisibleActionRows = Math.max(1, (() => {
@@ -1791,8 +1876,10 @@ export function ActionSheet({
     Math.min(filteredActions.length, progressiveOpenCap),
   );
 
-  // Virtualization window multiplier for `FlatList` (larger when visible & deferred so fast scrolling doesn't show blank spaces).
-  const actionListWindowSize = visible ? (activeDeferOffscreenActions ? 7 : 3) : 2;
+  // Virtualization window multiplier for `FlatList` (larger when visible & deferred or on iOS so fast scrolling doesn't show blank spaces).
+  const actionListWindowSize = visible
+    ? (activeDeferOffscreenActions || Platform.OS === 'ios' ? 7 : 3)
+    : 2;
 
   // Maximum number of offscreen rows `FlatList` renders per incremental batch while scrolling.
   const actionListMaxToRenderPerBatch = activeDeferOffscreenActions
@@ -1932,7 +2019,8 @@ export function ActionSheet({
     onClose();
   }, [hideMt5ActionSheetNow, onClose]);
 
-  const resetActionSheetForLifecycle = useCallback(() => {
+  const resetActionSheetForLifecycle = useCallback((phase: 'suspend' | 'resume') => {
+    if (phase !== 'suspend') return;
     const shouldClose = reactVisibleRef.current || retainedVisualOwnerRef.current !== null;
 
     // Stop old passive effects and queued reveal/action callbacks before
@@ -1987,6 +2075,7 @@ export function ActionSheet({
           layoutHeight: h,
           instantOpen: activeInstantOpen,
           hasMeasuredLayout,
+          platform: Platform.OS,
         }),
       );
 
@@ -2019,25 +2108,38 @@ export function ActionSheet({
         Keyboard.dismiss();
       }
 
+      const openWindowHeight = Dimensions.get('window').height || Dimensions.get('screen').height;
       setQuery('');
-      setCurrentOverlayHeight(Dimensions.get('window').height || Dimensions.get('screen').height);
+      setCurrentOverlayHeight(openWindowHeight);
+      setCurrentSheetHostHeight(openWindowHeight);
       setMeasuredHeight((prev) =>
         resolveActionSheetOpenMeasuredHeight({
           previousHeight: prev,
           instantOpen: activeInstantOpen,
           screenHeight: Dimensions.get('screen').height,
           windowHeight: Dimensions.get('window').height,
+          platform: Platform.OS,
         }),
       );
     }
   }, [activeInstantOpen, activeVisualKey, visible]);
 
-  // Subscribes to Android (and full-height searchable) keyboard show/hide events so searchable sheets stay above the software keyboard.
+  // On iOS, sync measured heights whenever the reactive window height changes
+  // (portrait <-> landscape rotation, iPad Split View / Slide Over / Stage Manager).
+  useEffect(() => {
+    if (Platform.OS === 'ios' && windowHeight > 0) {
+      setCurrentOverlayHeight(windowHeight);
+      setCurrentSheetHostHeight(windowHeight);
+      setMeasuredHeight(windowHeight);
+    }
+  }, [windowHeight]);
+
+  // Subscribes to Android (and iOS searchable) keyboard show/hide events so searchable sheets stay above the software keyboard.
   // Skip subscribing while the sheet is hidden (`!visible`): retained searchable hosts
   // (e.g. ChartSymbolPickerSheetHost) stay mounted offscreen and must never trigger
   // React ShadowTree commits mid-glide when another screen opens the keyboard.
   useEffect(() => {
-    if (!visible || (Platform.OS !== 'android' && !activeKeepFullHeightOnKeyboard) || !activeSearchable) {
+    if (!visible || !activeSearchable) {
       setKeyboardHeight(0);
       return;
     }
@@ -2049,8 +2151,20 @@ export function ActionSheet({
       }
     };
 
-    const handleKeyboardShow = (event: { endCoordinates?: { height?: number } }) => {
-      const nextKeyboardHeight = Math.max(0, (event.endCoordinates?.height ?? 0) - insets.bottom);
+    const handleKeyboardShow = (event: { endCoordinates?: { height?: number; screenY?: number } }) => {
+      const liveWindowHeight = Dimensions.get('window').height;
+      const nextKeyboardHeight = Platform.OS === 'ios'
+        ? (
+          typeof event.endCoordinates?.screenY === 'number' && liveWindowHeight > 0
+            ? Math.min(
+              Math.max(0, liveWindowHeight - event.endCoordinates.screenY),
+              typeof event.endCoordinates?.height === 'number'
+                ? Math.max(0, event.endCoordinates.height)
+                : liveWindowHeight,
+            )
+            : Math.max(0, (event.endCoordinates?.height ?? 0) - insets.bottom)
+        )
+        : Math.max(0, (event.endCoordinates?.height ?? 0) - insets.bottom);
 
       // Keep the resize-based lift in the same render as the keyboard event.
       // Expo Go can report keyboardDidShow before useWindowDimensions/onLayout
@@ -2062,17 +2176,29 @@ export function ActionSheet({
 
     const handleKeyboardHide = () => {
       syncOverlayHeightFromWindow();
+      const restoredWindowHeight = Dimensions.get('window').height || Dimensions.get('screen').height;
+      if (restoredWindowHeight > 0) {
+        setCurrentSheetHostHeight(restoredWindowHeight);
+      }
       setKeyboardHeight(0);
     };
 
-    const showSub = Keyboard.addListener('keyboardDidShow', handleKeyboardShow);
-    const hideSub = Keyboard.addListener('keyboardDidHide', handleKeyboardHide);
+    const showSub = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillShow', handleKeyboardShow)
+      : Keyboard.addListener('keyboardDidShow', handleKeyboardShow);
+    const hideSub = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillHide', handleKeyboardHide)
+      : Keyboard.addListener('keyboardDidHide', handleKeyboardHide);
+    const frameSub = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillChangeFrame', handleKeyboardShow)
+      : null;
 
     return () => {
       showSub.remove();
       hideSub.remove();
+      frameSub?.remove();
     };
-  }, [activeKeepFullHeightOnKeyboard, activeSearchable, insets.bottom, visible]);
+  }, [activeSearchable, insets.bottom, visible]);
 
   // Cancels any pending frame timers if the `ActionSheet` component ever unmounts.
   useEffect(() => {
@@ -2347,101 +2473,45 @@ export function ActionSheet({
     dismissActionSheet();
   }, [dismissActionSheet]);
 
-  // Stable keyExtractor callback passed to `<FlatList>` and inline row mapping.
+  // Pause live background ticks while scrolling action lists or timeframe grids on iOS.
+  const actionListScrollPauseHandlers = useIosScrollPauseHandlers({
+    onScrollBeginDrag: cancelActionRowPressForScroll,
+    onMomentumScrollBegin: cancelActionRowPressForScroll,
+  });
+  const timeframeGridScrollPauseHandlers = useIosScrollPauseHandlers();
+
+  const getFixedActionItemLayout = useCallback(
+    (_data: ArrayLike<ActionSheetAction> | null | undefined, index: number) => ({
+      length: uniformActionRowHeight,
+      offset: uniformActionRowHeight * index,
+      index,
+    }),
+    [uniformActionRowHeight],
+  );
+
+  // Stable keyExtractor callback passed to FlatList and inline row mapping.
   const keyAction = useCallback(
     actionSheetActionKey,
     [],
   );
 
   // Renders a single interactive row inside the ActionSheet (for both inline View lists and virtualized FlatLists).
-  const renderActionRow = useCallback((action: ActionSheetAction) => {
-    // Translate the action's primary label into the current active language.
-    const localizedLabel = t(action.label);
-
-    // A selected option represents the currently-active state, so it renders as
-    // disabled (greyed, non-tappable) across every action sheet — you can't
-    // re-select what's already active; you tap one of the other options.
-    const isActiveDisabled = action.disabled || action.selected === true;
-
-    // Muted rows look greyed-out like disabled rows in the UI, but remain tappable unless `isActiveDisabled` is true.
-    const isVisuallyMuted = isActiveDisabled || action.muted === true;
-
-    // Small non-scrolling MT5 plain menus that opt into `activateOnPressIn` can fire on the earliest `onTouchStart` event.
-    const activateInlineActionOnTouchStart =
-      isMt5PlainPresentation &&
-      shouldRenderInlineActions &&
-      action.activateOnPressIn === true &&
-      !isActiveDisabled;
-
-    return (
-      // Low-latency pressable row container with press highlight, danger tint, subtitle height, and disabled styling.
-      <FastPressable
-        latencyLabel={`actionSheet.${action.label}`}
-        onPressIn={activateInlineActionOnTouchStart ? undefined : recordActionRowPressStart}
-        onTouchMove={activateInlineActionOnTouchStart ? undefined : recordActionRowPressMove}
-        onPress={isActiveDisabled ? undefined : () => handleActionRowPress(
-          action.onPress,
-          action.deferCloseCommitForVisualHandoff,
-        )}
-        activateOnPressIn={action.activateOnPressIn === true && !isActiveDisabled && !activateInlineActionOnTouchStart}
-        activateOnTouchStart={activateInlineActionOnTouchStart}
-        disabled={isActiveDisabled}
-        style={({ pressed }) => [
-          styles.action,
-          wrapActionText && { paddingVertical: 8 },
-          isMt5PlainPresentation && styles.actionMt5Plain,
-          action.danger && !isMt5PlainPresentation && styles.actionDanger,
-          action.subtitle && styles.actionWithSubtitle,
-          pressed && !isActiveDisabled && (isMt5PlainPresentation ? styles.actionPressedMt5Plain : styles.actionPressed),
-          isActiveDisabled && (isMt5PlainPresentation ? styles.actionDisabledMt5Plain : styles.actionDisabled),
-        ]}
-      >
-        {/* Left-aligned row content: optional 24px leading icon slot + text column. */}
-        <View style={styles.actionLeft}>
-          {/* Render the leading icon when provided (unless hidden by `mt5Plain` without `showActionIcons`). */}
-          {action.icon && (!isMt5PlainPresentation || activeShowActionIcons) ? (
-            <View style={styles.iconWrap}>{action.icon}</View>
-          ) : null}
-
-          {/* Text column holding the primary localized label and optional secondary subtitle. */}
-          <View style={styles.actionTextBlock}>
-            <Text
-              style={[
-                styles.actionText,
-                isMt5PlainPresentation && styles.actionTextMt5Plain,
-                activeCompactText && styles.actionTextCompact,
-                action.danger
-                  ? styles.actionTextDanger
-                  : (isMt5PlainPresentation ? styles.actionTextNormalMt5Plain : styles.actionTextNormal),
-                action.textColor && !isVisuallyMuted && { color: action.textColor },
-                action.textFontWeight && !isVisuallyMuted && { fontWeight: action.textFontWeight },
-                isVisuallyMuted && (
-                  isMt5PlainPresentation ? styles.actionTextDisabledMt5Plain : styles.actionTextDisabled
-                ),
-              ]}
-              numberOfLines={wrapActionText ? undefined : 1}
-            >
-              {localizedLabel}
-            </Text>
-
-            {/* Optional secondary subtitle line below the main label (e.g., full currency pair description). */}
-            {action.subtitle ? (
-              <Text
-                style={[
-                  styles.actionSubtitle,
-                  activeCompactText && styles.actionSubtitleCompact,
-                  isVisuallyMuted && styles.actionTextDisabled,
-                ]}
-                numberOfLines={wrapActionText ? undefined : 1}
-              >
-                {action.subtitle}
-              </Text>
-            ) : null}
-          </View>
-        </View>
-      </FastPressable>
-    );
-  }, [
+  const renderActionRow = useCallback((action: ActionSheetAction, inFlatList = false) => (
+    <ActionSheetListRow
+      action={action}
+      localizedLabel={t(action.label)}
+      inFlatList={inFlatList}
+      isMt5PlainPresentation={isMt5PlainPresentation}
+      shouldRenderInlineActions={shouldRenderInlineActions}
+      activeShowActionIcons={activeShowActionIcons}
+      activeCompactText={activeCompactText}
+      wrapActionText={wrapActionText}
+      styles={styles}
+      onPressInRow={recordActionRowPressStart}
+      onTouchMoveRow={recordActionRowPressMove}
+      handleActionRowPress={handleActionRowPress}
+    />
+  ), [
     handleActionRowPress,
     activeShowActionIcons,
     isMt5PlainPresentation,
@@ -2456,8 +2526,8 @@ export function ActionSheet({
 
   // FlatList `renderItem` adapter that delegates each item to `renderActionRow`.
   const renderAction = useCallback(
-    ({ item: action, index }: { item: ActionSheetAction; index: number }) =>
-      renderActionRow(action),
+    ({ item: action }: { item: ActionSheetAction; index: number }) =>
+      renderActionRow(action, true),
     [renderActionRow],
   );
 
@@ -2670,9 +2740,17 @@ export function ActionSheet({
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
             nestedScrollEnabled
+            {...timeframeGridScrollPauseHandlers}
           >
             {scrollSheetChrome ? sheetChrome : null}
-            <View style={styles.timeframeGrid}>{timeframeGridActions}</View>
+            <View
+              style={[
+                styles.timeframeGrid,
+                iosListBottomSafePad > 0 ? { paddingBottom: 8 + iosListBottomSafePad } : null,
+              ]}
+            >
+              {timeframeGridActions}
+            </View>
           </ScrollView>
         ) : shouldRenderInlineActions ? (
           // Branch 2: Direct inline View for small non-scrolling menus (<= 12 actions) for zero-overhead instant rendering.
@@ -2681,6 +2759,7 @@ export function ActionSheet({
               styles.actionsScroll,
               styles.actionsContent,
               isMt5PlainPresentation ? styles.actionsContentMt5Plain : null,
+              iosListBottomSafePad > 0 ? { paddingBottom: actionsContentExtraHeight + iosListBottomSafePad } : null,
               sheetFloorMinHeight ? styles.actionsContentLarge : null,
               { maxHeight: actionsMaxHeight },
               actionsMinHeight ? { minHeight: actionsMinHeight } : null,
@@ -2693,26 +2772,12 @@ export function ActionSheet({
           <FlatList
             ref={actionListRef}
             key={deferredActionListKey}
-            style={[
-              styles.actionsScroll,
-              actionListSizeStyle,
-            ]}
+            style={actionListStyle}
             data={filteredActions}
-            extraData={query}
             ListHeaderComponent={scrollSheetChrome ? sheetChrome : null}
             keyExtractor={keyAction}
             renderItem={renderAction}
-            contentContainerStyle={[
-              styles.actionsContent,
-              isMt5PlainPresentation ? styles.actionsContentMt5Plain : null,
-              fixedSheetKeyboardPadding > 0 ? { paddingBottom: actionsContentExtraHeight + fixedSheetKeyboardPadding } : null,
-
-              // flexGrow on a scrollable list content container can pin the
-              // content height to the viewport and hide remaining rows.
-              !actionListNeedsScroll && sheetFloorMinHeight
-                ? styles.actionsContentLarge
-                : null,
-            ]}
+            contentContainerStyle={actionListContentContainerStyle}
             showsVerticalScrollIndicator={actionListNeedsScroll}
             bounces={actionListNeedsScroll}
             scrollEnabled
@@ -2720,8 +2785,7 @@ export function ActionSheet({
             canCancelContentTouches={Platform.OS === 'ios'}
             keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
             nestedScrollEnabled
-            onScrollBeginDrag={cancelActionRowPressForScroll}
-            onMomentumScrollBegin={cancelActionRowPressForScroll}
+            {...actionListScrollPauseHandlers}
 
             // Clipping + tiny windowSize blanks rows while scrolling deferred
             // catalogs (Drawing Tools, Symbol Picker) on Android.
@@ -2732,15 +2796,11 @@ export function ActionSheet({
             }
             initialNumToRender={initialActionRowsToRender}
             maxToRenderPerBatch={actionListMaxToRenderPerBatch}
-            updateCellsBatchingPeriod={16}
+            updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
             windowSize={actionListWindowSize}
             getItemLayout={hasVariableActionRowHeights || scrollSheetChrome
               ? undefined
-              : (_data, index) => ({
-                length: uniformActionRowHeight,
-                offset: uniformActionRowHeight * index,
-                index,
-              })}
+              : getFixedActionItemLayout}
             scrollEventThrottle={16}
           />
         )}
@@ -2884,7 +2944,15 @@ export function ActionSheet({
               // shrinks the window for the keyboard. The bottom-anchored sheet
               // therefore stays put and the keyboard overlays its lower part.
               keepFullHeightSheet
-                ? { position: 'absolute' as const, top: 0, left: 0, right: 0, height: screenHeight }
+                ? {
+                  position: 'absolute' as const,
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: Platform.OS === 'android'
+                    ? screenHeight
+                    : (windowHeight || currentOverlayHeight || screenHeight),
+                }
                 : null,
             ]}
             pointerEvents="box-none"
@@ -2896,3 +2964,120 @@ export function ActionSheet({
     </View>
   );
 }
+
+type ActionSheetListRowProps = {
+  action: ActionSheetAction;
+  localizedLabel: string;
+  inFlatList: boolean;
+  isMt5PlainPresentation: boolean;
+  shouldRenderInlineActions: boolean;
+  activeShowActionIcons: boolean;
+  activeCompactText: boolean;
+  wrapActionText: boolean;
+  styles: ReturnType<typeof makeActionSheetStyles>;
+  onPressInRow: (event: GestureResponderEvent) => void;
+  onTouchMoveRow: (event: GestureResponderEvent) => void;
+  handleActionRowPress: (actionPress?: () => void, deferCloseCommitForVisualHandoff?: boolean) => void;
+};
+
+const ActionSheetListRow = React.memo(function ActionSheetListRow({
+  action,
+  localizedLabel,
+  inFlatList,
+  isMt5PlainPresentation,
+  shouldRenderInlineActions,
+  activeShowActionIcons,
+  activeCompactText,
+  wrapActionText,
+  styles,
+  onPressInRow,
+  onTouchMoveRow,
+  handleActionRowPress,
+}: ActionSheetListRowProps) {
+  // A selected option represents the currently-active state, so it renders as
+  // disabled (greyed, non-tappable) across every action sheet — you can't
+  // re-select what's already active; you tap one of the other options.
+  const isActiveDisabled = action.disabled || action.selected === true;
+
+  // Muted rows look greyed-out like disabled rows in the UI, but remain tappable unless `isActiveDisabled` is true.
+  const isVisuallyMuted = isActiveDisabled || action.muted === true;
+
+  // Small non-scrolling MT5 plain menus that opt into `activateOnPressIn` can fire on the earliest `onTouchStart` event.
+  const activateInlineActionOnTouchStart =
+    isMt5PlainPresentation &&
+    shouldRenderInlineActions &&
+    action.activateOnPressIn === true &&
+    !isActiveDisabled;
+
+  const isIosScrollableListRow = Platform.OS === 'ios' && inFlatList;
+
+  return (
+    // Low-latency pressable row container with press highlight, danger tint, subtitle height, and disabled styling.
+    <FastPressable
+      latencyLabel={`actionSheet.${action.label}`}
+      onPressIn={activateInlineActionOnTouchStart ? undefined : onPressInRow}
+      onTouchMove={activateInlineActionOnTouchStart || isIosScrollableListRow ? undefined : onTouchMoveRow}
+      onPress={isActiveDisabled ? undefined : () => handleActionRowPress(
+        action.onPress,
+        action.deferCloseCommitForVisualHandoff,
+      )}
+      activateOnPressIn={action.activateOnPressIn === true && !isActiveDisabled && !activateInlineActionOnTouchStart}
+      activateOnTouchStart={activateInlineActionOnTouchStart}
+      unstable_pressDelay={isIosScrollableListRow ? 95 : 0}
+      disabled={isActiveDisabled}
+      style={({ pressed }) => [
+        styles.action,
+        wrapActionText && { paddingVertical: 8 },
+        isMt5PlainPresentation && styles.actionMt5Plain,
+        action.danger && !isMt5PlainPresentation && styles.actionDanger,
+        action.subtitle && styles.actionWithSubtitle,
+        pressed && !isActiveDisabled && (isMt5PlainPresentation ? styles.actionPressedMt5Plain : styles.actionPressed),
+        isActiveDisabled && (isMt5PlainPresentation ? styles.actionDisabledMt5Plain : styles.actionDisabled),
+      ]}
+    >
+      {/* Left-aligned row content: optional 24px leading icon slot + text column. */}
+      <View style={styles.actionLeft}>
+        {/* Render the leading icon when provided (unless hidden by `mt5Plain` without `showActionIcons`). */}
+        {action.icon && (!isMt5PlainPresentation || activeShowActionIcons) ? (
+          <View style={styles.iconWrap}>{action.icon}</View>
+        ) : null}
+
+        {/* Text column holding the primary localized label and optional secondary subtitle. */}
+        <View style={styles.actionTextBlock}>
+          <Text
+            style={[
+              styles.actionText,
+              isMt5PlainPresentation && styles.actionTextMt5Plain,
+              activeCompactText && styles.actionTextCompact,
+              action.danger
+                ? styles.actionTextDanger
+                : (isMt5PlainPresentation ? styles.actionTextNormalMt5Plain : styles.actionTextNormal),
+              action.textColor && !isVisuallyMuted && { color: action.textColor },
+              action.textFontWeight && !isVisuallyMuted && { fontWeight: action.textFontWeight },
+              isVisuallyMuted && (
+                isMt5PlainPresentation ? styles.actionTextDisabledMt5Plain : styles.actionTextDisabled
+              ),
+            ]}
+            numberOfLines={wrapActionText ? undefined : 1}
+          >
+            {localizedLabel}
+          </Text>
+
+          {/* Optional secondary subtitle line below the main label (e.g., full currency pair description). */}
+          {action.subtitle ? (
+            <Text
+              style={[
+                styles.actionSubtitle,
+                activeCompactText && styles.actionSubtitleCompact,
+                isVisuallyMuted && styles.actionTextDisabled,
+              ]}
+              numberOfLines={wrapActionText ? undefined : 1}
+            >
+              {action.subtitle}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </FastPressable>
+  );
+});

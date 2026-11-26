@@ -380,31 +380,11 @@ function applyPreviewRecentViewport(lengthOverride) {
 }
 
 function clampPreviewVisibleLogicalRangeToLiveEdge(range) {
-  try {
-    if (previewLiveEdgeClampActive || !chart || !chart.timeScale) return false;
-    if (
-      !range ||
-      typeof range.from !== 'number' ||
-      !isFinite(range.from) ||
-      typeof range.to !== 'number' ||
-      !isFinite(range.to)
-    ) {
-      return false;
-    }
-    var rightEdge = getPreviewBoundedLiveRightEdge();
-    if (rightEdge === null || range.to <= rightEdge + 0.001) return false;
-    var span = Math.max(1, range.to - range.from);
-    previewLiveEdgeClampActive = true;
-    chart.timeScale().setVisibleLogicalRange({
-      from: rightEdge - span,
-      to: rightEdge
-    });
-    setTimeout(function() { previewLiveEdgeClampActive = false; }, 0);
-    return true;
-  } catch (_error) {
-    previewLiveEdgeClampActive = false;
-    return false;
-  }
+  // Free horizontal panning: when the user pulls candles to the left (into
+  // future empty space or even off the left edge of the screen), keep the exact
+  // user-chosen viewport without snapping back to the live edge.
+  void range;
+  return false;
 }
 
 function getPreviewVisibleLogicalRangeSnapshot() {

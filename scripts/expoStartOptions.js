@@ -21,18 +21,90 @@
  *   - `REACT_NATIVE_PACKAGER_HOSTNAME`: auto-populated with the unique Wi-Fi IP in LAN mode.
  */
 
+const SINGLE_DASH_LONG_FLAGS = new Set([
+  '-tunnel',
+  '-lan',
+  '-localhost',
+  '-clear',
+  '-offline',
+  '-restart',
+  '-reuse-only',
+  '-host',
+  '-port',
+  '-go',
+  '-dev-client',
+  '-android',
+  '-ios',
+  '-web',
+  '-help',
+  '-https',
+  '-minify',
+  '-no-dev',
+  '-scheme',
+  '-max-workers',
+  '-private-key-path',
+  '-reset-cache',
+]);
+
+const CLI_VALUE_OPTIONS = new Set([
+  '--port',
+  '-p',
+  '--host',
+  '-m',
+  '--max-workers',
+  '--scheme',
+  '--private-key-path',
+]);
+
+// Normalizes PowerShell-style single-dash long flags (e.g. `-tunnel` -> `--tunnel`, `-port=8082` -> `--port=8082`).
+function normalizeSingleDashLongFlag(arg) {
+  if (typeof arg !== 'string' || !arg.startsWith('-') || arg.startsWith('--')) return arg;
+  if (SINGLE_DASH_LONG_FLAGS.has(arg)) return `-${arg}`;
+  const eqIndex = arg.indexOf('=');
+  if (eqIndex > 1 && SINGLE_DASH_LONG_FLAGS.has(arg.slice(0, eqIndex))) {
+    return `-${arg}`;
+  }
+  return arg;
+}
+
+function normalizeStartArgs(rawArgs) {
+  if (!Array.isArray(rawArgs)) return [];
+  const normalized = [];
+  let expectValue = false;
+  for (let index = 0; index < rawArgs.length; index += 1) {
+    const raw = rawArgs[index];
+    if (raw === '--') {
+      normalized.push(...rawArgs.slice(index));
+      break;
+    }
+    if (expectValue) {
+      normalized.push(raw);
+      expectValue = false;
+      continue;
+    }
+    const next = normalizeSingleDashLongFlag(raw);
+    normalized.push(next);
+    if (CLI_VALUE_OPTIONS.has(next)) {
+      expectValue = true;
+    }
+  }
+  return normalized;
+}
+
 // Parses and validates startup CLI flags (`--go`, `--dev-client`, `--port`, `--offline`, host modes) and prepares env vars.
 function createExpoStartOptions(extraArgs, baseEnv, sdkVersion) {
+  const normalizedExtraArgs = normalizeStartArgs(extraArgs);
   // Step 1: Reject mutually exclusive `--go` and `--dev-client` flags.
-  const useExpoGo = extraArgs.includes('--go');
-  if (useExpoGo && extraArgs.includes('--dev-client')) {
+  const useExpoGo = normalizedExtraArgs.includes('--go');
+  if (useExpoGo && normalizedExtraArgs.includes('--dev-client')) {
     throw new Error('Choose either --go or --dev-client.');
   }
 
   // Step 2: Strip launcher-managed flags and extract tunnel mode and Metro port number.
-  const args = extraArgs.filter((arg) => arg !== '--go' && arg !== '--dev-client' && arg !== '--offline');
+  const args = normalizedExtraArgs.filter((arg) => arg !== '--go' && arg !== '--dev-client' && arg !== '--offline');
   const hostIndex = args.indexOf('--host');
-  const useTunnel = args.includes('--tunnel') || args.includes('--host=tunnel')
+  const useTunnel = args.includes('--tunnel') || args.some((arg) => arg.startsWith('--tunnel='))
+    || args.includes('--host=tunnel')
     || (hostIndex >= 0 && args[hostIndex + 1] === 'tunnel');
   const portIndex = args.indexOf('--port');
   const inlinePort = args.find((arg) => arg.startsWith('--port='));
@@ -40,13 +112,13 @@ function createExpoStartOptions(extraArgs, baseEnv, sdkVersion) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('The Metro port must be an integer from 1 to 65535.');
   }
-  if (useTunnel && extraArgs.includes('--offline')) {
+  if (useTunnel && normalizedExtraArgs.includes('--offline')) {
     throw new Error('Tunnel mode needs an online connection; remove --offline.');
   }
 
   // Step 3: Clone the caller's environment (never mutating `baseEnv`) and apply Expo Go runtime/offline defaults.
   const env = { ...baseEnv };
-  if (extraArgs.includes('--offline')) env.EXPO_OFFLINE = '1';
+  if (normalizedExtraArgs.includes('--offline')) env.EXPO_OFFLINE = '1';
   if (useExpoGo) {
     // Expo Go uses its SDK runtime, not the custom native build fingerprint.
     // Scope this override to the development server, never EAS builds/updates.
@@ -72,7 +144,7 @@ function selectConnectionOptions(startOptions, usbDeviceAvailable, interfaces) {
   const args = startOptions.args;
   const hostIndex = args.indexOf('--host');
   const inlineHost = args.find((arg) => arg.startsWith('--host='));
-  const hostType = args.includes('--tunnel') ? 'tunnel'
+  const hostType = args.includes('--tunnel') || args.some((arg) => arg.startsWith('--tunnel=')) ? 'tunnel'
     : args.includes('--lan') ? 'lan'
     : args.includes('--localhost') ? 'localhost'
     : inlineHost ? inlineHost.slice(7)
@@ -95,4 +167,9 @@ function selectConnectionOptions(startOptions, usbDeviceAvailable, interfaces) {
   return { hostType, hostArg: startOptions.hasExplicitHost ? null : `--${hostType}`, env };
 }
 
-module.exports = { createExpoStartOptions, selectConnectionOptions };
+module.exports = {
+  createExpoStartOptions,
+  selectConnectionOptions,
+  normalizeSingleDashLongFlag,
+  normalizeStartArgs,
+};

@@ -440,12 +440,12 @@ export const textLevelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         }
 
         if (shouldRenderObjectDescriptions(source) && (source._options.selected || source._options.draft)) {
-          var handleSize = style.handleSize * ratioX;
-          ctx.fillStyle = '#FFFFFF';
-          ctx.strokeStyle = style.handleColor;
-          ctx.lineWidth = Math.max(1, 1.5 * ratioX);
+          var handleRadius = Math.max(6.5, style.handleSize / 2) * ratioX;
+          ctx.fillStyle = style.handleColor;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.5, 2 * ratioX);
           ctx.beginPath();
-          ctx.arc(labelBox.right * ratioX, (labelBox.top + labelBox.height / 2) * ratioY, handleSize / 2, 0, Math.PI * 2);
+          ctx.arc(labelBox.right * ratioX, (labelBox.top + labelBox.height / 2) * ratioY, handleRadius, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         }
@@ -644,8 +644,8 @@ export const textLevelEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       var geometry = this.getGeometry();
       if (!geometry || !pointValue) return null;
       var isTouch = context && context.isTouch;
-      var labelPad = isTouch ? 12 : 5;
-      var lineThreshold = isTouch ? 14 : 7;
+      var labelPad = isTouch ? 18 : 6;
+      var lineThreshold = isTouch ? 18 : 8;
       var label = geometry.labelBox;
       if (shouldRenderObjectDescriptions(this) && label && pointValue.x >= label.left - labelPad && pointValue.x <= label.right + labelPad && pointValue.y >= label.top - labelPad && pointValue.y <= label.bottom + labelPad) {
         return { part: 'label' };

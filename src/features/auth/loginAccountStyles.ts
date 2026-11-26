@@ -12,6 +12,7 @@
 import { StyleSheet } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Creates the themed StyleSheet for the standard Login Account screen layout.
 export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number) {
@@ -60,8 +61,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       flex: 1,
       minWidth: 0,
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -82,18 +83,18 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
 
     sectionTitle: {
       color: T.text,
-      fontSize: 22,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 28,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textAlign: 'left',
       letterSpacing: 0,
     },
 
     sectionSubtitle: {
       color: T.textSub,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 21,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 12,
     },
 
@@ -139,9 +140,9 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
 
     inputLabel: {
       color: T.text,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 18,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 8,
       backgroundColor: 'transparent',
     },
@@ -150,9 +151,9 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       flex: 1,
       minWidth: 0,
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       lineHeight: 22,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       padding: 0,
       paddingHorizontal: 0,
       margin: 0,
@@ -202,8 +203,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
 
     brokerInlineHint: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
       lineHeight: 16,
       marginTop: 1,
     },
@@ -265,8 +266,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
 
     brokerAvatarInitials: {
       color: '#FFFFFF',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -283,8 +284,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
     checkboxText: {
       flexShrink: 1,
       color: T.textSub,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       marginLeft: 12,
     },
 
@@ -313,8 +314,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
       textAlign: 'center',
       flexShrink: 1,
       color: '#ffffff',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -330,9 +331,9 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
     registerPromptText: {
       textAlign: 'center',
       color: T.textSub,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 20,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     registerAccountBtn: {
@@ -352,8 +353,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
     registerAccountText: {
       textAlign: 'center',
       color: secondaryText,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     /* Success / Error Modal */
@@ -392,14 +393,14 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
 
     successTitle: {
       color: T.text,
-      fontSize: 20,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 8,
     },
 
     successDesc: {
       color: T.textSub,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       textAlign: 'center',
       marginBottom: 24,
       lineHeight: 20,
@@ -415,8 +416,8 @@ export function makeLoginAccountStyles(T: ThemeColors, isDark: boolean, insets: 
 
     successBtnText: {
       color: '#fff',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
   });
 }

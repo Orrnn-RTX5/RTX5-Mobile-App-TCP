@@ -58,7 +58,7 @@ test('broker rows resolve real broker logos before falling back to initials', ()
   assert.match(directoryRowsSource, /function buildBrokerDomainLogoUrl\(domain\?: string\)/);
   assert.match(directoryRowsSource, /https:\/\/www\.google\.com\/s2\/favicons\?domain=/);
   assert.match(source, /const logoUri = broker\.selectable[\s\S]*\? broker\.logoUrl \|\| buildBrokerDomainLogoUrl\(broker\.domain\)[\s\S]*: ''/);
-  assert.match(source, /source=\{\{ uri: logoUri, cache: 'reload' \}\}[\s\S]*fadeDuration=\{0\}/);
+  assert.match(source, /source=\{\{ uri: logoUri \}\}[\s\S]*fadeDuration=\{0\}/);
   assert.doesNotMatch(source, /cache: 'force-cache'/);
   assert.match(source, /failed=\{Boolean\([\s\S]*logoFailed\[item\.logoUrl \|\| buildBrokerDomainLogoUrl\(item\.domain\)\][\s\S]*\)\}/);
   assert.doesNotMatch(directoryRowsSource, /KNOWN_BROKER_DOMAINS|myproptrade:|gtabroker:|testorrnn:/);

@@ -12,6 +12,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 import { useTheme } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Centered overlay dialog showing app certification information with backdrop and OK dismissal.
 export function CertificationDialog({ visible, onClose }: {
@@ -80,8 +81,8 @@ const styles = StyleSheet.create({
   dialog: { width: '100%', maxWidth: 360, maxHeight: '100%', flexShrink: 1, borderWidth: 1, borderRadius: 18, overflow: 'hidden' },
   scroll: { flexGrow: 0, flexShrink: 1 },
   content: { padding: 24 },
-  title: { fontSize: 20, fontWeight: '600' },
-  message: { marginTop: 12, fontSize: 15, lineHeight: 22 },
+  title: { fontSize: FONT_SIZE.heading, fontWeight: FONT_WEIGHT.medium },
+  message: { marginTop: 12, fontSize: FONT_SIZE.lg, lineHeight: 22 },
   button: { minHeight: 48, flexShrink: 0, paddingHorizontal: 24, paddingVertical: 14, borderTopWidth: StyleSheet.hairlineWidth, alignItems: 'flex-end', justifyContent: 'center' },
-  buttonText: { fontSize: 16, fontWeight: '600' },
+  buttonText: { fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.uiSemibold },
 });

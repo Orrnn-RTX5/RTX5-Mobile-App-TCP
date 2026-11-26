@@ -18,6 +18,9 @@ import { Text, TextStyle } from 'react-native';
 // Import the broker server clock helper that computes the current offset-adjusted `Date`.
 import { getBrokerTimeDate } from '../../utils/brokerTime';
 
+// Import foreground lifecycle hook so the 1-second interval never runs in background.
+import { useAppForeground } from '../../hooks/useAppForeground';
+
 // Props accepted by the `LiveClock` leaf component.
 interface LiveClockProps {
   // Optional typography / color style (or array of styles) applied to the clock `Text`.
@@ -29,17 +32,22 @@ interface LiveClockProps {
 
 // Render a 24-hour broker clock that updates once per second without re-rendering parent views.
 export function LiveClock({ style, suffix = '' }: LiveClockProps) {
-  // Hold the current broker `Date` object in local state, initialized synchronously on mount.
-  const [time, setTime] = useState(getBrokerTimeDate());
+  const appForeground = useAppForeground();
 
-  // Start a 1000ms interval timer on mount to refresh `time` with the latest broker server time.
+  // Hold the current broker `Date` object in local state, initialized synchronously on mount.
+  const [time, setTime] = useState(getBrokerTimeDate);
+
+  // Start a 1000ms interval timer only while foregrounded to refresh `time` with the latest broker server time.
   useEffect(() => {
+    if (!appForeground) return;
+    setTime(getBrokerTimeDate());
+
     // Tick every 1 second (1000ms).
     const timer = setInterval(() => setTime(getBrokerTimeDate()), 1000);
 
-    // Clear the interval timer when the component unmounts to prevent memory leaks.
+    // Clear the interval timer when backgrounded or unmounted to prevent background JS wakeups.
     return () => clearInterval(timer);
-  }, []);
+  }, [appForeground]);
 
   // Render the formatted 24-hour time string (`HH:MM:SS`) followed by the optional suffix.
   return (

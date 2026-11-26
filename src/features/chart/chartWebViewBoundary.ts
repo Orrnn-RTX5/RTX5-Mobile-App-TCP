@@ -20,6 +20,7 @@ const MAX_MOBILE_INDICATOR_BRIDGE_BARS = 2500;
 const MESSAGE_TYPES = new Set([
   'CHART_CONTEXT_ACTIVATED','READY','CHART_READY','CHART_DATA_PAINTED','PREVIEW_VISIBLE_CANDLES',
   'DRAWING_TEXT_EDIT_REQUEST','DRAWING_QUICK_ACTIONS_REQUEST','DRAWING_ACTION_MENU_REQUEST',
+  'DRAWING_SELECTION_CHANGED',
   'DRAWINGS_CHANGED','DRAWINGS_SYNCED_FOR_OBJECTS','CHART_TOUCH_STATE','TOOL_ACTIVE_CHANGED',
   'CHART_CROSSHAIR_CANDLE',
   'CHART_TRADE_LINE_DRAG','CHART_POSITION_ACTION','CHART_PENDING_ORDER_ACTION','ON_PAGINATE_HISTORY','CHART_TAP','CHART_DOUBLE_TAP',
@@ -103,6 +104,18 @@ export function parseChartBridgeMessage(raw: string): ChartBridgeMessage | null 
 
     // A drawings list must be a real list and not unreasonably long.
     if (row.drawings !== undefined && (!Array.isArray(row.drawings) || row.drawings.length > 5000)) return null;
+
+    // Nullable selectedDrawingId and optional selected drawing snapshot.
+    if (
+      row.selectedDrawingId !== undefined
+      && row.selectedDrawingId !== null
+      && (typeof row.selectedDrawingId !== 'string' || row.selectedDrawingId.length > 512)
+    ) return null;
+    if (
+      row.drawing !== undefined
+      && row.drawing !== null
+      && (typeof row.drawing !== 'object' || Array.isArray(row.drawing))
+    ) return null;
 
     // Range and area fields must be objects that hold only real numbers.
     for (const key of ['priceRange','manualPriceScale','plotArea']) {

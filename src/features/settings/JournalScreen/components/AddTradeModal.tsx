@@ -27,6 +27,7 @@ import { FastPressable as Pressable } from '../../../../ui/components/FastPressa
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Props controlling close behavior and theme colors for the manual trade logging sheet.
 type AddTradeModalProps = {
@@ -164,7 +165,7 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(255,255,255,0.05)',
   },
 
-  title: { fontSize: 18, fontWeight: '600' },
+  title: { fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.medium },
   closeBtn: { padding: 4 },
   scrollContent: { padding: 16, paddingBottom: 40 },
   card: {
@@ -174,16 +175,16 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
 
-  sectionTitle: { fontSize: 14, fontWeight: '700', marginBottom: 16 },
+  sectionTitle: { fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, marginBottom: 16 },
   formGroup: { marginBottom: 16 },
   row: { flexDirection: 'row' },
-  label: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  label: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, marginBottom: 6 },
   input: {
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
   },
 
   saveBtn: {
@@ -193,5 +194,5 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
-  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  saveBtnText: { color: '#FFFFFF', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold },
 });

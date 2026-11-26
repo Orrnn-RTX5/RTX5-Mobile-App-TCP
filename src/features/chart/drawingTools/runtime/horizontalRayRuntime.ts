@@ -113,6 +113,7 @@ export const horizontalRayEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
       lineStyle: style.lineStyle,
       opacity: style.opacity,
       extendMode: 'right',
+      singleHandle: 'p1',
       showHandles: !!draft,
       selected: !!(record && record.selected),
       visible: !(record && record.hidden === true) && !(record && record.visible === false),
@@ -128,21 +129,35 @@ export const horizontalRayEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
       var next = clonePoints(originalPoints.slice(0, 2));
       if (part === 'body') {
         var timeDelta = isFiniteNumber(editPoint.time) && isFiniteNumber(startPoint.time) ? editPoint.time - startPoint.time : 0;
+        var dataIndexDelta = isFiniteNumber(editPoint.dataIndex) && isFiniteNumber(startPoint.dataIndex)
+          ? editPoint.dataIndex - startPoint.dataIndex
+          : null;
         next.forEach(function (point) {
           if (isFiniteNumber(point.time)) point.time += timeDelta;
           if (isFiniteNumber(point.timestamp)) point.timestamp += timeDelta;
+          if (dataIndexDelta !== null && isFiniteNumber(point.dataIndex)) point.dataIndex += dataIndexDelta;
         });
       } else if (part === 'p1') {
         next[0].time = editPoint.time;
-        next[0].timestamp = editPoint.timestamp;
+        if (editPoint.timestamp !== undefined) next[0].timestamp = editPoint.timestamp;
+        else if (next[0].timestamp !== undefined && isFiniteNumber(editPoint.time)) next[0].timestamp = editPoint.time;
+        if (editPoint.dataIndex !== undefined) next[0].dataIndex = editPoint.dataIndex;
+        if (isFiniteNumber(next[0].time)) {
+          next[1].time = next[0].time + 1;
+          if (next[1].timestamp !== undefined) next[1].timestamp = next[1].time;
+        }
+        if (isFiniteNumber(next[0].dataIndex)) next[1].dataIndex = next[0].dataIndex + 1;
       } else if (part === 'p2') {
         next[1].time = editPoint.time;
-        next[1].timestamp = editPoint.timestamp;
+        if (editPoint.timestamp !== undefined) next[1].timestamp = editPoint.timestamp;
+        else if (next[1].timestamp !== undefined && isFiniteNumber(editPoint.time)) next[1].timestamp = editPoint.time;
+        if (editPoint.dataIndex !== undefined) next[1].dataIndex = editPoint.dataIndex;
       }
       next[0].price = editPoint.price;
       next[1].price = editPoint.price;
       if (isFiniteNumber(next[0].time) && isFiniteNumber(next[1].time) && next[1].time <= next[0].time) {
         next[1].time = next[0].time + 1;
+        if (next[1].timestamp !== undefined) next[1].timestamp = next[1].time;
       }
       return next;
     };

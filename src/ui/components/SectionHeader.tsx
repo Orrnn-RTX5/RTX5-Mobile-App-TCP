@@ -16,8 +16,8 @@ import { StyleSheet, Text, View } from 'react-native';
 // Import active theme hook for glass fill, border, and text colors.
 import { useTheme } from '../theme/useTheme';
 
-// Import design-system spacing tokens (`spacing.md`).
-import { spacing } from '../theme/index';
+// Import design-system spacing and global typography tokens.
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TEXT_METRICS, TYPE, spacing } from '../theme/index';
 
 // Props accepted by `SectionHeader`.
 type SectionHeaderProps = {
@@ -58,16 +58,16 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
 
-  // 17px semi-bold section title typography.
+  // Global section title typography.
   title: {
-    fontSize: 17,
-    fontWeight: '600',
+    ...TYPE.sectionTitle,
   },
 
-  // 13px medium-weight right-side label typography.
+  // Compact right-side label typography.
   dots: {
-    fontSize: 13,
-    fontWeight: '500',
-    letterSpacing: 0.4,
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.caps,
+    ...TEXT_METRICS,
   },
 });

@@ -15,13 +15,14 @@
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Dimensions, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import { getLogoutDialogLayout } from './logoutDialogLayout';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Public logout confirmation popup wrapper that computes safe-area dialog bounds when visible.
 export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
@@ -33,17 +34,14 @@ export function LogoutConfirmation({ visible, T, onCancel, onConfirm }: {
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   if (!visible) return null;
-  const screen = Dimensions.get('screen');
 
-  // Remount if screen dimensions or system font scale change while open so dialog bounds stay accurate.
   return <PresentedLogoutConfirmation
-    key={`${screen.width}:${screen.height}:${fontScale}`}
     layout={getLogoutDialogLayout(width, height, fontScale, insets)}
     T={T} onCancel={onCancel} onConfirm={onConfirm}
   />;
 }
 
-// Inner dialog instance frozen to the viewport layout measured when opened.
+// Inner dialog instance sized reactively to the live viewport layout.
 function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   layout: ReturnType<typeof getLogoutDialogLayout>;
   T: ThemeColors;
@@ -53,17 +51,28 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   const { t } = useTranslation();
   const isDark = T.bg !== '#F2F2F7';
 
-  // Keep this opening's viewport bounds through native window/inset changes.
-  // Rotation or font-scale changes remount with fresh bounds.
-  const [frame] = useState(layout);
+  // Follow live viewport, safe-area, and Dynamic Type changes across rotation,
+  // iPad Split View, Slide Over, and Stage Manager without remounting the modal.
+  const frame = layout;
   const [nativeVisible, setNativeVisible] = useState(true);
   const confirmPhase = useRef<'open' | 'dismissing' | 'complete'>('open');
+  const dismissFallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
+
+  const clearDismissFallback = () => {
+    if (dismissFallbackTimer.current !== null) {
+      clearTimeout(dismissFallbackTimer.current);
+      dismissFallbackTimer.current = null;
+    }
+  };
 
   // Track mount status synchronously so delayed native dismissal callbacks never fire after unmount.
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      clearDismissFallback();
+    };
   }, []);
 
   // Confirms logout once: on iOS hides this overlay first so UIKit finishes dismissing before Login opens.
@@ -71,9 +80,17 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
     if (!mounted.current || confirmPhase.current !== 'open') return;
     if (Platform.OS === 'ios') {
       // Login presents another native overlay. Keep this component mounted until
-      // UIKit acknowledges its dismissal, then let the session guard log out.
+      // UIKit acknowledges its dismissal, with a bounded fallback in case iOS
+      // Fabric skips `onDismiss` for `animationType="none"`.
       confirmPhase.current = 'dismissing';
       setNativeVisible(false);
+      clearDismissFallback();
+      dismissFallbackTimer.current = setTimeout(() => {
+        dismissFallbackTimer.current = null;
+        if (!mounted.current || confirmPhase.current !== 'dismissing') return;
+        confirmPhase.current = 'complete';
+        onConfirm();
+      }, 250);
       return;
     }
 
@@ -83,6 +100,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 
   // Fires on iOS once UIKit finishes closing this overlay, completing the deferred logout handoff.
   const handleDismiss = () => {
+    clearDismissFallback();
     if (!mounted.current || confirmPhase.current !== 'dismissing') return;
     confirmPhase.current = 'complete';
     onConfirm();
@@ -90,6 +108,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 
   // Dismisses the confirmation popup without signing the user out.
   const handleCancel = () => {
+    clearDismissFallback();
     if (!mounted.current || confirmPhase.current === 'complete') return;
     confirmPhase.current = 'complete';
     onCancel();
@@ -98,8 +117,6 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
   return (
     <Modal {...OVERLAY_MODAL_PROPS} visible={nativeVisible} transparent animationType="none" onRequestClose={handleCancel} onDismiss={handleDismiss}>
       <View style={[styles.overlay, {
-        width: frame.viewportWidth,
-        height: frame.viewportHeight,
         paddingTop: frame.paddingTop,
         paddingBottom: frame.paddingBottom,
         paddingLeft: frame.paddingLeft,
@@ -203,7 +220,7 @@ function PresentedLogoutConfirmation({ layout, T, onCancel, onConfirm }: {
 
 // Overlay backdrop, card container, typography, and stacked/inline button styles.
 const styles = StyleSheet.create({
-  overlay: { backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', alignItems: 'center' },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.68)', justifyContent: 'center', alignItems: 'center' },
   dialog: {
     flexGrow: 0, flexShrink: 0, borderRadius: 22, borderWidth: 1, overflow: 'hidden',
     shadowColor: '#000000', shadowOffset: { width: 0, height: 16 },
@@ -219,14 +236,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  title: { minWidth: 0, fontSize: 21, fontWeight: '700', letterSpacing: -0.3 },
-  message: { alignSelf: 'stretch', marginTop: 12, paddingHorizontal: 4, fontSize: 14, lineHeight: 21, textAlign: 'center' },
+  title: { minWidth: 0, fontSize: FONT_SIZE.heading, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: -0.3 },
+  message: { alignSelf: 'stretch', marginTop: 12, paddingHorizontal: 4, fontSize: FONT_SIZE.base, lineHeight: 21, textAlign: 'center' },
   divider: { alignSelf: 'stretch', height: 1, marginTop: 18, marginBottom: 16 },
   actions: { alignSelf: 'stretch', flexDirection: 'row', gap: 12 },
   actionsStacked: { flexDirection: 'column' },
   button: { minHeight: 48, borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   buttonInline: { flex: 1, minWidth: 0 },
-  buttonText: { maxWidth: '100%', fontSize: 15, fontWeight: '600', textAlign: 'center' },
-  confirmButtonText: { fontWeight: '700' },
+  buttonText: { maxWidth: '100%', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, textAlign: 'center' },
+  confirmButtonText: { fontWeight: FONT_WEIGHT.semibold },
   pressed: { transform: [{ scale: 0.98 }] },
 });

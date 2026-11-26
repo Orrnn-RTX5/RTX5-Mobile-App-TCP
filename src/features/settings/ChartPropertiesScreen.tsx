@@ -67,6 +67,7 @@ import {
   type ChartTimeframePickerController,
 } from '../chart/chartTimeframePickerController';
 import { LiveChartPreview } from '../chart/preview';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /** Keep the chrome instant; only mount the WebView preview after this settle. */
 const SCHEMA_COLORS_PREVIEW_DELAY_MS = 120;
@@ -1149,8 +1150,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
     },
 
@@ -1166,8 +1167,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     title: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 20,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 26,
       marginBottom: 12,
     },
@@ -1191,14 +1192,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     previewTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     previewSub: {
       marginTop: 4,
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
     },
 
     liveBadge: {
@@ -1223,8 +1224,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     liveBadgeText: {
       color: isDark ? '#DBEAFE' : '#1D4ED8',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     snapshotRow: {
@@ -1248,8 +1249,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     snapshotLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
       textTransform: 'uppercase',
       marginBottom: 6,
@@ -1257,8 +1258,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     snapshotValue: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     previewChart: {
@@ -1279,8 +1280,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     previewMetaTicker: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0.4,
     },
 
@@ -1325,15 +1326,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     previewMetaLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       marginRight: 2,
     },
 
     previewMetaValue: {
       flexShrink: 1,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1359,8 +1360,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     previewFooterText: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // ── Settings panel shell and shared navigation row styles ────────────────
@@ -1387,8 +1388,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     navLabel: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     rowRight: {
@@ -1401,8 +1402,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     rowValue: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       flexShrink: 1,
       minWidth: 0,
       textAlign: 'right',
@@ -1516,8 +1517,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     schemeTileLabel: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#94A3B8' : '#64748B',
       letterSpacing: 0.2,
     },
@@ -1532,8 +1533,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     colorGroupTitle: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#94A3B8' : '#64748B',
       letterSpacing: 1.1,
       textTransform: 'uppercase',
@@ -1577,21 +1578,21 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     colorRowProLabel: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     colorRowProHint: {
       color: isDark ? '#64748B' : '#94A3B8',
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 1,
     },
 
     colorRowProHex: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0.2,
     },
@@ -1637,8 +1638,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     modalRowText: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     modalRowTextActive: {
@@ -1661,8 +1662,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     sheetTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 18,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 16,
       textAlign: 'center',
     },
@@ -1726,8 +1727,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     infoLabel: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
       textTransform: 'uppercase',
       marginBottom: 8,
@@ -1735,8 +1736,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     infoLabelThird: {
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.5,
       textTransform: 'uppercase',
       marginBottom: 4,
@@ -1744,16 +1745,16 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     infoValueThird: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 16,
       textAlign: 'center',
     },
 
     hexInput: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       paddingVertical: 0,
       textAlign: 'center',
     },
@@ -1769,8 +1770,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     doneButtonText: {
       color: '#FFFFFF',
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
   });
 }

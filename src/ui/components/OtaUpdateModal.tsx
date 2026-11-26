@@ -14,8 +14,8 @@
 //     gesture lifecycle state is unhealthy.
 // =============================================================================
 
-// Import `useMemo` to memoize theme-dependent styles.
-import { useMemo } from 'react';
+// Import React hooks for memoized styles, presentation watchdog state, and refs.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Import active theme hook and color palette type.
 import { useTheme, type ThemeColors } from '../theme/useTheme';
@@ -35,12 +35,19 @@ import {
   View,
 } from 'react-native';
 
-// Import safe-area provider and view so the modal dialog respects hardware notches inside its own Modal window.
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+// Import safe-area provider, view, and synchronous boot metrics so frame 1 inside the Modal window never flashes or jumps insets.
+import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
 
 // Import the controller state/callbacks contract from the OTA update manager.
 import type { OtaUpdatePromptController } from '../../utils/otaUpdates';
 import { MODAL_SUPPORTED_ORIENTATIONS } from '../overlayModalProps';
+import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
+
+// On iOS, UIKit silently drops a `<Modal>` presentation if another native modal (e.g. GuestFlowHost) is already presented.
+// If `onShow` has not fired within 800ms, remount the modal up to 8 times every 2.5s until it presents cleanly.
+const OTA_MODAL_SHOW_WATCHDOG_MS = 800;
+const OTA_MODAL_RETRY_INTERVAL_MS = 2500;
+const OTA_MODAL_MAX_RETRIES = 8;
 
 // Props for `OtaUpdateModal` match the `OtaUpdatePromptController` state and action callbacks.
 type OtaUpdateModalProps = OtaUpdatePromptController;
@@ -71,6 +78,12 @@ export function OtaUpdateModal({
 
   // Callback to dismiss/defer the prompt ("Later").
   onDismiss,
+
+  // Callback notifying the OTA controller when native `<Modal>` presentation actually succeeds.
+  onModalShown,
+
+  // Monotonic foreground retry counter from the OTA controller when a prior presentation was dropped.
+  presentationRetryKey = 0,
 }: OtaUpdateModalProps) {
   // Subscribe to theme updates only while the modal is visible on screen.
   const T = useTheme({ active: visible });
@@ -80,6 +93,48 @@ export function OtaUpdateModal({
 
   // Rebuild the modal stylesheet only when the active theme palette changes.
   const styles = useMemo(() => makeStyles(T), [T]);
+
+  // Tracks whether native `<Modal>` fired `onShow` during the current visible lifecycle.
+  const hasShownRef = useRef(false);
+
+  // Bounded remount counter used on iOS to recover from competing `<Modal>` presentation drops.
+  const [modalRetryAttempt, setModalRetryAttempt] = useState(0);
+
+  // Reset the local retry counter when the controller triggers a fresh foreground presentation retry.
+  useEffect(() => {
+    if (visible && !hasShownRef.current) {
+      setModalRetryAttempt(0);
+    }
+  }, [presentationRetryKey, visible]);
+
+  // Watchdog: if `visible` is true on iOS and `onShow` never fired (e.g. GuestFlowHost modal was open),
+  // remount `<Modal>` with bounded backoff so the update prompt is never permanently wedged invisible.
+  useEffect(() => {
+    if (!visible) {
+      hasShownRef.current = false;
+      setModalRetryAttempt(0);
+      return;
+    }
+
+    if (Platform.OS !== 'ios' || hasShownRef.current || modalRetryAttempt >= OTA_MODAL_MAX_RETRIES) {
+      return;
+    }
+
+    const delay = modalRetryAttempt === 0 ? OTA_MODAL_SHOW_WATCHDOG_MS : OTA_MODAL_RETRY_INTERVAL_MS;
+    const timer = setTimeout(() => {
+      if (!hasShownRef.current) {
+        setModalRetryAttempt((attempt) => attempt + 1);
+      }
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [visible, modalRetryAttempt, presentationRetryKey]);
+
+  // Mark the modal as presented once UIKit/Android fires `onShow`.
+  const handleModalShow = useCallback(() => {
+    hasShownRef.current = true;
+    onModalShown?.();
+  }, [onModalShown]);
 
   // True while the update bundle is actively downloading or restarting the app (disables dismissal and buttons).
   const isInstalling = status === 'downloading' || status === 'restarting';
@@ -101,9 +156,14 @@ export function OtaUpdateModal({
   // Render the hardware-accelerated full-screen modal overlay containing the update card.
   return (
     <Modal
+      // Remount key recovers cleanly if iOS UIKit dropped presentation due to a competing modal.
+      key={`ota-modal-${presentationRetryKey}-${modalRetryAttempt}`}
 
       // Control native modal visibility.
       visible={visible}
+
+      // Notify watchdog and controller once the native modal is visibly presented.
+      onShow={handleModalShow}
 
       // Render over a translucent dark backdrop so the underlying screen is dimmed.
       transparent
@@ -126,8 +186,8 @@ export function OtaUpdateModal({
       // Keep above any crashed error UI / absolute overlays.
       hardwareAccelerated
     >
-      {/* Provide safe-area metrics inside the isolated Modal window */}
-      <SafeAreaProvider>
+      {/* Provide safe-area metrics immediately from frame 1 inside the isolated Modal window */}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       {/* Dimmed full-screen backdrop respecting safe-area insets */}
       <SafeAreaView style={styles.backdrop}>
         {/* Scrollable wrapper so the dialog card remains accessible on small screens or large font scales */}
@@ -236,15 +296,15 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
   // Bold 20px modal title text.
   title: {
     color: T.text,
-    fontSize: 20,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.heading,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // Secondary 14px body message below the title.
   message: {
     marginTop: 10,
     color: T.textSub,
-    fontSize: 14,
+    fontSize: FONT_SIZE.base,
     lineHeight: 20,
   },
 
@@ -265,15 +325,15 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
   progressLabel: {
     flexShrink: 1,
     color: T.text,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   // Right-side accent-colored percentage readout (`0%`..`100%`).
   progressValue: {
     color: T.accent,
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // 8px-tall rounded pill track for the download progress bar.
@@ -317,13 +377,13 @@ const makeStyles = (T: ThemeColors) => StyleSheet.create({
   laterButton: { minHeight: 48, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
 
   // Muted text style for the "Later" button.
-  laterText: { color: T.textSub, fontSize: 15 },
+  laterText: { color: T.textSub, fontSize: FONT_SIZE.lg },
 
   // Bold white label inside the primary CTA button.
   buttonText: {
     textAlign: 'center',
     color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 });

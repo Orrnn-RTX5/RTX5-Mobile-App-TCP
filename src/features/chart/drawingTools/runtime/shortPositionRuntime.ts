@@ -61,12 +61,22 @@ export const shortPositionEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
       : (source.lineStyle === 'dashed' || source.lineStyle === 'dotted' ? source.lineStyle : 'solid');
     return {
       fillColor: typeof source.fillColor === 'string' ? source.fillColor : 'rgba(244, 63, 94, 0.14)',
+      rewardFillColor: typeof source.rewardFillColor === 'string' ? source.rewardFillColor : 'rgba(16, 185, 129, 0.16)',
+      riskFillColor: typeof source.riskFillColor === 'string' ? source.riskFillColor : 'rgba(244, 63, 94, 0.16)',
+      rewardEdgeColor: typeof source.rewardEdgeColor === 'string' ? source.rewardEdgeColor : '#10B981',
+      riskEdgeColor: typeof source.riskEdgeColor === 'string' ? source.riskEdgeColor : '#F43F5E',
       borderColor: borderColor,
       borderWidth: isFiniteNumber(source.borderWidth || source.width) ? Math.max(1, Math.min(8, source.borderWidth || source.width)) : 1.4,
       borderStyle: borderStyle,
       opacity: isFiniteNumber(source.opacity) ? Math.max(0.1, Math.min(1, source.opacity)) : 1,
       labelBackgroundColor: typeof source.labelBackgroundColor === 'string' ? source.labelBackgroundColor : 'rgba(127, 29, 29, 0.92)',
-      labelTextColor: typeof source.labelTextColor === 'string' ? source.labelTextColor : '#FFE4E6'
+      labelTextColor: typeof source.labelTextColor === 'string' ? source.labelTextColor : '#FFE4E6',
+      rewardLabelBackgroundColor: typeof source.rewardLabelBackgroundColor === 'string' ? source.rewardLabelBackgroundColor : 'rgba(6, 95, 70, 0.92)',
+      riskLabelBackgroundColor: typeof source.riskLabelBackgroundColor === 'string' ? source.riskLabelBackgroundColor : 'rgba(127, 29, 29, 0.92)',
+      handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : borderColor,
+      handleStrokeColor: typeof source.handleStrokeColor === 'string' ? source.handleStrokeColor : '#FFFFFF',
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5
     };
   }
 
@@ -81,13 +91,38 @@ export const shortPositionEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
       return new BoxTool('shortPosition', chart, series, manager, {
         fillColor: 'rgba(244, 63, 94, 0.14)',
         previewFillColor: 'rgba(244, 63, 94, 0.08)',
+        rewardFillColor: 'rgba(16, 185, 129, 0.16)',
+        riskFillColor: 'rgba(244, 63, 94, 0.16)',
         borderColor: '#F43F5E',
         borderWidth: 1.4,
         borderStyle: 'solid',
         opacity: 1,
         labelBuilder: buildShortPositionLabel,
         labelBackgroundColor: 'rgba(127, 29, 29, 0.92)',
-        labelTextColor: '#FFE4E6'
+        labelTextColor: '#FFE4E6',
+        positionDirection: 'short',
+        createPositionPrimitive: function (p1, p2, style, preview) {
+          var init = buildInitialRiskRewardPlan(p1, p2, 'short', series);
+          var primitive = createRiskRewardPositionPrimitive(init.points, {
+            style: style,
+            position: init.position,
+            draft: !!preview,
+            selected: !!preview
+          }, 'short');
+          return {
+            primitive: primitive,
+            points: init.points,
+            position: init.position
+          };
+        },
+        updatePositionPreview: function (previewPrimitive, p1, p2) {
+          if (!previewPrimitive) return;
+          var init = buildInitialRiskRewardPlan(p1, p2, 'short', series);
+          if (typeof previewPrimitive.updatePositionState === 'function') {
+            previewPrimitive.updatePositionState(init.position);
+          }
+          previewPrimitive.updatePoints(init.points[0], init.points[1]);
+        }
       });
     },
     createPrimitiveFromRecord: function (record) {

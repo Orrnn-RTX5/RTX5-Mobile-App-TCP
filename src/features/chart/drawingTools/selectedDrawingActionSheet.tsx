@@ -10,7 +10,15 @@
 
 // React is needed for the icons (written as JSX). The icons come from the chart toolbar icon set.
 import React from 'react';
-import { TvCrosshair, TvHide, TvLock, TvTrash } from '../components/ChartToolbarIcons';
+import {
+  TvCrosshair,
+  TvHide,
+  TvLock,
+  TvPencil,
+  TvRadialSettings,
+  TvSaveSquare,
+  TvTrash,
+} from '../components/ChartToolbarIcons';
 import type { DrawingToolsActionSheetAction } from './types';
 
 /**
@@ -25,6 +33,11 @@ export type SelectedDrawingActionSheetConfig = {
   /** Current lock state of the selected drawing — flips the lock row label. */
   locked: boolean;
 
+  // Optional rich edit actions (properties/levels, text edit, duplicate).
+  onDuplicate?: () => void;
+  onEditProperties?: () => void;
+  onEditText?: () => void;
+
   // What to run for each row: delete, deselect, hide and lock/unlock.
   onDelete: () => void;
   onDeselect: () => void;
@@ -32,7 +45,7 @@ export type SelectedDrawingActionSheetConfig = {
   onToggleLock: () => void;
 };
 
-// Returns the four menu rows for the selected drawing.
+// Returns the menu rows for the selected drawing.
 /**
  * Contextual menu for one specific drawing, opened by double-tapping it on the
  * chart (or after selecting it in selection mode). Dismissing the sheet keeps
@@ -45,7 +58,33 @@ export function createSelectedDrawingActionSheetActions(
   const iconColor = config.iconColor ?? '#64748B';
   const dangerIconColor = config.dangerIconColor ?? '#DC2626';
 
-  return [
+  const actions: DrawingToolsActionSheetAction[] = [];
+
+  if (config.onEditProperties) {
+    actions.push({
+      icon: <TvRadialSettings color={iconColor} />,
+      label: 'Edit Properties',
+      onPress: config.onEditProperties,
+    });
+  }
+
+  if (config.onEditText) {
+    actions.push({
+      icon: <TvPencil color={iconColor} />,
+      label: 'Edit Text',
+      onPress: config.onEditText,
+    });
+  }
+
+  if (config.onDuplicate) {
+    actions.push({
+      icon: <TvSaveSquare color={iconColor} />,
+      label: 'Duplicate Drawing',
+      onPress: config.onDuplicate,
+    });
+  }
+
+  actions.push(
     // Lock row. Its name says "Unlock" when the drawing is already locked.
     {
       icon: <TvLock color={iconColor} />,
@@ -74,5 +113,7 @@ export function createSelectedDrawingActionSheetActions(
       label: 'Delete Drawing',
       onPress: config.onDelete,
     },
-  ];
+  );
+
+  return actions;
 }

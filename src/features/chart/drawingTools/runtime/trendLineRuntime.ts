@@ -92,6 +92,7 @@ export const trendLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       draft: !!draft,
       handleFillColor: style.handleFillColor,
       label: draft ? '' : formatDelta(pointB.price - pointA.price),
+      labelBuilder: draft ? null : function (a, b) { return formatDelta(b.price - a.price); },
       labelBackgroundColor: style.labelBackgroundColor,
       labelTextColor: style.labelTextColor
     };

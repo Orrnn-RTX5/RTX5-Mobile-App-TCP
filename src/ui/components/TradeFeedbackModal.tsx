@@ -34,6 +34,7 @@ import { FastPressable as Pressable } from './FastPressable';
 
 // Import pre-built dark and light glass theme palettes (`GDark`, `GLight`).
 import { GDark, GLight } from '../theme/glass';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE } from '../theme/typography';
 
 // Import the pure receipt resolver and input type that validates whether broker execution evidence is complete.
 import {
@@ -375,12 +376,13 @@ const tfmStyles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // Bold 10px uppercase typography inside `receiptSideTile`.
+  // Compact uppercase typography inside `receiptSideTile`.
   receiptSideText: {
-    fontSize: 10,
-    lineHeight: 13,
-    fontWeight: '800',
-    letterSpacing: 0.7,
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.overline,
+    ...TEXT_METRICS,
   },
 
   // Middle flex column holding the symbol and lot volume labels.
@@ -389,21 +391,20 @@ const tfmStyles = StyleSheet.create({
     minWidth: 0,
   },
 
-  // Bold 15px symbol text inside the confirmed receipt.
+  // Crisp symbol text inside the confirmed receipt.
   receiptSymbol: {
-    fontSize: 15,
-    lineHeight: 19,
-    fontWeight: '700',
-    letterSpacing: 0.2,
+    fontSize: FONT_SIZE.lg,
+    lineHeight: 20,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
   },
 
-  // Tabular-numeral 12px volume label below the symbol.
+  // Tabular-numeral volume label below the symbol.
   receiptVolume: {
     marginTop: 1,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'] as any,
+    ...TYPE.captionMedium,
+    fontVariant: TABULAR_NUMS,
   },
 
   // Right-side "Done" button (62x44px minimum touch area).
@@ -417,11 +418,12 @@ const tfmStyles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // Bold 13px "Done" button text.
+  // "Done" button text.
   receiptDoneText: {
-    fontSize: 13,
-    lineHeight: 17,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    ...TEXT_METRICS,
   },
 
   // Full-screen dimmed backdrop container for the centered rejection/unconfirmed dialog.
@@ -482,19 +484,16 @@ const tfmStyles = StyleSheet.create({
     minWidth: 0,
   },
 
-  // Bold 16px alert title ("Order Rejected" / "Order Submitted - Confirmation Pending").
+  // Alert title ("Order Rejected" / "Order Submitted - Confirmation Pending").
   statusTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: 0,
+    ...TYPE.cardTitle,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
-  // Muted 12px subtitle showing `"SYMBOL - X.XX lot"` when applicable.
+  // Muted subtitle showing `"SYMBOL - X.XX lot"` when applicable.
   statusSubtitle: {
     marginTop: 3,
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0,
+    ...TYPE.caption,
   },
 
   // Top-right 30x30 circular close (`X`) button.
@@ -524,11 +523,10 @@ const tfmStyles = StyleSheet.create({
     marginRight: 10,
   },
 
-  // 13px multi-line message text inside `errorBox`.
+  // Multi-line message text inside `errorBox`.
   errorMsg: {
     flex: 1,
-    fontSize: 13,
-    fontWeight: '500',
+    ...TYPE.bodyCompact,
     lineHeight: 19,
   },
 
@@ -548,11 +546,12 @@ const tfmStyles = StyleSheet.create({
     paddingHorizontal: 14,
   },
 
-  // Bold 15px white label inside `actionBtnPrimary`.
+  // White label inside `actionBtnPrimary`.
   actionBtnPrimaryText: {
     color: '#fff',
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0,
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
   },
 });

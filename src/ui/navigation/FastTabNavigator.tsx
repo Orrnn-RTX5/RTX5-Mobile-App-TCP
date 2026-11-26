@@ -440,10 +440,11 @@ const SceneLayer = memo(function SceneLayer({
     return false;
   }
 
-  // Otherwise skip re-rendering as long as route, navigation, dimensions, and tab bar layout are identical.
+  // Otherwise skip re-rendering as long as route, navigation, sceneStyle, dimensions, and tab bar layout are identical.
   return (
     previous.descriptor.route === next.descriptor.route &&
     previous.descriptor.navigation === next.descriptor.navigation &&
+    previous.descriptor.options.sceneStyle === next.descriptor.options.sceneStyle &&
     previous.layout.width === next.layout.width &&
     previous.layout.height === next.layout.height &&
     previous.tabBarHeight === next.tabBarHeight &&

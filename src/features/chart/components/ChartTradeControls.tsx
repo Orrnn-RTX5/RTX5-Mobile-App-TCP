@@ -19,7 +19,7 @@
 // translations, price / number helpers, the price scroll wheel, lot helpers and chart constants.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, {  } from 'react';
-import { Keyboard, Modal, ScrollView, StyleSheet, Text, TextInput, View, Platform, useWindowDimensions } from 'react-native';
+import { InputAccessoryView, Keyboard, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View, Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -87,6 +87,10 @@ export function ChartStepperModal({
 }) {
   // Function that translates texts into the user's language.
   const { t } = useTranslation();
+  const isIos = typeof Platform !== 'undefined' && Platform.OS === 'ios';
+  const insets = typeof useSafeAreaInsets === 'function'
+    ? useSafeAreaInsets()
+    : { top: 0, bottom: 0, left: 0, right: 0 };
 
   // The chosen number, and the text in the input field. useState = a value the screen remembers;
   // changing it redraws the screen.
@@ -214,6 +218,12 @@ export function ChartStepperModal({
     onClose();
   };
 
+  const stepperAccessoryId = 'chart-stepper-modal-done-accessory';
+  const accessoryCardStyle = typeof StyleSheet.flatten === 'function'
+    ? StyleSheet.flatten(styles.stepperModalCard)
+    : undefined;
+  const ModalLayer = isIos && typeof KeyboardAvoidingView !== 'undefined' ? KeyboardAvoidingView : View;
+
   // The current value in the middle: a text field when typing is allowed, plain text otherwise.
   const selectedReadout = editable ? (
     <TextInput
@@ -223,6 +233,7 @@ export function ChartStepperModal({
       // On "done", accept the text and close the keyboard.
       onSubmitEditing={() => { commitDraft(); Keyboard.dismiss(); }}
       keyboardType="decimal-pad" returnKeyType="done" selectTextOnFocus
+      inputAccessoryViewID={isIos ? stepperAccessoryId : undefined}
       autoCorrect={false} autoCapitalize="none" maxLength={12} accessibilityLabel={title}
     />
   ) : <Text style={styles.stepperModalMain}>{formatReadout(value)}</Text>;
@@ -237,7 +248,20 @@ export function ChartStepperModal({
       onRequestClose={onClose}
     >
       {/* Dark layer; a tap outside the card closes the popup. */}
-      <View style={styles.stepperModalLayer}>
+      <ModalLayer
+        {...(isIos && typeof KeyboardAvoidingView !== 'undefined'
+          ? { behavior: 'padding' as const, enabled: true }
+          : undefined)}
+        style={[
+          styles.stepperModalLayer,
+          isIos && {
+            paddingTop: Math.max(insets.top, 16),
+            paddingBottom: Math.max(insets.bottom, 16),
+            paddingLeft: Math.max(insets.left, 16),
+            paddingRight: Math.max(insets.right, 16),
+          },
+        ]}
+      >
         <Pressable style={StyleSheet.absoluteFillObject} onPress={onClose} />
 
         {/* The card: title, then the minus / value / plus row. */}
@@ -289,7 +313,38 @@ export function ChartStepperModal({
             </Pressable>
           </View>
         </View>
-      </View>
+      </ModalLayer>
+      {isIos && editable && typeof InputAccessoryView !== 'undefined' ? (
+        <InputAccessoryView nativeID={stepperAccessoryId}>
+          <View
+            style={[
+              {
+                flexDirection: 'row',
+                justifyContent: 'flex-end',
+                alignItems: 'center',
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: 'rgba(148, 163, 184, 0.3)',
+                backgroundColor: '#1E1E1E',
+              },
+              accessoryCardStyle?.backgroundColor ? { backgroundColor: accessoryCardStyle.backgroundColor } : null,
+              accessoryCardStyle?.borderColor ? { borderTopColor: accessoryCardStyle.borderColor } : null,
+            ]}
+          >
+            <Pressable
+              onPress={() => {
+                commitDraft();
+                Keyboard.dismiss();
+              }}
+              hitSlop={8}
+              style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+            >
+              <Text style={styles.stepperModalOk}>{t('Done')}</Text>
+            </Pressable>
+          </View>
+        </InputAccessoryView>
+      ) : null}
     </Modal>
   );
 }

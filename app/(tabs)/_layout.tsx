@@ -48,9 +48,16 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 
 // Import core React Native primitives for platform detection, layout boxes, styles, text, screen dimensions, and touch events.
 import { Platform, View, StyleSheet, Text, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 // Import the safe-area hook to read device notch/home-indicator insets (top, bottom, left, right).
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  IosLiquidGlassTabSlotHighlightContext,
+  type IosLiquidGlassTabSlotHighlightValue,
+} from '../../src/ui/navigation/iosLiquidGlassHighlightContext';
+import { IosNativeLiquidGlassTabs } from '../../src/ui/navigation/IosNativeLiquidGlassTabs';
+import { loadIosNativeLiquidGlassTabsRuntime } from '../../src/ui/navigation/iosNativeTabsRuntime';
 
 // Import the global UI state store (manages action sheets, fullscreen chart mode, search mode, keyboard lift, etc.).
 import { useUIState } from '../../src/state/uiState';
@@ -63,6 +70,7 @@ import { ThemeModeRenderPriorityContext, useThemeMode } from '../../src/state/th
 
 // Import the dark (`GDark`) and light (`GLight`) design token palettes.
 import { GDark, GLight } from '../../src/ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../src/ui/theme/typography';
 
 // Import the translation hook `t(...)` to display localized tab titles (Quotes, Chart, Trade, History, Settings).
 import { useTranslation } from '../../src/i18n/useTranslation';
@@ -156,6 +164,9 @@ import {
 
   // Context provider that connects ChartScreen trade controls to the root portal hosts.
   ChartTradeSheetPortalProvider,
+
+  // Boolean visibility selector used on iOS to conceal the floating Liquid Glass menubar while the Chart SL/TP sheet is open.
+  useIsChartTradeSheetPortalVisible,
 } from '../../src/ui/navigation/ChartTradeSheetPortal';
 
 // Import our custom high-speed bottom tab navigator (`FastTabs`, aliased as `Tabs`).
@@ -312,6 +323,71 @@ const renderPlatformTabIcon = (
 };
 
 /**
+ * 120Hz UI-thread active/inactive layer switcher for the iOS Liquid Glass tab bar.
+ * Driven directly from `highlightedIndexShared` via `useAnimatedStyle` so gliding
+ * the Liquid Glass droplet across tabs without lifting the finger instantly lights
+ * up the hovered tab in active blue + filled glyph on iOS Fabric with zero re-renders.
+ */
+const IosLiquidGlassFastTabLayers = memo(function IosLiquidGlassFastTabLayers({
+  slotHighlight,
+  inlineLabels,
+  inactiveContent,
+  activeContent,
+}: {
+  slotHighlight: IosLiquidGlassTabSlotHighlightValue;
+  inlineLabels: boolean;
+  inactiveContent: ReactNode;
+  activeContent: ReactNode;
+}) {
+  const { slotIndex, highlightedIndexShared } = slotHighlight;
+
+  const inactiveLayerAnimatedStyle = useAnimatedStyle(
+    () => ({
+      opacity: highlightedIndexShared.value === slotIndex ? 0 : 1,
+    }),
+    [highlightedIndexShared, slotIndex],
+  );
+
+  const activeLayerAnimatedStyle = useAnimatedStyle(
+    () => ({
+      opacity: highlightedIndexShared.value === slotIndex ? 1 : 0,
+    }),
+    [highlightedIndexShared, slotIndex],
+  );
+
+  return (
+    <View
+      collapsable={false}
+      pointerEvents="none"
+      style={styles.tabVisualItemRoot}
+    >
+      <Animated.View
+        collapsable={false}
+        pointerEvents="none"
+        style={[
+          styles.tabVisualItemLayer,
+          inlineLabels && styles.tabVisualItemLayerLandscape,
+          inactiveLayerAnimatedStyle,
+        ]}
+      >
+        {inactiveContent}
+      </Animated.View>
+      <Animated.View
+        collapsable={false}
+        pointerEvents="none"
+        style={[
+          styles.tabVisualItemLayer,
+          inlineLabels && styles.tabVisualItemLayerLandscape,
+          activeLayerAnimatedStyle,
+        ]}
+      >
+        {activeContent}
+      </Animated.View>
+    </View>
+  );
+});
+
+/**
  * Keeps each tab's icon and label inside the same native opacity layer.
  * A visual-route change can therefore never composite one as active without
  * the other, even when taps arrive faster than React Navigation can commit.
@@ -335,6 +411,10 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
   // Initial active state coming from React Navigation's `aria-selected` prop.
   initiallyActive,
 }: FastTabVisualItemProps) {
+  // When mounted inside the iOS Liquid Glass tab bar, drive active/inactive opacities natively
+  // on the 120Hz UI thread via `highlightedIndexShared` instead of `setNativeProps` arrays.
+  const iosSlotHighlight = useContext(IosLiquidGlassTabSlotHighlightContext);
+
   // Ref pointing to the native View holding the pre-rendered ACTIVE (highlighted) icon + label.
   const activeLayerRef = useRef<View>(null);
 
@@ -344,7 +424,15 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
   // Tracks whether this tab was most recently painted as active (true) or inactive (false) so we skip redundant native updates.
   const appliedActiveRef = useRef<boolean | null>(null);
 
+  // Platform-aware icon renderer bound to this tab's active tint so iOS switches
+  // cleanly between outline (inactive) and filled (active) glyphs while Android stays unchanged.
+  const { width: tabWindowWidth, fontScale: tabFontScale } = useWindowDimensions();
+  const renderTabIcon = (name: FastTabRouteName, color: string) =>
+    renderPlatformTabIcon(name, color, Platform.OS === 'ios' && color === activeColor);
+
   // Callback invoked by `fastTabVisualController` whenever the user taps any tab or the route changes.
+  // When `IosLiquidGlassFastTabLayers` is mounted, `activeLayerRef` and `inactiveLayerRef` are null
+  // so this remains a zero-cost no-op without referencing UI-thread Reanimated context.
   const applyVisualRoute = useCallback((visualRouteName: FastTabRouteName, force = false) => {
     // Check if the newly active visual route matches this button's route name.
     const active = visualRouteName === routeName;
@@ -385,11 +473,6 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
     return registerFastTabSidebarChromeApplier(applyVisualRoute);
   }, [applyVisualRoute, initiallyActive]);
 
-  // Platform-aware icon renderer bound to this tab's active tint so iOS switches
-  // cleanly between outline (inactive) and filled (active) glyphs while Android stays unchanged.
-  const renderTabIcon = (name: FastTabRouteName, color: string) =>
-    renderPlatformTabIcon(name, color, Platform.OS === 'ios' && color === activeColor);
-
   // Helper that builds the inner icon + label JSX for either the active color or the inactive color.
   const renderPresentation = (color: string) => (
     <>
@@ -405,16 +488,27 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
         <TradeTabFloatingPnl
           fallbackLabel={label}
           fallbackColor={color}
+          hiddenLayer={
+            Platform.OS === 'ios' &&
+            !iosSlotHighlight &&
+            (color === activeColor ? !initiallyActive : initiallyActive)
+          }
           labelStyle={
             inlineLabels ? TAB_LABEL_STYLE_LANDSCAPE : TAB_LABEL_STYLE_PORTRAIT
           }
         />
       ) : (
-        // Standard single-line auto-scaling text label for Quotes, Chart, History, and Settings.
+        // Standard single-line text label for Quotes, Chart, History, and Settings.
+        // Skip CoreText binary-search adjustsFontSizeToFit on normal-length iOS tab labels.
         <Text
           maxFontSizeMultiplier={BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER}
           numberOfLines={1}
-          adjustsFontSizeToFit
+          adjustsFontSizeToFit={
+            Platform.OS !== 'ios' ||
+            label.length > 9 ||
+            tabFontScale > 1.15 ||
+            tabWindowWidth < 360
+          }
           minimumFontScale={0.72}
           style={[
             styles.tabLabel,
@@ -430,7 +524,14 @@ const FastTabVisualItem = memo(function FastTabVisualItem({
   );
 
   // Stack both the inactive layer and the active layer on top of each other inside one container.
-  const presentation = (
+  const presentation = Platform.OS === 'ios' && iosSlotHighlight ? (
+    <IosLiquidGlassFastTabLayers
+      slotHighlight={iosSlotHighlight}
+      inlineLabels={inlineLabels}
+      inactiveContent={renderPresentation(inactiveColor)}
+      activeContent={renderPresentation(activeColor)}
+    />
+  ) : (
     <View
 
       // Prevent React Native from flattening/removing this container view in the native view hierarchy.
@@ -998,8 +1099,16 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     (isChartTab && isChartInlineInputActive) ||
     isSearchActive;
 
-  // Temporarily slide/hide the tab bar when the Trade Position Action overlay is visible.
-  const shouldConcealMenuForTradeAction = tradePositionActionSnapshot.visible;
+  // Subscribe only to the boolean visibility of the Chart SL/TP & Pending Order portal so
+  // iOS can cleanly conceal the floating Liquid Glass menubar while the sheet is open without
+  // re-rendering tab chrome on live quote ticks. Android stays 100% unchanged.
+  const isChartTradeSheetVisible = useIsChartTradeSheetPortalVisible();
+
+  // Temporarily slide/hide the tab bar when the Trade Position Action overlay is visible
+  // (or on iOS when the Chart SL/TP & Pending Order sheet is presented).
+  const shouldConcealMenuForTradeAction =
+    tradePositionActionSnapshot.visible ||
+    (Platform.OS === 'ios' && isChartTradeSheetVisible);
 
   // Lift the bottom tab bar above the keyboard on the Chart tab when `chartTabBarKeyboardLift` is positive.
   const shouldLiftChartTabBar =
@@ -1065,6 +1174,55 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
 
   // Pre-warm action routes once in the background after the tab navigator mounts.
   useEffect(() => warmActionRoutes(), []);
+
+  // On iOS 26+ devices whose installed binary includes Apple's native UITabBarController
+  // Fabric views (`RNSTabsHostIOS` / `RNSTabsScreenIOS`) and native Liquid Glass, render
+  // Apple's real built-in iOS 26 Liquid Glass `NativeTabs` bar directly. Android, Web,
+  // iOS < 26, and older iOS binaries continue using `FastTabs` untouched.
+  const iosNativeTabsRuntime = useMemo(
+    () => loadIosNativeLiquidGlassTabsRuntime(Platform.OS),
+    [],
+  );
+
+  const nativeTabLabels = useMemo(
+    () => ({
+      quotes: t('Quotes'),
+      chart: t('Chart'),
+      trade: t('Trade'),
+      history: t('History'),
+      settings: t('Settings'),
+    }),
+    [t],
+  );
+
+  // Give Chart's Sell/Lot/Buy dock a clean 4pt hairline clearance above Apple's native iOS 26
+  // floating Liquid Glass tab bar pill (cleared to 0 in fullscreen).
+  const nativeChartSceneStyle = useMemo(
+    () =>
+      Platform.OS === 'ios' && !shouldHideMenu
+        ? {
+            paddingBottom: tabBarHeight + 4,
+            backgroundColor: isDark ? T.bg : '#ffffff',
+          }
+        : undefined,
+    [T.bg, isDark, shouldHideMenu, tabBarHeight],
+  );
+
+  if (Platform.OS === 'ios' && iosNativeTabsRuntime) {
+    return (
+      <IosNativeLiquidGlassTabs
+        NativeTabs={iosNativeTabsRuntime.NativeTabs}
+        isDark={isDark}
+        containerBg={isDark ? T.bg : '#ffffff'}
+        activeColor={bottomTabActiveColor}
+        profitColor={T.trading.profit}
+        hidden={shouldHideMenu || shouldConcealMenuForTradeAction}
+        tabBarHeight={tabBarHeight}
+        chartContentStyle={nativeChartSceneStyle}
+        labels={nativeTabLabels}
+      />
+    );
+  }
 
   // Render the custom `FastTabs` (`Tabs`) navigator and its 5 tab screens.
   return (
@@ -1258,22 +1416,23 @@ const styles = StyleSheet.create({
   // Base typography and alignment for the tab label text in portrait mode.
   tabLabel: {
     alignSelf: 'stretch',
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
     marginBottom: 4,
     minWidth: 0,
     paddingHorizontal: 2,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
+    ...TEXT_METRICS,
   },
 
   // Native iPhone UITabBar 10pt label typography.
   tabLabelIos: {
-    fontSize: 10,
-    lineHeight: 13,
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
     marginTop: 1,
     marginBottom: 0,
-    letterSpacing: -0.1,
+    letterSpacing: LETTER_SPACING.subtle,
   },
 
   // Modifier style for the tab label text when rendered inline in wide landscape mode.

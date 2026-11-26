@@ -388,3 +388,58 @@ test('batched quote flush discards a queued old-epoch update', () => {
   assert.deepEqual(useTradingState.getState().quotes, {});
   assert.equal(flushState.pendingUpdates.size, 0);
 });
+
+// RULE: when a symbol was previously seeded by a non-tradable REST snapshot or
+// marked unavailable on disconnect, a subsequent live WebSocket tick omitting
+// optional status flags must clear stale/degraded/tradable/marketState/ageMs so
+// Buy & Sell buttons never stay disabled while live prices stream.
+test('batched live websocket tick clears poisoned stale/REST flags when optional fields are omitted', () => {
+  resetTradingState();
+  const now = 1_800_000_000_000;
+
+  useTradingState.getState().setQuote('EURUSD', {
+    bid: 1.085,
+    ask: 1.0852,
+    transport: 'rest_snapshot',
+    stale: true,
+    tradable: false,
+    degraded: true,
+    degradationReason: 'missing_ask',
+    marketState: 'delayed',
+    ageMs: 30_000,
+    ageSec: 30,
+    lastReceivedAt: now - 4_000,
+  });
+
+  const flushState: FlushPipelineState = {
+    flushScheduled: false,
+    flushAnimationFrame: null,
+    flushTimer: null,
+    pendingUpdates: new Map([
+      [
+        'EURUSD',
+        {
+          bid: 1.0855,
+          ask: 1.0857,
+          transport: 'websocket',
+          lastReceivedAt: now,
+          feedTickAt: now,
+        },
+      ],
+    ]),
+  };
+
+  flushUpdates(flushState);
+
+  const live = useTradingState.getState().quotes.EURUSD;
+  assert.equal(live.bid, 1.0855);
+  assert.equal(live.ask, 1.0857);
+  assert.equal(live.transport, 'websocket');
+  assert.equal(live.stale, undefined);
+  assert.equal(live.tradable, undefined);
+  assert.equal(live.degraded, undefined);
+  assert.equal(live.degradationReason, undefined);
+  assert.equal(live.marketState, undefined);
+  assert.equal(live.ageMs, undefined);
+  assert.equal(live.ageSec, undefined);
+});

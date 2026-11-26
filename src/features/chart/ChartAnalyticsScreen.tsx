@@ -56,7 +56,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import Svg, { Path, Defs, LinearGradient, Stop, Circle } from 'react-native-svg';
 import { useMarketData } from '../../query/websocket';
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
@@ -839,8 +839,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -871,8 +871,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Small grey upper-case card title.
     cardHeader: {
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.9,
       textTransform: 'uppercase',
       marginBottom: 14,
@@ -899,8 +899,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Period name above the value.
     perfLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
       marginBottom: 6,
@@ -916,15 +916,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     perfValRed: {
       color: T.trading.sell.primary,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
     perfValBlue: {
       color: T.trading.buy.primary,
-      fontSize: 14,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -960,8 +960,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     rangeLiveText: {
       color: T.trading.profit,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -978,8 +978,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // The big price: large bold digits of equal width; it takes the free space.
     rangeHeroPrice: {
       color: T.text,
-      fontSize: 30,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.displaySm,
+      fontWeight: FONT_WEIGHT.bold,
       fontVariant: ['tabular-nums'],
       letterSpacing: -0.3,
       flex: 1,
@@ -997,8 +997,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     rangeChangePillText: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       letterSpacing: 0,
     },
@@ -1014,8 +1014,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     rangePositionLabel: {
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -1028,16 +1028,16 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     rangePositionZone: {
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
 
     rangePositionPct: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1102,8 +1102,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Small "Low"/"High" label and the price under it.
     rangeEndpointLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
       marginBottom: 2,
@@ -1111,8 +1111,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     rangeEndpointValue: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1140,8 +1140,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Label above each small number, and the number itself.
     rangeStatLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
       marginBottom: 4,
@@ -1149,8 +1149,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     rangeStatValue: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1182,8 +1182,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     listTime: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1197,8 +1197,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     leverageChipText: {
       color: T.textMuted,
-      fontSize: 10,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
       fontVariant: ['tabular-nums'],
     },
@@ -1206,9 +1206,9 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Event names under the time.
     listDesc: {
       color: T.textSub,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Thin line above every row except the first.
@@ -1226,8 +1226,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     linkText: {
       color: T.trading.buy.hover,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
@@ -1263,16 +1263,16 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Label and value of the entry / target / stop loss prices.
     signalMetricLabel: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
       marginBottom: 4,
     },
 
     signalMetricVal: {
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
 
@@ -1295,8 +1295,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     signalSecText: {
       color: T.textSub,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Signal card top part: the row with the round icon, the "Buy Opportunity" texts.
@@ -1331,16 +1331,16 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // "Buy Opportunity" in the buy colour, and the symbol line under it.
     signalPrimaryAction: {
       color: T.trading.buy.primary,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
       textTransform: 'uppercase',
     },
 
     signalSubAction: {
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 2,
     },
 
@@ -1386,8 +1386,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Badge text; profit colour when the signal is active.
     signalBadgeText: {
       color: T.text,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
     },
@@ -1403,14 +1403,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     signalTitle: {
       color: T.text,
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 6,
     },
 
     signalDesc: {
       color: T.textSub,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 20,
     },
 
@@ -1446,8 +1446,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Event title (takes the free space) and the country/time line.
     eventTitle: {
       color: T.text,
-      fontSize: 15,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.medium,
       flex: 1,
       marginRight: 8,
     },
@@ -1459,8 +1459,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     eventMeta: {
       color: T.textMuted,
-      fontSize: 12.5,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // The importance pill (LOW / MED / HIGH) with its dot and text.
@@ -1480,8 +1480,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     impactPillText: {
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
     },
 
@@ -1509,8 +1509,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Headline text, then the bottom line with the symbol, change and age.
     newsTitle: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 19,
       marginBottom: 6,
     },
@@ -1528,20 +1528,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Symbol name, the change (sell colour unless the JSX makes it the buy colour) and the age.
     newsPair: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     newsChange: {
       color: T.trading.sell.primary,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     newsTime: {
       color: T.textMuted,
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
   });
 }

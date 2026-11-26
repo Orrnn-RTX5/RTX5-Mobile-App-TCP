@@ -44,6 +44,21 @@ type RecoveryOptions<Identity> = {
 
   // Optional timer canceller (defaults to `clearTimeout`).
   cancel?: (timer: ReturnType<typeof setTimeout>) => void;
+
+  // Optional delay before running `refresh(identity)` after sockets resume
+  // so the first interactive foreground frame paints before HTTP fan-out.
+  refreshDelayMs?: number;
+};
+
+// Default stagger delay on native runtimes so frame-0 paint completes before 6-endpoint HTTP bootstrap.
+const DEFAULT_FOREGROUND_REFRESH_STAGGER_MS = 120;
+
+const stampForegroundRecoveryBootstrap = () => {
+  try {
+    (globalThis as { __rtx5LastForegroundBootstrapAt?: number }).__rtx5LastForegroundBootstrapAt = Date.now();
+  } catch {
+    // Ignore in restricted environments.
+  }
 };
 
 /** Retain recovery demand across offline failures; fence late work after logout/background. */
@@ -52,9 +67,15 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
   const schedule = options.schedule ?? ((callback: () => void, delay: number) =>
     setTimeout(callback, delay) as ReturnType<typeof setTimeout>);
   const cancel = options.cancel ?? clearTimeout;
+  const refreshDelayMs = options.refreshDelayMs
+    ?? (options.schedule ? 0 : DEFAULT_FOREGROUND_REFRESH_STAGGER_MS);
 
   // Handle to any currently scheduled backoff retry timer.
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  // Handles to any staggered post-resume refresh frame/timer.
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshFrame: number | undefined;
 
   // Monotonic generation counter incremented on every `suspend()` call to fence in-flight work.
   let generation = 0;
@@ -77,6 +98,18 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
     timer = undefined;
   };
 
+  // Cancels any staggered foreground data refresh frame/timer.
+  const clearScheduledRefresh = () => {
+    if (refreshFrame !== undefined) {
+      globalThis.cancelAnimationFrame?.(refreshFrame);
+      refreshFrame = undefined;
+    }
+    if (refreshTimer !== undefined) {
+      cancel(refreshTimer);
+      refreshTimer = undefined;
+    }
+  };
+
   // Marks the app as suspended: advances `generation`, resets `pending = true` and `failures = 0`, and cancels retries.
   const suspend = () => {
     generation += 1;
@@ -84,6 +117,7 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
     inFlight = undefined;
     failures = 0;
     clearRetry();
+    clearScheduledRefresh();
   };
 
   // Starts a foreground recovery attempt if needed, not already in flight, and currently in the foreground.
@@ -114,13 +148,53 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
       // Treat a missing token as a validation failure so `catch` schedules a backoff retry.
       if (!token) throw new Error('Session validation did not return an access token');
 
-      // Step 2: Token is valid — resume live WebSockets, mark recovery complete (`pending = false`), and reset `failures`.
+      // Step 2: Token is valid — stamp foreground recovery so realtime socket onopen
+      // deduplicates redundant query invalidations, resume live WebSockets immediately,
+      // and mark recovery complete (`pending = false`) so simultaneous NetInfo/AppState
+      // triggers coalesce into this single flight.
+      stampForegroundRecoveryBootstrap();
       options.resume();
       pending = false;
       failures = 0;
 
-      // Step 3: Refresh session-scoped data for `identity`.
-      return options.refresh(identity);
+      // Step 3: Yield briefly on native runtimes so the first interactive foreground frame
+      // paints before firing the 6-endpoint HTTP bootstrap refresh, cancelling cleanly if
+      // suspended again before firing.
+      const runRefresh = () => {
+        if (!current()) return Promise.resolve();
+        stampForegroundRecoveryBootstrap();
+        return Promise.resolve().then(() => options.refresh(identity)).catch((error) => {
+          if (current()) options.onError(error);
+        });
+      };
+
+      const shouldDeferRefresh = refreshDelayMs > 0 || typeof globalThis.requestAnimationFrame === 'function';
+      if (!shouldDeferRefresh) {
+        return runRefresh();
+      }
+
+      clearScheduledRefresh();
+      const armRefreshTimer = () => {
+        if (!current()) return;
+        if (refreshDelayMs <= 0) {
+          void runRefresh();
+          return;
+        }
+        refreshTimer = schedule(() => {
+          refreshTimer = undefined;
+          void runRefresh();
+        }, refreshDelayMs);
+      };
+
+      if (typeof globalThis.requestAnimationFrame === 'function') {
+        refreshFrame = globalThis.requestAnimationFrame(() => {
+          refreshFrame = undefined;
+          armRefreshTimer();
+        });
+      } else {
+        armRefreshTimer();
+      }
+      return undefined;
     }).catch((error) => {
       // Ignore errors from superseded or backgrounded attempts.
       if (!current()) return;

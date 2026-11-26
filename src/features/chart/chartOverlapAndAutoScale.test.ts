@@ -338,7 +338,7 @@ test('auto-scale defaults to OFF on first app open across store, native WebView,
   );
 });
 
-test('trade line color flips live between BLUE (profit) and RED (loss) for BOTH buy and sell across label, line, box, and cluster', () => {
+test('BUY lines stay blue and SELL lines stay red while live P/L flips blue (profit) / red (loss) across single and clustered trades', () => {
   const clusterBlock = extractSlice(
     CH_HTML,
     'var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX =',
@@ -355,23 +355,23 @@ test('trade line color flips live between BLUE (profit) and RED (loss) for BOTH 
     textContent: text,
     style: { color },
   });
-  const makeLabel = (side: string, val: string, color: string) => ({
-    childNodes: [makeSpan(side, color), makeSpan(', ', color), makeSpan(val, color)],
-    style: { color },
+  const makeLabel = (side: string, val: string, sideColor: string, valueColor = sideColor) => ({
+    childNodes: [makeSpan(side, sideColor), makeSpan(', ', sideColor), makeSpan(val, valueColor)],
+    style: { color: sideColor },
   });
   const makeLineNode = (color: string) => ({ style: { borderTop: `1px dashed ${color}`, backgroundImage: '' } });
   const makeBoxNode = (color: string) => ({ style: { color, border: `1px solid ${color}` } });
 
-  const buyLabel = makeLabel('BUY 0.05', '+10.00 USD', '#2962FF');
+  const buyLabel = makeLabel('BUY 0.05', '+10.00 USD', '#2962FF', '#2962FF');
   const buyLine = makeLineNode('#2962FF');
   const buyBox = makeBoxNode('#2962FF');
 
-  const sellLabel = makeLabel('SELL 0.05', '-4.00 USD', '#DC2626');
+  const sellLabel = makeLabel('SELL 0.05', '-4.00 USD', '#DC2626', '#DC2626');
   const sellLine = makeLineNode('#DC2626');
   const sellBox = makeBoxNode('#DC2626');
 
   const clusterLabel: Record<string, any> = {
-    ...makeLabel('BUY 0.10 (×2)', '+6.00 USD', '#2962FF'),
+    ...makeLabel('BUY 0.10 (×2)', '+6.00 USD', '#2962FF', '#2962FF'),
     _rtx5ClusterMemberIds: ['open-c1', 'open-c2'],
     _rtx5ClusterCurrency: 'USD',
     _rtx5ClusterProfitColor: '#2962FF',
@@ -414,38 +414,50 @@ test('trade line color flips live between BLUE (profit) and RED (loss) for BOTH 
 
   runInNewContext(`${clusterBlock}\n${patchBlock}`, sandbox);
 
-  // Tick moves BUY into loss (RED) and SELL into profit (BLUE), and moves cluster into net loss (RED).
+  // Tick moves BUY into loss (P/L RED, line/side BLUE), SELL into profit (P/L BLUE, line/side RED),
+  // and BUY cluster into net loss (P/L RED, cluster side/line/box BLUE).
   sandbox.updateOverlayTradeLabelValues([
-    { id: 'open-buy', title: 'BUY 0.05, -5.00 USD', color: '#DC2626', labelSideColor: '#DC2626', labelValueColor: '#DC2626', labelValueText: '-5.00 USD' },
-    { id: 'open-sell', title: 'SELL 0.05, +8.50 USD', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#2962FF', labelValueText: '+8.50 USD' },
-    { id: 'open-c1', title: 'BUY 0.05, -6.00 USD', color: '#DC2626', labelSideColor: '#DC2626', labelValueColor: '#DC2626', labelValueText: '-6.00 USD' },
+    { id: 'open-buy', title: 'BUY 0.05, -5.00 USD', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#DC2626', labelValueText: '-5.00 USD' },
+    { id: 'open-sell', title: 'SELL 0.05, +8.50 USD', color: '#DC2626', labelSideColor: '#DC2626', labelValueColor: '#2962FF', labelValueText: '+8.50 USD' },
+    { id: 'open-c1', title: 'BUY 0.05, -6.00 USD', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#DC2626', labelValueText: '-6.00 USD' },
     { id: 'open-c2', title: 'BUY 0.05, +1.00 USD', color: '#2962FF', labelSideColor: '#2962FF', labelValueColor: '#2962FF', labelValueText: '+1.00 USD' },
   ]);
 
-  // BUY in loss -> RED across side, comma, P/L, dashed line, and right-axis box.
-  assert.equal(buyLabel.childNodes[0].style.color, '#DC2626');
-  assert.equal(buyLabel.childNodes[1].style.color, '#DC2626');
+  // BUY in loss -> side, comma, dashed line, and right-axis box STAY BLUE; P/L value turns RED.
+  assert.equal(buyLabel.childNodes[0].style.color, '#2962FF');
+  assert.equal(buyLabel.childNodes[1].style.color, '#2962FF');
   assert.equal(buyLabel.childNodes[2].style.color, '#DC2626');
   assert.equal(buyLabel.childNodes[2].textContent, '-5.00 USD');
-  assert.equal(buyLine.style.borderTop, '1px dashed #DC2626');
-  assert.equal(buyBox.style.color, '#DC2626');
-  assert.equal(buyBox.style.border, '1px solid #DC2626');
+  assert.equal(buyLine.style.borderTop, '1px dashed #2962FF');
+  assert.equal(buyBox.style.color, '#2962FF');
+  assert.equal(buyBox.style.border, '1px solid #2962FF');
 
-  // SELL in profit -> BLUE across side, comma, P/L, dashed line, and right-axis box.
-  assert.equal(sellLabel.childNodes[0].style.color, '#2962FF');
-  assert.equal(sellLabel.childNodes[1].style.color, '#2962FF');
+  // SELL in profit -> side, comma, dashed line, and right-axis box STAY RED; P/L value turns BLUE.
+  assert.equal(sellLabel.childNodes[0].style.color, '#DC2626');
+  assert.equal(sellLabel.childNodes[1].style.color, '#DC2626');
   assert.equal(sellLabel.childNodes[2].style.color, '#2962FF');
   assert.equal(sellLabel.childNodes[2].textContent, '+8.50 USD');
-  assert.equal(sellLine.style.borderTop, '1px dashed #2962FF');
-  assert.equal(sellBox.style.color, '#2962FF');
-  assert.equal(sellBox.style.border, '1px solid #2962FF');
+  assert.equal(sellLine.style.borderTop, '1px dashed #DC2626');
+  assert.equal(sellBox.style.color, '#DC2626');
+  assert.equal(sellBox.style.border, '1px solid #DC2626');
 
-  // Cluster in net loss (-5.00 USD) -> RED across label, line, and box.
+  // BUY cluster in net loss (-5.00 USD) -> side, dashed line, and box STAY BLUE; combined P/L turns RED.
   assert.equal(clusterLabel.childNodes[2].textContent, '-5.00 USD');
-  assert.equal(clusterLabel.childNodes[0].style.color, '#DC2626');
+  assert.equal(clusterLabel.childNodes[0].style.color, '#2962FF');
   assert.equal(clusterLabel.childNodes[2].style.color, '#DC2626');
-  assert.equal(clusterLine.style.borderTop, '1px dashed #DC2626');
-  assert.equal(clusterBox.style.color, '#DC2626');
+  assert.equal(clusterLine.style.borderTop, '1px dashed #2962FF');
+  assert.equal(clusterBox.style.color, '#2962FF');
+
+  // SELL cluster in net profit -> clusterColor stays RED while clusterValueColor is BLUE.
+  const sellProfitCluster = sandbox.resolveOpenPositionOverlapClusters(
+    [
+      { id: 'open-sp1', paneVisible: true, y: 150, labelSideText: 'SELL 0.25', positionSide: 'sell', positionVolume: 0.25, positionProfitColor: '#2962FF', positionLossColor: '#DC2626', labelValueText: '+4.00 USD' },
+      { id: 'open-sp2', paneVisible: true, y: 152, labelSideText: 'SELL 0.25', positionSide: 'sell', positionVolume: 0.25, positionProfitColor: '#2962FF', positionLossColor: '#DC2626', labelValueText: '+6.00 USD' },
+    ],
+    [134, 136],
+  );
+  assert.equal(sellProfitCluster[0]?.clusterColor, '#DC2626');
+  assert.equal(sellProfitCluster[0]?.clusterValueColor, '#2962FF');
 });
 
 test('hold on open trade activates auto-scale (stops vertical movement), resolves BUY/SELL SL/TP, and restores auto-scale OFF on release', () => {
@@ -958,4 +970,148 @@ test('right price scale renders full distinct labels across every symbol and tim
     lastRawSeriesData: [{ open: 0.9512, high: 0.9512, low: 0.9512, close: 0.9512 }],
   });
   assert.ok(flatMarket.length >= 15, `Flat candles must still render a full right price scale, got ${flatMarket.length}`);
+});
+
+test('iOS WKWebView hold-drag SL/TP never shows both sides, preserves live Ask, and cleans native LWC api handles', () => {
+  // 1. preserveActiveTradeLineDragPayload must strip stale in-flight opposite-side synthetic stop
+  //    lines (e.g., tp-101 arriving late over iOS WKWebView XPC after flipping to sl-101), both
+  //    during active hold-drag and within the post-release tombstone window, while restoring any
+  //    genuine pre-hold broker stop line.
+  const preserveBlock = extractSlice(
+    CH_HTML,
+    'function preserveActiveTradeLineDragPayload(',
+    'function configureTradeStopDragHandle(',
+  );
+
+  const now = Date.now();
+  const sandboxNoPreHold: Record<string, any> = {
+    activeTradeLineDrag: {
+      dragKey: 'position-stop:sl:101',
+      lastPrice: 2680,
+      syntheticLine: { id: 'sl-101', dragKey: 'position-stop:sl:101', price: 2680, labelSideText: 'SL', labelValueText: '2680.00' },
+    },
+    activeOpenPositionHold: {
+      positionId: '101',
+      activeRole: 'sl',
+      initialStopLinesByRole: { sl: null, tp: null },
+    },
+    suppressedHoldStopRole: null,
+    formatChartBrokerPrice: (p: number) => Number(p).toFixed(2),
+  };
+  runInNewContext(preserveBlock, sandboxNoPreHold);
+
+  const staleIncomingWithTp = {
+    priceLines: [
+      { id: 'open-101', price: 2700 },
+      { id: 'tp-101', dragKey: 'position-stop:tp:101', price: 2720 },
+    ],
+  };
+  const preserved = sandboxNoPreHold.preserveActiveTradeLineDragPayload(staleIncomingWithTp);
+  assert.deepEqual(
+    Array.from(preserved.priceLines, (ln: any) => ln.id),
+    ['open-101', 'sl-101'],
+    'stale in-flight tp-101 must be stripped when actively dragging sl-101',
+  );
+
+  // Even after finger lift clears activeOpenPositionHold, the 450ms tombstone strips late tp-101.
+  sandboxNoPreHold.activeTradeLineDrag = null;
+  sandboxNoPreHold.activeOpenPositionHold = null;
+  sandboxNoPreHold.suppressedHoldStopRole = {
+    positionId: '101',
+    role: 'tp',
+    until: now + 450,
+    initialLine: null,
+  };
+  const postRelease = sandboxNoPreHold.preserveActiveTradeLineDragPayload(staleIncomingWithTp);
+  assert.deepEqual(
+    Array.from(postRelease.priceLines, (ln: any) => ln.id),
+    ['open-101'],
+    'late post-release setChartOverlays must not resurrect cancelled opposite TP line',
+  );
+
+  // Genuine pre-hold broker TP line is preserved (restored to broker level, not deleted) when flipping to SL.
+  sandboxNoPreHold.activeTradeLineDrag = {
+    dragKey: 'position-stop:sl:101',
+    lastPrice: 2680,
+    syntheticLine: { id: 'sl-101', dragKey: 'position-stop:sl:101', price: 2680 },
+  };
+  sandboxNoPreHold.activeOpenPositionHold = {
+    positionId: '101',
+    activeRole: 'sl',
+    initialStopLinesByRole: {
+      sl: null,
+      tp: { id: 'tp-101', dragKey: 'position-stop:tp:101', price: 2750 },
+    },
+  };
+  sandboxNoPreHold.suppressedHoldStopRole = null;
+  const restoredBrokerTp = sandboxNoPreHold.preserveActiveTradeLineDragPayload(staleIncomingWithTp);
+  assert.equal(
+    restoredBrokerTp.priceLines.find((ln: any) => ln.id === 'tp-101')?.price,
+    2750,
+    'pre-existing broker TP line must restore to its broker price rather than stale dragged price',
+  );
+
+  // 2. setLivePriceLine must NOT wipe lastAskPrice when updating live Bid (so SELL hold-drag keeps Ask).
+  const setLivePriceBlock = extractSlice(
+    CH_HTML,
+    'function setLivePriceLine(',
+    'function setLivePriceLineForContext(',
+  );
+  assert.doesNotMatch(
+    setLivePriceBlock,
+    /if\s*\(normalizedPrice !== null\)\s*\{[\s\S]*lastAskPrice\s*=\s*null/,
+    'setLivePriceLine must preserve lastAskPrice on valid Bid ticks',
+  );
+
+  // 3. revertOverlayPositionStopDragLine must act on entry.api (the real LWC handle stored by applyOverlayPayload).
+  const revertBlock = extractSlice(
+    CH_HTML,
+    'function revertOverlayPositionStopDragLine(',
+    'function pickOpenPositionOverlayLineAtY(',
+  );
+  const removedApis: string[] = [];
+  const appliedApis: number[] = [];
+  const revertSandbox: Record<string, any> = {
+    activeTradeLineDrag: null,
+    series: { removePriceLine: (api: any) => removedApis.push(api.id) },
+    _positionLinesArr: [{ id: 'api-tp' }, { id: 'api-sl' }],
+    _overlayPayload: {
+      priceLines: [
+        { id: 'sl-101', dragKey: 'position-stop:sl:101', price: 2690 },
+        { id: 'tp-101', dragKey: 'position-stop:tp:101', price: 2720 },
+      ],
+    },
+    _appliedOverlayPayload: {
+      priceLines: [
+        { id: 'sl-101', dragKey: 'position-stop:sl:101', price: 2690 },
+        { id: 'tp-101', dragKey: 'position-stop:tp:101', price: 2720 },
+      ],
+    },
+    _overlayPriceLinesByDragKey: {
+      'position-stop:sl:101': {
+        line: { price: 2690 },
+        api: { id: 'api-sl', applyOptions: (opts: any) => appliedApis.push(opts.price) },
+      },
+      'position-stop:tp:101': {
+        line: { price: 2720 },
+        api: { id: 'api-tp', applyOptions: (opts: any) => appliedApis.push(opts.price) },
+      },
+    },
+    syncOverlayPayloadDragLinePrice: () => {},
+    refreshOverlayDomLabels: () => {},
+  };
+  runInNewContext(revertBlock, revertSandbox);
+  revertSandbox.revertOverlayPositionStopDragLine('position-stop:sl:101', 2675);
+  revertSandbox.revertOverlayPositionStopDragLine('position-stop:tp:101', 0);
+  assert.deepEqual(appliedApis, [2675]);
+  assert.deepEqual(removedApis, ['api-tp']);
+  assert.equal(revertSandbox._overlayPriceLinesByDragKey['position-stop:tp:101'], undefined);
+
+  // 4. ChartScreen.native.tsx atomically drops opposite preview on start, ignores stale moves,
+  //    dedupes preview dragKeys, and keeps iOS live ticks flowing during SL/TP drag.
+  const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.match(nativeChartSource, /const chartTradeLineDragActiveRef = useRef\(false\);/);
+  assert.match(nativeChartSource, /if \(Platform\.OS === 'ios' && isIosScrollPaused\(\) && !chartTradeLineDragActiveRef\.current\)/);
+  assert.match(nativeChartSource, /const dedupedScopedPreviewLines = scopedPreviewLines\.filter/);
+  assert.match(nativeChartSource, /delete next\[oppositePreviewKey\];/);
 });

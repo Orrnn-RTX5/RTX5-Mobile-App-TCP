@@ -12,6 +12,7 @@
 import { Platform, StyleSheet } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /** Preserve the previous Demo Account screen's chrome, fields and blue action. */
 export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: number, fontScale: number, keyboardVisible = false) {
@@ -74,9 +75,9 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
     headerTitle: {
       color: T.text,
       flex: 1,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       textAlign: 'center',
       paddingHorizontal: 12,
@@ -113,18 +114,18 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
 
     inputLabel: {
       color: heroTitleColor,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginBottom: 6,
       letterSpacing: 0,
     },
 
     inputOptionalLabel: {
       color: secondaryText,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     inputShell: {
@@ -155,8 +156,8 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
 
     phoneCodeText: {
       color: fieldText,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       includeFontPadding: false,
     },
 
@@ -194,8 +195,8 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
     selectValue: {
       flex: 1,
       color: fieldText,
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       includeFontPadding: false,
     },
 
@@ -204,8 +205,8 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       flex: 1,
       minWidth: 0,
       color: fieldText,
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.regular,
       padding: 0,
       paddingHorizontal: 0,
       margin: 0,
@@ -247,9 +248,9 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
 
     passwordStrengthText: {
       color: mutedText,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // --- Legal Terms Checkbox, Gradient Register CTA & Status Banners ---
@@ -279,14 +280,14 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
     termsText: {
       flex: 1,
       color: secondaryText,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       lineHeight: 20,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     linkText: {
       color: primaryBlue,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     registerBtn: {
@@ -332,8 +333,8 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
       flexShrink: 1,
       textAlign: 'center',
       color: '#ffffff',
-      fontSize: 16,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -345,13 +346,13 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
 
     loginPromptText: {
       color: T.textSub,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
     },
 
     loginLinkText: {
       color: T.accent,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     inlineStatus: {
@@ -374,7 +375,7 @@ export function makeDemoAccountStyles(T: ThemeColors, isDark: boolean, insets: E
 
     inlineStatusText: {
       color: T.textSub,
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
       marginTop: 2,
     },

@@ -25,7 +25,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 // Import AppState and Platform from React Native to check foreground state and non-web platform.
-import { AppState, Platform } from 'react-native';
+import { AppState, type AppStateStatus, Platform } from 'react-native';
+
+// Import NetInfo to retry previously offline OTA checks as soon as connectivity returns.
+import NetInfo from '@react-native-community/netinfo';
+
+// Import Expo Constants to read fallback update channel headers from `app.json` when native `Updates.channel` is empty.
+import Constants from 'expo-constants';
 
 // Import Expo Updates SDK for checking, downloading, and reloading OTA updates.
 import * as Updates from 'expo-updates';
@@ -54,6 +60,9 @@ const OTA_NETWORK_RETRY_LIMIT = 3;
 // Base backoff delay (2s * attempt) between transient network retries.
 const OTA_NETWORK_RETRY_DELAY_MS = 2000;
 
+// Safety watchdog timeout (9s) after `Updates.reloadAsync()` so the modal can never stall forever in 'restarting'.
+const OTA_RELOAD_TIMEOUT_MS = 9000;
+
 // Allowlisted EAS update channels where OTA updates are enabled.
 const EAS_UPDATE_CHANNELS = new Set(['preview', 'staging', 'production', 'yoforex-rtx5']);
 
@@ -63,8 +72,51 @@ const DISABLE_OTA_UPDATES = process.env.EXPO_PUBLIC_DISABLE_OTA_UPDATES === 'tru
 // Simple Promise-based sleep helper for retry backoff delays.
 const delayMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-// Resolves the active update channel from `Updates.channel` or `EXPO_PUBLIC_APP_ENV`.
-const getActiveUpdateChannel = () => Updates.channel ?? process.env.EXPO_PUBLIC_APP_ENV ?? null;
+// Normalizes optional string candidates so empty strings never shadow valid fallback channels.
+const normalizeChannelValue = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+// Reads the configured `expo-channel-name` header from `app.json` (`expoConfig.updates.requestHeaders`) as a last-resort fallback.
+const getConfiguredUpdateHeaderChannel = (): string | null => {
+  const headers = Constants.expoConfig?.updates?.requestHeaders as Record<string, unknown> | undefined;
+  return normalizeChannelValue(headers?.['expo-channel-name']);
+};
+
+// Resolves the active update channel from `Updates.channel`, `EXPO_PUBLIC_APP_ENV`, or `app.json` request headers.
+// Using empty-string-safe checks ensures bare/XPrem native builds where `Updates.channel === ""` still check for OTA updates.
+export const resolveActiveUpdateChannel = (options?: {
+  updatesChannel?: unknown;
+  envChannel?: unknown;
+  configHeaderChannel?: unknown;
+}): string | null =>
+  normalizeChannelValue(options ? options.updatesChannel : Updates.channel) ??
+  normalizeChannelValue(options ? options.envChannel : process.env.EXPO_PUBLIC_APP_ENV) ??
+  normalizeChannelValue(options ? options.configHeaderChannel : getConfiguredUpdateHeaderChannel());
+
+const getActiveUpdateChannel = () => resolveActiveUpdateChannel();
+
+// Reads both hook state and live native `Updates.latestContext` so async install callbacks never observe a stale `isUpdatePending` closure.
+const hasPendingNativeUpdate = (updateStatePending: boolean): boolean =>
+  updateStatePending ||
+  Boolean(
+    (Updates as { latestContext?: { isUpdatePending?: boolean } }).latestContext?.isUpdatePending,
+  );
+
+// Extracts the remote release version from an OTA manifest (`extra.expoClient.version`), returning null when absent.
+const extractManifestDisplayVersion = (manifest: unknown): string | null => {
+  if (!manifest || typeof manifest !== 'object') return null;
+  const extra = (manifest as { extra?: unknown }).extra;
+  if (!extra || typeof extra !== 'object') return null;
+  const expoClient = (extra as { expoClient?: unknown }).expoClient;
+  if (!expoClient || typeof expoClient !== 'object') return null;
+  const version = (expoClient as { version?: unknown }).version;
+  if (typeof version !== 'string') return null;
+  const trimmed = version.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
 
 // Returns true only on native release builds connected to an approved EAS update channel.
 const canUseOtaUpdates = () =>
@@ -88,6 +140,8 @@ export type OtaUpdatePromptController = {
   onInstall: () => void;
   onRetry: () => void;
   onDismiss: () => void;
+  onModalShown?: () => void;
+  presentationRetryKey?: number;
 };
 
 // Safely extracts the manifest ID from an `Updates.checkForUpdateAsync()` result when available.
@@ -127,6 +181,27 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Tracks whether the user dismissed the prompt during the current foreground session.
   const deferredRef = useRef(false);
 
+  // Tracks AppState history so only genuine background -> active transitions clear user deferral.
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const wasBackgroundedRef = useRef(AppState.currentState === 'background');
+
+  // Tracks whether the initial launch check was skipped while non-active (e.g. OS permission dialog) so it runs on next active transition.
+  const launchCheckPendingRef = useRef(false);
+  const launchCheckCompletedRef = useRef(false);
+
+  // Tracks whether the most recent update check failed (e.g. offline) so NetInfo recovery retries once connectivity returns.
+  const lastCheckFailedOfflineRef = useRef(false);
+
+  // Tracks modal visibility and whether native Modal `onShow` fired (guards against competing modal presentation drops).
+  const visibleRef = useRef(false);
+  const modalShownRef = useRef(false);
+
+  // Latest resolved remote target version (defaults to embedded display version until manifest arrives).
+  const targetVersionRef = useRef<string>(APP_DISPLAY_VERSION);
+
+  // Watchdog timer that unlocks the modal if `Updates.reloadAsync()` fails to terminate/restart the JS runtime.
+  const reloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Lazily create the reload coordinator wrapping `Updates.reloadAsync()`.
   const reloadRef = useRef<ReturnType<typeof createOtaReloadCoordinator> | null>(null);
   if (!reloadRef.current) reloadRef.current = createOtaReloadCoordinator(() => Updates.reloadAsync());
@@ -137,13 +212,59 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Whether `<OtaUpdateModal />` is currently visible on screen.
   const [visible, setVisible] = useState(false);
 
+  // Remote version advertised by the manifest (or `APP_DISPLAY_VERSION` fallback).
+  const [targetVersion, setTargetVersion] = useState<string>(APP_DISPLAY_VERSION);
+
   // User-facing error string when a download fails, or null when healthy.
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Monotonic key incremented on foreground recovery if a visible modal never fired `onShow`.
+  const [presentationRetryKey, setPresentationRetryKey] = useState(0);
+
+  visibleRef.current = visible;
+
+  const clearReloadTimeout = useCallback(() => {
+    if (reloadTimeoutRef.current) {
+      clearTimeout(reloadTimeoutRef.current);
+      reloadTimeoutRef.current = null;
+    }
+  }, []);
+
+  const syncTargetVersionFromManifest = useCallback((manifest: unknown): string => {
+    const resolved = extractManifestDisplayVersion(manifest) ?? APP_DISPLAY_VERSION;
+    targetVersionRef.current = resolved;
+    setTargetVersion(resolved);
+    return resolved;
+  }, []);
+
+  // Arms a stall-recovery timeout before invoking native reload so the UI never freezes in 'restarting'.
+  const triggerNativeReload = useCallback(async () => {
+    setStatus('restarting');
+    clearReloadTimeout();
+    reloadTimeoutRef.current = setTimeout(() => {
+      reloadTimeoutRef.current = null;
+      if (!isMountedRef.current) return;
+      logStartupDiagnostic('updates.reload.stalled', {
+        targetVersion: targetVersionRef.current,
+        timeoutMs: OTA_RELOAD_TIMEOUT_MS,
+      });
+      isInstallingRef.current = false;
+      setStatus('error');
+      setErrorMessage('Restart did not complete automatically. Please try again or reopen the app.');
+    }, OTA_RELOAD_TIMEOUT_MS);
+
+    try {
+      await reloadRef.current!();
+    } catch (error) {
+      clearReloadTimeout();
+      throw error;
+    }
+  }, [clearReloadTimeout]);
 
   // Convert the 0..1 native download progress into a 0..100 percentage for the UI progress bar.
   const nativeProgress = updateState.downloadProgress ?? 0;
   const progressPercent =
-    status === 'restarting' || updateState.isUpdatePending
+    status === 'restarting' || hasPendingNativeUpdate(updateState.isUpdatePending)
       ? 100
       : status === 'downloading'
         ? Math.max(1, Math.min(99, Math.round(nativeProgress * 100)))
@@ -165,21 +286,31 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       for (let attempt = 1; attempt <= OTA_NETWORK_RETRY_LIMIT; attempt += 1) {
         try {
           const checkResult = await Updates.checkForUpdateAsync();
+          lastCheckFailedOfflineRef.current = false;
           const manifestId = getUpdateManifestId(checkResult);
+          const remoteVersion = checkResult.isAvailable
+            ? syncTargetVersionFromManifest(checkResult.manifest)
+            : targetVersionRef.current;
+
           logStartupDiagnostic('updates.check.finished', {
             reason,
             attempt,
             isAvailable: checkResult.isAvailable,
             isRollBackToEmbedded: checkResult.isRollBackToEmbedded,
             manifest: manifestId,
+            targetVersion: remoteVersion,
           });
 
           if (!isMountedRef.current) return;
 
           // If a new bundle or rollback is available, open the update modal in 'available' state.
           if (checkResult.isAvailable || checkResult.isRollBackToEmbedded) {
+            if (!visibleRef.current) {
+              modalShownRef.current = false;
+            }
             setErrorMessage(null);
             setStatus('available');
+            visibleRef.current = true;
             setVisible(true);
           }
 
@@ -198,12 +329,13 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         throw lastError;
       }
     } catch (error) {
+      lastCheckFailedOfflineRef.current = true;
       // Expected when offline: informational, not a console.error.
       logStartupDiagnostic('updates.check.failed', { reason, error: serializeStartupError(error) });
     } finally {
       isCheckingRef.current = false;
     }
-  }, [canCheckForUpdates]);
+  }, [canCheckForUpdates, syncTargetVersionFromManifest]);
 
   // Downloads and applies the latest OTA update when the user taps Install or Retry in the modal.
   const installLatestUpdate = useCallback(async () => {
@@ -212,23 +344,22 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     }
 
     isInstallingRef.current = true;
+    visibleRef.current = true;
     setVisible(true);
     setStatus('downloading');
     setErrorMessage(null);
     logStartupDiagnostic('updates.fetch.started', {
-      targetVersion: APP_DISPLAY_VERSION,
+      targetVersion: targetVersionRef.current,
     });
 
     try {
       // If the update was already downloaded in the background, reload immediately.
-      if (updateState.isUpdatePending) {
+      if (hasPendingNativeUpdate(updateState.isUpdatePending)) {
         logStartupDiagnostic('updates.reload.pending', {
-          targetVersion: APP_DISPLAY_VERSION,
+          targetVersion: targetVersionRef.current,
         });
 
-        setStatus('restarting');
-        await reloadRef.current!();
-
+        await triggerNativeReload();
         return;
       }
 
@@ -252,18 +383,26 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         throw lastFetchError ?? new Error('Failed to download update');
       }
 
+      if (fetchResult.isNew && fetchResult.manifest) {
+        syncTargetVersionFromManifest(fetchResult.manifest);
+      }
+
       logStartupDiagnostic('updates.fetch.finished', {
         isNew: fetchResult.isNew,
         isRollBackToEmbedded: fetchResult.isRollBackToEmbedded,
         manifest: fetchResult.manifest?.id ?? null,
+        targetVersion: targetVersionRef.current,
       });
 
       if (!isMountedRef.current) return;
 
       // If a new bundle or rollback was downloaded, transition to 'restarting' and reload the app.
-      if (fetchResult.isNew || fetchResult.isRollBackToEmbedded || updateState.isUpdatePending) {
-        setStatus('restarting');
-        await reloadRef.current!();
+      if (
+        fetchResult.isNew ||
+        fetchResult.isRollBackToEmbedded ||
+        hasPendingNativeUpdate(updateState.isUpdatePending)
+      ) {
+        await triggerNativeReload();
         return;
       }
 
@@ -272,6 +411,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       setStatus('error');
       setErrorMessage('The update was not downloaded. Please try again.');
     } catch (error) {
+      clearReloadTimeout();
       // Expected when offline; the prompt shows the failure to the user.
       logStartupDiagnostic('updates.fetch.failed', { error: serializeStartupError(error) });
       if (!isMountedRef.current) return;
@@ -279,7 +419,13 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       setStatus('error');
       setErrorMessage(getErrorMessage(error));
     }
-  }, [canCheckForUpdates, updateState.isUpdatePending]);
+  }, [
+    canCheckForUpdates,
+    clearReloadTimeout,
+    syncTargetVersionFromManifest,
+    triggerNativeReload,
+    updateState.isUpdatePending,
+  ]);
 
   // Log the initial OTA configuration once on mount.
   useEffect(() => {
@@ -298,7 +444,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     let timeout: ReturnType<typeof setTimeout> | null = null;
 
     const runLaunchCheck = () => {
+      if (launchCheckCompletedRef.current) return;
+
       if (AppState.currentState !== 'active') {
+        launchCheckPendingRef.current = true;
         logStartupDiagnostic('updates.check.skipped', {
           appState: AppState.currentState,
           reason: 'launch',
@@ -313,6 +462,8 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         return;
       }
 
+      launchCheckPendingRef.current = false;
+      launchCheckCompletedRef.current = true;
       void checkForAvailableUpdate('launch');
     };
 
@@ -325,53 +476,162 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     };
   }, [canCheckForUpdates, checkForAvailableUpdate]);
 
-  // Re-check for OTA updates whenever the app returns to the `'active'` foreground state.
+  // Coordinate pending launch checks, modal recovery, and genuine background -> active foreground re-checks.
   useEffect(() => {
     if (!canCheckForUpdates) return;
 
+    appStateRef.current = AppState.currentState;
+    wasBackgroundedRef.current = AppState.currentState === 'background';
+
+    let foregroundCheckTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearForegroundCheckTimer = () => {
+      if (foregroundCheckTimer !== null) {
+        clearTimeout(foregroundCheckTimer);
+        foregroundCheckTimer = null;
+      }
+    };
+
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && !visible) {
+      const previousState = appStateRef.current;
+      appStateRef.current = nextState;
+
+      if (nextState === 'background') {
+        wasBackgroundedRef.current = true;
+        clearForegroundCheckTimer();
+        return;
+      }
+
+      if (nextState !== 'active') {
+        clearForegroundCheckTimer();
+        return;
+      }
+
+      const returnedFromBackground = previousState === 'background' || wasBackgroundedRef.current;
+      wasBackgroundedRef.current = false;
+
+      // Run a skipped launch check immediately once the app becomes active (e.g. after a first-launch OS alert).
+      if (launchCheckPendingRef.current && !launchCheckCompletedRef.current) {
+        launchCheckPendingRef.current = false;
+        launchCheckCompletedRef.current = true;
+        void checkForAvailableUpdate('launch');
+        return;
+      }
+
+      // If the update modal is flagged visible but never reported `onShow`, nudge a clean remount.
+      if (visibleRef.current && !modalShownRef.current) {
+        setPresentationRetryKey((key) => key + 1);
+      }
+
+      // Only reset "Later" deferral after a true background -> active resume, not transient inactive overlays.
+      // Defer the OTA check so it never competes with frame-0 foreground resume work.
+      if (returnedFromBackground) {
         deferredRef.current = false;
-        void checkForAvailableUpdate('foreground');
+        if (!visibleRef.current) {
+          clearForegroundCheckTimer();
+          foregroundCheckTimer = setTimeout(() => {
+            foregroundCheckTimer = null;
+            if (!isMountedRef.current || AppState.currentState !== 'active' || visibleRef.current) {
+              return;
+            }
+            void checkForAvailableUpdate('foreground');
+          }, OTA_CHECK_DELAY_MS);
+        }
       }
     });
 
-    return () => subscription.remove();
-  }, [canCheckForUpdates, checkForAvailableUpdate, visible]);
+    return () => {
+      clearForegroundCheckTimer();
+      subscription.remove();
+    };
+  }, [canCheckForUpdates, checkForAvailableUpdate]);
+
+  // Retry once automatically when network connectivity recovers after an offline OTA check failure.
+  useEffect(() => {
+    if (!canCheckForUpdates) return;
+
+    const unsubscribe = NetInfo.addEventListener((state) => {
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      const isOnline = Boolean(state.isConnected && state.isInternetReachable !== false);
+      if (!isOnline || !lastCheckFailedOfflineRef.current) {
+        return;
+      }
+
+      lastCheckFailedOfflineRef.current = false;
+      logStartupDiagnostic('updates.check.networkRecovered', {
+        connectionType: state.type,
+      });
+      void checkForAvailableUpdate('retry');
+    });
+
+    return () => unsubscribe();
+  }, [canCheckForUpdates, checkForAvailableUpdate]);
 
   // Surface the modal if `expo-updates` native state reports an update is available or pending.
   useEffect(() => {
+    const pending = hasPendingNativeUpdate(updateState.isUpdatePending);
     if (
-      (updateState.isUpdateAvailable || updateState.isUpdatePending) &&
+      (updateState.isUpdateAvailable || pending) &&
       !isInstallingRef.current && !deferredRef.current
     ) {
+      const nativeManifest =
+        updateState.downloadedUpdate?.manifest ?? updateState.availableUpdate?.manifest;
+      if (nativeManifest) {
+        syncTargetVersionFromManifest(nativeManifest);
+      }
+      if (!visibleRef.current) {
+        modalShownRef.current = false;
+      }
       setStatus('available');
+      visibleRef.current = true;
       setVisible(true);
     }
-  }, [updateState.isUpdateAvailable, updateState.isUpdatePending]);
+  }, [
+    syncTargetVersionFromManifest,
+    updateState.availableUpdate?.manifest,
+    updateState.downloadedUpdate?.manifest,
+    updateState.isUpdateAvailable,
+    updateState.isUpdatePending,
+  ]);
 
-  // Track mounted lifecycle so async network retries bail out cleanly on unmount.
+  // Track mounted lifecycle and clean up reload timers so async callbacks bail out cleanly on unmount.
   useEffect(() => {
     isMountedRef.current = true;
-    return () => { isMountedRef.current = false; };
+    return () => {
+      isMountedRef.current = false;
+      clearReloadTimeout();
+    };
+  }, [clearReloadTimeout]);
+
+  // Records that `<OtaUpdateModal />` actually presented on screen (`onShow` fired).
+  const onModalShown = useCallback(() => {
+    modalShownRef.current = true;
+    logStartupDiagnostic('updates.modal.shown', {
+      targetVersion: targetVersionRef.current,
+    });
   }, []);
 
   // Allows the user to dismiss the update prompt until the next foreground session (unless installing).
   const dismissUpdate = useCallback(() => {
     if (isInstallingRef.current) return;
     deferredRef.current = true;
+    modalShownRef.current = false;
+    visibleRef.current = false;
     setVisible(false);
   }, []);
 
   // Return the UI state and action callbacks for `<OtaUpdateModal />`.
   return {
     visible,
-    targetVersion: APP_DISPLAY_VERSION,
+    targetVersion,
     status,
     progressPercent,
     errorMessage,
     onInstall: installLatestUpdate,
     onRetry: installLatestUpdate,
     onDismiss: dismissUpdate,
+    onModalShown,
+    presentationRetryKey,
   };
 }

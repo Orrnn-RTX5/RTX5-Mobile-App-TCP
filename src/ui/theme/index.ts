@@ -42,5 +42,28 @@ export const radius = {
   lg: GDark.radius.large,           // 7px larger corner radius for modal dialogs and sheets
 };
 
-// Numeric pixel font-size scale (`xs` through `priceBig`) for React Native `Text` components
+// Global typography design tokens and semantic presets (iOS & Android calibrated)
+export {
+  ACTIVE_TYPOGRAPHY_PLATFORM,
+  FONT_FAMILY,
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  MAX_FONT_SIZE_MULTIPLIER,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+  TYPE,
+  createTypographySystem,
+  type FontFamilyScale,
+  type FontSizeToken,
+  type FontWeightScale,
+  type FontWeightToken,
+  type LetterSpacingToken,
+  type LineHeightToken,
+  type TypographyPlatform,
+  type TypographyVariant,
+} from './typography';
+
+// Numeric pixel font-size scale (`nano` through `displayLg`) for React Native `Text` components
 export const typography = GDark.fontSize;

@@ -43,7 +43,7 @@ import { useShallow } from 'zustand/shallow';
 import { usePositionsState } from '../../state/positionsState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
@@ -283,7 +283,6 @@ export function CloseByScreen({
                 key={candidate.id}
                 style={[styles.pairCard, selected && styles.pairCardSelected]}
                 onPress={() => setSelectedPairId(candidate.id)}
-                activateOnPressIn
                 latencyLabel={`closeBy.select.${candidate.id}`}
                 unstable_pressDelay={0}
               >
@@ -331,7 +330,6 @@ export function CloseByScreen({
         <Pressable
           style={[styles.submitButton, styles.submitDisabled]}
           disabled
-          activateOnPressIn
           latencyLabel="closeBy.submit"
           unstable_pressDelay={0}
         >
@@ -357,8 +355,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   headerBtn: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerTitleText: {
     flex: 1,
-    fontSize: 17,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
     letterSpacing: 0.15,
   },
@@ -367,8 +365,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   scrollContent: { flexGrow: 1, paddingTop: 12 },
   subTitle: {
     color: T.textMuted,
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
     marginBottom: 16,
     paddingHorizontal: spacing.md,
@@ -378,8 +376,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     marginHorizontal: spacing.md,
     marginBottom: 8,
     color: T.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
@@ -433,15 +431,15 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   ticket: {
     color: T.textMuted,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
   },
 
   symbol: {
     color: T.text,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.2,
   },
 
@@ -453,20 +451,20 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   sideChipBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
   sideChipSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
-  sideChipText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.3 },
+  sideChipText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.3 },
   sideTextBuy: { color: T.trading.buy.primary },
   sideTextSell: { color: T.trading.sell.primary },
   priceLine: {
     marginTop: 6,
     color: T.textSub,
-    fontSize: 13,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.regular,
     fontVariant: ['tabular-nums'],
   },
 
   pnl: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
     color: T.text,
   },
@@ -495,8 +493,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   emptyText: {
     color: T.textMuted,
-    fontSize: 14,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
     lineHeight: 20,
   },
@@ -519,7 +517,7 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     backgroundColor: T.downGlow,
   },
 
-  statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
+  statusText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, lineHeight: 18 },
   statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
   submitButton: {
@@ -535,8 +533,8 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   submitDisabled: { opacity: 0.45 },
   submitText: {
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.2,
   },
 });

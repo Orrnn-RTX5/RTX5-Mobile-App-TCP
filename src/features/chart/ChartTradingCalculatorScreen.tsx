@@ -47,6 +47,7 @@ import { formatBackendPrice } from '../../utils/backendPrice';
 import { parsePositiveDecimalInput } from '../../utils/decimalInput';
 import { resolveCalculatorPriceStep, stepCalculatorInput } from './calculatorInput';
 import { scheduleChartActionLaunchCovered } from './chartActionLaunchController';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Money with 2 decimals and the currency, or a dash when the value is missing.
 // Format helpers — return "—" when an input is missing so the UI never shows
@@ -430,7 +431,7 @@ export function ChartTradingCalculatorScreen() {
                   <Text style={[
                     styles.summaryValue,
                     item.key === 'P/L' && profitLoss !== undefined
-                      ? { color: profitLoss >= 0 ? T.trading.buy.primary : T.trading.sell.primary, fontWeight: '700' }
+                      ? { color: profitLoss >= 0 ? T.trading.buy.primary : T.trading.sell.primary, fontWeight: FONT_WEIGHT.uiSemibold }
                       : {},
                   ]}>
                     {/* While the server is still calculating, show "…" instead of a dash. */}
@@ -501,8 +502,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
     },
 
@@ -538,14 +539,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Switch text: grey normally, darker and bolder when chosen.
     segmentText: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: T.textMuted,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     segmentTextActive: {
       color: T.text,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // The input area, the label row with the Clear link, and the labels.
@@ -564,16 +565,16 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Small grey label above each input.
     inputLabel: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: isDark ? '#94A3B8' : '#334155',
       marginBottom: 8,
     },
 
     // "Clear" link text.
     clearText: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: T.trading.buy.primary,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Box around an input with its minus and plus buttons.
@@ -598,7 +599,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     textInput: {
       flex: 1,
       textAlign: 'center',
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       color: T.text,
       paddingVertical: 14,
     },
@@ -618,7 +619,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Leverage text.
     dropdownText: {
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       color: T.text,
     },
 
@@ -640,15 +641,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Result label and value texts.
     summaryLabel: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: T.text,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     summaryValue: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: T.textMuted,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Thin line between result rows.
@@ -670,7 +671,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     // Note text; it takes the rest of the row and wraps.
     footerWarningText: {
       flex: 1,
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: isDark ? '#94A3B8' : '#334155',
       lineHeight: 20,
     },

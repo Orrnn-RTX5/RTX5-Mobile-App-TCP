@@ -44,11 +44,43 @@ if (!fs.existsSync(SOURCE)) {
 }
 
 // Step 2: Read the library source and parse its version number from the top banner comment.
-const src = fs.readFileSync(SOURCE, 'utf8');
+let src = fs.readFileSync(SOURCE, 'utf8');
 
 // Extract the version from the source banner comment
 const versionMatch = src.match(/Lightweight Charts[™]?\s+v([\d.]+)/);
 const version = versionMatch ? versionMatch[1] : 'unknown';
+
+// Patch 1: Allow free leftward panning even past the last 2 candles so candles
+// can scroll completely off the left edge of the screen without snapping back,
+// while still remaining smoothly pullable back from the left toward the right.
+const MAX_RIGHT_OFFSET_TARGET =
+  'dd(){return this.yn.fixRightEdge?0:this.P_/this.oc-Math.min(2,this.qu.length,this.P_/this.oc)}';
+const MAX_RIGHT_OFFSET_REPLACEMENT =
+  'dd(){return this.yn.fixRightEdge?0:Math.max(this.P_/this.oc*3,this.P_/this.oc+60)}';
+
+// Patch 2: When all candles are panned off the left edge of the screen, fall
+// back to the last bar for `_internal_firstBar()` so `firstValue()`,
+// `priceToCoordinate()`, the right price axis, and the live price line stay
+// completely intact and never throw `Value is null`.
+const FIRST_BAR_TARGET =
+  'Oa(){const t=this.Qt().Bt().Ae();if(null===t)return null;const i=t.Fa();return this.qt.Hn(i,1)}';
+const FIRST_BAR_REPLACEMENT =
+  'Oa(){const t=this.Qt().Bt().Ae();if(null===t)return null;const i=t.Fa();return this.qt.Hn(i,1)??this.qt.kh()}';
+
+if (!src.includes(MAX_RIGHT_OFFSET_TARGET)) {
+  throw new Error(
+    `[bundle-lightweight-charts] Expected maxRightOffset pattern not found in lightweight-charts v${version}`,
+  );
+}
+if (!src.includes(FIRST_BAR_TARGET)) {
+  throw new Error(
+    `[bundle-lightweight-charts] Expected firstBar pattern not found in lightweight-charts v${version}`,
+  );
+}
+
+src = src
+  .replace(MAX_RIGHT_OFFSET_TARGET, MAX_RIGHT_OFFSET_REPLACEMENT)
+  .replace(FIRST_BAR_TARGET, FIRST_BAR_REPLACEMENT);
 
 // Step 3: Escape the JS bundle as a safe TS string literal, ending with `true;` for React Native WebView compatibility.
 // Append `true;` so injectedJavaScriptBeforeContentLoaded doesn't warn

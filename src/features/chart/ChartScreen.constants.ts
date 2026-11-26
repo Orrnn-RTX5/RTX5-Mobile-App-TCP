@@ -93,10 +93,10 @@ export const CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING = 3;
 // Do not lock the left edge of the time scale; the user may scroll back freely.
 export const CHART_TIME_SCALE_FIX_LEFT_EDGE = false;
 
-// Keep the library clamp disabled: LightweightCharts clamps positive
-// rightOffset back to the last bar when fixRightEdge is true. The native
-// WebView enforces the live-edge bound itself at latest + rightOffset so the
-// live candle gets the MT-style gap without allowing unlimited future scroll.
+// Keep the right-edge clamp disabled so the user can freely pull the chart to
+// the left (including past the live candle or completely off the left side of
+// the screen) and leave it there without snapping back, then pull right again
+// to bring candles back into view.
 export const CHART_TIME_SCALE_FIX_RIGHT_EDGE = false;
 
 // Grid lines: sparse dotted style (see the list above), the number of horizontal lines, the first

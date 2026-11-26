@@ -55,6 +55,7 @@ import {
   scheduleLanguagePreferenceCommit,
 } from '../../i18n/languageCommit';
 import { safeRouterBack } from '../../utils/navigation';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Build the language list in the retained host before it is selected, so the
 // Settings row reveals a finished page instead of mounting 15 rows after the tap.
@@ -296,8 +297,8 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
     headerTitleSpacer: { flex: 1 },
     inactiveBody: { flex: 1 },
     sectionLabel: {
-      fontSize: 12,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
       color: T.textMuted,
       textTransform: 'uppercase',
@@ -320,7 +321,7 @@ function buildInterfaceStyles(T: ThemeColors, isDark: boolean, safeTop: number) 
     },
 
     rowText: { flex: 1 },
-    nativeName: { fontSize: 16, fontWeight: '600', color: T.text },
-    englishName: { fontSize: 12, color: T.textMuted, marginTop: 2 },
+    nativeName: { fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, color: T.text },
+    englishName: { fontSize: FONT_SIZE.sm, color: T.textMuted, marginTop: 2 },
   });
 }

@@ -480,10 +480,22 @@ export class BinaryTradeEventSubscriber {
       return;
     }
 
+    const timeoutController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = timeoutController
+      ? setTimeout(() => {
+        try {
+          timeoutController.abort();
+        } catch {
+          // Ignore abort cleanup errors.
+        }
+      }, 5000)
+      : null;
+
     try {
       const body = encodeBinaryAccountSub(accountLogin, token);
       const resp = await fetch(`${origin}/__rtx5_binary_account_sub`, {
         method: 'POST',
+        signal: timeoutController?.signal,
         headers: {
           'Content-Type': 'application/octet-stream',
         },
@@ -495,6 +507,10 @@ export class BinaryTradeEventSubscriber {
       }
     } catch {
       // Best-effort acceleration; /ws/v2 remains active in parallel.
+    } finally {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
     }
   }
 
@@ -515,7 +531,7 @@ export class BinaryTradeEventSubscriber {
     const accum = createBinaryStreamAccumulator();
 
     try {
-      const resp = await fetch(`${origin}/__rtx5_binary_stream`, {
+      const resp = await fetch(`${origin}/__rtx5_binary_stream?only=trade`, {
         method: 'GET',
         signal: controller.signal,
         headers: {

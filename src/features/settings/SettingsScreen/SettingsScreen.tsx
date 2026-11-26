@@ -107,7 +107,12 @@ import {
 
   // View is the basic rectangular layout container (similar to a div on the web).
   View,
+
+  // useWindowDimensions tracks live viewport width/height/fontScale across iOS devices and orientations.
+  useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { resolveBottomTabBarHeight } from '../../../ui/layout/bottomTabBar';
 
 // LinearGradient paints smooth multi-colour backgrounds on cards and dark-mode highlights.
 import { LinearGradient } from 'expo-linear-gradient';
@@ -286,6 +291,8 @@ import { pauseLiveSymbolQuoteNotifications } from '../../../query/websocket';
 
 // WebSocket service handle used to defer reconnect work while an animation/interaction runs.
 import { quotesWsService } from '../../../api/ws/quotesSocket';
+import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // ---- B. CONSTANTS, PRE-BUILT VISUALS & TYPES -------------------------------
 
@@ -343,11 +350,9 @@ const ACCOUNT_CARD_GRADIENT_DARK = ['#1E1E1E', '#1E1E1E'] as const;
 // Full-card overlay style when the dark-mode sheen should be visible (opacity = 1).
 const DARK_CARD_HIGHLIGHT_STYLE_VISIBLE = [StyleSheet.absoluteFillObject, { opacity: 1 }];
 
-// Full-card overlay style when the dark-mode sheen should be hidden in Light Mode (opacity = 0).
-const DARK_CARD_HIGHLIGHT_STYLE_HIDDEN = [StyleSheet.absoluteFillObject, { opacity: 0 }];
-
 // Pre-created visible LinearGradient element reused across cards in Dark Mode to avoid extra allocations.
-const DARK_CARD_HIGHLIGHT_VISIBLE = (
+// Skipped on iOS so 9 CAGradientLayer shimmer overlays never compete with 120Hz Settings scrolling.
+const DARK_CARD_HIGHLIGHT_VISIBLE = Platform.OS === 'ios' ? null : (
   <LinearGradient
 
     // Ignore touch events so this decorative layer never blocks taps on the card underneath.
@@ -364,27 +369,6 @@ const DARK_CARD_HIGHLIGHT_VISIBLE = (
 
     // Stretch across the entire card at full opacity.
     style={DARK_CARD_HIGHLIGHT_STYLE_VISIBLE}
-  />
-);
-
-// Pre-created hidden LinearGradient element kept in Light Mode so the card's child view tree stays identical.
-const DARK_CARD_HIGHLIGHT_HIDDEN = (
-  <LinearGradient
-
-    // Ignore touch events on this hidden decorative layer.
-    pointerEvents="none"
-
-    // Keep the same colour array so swapping between visible and hidden only flips opacity.
-    colors={DARK_CARD_HIGHLIGHT_COLORS}
-
-    // Start at top-left.
-    start={CARD_GRADIENT_START}
-
-    // End at bottom-right.
-    end={CARD_GRADIENT_END}
-
-    // Stretch across the card with opacity 0 (completely invisible).
-    style={DARK_CARD_HIGHLIGHT_STYLE_HIDDEN}
   />
 );
 
@@ -513,6 +497,19 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     })),
   );
 
+  // Dynamic bottom tab bar clearance on iOS so the floating Liquid Glass pill never obscures the bottom Logout card.
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
+  const iosTabBarBottomClearance = Platform.OS === 'ios'
+    ? resolveBottomTabBarHeight({
+        safeAreaBottom: insets.bottom,
+        isLandscape: windowWidth > windowHeight,
+        viewportHeight: windowHeight,
+        fontScale,
+        platform: 'ios',
+      }) + 20
+    : 0;
+
   // Navigation focus (not deferred isScreenFocused) so the first Settings paint
   // after a sidebar theme tap already reads the live immediate theme store.
   const appliedThemeMode = useThemeMode();
@@ -557,14 +554,39 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     scheduleSettingsRouteAfterVisualFrame(warmRegisterScreen);
   }, [warmRegisterScreen]);
 
+  // Gate live account metrics on focus so hidden SettingsScreen never commits shadow-tree updates
+  // while the user is scrolling Quotes/Trade/History; reads live store immediately upon focus.
+  const retainedLiveAccountRef = useRef<{ login: number; balance: number; hasBalance: boolean } | null>(null);
+  if (retainedLiveAccountRef.current === null) {
+    const initialLiveAccount = useLiveAccountState.getState();
+    retainedLiveAccountRef.current = {
+      login: initialLiveAccount.login,
+      balance: initialLiveAccount.balance,
+      hasBalance: initialLiveAccount.metricFlags.balance,
+    };
+  }
+  const liveAccountSnapshot = useLiveAccountState(
+    useShallow((s) => (
+      isScreenFocused
+        ? { login: s.login, balance: s.balance, hasBalance: s.metricFlags.balance }
+        : retainedLiveAccountRef.current as { login: number; balance: number; hasBalance: boolean }
+    )),
+  );
+  if (isScreenFocused) {
+    retainedLiveAccountRef.current = liveAccountSnapshot;
+  }
+
   // Login ID of the account currently pushing real-time numbers over the WebSocket.
-  const liveLogin = useLiveAccountState((s) => s.login);
+  const liveLogin = liveAccountSnapshot.login;
 
   // Real-time balance value from the live WebSocket stream.
-  const liveBalance = useLiveAccountState((s) => s.balance);
+  const liveBalance = liveAccountSnapshot.balance;
 
   // True once the WebSocket stream has delivered at least one valid balance update.
-  const liveHasBalance = useLiveAccountState((s) => s.metricFlags.balance);
+  const liveHasBalance = liveAccountSnapshot.hasBalance;
+
+  // Pause background live-quote commits while dragging/flinging Settings on iOS.
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
 
   // Tracks whether Settings has finished painting its first visual frame on screen.
   const [firstPaintReady, setFirstPaintReady] = useState(false);
@@ -777,9 +799,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   // Red danger colour used for the Logout icon and label.
   const settingsDanger = themeMode === 'dark' ? '#FF5A5F' : '#EF4444';
 
-  // Returns the subtle glass sheen in Dark Mode, or the zero-opacity placeholder in Light Mode.
+  // Returns the subtle glass sheen in Dark Mode, or null in Light Mode so no invisible gradients mount.
   const renderDarkCardHighlight = () =>
-    themeMode === 'dark' ? DARK_CARD_HIGHLIGHT_VISIBLE : DARK_CARD_HIGHLIGHT_HIDDEN;
+    themeMode === 'dark' ? DARK_CARD_HIGHLIGHT_VISIBLE : null;
 
   // Applies a specific theme ('light' or 'dark') immediately on screen and defers storage persistence.
   const applyThemeMode = useCallback((nextMode: 'light' | 'dark') => {
@@ -1444,7 +1466,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 placeholderTextColor={themeMode === 'dark' ? 'rgba(235,235,245,0.46)' : T.textMuted}
 
                 // Stretch input across available width and remove browser focus outline on web.
-                style={[{ flex: 1, color: T.text, fontSize: 15, fontWeight: '500' }, { outlineStyle: 'none' } as any]}
+                style={[{ flex: 1, color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium }, { outlineStyle: 'none' } as any]}
 
                 // Do not auto-capitalise search terms.
                 autoCapitalize="none"
@@ -1482,6 +1504,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
         // Hide the vertical scrollbar thumb for a cleaner look.
         showsVerticalScrollIndicator={false}
+        {...iosScrollPauseHandlers}
       >
         {/* Search results overlay — kept mounted alongside the main settings
             tree so the Pressables in the main tree don't lose their refs (and
@@ -1546,9 +1569,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                     // Start pre-warming the target route as soon as the finger touches down.
                     onPressIn={routePath ? () => prepareReadySettingsRoute(routePath) : undefined}
 
-                    // Trigger Theme toggle immediately on press-in / touch-start for zero-delay visual feedback.
+                    // Trigger Theme toggle immediately on press-in / touch-start on Android; wait for confirmed tap on iOS so scrolling never toggles theme.
                     activateOnPressIn={isThemeItem}
-                    activateOnTouchStart={isThemeItem}
+                    activateOnTouchStart={Platform.OS !== 'ios' && isThemeItem}
+                    {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)}
                   />
 
                   {/* Draw a thin separator line between search rows, omitting it after the final item. */}
@@ -1562,7 +1586,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <Ionicons name="search-outline" size={48} color={T.borderMedium} />
 
                   {/* Message telling the user no settings matched their search text. */}
-                  <Text style={{ color: T.textMuted, marginTop: 16, fontSize: 16 }}>{t('No settings found matching')} "{searchQuery}"</Text>
+                  <Text style={{ color: T.textMuted, marginTop: 16, fontSize: FONT_SIZE.xl }}>{t('No settings found matching')} "{searchQuery}"</Text>
                 </View>
               )}
             </View>
@@ -1715,7 +1739,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <View style={styles.metricIconCircle}>
                     <Ionicons name="list" size={18} color={settingsAccent} />
                   </View>
-                  <Text style={styles.metricLabel}>{t('Quotes')}</Text>
+                  <Text style={styles.metricLabel} numberOfLines={1}>{t('Quotes')}</Text>
                 </View>
                 <Text style={styles.metricValue}>{quoteSymbolCount}</Text>
               </View>
@@ -1727,7 +1751,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <View style={styles.metricIconCircle}>
                     <Ionicons name="analytics" size={18} color={settingsAccent} />
                   </View>
-                  <Text style={styles.metricLabel}>{t('Drawings')}</Text>
+                  <Text style={styles.metricLabel} numberOfLines={1}>{t('Drawings')}</Text>
                 </View>
                 <Text style={styles.metricValue}>{chartDrawingCount}</Text>
               </View>
@@ -1739,7 +1763,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                   <View style={[styles.metricIconCircle, oneClickAccepted && styles.metricIconCircleActive]}>
                     <Ionicons name="flash" size={18} color={oneClickAccepted ? settingsAccentActive : settingsAccent} />
                   </View>
-                  <Text style={styles.metricLabel}>{t('One-Click')}</Text>
+                  <Text style={styles.metricLabel} numberOfLines={1}>{t('One-Click')}</Text>
                 </View>
 
                 {/* Row showing "On" / "Off" label beside the native Switch control. */}
@@ -1852,8 +1876,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 title={t('Theme')}
                 sub={themeMode === 'light' ? t('Light Mode') : t('Dark Mode')}
                 onPress={toggleThemeMode}
-                activateOnPressIn
-                activateOnTouchStart
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
                 rightElement={
                   <View pointerEvents="none">
                     <AnimatedSlideToggle
@@ -1960,6 +1984,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
               </FastPressable>
             </View> : null}
         </View>
+        {iosTabBarBottomClearance > 0 ? <View style={{ height: iosTabBarBottomClearance }} /> : null}
       </ScrollView>
 
       {/* Confirmation dialog asking the user to confirm signing out of the active account. */}

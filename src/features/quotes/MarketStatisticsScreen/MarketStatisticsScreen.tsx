@@ -57,6 +57,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { useMarketData } from '../../../query/websocket';
 import { useLiveQuoteSnapshot } from '../useLiveQuotes';
+import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { fmt } from '../../../utils/format';
@@ -321,12 +322,13 @@ export function MarketStatisticsInteractiveContent({
   // Active = the given flag, or "this screen is in front".
   const isScreenFocused = useIsFocused();
   const active = activeOverride ?? isScreenFocused;
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
 
   // Live price, instrument details from the server, and today's daily candle, all only while
   // active.
   // Subscribe to live tick data and read the Quotes live snapshot (which holds REST-repaired backend volume).
   const liveQuotes = useMarketData([symbol], active);
-  const liveSnapshot = useLiveQuoteSnapshot(symbol, active);
+  const liveSnapshot = useLiveQuoteSnapshot(symbol, active, Platform.OS === 'ios' ? 120 : 0);
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
   const { data: dailyRangeCandle = null } = useLatestDailyCandle(symbol, active);
 
@@ -560,7 +562,13 @@ export function MarketStatisticsInteractiveContent({
     <View style={styles.root}>
       {/* Top bar, below the status bar: back arrow, centered title, and an empty box that keeps the
           title centered. */}
-      <View style={[styles.headerContainer, { paddingTop: insets.top }]}>
+      <View
+        style={[
+          styles.headerContainer,
+          { paddingTop: insets.top },
+          Platform.OS === 'ios' && { paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
+      >
         <View style={styles.headerRow}>
           {/* Back button. Reacts on touch-down for speed, with a larger touch area. */}
           <Pressable
@@ -588,7 +596,14 @@ export function MarketStatisticsInteractiveContent({
       <ScrollView
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
-        style={styles.scrollView}
+        onScrollBeginDrag={iosScrollPauseHandlers.onScrollBeginDrag}
+        onScrollEndDrag={iosScrollPauseHandlers.onScrollEndDrag}
+        onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
+        onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
+        style={[
+          styles.scrollView,
+          Platform.OS === 'ios' && { paddingLeft: insets.left, paddingRight: insets.right },
+        ]}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 28 }]}
         showsVerticalScrollIndicator={false}
       >

@@ -33,14 +33,17 @@
 //     floating glass banner over any active screen.
 // ============================================================================
 
-// TanStack React Query focus controller, cache client class, notification scheduler, and React context provider.
-import { focusManager, notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+// TanStack React Query focus/online controllers, cache client class, notification scheduler, and React context provider.
+import { focusManager, notifyManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // React `PropsWithChildren` type for wrapper components and `useEffect` hook for lifecycle setup.
 import { PropsWithChildren, useEffect } from 'react';
 
 // React Native `AppState` (foreground/background detector) and `Platform` (`'ios' | 'android' | 'web'`).
 import { AppState, Platform } from 'react-native';
+
+// Network reachability listener so offline devices pause TanStack Query retry storms.
+import NetInfo from '@react-native-community/netinfo';
 
 // Root native view required by `react-native-gesture-handler` to capture and coordinate touch gestures in the UI.
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -60,13 +63,136 @@ import { PendingOrderEventBanner } from '../../ui/components/PendingOrderEventBa
 // Smooth frame-by-frame Android IME inset host (replaces legacy 1-frame adjustResize snap).
 import { AndroidKeyboardInsetHost } from '../../ui/components/AndroidKeyboardInsetHost';
 import { deferUntilAndroidKeyboardGlideSettled } from '../../ui/components/androidKeyboardGlideState';
+import { isIosScrollPaused, subscribeIosScrollPause } from '../../utils/iosScrollPauseState';
 
 // On Android and iOS, defer TanStack Query observer notifications across active
-// keyboard open/close glides so background REST polls (positions, orders,
-// account, candles) never trigger mid-glide Fabric ShadowTree commits.
+// keyboard open/close glides (and active iOS scroll deceleration) so background
+// REST polls (positions, orders, account, candles) never trigger mid-scroll or
+// mid-glide Fabric ShadowTree commits.
+const MAX_PENDING_IOS_SCROLL_QUERY_CALLBACKS = 128;
+const IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE = 12;
+let resetPendingIosScrollQueryCallbacks = () => {};
+
 if (Platform.OS === 'android' || Platform.OS === 'ios') {
+  const pendingIosScrollQueryCallbacks = new Set<() => void>();
+  let iosScrollQueryUnsubscribe: (() => void) | null = null;
+  let flushBatchTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushBatchRaf: number | null = null;
+
+  const clearFlushBatchTimer = () => {
+    if (flushBatchTimer !== null) {
+      clearTimeout(flushBatchTimer);
+      flushBatchTimer = null;
+    }
+    if (flushBatchRaf !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(flushBatchRaf);
+      }
+      flushBatchRaf = null;
+    }
+  };
+
+  const scheduleNextQueryBatchFrame = () => {
+    if (flushBatchRaf !== null || flushBatchTimer !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      flushBatchRaf = requestAnimationFrame(() => {
+        flushBatchRaf = null;
+        drainNextIosScrollQueryBatch();
+      });
+    } else {
+      flushBatchTimer = setTimeout(drainNextIosScrollQueryBatch, 16);
+    }
+  };
+
+  const drainNextIosScrollQueryBatch = () => {
+    flushBatchTimer = null;
+    flushBatchRaf = null;
+    if (pendingIosScrollQueryCallbacks.size === 0 || isIosScrollPaused()) {
+      return;
+    }
+    const batch: Array<() => void> = [];
+    for (const cb of pendingIosScrollQueryCallbacks) {
+      pendingIosScrollQueryCallbacks.delete(cb);
+      batch.push(cb);
+      if (batch.length >= IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE) {
+        break;
+      }
+    }
+    batch.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // Isolate observer callback errors so remaining notifications still flush.
+      }
+    });
+    if (pendingIosScrollQueryCallbacks.size > 0 && !isIosScrollPaused()) {
+      // Yield a real display frame between query chunks so post-scroll settle
+      // never causes a multi-chunk thundering-herd hitch on iPhone.
+      scheduleNextQueryBatchFrame();
+    }
+  };
+
+  const flushIosScrollQueryCallbacks = () => {
+    if (pendingIosScrollQueryCallbacks.size === 0 || isIosScrollPaused()) {
+      return;
+    }
+    // Stagger query observer flushing 1 frame behind live-quote row commits
+    // so scroll-end settle stays smooth across 60/120Hz frames.
+    if (flushBatchTimer === null && flushBatchRaf === null) {
+      flushBatchTimer = setTimeout(() => {
+        flushBatchTimer = null;
+        scheduleNextQueryBatchFrame();
+      }, 24);
+    }
+  };
+
+  resetPendingIosScrollQueryCallbacks = () => {
+    clearFlushBatchTimer();
+    pendingIosScrollQueryCallbacks.clear();
+    if (iosScrollQueryUnsubscribe) {
+      iosScrollQueryUnsubscribe();
+      iosScrollQueryUnsubscribe = null;
+    }
+  };
+
   notifyManager.setScheduler((callback) => {
     if (deferUntilAndroidKeyboardGlideSettled(callback)) {
+      return;
+    }
+    if (isIosScrollPaused()) {
+      // Keep the deferred callback set strictly bounded by draining an oldest chunk if saturated.
+      if (
+        !pendingIosScrollQueryCallbacks.has(callback) &&
+        pendingIosScrollQueryCallbacks.size >= MAX_PENDING_IOS_SCROLL_QUERY_CALLBACKS
+      ) {
+        const overflow: Array<() => void> = [];
+        for (const oldest of pendingIosScrollQueryCallbacks) {
+          pendingIosScrollQueryCallbacks.delete(oldest);
+          overflow.push(oldest);
+          if (overflow.length >= IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE) {
+            break;
+          }
+        }
+        setTimeout(() => {
+          overflow.forEach((cb) => {
+            try {
+              cb();
+            } catch {
+              // Isolate observer callback errors.
+            }
+          });
+        }, 0);
+      }
+      pendingIosScrollQueryCallbacks.add(callback);
+      if (!iosScrollQueryUnsubscribe) {
+        iosScrollQueryUnsubscribe = subscribeIosScrollPause((paused) => {
+          if (!paused) {
+            iosScrollQueryUnsubscribe?.();
+            iosScrollQueryUnsubscribe = null;
+            flushIosScrollQueryCallbacks();
+          }
+        });
+      }
       return;
     }
     setTimeout(callback, 0);
@@ -152,8 +278,74 @@ export function AppProviders({ children }: PropsWithChildren) {
     // Connect native foreground/background transitions to React Query's `focusManager`.
     const unbindQueryFocus = bindNativeQueryFocus(Platform.OS, AppState, focusManager);
 
-    // Clean up both native listeners when the root provider unmounts.
-    return () => { unbindInteractions(); unbindQueryFocus(); };
+    // Connect native network reachability to React Query's `onlineManager` so offline
+    // devices pause background retry storms until connectivity returns.
+    let unbindOnlineManager = () => {};
+    if (Platform.OS !== 'web') {
+      let disposedOnline = false;
+      onlineManager.setEventListener((setOnline) => {
+        const unsubscribeNetInfo = NetInfo.addEventListener((state) => {
+          if (!disposedOnline) {
+            setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
+          }
+        });
+        void NetInfo.fetch()
+          .then((state) => {
+            if (!disposedOnline) {
+              setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
+            }
+          })
+          .catch(() => {
+            // Keep default online state if initial NetInfo probe fails.
+          });
+        return () => {
+          disposedOnline = true;
+          unsubscribeNetInfo();
+        };
+      });
+      unbindOnlineManager = () => {
+        disposedOnline = true;
+        onlineManager.setEventListener(() => undefined);
+      };
+    }
+
+    // On iOS, proactively shed inactive candle/history query caches when the OS
+    // raises a memory warning so Jetsam is far less likely to terminate the app.
+    const memoryWarningSubscription = Platform.OS === 'ios'
+      ? AppState.addEventListener('memoryWarning', () => {
+        try {
+          appQueryClient.removeQueries({
+            type: 'inactive',
+            predicate: (query) => {
+              const head = query.queryKey[0];
+              return (
+                head === 'candles' ||
+                head === 'deals' ||
+                head === 'accountDeals' ||
+                head === 'positionHistory' ||
+                head === 'ordersByLogin' ||
+                head === 'accountOrders' ||
+                head === 'equityHistory' ||
+                head === 'transactions' ||
+                head === 'history' ||
+                head === 'orders'
+              );
+            },
+          });
+        } catch {
+          // Best-effort memory trimming must never throw.
+        }
+      })
+      : null;
+
+    // Clean up native listeners and any queued scroll query callbacks when unmounting.
+    return () => {
+      unbindInteractions();
+      unbindQueryFocus();
+      unbindOnlineManager();
+      memoryWarningSubscription?.remove();
+      resetPendingIosScrollQueryCallbacks();
+    };
   }, []);
 
   return (

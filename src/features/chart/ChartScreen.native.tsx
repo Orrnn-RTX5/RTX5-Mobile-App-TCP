@@ -112,6 +112,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useLatchedFlag } from '../../hooks/useLatchedFlag';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
+import { useAppForeground } from '../../hooks/useAppForeground';
+import { beginIosScrollPause, endIosScrollPause, isIosScrollPaused } from '../../utils/iosScrollPauseState';
 import { useChartSurfaceStartupBoot } from './useChartSurfaceStartupBoot';
 
 // Chart menus: the round menu that opens when you tap the chart, and the timeframe picker (M1, M5,
@@ -133,6 +135,10 @@ import {
 import {
   ChartDrawingToolsSidebar,
 } from './components/ChartDrawingToolsFeature';
+import {
+  ChartDrawingSelectionBar,
+  type ChartDrawingSelectionPanel,
+} from './components/ChartDrawingSelectionBar';
 import {
   createDrawingQuickActionsSheetActions,
   createDrawingToolsActionSheetActions,
@@ -336,7 +342,7 @@ import { hasProtectedPositionsMutation } from '../../state/positionsMutationBarr
 // Lightweight Charts library. The app and the page talk by sending messages to each other (the
 // "bridge"). Next come the live quote (price) hooks. A quote has a bid (sell price) and an ask
 // (buy price); the gap between them is the spread.
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewProps } from 'react-native-webview';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../query/websocket';
 import {
   getCurrentLiveQuoteSnapshot,
@@ -498,6 +504,7 @@ import {
   resolveChartTradeSheetHeaderLift,
   resolveChartTradeSheetMaxHeight,
   resolveChartTradeSheetPortalHostHeight,
+  resolveIosChartTradeSheetCollapsedBottomInset,
   resolveChartTradeSheetTopInset,
   resolveChartTradeSheetHostHeight,
   resolveFooterLotCommitDraft as resolveFooterLotCommitDraftValue,
@@ -628,6 +635,7 @@ import {
   subscribeChartProtectionDraftSubmission,
   type ChartProtectionDraftExecutionEvent,
 } from './chartProtectionDraftLifecycle';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Quotes own Bid/Ask display and execution eligibility; candles independently
 // own O/H/L/C. Never substitute a candle close for a missing quote side.
@@ -659,6 +667,20 @@ const getSentimentForSymbol = (symbol: string) => {
 
 // What the chart WebView loads: the built-in chart HTML, with no real web address.
 const CHART_SOURCE = { html: CH_HTML, baseUrl: 'about:blank' };
+
+// Strictly iOS WKWebView props. Passing a string `dataDetectorTypes` prop on Android
+// Fabric crashes `RNCWebViewManagerDelegate.setProperty` with a fatal
+// `ClassCastException: java.lang.String cannot be cast to com.facebook.react.bridge.ReadableArray`
+// because `WebView.android.js` forwards unknown props straight to `RNCWebView` without
+// normalizing strings into arrays like `WebView.ios.tsx` does.
+const IOS_ONLY_CHART_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
+  Platform.OS === 'ios'
+    ? {
+        allowsLinkPreview: false,
+        textInteractionEnabled: false,
+        dataDetectorTypes: ['none'],
+      }
+    : undefined;
 
 // One shared scheduler that refreshes account data after a trade. Several trades close together
 // cause only one refresh, deferred while additional orders in the same burst are still running.
@@ -1184,6 +1206,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // callbacks and timers read "is the chart focused" right now. It is kept up to date further down
   // in this component.
   const isScreenFocusedRef = useRef(isScreenFocused);
+  const isAppForeground = useAppForeground();
+  const isAppForegroundRef = useRef(isAppForeground);
+  isAppForegroundRef.current = isAppForeground;
 
   // True when the chart is visible and live work (queries, quotes, polling) may run. It turns on
   // one animation frame after the Chart tab becomes active and off at once when it leaves.
@@ -1245,15 +1270,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Fetch positions on mount AND poll every 10s so new trades always appear
   // on the chart even if the account WebSocket misses an event.
   useEffect(() => {
-    if (!chartRuntimeActive || !accountLogin) return;
+    if (!chartRuntimeActive || !isAppForeground || !accountLogin) return;
     refreshPositions(String(accountLogin));
     const interval = setInterval(() => {
-      if (isAndroidKeyboardGlidePaused()) return;
+      if (!isAppForegroundRef.current || isAndroidKeyboardGlidePaused()) return;
       refreshPositions(String(accountLogin));
-    }, 2000);
+    }, 10000);
 
     return () => clearInterval(interval);
-  }, [accountLogin, chartRuntimeActive, refreshPositions]);
+  }, [accountLogin, chartRuntimeActive, isAppForeground, refreshPositions]);
 
   // Build the style sheet for the current theme.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
@@ -2447,9 +2472,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     feedback: TradeFeedbackState,
     suppressConfirmedReceipt = false,
   ) => {
-    // Errors always show the popup.
+    // Errors only open the popup when not already represented by an inline receipt row.
     if (feedback.type !== 'success') {
-      setTradeFeedback(feedback);
+      if (!suppressConfirmedReceipt) {
+        setTradeFeedback(feedback);
+      }
       return;
     }
 
@@ -2669,11 +2696,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
-    // A confirmed one-click fill is already represented by its exact stack
-    // row. Rejections and incomplete broker evidence retain the detailed modal.
+    // Confirmed fills ("done" in blue) and failed orders ("order failed" in red) are
+    // already represented by their exact stack row without opening a blocking modal.
     handleChartTradeExecutionResult(
       event.feedback,
-      event.status === 'confirmed',
+      event.status === 'confirmed' || event.status === 'failed',
     );
   }, [chartTradeReceiptStackController, handleChartTradeExecutionResult]);
 
@@ -2700,20 +2727,24 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Safe area sizes and the screen size.
   const safeInsets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight, fontScale } = useWindowDimensions();
+  const [compactHeaderActionsViewportWidth, setCompactHeaderActionsViewportWidth] = useState(0);
 
   // While the trade sheet is open for a pending order, check the price age every second. A price
   // can get old without any new redraw, so this keeps the "can place order" state correct.
   useEffect(() => {
-    if (!chartRuntimeActive || !showChartTradeSheet || !isPendingChartOrderType(chartTradeOrderType)) {
+    if (!chartRuntimeActive || !isAppForeground || !showChartTradeSheet || !isPendingChartOrderType(chartTradeOrderType)) {
       return;
     }
 
     // Quote/feed health can become stale without another render. Re-evaluate
     // the visible pending-order gate while the sheet is open; submission still
     // performs its own synchronous press-time check below.
-    const timer = setInterval(() => refreshChartPendingQuoteGuard((revision) => revision + 1), 1_000);
+    const timer = setInterval(() => {
+      if (!isAppForegroundRef.current) return;
+      refreshChartPendingQuoteGuard((revision) => revision + 1);
+    }, 1_000);
     return () => clearInterval(timer);
-  }, [chartRuntimeActive, chartTradeOrderType, showChartTradeSheet]);
+  }, [chartRuntimeActive, chartTradeOrderType, isAppForeground, showChartTradeSheet]);
 
   // Is the live price fresh enough to place a pending order? If not, use 0 for bid and ask, which
   // keeps the pending order button blocked.
@@ -2963,11 +2994,16 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // pinned chrome. The normal compact state replaces exactly the app-menu
   // area beneath the Sell/Lot/Buy divider.
   const chartTradeSheetFullChromeMinimumHeight = 186;
+  const chartTradeSheetIosCollapsedBottomInset =
+    Platform.OS === 'ios'
+      ? resolveIosChartTradeSheetCollapsedBottomInset(safeInsets.bottom)
+      : 0;
   const chartTradeSheetCollapsedHeight = resolveChartTradeSheetCollapsedHeight({
     bottomTabBarHeight: chartBottomTabBarHeight,
     safeAreaBottom: safeInsets.bottom,
     portalEnabled: chartTradeSheetPortalEnabled,
     nonPortalHeight: chartTradeSheetFullChromeMinimumHeight,
+    platform: Platform.OS,
   });
 
   // Top padding for the full-screen toolbar and for the normal chart header (below the notch).
@@ -3071,6 +3107,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     bottomTabBarHeight: chartBottomTabBarHeight,
     safeAreaBottom: safeInsets.bottom,
     portalEnabled: chartTradeSheetPortalEnabled,
+    platform: Platform.OS,
   });
 
   // Extra lift for the sheet header. The helper returns 0 today; the top inset already reserves
@@ -3293,6 +3330,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // (about 100 ms each on a phone), which also held back the tap menu. The ref changes
   // synchronously so duplicate native and WebView touch messages can be coalesced.
   const chartViewportTouchActiveRef = useRef(false);
+  const chartTouchScrollPauseHeldRef = useRef(false);
+  const chartTradeLineDragActiveRef = useRef(false);
 
   // A drawing tool or command chosen on another screen, waiting to be applied here.
   const pendingChartDrawingTool = useUIState((s) => s.pendingChartDrawingTool);
@@ -3469,6 +3508,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartViewportTouchFailsafeTimerRef.current = setTimeout(() => {
       chartViewportTouchFailsafeTimerRef.current = null;
       chartViewportTouchActiveRef.current = false;
+      chartTradeLineDragActiveRef.current = false;
+      if (chartTouchScrollPauseHeldRef.current) {
+        chartTouchScrollPauseHeldRef.current = false;
+        endIosScrollPause(50);
+      }
     }, CHART_VIEWPORT_TOUCH_FAILSAFE_MS);
 
     // The user was busy with the lot field or picker: this tap only closes it, so block the tap
@@ -3490,8 +3534,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
     }
 
-    // Mark the touch as active.
+    // Mark the touch as active and engage iOS scroll-pause so background
+    // React Query, Zustand stores, and ping timers yield the JS thread during pan/pinch.
     chartViewportTouchActiveRef.current = true;
+    if (Platform.OS === 'ios' && !chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = true;
+      beginIosScrollPause();
+    }
   }, [dismissAndroidFooterLotSmoothly, footerLotEditorFocused, footerLotEditorOpening, footerLotPickerMode, showChartTradeSheet]);
 
   // The finger left the chart.
@@ -3512,10 +3561,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartViewportTouchFailsafeTimerRef.current = null;
     }
 
-    // Clear the touch state on the next frame.
+    // Clear the touch state on the next frame and flush any live tick deferred during iOS scroll.
     chartViewportTouchActiveRef.current = false;
+    chartTradeLineDragActiveRef.current = false;
+    if (chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = false;
+      endIosScrollPause(50);
+    }
     chartViewportTouchReleaseFrameRef.current = requestAnimationFrame(() => {
       chartViewportTouchReleaseFrameRef.current = null;
+      if (Platform.OS === 'ios') {
+        paintCanonicalLiveTickRef.current?.(false);
+      }
     });
   }, []);
 
@@ -3535,7 +3592,25 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     chartViewportTouchActiveRef.current = false;
+    if (chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = false;
+      endIosScrollPause(0);
+    }
   }, []);
+
+  // Guarantee iOS chart-touch scroll pause is always released if the Chart blurs or unmounts mid-gesture.
+  useEffect(() => {
+    if (!chartRuntimeActive && chartTouchScrollPauseHeldRef.current) {
+      chartTouchScrollPauseHeldRef.current = false;
+      endIosScrollPause(0);
+    }
+    return () => {
+      if (chartTouchScrollPauseHeldRef.current) {
+        chartTouchScrollPauseHeldRef.current = false;
+        endIosScrollPause(0);
+      }
+    };
+  }, [chartRuntimeActive]);
 
   // Copy the tap menu limits and chart frame into refs so callbacks can read the newest values.
   useEffect(() => {
@@ -4279,6 +4354,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       : null),
     [chartDrawingRecords, selectedDrawingId],
   );
+
+  const [drawingSelectionPanelRequest, setDrawingSelectionPanelRequest] = useState<{
+    panel: ChartDrawingSelectionPanel;
+    version: number;
+  }>({ panel: 'none', version: 0 });
 
   const hasHiddenChartDrawings = useMemo(
     () => chartDrawingRecords.some((record) => record.hidden),
@@ -5311,21 +5391,98 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Removes the selection.
   const handleDeselectDrawing = useCallback(() => {
     closeChartTapMenu();
+    setSelectedDrawingId(null);
     injectChartScript('clearDrawingSelection();');
   }, [closeChartTapMenu, injectChartScript]);
 
-  // Opens a small menu for one drawing (title = the drawing's name): delete, deselect, hide, lock
-  // or unlock.
+  // Updates an existing drawing in place inside the WebView (preserving selection & undo history)
+  // while keeping persisted storage in sync.
+  const handleUpdateSelectedDrawing = useCallback(
+    (drawingId: string, updated: PersistedChartDrawing) => {
+      if (!drawingId) return;
+      if (webViewRef.current) {
+        injectChartScript(
+          `if (typeof updateDrawingById === 'function') { updateDrawingById(${JSON.stringify(drawingId)}, ${JSON.stringify(updated)}); }`,
+        );
+        return;
+      }
+
+      const nextList = drawingRecordsRef.current.map((item) =>
+        item.id === drawingId ? updated : item,
+      );
+      setChartDrawingRecordsForSymbol(chartSymbol, nextList);
+    },
+    [chartSymbol, injectChartScript, setChartDrawingRecordsForSymbol],
+  );
+
+  // Duplicates the currently selected drawing cleanly on the chart.
+  const handleDuplicateSelectedDrawing = useCallback(() => {
+    closeChartTapMenu();
+    injectChartScript(
+      'if (typeof duplicateSelectedDrawing === "function") { duplicateSelectedDrawing(); }',
+    );
+  }, [closeChartTapMenu, injectChartScript]);
+
+  // Opens the text editor modal for a selected Text, Text Level, or Sticker drawing.
+  const handleEditSelectedDrawingText = useCallback(
+    (drawing: PersistedChartDrawing) => {
+      closeChartTapMenu();
+      setTextLevelEditRequest({
+        recordId: drawing.id,
+        text:
+          drawing.text
+          || (drawing.kind === 'smiley'
+            ? '😊'
+            : drawing.kind === 'text'
+              ? 'Text'
+              : 'Level'),
+      });
+    },
+    [closeChartTapMenu],
+  );
+
+  // Opens the appropriate quick-edit drawer on the floating selection bar.
+  const handleRequestDrawingPropertiesPanel = useCallback(
+    (drawing?: PersistedChartDrawing | null) => {
+      closeChartTapMenu();
+      const target = drawing ?? selectedDrawingRecord;
+      const panel: ChartDrawingSelectionPanel =
+        target && (target.kind === 'prediction' || target.kind === 'shortPosition')
+          ? 'position'
+          : 'style';
+      setDrawingSelectionPanelRequest((previous) => ({
+        panel,
+        version: previous.version + 1,
+      }));
+    },
+    [closeChartTapMenu, selectedDrawingRecord],
+  );
+
+  // Opens a small menu for one drawing (title = the drawing's name): edit properties/text,
+  // duplicate, lock/unlock, hide, deselect, or delete.
   // Compact per-drawing menu the engine requests when the user double-taps a
   // drawing on the chart. Dismissing it keeps the drawing unchanged.
   const openSelectedDrawingActionSheet = useCallback(
     (request: { label: string; locked: boolean }) => {
+      const canEditText =
+        selectedDrawingRecord !== null
+        && (
+          selectedDrawingRecord.kind === 'text'
+          || selectedDrawingRecord.kind === 'textLevel'
+          || selectedDrawingRecord.kind === 'smiley'
+        );
+
       // Build the menu items. Each one first closes the menu, then runs its action.
       const actions = dismissBeforeDrawingToolsSelection(
         createSelectedDrawingActionSheetActions({
           dangerIconColor: T.trading.sell.primary,
           iconColor: TEXT_MUTED,
           locked: request.locked,
+          onEditProperties: () => handleRequestDrawingPropertiesPanel(selectedDrawingRecord),
+          onEditText: canEditText && selectedDrawingRecord
+            ? () => handleEditSelectedDrawingText(selectedDrawingRecord)
+            : undefined,
+          onDuplicate: handleDuplicateSelectedDrawing,
           onDelete: handleDeleteSelectedDrawing,
           onDeselect: handleDeselectDrawing,
           onHide: handleHideSelectedDrawing,
@@ -5355,9 +5512,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       closeChartTapMenu,
       handleDeleteSelectedDrawing,
       handleDeselectDrawing,
+      handleDuplicateSelectedDrawing,
+      handleEditSelectedDrawingText,
       handleHideSelectedDrawing,
+      handleRequestDrawingPropertiesPanel,
       hideChartActionSheet,
       injectChartScript,
+      selectedDrawingRecord,
       showChartActionSheet,
     ],
   );
@@ -5463,12 +5624,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (
       !chartWindowSplitModeRef.current
       && hasChartDrawings
+      && !selectedDrawingId
       && openedAt !== null
       && Date.now() - openedAt <= 450
     ) {
       openDrawingQuickActionsSheet();
     }
-  }, [closeChartTapMenu, hasChartDrawings, openDrawingQuickActionsSheet]);
+  }, [closeChartTapMenu, hasChartDrawings, openDrawingQuickActionsSheet, selectedDrawingId]);
 
   // Locks or unlocks moving the chart up and down.
   const handleToggleVerticalScrollingLock = () => {
@@ -5476,6 +5638,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const next = !isVerticalScrollingLocked;
     setChartVerticalScrollingLocked(next);
     injectChartScript(`setVerticalScrollingLocked(${next});`);
+    if (!next && isChartAutoScaleEnabled) {
+      setChartAutoScaleEnabled(false);
+      injectChartScript('setChartAutoScaleEnabled(false);');
+    }
   };
 
   // Asks the chart page to scroll to the newest candle.
@@ -7001,7 +7167,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         // Cleanup/unmount must not resurrect a receipt from an old chart.
         if (!chartTradeReceiptStackController.getSnapshot().some(row => row.queueId === receipt.queueId)) return;
         chartTradeReceiptStackController.applyEvent({ ...receipt, status, feedback });
-        handleChartTradeResult(feedback, status === 'placed');
+        handleChartTradeResult(feedback, status === 'placed' || status === 'failed');
       };
 
       // Send the order now, during the tap, then show the receipt and the busy state.
@@ -8581,9 +8747,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         return true;
       }
 
-      // Drag started: close direct SL/TP mode and the tap menu, and select this position in the
-      // trade sheet.
-      if (msg?.phase === 'start') {
+      const phase = msg?.phase;
+      const dragPreviewKey = buildChartPositionStopDragKey(
+        target.positionId,
+        target.kind,
+      );
+      const oppositeKind: 'sl' | 'tp' = target.kind === 'sl' ? 'tp' : 'sl';
+      const oppositePreviewKey = buildChartPositionStopDragKey(
+        target.positionId,
+        oppositeKind,
+      );
+
+      // Drag started: close direct SL/TP mode and the tap menu, release iOS scroll-pause so live
+      // Bid/Ask ticks keep streaming during SL/TP drag (matching Android), and select this position.
+      if (phase === 'start') {
+        chartTradeLineDragActiveRef.current = true;
+        if (Platform.OS === 'ios' && chartTouchScrollPauseHeldRef.current) {
+          chartTouchScrollPauseHeldRef.current = false;
+          endIosScrollPause(0);
+        }
+        if (Object.prototype.hasOwnProperty.call(chartPositionStopPreviewValuesRef.current, oppositePreviewKey)) {
+          clearChartPositionStopDragPreview(oppositePreviewKey);
+        }
         clearChartDirectProtectionDraft();
         closeChartTapMenu();
         if (selectedChartPositionTicket !== target.positionId) {
@@ -8591,18 +8776,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
       }
 
-      const phase = msg?.phase;
-
       // Drag cancelled: drop the preview and snap the WebView line back.
       if (phase === 'cancel') {
-        const cancelKey = buildChartPositionStopDragKey(target.positionId, target.kind);
-        clearChartPositionStopDragPreview(cancelKey);
-        revertChartPositionStopOverlayInWebView(cancelKey);
+        clearChartPositionStopDragPreview(dragPreviewKey);
+        revertChartPositionStopOverlayInWebView(dragPreviewKey);
+        if (Object.keys(chartPositionStopPreviewValuesRef.current).length === 0) {
+          chartTradeLineDragActiveRef.current = false;
+        }
         return true;
       }
 
       // Unknown phase: ignore.
       if (phase !== 'start' && phase !== 'move' && phase !== 'end') {
+        return true;
+      }
+
+      // Ignore a stale in-flight 'move' whose dragKey was already cancelled/flipped to the
+      // opposite SL/TP side (prevents async bridge latency on iOS from showing both SL & TP).
+      if (
+        phase === 'move' &&
+        !Object.prototype.hasOwnProperty.call(chartPositionStopPreviewValuesRef.current, dragPreviewKey)
+      ) {
         return true;
       }
 
@@ -8614,18 +8808,22 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       // Store the rounded price as the preview, so the line and label show it while dragging.
       const roundedNextPrice = roundTradePrice(nextPrice);
-      const dragPreviewKey = buildChartPositionStopDragKey(
-        target.positionId,
-        target.kind,
-      );
 
-      setChartPositionStopDragPreviews((current) => (
-        current[dragPreviewKey] === roundedNextPrice
-          ? current
-          : { ...current, [dragPreviewKey]: roundedNextPrice }
-      ));
+      setChartPositionStopDragPreviews((current) => {
+        const hasOpposite = Object.prototype.hasOwnProperty.call(current, oppositePreviewKey);
+        if (!hasOpposite && current[dragPreviewKey] === roundedNextPrice) {
+          return current;
+        }
+        const next = { ...current, [dragPreviewKey]: roundedNextPrice };
+        if (hasOpposite) {
+          delete next[oppositePreviewKey];
+        }
+        return next;
+      });
 
-      chartPositionStopPreviewValuesRef.current = { ...chartPositionStopPreviewValuesRef.current, [dragPreviewKey]: roundedNextPrice };
+      const nextPreviewMap = { ...chartPositionStopPreviewValuesRef.current, [dragPreviewKey]: roundedNextPrice };
+      delete nextPreviewMap[oppositePreviewKey];
+      chartPositionStopPreviewValuesRef.current = nextPreviewMap;
 
       // If the trade sheet shows this position, update its SL/TP field live as well.
       if (String(chartTradePositionStopTarget?.id) === target.positionId) {
@@ -8640,6 +8838,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
       // Finger lifted: send the new level to the server.
       if (phase === 'end') {
+        chartTradeLineDragActiveRef.current = false;
         commitChartPositionStopDrag(target, nextPrice);
       }
 
@@ -8805,6 +9004,21 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     ? false
     : isFloatingFooterTradeRowVisible;
 
+  // On iOS, when the portaled compact SL/TP & Pending Order sheet replaces the concealed
+  // floating Liquid Glass menubar with Home Indicator clearance, lift the inline Sell/Lot/Buy
+  // row by the exact height delta via GPU translateY (zero WebView reflow, zero overlap).
+  const iosTradeSheetFooterLift =
+    Platform.OS === 'ios' &&
+    showChartTradeSheet &&
+    chartTradeSheetPortalEnabled &&
+    !isChartExpanded
+      ? Math.max(0, chartTradeSheetCollapsedHeight - chartBottomTabBarHeight)
+      : 0;
+  const iosTradeSheetFooterLiftShared = useSharedValue(iosTradeSheetFooterLift);
+  useEffect(() => {
+    iosTradeSheetFooterLiftShared.value = iosTradeSheetFooterLift;
+  }, [iosTradeSheetFooterLift, iosTradeSheetFooterLiftShared]);
+
   // Bottom inline trade row style: pure transform-only GPU translateY on both
   // Android and iOS while the footer lot editor is active so SELL/LOT/BUY glides
   // locked 1-to-1 with the keyboard (and iOS Apply bar) across all 60/120Hz devices.
@@ -8821,13 +9035,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     if (Platform.OS === 'ios') {
-      const translateY =
+      const keyboardLift =
         androidFooterLotTranslateModeShared.value === 1
-          ? -Math.max(
+          ? Math.max(
             0,
             androidFooterLotKeyboardHeightShared.value - chartBottomTabBarHeightShared.value,
           )
           : 0;
+      const translateY = -Math.max(keyboardLift, iosTradeSheetFooterLiftShared.value);
 
       return {
         transform: [{ translateY }],
@@ -11616,7 +11831,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       background: { color: resolvedChartColors.background },
       textColor: resolvedChartColors.foreground,
       attributionLogo: false,
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
     },
 
     // The library's own grid is invisible; our own grid layer (custom colours below) draws it.
@@ -12106,16 +12321,58 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }, [cancelChartViewportRecovery, chartRuntimeActive, refreshShowOnChartSources, requestChartViewportRecovery]),
   );
 
-  // When the app comes back from the background and the chart is focused, do the same.
+  // When the app comes back from a real background suspension and the chart is focused, recover cleanly.
   useEffect(() => {
+    const trimIosWebViewMemory = () => {
+      if (Platform.OS !== 'ios') return;
+      const keepSig = chartDataContextSigRef.current;
+      const lru = paintedChartContextLruRef.current;
+      const kept = keepSig ? lru.get(keepSig) : undefined;
+      lru.clear();
+      if (keepSig && kept) {
+        lru.set(keepSig, kept);
+      }
+      try {
+        webViewRef.current?.injectJavaScript(`
+          if (typeof window.trimChartMemoryForBackground === 'function') {
+            window.trimChartMemoryForBackground();
+          }
+          true;
+        `);
+      } catch (_trimError) {}
+    };
+
+    let wasBackgrounded = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && isScreenFocused) {
+      if (Platform.OS === 'ios' && state === 'inactive') {
+        return;
+      }
+      if (state !== 'active') {
+        wasBackgrounded = true;
+        if (Platform.OS === 'ios' && state === 'background') {
+          trimIosWebViewMemory();
+        }
+        return;
+      }
+      if (!wasBackgrounded) {
+        return;
+      }
+      wasBackgrounded = false;
+      if (isScreenFocused) {
         refreshShowOnChartSources();
-        requestChartViewportRecovery(3);
+        requestChartViewportRecovery(Platform.OS === 'ios' ? 1 : 3);
+        paintCanonicalLiveTickRef.current?.(true);
       }
     });
 
-    return () => subscription.remove();
+    const memoryWarningSub = Platform.OS === 'ios'
+      ? AppState.addEventListener('memoryWarning', trimIosWebViewMemory)
+      : null;
+
+    return () => {
+      subscription.remove();
+      memoryWarningSub?.remove();
+    };
   }, [isScreenFocused, refreshShowOnChartSources, requestChartViewportRecovery]);
 
   // While the app is in the background its live prices are paused, so the candles of that time
@@ -12282,6 +12539,8 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
   }, [candlesAvailable]);
 
+  const lastBridgedDrawingControlSigRef = useRef('');
+
   // Sends all drawing and scroll settings to the chart page whenever one of them changes:
   // lock all, hide all, stay in drawing mode, magnet, vertical scroll lock, auto-scale, object
   // descriptions and the current drawing tool.
@@ -12307,6 +12566,28 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       && chartDrawingInputActive
       && isChartDrawingInputTool(bridgedTool);
 
+    const nextControlSig = [
+      chartReadyEpoch,
+      chartWindows.activePane.id,
+      chartSymbol,
+      chartTimeframe,
+      chartType,
+      chartLockAll,
+      chartHideAll,
+      stickyDrawingMode,
+      drawingMagnetMode,
+      isVerticalScrollingLocked,
+      isChartAutoScaleEnabled,
+      chartDisplay.showObjectDescriptions === true,
+      bridgedTool,
+      shouldStartDrawing,
+    ].join('|');
+
+    if (lastBridgedDrawingControlSigRef.current === nextControlSig) {
+      return;
+    }
+    lastBridgedDrawingControlSigRef.current = nextControlSig;
+
     // Call the matching functions in the chart page.
     injectChartScript(`
       window.__rtx5ChartWindowPaneId = ${JSON.stringify(chartWindows.activePane.id)};
@@ -12325,6 +12606,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartWindows.activePane.id,
     webViewReady,
     chartCanvasReady,
+    chartReadyEpoch,
     chartLockAll,
     chartHideAll,
     stickyDrawingMode,
@@ -12787,6 +13069,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Keep that time up to date when the tab focus or app state (foreground/background) changes.
   useEffect(() => {
     const syncChartVisibility = (appState: AppStateStatus) => {
+      if (Platform.OS === 'ios' && appState === 'inactive') {
+        return;
+      }
       const visible = isScreenFocused && appState === 'active';
       if (!visible) {
         chartVisibleSinceRef.current = null;
@@ -12998,12 +13283,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // A terminated native renderer cannot be reused. Recreate the WebView by
     // key, but never parse the large chart document behind another active tab
     // under the same memory pressure that killed it.
-    if (!isScreenFocused) {
+    if (!isScreenFocused || !isAppForegroundRef.current) {
       pendingChartWebViewRecoveryRef.current = true;
       return;
     }
 
-    // Chart visible: rebuild the WebView now.
+    // Chart visible and foregrounded: rebuild the WebView now.
     pendingChartWebViewRecoveryRef.current = false;
     setChartWebViewGeneration((generation) => generation + 1);
   }, [isScreenFocused, resetChartBridgeState]);
@@ -13068,7 +13353,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     // Same rule as above: rebuild only while the chart is visible.
     // Match native process-loss recovery: never allocate and parse a replacement
     // chart surface behind another active tab.
-    if (!isScreenFocusedRef.current) {
+    if (!isScreenFocusedRef.current || !isAppForegroundRef.current) {
       pendingChartWebViewRecoveryRef.current = true;
       return true;
     }
@@ -13079,15 +13364,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     return true;
   }, [resetChartBridgeState]);
 
-  // When the chart becomes visible again and a rebuild is waiting, do it now.
+  // When the chart becomes visible and foregrounded again and a rebuild is waiting, do it now.
   useEffect(() => {
-    if (!isScreenFocused || !pendingChartWebViewRecoveryRef.current) {
+    if (!isScreenFocused || !isAppForeground || !pendingChartWebViewRecoveryRef.current) {
       return;
     }
 
     pendingChartWebViewRecoveryRef.current = false;
     setChartWebViewGeneration((generation) => generation + 1);
-  }, [isScreenFocused]);
+  }, [isAppForeground, isScreenFocused]);
 
   // Each time new candles arrive, remember them (with the live candle) for this context. In debug
   // builds the counts are also logged.
@@ -13276,6 +13561,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
 
       lru.delete(oldestKey);
+    }
+    if (Platform.OS === 'ios') {
+      while (lru.size > 4) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
     }
   }, [chartWebViewGeneration, currentSig, displayDecimals, chartSymbol, chartTimeframe, chartMarketDataCacheNamespace]);
 
@@ -13591,7 +13883,7 @@ const chartTimeframePreloadReady =
   && lastPaintedChartDataContextSig === chartDataContextSig;
 
 useEffect(() => {
-  if (!chartTimeframePreloadReady) {
+  if (!chartTimeframePreloadReady || !isAppForeground) {
     return undefined;
   }
 
@@ -13606,6 +13898,11 @@ useEffect(() => {
     .filter((timeframe, index, list) => (
       Boolean(timeframe) && timeframe !== currentTimeframe && list.indexOf(timeframe) === index
     ));
+  // On iOS, cap eager background timeframe preloading to 2 adjacent timeframes
+  // so WKWebView WebContent RAM stays well below Jetsam pressure thresholds.
+  if (Platform.OS === 'ios' && queue.length > 2) {
+    queue.length = 2;
+  }
 
   let cancelled = false;
   let cancelScheduled: (() => void) | null = null;
@@ -13616,6 +13913,7 @@ useEffect(() => {
     && chartWebViewGenerationRef.current === generation
     && chartVisualShellSigRef.current === visualShellSig
     && chartInitializedRef.current
+    && isAppForegroundRef.current
     && Boolean(webViewRef.current)
   );
 
@@ -13645,6 +13943,13 @@ useEffect(() => {
       const oldestKey = lru.keys().next().value as string | undefined;
       if (!oldestKey) break;
       lru.delete(oldestKey);
+    }
+    if (Platform.OS === 'ios') {
+      while (lru.size > 4) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
     }
   };
 
@@ -13704,6 +14009,7 @@ useEffect(() => {
   chartWebViewGeneration,
   currentSig,
   displayDecimals,
+  isAppForeground,
 ]);
 
 // Handles the WebView's "context activated" answer to a warm switch.
@@ -13975,6 +14281,7 @@ useEffect(() => {
   // Send the active/paused flag to the WebView; do nothing after cleanup.
   const syncRuntime = (state: AppStateStatus) => {
     if (disposed) return;
+    if (Platform.OS === 'ios' && state === 'inactive') return;
     const active = chartRuntimeActive && (state == null || state === 'active');
     try {
       webView.injectJavaScript(`
@@ -14173,6 +14480,7 @@ useEffect(() => {
   // (logged out) needs no session.
   if (
     !marketDemandAllowed ||
+    !chartRuntimeActive ||
     !chartSurfaceReady ||
     (!isPublicDemoMarket && (!isLoggedIn || !activeChartSessionCacheNamespace))
   ) {
@@ -14225,6 +14533,11 @@ useEffect(() => {
   // true it also paints when the candles did not change (for example after returning to the
   // screen).
   const paintCanonicalLiveTick = (allowUnchangedSnapshot = false) => {
+    // Never pile up injectJavaScript IPC calls into a suspended background WebView.
+    if (!isAppForegroundRef.current) {
+      return;
+    }
+
     // Read the current candles from the main candle store and the newest checked live price.
     const canonicalCandles = readRenderableCanonicalCandles();
     const hasCanonicalHistoryCandles = resolveHasCanonicalHistoryCandles();
@@ -14487,14 +14800,21 @@ useEffect(() => {
     }
   };
 
+  let lastIosCanonicalLivePaintAt = 0;
+
   // Runs the planned paint now (called by the next frame or by the backup timer, whichever is
   // first).
   const flushCanonicalLivePaint = () => {
     cancelLivePaintSchedule();
     if (disposed || !livePaintPending) return;
+    if (Platform.OS === 'ios' && isIosScrollPaused() && !chartTradeLineDragActiveRef.current) {
+      livePaintTimer = setTimeout(flushCanonicalLivePaint, 120);
+      return;
+    }
     const allowUnchangedSnapshot = pendingAllowUnchangedSnapshot;
     livePaintPending = false;
     pendingAllowUnchangedSnapshot = false;
+    lastIosCanonicalLivePaintAt = Date.now();
     paintCanonicalLiveTick(allowUnchangedSnapshot);
   };
 
@@ -14507,6 +14827,20 @@ useEffect(() => {
 
     // A paint is already planned; it will use the newest data anyway.
     if (livePaintFrame !== null || livePaintTimer !== null) return;
+
+    // On iOS, coalesce live tick WebView IPC during touch/scroll and cap resting
+    // WKWebView evaluateJavaScript cadence (~80ms) to prevent XPC saturation.
+    if (Platform.OS === 'ios') {
+      if (!chartTradeLineDragActiveRef.current && (chartViewportTouchActiveRef.current || isIosScrollPaused())) {
+        livePaintTimer = setTimeout(flushCanonicalLivePaint, 150);
+        return;
+      }
+      const elapsed = Date.now() - lastIosCanonicalLivePaintAt;
+      if (elapsed < 80) {
+        livePaintTimer = setTimeout(flushCanonicalLivePaint, 80 - elapsed);
+        return;
+      }
+    }
 
     // Backup timer, plus the normal next-frame request (requestAnimationFrame = run just before
     // the next screen frame).
@@ -14622,6 +14956,7 @@ useEffect(() => {
   chartHasHistoryCandles,
   chartDisplay.showLivePriceLine,
   chartReadyEpoch,
+  chartRuntimeActive,
   chartSurfaceReady,
   chartSymbol,
   chartTradeDisplayQuoteScopeKey,
@@ -14985,12 +15320,20 @@ useEffect(() => {
   shouldDeferOutgoingChartContextFullReplacement,
 ]);
 
-// Send the period separators again whenever they change or the chart was rebuilt.
+const lastInjectedPeriodSeparatorKeyRef = useRef('');
+
+// Send the period separators again only when their serialized signature or chart build changes.
 useEffect(() => {
   // WebView page not loaded yet.
   if (!webViewRef.current || !webViewReady) {
     return;
   }
+
+  const nextSeparatorKey = `${chartReadyEpoch}:${periodSeparatorPayloadSignature}`;
+  if (lastInjectedPeriodSeparatorKeyRef.current === nextSeparatorKey) {
+    return;
+  }
+  lastInjectedPeriodSeparatorKeyRef.current = nextSeparatorKey;
 
   try {
     webViewRef.current.injectJavaScript(`
@@ -15030,18 +15373,33 @@ useEffect(() => {
 // Recover both a missing CHART_READY and a lost data-paint acknowledgement.
 // A timeout may retry or rebuild the chart, but never reveal it by itself.
 useEffect(() => {
-  // Chart not in use (another screen is shown): stop the watchdog.
-  if (!chartRuntimeActive) {
-    if (watchdogRef.current) clearInterval(watchdogRef.current);
+  // Chart not in use or app is backgrounded: stop the watchdog so OS WebView suspension
+  // is never misclassified as a paint stall and never triggers a background WebView remount.
+  if (!chartRuntimeActive || !isAppForeground) {
+    if (watchdogRef.current) {
+      clearInterval(watchdogRef.current);
+      watchdogRef.current = null;
+    }
     return;
+  }
+
+  // Rebase any in-flight paint timer when returning to foreground so suspended OS time
+  // does not falsely count toward a paint-stall timeout, while keeping the token intact
+  // so CHART_DATA_PAINTED (or a retry) cleanly reveals the chart on iOS.
+  if (pendingChartDataPaintRef.current.token) {
+    pendingChartDataPaintRef.current = {
+      ...pendingChartDataPaintRef.current,
+      startedAt: Date.now(),
+      lastAckRetryAt: 0,
+    };
   }
 
   // Only one watchdog at a time.
   if (watchdogRef.current) clearInterval(watchdogRef.current);
 
   watchdogRef.current = setInterval(() => {
-    // WebView page not loaded yet: its own "ready" message starts the chart.
-    if (!webViewReady) {
+    // WebView page not loaded yet or app just entered background: skip tick.
+    if (!webViewReady || !isAppForegroundRef.current) {
       return;
     }
 
@@ -15128,6 +15486,7 @@ useEffect(() => {
   };
 }, [
   chartRuntimeActive,
+  isAppForeground,
   chartWebViewGeneration,
   recoverChartWebViewAfterPaintStall,
   webViewReady,
@@ -15537,8 +15896,19 @@ const overlayPriceLines = useMemo(
       };
     });
 
+    // Never render a duplicate trade-sheet preview line for an SL/TP dragKey already
+    // represented by a position's live line or synthesized hold-drag preview.
+    const baseDragKeys = new Set(
+      combinedBasePriceLines
+        .map((line) => line.dragKey)
+        .filter((key): key is string => typeof key === 'string' && key.length > 0),
+    );
+    const dedupedScopedPreviewLines = scopedPreviewLines.filter(
+      (line) => !(line.dragKey && baseDragKeys.has(line.dragKey)),
+    );
+
     // Join all lines and sort them by price.
-    return [...combinedBasePriceLines, ...scopedPreviewLines]
+    return [...combinedBasePriceLines, ...dedupedScopedPreviewLines]
       .sort((left, right) => left.price - right.price);
   },
   [
@@ -15665,7 +16035,7 @@ const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiv
   const latestPositions = usePositionsState.getState().positions;
   const patches = buildChartOpenPositionLabelPatches({
     chartSymbol,
-    positions: latestPositions.length > 0 ? latestPositions : positions,
+    positions: latestPositions,
     colors: resolvedChartColors,
     sellColor: T.trading.sell.primary,
     liveBid: quote.bid,
@@ -15896,7 +16266,7 @@ useEffect(() => {
       }
     }
 
-    if (webViewReady && chartCanvasReady && webViewRef.current) {
+    if (webViewReady && chartCanvasReady && webViewRef.current && isAppForegroundRef.current) {
       try {
         webViewRef.current.injectJavaScript(`
           if (typeof removeClosedPositionOverlays === 'function') {
@@ -16151,8 +16521,8 @@ useEffect(() => {
 ]);
 
 useEffect(() => {
-  // Chart not in use or not ready yet.
-  if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current) {
+  // Chart not in use, backgrounded, or not ready yet.
+  if (!chartRuntimeActive || !isAppForeground || !webViewReady || !chartCanvasReady || !webViewRef.current) {
     return;
   }
 
@@ -16193,7 +16563,11 @@ useEffect(() => {
     // example after a reload of its page).
     // Self-heal only on geometry path (not on every P/L tick).
     return setInterval(() => {
-      if (!webViewRef.current) {
+      if (
+        !webViewRef.current
+        || !isAppForegroundRef.current
+        || (Platform.OS === 'ios' && chartViewportTouchActiveRef.current)
+      ) {
         return;
       }
 
@@ -16207,7 +16581,7 @@ useEffect(() => {
           }
           true;
         `);
-    }, 5000);
+    }, Platform.OS === 'ios' ? 15000 : 5000);
   };
 
   // Diagnostics after the user changed a position's SL/TP: log once that the chart was redrawn
@@ -16292,6 +16666,7 @@ useEffect(() => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
 }, [
   chartRuntimeActive,
+  isAppForeground,
   overlayGeometrySignature,
   webViewReady,
   chartCanvasReady,
@@ -16309,8 +16684,8 @@ useEffect(() => {
 // Structural/fallback label sync. Live open-position P/L bypasses this
 // parent effect through ChartTradeOverlayLiveBridge at zero-delay cadence.
 useEffect(() => {
-  // Chart not in use or not ready yet.
-  if (!chartRuntimeActive || !webViewReady || !chartCanvasReady || !webViewRef.current) {
+  // Chart not in use, backgrounded, or not ready yet.
+  if (!chartRuntimeActive || !isAppForeground || !webViewReady || !chartCanvasReady || !webViewRef.current) {
     return;
   }
 
@@ -16433,6 +16808,45 @@ const renderChartTradeReceiptBar = (receipt: NonNullable<typeof chartTradeReceip
   </View>
 );
 
+// Keep the exact Android-style horizontally scrollable 44pt toolbar buttons, while calibrating
+// the uniform columnGap to the measured viewport width so an exact whole number of icons is
+// visible at rest (zero icons half-cut at the right edge on any iPhone or Android screen) and
+// scrolling horizontally smoothly reveals the remaining options.
+const COMPACT_HEADER_TOOLBAR_SLOT_COUNT = 7;
+const COMPACT_HEADER_TOOLBAR_SLOT_WIDTH = 44;
+const COMPACT_HEADER_TOOLBAR_PAD_LEFT = 6;
+const COMPACT_HEADER_TOOLBAR_PAD_RIGHT = 14;
+const COMPACT_HEADER_TOOLBAR_DEFAULT_GAP = 10;
+const COMPACT_HEADER_TOOLBAR_MIN_GAP = 8;
+const compactHeaderEffectiveViewportWidth =
+  compactHeaderActionsViewportWidth > 0
+    ? compactHeaderActionsViewportWidth
+    : Math.max(0, screenWidth - safeInsets.left - safeInsets.right - 148);
+const compactHeaderAllIconsNaturalWidth =
+  COMPACT_HEADER_TOOLBAR_PAD_LEFT +
+  COMPACT_HEADER_TOOLBAR_SLOT_COUNT * COMPACT_HEADER_TOOLBAR_SLOT_WIDTH +
+  (COMPACT_HEADER_TOOLBAR_SLOT_COUNT - 1) * COMPACT_HEADER_TOOLBAR_DEFAULT_GAP +
+  COMPACT_HEADER_TOOLBAR_PAD_RIGHT;
+const compactHeaderColumnGap = (() => {
+  if (
+    compactHeaderEffectiveViewportWidth <= 0 ||
+    compactHeaderEffectiveViewportWidth >= compactHeaderAllIconsNaturalWidth
+  ) {
+    return COMPACT_HEADER_TOOLBAR_DEFAULT_GAP;
+  }
+  const minStride = COMPACT_HEADER_TOOLBAR_SLOT_WIDTH + COMPACT_HEADER_TOOLBAR_MIN_GAP;
+  const visibleWholeSlots = Math.max(
+    1,
+    Math.min(
+      COMPACT_HEADER_TOOLBAR_SLOT_COUNT - 1,
+      Math.floor((compactHeaderEffectiveViewportWidth + 2 - COMPACT_HEADER_TOOLBAR_PAD_LEFT) / minStride),
+    ),
+  );
+  const wholeSlotStride = Math.ceil(
+    (compactHeaderEffectiveViewportWidth + 2 - COMPACT_HEADER_TOOLBAR_PAD_LEFT) / visibleWholeSlots,
+  );
+  return Math.max(COMPACT_HEADER_TOOLBAR_MIN_GAP, wholeSlotStride - COMPACT_HEADER_TOOLBAR_SLOT_WIDTH);
+})();
 // Toolbar buttons in the chart header: crosshair, timeframe, SL/TP, One-Click trading, drawing
 // tools and "more". Each tap goes through the chart-windows router, so with split windows it
 // acts on the selected pane.
@@ -16768,7 +17182,7 @@ const chartTradeOverlayLayer = (
       chartTradeSheetPortalVisible:
         isScreenFocused && chartTradeSheetPortalEnabled && showChartTradeSheet,
       chartTradeSheetPortalTop: chartTradeSheetHostTopOffset,
-      chartTradeSheetPortalBottom: Math.max(0, safeInsets.bottom),
+      chartTradeSheetPortalBottom: Platform.OS === 'ios' ? 0 : Math.max(0, safeInsets.bottom),
       showHiddenInlineTradeSheet: mountHiddenInlineTradeSheet,
 
       // Keep the normal Sell / lot / Buy footer visible under the open sheet when this layout
@@ -16783,6 +17197,7 @@ const chartTradeOverlayLayer = (
       chartTradeSheetAnimatedStyle,
       chartTradeSheetContentBottomPadding,
       chartTradeSheetBottomInset,
+      chartTradeSheetIosCollapsedBottomInset,
       showChartTradeSheetHeader,
       chartTradeCommentFocused,
       chartTradeSheetDragGesture,
@@ -17058,12 +17473,23 @@ return (
           style={{ marginLeft: 8, marginRight: 8 }}
         />
 
-        {/* The toolbar buttons can scroll sideways when the screen is too narrow. */}
+        {/* The toolbar buttons scroll sideways just like Android, with whole-icon spacing so no icon is cut off at the right edge. */}
         <ScrollView
           horizontal
           style={styles.compactHeaderActionsViewport}
-          contentContainerStyle={styles.compactHeaderActionsContent}
+          contentContainerStyle={[
+            styles.compactHeaderActionsContent,
+            { columnGap: compactHeaderColumnGap },
+          ]}
           showsHorizontalScrollIndicator={false}
+          bounces={false}
+          canCancelContentTouches={Platform.OS === 'ios'}
+          onLayout={(event) => {
+            const nextWidth = Math.max(0, Math.floor(event.nativeEvent.layout.width));
+            if (nextWidth > 0) {
+              setCompactHeaderActionsViewportWidth((current) => (current === nextWidth ? current : nextWidth));
+            }
+          }}
 
           // Taps work even while the keyboard is open.
           keyboardShouldPersistTaps="always"
@@ -17153,6 +17579,7 @@ return (
         // Only the WebView chart handles pan/zoom; enabling this parent between
         // touches lets it scroll the entire layout before the bridge responds.
         canCancelContentTouches={false}
+        {...(Platform.OS === 'ios' ? ({ delaysContentTouches: false } as object) : undefined)}
         ref={chartScrollRef}
         style={styles.card}
         contentContainerStyle={[
@@ -17483,8 +17910,8 @@ return (
                           numberOfLines={1}
                           style={{
                             color: resolvedChartColors.foreground,
-                            fontSize: 12,
-                            fontWeight: '500',
+                            fontSize: FONT_SIZE.sm,
+                            fontWeight: FONT_WEIGHT.regular,
                             textAlign: 'right',
                             fontVariant: ['tabular-nums'],
                           }}
@@ -17546,12 +17973,14 @@ return (
                     // caching is off in development so changes show up.
                     originWhitelist={['*']}
                     onShouldStartLoadWithRequest={allowLocalChartNavigation}
+                    {...IOS_ONLY_CHART_WEBVIEW_PROPS}
                     javaScriptEnabled={true}
-                    cacheEnabled={!__DEV__}
+                    cacheEnabled={false}
 
-                    // Do not let Android recolor the page in dark mode; the chart has its own
-                    // colors.
+                    // Do not let Android recolor the page in dark mode or scale the DOM price
+                    // badge relative to the canvas price axis when Android font size is raised.
                     forceDarkOn={false}
+                    textZoom={Platform.OS === 'android' ? 100 : undefined}
 
                     // The page starts loading (first load or reload): forget all cached charts
                     // and pending switches, reset the bridge state and mark the WebView as not
@@ -18141,6 +18570,40 @@ return (
 
                           // Open the action sheet for the selected drawing, with its name and
                           // whether it is locked.
+                        } else if (msg.type === 'DRAWING_SELECTION_CHANGED') {
+                          if (
+                            !chartInitializedRef.current ||
+                            !chartCanvasReady ||
+                            lastInitSigRef.current !== currentSig ||
+                            (
+                              chartWindows.isSplit
+                              && msg.chartWindowPaneId !== chartWindows.activePane.id
+                            )
+                          ) {
+                            return;
+                          }
+
+                          const rawDrawing =
+                            msg.drawing && typeof msg.drawing === 'object'
+                              ? (msg.drawing as { id?: unknown })
+                              : null;
+                          const nextSelectedId =
+                            typeof msg.selectedDrawingId === 'string' && msg.selectedDrawingId
+                              ? msg.selectedDrawingId
+                              : typeof rawDrawing?.id === 'string' && rawDrawing.id
+                                ? rawDrawing.id
+                                : null;
+
+                          if (nextSelectedId) {
+                            closeChartTapMenu();
+                          }
+
+                          setSelectedDrawingId((previous) =>
+                            previous === nextSelectedId ? previous : nextSelectedId,
+                          );
+
+                          // Open the action sheet for the selected drawing, with its name and
+                          // whether it is locked.
                         } else if (msg.type === 'DRAWING_ACTION_MENU_REQUEST') {
                           closeChartTapMenu();
                           openSelectedDrawingActionSheet({
@@ -18365,6 +18828,7 @@ return (
                               && msg.chartGeneration === chartPositionControlScope.chartGeneration
                               && msg.sessionScope === chartPositionControlScope.sessionScope) {
                               clearChartPositionStopDragPreview(msg.dragKey);
+                              revertChartPositionStopOverlayInWebView(msg.dragKey);
                             }
 
                             return;
@@ -18841,17 +19305,6 @@ return (
                   ? renderChartTradeReceiptBar(chartTradeReceipt)
                   : null}
 
-                {/* Timeframe picker drawn over the chart (opened from the timeframe button), with
-                      the timeframes the server supports. */}
-                <ChartTimeframePickerOverlay
-                  activeTimeframe={chartTimeframe}
-                  supportedTimeframes={timeframes}
-                  accentColor={BLUE}
-                  isDark={isDark}
-                  textColor={T.text}
-                  mutedColor={TEXT_MUTED}
-                  onSelect={handleTimeframeSelect}
-                />
               </View>
             </View>
           </View>
@@ -19726,6 +20179,40 @@ return (
         </View>
       ) : null}
 
+      {/* Floating in-chart properties & levels bar shown whenever a drawing object is selected
+            on Android or iOS (hidden while the trade sheet or radial tap menu is open). */}
+      {!showChartTradeSheet && chartTapMenuAnchor === null && selectedDrawingRecord !== null ? (
+        <ChartDrawingSelectionBar
+          drawing={selectedDrawingRecord}
+          isDark={isDark}
+          accentColor={BLUE}
+          buyColor={T.trading.buy.primary}
+          sellColor={T.trading.sell.primary}
+          displayDecimals={displayDecimals}
+          tickSize={chartProtectionTickSize ?? chartPointSize}
+          bottomOffset={
+            (isChartExpanded ? Math.max(12, safeInsets.bottom + 8) : 12)
+            + (
+              !isChartExpanded
+              && showChartMarketExecutionFooter
+              && (chartWindows.isSplit || chartOneClickPanelAtBottom)
+                ? (chartTradeInlineFooterHeight > 0 ? chartTradeInlineFooterHeight : 56) + 8
+                : 0
+            )
+          }
+          horizontalInset={Math.max(10, safeInsets.left + 8, safeInsets.right + 8)}
+          requestedPanel={drawingSelectionPanelRequest.panel}
+          requestedPanelVersion={drawingSelectionPanelRequest.version}
+          onUpdateDrawing={handleUpdateSelectedDrawing}
+          onEditText={handleEditSelectedDrawingText}
+          onDuplicate={handleDuplicateSelectedDrawing}
+          onToggleLock={handleToggleSelectedDrawingLock}
+          onHide={handleHideSelectedDrawing}
+          onDelete={handleDeleteSelectedDrawing}
+          onDeselect={handleDeselectDrawing}
+        />
+      ) : null}
+
       {/* The trade layer built above: the trade sheet and the floating trade row. */}
       {chartTradeOverlayLayer}
     </View>
@@ -19818,33 +20305,54 @@ return (
           closes it. */}
     {showDatePicker && (
       <Pressable
-        style={styles.calendarOverlay}
+        style={[
+          styles.calendarOverlay,
+          {
+            paddingTop: safeInsets.top + 12,
+            paddingBottom: safeInsets.bottom + 12,
+            paddingLeft: safeInsets.left + 12,
+            paddingRight: safeInsets.right + 12,
+          },
+        ]}
         onPress={() => setShowDatePicker(false)}
       >
         <View style={styles.calendarContainer}>
-          {/* Picking a day sets the custom range; future days cannot be picked. Colors follow the
-                app theme. */}
-          <Calendar
-            onDayPress={(day: any) => {
-              handleCustomDateRange(new Date(day.timestamp));
-            }}
-            maxDate={new Date().toISOString().split('T')[0]}
-            theme={{
-              backgroundColor: isDark ? T.glass2 : T.glass2,
-              calendarBackground: isDark ? T.glass2 : T.glass2,
-              textSectionTitleColor: T.textSub,
-              selectedDayBackgroundColor: BLUE,
-              selectedDayTextColor: '#ffffff',
-              todayTextColor: BLUE,
-              dayTextColor: T.text,
-              textDisabledColor: T.textMuted,
-              monthTextColor: T.text,
-              arrowColor: BLUE,
-            }}
-          />
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+            {/* Picking a day sets the custom range; future days cannot be picked. Colors follow the
+                  app theme. */}
+            <Calendar
+              onDayPress={(day: any) => {
+                handleCustomDateRange(new Date(day.timestamp));
+              }}
+              maxDate={new Date().toISOString().split('T')[0]}
+              theme={{
+                backgroundColor: isDark ? T.glass2 : T.glass2,
+                calendarBackground: isDark ? T.glass2 : T.glass2,
+                textSectionTitleColor: T.textSub,
+                selectedDayBackgroundColor: BLUE,
+                selectedDayTextColor: '#ffffff',
+                todayTextColor: BLUE,
+                dayTextColor: T.text,
+                textDisabledColor: T.textMuted,
+                monthTextColor: T.text,
+                arrowColor: BLUE,
+              }}
+            />
+          </ScrollView>
         </View>
       </Pressable>
     )}
+
+    {/* Timeframe picker mounted at root Screen level so landscape iPhones and split-chart panes never clip it. */}
+    <ChartTimeframePickerOverlay
+      activeTimeframe={chartTimeframe}
+      supportedTimeframes={timeframes}
+      accentColor={BLUE}
+      isDark={isDark}
+      textColor={T.text}
+      mutedColor={TEXT_MUTED}
+      onSelect={handleTimeframeSelect}
+    />
 
     {/* Pop-up to edit the text of a drawing (opened by the chart page's text edit request). */}
     <TextLevelEditOverlay
@@ -19914,8 +20422,8 @@ return (
             buyColor={BLUE}
             sellColor={T.trading.sell.primary}
             pendingLabel="sent"
-            topOffset={72}
-            bottomOffset={104}
+            topOffset={Math.max(chartTradeCompactHeaderHeight, safeInsets.top + 64) + 8}
+            bottomOffset={Math.max(safeInsets.bottom, 16) + 88}
           />
         ) : null}
 

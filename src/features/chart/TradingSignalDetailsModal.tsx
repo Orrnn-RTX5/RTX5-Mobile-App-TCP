@@ -33,6 +33,7 @@ import { Image, ScrollView, StyleSheet, Text, View, Platform } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useTheme } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // visible: show or hide the panel. onClose: called when the user closes it. symbol: the symbol
 // name shown in the panel.
@@ -65,7 +66,16 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
       
       {/* The white (or dark) panel with rounded top corners. The bottom padding keeps content above
           the phone's bottom bar. */}
-      <View style={[styles.modalContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <View
+        style={[
+          styles.modalContainer,
+          { paddingBottom: Math.max(insets.bottom, 16) },
+          Platform.OS === 'ios' && {
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+        ]}
+      >
           {/* Top row with the close (X) button on the right. */}
           <View style={styles.modalHeader}>
             <Pressable onPress={onClose} style={styles.closeBtn}>
@@ -89,7 +99,7 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
         <View style={styles.symbolHeader}>
           <View style={styles.symbolLeft}>
             <View style={styles.coinIconPlaceholder}>
-              <Text style={{ fontSize: 18 }}>🪙</Text>
+              <Text style={{ fontSize: FONT_SIZE.title }}>🪙</Text>
             </View>
             <View>
               <Text style={styles.symbolName}>{symbol}</Text>
@@ -107,7 +117,7 @@ export function TradingSignalDetailsModal({ visible, onClose, symbol }: Props) {
         {/* Grey box where the signal's chart picture would be shown. */}
         {/* Mock Chart Image */}
         <View style={[styles.chartContainer, { justifyContent: 'center', alignItems: 'center', backgroundColor: isDark ? '#1E1E1E' : '#F1F5F9' }]}>
-          <Text style={{ color: T.textMuted, fontSize: 14 }}>[Chart Image Placeholder]</Text>
+          <Text style={{ color: T.textMuted, fontSize: FONT_SIZE.base }}>[Chart Image Placeholder]</Text>
         </View>
 
         {/* Row with a red "Intraday" badge with a down arrow, the signal time, and a small logo
@@ -196,8 +206,8 @@ const stylesShared = StyleSheet.create({
 
   levelValue: {
     width: 90,
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   labelGroup: {
@@ -208,8 +218,8 @@ const stylesShared = StyleSheet.create({
 
   // The label text, the dots row, and one small round dot.
   levelLabel: {
-    fontSize: 16,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   dotsCont: {
@@ -238,6 +248,9 @@ function makeStyles(T: any, isDark: boolean) {
 
     // The panel: rounded top corners, 90% of the screen height.
     modalContainer: {
+      width: '100%',
+      maxWidth: 520,
+      alignSelf: 'center',
       backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
       borderTopLeftRadius: 24,
       borderTopRightRadius: 24,
@@ -267,8 +280,8 @@ function makeStyles(T: any, isDark: boolean) {
 
     // The headline text.
     mainTitle: {
-      fontSize: 26,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.hero,
+      fontWeight: FONT_WEIGHT.bold,
       color: T.text,
       marginBottom: 24,
       lineHeight: 32,
@@ -300,13 +313,13 @@ function makeStyles(T: any, isDark: boolean) {
 
     // The symbol name and its full name under it.
     symbolName: {
-      fontSize: 20,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       color: T.text,
     },
 
     symbolDesc: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: T.textMuted,
       marginTop: 2,
     },
@@ -317,15 +330,15 @@ function makeStyles(T: any, isDark: boolean) {
     },
 
     priceText: {
-      fontSize: 18,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
       color: T.text,
     },
 
     changeText: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: T.down, // Hardcoded red to match mock, but should ideally be dynamic
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
     },
 
@@ -367,13 +380,13 @@ function makeStyles(T: any, isDark: boolean) {
 
     intradayText: {
       color: '#FFF',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // The time text.
     timeText: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: T.textMuted,
     },
 
@@ -388,16 +401,16 @@ function makeStyles(T: any, isDark: boolean) {
     },
 
     tcLogoText: {
-      fontSize: 7,
+      fontSize: FONT_SIZE.nano,
       color: '#FFF',
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
       lineHeight: 8,
     },
 
     // The summary text.
     synopsisText: {
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       color: T.textMuted,
       marginBottom: 16,
     },
@@ -408,14 +421,14 @@ function makeStyles(T: any, isDark: boolean) {
     },
 
     preferenceTitle: {
-      fontSize: 18,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       color: T.text,
       marginBottom: 8,
     },
 
     preferenceDesc: {
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       color: T.text,
       lineHeight: 24,
     },
@@ -434,13 +447,13 @@ function makeStyles(T: any, isDark: boolean) {
     // Price and label text in the current price row.
     levelValue: {
       width: 90,
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
     levelLabel: {
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.medium,
     },
   });
 }

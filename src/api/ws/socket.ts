@@ -171,9 +171,9 @@ export class WebSocketService {
   // True when somebody wants the connection. False after logout.
   private shouldReconnect = false;
 
-  // True while the app is in the background. It starts as true when the app
-  // is not on screen at the moment this object is created.
-  private isSuspended = AppState.currentState !== 'active';
+  // True while the app is in the background. On iOS cold launch AppState.currentState
+  // can initially be 'unknown' or 'inactive', so only treat explicit 'background' as suspended.
+  private isSuspended = AppState.currentState === 'background';
 
   // True while we wait for the broker API to give us the socket address.
   // It stops two connection attempts from running at the same time.

@@ -19,14 +19,17 @@
 // =============================================================================
 
 import React, { memo, useContext, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, type StyleProp, type TextStyle } from 'react-native';
+import { StyleSheet, Text, Platform, type StyleProp, type TextStyle } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
+import { useAppForeground } from '../../hooks/useAppForeground';
+import { isIosScrollPaused } from '../../utils/iosScrollPauseState';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
 import { formatWireLatency, isHealthyRtt, resolveDisplayedRttMs } from '../../utils/rttFormat';
 import { useTheme } from '../theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
 type HeaderGatewayPingBadgeProps = {
   /** Optional explicit focus/visibility gate; defaults to navigation screen focus. */
@@ -78,10 +81,12 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
   const isDark = useIsDarkTheme();
   const { t } = useTranslation();
   const isFocused = useSafeNavigationFocused(active);
+  const appForeground = useAppForeground();
+  const isLiveActive = isFocused && appForeground;
   const [now, setNow] = useState(Date.now);
 
-  // Activate battery-safe 3 s `/api/tcp-client/status` polling + NetInfo/AppState only while focused.
-  useTcpStatusPoller({ enabled: isFocused });
+  // Activate battery-safe 3 s `/api/tcp-client/status` polling + NetInfo/AppState only while focused and foregrounded.
+  useTcpStatusPoller({ enabled: isLiveActive });
 
   const connectionState = useConnectionTelemetryStore((s) => s.connectionState);
   const tcpStatus = useConnectionTelemetryStore((s) => s.tcpStatus);
@@ -89,15 +94,17 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
   const wsLastLatencyMs = useConnectionTelemetryStore((s) => s.wsLastLatencyMs);
   const wsLatencyMeasuredAt = useConnectionTelemetryStore((s) => s.wsLatencyMeasuredAt);
 
-  // 1-second local expiry clock strictly inside this tiny memoized badge while focused.
+  // 1-second local expiry clock strictly inside this tiny memoized badge while focused and foregrounded.
+  // Skips ticks during active iOS scrolling so ScrollView/Chart gestures see zero background renders.
   useEffect(() => {
-    if (!isFocused) return;
+    if (!isLiveActive) return;
     setNow(Date.now());
     const id = setInterval(() => {
+      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
       setNow(Date.now());
     }, 1_000);
     return () => clearInterval(id);
-  }, [isFocused]);
+  }, [isLiveActive]);
 
   const { latencyMs } = useMemo(
     () =>
@@ -136,14 +143,14 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
 
 const styles = StyleSheet.create({
   badge: {
-    fontSize: 11,
+    fontSize: FONT_SIZE.xs,
     lineHeight: 14,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
   value: {
-    fontWeight: '600',
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 });

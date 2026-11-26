@@ -45,6 +45,7 @@ import { ChartTradingHoursModal } from './ChartTradingHoursModal';
 import { scheduleChartActionLaunchCovered } from './chartActionLaunchController';
 import { SymbolSpecificationSurface } from '../specification/SymbolSpecificationModal';
 import { useSymbolSpecification } from '../specification/useSymbolSpecification';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Number with a fixed number of decimals, or a dash when the value is missing.
 // Format helpers — show "—" when the broker hasn't returned a value yet so the
@@ -404,8 +405,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     headerTitle: {
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -417,8 +418,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Small grey upper-case section title, like "TRADING HOURS".
     sectionHeader: {
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       color: isDark ? '#94A3B8' : '#64748B',
       letterSpacing: 0.4,
       textTransform: 'uppercase',
@@ -486,15 +487,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Status text and countdown text. The countdown uses equal-width digits so it does not jump.
     tradingHoursTitle: {
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     tradingHoursSub: {
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       color: isDark ? '#94A3B8' : '#64748B',
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],
     },
 
@@ -527,15 +528,15 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
 
     // Label text and value text.
     infoLabel: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: isDark ? '#CBD5E1' : '#334155',
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     infoValue: {
-      fontSize: 14,
+      fontSize: FONT_SIZE.base,
       color: isDark ? '#F8FAFC' : '#0F172A',
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       fontVariant: ['tabular-nums'],
     },
   });

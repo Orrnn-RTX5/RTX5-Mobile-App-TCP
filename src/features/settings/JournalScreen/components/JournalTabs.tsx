@@ -11,6 +11,7 @@ import { FastPressable as Pressable } from '../../../../ui/components/FastPressa
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Props for controlling the active journal section tab and dark/light styling.
 interface JournalTabsProps {
@@ -74,12 +75,12 @@ const styles = StyleSheet.create({
   },
 
   tabText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   tabTextActive: {
     color: '#FFFFFF',
-    fontWeight: '600',
+    fontWeight: FONT_WEIGHT.uiSemibold,
   }
 });

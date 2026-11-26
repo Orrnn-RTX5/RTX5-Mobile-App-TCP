@@ -47,6 +47,7 @@ import {
 } from './components/IndicatorConfigPrimitives';
 import { useIndicatorEditState } from './indicatorEditState';
 import { LINE_STYLE_OPTIONS, LineStyle } from './indicatorRegistry';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // The line widths the user can pick, in points.
 const WIDTHS = [1, 2, 3, 4, 5];
@@ -292,8 +293,8 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
 
     headerTitle: {
       color: textColor,
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.3,
     },
 

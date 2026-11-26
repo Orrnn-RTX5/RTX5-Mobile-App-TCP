@@ -66,8 +66,10 @@ function tradeStyles(source: string, isDark: boolean): Record<string, any> {
   }).outputText;
 
   runInNewContext(code, { exports, require: (name: string) => {
-    if (name === 'react-native') return { StyleSheet: { create: (styles: unknown) => styles } };
-    if (name === '../../../ui/theme/index') return { spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } };
+    if (name === 'react-native') return { Platform: { OS: 'android' }, StyleSheet: { create: (styles: unknown) => styles } };
+    if (name === '../../../ui/theme/index') {
+      return require(resolve(process.cwd(), 'src/ui/theme/index.ts'));
+    }
     if (name === '../../../ui/theme/glass') return { GDark: {}, GLight: {} };
     throw new Error(`Unexpected styles dependency: ${name}`);
   } });
@@ -278,4 +280,19 @@ test('Trade header tap collapses only details and keeps live updates in pinned a
     assert.match(text(restored), /BalanceUSD1,000\.00/);
     assert.match(text(restored), /Equity/);
   }
+});
+
+test('Trade Floating Profit/Loss headline value never shrinks or collapses to ellipsis on live Android updates', () => {
+  const stylesSource = readFileSync(resolve(process.cwd(), 'src/features/trade/TradeScreen/styles.ts'), 'utf8');
+  const summarySource = readFileSync(resolve(process.cwd(), 'src/features/trade/TradeScreen/SummaryHeader.tsx'), 'utf8');
+
+  for (const isDark of [false, true]) {
+    const s = tradeStyles(stylesSource, isDark);
+    assert.equal(s.summaryHeadlineRight.flexShrink, 0);
+    assert.equal(s.summaryHeadlineValue.flexShrink, 0);
+    assert.ok((s.summaryHeadlineRow.minHeight ?? 0) >= 30);
+    assert.equal(s.summaryHeadlineRow.height, undefined);
+  }
+
+  assert.doesNotMatch(summarySource, /adjustsFontSizeToFit/);
 });

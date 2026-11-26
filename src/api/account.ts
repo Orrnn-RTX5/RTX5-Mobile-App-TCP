@@ -541,7 +541,7 @@ export async function getAccountSummary(
 export async function getAccountSummaryWithMetrics(
   login?: string,
   previous?: AccountSummary | null,
-  options?: { forceAuthoritative?: boolean },
+  options?: { forceAuthoritative?: boolean; bypassInFlight?: boolean },
 ): Promise<AccountSummary> {
   // Trim the login string
   const accountLogin = login?.trim() ?? '';
@@ -552,7 +552,9 @@ export async function getAccountSummaryWithMetrics(
   }
 
   // Fetch both `/account/{login}` and `/account/{login}/metrics` in parallel and merge by publication token
-  const response = await fetchAccountWithMetricsSnapshot(accountLogin);
+  const response = await fetchAccountWithMetricsSnapshot(accountLogin, {
+    bypassInFlight: options?.bypassInFlight,
+  });
 
   // Surface non-2xx HTTP errors when both endpoints failed
   if (!response.ok) {

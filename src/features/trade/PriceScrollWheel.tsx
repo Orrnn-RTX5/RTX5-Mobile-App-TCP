@@ -17,6 +17,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { PRICE_WHEEL_ROW_HEIGHT, priceAtWheelOffset, priceWheelRange } from './priceWheel';
+import { FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Props configuring the wheel's current price, tick increment, bounds, and change callbacks.
 type Props = {
@@ -131,7 +132,7 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { paddingVertical: PRICE_WHEEL_ROW_HEIGHT },
   row: { height: PRICE_WHEEL_ROW_HEIGHT, alignItems: 'center', justifyContent: 'center' },
-  selected: { fontWeight: '700' },
+  selected: { fontWeight: FONT_WEIGHT.uiSemibold },
   selection: { position: 'absolute', top: PRICE_WHEEL_ROW_HEIGHT, left: '10%', right: '10%',
     height: PRICE_WHEEL_ROW_HEIGHT, borderTopWidth: 1, borderBottomWidth: 1, borderColor: '#94A3B8' },
 });

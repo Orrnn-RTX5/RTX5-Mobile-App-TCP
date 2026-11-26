@@ -40,7 +40,7 @@
 // - Investor read-only session: View-only login; disables Save and Delete.
 // =============================================================================
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
@@ -52,8 +52,8 @@ import { useAccountSummary } from '../../query/account';
 import { useActiveBrokerQuerySession, invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
 import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCurrent } from '../../state/activeBrokerSession';
 import { useInstrumentMeta } from '../../query/instruments';
-import { useLiveSymbolQuote } from '../../query/websocket';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
+import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { cancelPendingOrder, modifyPendingOrder } from '../../api/orders/pendingOrders';
 import { pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { PendingOrderFields } from './PendingOrderFields';
@@ -64,6 +64,7 @@ import { Screen } from '../../ui/components/Screen';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { classifyTradingError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // All six supported pending order types shown in the horizontal pill bar at the top of the screen.
 const PENDING_ORDER_TABS: ReadonlyArray<{ key: string; label: string; isBuy: boolean }> = [
@@ -184,14 +185,17 @@ export function PendingOrderScreen() {
 
   const order = scopeCurrent ? orders.find(row => String(row.ticket) === params.ticket) : undefined;
   const { data: meta } = useInstrumentMeta(order?.symbol ?? '', focused && scopeCurrent);
-  const liveQuote = useLiveSymbolQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
-  const { quote, getCurrentAvailability } = useExecutableQuote(order?.symbol ?? '', focused && scopeCurrent, 100);
-  const displayBid = liveQuote?.bid && liveQuote.bid > 0 ? liveQuote.bid : quote?.bid;
-  const displayAsk = liveQuote?.ask && liveQuote.ask > 0 ? liveQuote.ask : quote?.ask;
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers();
+  // Use a single throttled live quote subscription (`useExecutableQuote` already reads the live symbol stream)
+  // instead of double-subscribing via `useLiveSymbolQuote` + `useExecutableQuote`.
+  const { quote, getCurrentAvailability } = useExecutableQuote(
+    order?.symbol ?? '',
+    focused && scopeCurrent,
+    Platform.OS === 'ios' ? 120 : 100,
+  );
+  const displayBid = quote?.bid;
+  const displayAsk = quote?.ask;
   const displayTickTimestamp =
-    liveQuote?.feedTickAt ??
-    liveQuote?.lastTickAt ??
-    liveQuote?.lastReceivedAt ??
     quote?.feedTickAt ??
     quote?.lastTickAt ??
     quote?.lastReceivedAt ??
@@ -209,6 +213,7 @@ export function PendingOrderScreen() {
   const [volumeDisplayMode, setVolumeDisplayMode] = useState<'lots' | 'margin'>('lots');
   const [sliderDragging, setSliderDragging] = useState(false);
   const [sliderDragRatio, setSliderDragRatio] = useState<number | null>(null);
+  const [sliderTrackWidth, setSliderTrackWidth] = useState(0);
   const sliderWidthRef = useRef(0);
   const sliderRafRef = useRef<number | null>(null);
   const pendingRatioRef = useRef<number | null>(null);
@@ -237,7 +242,16 @@ export function PendingOrderScreen() {
   }, [order]);
 
   // Validates price rules and account ownership, then sends either a Cancel (delete) or Modify request to the broker.
-  const rules = { digits: meta?.digits, tickSize: meta?.tickSize, stopsLevel: meta?.stopsLevel };
+  // Memoize `rules` and `handleExpiration` so memoized `PendingPriceField` and `PendingExpirationPicker`
+  // (and its 42-day Calendar) do not re-render on every incoming Bid/Ask tick.
+  const rules = useMemo(
+    () => ({ digits: meta?.digits, tickSize: meta?.tickSize, stopsLevel: meta?.stopsLevel }),
+    [meta?.digits, meta?.stopsLevel, meta?.tickSize],
+  );
+  const handleExpiration = useCallback((mode: PendingTimeInForce, timestamp: number | null) => {
+    setTimeInForce(mode);
+    setExpiry(timestamp);
+  }, []);
   const submit = async (cancel: boolean) => {
     // Guard 1: Ensure screen is still active, no duplicate submission is running, account matches, and login is not read-only.
     if (!navigation.isFocused() || backNavigationStarted.current || !order || busy || submitLock.current || !scopeCurrent || blockInvestorTradeAction()) return;
@@ -256,9 +270,11 @@ export function PendingOrderScreen() {
       const quoteState = getCurrentAvailability();
       const changesTrigger = roundedPrice !== Number(order.price);
       if (changesTrigger && !quoteState.allowed) { setError('Wait for a fresh live Bid/Ask quote before changing the trigger price.'); return; }
-      const validation = validatePendingOrder({ ...rules, type: order.type, price: roundedPrice, priceLimit: roundedLimit,
+      const validation = validatePendingOrder({
+        ...rules, type: order.type, price: roundedPrice, priceLimit: roundedLimit,
         sl: roundedSl, tp: roundedTp, bid: quoteState.allowed ? quoteState.bid : undefined,
-        ask: quoteState.allowed ? quoteState.ask : undefined, validateTrigger: changesTrigger });
+        ask: quoteState.allowed ? quoteState.ask : undefined, validateTrigger: changesTrigger
+      });
 
       if (validation) { setError(validation); return; }
     }
@@ -403,7 +419,7 @@ export function PendingOrderScreen() {
     }
   }, []);
 
-  return <Screen>
+  return <Screen noBottomInset>
     <Stack.Screen options={{ headerShown: false }} />
 
     {/* Top Navigation Header */}
@@ -426,6 +442,11 @@ export function PendingOrderScreen() {
       scrollEnabled={!sliderDragging}
       keyboardShouldPersistTaps="always"
       canCancelContentTouches={Platform.OS === 'ios'}
+      onScrollBeginDrag={iosScrollPauseHandlers.onScrollBeginDrag}
+      onScrollEndDrag={iosScrollPauseHandlers.onScrollEndDrag}
+      onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
+      onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
+      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: Math.max(16, insets.bottom + 10), gap: 8 }}
     >
@@ -445,7 +466,7 @@ export function PendingOrderScreen() {
             onPress={() => { void refetch(); }}
             style={[styles.refreshBtn, { borderColor: accentColor }]}
           >
-            <Text style={{ color: accentColor, fontWeight: '700', fontSize: 13 }}>Refresh</Text>
+            <Text style={{ color: accentColor, fontWeight: FONT_WEIGHT.uiSemibold, fontSize: FONT_SIZE.md }}>Refresh</Text>
           </FastPressable>
         </View>
       ) : <>
@@ -491,6 +512,8 @@ export function PendingOrderScreen() {
           horizontal
           nestedScrollEnabled
           directionalLockEnabled
+          {...({ delaysContentTouches: false } as Record<string, unknown>)}
+          canCancelContentTouches={Platform.OS === 'ios'}
           keyboardShouldPersistTaps="always"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
@@ -518,8 +541,8 @@ export function PendingOrderScreen() {
                   numberOfLines={1}
                   style={{
                     color: active ? activeText : textSub,
-                    fontSize: 12,
-                    fontWeight: active ? '700' : '600',
+                    fontSize: FONT_SIZE.sm,
+                    fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
                   }}
                 >
                   {tab.label}
@@ -544,7 +567,7 @@ export function PendingOrderScreen() {
                       accessibilityLabel="Decrease Volume"
                       style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor }]}
                     >
-                      <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>−</Text>
+                      <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
                     </FastPressable>
                     <View style={styles.volumeValueCenter}>
                       <Text style={[styles.volumeValueText, { color: textColor }]} numberOfLines={1}>
@@ -558,7 +581,7 @@ export function PendingOrderScreen() {
                       accessibilityLabel="Increase Volume"
                       style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor }]}
                     >
-                      <Text style={{ color: textSub, fontSize: 15, fontWeight: '600', lineHeight: 17 }}>+</Text>
+                      <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
                     </FastPressable>
                   </View>
                 </View>
@@ -593,7 +616,9 @@ export function PendingOrderScreen() {
               paddingHorizontal: 14,
             }}
             onLayout={event => {
-              sliderWidthRef.current = event.nativeEvent.layout.width;
+              const nextWidth = event.nativeEvent.layout.width;
+              sliderWidthRef.current = nextWidth;
+              setSliderTrackWidth(nextWidth);
             }}
             onStartShouldSetResponder={() => !(busy || investorReadOnly)}
             onMoveShouldSetResponder={() => !(busy || investorReadOnly)}
@@ -634,8 +659,15 @@ export function PendingOrderScreen() {
               pointerEvents="none"
               style={[
                 styles.sliderThumb,
+                sliderTrackWidth > 36
+                  ? {
+                      marginLeft: 0,
+                      left: 12 + volumeSliderRatio * Math.max(0, sliderTrackWidth - 24 - 12),
+                    }
+                  : {
+                      left: `${Number((volumeSliderRatio * 93.5).toFixed(2))}%`,
+                    },
                 {
-                  left: `${Number((volumeSliderRatio * 93.5).toFixed(2))}%`,
                   backgroundColor: buyColor,
                   transform: [{ scale: sliderDragging ? 1.18 : 1 }],
                 },
@@ -701,7 +733,7 @@ export function PendingOrderScreen() {
           ask={displayAsk}
           timeInForce={timeInForce}
           expiry={expiry}
-          onExpiration={(mode, timestamp) => { setTimeInForce(mode); setExpiry(timestamp); }}
+          onExpiration={handleExpiration}
           disabled={busy || investorReadOnly}
         />
 
@@ -716,7 +748,7 @@ export function PendingOrderScreen() {
 
         {investorReadOnly ? (
           <View style={[styles.stateCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
-            <Text style={{ color: textMuted, fontSize: 13, lineHeight: 18 }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.md, lineHeight: 18 }}>
               You are logged in with a read-only (investor) password. Pending orders cannot be modified or cancelled.
             </Text>
           </View>
@@ -774,17 +806,17 @@ export function PendingOrderScreen() {
         {/* Live Bid/Ask Tick Execution Graph Card */}
         <View style={[styles.graphCard, { backgroundColor: panelColor, borderColor: borderColor }]}>
           <View style={[styles.graphHeader, { borderBottomColor: borderColor, backgroundColor: softColor }]}>
-            <Text style={{ color: textMuted, fontSize: 10, fontWeight: '800', letterSpacing: 0.6 }}>
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.6 }}>
               LIVE TICK EXECUTION
             </Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB' }} />
-                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>Bid</Text>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>Bid</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#EF4444' }} />
-                <Text style={{ color: textMuted, fontSize: 10, fontWeight: '700' }}>Ask</Text>
+                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>Ask</Text>
               </View>
             </View>
           </View>
@@ -831,8 +863,8 @@ const styles = StyleSheet.create({
 
   headerTitle: {
     flex: 1,
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: -0.2,
   },
 
@@ -858,8 +890,8 @@ const styles = StyleSheet.create({
   },
 
   stateTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 20,
   },
 
@@ -887,14 +919,14 @@ const styles = StyleSheet.create({
   },
 
   symbolTitleText: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.title,
+    fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: 0.2,
   },
 
   symbolMetaText: {
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 1,
   },
 
@@ -915,8 +947,8 @@ const styles = StyleSheet.create({
   },
 
   quickChipText: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.3,
   },
 
@@ -955,8 +987,8 @@ const styles = StyleSheet.create({
   },
 
   volumeLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   volumeStepperCapsule: {
@@ -995,8 +1027,8 @@ const styles = StyleSheet.create({
   },
 
   volumeValueText: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -1025,8 +1057,8 @@ const styles = StyleSheet.create({
   },
 
   volumeUnitText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   sliderSection: {
@@ -1078,13 +1110,13 @@ const styles = StyleSheet.create({
   },
 
   metricLabel: {
-    fontSize: 10,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
   },
 
   metricValue: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
   },
 
@@ -1098,8 +1130,8 @@ const styles = StyleSheet.create({
   },
 
   errorText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
     lineHeight: 16,
   },
 
@@ -1121,8 +1153,8 @@ const styles = StyleSheet.create({
 
   placeLikeBtnText: {
     color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: 0.15,
   },
 
@@ -1138,8 +1170,8 @@ const styles = StyleSheet.create({
   },
 
   cancelOrderBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   graphCard: {

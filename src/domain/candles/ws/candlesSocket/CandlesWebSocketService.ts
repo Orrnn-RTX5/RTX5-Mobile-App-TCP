@@ -242,7 +242,10 @@ export class CandlesWebSocketService {
   // -------------------------------------------------------------------------
 
   // The one shared object of this class (see the singleton getter below).
-  private static instance: CandlesWebSocketService;
+  private static instance: CandlesWebSocketService | null = null;
+
+  // Native AppState subscription handle, cleaned up on disconnect/destroy.
+  private appStateSubscription: { remove: () => void } | null = null;
 
   // The open socket, or null when there is none.
   private ws: WebSocket | null = null;
@@ -276,9 +279,9 @@ export class CandlesWebSocketService {
   // rejected the login). Then no automatic retry may happen.
   private manualDisconnect = false;
 
-  // True while the app is in the background. It starts as true when the app
-  // is not on screen at the moment this object is created.
-  private isSuspended = AppState.currentState !== 'active';
+  // True while the app is in the background. On iOS cold launch AppState.currentState
+  // can initially be 'unknown' or 'inactive', so only treat explicit 'background' as suspended.
+  private isSuspended = AppState.currentState === 'background';
 
   // True while the socket is open and ready.
   private isConnected = false;
@@ -325,21 +328,44 @@ export class CandlesWebSocketService {
   // The constructor is private so nobody can create a second object.
   // It also starts watching if the app is on screen or in the background.
   private constructor() {
+    this.ensureAppStateSubscription();
+  }
+
+  private ensureAppStateSubscription(): void {
+    if (this.appStateSubscription) {
+      return;
+    }
     // Watching the app state may fail in a test, so it is wrapped.
     try {
       // Run this every time the app state changes.
-      AppState.addEventListener('change', (nextState) => {
+      this.appStateSubscription = AppState.addEventListener('change', (nextState) => {
+        // On iOS, brief 'inactive' transitions (alerts, Face ID, Control Center,
+        // notification banners) keep the app visible; ignore them so /ws/candles
+        // does not thrash unnecessarily.
+        if (Platform.OS === 'ios' && nextState === 'inactive') {
+          return;
+        }
+
         // The app came back to the screen: continue.
         if (nextState === 'active') {
           this.resume();
 
-        // The app went to the background (or is about to): pause.
+        // The app went to the background (or non-active on Android): pause.
         } else if (nextState === 'background' || nextState === 'inactive') {
           this.suspend();
         }
       });
     } catch (_error) {
       // Ignore in test environments where AppState may be mocked
+    }
+  }
+
+  private clearAppStateSubscription(): void {
+    if (this.appStateSubscription) {
+      try {
+        this.appStateSubscription.remove();
+      } catch (_error) {}
+      this.appStateSubscription = null;
     }
   }
 
@@ -352,6 +378,8 @@ export class CandlesWebSocketService {
    * Establishes the WebSocket connection and resubscribes all active candle channels.
    */
   public connect(): void {
+    this.ensureAppStateSubscription();
+
     // A connection is wanted again, so lift an earlier "closed on purpose" mark.
     this.manualDisconnect = false;
 
@@ -688,6 +716,17 @@ export class CandlesWebSocketService {
 
     // Close the socket (if there is one).
     this.tearDownSocketSafe();
+
+    // Release AppState listener while disconnected; re-attached lazily on connect/resume.
+    this.clearAppStateSubscription();
+  }
+
+  /** Permanently tears down the singleton and releases all native listeners. */
+  public destroy(): void {
+    this.disconnect();
+    if (CandlesWebSocketService.instance === this) {
+      CandlesWebSocketService.instance = null;
+    }
   }
 
   // Pause. Used when the app goes to the background.

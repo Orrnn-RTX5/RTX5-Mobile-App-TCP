@@ -153,6 +153,56 @@ import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 import { getMarketOrderBurstRemainingMs, isMarketOrderBurstActive } from '../api/orders/marketOrderInFlight';
 import { deferUntilAndroidKeyboardGlideSettled } from '../ui/components/androidKeyboardGlideState';
 
+type IosScrollPauseModule = {
+  isIosScrollPaused: () => boolean;
+  subscribeIosScrollPause: (listener: (paused: boolean) => void) => () => void;
+};
+
+let cachedIosScrollPauseModule: IosScrollPauseModule | null | undefined;
+function getIosScrollPauseModule(): IosScrollPauseModule | null {
+  if (cachedIosScrollPauseModule !== undefined) {
+    return cachedIosScrollPauseModule;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('../utils/iosScrollPauseState') as Partial<IosScrollPauseModule>;
+    cachedIosScrollPauseModule =
+      typeof mod?.isIosScrollPaused === 'function' && typeof mod?.subscribeIosScrollPause === 'function'
+        ? (mod as IosScrollPauseModule)
+        : null;
+  } catch {
+    cachedIosScrollPauseModule = null;
+  }
+  return cachedIosScrollPauseModule;
+}
+
+const LiveSymbolQuoteCommitIntervalContext =
+  typeof React?.createContext === 'function'
+    ? React.createContext<number | undefined>(undefined)
+    : null;
+
+/**
+ * Optional provider allowing a scrollable screen (such as TradeScreen on iOS)
+ * to apply a minimum quote commit interval to descendant `useLiveSymbolQuote`
+ * hooks while keeping Android and non-wrapped callers at their explicit interval.
+ */
+export function LiveSymbolQuoteCommitIntervalProvider({
+  intervalMs,
+  children,
+}: {
+  intervalMs: number | undefined;
+  children: React.ReactNode;
+}) {
+  if (!LiveSymbolQuoteCommitIntervalContext) {
+    return children as React.ReactElement;
+  }
+  return React.createElement(
+    LiveSymbolQuoteCommitIntervalContext.Provider,
+    { value: intervalMs },
+    children,
+  );
+}
+
 // Maximum age in milliseconds for a quote snapshot to be considered fresh
 const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
 
@@ -423,6 +473,9 @@ const publishQuoteTickToSharedStores = (tick: QuoteTickEvent): void => {
     tradable: tick.tradable,
     degraded: tick.degraded,
     degradationReason: tick.degradationReason,
+    marketState: tick.marketState,
+    ageMs: tick.ageMs,
+    ageSec: tick.ageSec,
     sequence: tick.sequence,
     tickId: tick.tickId,
     source: tick.source,
@@ -1004,6 +1057,9 @@ const mergeQuoteTickIntoSnapshot = (
     tradable: tick.tradable,
     degraded: tick.degraded,
     degradationReason: tick.degradationReason,
+    marketState: tick.marketState,
+    ageMs: tick.ageMs,
+    ageSec: tick.ageSec,
     sequence: tick.sequence,
     tickId: tick.tickId,
     source: tick.source,
@@ -1052,9 +1108,23 @@ function useOrrnnDemoPublicLiveSymbolQuote(
     setQuote(seed);
 
     // Commits the latest ref snapshot into React state if it differs from the current state
+    let iosScrollUnsubscribe: (() => void) | null = null;
     const commit = () => {
       commitTimerRef.current = null;
       if (deferUntilAndroidKeyboardGlideSettled(commit)) {
+        return;
+      }
+      const iosScrollPause = getIosScrollPauseModule();
+      if (iosScrollPause?.isIosScrollPaused()) {
+        if (!iosScrollUnsubscribe) {
+          iosScrollUnsubscribe = iosScrollPause.subscribeIosScrollPause((paused) => {
+            if (!paused) {
+              iosScrollUnsubscribe?.();
+              iosScrollUnsubscribe = null;
+              commit();
+            }
+          });
+        }
         return;
       }
       const next = quoteRef.current;
@@ -1095,6 +1165,10 @@ function useOrrnnDemoPublicLiveSymbolQuote(
 
     return () => {
       unsubscribe();
+      if (iosScrollUnsubscribe) {
+        iosScrollUnsubscribe();
+        iosScrollUnsubscribe = null;
+      }
       if (commitTimerRef.current) {
         clearTimeout(commitTimerRef.current);
         commitTimerRef.current = null;
@@ -1133,7 +1207,15 @@ export function useLiveSymbolQuote(
   const activeSession = useActiveBrokerQuerySession();
   const credentialScopeKey = useActiveBrokerCredentialScopeKey();
   const isActive = active && isLoggedIn && Boolean(activeSession);
-  const safeCommitIntervalMs = Math.max(0, Math.floor(commitIntervalMs));
+  const contextCommitIntervalMs =
+    LiveSymbolQuoteCommitIntervalContext && typeof React?.useContext === 'function'
+      ? React.useContext(LiveSymbolQuoteCommitIntervalContext)
+      : undefined;
+  const effectiveCommitIntervalMs =
+    contextCommitIntervalMs !== undefined
+      ? Math.max(commitIntervalMs, contextCommitIntervalMs)
+      : commitIntervalMs;
+  const safeCommitIntervalMs = Math.max(0, Math.floor(effectiveCommitIntervalMs));
   const normalizedSymbol = React.useMemo(() => normalizeSymbol(symbol), [symbol]);
 
   // Synchronous context key binding active status, credential scope, and symbol to prevent cross-account/cross-symbol bleed
@@ -1159,6 +1241,7 @@ export function useLiveSymbolQuote(
   const directQuoteTickAtRef = React.useRef(0);
   const quoteCommitCancelRef = React.useRef<(() => void) | null>(null);
   const quoteCommitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iosScrollUnsubscribeRef = React.useRef<(() => void) | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
 
   // Cancels any pending visual-frame or timer commit
@@ -1169,13 +1252,22 @@ export function useLiveSymbolQuote(
       clearTimeout(quoteCommitTimerRef.current);
       quoteCommitTimerRef.current = null;
     }
+    if (iosScrollUnsubscribeRef.current) {
+      iosScrollUnsubscribeRef.current();
+      iosScrollUnsubscribeRef.current = null;
+    }
 
     scheduledCommitProvenanceRef.current = null;
   }, []);
 
   // Schedules a provenance-guarded React state commit for the latest merged tick in `liveQuoteRef`
   const scheduleQuoteCommit = React.useCallback((provenance: ActiveBrokerSessionProvenance) => {
-    if (quoteCommitCancelRef.current !== null || quoteCommitTimerRef.current) {
+    if (
+      quoteCommitCancelRef.current !== null ||
+      quoteCommitTimerRef.current ||
+      iosScrollUnsubscribeRef.current !== null
+    ) {
+      scheduledCommitProvenanceRef.current = provenance;
       return;
     }
 
@@ -1199,6 +1291,22 @@ export function useLiveSymbolQuote(
           commit();
         }
       })) {
+        return;
+      }
+
+      const iosScrollPause = getIosScrollPauseModule();
+      if (iosScrollPause?.isIosScrollPaused()) {
+        if (!iosScrollUnsubscribeRef.current) {
+          iosScrollUnsubscribeRef.current = iosScrollPause.subscribeIosScrollPause((paused) => {
+            if (!paused) {
+              iosScrollUnsubscribeRef.current?.();
+              iosScrollUnsubscribeRef.current = null;
+              if (scheduledCommitProvenanceRef.current !== null) {
+                commit();
+              }
+            }
+          });
+        }
         return;
       }
 
@@ -1414,6 +1522,7 @@ export function useLiveSymbolQuotes(
 
   const commitCancelRef = React.useRef<(() => void) | null>(null);
   const commitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iosScrollUnsubscribeRef = React.useRef<(() => void) | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
 
   // Cancels any pending frame/timer commit and clears staged dirty symbols in `quoteBatch`
@@ -1424,6 +1533,10 @@ export function useLiveSymbolQuotes(
       clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
     }
+    if (iosScrollUnsubscribeRef.current) {
+      iosScrollUnsubscribeRef.current();
+      iosScrollUnsubscribeRef.current = null;
+    }
 
     scheduledCommitProvenanceRef.current = null;
     quoteBatch.clear();
@@ -1431,7 +1544,12 @@ export function useLiveSymbolQuotes(
 
   // Coalesces all symbol ticks that arrived during the current frame into a single `setLiveQuotes` commit
   const scheduleCommit = React.useCallback((provenance: ActiveBrokerSessionProvenance) => {
-    if (commitCancelRef.current !== null || commitTimerRef.current) {
+    if (
+      commitCancelRef.current !== null ||
+      commitTimerRef.current ||
+      iosScrollUnsubscribeRef.current !== null
+    ) {
+      scheduledCommitProvenanceRef.current = provenance;
       return;
     }
 
@@ -1450,6 +1568,22 @@ export function useLiveSymbolQuotes(
           commit();
         }
       })) {
+        return;
+      }
+
+      const iosScrollPause = getIosScrollPauseModule();
+      if (iosScrollPause?.isIosScrollPaused()) {
+        if (!iosScrollUnsubscribeRef.current) {
+          iosScrollUnsubscribeRef.current = iosScrollPause.subscribeIosScrollPause((paused) => {
+            if (!paused) {
+              iosScrollUnsubscribeRef.current?.();
+              iosScrollUnsubscribeRef.current = null;
+              if (scheduledCommitProvenanceRef.current !== null) {
+                commit();
+              }
+            }
+          });
+        }
         return;
       }
 

@@ -72,6 +72,10 @@ const removedFor = (namespace: string): Set<number> => {
   return tickets;
 };
 
+// Deterministic newest-first comparator for pending orders with ticket-ID tie-breaker so rows never jump on polls/ticks.
+const comparePendingOrdersNewestFirst = (a: PendingOrderReadModel, b: PendingOrderReadModel): number =>
+  (b.timeSetup - a.timeSetup) || (a.ticket - b.ticket);
+
 // Commits a full pending-orders snapshot if `owner` is current and `startedRevision` has not been superseded.
 export function publishPendingOrdersSnapshot(
   owner: ActiveBrokerSessionOwnerStamp, orders: PendingOrderReadModel[], startedRevision?: number,
@@ -85,8 +89,10 @@ export function publishPendingOrdersSnapshot(
   usePendingOrdersState.setState({
     cacheNamespace: owner.cacheNamespace,
 
-    // Keep only `'pending'` orders that have not been tombstoned in `removed`.
-    orders: orders.filter(order => !removed.has(order.ticket) && order.status.toLowerCase() === 'pending'),
+    // Keep only `'pending'` orders that have not been tombstoned in `removed`, deterministically sorted.
+    orders: orders
+      .filter(order => !removed.has(order.ticket) && order.status.toLowerCase() === 'pending')
+      .sort(comparePendingOrdersNewestFirst),
     revision: state.revision + 1,
   });
 }
@@ -103,7 +109,7 @@ export function upsertPendingOrder(owner: ActiveBrokerSessionOwnerStamp, order: 
   if (old?.stateVersion && order.stateVersion && Number(order.stateVersion) < Number(old.stateVersion)) return;
   usePendingOrdersState.setState({
     cacheNamespace: owner.cacheNamespace,
-    orders: [...orders.filter(row => row.ticket !== order.ticket), order].sort((a, b) => b.timeSetup - a.timeSetup),
+    orders: [...orders.filter(row => row.ticket !== order.ticket), order].sort(comparePendingOrdersNewestFirst),
     revision: state.revision + 1,
   });
 }
@@ -156,7 +162,7 @@ export function rollbackPendingOrderRemoval(
   const merged = [
     ...current.filter(row => !restoreByTicket.has(row.ticket)),
     ...restoreByTicket.values(),
-  ].sort((a, b) => b.timeSetup - a.timeSetup);
+  ].sort(comparePendingOrdersNewestFirst);
   usePendingOrdersState.setState({
     cacheNamespace: owner.cacheNamespace,
     orders: merged,

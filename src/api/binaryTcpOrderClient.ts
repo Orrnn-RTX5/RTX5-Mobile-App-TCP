@@ -35,6 +35,9 @@ import {
   subscribeActiveBrokerSession,
 } from '../state/activeBrokerSession';
 
+// Import foreground lifecycle state so background session updates never open raw TCP sockets
+import { interactionLifecycle } from '../utils/interactionLifecycle';
+
 // Import latency-instrumented fetch for the HTTP fast-lane fallback
 import { timedFetch } from '../utils/apiLatency';
 
@@ -685,7 +688,9 @@ subscribeActiveBrokerSession((event) => {
     resetBinaryOrderFastLaneSocket();
   }
 
-  prewarmBinaryOrderFastLane();
+  if (interactionLifecycle.isForeground()) {
+    prewarmBinaryOrderFastLane();
+  }
 });
 
 // Builds a single direct WS frame (`[reqId(4) | header(128) | tokenLen(2)+token]` or 132B Mode A).

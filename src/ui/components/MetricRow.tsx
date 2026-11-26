@@ -14,8 +14,8 @@
 // Import core React Native layout (`View`), text (`Text`), and stylesheet (`StyleSheet`) primitives.
 import { StyleSheet, Text, View } from 'react-native';
 
-// Import design-system spacing tokens (`spacing.md`).
-import { spacing } from '../theme/index';
+// Import design-system spacing and global typography tokens.
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TEXT_METRICS, TYPE, spacing } from '../theme/index';
 
 // Import active theme palette hook for text and border colors.
 import { useTheme } from '../theme/useTheme';
@@ -83,29 +83,28 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
 
-  // Default 15px medium-weight typography for the left-side metric label.
+  // Default global typography for the left-side metric label.
   label: {
-    fontSize: 15,
-    fontWeight: '500',
+    ...TYPE.rowTitle,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
-  // Compact 12px subtext typography for the left-side metric label.
+  // Compact caption typography for the left-side metric label.
   labelCompact: {
-    fontSize: 12, // Standard subtext
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: 16,
+    fontWeight: FONT_WEIGHT.regular,
+    ...TEXT_METRICS,
   },
 
-  // Default 15px semi-bold tabular-numeral typography for the right-side metric value so digits align vertically across rows.
+  // Default tabular-numeral typography for the right-side metric value so digits align vertically across rows.
   value: {
-    fontSize: 15,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+    ...TYPE.rowValue,
   },
 
-  // Compact 13px semi-bold typography for the right-side metric value.
+  // Compact tabular-numeral typography for the right-side metric value.
   valueCompact: {
-    fontSize: 13, // Values slightly larger than 12
-    fontWeight: '600', // Standard value weight
-    letterSpacing: 0,
+    ...TYPE.dataValueStrong,
+    letterSpacing: LETTER_SPACING.normal,
   },
 });

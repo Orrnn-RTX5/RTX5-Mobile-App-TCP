@@ -12,6 +12,7 @@ import { BackHandler, Modal, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Callback invoked once after the user taps "Accept" on the disclaimer popup.
 export type OneClickDisclaimerConfirmCallback = () => void;
@@ -239,14 +240,14 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.titleSm,
+    fontWeight: FONT_WEIGHT.medium,
     textAlign: 'center',
   },
 
   message: {
     marginTop: 6,
-    fontSize: 13,
+    fontSize: FONT_SIZE.md,
     lineHeight: 18,
     textAlign: 'center',
   },
@@ -269,12 +270,12 @@ const styles = StyleSheet.create({
   },
 
   cancelText: {
-    fontSize: 16,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.regular,
   },
 
   confirmText: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xl,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 });

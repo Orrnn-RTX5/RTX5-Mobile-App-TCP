@@ -112,6 +112,9 @@ test('explicit runtime and network settings are preserved without mutating the i
 test('tunnels can use online services, while offline USB can select localhost', () => {
   // All three tunnel flag forms default `EXPO_OFFLINE` to `'0'`.
   assert.equal(createExpoStartOptions(['--go', '--tunnel'], {}, '54.0.0').env.EXPO_OFFLINE, '0');
+  assert.equal(createExpoStartOptions(['--go', '-tunnel'], {}, '54.0.0').env.EXPO_OFFLINE, '0');
+  assert.deepEqual(createExpoStartOptions(['--go', '-tunnel'], {}, '54.0.0').args, ['start', '--go', '--tunnel']);
+  assert.equal(createExpoStartOptions(['--go', '--tunnel=expo'], {}, '54.0.0').env.EXPO_OFFLINE, '0');
   assert.equal(createExpoStartOptions(['--go', '--host', 'tunnel'], {}, '54.0.0').env.EXPO_OFFLINE, '0');
   assert.equal(createExpoStartOptions(['--go', '--host=tunnel'], {}, '54.0.0').env.EXPO_OFFLINE, '0');
 

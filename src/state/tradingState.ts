@@ -244,10 +244,27 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           calculateQuoteSpreadPoints(data.bid ?? existing.bid, data.ask ?? existing.ask, digits) ??
           existing.spread;
 
+        const isLivePricedTick =
+          Number.isFinite(incomingBid) &&
+          Number.isFinite(incomingAsk) &&
+          data.transport !== 'rest_snapshot';
+
         const updatedQuote = {
           ...existing,
           ...data,
           symbol: normalizedSymbol,
+          ...(isLivePricedTick
+            ? {
+                transport: data.transport ?? (existing.transport === 'rest_snapshot' ? undefined : existing.transport),
+                stale: data.stale,
+                tradable: data.tradable,
+                degraded: data.degraded,
+                degradationReason: data.degradationReason,
+                marketState: data.marketState,
+                ageMs: data.ageMs,
+                ageSec: data.ageSec,
+              }
+            : {}),
           ...(digits === undefined ? {} : { digits }),
           feedTickAt: feedTickAt ?? undefined,
           lastTickAt,

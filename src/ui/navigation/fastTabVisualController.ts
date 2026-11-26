@@ -83,10 +83,16 @@ type FastTabVisualController = {
 
   // Registers a native tab-bar icon/label opacity applier (from `FastTabVisualItem`) and immediately syncs it.
   registerSidebarChromeApplier: (applier: FastTabVisualApplier) => () => void;
+
+  // Previews active tab-bar chrome highlight during an iOS Liquid Glass scrub without switching the underlying scene.
+  previewChrome: (routeName: FastTabRouteName) => void;
+
+  // Restores tab-bar chrome highlight back to the committed active tab after a cancelled scrub.
+  clearChromePreview: () => void;
 };
 
 // Version tag incremented whenever the `FastTabVisualController` shape changes across hot reloads.
-const FAST_TAB_VISUAL_CONTROLLER_VERSION = 8;
+const FAST_TAB_VISUAL_CONTROLLER_VERSION = 9;
 
 // Type extension on `globalThis` used to persist the singleton controller across Metro fast refreshes.
 type FastTabVisualGlobal = typeof globalThis & {
@@ -138,6 +144,9 @@ export function createFastTabVisualController(): FastTabVisualController {
   // Registered native tab-bar icon/label appliers (updates active/inactive layer opacity in `FastTabVisualItem`).
   const sidebarChromeAppliers = new Set<FastTabVisualApplier>();
 
+  // Transient tab-bar chrome preview route used while scrubbing the iOS Liquid Glass pill (never switches scenes).
+  let chromePreviewRoute: FastTabRouteName | null = null;
+
   // Updates `snapshot` and optionally notifies subscribed React components.
   const publish = (
     routeName: FastTabRouteName | null,
@@ -176,6 +185,9 @@ export function createFastTabVisualController(): FastTabVisualController {
       return () => listeners.delete(listener);
     },
     setActualRouteName: (routeName: FastTabRouteName) => {
+      // Any committed route clears transient scrub chrome preview.
+      chromePreviewRoute = null;
+
       // Record the newly committed React Navigation route name.
       actualRouteName = routeName;
       const pendingRouteName = snapshot.routeName;
@@ -202,6 +214,9 @@ export function createFastTabVisualController(): FastTabVisualController {
       }
     },
     show: (routeName: FastTabRouteName, notifySubscribers = true) => {
+      // Clear any transient scrub chrome preview before committing scene + chrome together.
+      chromePreviewRoute = null;
+
       // Increment the monotonic revision counter for this new tap.
       const revision = snapshot.revision + 1;
 
@@ -246,6 +261,14 @@ export function createFastTabVisualController(): FastTabVisualController {
         fallbackTimer = null;
       }
 
+      // Clear any transient scrub chrome preview and restore committed chrome if no pending visual route will restore it.
+      if (chromePreviewRoute !== null) {
+        chromePreviewRoute = null;
+        if (snapshot.routeName === null && actualRouteName) {
+          applySidebarChromeRoute(actualRouteName);
+        }
+      }
+
       // If an optimistic route was active, restore the real route in the UI and clear `snapshot.routeName`.
       if (snapshot.routeName !== null) {
         restoreActualRoute();
@@ -282,21 +305,40 @@ export function createFastTabVisualController(): FastTabVisualController {
     reapply: () => {
       // Retained native layers may be reattached while the JS route is
       // unchanged. Bypass the usual no-op caches once after resume.
+      chromePreviewRoute = null;
       const routeName = snapshot.routeName ?? actualRouteName;
       if (!routeName) return;
       visualAppliers.forEach(applier => applier(routeName, true));
       sidebarChromeAppliers.forEach(applier => applier(routeName, true));
     },
     registerSidebarChromeApplier: (applier: FastTabVisualApplier) => {
-      // Add the tab-bar icon/label applier and immediately synchronize it to the pending or actual route.
+      // Add the tab-bar icon/label applier and immediately synchronize it to any active scrub preview, pending, or actual route.
       sidebarChromeAppliers.add(applier);
-      if (snapshot.routeName ?? actualRouteName) {
-        applier((snapshot.routeName ?? actualRouteName) as FastTabRouteName);
+      const chromeTarget = chromePreviewRoute ?? snapshot.routeName ?? actualRouteName;
+      if (chromeTarget) {
+        applier(chromeTarget);
       }
 
       return () => {
         sidebarChromeAppliers.delete(applier);
       };
+    },
+    previewChrome: (routeName: FastTabRouteName) => {
+      if (chromePreviewRoute === routeName) {
+        return;
+      }
+      chromePreviewRoute = routeName;
+      applySidebarChromeRoute(routeName);
+    },
+    clearChromePreview: () => {
+      if (chromePreviewRoute === null) {
+        return;
+      }
+      chromePreviewRoute = null;
+      const committedRoute = snapshot.routeName ?? actualRouteName;
+      if (committedRoute) {
+        applySidebarChromeRoute(committedRoute);
+      }
     },
   };
 }
@@ -312,10 +354,29 @@ export const fastTabVisualController =
     && typeof existingController.confirm === 'function'
     && typeof existingController.registerVisualApplier === 'function'
     && typeof existingController.registerSidebarChromeApplier === 'function'
+    && typeof existingController.previewChrome === 'function'
+    && typeof existingController.clearChromePreview === 'function'
     ? existingController
     : createFastTabVisualController();
 
 controllerGlobal.__rtx5FastTabVisualController = fastTabVisualController;
+
+/**
+ * Highlights a hovered tab button's active icon + label chrome natively
+ * during an iOS Liquid Glass scrub gesture WITHOUT switching the heavy
+ * underlying tab scene.
+ */
+export function previewFastTabChrome(routeName: FastTabRouteName) {
+  fastTabVisualController.previewChrome(routeName);
+}
+
+/**
+ * Restores tab-bar chrome highlight back to the committed active tab when
+ * an iOS Liquid Glass scrub gesture cancels or terminates.
+ */
+export function clearFastTabChromePreview() {
+  fastTabVisualController.clearChromePreview();
+}
 
 /**
  * Bottom-menu taps flip retained native scene + chrome via setNativeProps.

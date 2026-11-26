@@ -191,9 +191,9 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       showPercentLabels: source.showPercentLabels === false ? false : true,
       showZoneFills: source.showZoneFills === false ? false : true,
       showAnchorLine: source.showAnchorLine === false ? false : true,
-      showHandles: source.showHandles === false ? false : true,
-      handleSize: isFiniteNumber(source.handleSize) ? Math.max(4, Math.min(10, source.handleSize)) : 6,
-      selectedHandleSize: isFiniteNumber(source.selectedHandleSize) ? Math.max(6, Math.min(14, source.selectedHandleSize)) : 8,
+      showHandles: source.showHandles === true,
+      handleSize: isFiniteNumber(source.handleSize) ? Math.max(4, Math.min(12, source.handleSize)) : 9,
+      selectedHandleSize: isFiniteNumber(source.selectedHandleSize) ? Math.max(8, Math.min(18, source.selectedHandleSize)) : 13,
       handleColor: typeof source.handleColor === 'string' ? source.handleColor : '#2962FF',
       selectedColor: typeof source.selectedColor === 'string' ? source.selectedColor : '#2962FF',
       hoverColor: typeof source.hoverColor === 'string' ? source.hoverColor : '#5B9DFF',
@@ -282,14 +282,16 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
   /**
    * Helper function: drawFibHandle.
    */
-  function drawFibHandle(ctx, x, y, radius, fill, stroke, ratio) {
-    ctx.fillStyle = fill;
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = Math.max(1, 2 * ratio);
+  function drawFibHandle(ctx, x, y, radius, fill, stroke, ratio, selected) {
+    ctx.save();
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = selected ? stroke : fill;
     ctx.fill();
+    ctx.strokeStyle = selected ? '#FFFFFF' : stroke;
+    ctx.lineWidth = Math.max(1.5, 2 * ratio);
     ctx.stroke();
+    ctx.restore();
   }
 
   /**
@@ -494,10 +496,10 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
           });
         }
 
-        if (source._options.selected || source._options.draft || source._options.style.showHandles) {
+        if (source._options.selected || source._options.hovered || source._options.draft || source._options.style.showHandles) {
           var radius = (source._options.selected ? source._options.style.selectedHandleSize : source._options.style.handleSize) * ratioX / 2;
-          drawFibHandle(ctx, geometry.p1.x * ratioX, geometry.p1.y * ratioY, radius, '#FFFFFF', source._options.style.handleColor, ratioX);
-          drawFibHandle(ctx, geometry.p2.x * ratioX, geometry.p2.y * ratioY, radius, '#FFFFFF', source._options.style.handleColor, ratioX);
+          drawFibHandle(ctx, geometry.p1.x * ratioX, geometry.p1.y * ratioY, radius, '#FFFFFF', source._options.style.handleColor, ratioX, source._options.selected);
+          drawFibHandle(ctx, geometry.p2.x * ratioX, geometry.p2.y * ratioY, radius, '#FFFFFF', source._options.style.handleColor, ratioX, source._options.selected);
         }
         ctx.restore();
       });
@@ -584,6 +586,10 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
       this._options.selected = !!selected;
       this.requestUpdate();
     };
+    FibZonePrimitive.prototype.setHovered = function (hovered) {
+      this._options.hovered = !!hovered;
+      this.requestUpdate();
+    };
   /**
    * Helper function: updatePoints.
    */
@@ -620,10 +626,13 @@ export const fibZoneEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime = {
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 20 : 10;
-      var lineThreshold = isTouch ? 14 : 7;
-      if (distanceToFibPoint(point, geometry.p1) <= handleThreshold) return { part: 'p1' };
-      if (distanceToFibPoint(point, geometry.p2) <= handleThreshold) return { part: 'p2' };
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 8;
+      var d1 = distanceToFibPoint(point, geometry.p1);
+      var d2 = distanceToFibPoint(point, geometry.p2);
+      if (d1 <= handleThreshold || d2 <= handleThreshold) {
+        return { part: d1 <= d2 ? 'p1' : 'p2' };
+      }
       var range = geometry.range || {
         left: Math.min(geometry.p1.x, geometry.p2.x),
         right: Math.max(geometry.p1.x, geometry.p2.x)

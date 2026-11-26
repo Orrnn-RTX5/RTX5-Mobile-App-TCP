@@ -33,7 +33,10 @@
 import { create } from 'zustand';
 
 // Coalesce React subscriber notifications during rapid market-order bursts.
-import { installBurstCoalescedSubscribe } from './storeBurstCoalescer';
+import {
+  installBurstCoalescedSubscribe,
+  type BurstCoalescedSubscribeController,
+} from './storeBurstCoalescer';
 
 // Publication-token ordering and explicit metrics-unavailable helpers.
 import {
@@ -186,9 +189,10 @@ type LiveAccountState = LiveAccountData & {
   ) => void;
 
   /**
-   * Immediately reflects realized P/L from an optimistic or broker-confirmed
-   * position close into Balance (and settled Equity/Free Margin when flat) so
-   * the Trade summary updates live on frame 0 without waiting for a poll.
+   * Immediately reflects realized P/L, freed margin, and remaining floating P/L
+   * from an optimistic or broker-confirmed position close into Balance, Equity,
+   * Margin, Free Margin, Margin Level, and Floating P/L at 0ms without waiting
+   * for a poll or burst coalescing window.
    */
   applyOptimisticCloseBalanceDelta: (
     delta: number,
@@ -196,8 +200,17 @@ type LiveAccountState = LiveAccountData & {
       remainingOpenPositions?: number;
       fallbackBalance?: number;
       fallbackCredit?: number;
+      freedMargin?: number;
+      remainingFloating?: number;
+      ticketIds?: readonly (string | number)[];
     },
   ) => void;
+
+  /**
+   * Immediately flushes any pending burst-coalesced notification to all store
+   * subscribers so critical user actions paint on frame 0.
+   */
+  flushNow: () => void;
 
   /**
    * Resets the account metrics to their default (zero) state.
@@ -205,15 +218,119 @@ type LiveAccountState = LiveAccountData & {
   resetMetrics: () => void;
 };
 
+// Default TTL (10 seconds) for shielding optimistic close metrics from stale WS/REST payloads.
+const OPTIMISTIC_CLOSE_SHIELD_TTL_MS = 10_000;
+
+// Map of optimistically closing ticket IDs -> shield expiration epoch ms.
+const pendingOptimisticCloses = new Map<string, number>();
+
+// Lazily prunes expired entries and returns true if any optimistic-close shield is still active.
+export function hasActiveOptimisticCloseShield(now = Date.now()): boolean {
+  if (pendingOptimisticCloses.size === 0) return false;
+  let active = false;
+  for (const [ticketId, expiresAt] of pendingOptimisticCloses) {
+    if (expiresAt <= now) {
+      pendingOptimisticCloses.delete(ticketId);
+    } else {
+      active = true;
+    }
+  }
+
+  return active;
+}
+
+// Registers ticket IDs under the optimistic-close shield for `ttlMs` (default 10s).
+export function registerOptimisticCloseShield(
+  ticketIds: readonly (string | number)[] | undefined,
+  ttlMs = OPTIMISTIC_CLOSE_SHIELD_TTL_MS,
+): void {
+  if (!ticketIds || ticketIds.length === 0) return;
+  const expiresAt = Date.now() + ttlMs;
+  for (const ticketId of ticketIds) {
+    const normalized = String(ticketId ?? '').trim();
+    if (normalized) {
+      pendingOptimisticCloses.set(normalized, expiresAt);
+    }
+  }
+}
+
+// Removes specific ticket IDs from the optimistic-close shield (e.g. on close rollback or authoritative settle).
+export function clearOptimisticCloseShield(ticketIds: readonly (string | number)[]): void {
+  for (const ticketId of ticketIds) {
+    const normalized = String(ticketId ?? '').trim();
+    if (normalized) {
+      pendingOptimisticCloses.delete(normalized);
+    }
+  }
+}
+
+// Clears all optimistic-close shields (e.g. on authoritative post-close sync, login switch, or reset).
+export function clearAllOptimisticCloseShields(): void {
+  pendingOptimisticCloses.clear();
+}
+
+type LiveAccountSubscriber = (state: LiveAccountState, prevState: LiveAccountState) => void;
+const liveAccountSubscribers = new Set<LiveAccountSubscriber>();
+let lastNotifiedLiveAccountState: LiveAccountState | null = null;
+let liveAccountBurstCoalescer: BurstCoalescedSubscribeController | null = null;
+let getLiveAccountStateRef: (() => LiveAccountState) | null = null;
+
+function installFlushableLiveAccountSubscribe(api: {
+  getState: () => LiveAccountState;
+  subscribe: (listener: LiveAccountSubscriber) => () => void;
+}): void {
+  getLiveAccountStateRef = api.getState;
+  liveAccountBurstCoalescer = installBurstCoalescedSubscribe(api);
+  const coalescedSubscribe = api.subscribe;
+  api.subscribe = (listener) => {
+    if (liveAccountSubscribers.size === 0) {
+      lastNotifiedLiveAccountState = api.getState();
+    }
+
+    const trackedListener: LiveAccountSubscriber = (state, prevState) => {
+      lastNotifiedLiveAccountState = state;
+      listener(state, prevState);
+    };
+
+    liveAccountSubscribers.add(trackedListener);
+    const unsubscribe = coalescedSubscribe(trackedListener);
+
+    return () => {
+      liveAccountSubscribers.delete(trackedListener);
+      unsubscribe();
+    };
+  };
+}
+
+export function flushLiveAccountStateNow(): void {
+  liveAccountBurstCoalescer?.reset();
+  const currentState = getLiveAccountStateRef?.();
+  if (!currentState) return;
+  const prevState = lastNotifiedLiveAccountState ?? currentState;
+  if (Object.is(currentState, prevState)) return;
+  lastNotifiedLiveAccountState = currentState;
+  for (const listener of [...liveAccountSubscribers]) {
+    listener(currentState, prevState);
+  }
+}
+
+const roundAccountMetric2 = (value: number): number => Math.round(value * 100) / 100;
+
 // Default zeroed numeric state before any account metrics arrive.
 const initialState: LiveAccountData = {
   login: 0,
   balance: 0,
+  credit: undefined,
   equity: 0,
   margin: 0,
   margin_free: 0,
   margin_level: 0,
   floating: 0,
+  currency: undefined,
+  currency_digits: undefined,
+  leverage: undefined,
+  publication_token: undefined,
+  metricsStatus: undefined,
 };
 
 // Array of all 6 financial metric keys iterated during flag updates.
@@ -296,6 +413,32 @@ function mergeMetrics(
 ) {
   // Detect whether `data` belongs to a different account login than `state.login`.
   const loginChanged = data.login !== undefined && data.login !== state.login;
+  if (loginChanged || forceAuthoritative) {
+    clearAllOptimisticCloseShields();
+  }
+
+  // While an optimistic position close is in flight for the current login, reject stale
+  // pre-close WS `metrics_update` frames and non-authoritative REST snapshots so Balance,
+  // Equity, Margin, Free Margin, Margin Level, and Floating P/L never snap backwards.
+  if (!loginChanged && !forceAuthoritative && hasActiveOptimisticCloseShield()) {
+    const profilePatch: Partial<LiveAccountData> = {};
+    if (data.currency !== undefined && data.currency !== state.currency) {
+      profilePatch.currency = data.currency;
+    }
+    if (data.currency_digits !== undefined && data.currency_digits !== state.currency_digits) {
+      profilePatch.currency_digits = data.currency_digits;
+    }
+    if (data.leverage !== undefined && data.leverage !== state.leverage) {
+      profilePatch.leverage = data.leverage;
+    }
+
+    if (Object.keys(profilePatch).length === 0) {
+      return state;
+    }
+
+    return { ...state, ...profilePatch };
+  }
+
   const baseState = loginChanged ? initialState : state;
 
   // Explicit staleness / validity / malformed publication_token check
@@ -425,7 +568,7 @@ function mergeMetrics(
  * unless the specific subscribed metric changes.
  */
 export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => (
-  installBurstCoalescedSubscribe(api),
+  installFlushableLiveAccountSubscribe(api),
   {
     ...initialState,
     hasMetrics: false,
@@ -438,69 +581,99 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
     // Full-snapshot entry point (updates present fields and marks missing server-calculated fields stale).
     applyMetricsSnapshot: (data, options) => set(state => mergeMetrics(state, data, true, options?.forceAuthoritative === true)),
 
-    // Optimistic realized-P/L settlement right when a position closes so Balance updates immediately.
-    applyOptimisticCloseBalanceDelta: (delta, options) => set((state) => {
-      if (!Number.isFinite(delta)) return state;
-      const hasStateBalance =
-        state.metricFlags.balance || (Number.isFinite(state.balance) && state.balance !== 0);
-      const hasFallbackBalance =
-        typeof options?.fallbackBalance === 'number' && Number.isFinite(options.fallbackBalance);
-      const baseBalance = hasStateBalance
-        ? (state.balance !== 0 || !hasFallbackBalance ? state.balance : options!.fallbackBalance!)
-        : hasFallbackBalance
-          ? options!.fallbackBalance!
-          : undefined;
+    // Optimistic realized-P/L + margin settlement right when a position closes so all metrics update at 0ms.
+    applyOptimisticCloseBalanceDelta: (delta, options) => {
+      registerOptimisticCloseShield(options?.ticketIds);
+      set((state) => {
+        if (!Number.isFinite(delta)) return state;
+        const hasStateBalance =
+          state.metricFlags.balance || (Number.isFinite(state.balance) && state.balance !== 0);
+        const hasFallbackBalance =
+          typeof options?.fallbackBalance === 'number' && Number.isFinite(options.fallbackBalance);
+        const baseBalance = hasStateBalance
+          ? (state.balance !== 0 || !hasFallbackBalance ? state.balance : options!.fallbackBalance!)
+          : hasFallbackBalance
+            ? options!.fallbackBalance!
+            : undefined;
 
-      // Never fabricate a 0 or (0 + delta) balance when live/fallback balance has not hydrated yet.
-      if (baseBalance === undefined) return state;
+        // Never fabricate a 0 or (0 + delta) balance when live/fallback balance has not hydrated yet.
+        if (baseBalance === undefined) return state;
 
-      const nextBalance = Math.round((baseBalance + delta) * 100) / 100;
-      const isFlat = options?.remainingOpenPositions === 0;
-      const credit =
-        Number.isFinite(state.credit) && state.credit !== undefined
-          ? state.credit
-          : (typeof options?.fallbackCredit === 'number' && Number.isFinite(options.fallbackCredit)
-              ? options.fallbackCredit
-              : 0);
-      const settledEquity = Math.round((nextBalance + credit) * 100) / 100;
+        const nextBalance = roundAccountMetric2(baseBalance + delta);
+        const isFlat = options?.remainingOpenPositions === 0;
+        const credit =
+          Number.isFinite(state.credit) && state.credit !== undefined
+            ? state.credit
+            : (typeof options?.fallbackCredit === 'number' && Number.isFinite(options.fallbackCredit)
+                ? options.fallbackCredit
+                : 0);
 
-      const nextMetricFlags = buildMetricFlags(
-        {
+        const freedMargin =
+          typeof options?.freedMargin === 'number' && Number.isFinite(options.freedMargin) && options.freedMargin !== 0
+            ? options.freedMargin
+            : 0;
+        const currentMargin = Number.isFinite(state.margin) && state.margin > 0 ? state.margin : 0;
+        const nextMargin = isFlat
+          ? 0
+          : freedMargin !== 0
+            ? Math.max(0, roundAccountMetric2(currentMargin - freedMargin))
+            : currentMargin;
+
+        const hasExplicitRemainingFloating =
+          typeof options?.remainingFloating === 'number' && Number.isFinite(options.remainingFloating);
+        const currentFloating = Number.isFinite(state.floating) ? state.floating : 0;
+        const nextFloating = isFlat
+          ? 0
+          : hasExplicitRemainingFloating
+            ? roundAccountMetric2(options!.remainingFloating!)
+            : currentFloating;
+
+        const nextEquity = roundAccountMetric2(nextBalance + credit + nextFloating);
+        const nextFreeMargin = roundAccountMetric2(nextEquity - nextMargin);
+        const hasMarginLevel = state.margin_level > 0 || state.metricFlags.margin_level;
+        const nextMarginLevel =
+          nextMargin > 0 && hasMarginLevel
+            ? roundAccountMetric2((nextEquity / nextMargin) * 100)
+            : 0;
+
+        const metricPatch: Partial<LiveAccountData> = {
           balance: nextBalance,
-          ...(isFlat ? { equity: settledEquity, margin: 0, margin_free: settledEquity, margin_level: 0, floating: 0 } : {}),
-        },
-        state.metricFlags,
-      );
-      const nextStaleFlags = clearStaleFlags(
-        {
-          balance: nextBalance,
-          ...(isFlat ? { equity: settledEquity, margin: 0, margin_free: settledEquity, margin_level: 0, floating: 0 } : {}),
-        },
-        state.staleMetricFlags,
-      );
+          equity: nextEquity,
+          margin: nextMargin,
+          margin_free: nextFreeMargin,
+          floating: nextFloating,
+          ...(isFlat || hasMarginLevel ? { margin_level: nextMarginLevel } : {}),
+        };
 
-      return {
-        ...state,
-        balance: nextBalance,
-        ...(isFlat ? {
-          equity: settledEquity,
-          margin: 0,
-          margin_free: settledEquity,
-          margin_level: 0,
-          floating: 0,
-        } : {}),
-        hasMetrics: true,
-        metricFlags: nextMetricFlags,
-        staleMetricFlags: nextStaleFlags,
-      };
-    }),
+        const nextMetricFlags = buildMetricFlags(metricPatch, state.metricFlags);
+        const nextStaleFlags = clearStaleFlags(metricPatch, state.staleMetricFlags);
+
+        return {
+          ...state,
+          ...metricPatch,
+          hasMetrics: true,
+          metricFlags: nextMetricFlags,
+          staleMetricFlags: nextStaleFlags,
+        };
+      });
+      flushLiveAccountStateNow();
+    },
+
+    // Immediately flushes any pending burst-coalesced notifications to subscribers.
+    flushNow: () => {
+      flushLiveAccountStateNow();
+    },
 
     // Resets all financial numbers and flags back to initial zero/false defaults.
-    resetMetrics: () => set({
-      ...initialState,
-      hasMetrics: false,
-      metricFlags: initialMetricFlags,
-      staleMetricFlags: initialMetricFlags,
-    }),
+    resetMetrics: () => {
+      clearAllOptimisticCloseShields();
+      liveAccountBurstCoalescer?.reset();
+      set({
+        ...initialState,
+        hasMetrics: false,
+        metricFlags: initialMetricFlags,
+        staleMetricFlags: initialMetricFlags,
+      });
+    },
   }
 ));

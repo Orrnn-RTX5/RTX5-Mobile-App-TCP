@@ -99,6 +99,15 @@ export function bindNativeInteractionLifecycle(
   // Synchronize the lifecycle controller with the given AppState string.
   const sync = (state?: string | null) => {
     if (disposed || !state || state === 'unknown') return;
+    // On iOS, 'inactive' fires transiently for Face ID, Control Center, Notification
+    // Center, system alerts, share sheets, and Home-indicator peeks. Suspend in-flight
+    // gestures (`active = false`) so cancelled touches reset, but keep `foreground = true`
+    // so foreground taps (FastPressable / tabs) and screens/charts are never torn down
+    // or blocked until iOS actually transitions to 'background'.
+    if (platform === 'ios' && state === 'inactive') {
+      lifecycle.setActive(false, true);
+      return;
+    }
     lifecycle.setActive(state === 'active');
   };
 

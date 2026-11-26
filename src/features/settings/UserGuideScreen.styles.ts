@@ -9,6 +9,7 @@
 // =============================================================================
 
 import { StyleSheet } from 'react-native';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Builds the User Guide screen stylesheet for either dark or light mode.
 function buildUserGuideStyles(isDark = false) {
@@ -69,9 +70,9 @@ function buildUserGuideStyles(isDark = false) {
 
     headerTitle: {
       color: palette.text,
-      fontSize: 20,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 26,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
     },
 
@@ -89,9 +90,9 @@ function buildUserGuideStyles(isDark = false) {
 
     headerBadgeText: {
       color: palette.accent,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.6,
     },
 
@@ -159,39 +160,39 @@ function buildUserGuideStyles(isDark = false) {
 
     heroPillText: {
       color: palette.badgeGoldText,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7,
     },
 
     heroTitle: {
       color: palette.title,
-      fontSize: 22,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 27,
-      fontWeight: '800',
+      fontWeight: FONT_WEIGHT.bold,
       letterSpacing: -0.3,
     },
 
     heroAccent: {
       color: '#E6A51A',
-      fontWeight: '800',
+      fontWeight: FONT_WEIGHT.bold,
     },
 
     heroSubtitle: {
       color: palette.accent,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 17,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.2,
       marginTop: 2,
     },
 
     introText: {
       color: palette.textSubtle,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 20,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 14,
       paddingTop: 13,
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -231,18 +232,18 @@ function buildUserGuideStyles(isDark = false) {
 
     summaryValue: {
       color: palette.text,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 19,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
       textAlign: 'center',
     },
 
     summaryLabel: {
       color: palette.textMuted,
-      fontSize: 10.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 13,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.2,
       marginTop: 2,
       textAlign: 'center',
@@ -278,14 +279,14 @@ function buildUserGuideStyles(isDark = false) {
 
     filterChipText: {
       color: palette.textSubtle,
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     filterChipTextActive: {
       color: palette.text,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     // --- Manual Chapter Cards & Bulleted Walkthrough Lists ---
@@ -344,17 +345,17 @@ function buildUserGuideStyles(isDark = false) {
 
     sectionTag: {
       color: palette.accent,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7,
     },
 
     sectionTitle: {
       color: palette.text,
-      fontSize: 17.5,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
     },
 
@@ -371,9 +372,9 @@ function buildUserGuideStyles(isDark = false) {
 
     sectionSummary: {
       color: palette.textSubtle,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 19,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     bulletList: {
@@ -398,9 +399,9 @@ function buildUserGuideStyles(isDark = false) {
       flex: 1,
       minWidth: 0,
       color: palette.textBody,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 19.5,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // --- Regulatory Disclaimer Footer Card ---
@@ -422,18 +423,18 @@ function buildUserGuideStyles(isDark = false) {
 
     footerHeaderTitle: {
       color: palette.text,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 15,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0.5,
       textTransform: 'uppercase',
     },
 
     footerNote: {
       color: palette.textFooter,
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 18.5,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
     },
   });
 }

@@ -59,6 +59,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import {
   getOrderLatencySamples,
@@ -89,6 +90,8 @@ import {
 } from './journalModel';
 import { useServerJournal } from './useServerJournal';
 import { makeJournalPalette, type JournalPalette } from './journalPalette';
+import { useIosScrollPauseHandlers } from '../../../../utils/iosScrollPauseState';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Layout metrics, debounce timings, and monospace font used across the log table.
 const SEARCH_DEBOUNCE_MS = 150;
@@ -135,9 +138,11 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   // Resolve theme colors, responsive toolbar layout, and scaled row height for accessibility fonts.
   const palette = useMemo(() => makeJournalPalette(isDark), [isDark]);
   const styles = useMemo(() => makeStyles(palette), [palette]);
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const isWideToolbar = width >= WIDE_TOOLBAR_MIN_WIDTH_DP;
-  const tableMinWidth = Math.max(width, TABLE_CONTENT_MIN_WIDTH);
+  const usableWidth = Math.max(0, width - insets.left - insets.right);
+  const isWideToolbar = usableWidth >= WIDE_TOOLBAR_MIN_WIDTH_DP;
+  const tableMinWidth = Math.max(usableWidth, TABLE_CONTENT_MIN_WIDTH);
   const fontScale = Math.max(1, PixelRatio.getFontScale());
   const rowHeight = Math.round(TABLE_ROW_HEIGHT * fontScale);
 
@@ -165,14 +170,16 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     }
   }, [sessionScope]);
 
-  // Subscribe to client-side order execution latency samples so newly sent orders appear immediately.
+  // Subscribe to client-side order execution latency samples only while focused so hidden Journal
+  // never runs state updates offscreen; immediately syncs when Journal gains focus.
   useEffect(() => {
+    if (!isScreenFocused) return undefined;
     setLatencySamples(getOrderLatencySamples());
 
     return subscribeOrderLatencySamples(() => {
       setLatencySamples(getOrderLatencySamples());
     });
-  }, []);
+  }, [isScreenFocused]);
 
   // Fetch authenticated server journal logs (prewarming once while hidden, polling while focused).
   const journal = useServerJournal({
@@ -331,12 +338,39 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     if (!isScreenFocused) setDetailRow(null);
   }, [isScreenFocused]);
 
+  const autoScrollRef = useRef(autoScroll);
+  autoScrollRef.current = autoScroll;
+  const filteredLogsLengthRef = useRef(filteredLogs.length);
+  filteredLogsLengthRef.current = filteredLogs.length;
+
   // Enables auto-follow when the user is near the top of the table, and pauses it when scrolled down.
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset } = event.nativeEvent;
-    const nearTop = contentOffset.y < AUTO_FOLLOW_THRESHOLD_PX;
-    setAutoScroll((current) => (current === nearTop ? current : nearTop));
+  // Compares against a ref first so onScroll never triggers redundant React state updates mid-scroll.
+  const syncAutoScrollForOffset = useCallback((offsetY: number) => {
+    const nearTop = offsetY < AUTO_FOLLOW_THRESHOLD_PX;
+    if (autoScrollRef.current !== nearTop) {
+      autoScrollRef.current = nearTop;
+      setAutoScroll(nearTop);
+    }
   }, []);
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    syncAutoScrollForOffset(event.nativeEvent.contentOffset.y);
+  }, [syncAutoScrollForOffset]);
+
+  const handleScrollSettle = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    syncAutoScrollForOffset(event.nativeEvent.contentOffset.y);
+  }, [syncAutoScrollForOffset]);
+
+  const iosScrollPauseHandlers = useIosScrollPauseHandlers({
+    onScrollEndDrag: handleScrollSettle,
+    onMomentumScrollEnd: handleScrollSettle,
+  });
+
+  const handleContentSizeChange = useCallback(() => {
+    if (autoScrollRef.current && filteredLogsLengthRef.current > 0) {
+      scrollJournalListToNewest(true);
+    }
+  }, [scrollJournalListToNewest]);
 
   // Exports all currently filtered journal rows as tab-separated text via the native share sheet.
   const handleCopy = useCallback(() => {
@@ -400,6 +434,28 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
   const keyExtractor = useCallback(
     (item: JournalLogEntry, index: number) => keyByRow.get(item) ?? String(index),
     [keyByRow],
+  );
+
+  const listContentContainerStyle = useMemo(
+    () => ({ paddingBottom: bottomInset + 16 }),
+    [bottomInset],
+  );
+
+  const listEmptyComponent = useMemo(
+    () => <Text style={styles.emptyText}>{t('No journal entries for the selected filters')}</Text>,
+    [styles.emptyText, t],
+  );
+
+  const listRefreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={isPullRefreshing && journal.isRefreshing}
+        onRefresh={handlePullRefresh}
+        tintColor={palette.loadingText}
+        colors={[palette.chipActiveBg]}
+      />
+    ),
+    [handlePullRefresh, isPullRefreshing, journal.isRefreshing, palette.chipActiveBg, palette.loadingText],
   );
 
   // Formatted toolbar labels for record count, latest order latency, refresh state, and copy state.
@@ -665,7 +721,7 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             getItemLayout={getItemLayout}
             initialNumToRender={18}
             maxToRenderPerBatch={16}
-            updateCellsBatchingPeriod={16}
+            updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
 
             // Hidden, the retained list keeps only its first screen of rows:
             // enough for a complete reveal, without holding (and re-theming)
@@ -673,25 +729,15 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             windowSize={isScreenFocused ? 7 : 1}
             removeClippedSubviews={false}
             nestedScrollEnabled
-            onContentSizeChange={() => {
-              if (autoScroll && filteredLogs.length > 0) {
-                scrollJournalListToNewest(true);
-              }
-            }}
+            onContentSizeChange={handleContentSizeChange}
             onScroll={handleScroll}
-            scrollEventThrottle={32}
+            scrollEventThrottle={Platform.OS === 'ios' ? 100 : 32}
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
-            contentContainerStyle={{ paddingBottom: bottomInset + 16 }}
-            ListEmptyComponent={<Text style={styles.emptyText}>{t('No journal entries for the selected filters')}</Text>}
-            refreshControl={(
-              <RefreshControl
-                refreshing={isPullRefreshing && journal.isRefreshing}
-                onRefresh={handlePullRefresh}
-                tintColor={palette.loadingText}
-                colors={[palette.chipActiveBg]}
-              />
-            )}
+            contentContainerStyle={listContentContainerStyle}
+            ListEmptyComponent={listEmptyComponent}
+            refreshControl={listRefreshControl}
+            {...iosScrollPauseHandlers}
           />
         </View>
       </ScrollView>
@@ -735,12 +781,17 @@ const JournalTableRow = React.memo(function JournalTableRow({
   const latencyText = formatLatency(item.latency_ms);
   const hasLatency = item.latency_ms !== undefined;
 
+  const handleSelectRow = useCallback(() => {
+    onSelect(item);
+  }, [item, onSelect]);
+
   return (
     <Pressable
       style={({ pressed }) => [styles.tableRow, { height: rowHeight }, pressed && styles.rowPressed]}
-      onPress={() => onSelect(item)}
+      onPress={handleSelectRow}
       latencyLabel="journal.row.detail"
       accessibilityRole="button"
+      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
     >
       <Text numberOfLines={1} style={[styles.cell, styles.colTime]}>{formatJournalTableDateTime(item)}</Text>
       <Text numberOfLines={1} style={[styles.cell, styles.colCode, styles.codeCell, isError && styles.errorText]}>{code}</Text>
@@ -806,7 +857,7 @@ function JournalRowDetail({
       >
         <View style={styles.detailHeader}>
           <Text style={styles.detailTitle}>{t('Journal')}</Text>
-          <Pressable onPress={onClose} latencyLabel="journal.detail.close" activateOnPressIn accessibilityRole="button" accessibilityLabel={t('Close')}>
+          <Pressable onPress={onClose} latencyLabel="journal.detail.close" activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" accessibilityLabel={t('Close')}>
             <Ionicons name="close" size={20} color={styles.detailTitle.color} />
           </Pressable>
         </View>
@@ -896,17 +947,17 @@ function createServerJournalStyles(p: JournalPalette) {
     },
 
     chipActive: { backgroundColor: p.chipActiveBg },
-    chipText: { color: p.chipText, fontSize: 12, fontWeight: '600' },
+    chipText: { color: p.chipText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
     chipTextActive: { color: p.chipActiveText },
     recordsText: {
       color: p.fieldLabel,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       fontVariant: ['tabular-nums'],
     },
 
     latencySummaryText: {
       color: p.fieldLabel,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       fontVariant: ['tabular-nums'],
       flexShrink: 1,
     },
@@ -935,7 +986,7 @@ function createServerJournalStyles(p: JournalPalette) {
       backgroundColor: p.chipActiveBg,
     },
 
-    toolText: { color: p.toolText, fontSize: 12, fontWeight: '600' },
+    toolText: { color: p.toolText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
     copyCopied: { borderColor: p.copiedBorder },
     copyFailed: { borderColor: p.failedBorder },
     disabled: { opacity: 0.45 },
@@ -953,8 +1004,8 @@ function createServerJournalStyles(p: JournalPalette) {
 
     refreshButtonText: {
       color: p.refreshText,
-      fontSize: 11.5,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     refreshDisabled: { opacity: 0.5 },
@@ -969,7 +1020,7 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopColor: p.divider,
     },
 
-    fieldLabel: { color: p.fieldLabel, fontSize: 11, fontWeight: '600', marginTop: 2 },
+    fieldLabel: { color: p.fieldLabel, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, marginTop: 2 },
     optionWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     option: {
       paddingHorizontal: 9,
@@ -1000,7 +1051,7 @@ function createServerJournalStyles(p: JournalPalette) {
       backgroundColor: p.inputBg,
     },
 
-    searchInput: { flex: 1, color: p.inputText, fontSize: 12.5, paddingVertical: 0 },
+    searchInput: { flex: 1, color: p.inputText, fontSize: FONT_SIZE.sm, paddingVertical: 0 },
     autoOn: { borderColor: p.autoOnBorder, backgroundColor: p.autoOnBg },
     autoOff: { borderColor: p.toolBorder },
     banner: {
@@ -1014,8 +1065,8 @@ function createServerJournalStyles(p: JournalPalette) {
       borderTopColor: p.bannerBorder,
     },
 
-    bannerText: { color: p.bannerText, fontSize: 12, flexShrink: 1 },
-    underline: { textDecorationLine: 'underline', fontWeight: '600' },
+    bannerText: { color: p.bannerText, fontSize: FONT_SIZE.sm, flexShrink: 1 },
+    underline: { textDecorationLine: 'underline', fontWeight: FONT_WEIGHT.uiSemibold },
 
     // --- Monospace Log Table Columns, Rows & Empty/Error States ---
     tableHorizontalScroll: {
@@ -1042,8 +1093,8 @@ function createServerJournalStyles(p: JournalPalette) {
 
     headCell: {
       color: p.headText,
-      fontSize: 11.5,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
       paddingHorizontal: 4,
       letterSpacing: 0.3,
@@ -1051,7 +1102,7 @@ function createServerJournalStyles(p: JournalPalette) {
 
     cell: {
       color: p.rowText,
-      fontSize: 11.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 17,
       fontFamily: MONO_FONT,
       fontVariant: ['tabular-nums'],
@@ -1063,9 +1114,9 @@ function createServerJournalStyles(p: JournalPalette) {
     colSource: { width: 72, textAlign: 'center', paddingHorizontal: 2 },
     colLatency: { width: 72, textAlign: 'center', paddingHorizontal: 2 },
     colMessage: { flex: 1, minWidth: 230, textAlign: 'left', paddingLeft: 10, paddingRight: 12 },
-    codeCell: { fontWeight: '700' },
-    sourceCell: { color: p.typeStrong, fontWeight: '600' },
-    latencyValueText: { color: p.rowText, fontWeight: '600' },
+    codeCell: { fontWeight: FONT_WEIGHT.uiSemibold },
+    sourceCell: { color: p.typeStrong, fontWeight: FONT_WEIGHT.uiSemibold },
+    latencyValueText: { color: p.rowText, fontWeight: FONT_WEIGHT.uiSemibold },
     latencyEmptyText: { color: p.typeFaint },
     tableRow: {
       flexDirection: 'row',
@@ -1080,12 +1131,12 @@ function createServerJournalStyles(p: JournalPalette) {
     sourceText: { color: p.sourceText },
     errorText: { color: p.errorText },
     center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24 },
-    centerText: { color: p.loadingText, fontSize: 12, textAlign: 'center', padding: 24 },
-    coldErrorTitle: { color: p.errorText, fontSize: 13, fontWeight: '600', textAlign: 'center' },
-    coldErrorDetail: { color: p.loadingText, fontSize: 12, textAlign: 'center' },
+    centerText: { color: p.loadingText, fontSize: FONT_SIZE.sm, textAlign: 'center', padding: 24 },
+    coldErrorTitle: { color: p.errorText, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, textAlign: 'center' },
+    coldErrorDetail: { color: p.loadingText, fontSize: FONT_SIZE.sm, textAlign: 'center' },
     retryButton: { marginTop: 4, paddingHorizontal: 14, height: 30, borderRadius: 4, justifyContent: 'center', backgroundColor: p.retryBg },
-    retryText: { color: p.retryText, fontSize: 12, fontWeight: '600' },
-    emptyText: { color: p.emptyText, fontSize: 12, fontStyle: 'italic', textAlign: 'center', padding: 24 },
+    retryText: { color: p.retryText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold },
+    emptyText: { color: p.emptyText, fontSize: FONT_SIZE.sm, fontStyle: 'italic', textAlign: 'center', padding: 24 },
 
     // --- Row Detail Bottom-Sheet Inspector ---
     detailOverlay: { ...StyleSheet.absoluteFillObject, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },
@@ -1103,11 +1154,11 @@ function createServerJournalStyles(p: JournalPalette) {
     },
 
     detailHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
-    detailTitle: { color: p.rowText, fontSize: 15, fontWeight: '700' },
+    detailTitle: { color: p.rowText, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold },
     detailField: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-    detailLabel: { color: p.fieldLabel, fontSize: 12, fontWeight: '500' },
-    detailValue: { color: p.rowText, fontSize: 12, fontFamily: MONO_FONT, flexShrink: 1, textAlign: 'right' },
-    detailMessage: { color: p.rowText, fontSize: 13, lineHeight: 19, fontFamily: MONO_FONT },
+    detailLabel: { color: p.fieldLabel, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
+    detailValue: { color: p.rowText, fontSize: FONT_SIZE.sm, fontFamily: MONO_FONT, flexShrink: 1, textAlign: 'right' },
+    detailMessage: { color: p.rowText, fontSize: FONT_SIZE.md, lineHeight: 19, fontFamily: MONO_FONT },
   });
 }
 

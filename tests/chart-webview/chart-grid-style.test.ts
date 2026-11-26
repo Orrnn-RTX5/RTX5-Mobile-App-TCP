@@ -444,13 +444,13 @@ test('chart time scale keeps older history open and bounds the live right edge',
 
   assert.match(
     chartWebViewHtmlSource,
-    /function clampVisibleLogicalRangeToLiveEdge\(range\)[\s\S]*var maxRight = getBoundedLiveRightEdge\(\)[\s\S]*range\.to <= maxRight \+ 0\.001[\s\S]*setVisibleLogicalRange\(\{[\s\S]*to: maxRight/,
-    'WebView must bound right-side panning at latest candle plus the default right offset',
+    /function clampVisibleLogicalRangeToLiveEdge\(range\)[\s\S]*return false;/,
+    'WebView must allow free leftward panning without snapping back to the live edge',
   );
 
   assert.match(
     chartWebViewHtmlSource,
-    /subscribeVisibleLogicalRangeChange\(function\(range\) \{[\s\S]*if \(clampVisibleLogicalRangeToLiveEdge\(range\)\) \{[\s\S]*return;[\s\S]*\}[\s\S]*isLightweightHorizontalMotion = isHorizontalScrollMotionActive\(\)[\s\S]*scheduleMovingVerticalGridUpdate\(isLightweightHorizontalMotion\)[\s\S]*schedulePeriodSeparatorsUpdate\(isLightweightHorizontalMotion\)/,
-    'WebView must clamp extra live-side scroll before choosing transform-only grid and separator work',
+    /subscribeVisibleLogicalRangeChange\(function\(range\) \{[\s\S]*isLightweightHorizontalMotion = isHorizontalScrollMotionActive\(\)[\s\S]*scheduleMovingVerticalGridUpdate\(isLightweightHorizontalMotion\)[\s\S]*schedulePeriodSeparatorsUpdate\(isLightweightHorizontalMotion\)/,
+    'WebView must continue updating transform-only grid and separators during free horizontal motion',
   );
 });

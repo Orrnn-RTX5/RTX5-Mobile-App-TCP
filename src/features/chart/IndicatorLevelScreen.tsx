@@ -49,6 +49,7 @@ import {
 } from './components/IndicatorConfigPrimitives';
 import { useIndicatorEditState } from './indicatorEditState';
 import { LINE_STYLE_OPTIONS, LineStyle } from './indicatorRegistry';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // The line widths the user can pick, in points.
 const WIDTHS = [1, 2, 3, 4, 5];
@@ -409,8 +410,8 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
 
     headerTitle: {
       color: textColor,
-      fontSize: 17,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // The line sample in the "Preview" card.
@@ -467,8 +468,8 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
     // The box title.
     modalTitle: {
       color: textColor,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 14,
     },
 
@@ -479,7 +480,7 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
       borderRadius: 10,
       paddingHorizontal: 12,
       paddingVertical: 10,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       color: textColor,
       backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F9FAFB',
     },
@@ -506,8 +507,8 @@ function makeStyles(bgColor: string, isDark: boolean, textColor: string) {
     // Button text, and white text for the OK button.
     modalBtnText: {
       color: textColor,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     modalBtnTextPrimary: {

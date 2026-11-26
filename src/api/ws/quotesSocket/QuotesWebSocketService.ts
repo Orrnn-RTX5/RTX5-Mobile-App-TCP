@@ -631,8 +631,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // The last accepted tick of each symbol. A new tick must be newer.
   private readonly lastAcceptedTickBySymbol = new Map<string, QuoteOrderCursor>();
 
-  // True while the app is on screen. It starts with the state at creation.
-  private isAppActive = AppState.currentState === 'active';
+  // True while the app is on screen. Treat cold-start null/unknown states as active
+  // so initial subscriptions never stall before AppState settles.
+  private isAppActive =
+    AppState.currentState == null ||
+    AppState.currentState === 'unknown' ||
+    AppState.currentState === 'active';
 
   // The clock time when the socket opened. Zero means "not open".
   private connectedAt = 0;
@@ -1278,15 +1282,20 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // also used by the reconnect timer.
   /** Dispatches the initial connection sequence and applies auto-reconnect logic. */
   public connect(): void {
-    // The app is in the background, or no screen needs data: do not connect,
-    // and do not want a connection either.
-    if (!this.isAppActive || !this.hasActiveDemand()) {
+    // No screen needs data: do not connect, and do not want a connection either.
+    if (!this.hasActiveDemand()) {
       this.shouldReconnect = false;
       return;
     }
 
-    // From now on a connection is wanted.
+    // From now on a connection is wanted (retain intent even if currently
+    // backgrounded so returning to foreground always reconnects the quote stream).
     this.shouldReconnect = true;
+
+    // The app is in the background: wait for the foreground transition to open.
+    if (!this.isAppActive) {
+      return;
+    }
 
     // The user is busy with an animation: plan the connect for later.
     const deferredMs = this.getInteractionReconnectDelay();
@@ -1321,6 +1330,11 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
         // The lookup is finished.
         this.isResolvingSocketUrl = false;
+
+        // If the app went to background or lost demand while waiting, skip opening now.
+        if (!this.isAppActive || !this.shouldReconnect || !this.hasActiveDemand()) {
+          return;
+        }
 
         // The session changed while we waited: the address is for an old
         // session, so do not use it.
@@ -2495,9 +2509,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
       // We got the network state.
       .then((state) => {
-        // Things changed while we waited: the session changed, the
-        // connection is not wanted any more, or nobody needs data. Stop.
+        // Things changed while we waited: the app backgrounded, the session changed,
+        // the connection is not wanted any more, or nobody needs data. Stop.
         if (
+          !this.isAppActive ||
           !isActiveBrokerSessionOwnerStampCurrent(owner) ||
           !this.shouldReconnect ||
           !this.hasActiveDemand()
@@ -2516,6 +2531,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           if (!this.netInfoUnsubscribe) {
             // The listener gives back a function that stops the listening.
             this.netInfoUnsubscribe = NetInfo.addEventListener((nextState) => {
+              if (!this.isAppActive || !this.shouldReconnect) {
+                return;
+              }
               // Act only when the network is back, the session is the same,
               // a connection is still wanted, and some screen needs data.
               if (
@@ -2549,6 +2567,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       .catch(() => {
         // Same checks as above: stop when things changed meanwhile.
         if (
+          !this.isAppActive ||
           !isActiveBrokerSessionOwnerStampCurrent(owner) ||
           !this.shouldReconnect ||
           !this.hasActiveDemand()

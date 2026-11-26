@@ -43,14 +43,14 @@ export const BULK_CLOSE_STOP_CODES: ReadonlySet<string> = new Set([
   'ORDER_CONFIRMATION_PENDING',
 ]);
 
-// Outcome for a single item in the bulk close batch (succeeded, failed, or skipped).
-export type BulkCloseResult =
-  | Readonly<{ status: 'fulfilled' }>
+// Outcome for a single item in the bulk close batch (succeeded with response value, failed, or skipped).
+export type BulkCloseResult<R = unknown> =
+  | Readonly<{ status: 'fulfilled'; value: R }>
   | Readonly<{ status: 'rejected'; reason: unknown; skipped: boolean }>;
 
 // Aggregated summary returned once the sequential bulk close batch finishes or halts.
-export type BulkCloseSummary = Readonly<{
-  results: readonly BulkCloseResult[];
+export type BulkCloseSummary<R = unknown> = Readonly<{
+  results: readonly BulkCloseResult<R>[];
   failed: number;
 
   /** The error that stopped the batch, if any. */
@@ -71,35 +71,35 @@ const shouldStopBulkClose = (error: unknown): boolean => {
 
 // Translates the first real failure (or batch-stopping error) into user-facing error copy.
 /** Keep the original status, code and message when presenting a batch failure. */
-export const resolveBulkCloseFeedback = (summary: BulkCloseSummary): TradingErrorFeedback | null => {
+export const resolveBulkCloseFeedback = (summary: BulkCloseSummary<unknown>): TradingErrorFeedback | null => {
   const failure = summary.results.find((result) => result.status === 'rejected' && !result.skipped);
   if (!failure || failure.status !== 'rejected') return null;
   return classifyTradingError(summary.stopError ?? failure.reason, { action: 'close-position' });
 };
 
 // Executes the supplied close callback sequentially across `items`, halting early on fatal errors.
-export const runBulkClose = async <T>(
+export const runBulkClose = async <T, R = unknown>(
   items: readonly T[],
-  close: (item: T) => Promise<unknown>,
+  close: (item: T) => Promise<R>,
   options: Readonly<{ assertCurrent?: () => void }> = {},
-): Promise<BulkCloseSummary> => {
+): Promise<BulkCloseSummary<R>> => {
   if (items.length === 0) {
     return Object.freeze({ results: [], failed: 0, stopError: null });
   }
 
   // Wrap a single close call so errors are captured as structured results instead of throwing out.
-  const settle = async (item: T): Promise<BulkCloseResult> => {
+  const settle = async (item: T): Promise<BulkCloseResult<R>> => {
     try {
       options.assertCurrent?.();
-      await close(item);
-      return { status: 'fulfilled' };
+      const value = await close(item);
+      return { status: 'fulfilled', value };
     } catch (reason) {
       return { status: 'rejected', reason, skipped: false };
     }
   };
 
   // Process items one by one; on a fatal account/server error, mark all remaining items skipped.
-  const results: BulkCloseResult[] = [];
+  const results: BulkCloseResult<R>[] = [];
   let stopError: unknown | null = null;
   for (let index = 0; index < items.length; index += 1) {
     const result = await settle(items[index]);

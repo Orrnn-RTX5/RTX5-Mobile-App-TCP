@@ -950,8 +950,18 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     // Paint on the next frame while merging bursts, but arm a simultaneous
     // timeout. Android can indefinitely defer a retained/hidden surface rAF;
     // whichever callback wins cancels the other and clears both handles.
+    // On iOS ProMotion (120Hz), avoid racing 8.33ms rAF ticks by letting the
+    // 16ms FLUSH_INTERVAL_MS timer pace candle merges at <=60Hz.
+    let isIosRuntime = false;
+    try {
+      // Lazy optional lookup keeps standalone Node/tsx unit tests React-Native-free.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      isIosRuntime = require('react-native')?.Platform?.OS === 'ios';
+    } catch {
+      isIosRuntime = false;
+    }
     entry.flushTimer = setTimeout(flushPendingEvents, FLUSH_INTERVAL_MS);
-    if (typeof globalThis.requestAnimationFrame === 'function') {
+    if (!isIosRuntime && typeof globalThis.requestAnimationFrame === 'function') {
       try {
         entry.flushFrame = globalThis.requestAnimationFrame(flushPendingEvents);
       } catch (_error) {

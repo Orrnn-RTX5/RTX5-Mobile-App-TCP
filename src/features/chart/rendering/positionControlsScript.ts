@@ -65,8 +65,17 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
   var positionControlDocumentScope = '';
   var positionControlTouchPointers = new Set();
   var positionControlMultitouchUntil = 0;
+  function clearPositionControlTouchPointers() {
+    positionControlTouchPointers.clear();
+    positionControlMultitouchUntil = 0;
+  }
   window.addEventListener('pointerdown', function(event) {
     if (event.pointerType !== 'touch') return;
+    // iOS WKWebView can drop pointerup/pointercancel across Home-bar swipes, Control Center,
+    // or system alerts. A fresh primary pointer guarantees previous pointers are no longer down.
+    if (event.isPrimary === true && !positionControlTouchPointers.has(event.pointerId)) {
+      positionControlTouchPointers.clear();
+    }
     positionControlTouchPointers.add(event.pointerId);
     if (positionControlTouchPointers.size > 1) positionControlMultitouchUntil = Date.now() + 500;
   }, true);
@@ -76,6 +85,13 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
   }
   window.addEventListener('pointerup', releasePositionControlTouch, true);
   window.addEventListener('pointercancel', releasePositionControlTouch, true);
+  window.addEventListener('blur', clearPositionControlTouchPointers);
+  window.addEventListener('pagehide', clearPositionControlTouchPointers);
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function() {
+      if (document.hidden) clearPositionControlTouchPointers();
+    });
+  }
 
   function postPositionControlAction(control, action) {
     if (!control || control.dataContextSig !== lastInitDataContextSig || positionControlPending[control.positionKey]

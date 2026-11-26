@@ -26,6 +26,7 @@ import { StyleSheet } from 'react-native';
 
 // Import the standard Dark (`GDark`) and Light (`GLight`) glass/theme color palettes.
 import { GDark, GLight } from '../../theme/glass';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../theme/typography';
 
 // Import the TypeScript type representing a theme color palette object.
 import type { ThemeColors } from '../../theme/useTheme';
@@ -288,92 +289,56 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Default typography for the main sheet title (or the part before `": "` in a split title).
     titlePrefix: {
-      // Small 12px caption-sized header text in default sheets.
-      fontSize: 12,
-
-      // Semi-bold weight so the header label stands out cleanly.
-      fontWeight: '600',
-
-      // Secondary/subdued text color from the active theme.
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       color: T.textSub,
-
-      // Center the title text by default.
       textAlign: 'center',
+      ...TEXT_METRICS,
     },
 
     // Compact typography override for `titlePrefix` when `compactText={true}` is set.
     titlePrefixCompact: {
-      // Slightly larger 13px font size for compact density sheets.
-      fontSize: 13,
-
-      // Fixed 18px line height for crisp vertical alignment.
-      lineHeight: 18,
-
-      // Medium font weight (500).
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
+      ...TEXT_METRICS,
     },
 
     // MT5 plain typography override for `titlePrefix` (e.g., symbol header or menu title).
     titlePrefixMt5Plain: {
-      // 16px font size matching MetaTrader 5's native bottom sheet header.
-      fontSize: 16,
-
-      // 22px line height for comfortable reading.
-      lineHeight: 22,
-
-      // Regular (400) font weight matching MT5 Android headers.
-      fontWeight: '400',
-
-      // Subdued gray text color in both dark and light modes.
+      fontSize: FONT_SIZE.xl,
+      lineHeight: LINE_HEIGHT.xl,
+      fontWeight: FONT_WEIGHT.regular,
       color: isDark ? T.textSub : '#7A7D86',
-
-      // Left-aligned header text by default in MT5 mode.
       textAlign: 'left',
+      ...TEXT_METRICS,
     },
 
     // Default typography for the second part of a split title (after `": "`).
     titleSuffix: {
-      // Match `titlePrefix` at 12px in default sheets.
-      fontSize: 12,
-
-      // Match `titlePrefix` with semi-bold (600) weight.
-      fontWeight: '600',
-
-      // Use the theme's secondary text color.
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       color: T.textSub,
-
-      // Center-aligned by default.
       textAlign: 'center',
+      ...TEXT_METRICS,
     },
 
     // Compact typography override for `titleSuffix` when `compactText={true}` is set.
     titleSuffixCompact: {
-      // 13px font size matching `titlePrefixCompact`.
-      fontSize: 13,
-
-      // 18px line height matching `titlePrefixCompact`.
-      lineHeight: 18,
-
-      // Medium (500) font weight.
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
+      ...TEXT_METRICS,
     },
 
     // MT5 plain typography override for `titleSuffix`.
     titleSuffixMt5Plain: {
-      // 16px font size matching `titlePrefixMt5Plain`.
-      fontSize: 16,
-
-      // 22px line height matching `titlePrefixMt5Plain`.
-      lineHeight: 22,
-
-      // Regular (400) weight.
-      fontWeight: '400',
-
-      // Subdued gray text color (`T.textSub` in dark mode, `#7A7D86` in light mode).
+      fontSize: FONT_SIZE.xl,
+      lineHeight: LINE_HEIGHT.xl,
+      fontWeight: FONT_WEIGHT.regular,
       color: isDark ? T.textSub : '#7A7D86',
-
-      // Left-aligned text.
       textAlign: 'left',
+      ...TEXT_METRICS,
     },
 
     // Rounded input box rendered below the header when `searchable={true}` is enabled on the sheet.
@@ -411,26 +376,19 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Style for the interactive `TextInput` inside `searchContainer`.
     searchInput: {
-      // Expand to fill all remaining horizontal space next to the search icon.
       flex: 1,
-
-      // Use the primary readable theme text color for typed characters.
       color: T.text,
-
-      // 15px font size for comfortable typing and reading.
-      fontSize: 15,
-
-      // Fill 100% of the `searchContainer` height so the entire bar is tappable.
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.regular,
       height: '100%',
+      ...TEXT_METRICS,
     },
 
     // Compact font override for the search input when `compactText={true}` is set.
     searchInputCompact: {
-      // 13px font size for compact sheets.
-      fontSize: 13,
-
-      // Medium (500) weight.
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
+      ...TEXT_METRICS,
     },
 
     // Wrapper style applied to the ScrollView / FlatList / inline View that holds action rows.
@@ -555,59 +513,43 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Default typography for an action row's main label (`action.label`).
     actionText: {
-      // 17px native-style action sheet font size.
-      fontSize: 17,
-
-      // Medium (500) weight for clear legibility.
-      fontWeight: '500',
+      fontSize: FONT_SIZE.xl,
+      lineHeight: LINE_HEIGHT.xl,
+      fontWeight: FONT_WEIGHT.medium,
+      ...TEXT_METRICS,
     },
 
     // Compact typography override for an action row's main label when `compactText={true}` is set.
     actionTextCompact: {
-      // 13px compact font size.
-      fontSize: 13,
-
-      // 18px line height.
-      lineHeight: 18,
-
-      // Medium (500) font weight.
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
+      ...TEXT_METRICS,
     },
 
     // MT5 plain typography override for an action row's main label.
     actionTextMt5Plain: {
-      // 16px font size matching MetaTrader 5 menu items.
-      fontSize: 16,
-
-      // 22px line height.
-      lineHeight: 22,
-
-      // Regular (400) weight matching MT5 native menus.
-      fontWeight: '400',
+      fontSize: FONT_SIZE.xl,
+      lineHeight: LINE_HEIGHT.xl,
+      fontWeight: FONT_WEIGHT.regular,
+      ...TEXT_METRICS,
     },
 
     // Typography for the optional secondary line (`action.subtitle`) rendered below `actionText`.
     actionSubtitle: {
-      // Add a 2px gap between the main label and the subtitle below it.
       marginTop: 2,
-
-      // Smaller 12px font size for secondary metadata/descriptions.
-      fontSize: 12,
-
-      // Medium (500) weight.
-      fontWeight: '500',
-
-      // Muted theme text color so the primary label stays visually dominant.
+      fontSize: FONT_SIZE.sm,
+      lineHeight: LINE_HEIGHT.sm,
+      fontWeight: FONT_WEIGHT.regular,
       color: T.textMuted,
+      ...TEXT_METRICS,
     },
 
     // Compact override for `actionSubtitle` when `compactText={true}` is set.
     actionSubtitleCompact: {
-      // 13px font size in compact mode.
-      fontSize: 13,
-
-      // Medium (500) weight.
-      fontWeight: '500',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
+      ...TEXT_METRICS,
     },
 
     // Standard text color for a normal enabled action row in `default` presentation.
@@ -729,20 +671,12 @@ function createActionSheetStyles(T: ThemeColors, isDark: boolean) {
 
     // Typography for the timeframe code label (e.g., "M1", "H1", "D1") inside each grid button.
     timeframeGridText: {
-      // Primary text color in dark mode, charcoal (`#4F535C`) in light mode.
       color: isDark ? T.text : '#4F535C',
-
-      // 13px compact font size.
-      fontSize: 13,
-
-      // 18px line height.
-      lineHeight: 18,
-
-      // Medium (500) weight.
-      fontWeight: '500',
-
-      // Center-align the timeframe label text.
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
+      ...TEXT_METRICS,
     },
 
     // Blue text color override for the currently selected timeframe button.

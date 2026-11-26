@@ -357,7 +357,16 @@ export function PriceAlertsScreen({
           centered. */}
 
       {/* ── Header ── */}
-      <View style={[styles.header, { backgroundColor: screenBg }]}>
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: screenBg },
+          Platform.OS === 'ios' && {
+            paddingLeft: 12 + insets.left,
+            paddingRight: 12 + insets.right,
+          },
+        ]}
+      >
         <Pressable
 
           // Back: in hosted mode the host closes the screen. Otherwise go back (to chart settings
@@ -396,7 +405,14 @@ export function PriceAlertsScreen({
         <ScrollView
           canCancelContentTouches={Platform.OS === 'ios'}
           style={styles.flex1}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 16) + 32 }]}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom, 16) + 32 },
+            Platform.OS === 'ios' && {
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
           refreshControl={

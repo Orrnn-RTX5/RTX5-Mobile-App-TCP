@@ -479,9 +479,9 @@ class AccountWebSocketService {
   // rejected login and after too many failed tries.
   private shouldReconnect = false;
 
-  // True while the app is in the background. It starts as true when the app
-  // is not on screen at the moment this object is created.
-  private isSuspended = AppState.currentState !== 'active';
+  // True while the app is in the background. On iOS cold launch AppState.currentState
+  // can initially be 'unknown' or 'inactive', so only treat explicit 'background' as suspended.
+  private isSuspended = AppState.currentState === 'background';
 
   // How many reconnect tries were made since the last good connection.
   private reconnectAttempts = 0;

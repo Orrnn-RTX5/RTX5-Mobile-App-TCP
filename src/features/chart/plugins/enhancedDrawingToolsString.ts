@@ -738,16 +738,34 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         ctx.stroke();
 
         if (ctx.setLineDash) ctx.setLineDash([]);
-        if (source._options.showHandles || source._options.selected || source._options.draft) {
+        if (source._options.showHandles || source._options.selected || source._options.hovered || source._options.draft) {
           var handleRadius = (source._options.selected ? source._options.selectedHandleRadius : source._options.handleRadius) * horizontalRatio;
-          ctx.fillStyle = source._options.handleFillColor;
-          ctx.strokeStyle = lineColor;
-          ctx.lineWidth = Math.max(1, source._options.handleBorderWidth * horizontalRatio);
-          ctx.beginPath();
-          ctx.arc(x1, y1, handleRadius, 0, Math.PI * 2);
-          ctx.arc(x2, y2, handleRadius, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          var handleFill = source._options.selected ? lineColor : source._options.handleFillColor;
+          var handleStroke = source._options.selected ? '#FFFFFF' : lineColor;
+          var handlePoints = [];
+          if (source._options.singleHandle === 'center') {
+            var degenerate = resolveDegenerateOrientation(source._p1, source._p2);
+            if (degenerate === 'horizontal') {
+              handlePoints.push({ x: Math.round(bitmapWidth / 2), y: y1 });
+            } else if (degenerate === 'vertical') {
+              handlePoints.push({ x: x1, y: Math.round(bitmapHeight / 2) });
+            } else {
+              handlePoints.push({ x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2) });
+            }
+          } else if (source._options.singleHandle === 'p1') {
+            handlePoints.push({ x: x1, y: y1 });
+          } else {
+            handlePoints.push({ x: x1, y: y1 }, { x: x2, y: y2 });
+          }
+          ctx.fillStyle = handleFill;
+          ctx.strokeStyle = handleStroke;
+          ctx.lineWidth = Math.max(1.5, source._options.handleBorderWidth * horizontalRatio);
+          handlePoints.forEach(function (hp) {
+            ctx.beginPath();
+            ctx.arc(hp.x, hp.y, handleRadius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          });
         }
         var labelText = source._options.labelIsPrice && source.series
           ? formatCrosshairPrice(source.series, source._p1.price)
@@ -817,11 +835,13 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         lineStyle: 'solid',
         extendMode: 'none',
         showHandles: false,
-        handleRadius: 4,
-        selectedHandleRadius: 5,
+        singleHandle: null,
+        handleRadius: 4.5,
+        selectedHandleRadius: 6.5,
         handleBorderWidth: 2,
         handleFillColor: '#FFFFFF',
         label: '',
+        labelBuilder: null,
         fontSize: 11,
         labelBackgroundColor: 'rgba(15, 23, 42, 0.92)',
         labelTextColor: '#FFFFFF'
@@ -861,6 +881,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     LinePrimitive.prototype.updatePoints = function (pointA, pointB) {
       this._p1 = pointA;
       this._p2 = pointB;
+      if (!this._options.draft && typeof this._options.labelBuilder === 'function' && this._p1 && this._p2) {
+        this._options.label = this._options.labelBuilder(this._p1, this._p2);
+      }
       this.requestUpdate();
     };
     LinePrimitive.prototype.getPoints = function () {
@@ -922,10 +945,22 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 18 : 10;
-      var lineThreshold = isTouch ? 14 : 8;
-      if (this._distanceToPoint(point, geometry.p1) <= handleThreshold) return { part: 'p1' };
-      if (this._distanceToPoint(point, geometry.p2) <= handleThreshold) return { part: 'p2' };
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 9;
+      if (this._options.singleHandle === 'center') {
+        if (this._distanceToRenderedLine(point, geometry) <= lineThreshold) return { part: 'body' };
+        return null;
+      }
+      if (this._options.singleHandle === 'p1') {
+        if (this._distanceToPoint(point, geometry.p1) <= handleThreshold) return { part: 'p1' };
+        if (this._distanceToRenderedLine(point, geometry) <= lineThreshold) return { part: 'body' };
+        return null;
+      }
+      var d1 = this._distanceToPoint(point, geometry.p1);
+      var d2 = this._distanceToPoint(point, geometry.p2);
+      if (d1 <= handleThreshold || d2 <= handleThreshold) {
+        return { part: d1 <= d2 ? 'p1' : 'p2' };
+      }
       if (this._distanceToRenderedLine(point, geometry) <= lineThreshold) return { part: 'body' };
       return null;
     };
@@ -975,8 +1010,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         ctx.stroke();
         if (ctx.setLineDash) ctx.setLineDash([]);
 
-        var vertexRadius = (source._options.selected ? 4.4 : 2.8) * horizontalRatio;
-        ctx.fillStyle = source._options.selected ? '#FFFFFF' : source._options.color;
+        var vertexRadius = (source._options.selected ? 6.5 : 2.8) * horizontalRatio;
+        ctx.fillStyle = source._options.color;
+        ctx.strokeStyle = source._options.selected ? '#FFFFFF' : source._options.color;
+        ctx.lineWidth = Math.max(1.5, 2 * horizontalRatio);
         coords.forEach(function (coord) {
           ctx.beginPath();
           ctx.arc(
@@ -988,14 +1025,6 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           );
           ctx.fill();
           if (source._options.selected) {
-            ctx.beginPath();
-            ctx.arc(
-              coord.x * horizontalRatio,
-              coord.y * verticalRatio,
-              vertexRadius,
-              0,
-              Math.PI * 2
-            );
             ctx.stroke();
           }
         });
@@ -1082,33 +1111,57 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       this.requestUpdate();
     };
     PolylinePrimitive.prototype.updatePoints = function () {
-      this._points = Array.prototype.slice.call(arguments).filter(function (point) {
+      var args = Array.prototype.slice.call(arguments);
+      var raw = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+      this._points = raw.filter(function (point) {
         return point && typeof point === 'object';
       });
+      if (typeof this._options.labelBuilder === 'function') {
+        this._options.label = this._options.labelBuilder(this._points);
+      }
       this.requestUpdate();
     };
     PolylinePrimitive.prototype.hitTest = function (point, context) {
       if (!this._options.visible || !point) return null;
       this.updateAllViews();
       var coords = (this._paneViews[0] && this._paneViews[0]._coords) || [];
+      if (!coords.length) return null;
+      var isTouch = context && context.isTouch;
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 9;
+      var bestIdx = -1;
+      var bestDist = Number.POSITIVE_INFINITY;
+      for (var i = 0; i < coords.length; i += 1) {
+        var coord = coords[i];
+        if (!coord || !isFiniteNumber(coord.x) || !isFiniteNumber(coord.y)) continue;
+        var dist = distanceBetweenPoints(point, coord);
+        if (dist <= handleThreshold && dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        return { part: 'p' + (bestIdx + 1) };
+      }
       var valid = coords.filter(function (item) {
         return item && isFiniteNumber(item.x) && isFiniteNumber(item.y);
       });
-      if (!valid.length) return null;
-      var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 18 : 10;
-      var lineThreshold = isTouch ? 14 : 8;
-      for (var i = 0; i < valid.length; i += 1) {
-        if (distanceBetweenPoints(point, valid[i]) <= handleThreshold) {
-          return { part: i === 0 ? 'p1' : (i === 1 ? 'p2' : 'body') };
-        }
-      }
       for (var j = 0; j < valid.length - 1; j += 1) {
         if (distanceToSegment(point, valid[j], valid[j + 1]) <= lineThreshold) {
           return { part: 'body' };
         }
       }
       return null;
+    };
+    PolylinePrimitive.prototype.buildEditPoints = function (part, originalPoints, startPoint, editPoint) {
+      if (!Array.isArray(originalPoints) || !editPoint) return null;
+      var match = typeof part === 'string' ? part.match(/^p(\\d+)$/) : null;
+      if (!match) return null;
+      var idx = parseInt(match[1], 10) - 1;
+      if (idx < 0 || idx >= originalPoints.length) return null;
+      var next = clonePoints(originalPoints);
+      next[idx] = clonePoint(editPoint);
+      return next;
     };
     return new PolylinePrimitive(points, options);
   }
@@ -1163,13 +1216,15 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           ctx.fillStyle = source._options.labelTextColor;
           ctx.fillText(source._options.label, labelX + padding * 0.7, labelY + labelHeight - padding * 0.5);
         }
-        if (source._options.selected) {
-          var handleRadius = 4.4 * horizontalRatio;
+        if (source._options.selected || source._options.hovered) {
+          var handleRadius = (source._options.selected ? 6.5 : 4.5) * horizontalRatio;
           [p1p, p2p].forEach(function (corner) {
             ctx.beginPath();
             ctx.arc(corner.x * horizontalRatio, corner.y * verticalRatio, handleRadius, 0, Math.PI * 2);
-            ctx.fillStyle = '#FFFFFF';
+            ctx.fillStyle = source._options.selected ? source._options.borderColor : '#FFFFFF';
             ctx.fill();
+            ctx.strokeStyle = source._options.selected ? '#FFFFFF' : source._options.borderColor;
+            ctx.lineWidth = Math.max(1.5, 2 * horizontalRatio);
             ctx.stroke();
           });
         }
@@ -1232,6 +1287,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     BoxPrimitive.prototype.updatePoints = function (pointA, pointB) {
       this._p1 = pointA;
       this._p2 = pointB;
+      if (typeof this._options.labelBuilder === 'function' && this._p1 && this._p2) {
+        this._options.label = this._options.labelBuilder(this._p1, this._p2);
+      }
       this.requestUpdate();
     };
     BoxPrimitive.prototype.setSelected = function (selected) {
@@ -1255,10 +1313,13 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         return null;
       }
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 18 : 10;
+      var handleThreshold = isTouch ? 28 : 12;
       var edgeThreshold = isTouch ? 14 : 8;
-      if (distanceBetweenPoints(point, corners.p1) <= handleThreshold) return { part: 'p1' };
-      if (distanceBetweenPoints(point, corners.p2) <= handleThreshold) return { part: 'p2' };
+      var d1 = distanceBetweenPoints(point, corners.p1);
+      var d2 = distanceBetweenPoints(point, corners.p2);
+      if (d1 <= handleThreshold || d2 <= handleThreshold) {
+        return { part: d1 <= d2 ? 'p1' : 'p2' };
+      }
       var left = Math.min(corners.p1.x, corners.p2.x) - edgeThreshold;
       var right = Math.max(corners.p1.x, corners.p2.x) + edgeThreshold;
       var top = Math.min(corners.p1.y, corners.p2.y) - edgeThreshold;
@@ -1296,13 +1357,11 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         var bubbleY = y - bubbleHeight - 8 * scope.verticalPixelRatio;
         ctx.fillStyle = source._options.anchorColor;
         ctx.beginPath();
-        ctx.arc(x, y, (source._options.selected ? 4.4 : 3) * scope.horizontalPixelRatio, 0, Math.PI * 2);
+        ctx.arc(x, y, (source._options.selected ? 6.5 : 3) * scope.horizontalPixelRatio, 0, Math.PI * 2);
         ctx.fill();
         if (source._options.selected) {
           ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 1.6 * scope.horizontalPixelRatio;
-          ctx.beginPath();
-          ctx.arc(x, y, 6.4 * scope.horizontalPixelRatio, 0, Math.PI * 2);
+          ctx.lineWidth = 2 * scope.horizontalPixelRatio;
           ctx.stroke();
         }
         roundRectPath(ctx, bubbleX, bubbleY, bubbleWidth, bubbleHeight, 6 * scope.horizontalPixelRatio);
@@ -1380,29 +1439,91 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         this.requestUpdate();
       }
     };
+    PointLabelPrimitive.prototype.updateText = function (text) {
+      if (typeof text === 'string' && text.trim()) {
+        this._options.text = text.trim();
+        this.requestUpdate();
+      }
+    };
+    PointLabelPrimitive.prototype.buildEditPoints = function (_part, originalPoints, startPoint, editPoint) {
+      if (!Array.isArray(originalPoints) || originalPoints.length < 1 || !startPoint || !editPoint) {
+        return null;
+      }
+      var next = clonePoint(originalPoints[0]);
+      var priceDelta = editPoint.price - startPoint.price;
+      var timeDelta = isFiniteNumber(editPoint.time) && isFiniteNumber(startPoint.time)
+        ? editPoint.time - startPoint.time
+        : 0;
+      var dataIndexDelta = isFiniteNumber(editPoint.dataIndex) && isFiniteNumber(startPoint.dataIndex)
+        ? editPoint.dataIndex - startPoint.dataIndex
+        : null;
+      if (isFiniteNumber(next.time)) next.time += timeDelta;
+      if (isFiniteNumber(next.timestamp)) next.timestamp += timeDelta;
+      if (dataIndexDelta !== null && isFiniteNumber(next.dataIndex)) next.dataIndex += dataIndexDelta;
+      next.price = originalPoints[0].price + priceDelta;
+      return [next];
+    };
+    PointLabelPrimitive.prototype.getSerializableState = function () {
+      return { text: this._options.text };
+    };
+    PointLabelPrimitive.prototype._resolveBubbleBox = function () {
+      var coords = this._coords;
+      if (!coords || !isFiniteNumber(coords.x) || !isFiniteNumber(coords.y)) return null;
+      var fontSize = this._options.fontSize || 11;
+      var padding = 6;
+      var text = typeof this._options.text === 'string' ? this._options.text : '';
+      var bubbleWidth = Math.max(36, text.length * fontSize * 0.62 + padding * 1.8);
+      var bubbleHeight = Math.max(22, fontSize + padding * 1.4);
+      var bubbleX = coords.x + 10;
+      var bubbleY = coords.y - bubbleHeight - 8;
+      return {
+        left: bubbleX,
+        top: bubbleY,
+        right: bubbleX + bubbleWidth,
+        bottom: bubbleY + bubbleHeight,
+        width: bubbleWidth,
+        height: bubbleHeight
+      };
+    };
+    PointLabelPrimitive.prototype.getTextEditGeometry = function () {
+      this.updateAllViews();
+      var labelBox = this._resolveBubbleBox();
+      if (!labelBox) return null;
+      return {
+        anchor: { x: this._coords.x, y: this._coords.y },
+        labelBox: labelBox
+      };
+    };
+    PointLabelPrimitive.prototype.getTextEditStyle = function () {
+      var fontSize = this._options.fontSize || 11;
+      return {
+        background: this._options.backgroundColor || 'rgba(37, 99, 235, 0.94)',
+        border: '1px solid #FFFFFF',
+        borderRadius: '6px',
+        color: this._options.textColor || '#FFFFFF',
+        font: '700 ' + fontSize + 'px Arial, sans-serif',
+        lineHeight: Math.max(16, fontSize + 4) + 'px',
+        padding: '3px 6px',
+        textAlign: 'left'
+      };
+    };
     PointLabelPrimitive.prototype.hitTest = function (point, context) {
       if (!this._options.visible || !point) return null;
       this.updateAllViews();
       var coords = this._coords;
       if (!coords || !isFiniteNumber(coords.x) || !isFiniteNumber(coords.y)) return null;
       var isTouch = context && context.isTouch;
-      var anchorThreshold = isTouch ? 18 : 10;
-      if (distanceBetweenPoints(point, coords) <= anchorThreshold) return { part: 'body' };
-      // Approximate the label bubble drawn above-right of the anchor.
-      var fontSize = this._options.fontSize || 11;
-      var padding = 6;
-      var text = typeof this._options.text === 'string' ? this._options.text : '';
-      var bubbleWidth = Math.max(24, text.length * fontSize * 0.62 + padding * 1.8);
-      var bubbleHeight = fontSize + padding * 1.4;
-      var bubbleX = coords.x + 10;
-      var bubbleY = coords.y - bubbleHeight - 8;
-      var slack = isTouch ? 8 : 4;
+      var anchorThreshold = isTouch ? 24 : 12;
+      var bubble = this._resolveBubbleBox();
+      var slack = isTouch ? 12 : 5;
       if (
-        point.x >= bubbleX - slack && point.x <= bubbleX + bubbleWidth + slack &&
-        point.y >= bubbleY - slack && point.y <= bubbleY + bubbleHeight + slack
+        bubble &&
+        point.x >= bubble.left - slack && point.x <= bubble.right + slack &&
+        point.y >= bubble.top - slack && point.y <= bubble.bottom + slack
       ) {
-        return { part: 'body' };
+        return { part: 'label' };
       }
+      if (distanceBetweenPoints(point, coords) <= anchorThreshold) return { part: 'body' };
       return null;
     };
     return new PointLabelPrimitive(point, options);
@@ -1508,6 +1629,13 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         var median = resolvePitchforkForwardSegment(c1, direction, paneWidth, paneHeight);
         var upperRail = resolvePitchforkForwardSegment(c2, direction, paneWidth, paneHeight);
         var lowerRail = resolvePitchforkForwardSegment(c3, direction, paneWidth, paneHeight);
+        source._renderedRays = {
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          median: median,
+          upperRail: upperRail,
+          lowerRail: lowerRail
+        };
         ctx.save();
         ctx.globalAlpha = source._options.opacity;
         ctx.strokeStyle = source._options.color;
@@ -1520,15 +1648,15 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         drawPitchforkSegment(ctx, lowerRail, ratioX, ratioY);
         ctx.stroke();
         if (ctx.setLineDash) ctx.setLineDash([]);
-        var anchorRadius = (source._options.selected ? 4.6 : 3) * ratioX;
-        ctx.fillStyle = source._options.selected ? '#FFFFFF' : source._options.color;
+        var anchorRadius = (source._options.selected ? 6.5 : 3) * ratioX;
+        ctx.fillStyle = source._options.color;
+        ctx.strokeStyle = source._options.selected ? '#FFFFFF' : source._options.color;
+        ctx.lineWidth = Math.max(1.5, 2 * ratioX);
         [ [c1.x * ratioX, c1.y * ratioY], [c2.x * ratioX, c2.y * ratioY], [c3.x * ratioX, c3.y * ratioY] ].forEach(function (pair) {
           ctx.beginPath();
           ctx.arc(pair[0], pair[1], anchorRadius, 0, Math.PI * 2);
           ctx.fill();
           if (source._options.selected) {
-            ctx.beginPath();
-            ctx.arc(pair[0], pair[1], anchorRadius, 0, Math.PI * 2);
             ctx.stroke();
           }
         });
@@ -1593,24 +1721,57 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       var view = this._paneViews[0];
       var coords = view && view._coords ? view._coords : null;
       if (!coords) return null;
-      var anchors = [coords.p1, coords.p2, coords.p3].filter(function (item) {
-        return item && isFiniteNumber(item.x) && isFiniteNumber(item.y);
-      });
-      if (!anchors.length) return null;
+      var anchorPairs = [
+        { part: 'p1', pt: coords.p1 },
+        { part: 'p2', pt: coords.p2 },
+        { part: 'p3', pt: coords.p3 }
+      ];
       var isTouch = context && context.isTouch;
-      var handleThreshold = isTouch ? 18 : 10;
-      var lineThreshold = isTouch ? 14 : 8;
-      for (var i = 0; i < anchors.length; i += 1) {
-        if (distanceBetweenPoints(point, anchors[i]) <= handleThreshold) {
-          return { part: i === 0 ? 'p1' : (i === 1 ? 'p2' : 'body') };
+      var handleThreshold = isTouch ? 28 : 12;
+      var lineThreshold = isTouch ? 18 : 9;
+      var bestPart = null;
+      var bestDist = Number.POSITIVE_INFINITY;
+      for (var i = 0; i < anchorPairs.length; i += 1) {
+        var pt = anchorPairs[i].pt;
+        if (!pt || !isFiniteNumber(pt.x) || !isFiniteNumber(pt.y)) continue;
+        var dist = distanceBetweenPoints(point, pt);
+        if (dist <= handleThreshold && dist < bestDist) {
+          bestDist = dist;
+          bestPart = anchorPairs[i].part;
         }
       }
-      for (var j = 0; j < anchors.length - 1; j += 1) {
-        if (distanceToSegment(point, anchors[j], anchors[j + 1]) <= lineThreshold) {
+      if (bestPart) {
+        return { part: bestPart };
+      }
+      if (!coords.p1 || !coords.p2 || !coords.p3 ||
+          !isFiniteNumber(coords.p1.x) || !isFiniteNumber(coords.p1.y) ||
+          !isFiniteNumber(coords.p2.x) || !isFiniteNumber(coords.p2.y) ||
+          !isFiniteNumber(coords.p3.x) || !isFiniteNumber(coords.p3.y)) {
+        return null;
+      }
+      var paneWidth = (this._renderedRays && this._renderedRays.paneWidth) || Math.max(coords.p1.x, coords.p2.x, coords.p3.x, point.x, 360);
+      var paneHeight = (this._renderedRays && this._renderedRays.paneHeight) || Math.max(coords.p1.y, coords.p2.y, coords.p3.y, point.y, 320);
+      var direction = resolvePitchforkDirection(coords.p1, coords.p2, coords.p3);
+      var rays = [
+        resolvePitchforkForwardSegment(coords.p1, direction, paneWidth, paneHeight),
+        resolvePitchforkForwardSegment(coords.p2, direction, paneWidth, paneHeight),
+        resolvePitchforkForwardSegment(coords.p3, direction, paneWidth, paneHeight)
+      ];
+      for (var r = 0; r < rays.length; r += 1) {
+        if (rays[r] && distanceToSegment(point, rays[r].start, rays[r].end) <= lineThreshold) {
           return { part: 'body' };
         }
       }
       return null;
+    };
+    PitchforkPrimitive.prototype.buildEditPoints = function (part, originalPoints, startPoint, editPoint) {
+      if (!Array.isArray(originalPoints) || originalPoints.length < 3 || !editPoint) return null;
+      if (part !== 'p1' && part !== 'p2' && part !== 'p3') return null;
+      var next = clonePoints(originalPoints.slice(0, 3));
+      if (part === 'p1') next[0] = clonePoint(editPoint);
+      if (part === 'p2') next[1] = clonePoint(editPoint);
+      if (part === 'p3') next[2] = clonePoint(editPoint);
+      return next;
     };
     return new PitchforkPrimitive(p1, p2, p3, options);
   }
@@ -1655,14 +1816,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
   BaseTool.prototype._completeDrawing = function (primitive, explicitLabel, serializedData) {
     if (!primitive) return;
-    this._manager.registerDrawing(this._kind, primitive, explicitLabel, serializedData);
+    var createdRecord = this._manager.registerDrawing(this._kind, primitive, explicitLabel, serializedData);
     this._manager._ignoreCrosshairClickUntil = Date.now() + 120;
     if (this._manager.isStickyMode()) {
       this._drawing = true;
       if (typeof this._resetDrawingSession === 'function') this._resetDrawingSession();
     } else {
       this.stopDrawing();
-      this._manager.finishDrawingTool(this._kind);
+      this._manager.finishDrawingTool(this._kind, createdRecord ? createdRecord.id : null);
     }
   };
 
@@ -1696,13 +1857,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       borderStyle: this._options.borderStyle || 'solid',
       opacity: isFiniteNumber(this._options.opacity) ? this._options.opacity : 1,
       label: this._buildLabel(p1, p2),
+      labelBuilder: typeof this._options.labelBuilder === 'function' ? this._options.labelBuilder : null,
       labelBackgroundColor: this._options.labelBackgroundColor,
       labelTextColor: this._options.labelTextColor,
       fontSize: this._options.fontSize || 11
     };
   };
   BoxTool.prototype._buildStyle = function () {
-    return {
+    var style = {
       fillColor: this._options.fillColor,
       borderColor: this._options.borderColor,
       borderWidth: this._options.borderWidth,
@@ -1711,6 +1873,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       labelBackgroundColor: this._options.labelBackgroundColor,
       labelTextColor: this._options.labelTextColor
     };
+    if (typeof this._options.rewardFillColor === 'string') style.rewardFillColor = this._options.rewardFillColor;
+    if (typeof this._options.riskFillColor === 'string') style.riskFillColor = this._options.riskFillColor;
+    return style;
   };
   BoxTool.prototype.startDrawing = function () {
     BaseTool.prototype.startDrawing.call(this);
@@ -1736,14 +1901,32 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!point) return;
     this._points.push(point);
     if (this._points.length === 1) {
-      this._preview = createBoxPrimitive(point, point, this._buildOptions(point, point, true));
-      this._series.attachPrimitive(this._preview);
+      if (typeof this._options.createPositionPrimitive === 'function') {
+        var previewResult = this._options.createPositionPrimitive(point, point, this._buildStyle(), true);
+        this._preview = previewResult && previewResult.primitive ? previewResult.primitive : null;
+      } else {
+        this._preview = createBoxPrimitive(point, point, this._buildOptions(point, point, true));
+      }
+      if (this._preview) {
+        this._series.attachPrimitive(this._preview);
+      }
       return;
     }
     if (this._points.length >= 2) {
       var p1 = this._points[0];
       var p2 = this._points[1];
       this._removePreview();
+      if (typeof this._options.createPositionPrimitive === 'function') {
+        var created = this._options.createPositionPrimitive(p1, p2, this._buildStyle(), false);
+        if (created && created.primitive) {
+          this._completeDrawing(created.primitive, null, {
+            points: clonePoints(created.points),
+            style: this._buildStyle(),
+            position: cloneSerializable(created.position, undefined)
+          });
+        }
+        return;
+      }
       this._completeDrawing(createBoxPrimitive(p1, p2, this._buildOptions(p1, p2, false)), null, {
         points: clonePoints([p1, p2]),
         style: this._buildStyle()
@@ -1754,6 +1937,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!this._drawing || !this._preview || this._points.length !== 1) return;
     var point = this._resolvePoint(param);
     if (!point) return;
+    if (typeof this._options.updatePositionPreview === 'function') {
+      this._options.updatePositionPreview(this._preview, this._points[0], point);
+      return;
+    }
     this._preview.updatePoints(this._points[0], point);
     this._preview._options.label = this._buildLabel(this._points[0], point);
     this._preview.requestUpdate();
@@ -1879,8 +2066,15 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._chartHost = null;
     this._activeTouchId = null;
     this._activePointerTouches = {};
+    this._activePointerTouchCount = 0;
+    this._singlePointerTouch = null;
+    this._singlePointerTouchArray = [null];
+    this._emptyTouchArray = [];
+    this._changedTouchArray = [null];
+    this._capturedPointerId = null;
     this._lastTouchParam = null;
     this._touchGestureMode = 'idle';
+    this._browseTapRecordId = null;
     this._touchDidMove = false;
     this._touchStartX = 0;
     this._touchStartY = 0;
@@ -1892,6 +2086,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._drawingBadgesOverlay = null;
     this._drawingBadgeElements = {};
     this._drawingBadgesRangeHandler = null;
+    this._drawingBadgesRaf = 0;
+    this._drawingBadgesSettleTimer = 0;
+    this._cachedHostSize = null;
     this._lineEditState = null;
     this._lineEditPendingFrame = 0;
     this._lineEditPendingPoints = null;
@@ -1902,6 +2099,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._handlePointerMove = this._handlePointerMove.bind(this);
     this._handlePointerEnd = this._handlePointerEnd.bind(this);
     this._handlePointerCancel = this._handlePointerCancel.bind(this);
+    this._handlePointerTouchGuard = this._handlePointerTouchGuard.bind(this);
+    this._handleWindowLifecycleReset = this._handleWindowLifecycleReset.bind(this);
+    this._handleVisibilityReset = this._handleVisibilityReset.bind(this);
     this._handleTouchStart = this._handleTouchStart.bind(this);
     this._handleTouchMove = this._handleTouchMove.bind(this);
     this._handleTouchEnd = this._handleTouchEnd.bind(this);
@@ -1946,7 +2146,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         var badgeTimeScale = this._chart.timeScale();
         if (badgeTimeScale && typeof badgeTimeScale.subscribeVisibleLogicalRangeChange === 'function') {
           var badgeManager = this;
-          this._drawingBadgesRangeHandler = function () { badgeManager._refreshDrawingBadges(); };
+          this._drawingBadgesRangeHandler = function () { badgeManager._scheduleDrawingBadgesRefresh(); };
           badgeTimeScale.subscribeVisibleLogicalRangeChange(this._drawingBadgesRangeHandler);
         }
       }
@@ -2048,13 +2248,51 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         host.addEventListener('pointermove', this._handlePointerMove, { capture: true, passive: false });
         host.addEventListener('pointerup', this._handlePointerEnd, { capture: true, passive: false });
         host.addEventListener('pointercancel', this._handlePointerCancel, { capture: true, passive: false });
+        // iOS WKWebView (all iPhones & iPads): preventDefault on PointerEvents does NOT stop
+        // WebKit's native scroll/callout recognizers or Lightweight Charts' canvas touch handlers.
+        // Suppress raw single-finger touchstart/touchmove ONLY while drawing or drag-editing.
+        host.addEventListener('touchstart', this._handlePointerTouchGuard, { capture: true, passive: false });
+        host.addEventListener('touchmove', this._handlePointerTouchGuard, { capture: true, passive: false });
       } else {
         host.addEventListener('touchstart', this._handleTouchStart, { capture: true, passive: false });
         host.addEventListener('touchmove', this._handleTouchMove, { capture: true, passive: false });
         host.addEventListener('touchend', this._handleTouchEnd, { capture: true, passive: false });
         host.addEventListener('touchcancel', this._handleTouchCancel, { capture: true, passive: false });
       }
+      try {
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('blur', this._handleWindowLifecycleReset);
+          window.addEventListener('pagehide', this._handleWindowLifecycleReset);
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', this._handleVisibilityReset);
+        }
+      } catch (_lifecycleBindError) {}
     }
+  };
+
+  AdvancedDrawingToolsManager.prototype._resetPointerTouchState = function () {
+    this._releaseCapturedPointer();
+    this._activeTouchId = null;
+    this._activePointerTouches = {};
+    this._activePointerTouchCount = 0;
+    this._singlePointerTouch = null;
+    this._capturedPointerId = null;
+    this._gestureHadMultitouch = false;
+    this._touchGestureMode = 'idle';
+    this._browseTapRecordId = null;
+    this._touchDidMove = false;
+  };
+
+  AdvancedDrawingToolsManager.prototype._handleWindowLifecycleReset = function () {
+    this._resetPointerTouchState();
+  };
+
+  AdvancedDrawingToolsManager.prototype._handleVisibilityReset = function () {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      return;
+    }
+    this._resetPointerTouchState();
   };
 
   AdvancedDrawingToolsManager.prototype._unbindTouchBridge = function () {
@@ -2062,28 +2300,46 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return;
     }
 
+    this._releaseCapturedPointer();
     this._chartHost.removeEventListener('dblclick', this._handleHostDoubleClick, true);
     this._chartHost.removeEventListener('pointerdown', this._handlePointerStart, true);
     this._chartHost.removeEventListener('pointermove', this._handlePointerMove, true);
     this._chartHost.removeEventListener('pointerup', this._handlePointerEnd, true);
     this._chartHost.removeEventListener('pointercancel', this._handlePointerCancel, true);
+    this._chartHost.removeEventListener('touchstart', this._handlePointerTouchGuard, true);
+    this._chartHost.removeEventListener('touchmove', this._handlePointerTouchGuard, true);
     this._chartHost.removeEventListener('touchstart', this._handleTouchStart, true);
     this._chartHost.removeEventListener('touchmove', this._handleTouchMove, true);
     this._chartHost.removeEventListener('touchend', this._handleTouchEnd, true);
     this._chartHost.removeEventListener('touchcancel', this._handleTouchCancel, true);
+    try {
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('blur', this._handleWindowLifecycleReset);
+        window.removeEventListener('pagehide', this._handleWindowLifecycleReset);
+      }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', this._handleVisibilityReset);
+      }
+    } catch (_lifecycleUnbindError) {}
 
     try {
       this._chartHost.style.touchAction = '';
       this._chartHost.style.userSelect = '';
       this._chartHost.style.webkitUserSelect = '';
+      this._chartHost.style.webkitTouchCallout = '';
     } catch (_error) {}
 
     this._chartHost = null;
     this._activeTouchId = null;
     this._activePointerTouches = {};
+    this._activePointerTouchCount = 0;
+    this._singlePointerTouch = null;
+    this._capturedPointerId = null;
     this._lastTouchParam = null;
     this._touchGestureMode = 'idle';
+    this._browseTapRecordId = null;
     this._touchDidMove = false;
+    this._cachedHostSize = null;
     this._endLineEdit(false);
     this._endTextRecordEdit(false);
   };
@@ -2646,7 +2902,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       // The axis value is the inspected price. Ruler statistics use these
       // same digit-rounded values instead of an invisible sub-point price.
       price = Number(formatCrosshairCoordinatePrice(this._series, price));
-    } else {
+    } else if (!(options && options.snap === false)) {
       price = this._resolveCrosshairPrice(price, candle, rawY);
     }
 
@@ -3149,12 +3405,31 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._handleCrosshairClick = function (param) {
-    if (this._activeTool !== 'crosshair' || !param || !param.point) {
+    if (!param || !param.point) {
       return;
     }
     if (this._isPinchActive()) {
       // Trailing click that lightweight-charts fires when a pinch ends — must not
       // toggle/lock the crosshair.
+      return;
+    }
+    if (this._activeTool !== 'crosshair') {
+      if (this._isDrawingToolActive() || this.shouldUseDirectTouchInput()) {
+        return;
+      }
+      if (this._ignoreCrosshairClickUntil && Date.now() <= this._ignoreCrosshairClickUntil) {
+        return;
+      }
+      var browseClickHit = this._hitTestEditableDrawingAtPoint(param.point);
+      if (browseClickHit && browseClickHit.record) {
+        this._suppressHostTapMenu();
+        this._selectRecord(browseClickHit.record.id);
+        return;
+      }
+      if (this._selectedRecordId) {
+        this._suppressHostTapMenu();
+        this._selectRecord(null);
+      }
       return;
     }
     this._suppressHostTapMenu();
@@ -3407,14 +3682,30 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
   };
 
-  AdvancedDrawingToolsManager.prototype._isTouchPointerEvent = function (event) {
+  AdvancedDrawingToolsManager.prototype._isTouchPointerEvent = function (event, phase) {
     if (!event) return false;
     if (!event.pointerType) return true;
-    return event.pointerType === 'touch' || event.pointerType === 'pen';
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      return true;
+    }
+    // iPad trackpad/mouse (and iOS Simulator mouse) fire pointerType='mouse' even though
+    // hasTouchSupport() routes drawing tools through the direct touch/pointer bridge.
+    if (event.pointerType === 'mouse') {
+      var pointerKey = String(event.pointerId === undefined || event.pointerId === null ? 1 : event.pointerId);
+      if (phase === 'start') {
+        return event.button === undefined || event.button === null || event.button === 0;
+      }
+      if (phase === 'move') {
+        var primaryDown = typeof event.buttons === 'number' && (event.buttons & 1) !== 0;
+        return primaryDown || Boolean(this._activePointerTouches && this._activePointerTouches[pointerKey]);
+      }
+      return Boolean(this._activePointerTouches && this._activePointerTouches[pointerKey]);
+    }
+    return false;
   };
 
-  AdvancedDrawingToolsManager.prototype._makeTouchLikeFromPointerEvent = function (event) {
-    if (!this._isTouchPointerEvent(event)) {
+  AdvancedDrawingToolsManager.prototype._makeTouchLikeFromPointerEvent = function (event, phase) {
+    if (!this._isTouchPointerEvent(event, phase)) {
       return null;
     }
     if (!isFiniteNumber(event.clientX) || !isFiniteNumber(event.clientY)) {
@@ -3429,30 +3720,73 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._activePointerTouchList = function () {
+    var count = this._activePointerTouchCount || 0;
+    if (count === 0) {
+      return this._emptyTouchArray;
+    }
+    if (count === 1 && this._singlePointerTouch) {
+      this._singlePointerTouchArray[0] = this._singlePointerTouch;
+      return this._singlePointerTouchArray;
+    }
     var touches = [];
-    Object.keys(this._activePointerTouches || {}).forEach(function (key) {
-      var touch = this._activePointerTouches[key];
-      if (touch) {
-        touches.push(touch);
+    var map = this._activePointerTouches || {};
+    for (var key in map) {
+      if (Object.prototype.hasOwnProperty.call(map, key) && map[key]) {
+        touches.push(map[key]);
       }
-    }, this);
+    }
     return touches;
   };
 
   AdvancedDrawingToolsManager.prototype._buildPointerTouchEvent = function (event, phase) {
-    var touch = this._makeTouchLikeFromPointerEvent(event);
+    var touch = this._makeTouchLikeFromPointerEvent(event, phase);
     if (!touch) {
       return null;
     }
     var key = String(touch.identifier);
+    var map = this._activePointerTouches || (this._activePointerTouches = {});
     if (phase === 'start' || phase === 'move') {
-      this._activePointerTouches[key] = touch;
+      // On iOS WKWebView, a dropped pointerup/pointercancel can leave a stale
+      // pointerId in _activePointerTouches. When a new primary pointer starts
+      // (event.isPrimary === true) with a different id, clear stale leaked entries
+      // so single-finger drawing/tapping is never permanently treated as multitouch.
+      if (phase === 'start' && event && event.isPrimary === true && !Object.prototype.hasOwnProperty.call(map, key)) {
+        map = {};
+        this._activePointerTouches = map;
+        this._activePointerTouchCount = 0;
+        this._singlePointerTouch = null;
+      }
+      var existed = Object.prototype.hasOwnProperty.call(map, key);
+      map[key] = touch;
+      if (!existed) {
+        this._activePointerTouchCount = (this._activePointerTouchCount || 0) + 1;
+      }
+      if (this._activePointerTouchCount === 1) {
+        this._singlePointerTouch = touch;
+      } else {
+        this._singlePointerTouch = null;
+      }
     }
     if (phase === 'end' || phase === 'cancel') {
-      delete this._activePointerTouches[key];
+      if (Object.prototype.hasOwnProperty.call(map, key)) {
+        delete map[key];
+        this._activePointerTouchCount = Math.max(0, (this._activePointerTouchCount || 1) - 1);
+      }
+      if (this._activePointerTouchCount === 0) {
+        this._singlePointerTouch = null;
+      } else if (this._activePointerTouchCount === 1) {
+        this._singlePointerTouch = null;
+        for (var remainingKey in map) {
+          if (Object.prototype.hasOwnProperty.call(map, remainingKey) && map[remainingKey]) {
+            this._singlePointerTouch = map[remainingKey];
+            break;
+          }
+        }
+      }
     }
     var touches = this._activePointerTouchList();
-    var changedTouches = [touch];
+    this._changedTouchArray[0] = touch;
+    var changedTouches = this._changedTouchArray;
     return {
       touches: touches,
       targetTouches: touches,
@@ -3469,12 +3803,124 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     };
   };
 
+  AdvancedDrawingToolsManager.prototype._clientPointToChartPoint = function (clientX, clientY) {
+    if (!isFiniteNumber(clientX) || !isFiniteNumber(clientY)) {
+      return null;
+    }
+    if (!this._chartHost) {
+      this._bindTouchBridge();
+    }
+    if (!this._chartHost || typeof this._chartHost.getBoundingClientRect !== 'function') {
+      return null;
+    }
+    var rect = this._chartHost.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) {
+      return null;
+    }
+    var x = clientX - rect.left;
+    var y = clientY - rect.top;
+    if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
+      return null;
+    }
+    return { x: x, y: y };
+  };
+
+  AdvancedDrawingToolsManager.prototype.isPointOverAnyDrawing = function (clientX, clientY) {
+    if (!this._records || !this._records.length || this._hidden) {
+      return false;
+    }
+    var point = this._clientPointToChartPoint(clientX, clientY);
+    if (!point) {
+      return false;
+    }
+    return !!this._hitTestEditableDrawingAtPoint(point);
+  };
+
+  AdvancedDrawingToolsManager.prototype.shouldClaimPointerDownAtClientPoint = function (clientX, clientY) {
+    if (this._isDrawingToolActive() || this._activeTool === 'crosshair' || !!this._lineEditState) {
+      return true;
+    }
+    if (this._locked || this._hidden || !this._selectedRecordId) {
+      return false;
+    }
+    var selectedRecord = this._findRecordById(this._selectedRecordId);
+    if (!selectedRecord || selectedRecord.locked || !this._isRecordPresentationVisible(selectedRecord)) {
+      return false;
+    }
+    var point = this._clientPointToChartPoint(clientX, clientY);
+    if (!point) {
+      return false;
+    }
+    return !!this._hitTestRecordAtPoint(selectedRecord, point, this.shouldUseDirectTouchInput());
+  };
+
+  AdvancedDrawingToolsManager.prototype._capturePointerIfDrawing = function (event) {
+    if (!event || !this._chartHost || typeof this._chartHost.setPointerCapture !== 'function') {
+      return;
+    }
+    if (event.pointerId === undefined || event.pointerId === null) {
+      return;
+    }
+    if (this._activePointerTouchList().length > 1 || this._gestureHadMultitouch) {
+      this._releaseCapturedPointer();
+      return;
+    }
+    if (!this._isDrawingToolActive() && !this._lineEditState) {
+      return;
+    }
+    try {
+      this._chartHost.setPointerCapture(event.pointerId);
+      this._capturedPointerId = event.pointerId;
+    } catch (_captureError) {}
+  };
+
+  AdvancedDrawingToolsManager.prototype._releaseCapturedPointer = function (pointerId) {
+    var targetId = pointerId !== undefined && pointerId !== null ? pointerId : this._capturedPointerId;
+    if (targetId === undefined || targetId === null) {
+      return;
+    }
+    if (this._chartHost && typeof this._chartHost.releasePointerCapture === 'function') {
+      try {
+        this._chartHost.releasePointerCapture(targetId);
+      } catch (_releaseError) {}
+    }
+    if (this._capturedPointerId === targetId || pointerId === undefined || pointerId === null) {
+      this._capturedPointerId = null;
+    }
+  };
+
+  AdvancedDrawingToolsManager.prototype._handlePointerTouchGuard = function (event) {
+    if (!event) {
+      return;
+    }
+    var touchCount = (event.touches && typeof event.touches.length === 'number') ? event.touches.length : 1;
+    if (touchCount >= 2 || this._gestureHadMultitouch) {
+      return;
+    }
+    var shouldClaim = this._isDrawingToolActive() || !!this._lineEditState || this._activeTool === 'crosshair';
+    if (!shouldClaim) {
+      var guardTouch = this._findTrackedTouch(event.changedTouches || event.touches);
+      if (guardTouch && isFiniteNumber(guardTouch.clientX) && isFiniteNumber(guardTouch.clientY)) {
+        shouldClaim = this.shouldClaimPointerDownAtClientPoint(guardTouch.clientX, guardTouch.clientY);
+      }
+    }
+    if (shouldClaim) {
+      if (typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
+      if (typeof event.stopPropagation === 'function') {
+        event.stopPropagation();
+      }
+    }
+  };
+
   AdvancedDrawingToolsManager.prototype._handlePointerStart = function (event) {
     var touchEvent = this._buildPointerTouchEvent(event, 'start');
     if (!touchEvent) {
       return;
     }
     this._handleTouchStart(touchEvent);
+    this._capturePointerIfDrawing(event);
   };
 
   AdvancedDrawingToolsManager.prototype._handlePointerMove = function (event) {
@@ -3490,6 +3936,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!touchEvent) {
       return;
     }
+    this._releaseCapturedPointer(event && event.pointerId);
     this._handleTouchEnd(touchEvent);
   };
 
@@ -3498,6 +3945,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (!touchEvent) {
       return;
     }
+    this._releaseCapturedPointer(event && event.pointerId);
     this._handleTouchCancel(touchEvent);
   };
 
@@ -3560,6 +4008,20 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
 
     var time = resolveTimeFromCoordinate(timeScale, this._series, x);
+    if ((time === null || time === undefined) && rect.width > 2) {
+      var clampedPaneX = Math.max(0, Math.min(rect.width - 2, x));
+      if (typeof this._chart.priceScale === 'function') {
+        try {
+          var rightScale = this._chart.priceScale('right');
+          var rightWidth = rightScale && typeof rightScale.width === 'function' ? rightScale.width() : 0;
+          if (isFiniteNumber(rightWidth) && rightWidth > 0 && rightWidth < rect.width - 2) {
+            clampedPaneX = Math.max(0, Math.min(rect.width - rightWidth - 1, x));
+          }
+        } catch (_scaleWidthError) {}
+      }
+      x = clampedPaneX;
+      time = resolveTimeFromCoordinate(timeScale, this._series, x);
+    }
     if (time === null || time === undefined) {
       return null;
     }
@@ -3641,7 +4103,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     var nextText = this._sanitizeTextRecordValue(value);
     if (!nextText) {
-      nextText = 'Level';
+      nextText = record.kind === 'text' ? 'TXT' : (record.kind === 'smiley' ? ':)' : 'Level');
     }
     var changed = record.text !== nextText || record.label !== nextText;
     if (changed) {
@@ -3655,6 +4117,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     if (changed) {
       this._emitDrawingsChanged();
+      if (this._selectedRecordId === record.id) {
+        this._emitSelectionChanged();
+      }
     }
     return true;
   };
@@ -3971,9 +4436,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       this._touchDidMove = false;
       this._touchStartX = crosshairTouch.clientX;
       this._touchStartY = crosshairTouch.clientY;
+      var crosshairHitParam = this._buildSyntheticPointerParam(crosshairTouch, { snap: false });
       var crosshairParam = this._buildSyntheticPointerParam(crosshairTouch);
-      if (crosshairParam) {
-        var textHit = this._hitTestEditableDrawingAtPoint(crosshairParam.point);
+      if (crosshairHitParam) {
+        var textHit = this._hitTestEditableDrawingAtPoint(crosshairHitParam.point);
         if (textHit && textHit.part === 'label' && this._isTextRecordEditable(textHit.record)) {
           var now = Date.now();
           var lastTap = this._lastTextEditTap;
@@ -3984,7 +4450,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           if (isDoubleTap) {
             this._lastTextEditTap = null;
             this._touchGestureMode = 'text-edit';
-            this._lastTouchParam = crosshairParam;
+            this._lastTouchParam = crosshairHitParam;
             this._crosshairLocked = false;
             this._hideCrosshairOverlay();
             this._selectRecord(textHit.record.id);
@@ -4002,7 +4468,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           this._lastTextEditTap = null;
         }
         if (textHit && textHit.record && this._registerDrawingDoubleTap(crosshairTouch, textHit.record.id)) {
-          this._lastTouchParam = crosshairParam;
+          this._lastTouchParam = crosshairHitParam;
           this._crosshairLocked = false;
           this._hideCrosshairOverlay();
           this._selectRecord(textHit.record.id);
@@ -4014,9 +4480,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           this._lastDrawingTap = null;
         }
       }
-      if (crosshairParam && this._beginLineEdit(crosshairParam)) {
-        this._touchGestureMode = 'line-edit';
-        this._lastTouchParam = crosshairParam;
+      if (crosshairHitParam && this._beginLineEdit(crosshairHitParam)) {
+        this._touchGestureMode = this._lineEditState ? 'line-edit' : 'idle';
+        this._lastTouchParam = crosshairHitParam;
         this._crosshairLocked = false;
         this._hideCrosshairOverlay();
         this._consumeTouchEvent(event);
@@ -4039,43 +4505,70 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
     if (
       // Browse-like state: 'none' AND armed-but-idle tools (after a non-sticky
-      // drawing commits, the engine keeps the tool armed with no drawing in
-      // progress — double-tap must keep working there too).
+      // drawing commits, the engine exits to 'none' with the new drawing selected
+      // so users can immediately drag handles/body or tap outside to deselect).
       this._activeTool !== 'crosshair' &&
       !this._isDrawingToolActive() &&
       this.shouldUseDirectTouchInput() &&
       !this._gestureHadMultitouch &&
       !(event.touches && event.touches.length > 1)
     ) {
-      // Browse mode: double-tapping a drawing selects it and asks the host to
-      // open the drawing action menu. Single taps keep panning untouched.
       var browseTouch = this._findTrackedTouch(event.changedTouches || event.touches);
       if (browseTouch) {
-        var browseParam = this._buildSyntheticPointerParam(browseTouch);
+        this._activeTouchId = browseTouch.identifier;
+        this._touchDidMove = false;
+        this._touchStartX = browseTouch.clientX;
+        this._touchStartY = browseTouch.clientY;
+        this._browseTapRecordId = null;
+        var browseParam = this._buildSyntheticPointerParam(browseTouch, { snap: false });
         var browseHit = browseParam ? this._hitTestEditableDrawingAtPoint(browseParam.point) : null;
         if (browseHit && browseHit.record) {
           this._lastEmptyChartTap = null;
-          // Suppress the host tap radial on the FIRST tap already — if it
-          // opened over the chart it would swallow the second tap of the
-          // double-tap before the engine ever saw it.
+          // Suppress host tap radial immediately on any hit so tapping a drawing
+          // never pops up the chart's radial menu or swallows a double-tap.
           this._suppressHostTapMenu();
           if (this._registerDrawingDoubleTap(browseTouch, browseHit.record.id)) {
+            this._touchGestureMode = 'idle';
             this._selectRecord(browseHit.record.id);
             this._notifyDrawingActionMenu(browseHit.record);
             this._consumeTouchEvent(event);
             return;
           }
+          // Touch-down on a handle or body of the currently selected unlocked
+          // drawing immediately enters live drag-edit and locks chart panning.
+          if (
+            browseHit.record.id === this._selectedRecordId &&
+            !browseHit.record.locked &&
+            !this._locked &&
+            this._beginLineEdit(browseParam, browseHit)
+          ) {
+            this._touchGestureMode = this._lineEditState ? 'line-edit' : 'idle';
+            this._lastTouchParam = browseParam;
+            this._consumeTouchEvent(event);
+            return;
+          }
+          // Touch-down on an unselected (or locked) drawing: leave chart pan
+          // unblocked if the user drags, and select it on a clean short tap.
+          this._touchGestureMode = 'browse-tap-drawing';
+          this._browseTapRecordId = browseHit.record.id;
+          return;
         } else {
           this._lastDrawingTap = null;
           if (this._records.length > 0 && this._registerEmptyChartDoubleTap(browseTouch)) {
-            // Empty-area double tap while drawings exist → quick shortcut menu
-            // (undo/redo/lock/hide/delete) on the host, so the user does not
-            // have to reopen the full Drawing Tools sheet.
+            this._touchGestureMode = 'idle';
             this._suppressHostTapMenu();
             this._notifyDrawingQuickActions();
             this._consumeTouchEvent(event);
             return;
           }
+          if (this._selectedRecordId) {
+            // Leave chart pan unblocked if the user drags; deselect on a clean tap.
+            this._touchGestureMode = 'browse-tap-empty';
+          } else {
+            this._touchGestureMode = 'idle';
+            this._activeTouchId = null;
+          }
+          return;
         }
       }
     }
@@ -4141,13 +4634,35 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (!editTouch) {
         return;
       }
-      var editParam = this._buildSyntheticPointerParam(editTouch);
+      var isHandleDrag = this._lineEditState.part !== 'body' &&
+        this._lineEditState.part !== 'border' &&
+        this._lineEditState.part !== 'label';
+      var editParam = this._buildSyntheticPointerParam(editTouch, { snap: isHandleDrag });
       if (editParam) {
         this._lastTouchParam = editParam;
         this._touchDidMove = true;
-        this._updateLineEdit(editParam);
+        this._lastDrawingTap = null;
+        this._lastTextEditTap = null;
+        this._updateLineEdit(editParam, { snap: isHandleDrag });
       }
       this._consumeTouchEvent(event);
+      return;
+    }
+
+    if (
+      (this._touchGestureMode === 'browse-tap-drawing' || this._touchGestureMode === 'browse-tap-empty') &&
+      this.shouldUseDirectTouchInput()
+    ) {
+      var browseMoveTouch = this._findTrackedTouch(event.touches || event.changedTouches);
+      if (browseMoveTouch) {
+        var bdx = browseMoveTouch.clientX - this._touchStartX;
+        var bdy = browseMoveTouch.clientY - this._touchStartY;
+        if ((bdx * bdx + bdy * bdy) > 64) {
+          this._touchDidMove = true;
+          this._browseTapRecordId = null;
+          this._touchGestureMode = 'idle';
+        }
+      }
       return;
     }
 
@@ -4242,9 +4757,15 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (this._lineEditState && this.shouldUseDirectTouchInput()) {
       var completedEditState = this._lineEditState;
       var editTouch = this._findTrackedTouch(event.changedTouches || event.touches);
-      var editParam = editTouch ? this._buildSyntheticPointerParam(editTouch) : this._lastTouchParam;
+      var isHandleEndDrag = completedEditState &&
+        completedEditState.part !== 'body' &&
+        completedEditState.part !== 'border' &&
+        completedEditState.part !== 'label';
+      var editParam = editTouch
+        ? this._buildSyntheticPointerParam(editTouch, { snap: isHandleEndDrag })
+        : this._lastTouchParam;
       if (editParam && this._touchDidMove) {
-        this._updateLineEdit(editParam);
+        this._updateLineEdit(editParam, { snap: isHandleEndDrag });
       }
       var editRecord = completedEditState ? this._findRecordById(completedEditState.recordId) : null;
       var shouldOpenTextEditor = completedEditState &&
@@ -4254,6 +4775,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         this._isTextRecordEditable(editRecord);
       this._endLineEdit(true);
       this._touchGestureMode = 'idle';
+      this._browseTapRecordId = null;
       this._touchDidMove = false;
       this._activeTouchId = null;
       this._lastTouchParam = null;
@@ -4263,6 +4785,38 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         this._beginTextRecordEdit(editRecord);
       }
       this._consumeTouchEvent(event);
+      return;
+    }
+
+    if (
+      (this._touchGestureMode === 'browse-tap-drawing' || this._touchGestureMode === 'browse-tap-empty') &&
+      this.shouldUseDirectTouchInput()
+    ) {
+      var browseEndMode = this._touchGestureMode;
+      var browseTapRecordId = this._browseTapRecordId;
+      var browseEndTouch = this._findTrackedTouch(event.changedTouches || event.touches);
+      var browseMoved = this._touchDidMove;
+      if (!browseMoved && browseEndTouch) {
+        var bedx = browseEndTouch.clientX - this._touchStartX;
+        var bedy = browseEndTouch.clientY - this._touchStartY;
+        if ((bedx * bedx + bedy * bedy) > 64) {
+          browseMoved = true;
+        }
+      }
+      this._touchGestureMode = 'idle';
+      this._browseTapRecordId = null;
+      this._touchDidMove = false;
+      this._activeTouchId = null;
+      this._lastTouchParam = null;
+      if (!browseMoved) {
+        if (browseEndMode === 'browse-tap-drawing' && browseTapRecordId) {
+          this._suppressHostTapMenu();
+          this._selectRecord(browseTapRecordId);
+        } else if (browseEndMode === 'browse-tap-empty' && this._selectedRecordId) {
+          this._suppressHostTapMenu();
+          this.clearSelection();
+        }
+      }
       return;
     }
 
@@ -4352,6 +4906,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       this._endLineEdit(false);
     }
     this._touchGestureMode = 'idle';
+    this._browseTapRecordId = null;
     this._touchDidMove = false;
     this._activeTouchId = null;
     this._lastTouchParam = null;
@@ -4397,6 +4952,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         this._chartHost.style.touchAction = 'none';
         this._chartHost.style.userSelect = lockedTouchMode ? 'none' : '';
         this._chartHost.style.webkitUserSelect = lockedTouchMode ? 'none' : '';
+        this._chartHost.style.webkitTouchCallout = 'none';
       } catch (_error) {}
     }
 
@@ -4428,7 +4984,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           : {
               mouseWheel: true,
               pinch: true,
-              axisPressedMouseMove: true
+              axisPressedMouseMove: {
+                time: true,
+                price: false
+              }
             }
       });
     } catch (_error) {}
@@ -4517,10 +5076,19 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }, this);
   };
 
+  AdvancedDrawingToolsManager.prototype._emitSelectionChanged = function () {
+    var record = this._selectedRecordId ? this._findRecordById(this._selectedRecordId) : null;
+    safeNotify('DRAWING_SELECTION_CHANGED', {
+      selectedDrawingId: record ? record.id : null,
+      drawing: record ? this._serializeRecordForHost(record) : null
+    });
+  };
+
   AdvancedDrawingToolsManager.prototype._selectRecord = function (id) {
     var changed = false;
     var requested = id ? this._findRecordById(id) : null;
     var selectedId = requested && this._isRecordPresentationVisible(requested) ? id : null;
+    if (this._selectedRecordId !== selectedId) changed = true;
     this._selectedRecordId = selectedId;
     this._records.forEach(function (record) {
       var selected = !!selectedId && record.id === selectedId;
@@ -4532,6 +5100,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     });
     if (changed) {
       this._emitDrawingsChanged();
+      this._emitSelectionChanged();
     }
   };
 
@@ -4553,6 +5122,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._selectedRecordId = null;
     if (removed) {
       this._emitDrawingsChanged();
+      this._emitSelectionChanged();
     }
   };
 
@@ -4588,8 +5158,8 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     if (record.kind !== 'trendline' || !this._isRecordPresentationVisible(record) || !record.primitive || typeof record.primitive.getGeometry !== 'function') {
       return null;
     }
-    var handleThreshold = this.shouldUseDirectTouchInput() ? 18 : 10;
-    var lineThreshold = this.shouldUseDirectTouchInput() ? 14 : 8;
+    var handleThreshold = this.shouldUseDirectTouchInput() ? 28 : 12;
+    var lineThreshold = this.shouldUseDirectTouchInput() ? 18 : 9;
     var geometry = record.primitive.getGeometry();
     if (!geometry || !geometry.p1 || !geometry.p2 || !isFiniteNumber(geometry.p1.x) || !isFiniteNumber(geometry.p1.y) || !isFiniteNumber(geometry.p2.x) || !isFiniteNumber(geometry.p2.y)) {
       return null;
@@ -4617,35 +5187,50 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     return null;
   };
 
-  AdvancedDrawingToolsManager.prototype._hitTestEditableDrawingAtPoint = function (point) {
-    if (!point || this._locked) return null;
-    var isTouch = this.shouldUseDirectTouchInput();
-    for (var i = this._records.length - 1; i >= 0; i -= 1) {
-      var record = this._records[i];
-      if (!record || !this._isRecordPresentationVisible(record) || !record.primitive) {
-        continue;
+  AdvancedDrawingToolsManager.prototype._hitTestRecordAtPoint = function (record, point, isTouch) {
+    if (!record || !point || !this._isRecordPresentationVisible(record) || !record.primitive) {
+      return null;
+    }
+    if (record.primitive && typeof record.primitive.hitTest === 'function') {
+      var primitiveHit = record.primitive.hitTest(point, { isTouch: isTouch, manager: this, record: record });
+      if (primitiveHit) {
+        return {
+          record: record,
+          part: primitiveHit.part || 'body'
+        };
       }
-      if (record.primitive && typeof record.primitive.hitTest === 'function') {
-        var primitiveHit = record.primitive.hitTest(point, { isTouch: isTouch, manager: this, record: record });
-        if (primitiveHit) {
-          return {
-            record: record,
-            part: primitiveHit.part || 'body'
-          };
-        }
-      }
-      if (record.kind === 'trendline') {
-        var lineHit = this._hitTestTrendLineRecordAtPoint(record, point);
-        if (lineHit) return lineHit;
-      }
+    }
+    if (record.kind === 'trendline') {
+      return this._hitTestTrendLineRecordAtPoint(record, point);
     }
     return null;
   };
 
-  AdvancedDrawingToolsManager.prototype._resolveLineEditPoint = function (param) {
+  AdvancedDrawingToolsManager.prototype._hitTestEditableDrawingAtPoint = function (point) {
+    if (!point || this._locked) return null;
+    var isTouch = this.shouldUseDirectTouchInput();
+    if (this._selectedRecordId) {
+      var selectedRecord = this._findRecordById(this._selectedRecordId);
+      var selectedHit = this._hitTestRecordAtPoint(selectedRecord, point, isTouch);
+      if (selectedHit && selectedHit.part !== 'body' && selectedHit.part !== 'border') {
+        return selectedHit;
+      }
+    }
+    for (var i = this._records.length - 1; i >= 0; i -= 1) {
+      var record = this._records[i];
+      var hit = this._hitTestRecordAtPoint(record, point, isTouch);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  AdvancedDrawingToolsManager.prototype._resolveLineEditPoint = function (param, options) {
     // Editing an existing drawing remains free-form even on an Area chart; the
     // series-point snap belongs only to the Area inspection cursor.
-    var state = this._resolveCrosshairState(param, { areaSeriesInspector: false });
+    var state = this._resolveCrosshairState(param, {
+      areaSeriesInspector: false,
+      snap: !(options && options.snap === false)
+    });
     if (state && state.time !== null && state.time !== undefined && isFiniteNumber(state.price)) {
       var point = { time: state.time, price: state.price };
       if (state.timestamp !== undefined) point.timestamp = state.timestamp;
@@ -4656,10 +5241,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     return null;
   };
 
-  AdvancedDrawingToolsManager.prototype._beginLineEdit = function (param) {
+  AdvancedDrawingToolsManager.prototype._beginLineEdit = function (param, precomputedHit) {
     if (!param || !param.point || this._locked) return false;
     this._endTextRecordEdit(true);
-    var hit = this._hitTestEditableDrawingAtPoint(param.point);
+    var hit = precomputedHit || this._hitTestEditableDrawingAtPoint(param.point);
     if (!hit || !hit.record) {
       if (this._selectedRecordId) {
         this._selectRecord(null);
@@ -4671,7 +5256,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       this._selectRecord(hit.record.id);
       return true;
     }
-    var editPoint = this._resolveLineEditPoint(param);
+    var editPoint = this._resolveLineEditPoint(param, { snap: false });
     if (!editPoint) {
       this._selectRecord(hit.record.id);
       return true;
@@ -4682,6 +5267,12 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       part: hit.part,
       startPoint: clonePoint(editPoint),
       originalPoints: clonePoints(hit.record.points),
+      originalPosition: cloneSerializable(hit.record.position, undefined),
+      originalLabelOffset: cloneSerializable(hit.record.labelOffset, undefined),
+      originalText: hit.record.text,
+      originalStyle: cloneSerializable(hit.record.style, undefined),
+      originalExtendMode: hit.record.extendMode,
+      originalAlertMetadata: cloneSerializable(hit.record.alertMetadata, undefined),
       moved: false
     };
     if (hit.record.primitive && typeof hit.record.primitive.beginEdit === 'function') {
@@ -4712,9 +5303,13 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
 
     var points = clonePoints(state.originalPoints);
-    if (state.part === 'p1' || state.part === 'p2') {
-      points[state.part === 'p1' ? 0 : 1] = clonePoint(editPoint);
-      return points;
+    var pointMatch = typeof state.part === 'string' ? state.part.match(/^p(\\d+)$/) : null;
+    if (pointMatch) {
+      var targetIdx = parseInt(pointMatch[1], 10) - 1;
+      if (targetIdx >= 0 && targetIdx < points.length) {
+        points[targetIdx] = clonePoint(editPoint);
+        return points;
+      }
     }
 
     var priceDelta = editPoint.price - state.startPoint.price;
@@ -4757,6 +5352,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
           'showPriceAxisLabel',
           'levelType',
           'followLastPrice',
+          'position',
           'alertMetadata'
         ].forEach(function (key) {
           if (state[key] !== undefined) {
@@ -4789,9 +5385,13 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
   };
 
-  AdvancedDrawingToolsManager.prototype._updateLineEdit = function (param) {
+  AdvancedDrawingToolsManager.prototype._updateLineEdit = function (param, options) {
     if (!this._lineEditState || !param) return false;
-    var editPoint = this._resolveLineEditPoint(param);
+    var isHandleDrag = this._lineEditState.part !== 'body' &&
+      this._lineEditState.part !== 'border' &&
+      this._lineEditState.part !== 'label';
+    var useSnap = options && typeof options.snap === 'boolean' ? options.snap : isHandleDrag;
+    var editPoint = this._resolveLineEditPoint(param, { snap: useSnap });
     if (!editPoint) return true;
     var points = this._buildEditedLinePoints(editPoint);
     if (!points) return true;
@@ -4821,6 +5421,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (record.primitive && typeof record.primitive.endEdit === 'function') {
         record.primitive.endEdit(false);
       }
+      record.position = cloneSerializable(state.originalPosition, undefined);
+      record.labelOffset = cloneSerializable(state.originalLabelOffset, undefined);
+      record.alertMetadata = cloneSerializable(state.originalAlertMetadata, undefined);
       this._applyLineEditPoints(record, state.originalPoints);
       return;
     }
@@ -4828,15 +5431,28 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       record.primitive.endEdit(true);
     }
     if (state.moved) {
+      this._lastDrawingTap = null;
+      this._lastTextEditTap = null;
       var previousSnapshot = this._createRecordsSnapshot().map(function (item) {
         if (item && item.id === state.recordId) {
-          return Object.assign({}, item, { points: clonePoints(state.originalPoints) });
+          return Object.assign({}, item, {
+            points: clonePoints(state.originalPoints),
+            position: cloneSerializable(state.originalPosition, undefined),
+            labelOffset: cloneSerializable(state.originalLabelOffset, undefined),
+            text: state.originalText,
+            style: cloneSerializable(state.originalStyle, undefined),
+            extendMode: state.originalExtendMode,
+            alertMetadata: cloneSerializable(state.originalAlertMetadata, undefined)
+          });
         }
         return item;
       });
       this._pushUndoSnapshot(previousSnapshot);
       record.updatedAt = Date.now();
       this._emitDrawingsChanged();
+      if (this._selectedRecordId === record.id) {
+        this._emitSelectionChanged();
+      }
     }
   };
 
@@ -5026,6 +5642,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       this._recountDrawingCounters();
       this._refreshRecordPresentationVisibility();
       this._emitDrawingsChanged();
+      this._emitSelectionChanged();
     } finally {
       this._historyRestoreInProgress = false;
     }
@@ -5107,11 +5724,61 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._destroyDrawingBadgesOverlay = function () {
+    if (this._drawingBadgesRaf) {
+      try {
+        var cancelRaf = (typeof window !== 'undefined' && window.cancelAnimationFrame) || (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : null);
+        if (cancelRaf) cancelRaf(this._drawingBadgesRaf);
+      } catch (_cancelRafErr) {}
+      this._drawingBadgesRaf = 0;
+    }
+    if (this._drawingBadgesSettleTimer) {
+      try { clearTimeout(this._drawingBadgesSettleTimer); } catch (_cancelTimerErr) {}
+      this._drawingBadgesSettleTimer = 0;
+    }
     var overlay = this._drawingBadgesOverlay;
     this._drawingBadgesOverlay = null;
     this._drawingBadgeElements = {};
     if (overlay && overlay.parentNode && typeof overlay.parentNode.removeChild === 'function') {
       try { overlay.parentNode.removeChild(overlay); } catch (_removeError) {}
+    }
+  };
+
+  AdvancedDrawingToolsManager.prototype._scheduleDrawingBadgesRefresh = function () {
+    if (this._drawingBadgesRaf) {
+      return;
+    }
+    var self = this;
+    var raf = null;
+    try {
+      raf = (typeof window !== 'undefined' && window.requestAnimationFrame) || (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null);
+    } catch (_rafError) {
+      raf = null;
+    }
+    var run = function () {
+      self._drawingBadgesRaf = 0;
+      var scrolling = false;
+      try {
+        scrolling = typeof window !== 'undefined' &&
+          typeof window.__rtx5IsHorizontalScrollMotionActive === 'function' &&
+          !!window.__rtx5IsHorizontalScrollMotionActive();
+      } catch (_scrollCheckErr) {
+        scrolling = false;
+      }
+      if (scrolling) {
+        if (!self._drawingBadgesSettleTimer) {
+          self._drawingBadgesSettleTimer = setTimeout(function () {
+            self._drawingBadgesSettleTimer = 0;
+            self._refreshDrawingBadges(true);
+          }, 80);
+        }
+        return;
+      }
+      self._refreshDrawingBadges(true);
+    };
+    if (raf) {
+      this._drawingBadgesRaf = raf(run);
+    } else {
+      run();
     }
   };
 
@@ -5134,7 +5801,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
   // Small floating chips over locked / selected drawings so the user always
   // sees which drawing is selected and which ones are locked.
-  AdvancedDrawingToolsManager.prototype._refreshDrawingBadges = function () {
+  AdvancedDrawingToolsManager.prototype._refreshDrawingBadges = function (avoidLayoutRead) {
     var badgeRecords = [];
     for (var i = 0; i < this._records.length; i += 1) {
       var record = this._records[i];
@@ -5153,10 +5820,27 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     var overlay = this._ensureDrawingBadgesOverlay();
     if (!overlay) return;
-    var hostRect = null;
-    try { hostRect = this._chartHost.getBoundingClientRect(); } catch (_rectError) {}
-    var hostWidth = hostRect && isFiniteNumber(hostRect.width) ? hostRect.width : 0;
-    var hostHeight = hostRect && isFiniteNumber(hostRect.height) ? hostRect.height : 0;
+    var hostWidth = 0;
+    var hostHeight = 0;
+    if (this._chartHost && isFiniteNumber(this._chartHost.clientWidth) && this._chartHost.clientWidth > 0) {
+      hostWidth = this._chartHost.clientWidth;
+      hostHeight = isFiniteNumber(this._chartHost.clientHeight) ? this._chartHost.clientHeight : 0;
+      this._cachedHostSize = { width: hostWidth, height: hostHeight };
+    } else if (avoidLayoutRead && this._cachedHostSize) {
+      hostWidth = this._cachedHostSize.width;
+      hostHeight = this._cachedHostSize.height;
+    } else {
+      try {
+        var hostRect = this._chartHost.getBoundingClientRect();
+        if (hostRect) {
+          hostWidth = isFiniteNumber(hostRect.width) ? hostRect.width : 0;
+          hostHeight = isFiniteNumber(hostRect.height) ? hostRect.height : 0;
+          if (hostWidth > 0 || hostHeight > 0) {
+            this._cachedHostSize = { width: hostWidth, height: hostHeight };
+          }
+        }
+      } catch (_rectError) {}
+    }
     var seenIds = {};
     badgeRecords.forEach(function (entry) {
       var anchor = this._resolveDrawingBadgeAnchor(entry.record);
@@ -5228,6 +5912,10 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._selectRecord(null);
   };
 
+  AdvancedDrawingToolsManager.prototype.clearSelection = function () {
+    this.clearDrawingSelection();
+  };
+
   AdvancedDrawingToolsManager.prototype.removeSelectedDrawing = function () {
     this._removeSelectedRecord();
   };
@@ -5243,6 +5931,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     record.locked = nextLocked;
     record.updatedAt = Date.now();
     this._emitDrawingsChanged();
+    this._emitSelectionChanged();
     return true;
   };
 
@@ -5263,7 +5952,197 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
     this._applyRecordPresentationVisibility(record);
     this._emitDrawingsChanged();
+    this._emitSelectionChanged();
     return true;
+  };
+
+  AdvancedDrawingToolsManager.prototype.updateDrawingById = function (id, patch) {
+    var record = this._findRecordById(id);
+    if (!record || !patch || typeof patch !== 'object') {
+      return false;
+    }
+    this._endLineEdit(false);
+    this._endTextRecordEdit(false);
+    this._pushUndoSnapshot();
+
+    var requiredPointCount = Math.max(1, this._requiredPointCount(record.kind) || 1);
+    var maxPointCount = Math.max(requiredPointCount, this._maxPointCount(record.kind) || requiredPointCount);
+    if (Array.isArray(patch.points) && patch.points.length >= requiredPointCount) {
+      record.points = clonePoints(patch.points.slice(0, maxPointCount));
+    }
+    if (patch.style && typeof patch.style === 'object') {
+      record.style = Object.assign({}, record.style || {}, cloneSerializable(patch.style, {}));
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'position')) {
+      if (patch.position === null || patch.position === undefined) {
+        record.position = undefined;
+      } else if (typeof patch.position === 'object') {
+        record.position = Object.assign({}, record.position || {}, cloneSerializable(patch.position, {}));
+      }
+    }
+    if (typeof patch.extendMode === 'string') {
+      record.extendMode = patch.extendMode;
+    }
+    if (typeof patch.text === 'string') {
+      var sanitizedText = this._sanitizeTextRecordValue(patch.text);
+      if (sanitizedText) {
+        record.text = sanitizedText;
+        if (record.kind === 'textLevel' || record.kind === 'text' || record.kind === 'smiley') {
+          if (typeof patch.label !== 'string') record.label = sanitizedText;
+        }
+      }
+    }
+    if (typeof patch.label === 'string' && patch.label.trim()) {
+      record.label = patch.label.trim();
+    }
+    if (typeof patch.locked === 'boolean') {
+      record.locked = patch.locked;
+    }
+    if (typeof patch.hidden === 'boolean') {
+      record.hidden = patch.hidden;
+      record.visible = !patch.hidden;
+      if (record.hidden && this._selectedRecordId === record.id) {
+        this._selectedRecordId = null;
+        record.selected = false;
+      }
+    }
+    if (patch.levelLine && typeof patch.levelLine === 'object') {
+      record.levelLine = Object.assign({}, record.levelLine || {}, cloneSerializable(patch.levelLine, {}));
+    }
+    if (typeof patch.labelPosition === 'string') record.labelPosition = patch.labelPosition;
+    if (patch.labelOffset && typeof patch.labelOffset === 'object') record.labelOffset = cloneSerializable(patch.labelOffset, record.labelOffset);
+    if (typeof patch.showPrice === 'boolean') record.showPrice = patch.showPrice;
+    if (typeof patch.showPriceAxisLabel === 'boolean') record.showPriceAxisLabel = patch.showPriceAxisLabel;
+    if (typeof patch.levelType === 'string') record.levelType = patch.levelType;
+    if (typeof patch.followLastPrice === 'boolean') record.followLastPrice = patch.followLastPrice;
+    if (Array.isArray(patch.levels)) record.levels = cloneSerializable(patch.levels, record.levels);
+    if (Array.isArray(patch.waves)) record.waves = cloneSerializable(patch.waves, record.waves);
+    if (Array.isArray(patch.ratios)) record.ratios = cloneSerializable(patch.ratios, record.ratios);
+    if (typeof patch.zoneType === 'string') record.zoneType = patch.zoneType;
+    if (typeof patch.extendUntil === 'string') record.extendUntil = patch.extendUntil;
+    if (patch.alertMetadata && typeof patch.alertMetadata === 'object') record.alertMetadata = cloneSerializable(patch.alertMetadata, record.alertMetadata);
+    if (typeof patch.reverse === 'boolean') record.reverse = patch.reverse;
+    if (patch.goldenPocket && typeof patch.goldenPocket === 'object') record.goldenPocket = cloneSerializable(patch.goldenPocket, record.goldenPocket);
+    if (patch.oteZone && typeof patch.oteZone === 'object') record.oteZone = cloneSerializable(patch.oteZone, record.oteZone);
+
+    record.updatedAt = Date.now();
+    var nextPrimitive = this._createPrimitiveForRecord(record);
+    if (nextPrimitive) {
+      this._detachRecord(record);
+      record.primitive = nextPrimitive;
+      if (typeof nextPrimitive.getSerializableState === 'function') {
+        var rebuiltState = nextPrimitive.getSerializableState();
+        if (rebuiltState && typeof rebuiltState === 'object') {
+          ['position', 'alertMetadata', 'text'].forEach(function (key) {
+            if (rebuiltState[key] !== undefined) {
+              record[key] = cloneSerializable(rebuiltState[key], rebuiltState[key]);
+            }
+          });
+        }
+      }
+      if (this._selectedRecordId === record.id && typeof nextPrimitive.setSelected === 'function') {
+        nextPrimitive.setSelected(true);
+      }
+      this._applyObjectDescriptionVisibility(record);
+      this._applyRecordPresentationVisibility(record);
+      this._series.attachPrimitive(nextPrimitive);
+    } else {
+      this._applyRecordPresentationVisibility(record);
+    }
+    this._emitDrawingsChanged();
+    if (this._selectedRecordId === record.id || record.hidden) {
+      this._emitSelectionChanged();
+    }
+    return true;
+  };
+
+  AdvancedDrawingToolsManager.prototype.updateSelectedDrawing = function (patch) {
+    if (!this._selectedRecordId) return false;
+    return this.updateDrawingById(this._selectedRecordId, patch);
+  };
+
+  AdvancedDrawingToolsManager.prototype.duplicateSelectedDrawing = function () {
+    var source = this._findRecordById(this._selectedRecordId);
+    if (!source || this._locked) return null;
+    this._endLineEdit(false);
+    this._endTextRecordEdit(false);
+
+    var serialized = this._serializeRecordForHost(source);
+    if (!serialized || !Array.isArray(serialized.points) || !serialized.points.length) {
+      return null;
+    }
+
+    var data = getSeriesData(this._series);
+    var timeStep = estimateNumericTimeStep(data);
+    var timeOffset = isFiniteNumber(timeStep) && timeStep > 0 ? timeStep * 2 : 2;
+    var firstPrice = serialized.points[0].price;
+    var priceOffset = Math.max(Math.abs(firstPrice) * 0.005, 0.01);
+    if (
+      this._series &&
+      typeof this._series.priceToCoordinate === 'function' &&
+      typeof this._series.coordinateToPrice === 'function'
+    ) {
+      try {
+        var baseY = this._series.priceToCoordinate(firstPrice);
+        if (isFiniteNumber(baseY)) {
+          var shiftedPrice = this._series.coordinateToPrice(baseY + 14);
+          if (isFiniteNumber(shiftedPrice) && shiftedPrice !== firstPrice) {
+            priceOffset = shiftedPrice - firstPrice;
+          }
+        }
+      } catch (_offsetErr) {}
+    }
+
+    var clonedPoints = serialized.points.map(function (pt) {
+      var next = clonePoint(pt);
+      if (isFiniteNumber(next.time)) next.time += timeOffset;
+      if (isFiniteNumber(next.timestamp)) next.timestamp += timeOffset;
+      if (isFiniteNumber(next.dataIndex)) next.dataIndex += 2;
+      next.price = pt.price + priceOffset;
+      return next;
+    });
+    serialized.points = clonedPoints;
+    if (serialized.position && isFiniteNumber(serialized.position.stopPrice)) {
+      var nextStop = serialized.position.stopPrice + priceOffset;
+      if (nextStop > 0) {
+        serialized.position.stopPrice = nextStop;
+      }
+    }
+
+    var now = Date.now();
+    serialized.id = source.kind + '_' + now + '_' + (this._records.length + 1);
+    serialized.label = this._nextLabel(source.kind);
+    serialized.locked = false;
+    serialized.hidden = !!this._hidden;
+    serialized.visible = !this._hidden;
+    serialized.selected = !this._hidden;
+    serialized.createdAt = now;
+    serialized.updatedAt = now;
+
+    var record = this._sanitizeSerializedRecord(serialized, this._records.length);
+    if (!record) return null;
+    var primitive = this._createPrimitiveForRecord(record);
+    if (!primitive) return null;
+
+    this._pushUndoSnapshot();
+    this._records.forEach(function (existing) {
+      existing.selected = false;
+      if (existing.primitive && typeof existing.primitive.setSelected === 'function') {
+        existing.primitive.setSelected(false);
+      }
+    });
+    record.primitive = primitive;
+    record.hidden = !!this._hidden;
+    record.visible = !this._hidden;
+    record.selected = !this._hidden;
+    this._selectedRecordId = record.selected ? record.id : null;
+    this._applyObjectDescriptionVisibility(record);
+    this._applyRecordPresentationVisibility(record);
+    this._series.attachPrimitive(primitive);
+    this._records.push(record);
+    this._emitDrawingsChanged();
+    this._emitSelectionChanged();
+    return record.id;
   };
 
   AdvancedDrawingToolsManager.prototype.unlockAllDrawings = function () {
@@ -5277,6 +6156,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       });
     }
     this._emitDrawingsChanged();
+    if (this._selectedRecordId) {
+      this._emitSelectionChanged();
+    }
   };
 
   AdvancedDrawingToolsManager.prototype.publishDrawingsToHost = function () {
@@ -5348,6 +6230,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         manager._beginTextRecordEdit(record);
       }, 0);
     }
+    return record;
   };
 
   AdvancedDrawingToolsManager.prototype.setActiveTool = function (tool, silent, options) {
@@ -5391,21 +6274,16 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
   };
 
-  AdvancedDrawingToolsManager.prototype.finishDrawingTool = function (tool) {
-    if (this._locked) {
-      this._activeTool = 'none';
-    } else if (tool && this._tools[tool]) {
-      this._activeTool = tool;
-    } else if (!this._activeTool) {
-      this._activeTool = 'none';
-    }
-    if (this._activeTool !== 'crosshair') {
-      this._crosshairLocked = false;
-      this._hideCrosshairOverlay();
-    }
+  AdvancedDrawingToolsManager.prototype.finishDrawingTool = function (_tool, createdRecordId) {
+    this._activeTool = 'none';
+    this._crosshairLocked = false;
+    this._hideCrosshairOverlay();
     this._refreshRecordPresentationVisibility();
+    if (createdRecordId) {
+      this._selectRecord(createdRecordId);
+    }
     this._applyChartInteractionMode();
-    safeNotify('TOOL_ACTIVE_CHANGED', { tool: this._activeTool, drawingActive: false });
+    safeNotify('TOOL_ACTIVE_CHANGED', { tool: 'none', drawingActive: false });
   };
 
   AdvancedDrawingToolsManager.prototype.getActiveTool = function () {
@@ -5497,6 +6375,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
     this._recountDrawingCounters();
     this._emitDrawingsChanged();
+    this._emitSelectionChanged();
   };
 
   AdvancedDrawingToolsManager.prototype.removeAllDrawings = function () {
@@ -5514,6 +6393,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._selectedRecordId = null;
     this.setActiveTool('none');
     this._emitDrawingsChanged();
+    this._emitSelectionChanged();
   };
 
   AdvancedDrawingToolsManager.prototype.remove = function () {

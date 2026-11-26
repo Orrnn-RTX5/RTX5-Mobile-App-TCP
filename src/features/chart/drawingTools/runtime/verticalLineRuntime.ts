@@ -95,6 +95,7 @@ export const verticalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
       lineStyle: style.lineStyle,
       opacity: style.opacity,
       extendMode: 'both',
+      singleHandle: 'center',
       showHandles: !!draft,
       selected: !!(record && record.selected),
       visible: !(record && record.hidden === true) && !(record && record.visible === false),
@@ -117,6 +118,17 @@ export const verticalLineEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
       }
       next[0].time = editPoint.time;
       next[1].time = editPoint.time;
+      if (editPoint.timestamp !== undefined) {
+        next[0].timestamp = editPoint.timestamp;
+        next[1].timestamp = editPoint.timestamp;
+      } else if (isFiniteNumber(editPoint.time)) {
+        if (next[0].timestamp !== undefined) next[0].timestamp = editPoint.time;
+        if (next[1].timestamp !== undefined) next[1].timestamp = editPoint.time;
+      }
+      if (editPoint.dataIndex !== undefined) {
+        next[0].dataIndex = editPoint.dataIndex;
+        next[1].dataIndex = editPoint.dataIndex;
+      }
       return next;
     };
     return primitive;

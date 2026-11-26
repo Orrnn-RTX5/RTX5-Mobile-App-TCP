@@ -39,6 +39,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { fmt } from '../../../../utils/format';
 import { calculateWinRatePercentFromCounts } from '../../../../utils/winRate';
 import type { TradeJournalEntry } from '../types';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Props and visual tone categories for KPI metric tiles.
 type AnalyticsTabProps = {
@@ -390,15 +391,15 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     eyebrow: {
       color: colors.accent,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     title: {
       color: colors.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 2,
     },
 
@@ -423,8 +424,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     livePillText: {
       color: colors.subText,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // --- Summary KPI Metric Grid ---
@@ -460,22 +461,22 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
     neutralIcon: { backgroundColor: 'rgba(37,99,235,0.12)' },
     metricLabel: {
       color: colors.subText,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     metricValue: {
-      fontSize: 19,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
       marginTop: 4,
       fontVariant: ['tabular-nums'],
     },
 
     metricCaption: {
       color: colors.muted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 3,
     },
 
@@ -506,14 +507,14 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     cardTitle: {
       color: colors.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     cardSubtitle: {
       color: colors.subText,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 3,
     },
 
@@ -561,8 +562,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     chartLabel: {
       color: colors.muted,
-      fontSize: 9,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 7,
       marginBottom: 7,
     },
@@ -577,8 +578,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     emptyText: {
       color: colors.subText,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     equityFooter: {
@@ -593,15 +594,15 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     footerLabel: {
       color: colors.muted,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
     },
 
     footerValue: {
       color: colors.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 3,
       fontVariant: ['tabular-nums'],
     },
@@ -638,8 +639,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
     performanceName: {
       flex: 1,
       color: colors.text,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     performanceTrack: {
@@ -657,8 +658,8 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     performanceMeta: {
       color: colors.muted,
-      fontSize: 10,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 4,
     },
 
@@ -674,21 +675,21 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     sessionName: {
       color: colors.text,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     textPositive: {
       color: colors.positive,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
     textNegative: {
       color: colors.negative,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },
 
@@ -715,15 +716,15 @@ function makeStyles(colors: ReturnType<typeof makePalette>) {
 
     insightTitle: {
       color: colors.text,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     insightText: {
       color: colors.subText,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       marginTop: 3,
     },
   });

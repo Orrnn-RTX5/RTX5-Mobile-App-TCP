@@ -64,8 +64,8 @@ export const freehandBrushEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
       lineStyle: draft ? 'solid' : (source.lineStyle === 'dashed' || source.lineStyle === 'dotted' ? source.lineStyle : 'solid'),
       opacity: isFiniteNumber(source.opacity) ? Math.max(0.1, Math.min(1, source.opacity)) : (draft ? 0.72 : 1),
       handleFillColor: typeof source.handleFillColor === 'string' ? source.handleFillColor : '#FFFFFF',
-      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4,
-      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(4, Math.min(12, source.selectedHandleRadius)) : 5
+      handleRadius: isFiniteNumber(source.handleRadius) ? Math.max(3, Math.min(9, source.handleRadius)) : 4.5,
+      selectedHandleRadius: isFiniteNumber(source.selectedHandleRadius) ? Math.max(5, Math.min(12, source.selectedHandleRadius)) : 6.5
     };
   }
 
@@ -137,13 +137,13 @@ export const freehandBrushEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
           ctx.stroke();
         }
         if (ctx.setLineDash) ctx.setLineDash([]);
-        if (source._options.selected || source._options.draft) {
+        if (source._options.selected || source._options.hovered || source._options.draft) {
           var radius = (source._options.selected ? source._options.selectedHandleRadius : source._options.handleRadius) * horizontalRatio;
           var first = coords[0];
           var last = coords[coords.length - 1];
-          ctx.fillStyle = source._options.handleFillColor;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = Math.max(1, 1.5 * horizontalRatio);
+          ctx.fillStyle = source._options.selected ? color : source._options.handleFillColor;
+          ctx.strokeStyle = source._options.selected ? '#FFFFFF' : color;
+          ctx.lineWidth = Math.max(1.5, 2 * horizontalRatio);
           [first, last].forEach(function (coord) {
             ctx.beginPath();
             ctx.arc(coord.x * horizontalRatio, coord.y * verticalRatio, radius, 0, Math.PI * 2);
@@ -256,7 +256,16 @@ export const freehandBrushEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
         })
         : [];
       if (coords.length === 0) return null;
-      var threshold = (context && context.isTouch ? 16 : 9) + Math.max(1, this._options.width);
+      var isTouch = context && context.isTouch;
+      var handleThreshold = isTouch ? 28 : 12;
+      var threshold = (isTouch ? 18 : 9) + Math.max(1, this._options.width);
+      if (coords.length >= 2 && this._options.selected) {
+        var dStart = this._distanceToPoint(point, coords[0]);
+        var dEnd = this._distanceToPoint(point, coords[coords.length - 1]);
+        if (dStart <= handleThreshold || dEnd <= handleThreshold) {
+          return { part: dStart <= dEnd ? 'p1' : 'p2' };
+        }
+      }
       if (coords.length === 1) {
         return this._distanceToPoint(point, coords[0]) <= threshold ? { part: 'body' } : null;
       }
@@ -268,7 +277,18 @@ export const freehandBrushEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime
       return null;
     };
     FreehandPrimitive.prototype.buildEditPoints = function (part, originalPoints, startPoint, editPoint) {
-      if (part !== 'body' || !Array.isArray(originalPoints) || originalPoints.length < 2 || !startPoint || !editPoint) return null;
+      if (!Array.isArray(originalPoints) || originalPoints.length < 2 || !editPoint) return null;
+      if (part === 'p1') {
+        var nextStart = clonePoints(originalPoints);
+        nextStart[0] = clonePoint(editPoint);
+        return nextStart;
+      }
+      if (part === 'p2') {
+        var nextEnd = clonePoints(originalPoints);
+        nextEnd[nextEnd.length - 1] = clonePoint(editPoint);
+        return nextEnd;
+      }
+      if (part !== 'body' || !startPoint) return null;
       var priceDelta = editPoint.price - startPoint.price;
       var timeDelta = isFiniteNumber(editPoint.time) && isFiniteNumber(startPoint.time)
         ? editPoint.time - startPoint.time

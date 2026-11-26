@@ -395,9 +395,10 @@ test('quotes symbol action sheet renders a Quotes-only translucent frosted-glass
   assert.match(tabsLayoutSource, /import \{ BlurTargetView \} from 'expo-blur'/);
   assert.match(tabsLayoutSource, /<BlurTargetView ref=\{quotesSymbolActionSheetBlurTargetRef\} style=\{styles\.root\}>/);
 
-  // Light and dark Liquid Glass definitions (Fresnel rim, even crystal blur, zero white top haze), top drag pill, leading icons, tap-outside transparent backdrop dismiss, and NO Cancel button below.
+  // Light and dark Liquid Glass definitions (true frosted glass material, Fresnel rim, zero white top haze), top drag pill, leading icons, tap-outside transparent backdrop dismiss, and NO Cancel button below.
+  assert.match(sheetSource, /systemThinMaterialDark/);
+  assert.match(sheetSource, /systemThinMaterialLight/);
   assert.match(sheetSource, /systemUltraThinMaterialDark/);
-  assert.match(sheetSource, /systemUltraThinMaterialLight/);
   assert.match(sheetSource, /dimezisBlurView/);
   assert.match(sheetSource, /testID="quotes-symbol-action-sheet-liquid-rim"/);
   assert.doesNotMatch(sheetSource, /topSpecularBand|bottomCausticBand/);
@@ -414,6 +415,24 @@ test('quotes symbol action sheet renders a Quotes-only translucent frosted-glass
   assert.match(quotesSource, /icon: 'stats-chart-outline'/);
   assert.match(quotesSource, /icon: 'document-text-outline'/);
   assert.match(quotesSource, /icon: 'eye-off-outline'/);
+
+  // iOS-only pure Liquid Glass (iOS 26+ native UIGlassEffect via safe OTA runtime loader,
+  // `regular` glass effect style — NEVER bare `.clear` transparency, floating circular glass
+  // close orb, strict opacity: 1 invariant so UIKit never drops UIGlassEffect, interactive
+  // drag-to-dismiss + rubber-band stretch, full-intensity iOS 16–18 BlurView frosted fallback,
+  // and Reduce Transparency accessibility support).
+  assert.match(sheetSource, /loadNativeIosGlassRuntime/);
+  assert.match(sheetSource, /glassEffectStyle="regular"/);
+  assert.doesNotMatch(sheetSource, /glassEffectStyle="clear"/);
+  assert.match(sheetSource, /blurIntensity: isIOS \? 94 : 46/);
+  assert.match(sheetSource, /blurIntensity: isIOS \? 96 : 44/);
+  assert.match(sheetSource, /colorScheme=\{glassColorScheme\}/);
+  assert.match(sheetSource, /testID="quotes-symbol-action-sheet-native-glass"/);
+  assert.match(sheetSource, /testID="quotes-symbol-action-sheet-close-orb"/);
+  assert.match(sheetSource, /Gesture\.Pan\(\)/);
+  assert.match(sheetSource, /QUOTES_IOS_RUBBER_BAND_MAX_PX/);
+  assert.match(sheetSource, /opacity: isIOS \? 1 : hostOpacity\.value/);
+  assert.match(sheetSource, /isReduceTransparencyEnabled/);
 
   // Shared ActionSheet styles remain untouched (no BlurView glass bleed into other screens).
   assert.doesNotMatch(sharedActionSheetStyles, /BlurView|dimezisBlurView/);

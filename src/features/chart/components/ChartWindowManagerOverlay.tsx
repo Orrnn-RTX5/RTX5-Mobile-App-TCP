@@ -17,7 +17,8 @@
 // Imports: icons, React, React Native parts, the fast button, theme colors, and the window rules.
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useEffect, useMemo } from 'react';
-import { BackHandler, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { GDark, GLight } from '../../../ui/theme/glass';
 import { useTheme, type ThemeColors } from '../../../ui/theme/useTheme';
@@ -26,6 +27,7 @@ import {
   resolveChartWindowMoveTargetIndex,
   resolveChartWindowRemovalIds,
 } from './chartWindowManagerUiState';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 /**
  * One chart window as shown in the list: its id, symbol (for example EURUSD) and timeframe (for
@@ -106,6 +108,8 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
 }: ChartWindowManagerOverlayProps) {
   // Theme colors. While closed, the theme is read in a cheaper, delayed way.
   const T = useTheme({ active: visible });
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
 
   // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
   // Pick the styles for the current theme.
@@ -172,13 +176,23 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
     return null;
   }
 
+  const panelMaxHeight = Math.max(200, windowHeight - insets.top - insets.bottom - 24);
+
   return (
     // Full-screen dark layer. Screen readers treat it like a dialog.
     <View
       testID="chart-window-manager-overlay"
       accessibilityViewIsModal
       importantForAccessibility="yes"
-      style={themedStyles.overlay}
+      style={[
+        themedStyles.overlay,
+        {
+          paddingTop: Math.max(16, insets.top + 8),
+          paddingBottom: Math.max(16, insets.bottom + 8),
+          paddingLeft: Math.max(20, insets.left + 12),
+          paddingRight: Math.max(20, insets.right + 12),
+        },
+      ]}
     >
       {/* The dark area around the panel. Tapping it closes the pop-up at the first touch. */}
       <Pressable
@@ -195,8 +209,14 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
       <View
         testID="chart-window-manager-panel"
         accessibilityRole="summary"
-        style={themedStyles.panel}
+        style={[themedStyles.panel, { maxHeight: panelMaxHeight }]}
       >
+        <ScrollView
+          bounces={false}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+        >
         {/* Panel title "Charts". */}
         <Text accessibilityRole="header" style={themedStyles.title}>Charts</Text>
 
@@ -395,6 +415,7 @@ export const ChartWindowManagerOverlay = memo(function ChartWindowManagerOverlay
             Remove
           </Text>
         </Pressable>
+        </ScrollView>
       </View>
     </View>
   );
@@ -464,9 +485,9 @@ function createChartWindowManagerStyles(T: ThemeColors) {
       paddingHorizontal: 20,
       paddingBottom: 13,
       color: T.text,
-      fontSize: 20,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 26,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     // Thin divider lines.
@@ -492,9 +513,9 @@ function createChartWindowManagerStyles(T: ThemeColors) {
     actionText: {
       flex: 1,
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       lineHeight: 21,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     disabledText: {
@@ -555,17 +576,17 @@ function createChartWindowManagerStyles(T: ThemeColors) {
     paneSymbol: {
       maxWidth: '57%',
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       lineHeight: 21,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     paneTimeframe: {
       flexShrink: 1,
       color: T.textSub,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       lineHeight: 21,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // Square tap area for the move handle.
@@ -601,9 +622,9 @@ function createChartWindowManagerStyles(T: ThemeColors) {
     // "REMOVE" text in capitals, and its faded version when disabled.
     removeText: {
       color: '#FFFFFF',
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 20,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       textTransform: 'uppercase',
     },
 

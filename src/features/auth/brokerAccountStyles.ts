@@ -11,6 +11,7 @@
 import { StyleSheet } from 'react-native';
 import type { EdgeInsets } from 'react-native-safe-area-context';
 import type { ThemeColors } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 const primaryBlue = '#2563EB';
 const MT5_BLUE = '#0a84ff';
@@ -53,8 +54,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
     headerTitle: {
       flex: 1,
       color: T.text,
-      fontSize: 20,
-      fontWeight: '500',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     scrollContent: {
@@ -103,8 +104,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     brokerLogoText: {
       color: '#FFFFFF',
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -129,8 +130,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     brokerEyebrow: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
       marginBottom: 3,
@@ -138,8 +139,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     brokerName: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
     },
 
@@ -161,8 +162,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
     brokerServerLine: {
       color: T.textSub,
       flexShrink: 1,
-      fontSize: 12,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     readyPill: {
@@ -184,8 +185,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     readyText: {
       color: T.trading.profit,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     // --- Open Demo / Real Account Action Panel ---
@@ -259,8 +260,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     optionTitle: {
       color: T.text,
-      fontSize: 14,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
       lineHeight: 18,
     },
 
@@ -270,7 +271,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     optionSub: {
       color: T.textSub,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
       marginTop: 3,
     },
@@ -282,8 +283,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
     optionModePill: {
       overflow: 'hidden',
       color: '#2563EB',
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       paddingHorizontal: 9,
       paddingVertical: 5,
       borderRadius: 12,
@@ -340,8 +341,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     panelEyebrow: {
       color: T.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
@@ -358,8 +359,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     secureText: {
       color: T.trading.profit,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     sectionHeader: {
@@ -369,8 +370,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     sectionTitle: {
       color: T.text,
-      fontSize: 17,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       lineHeight: 22,
     },
@@ -394,8 +395,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     inputLabel: {
       color: T.textSub,
-      fontSize: 12,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
       textTransform: 'uppercase',
       letterSpacing: 0,
     },
@@ -415,7 +416,7 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
     input: {
       flex: 1,
       color: T.text,
-      fontSize: 16,
+      fontSize: FONT_SIZE.xl,
       padding: 0,
       paddingVertical: 12,
       backgroundColor: 'transparent',
@@ -436,8 +437,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
     serverValue: {
       flex: 1,
       color: T.text,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     serverLogoIcon: {
@@ -465,8 +466,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     checkboxText: {
       color: T.text,
-      fontSize: 13,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
     },
 
     forgotBtn: {
@@ -476,8 +477,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     forgotText: {
       color: primaryBlue,
-      fontSize: 13,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     loginBtn: {
@@ -498,8 +499,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
     loginBtnPressed: { opacity: 0.85 },
     loginBtnText: {
       color: '#FFFFFF',
-      fontSize: 16,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
@@ -537,14 +538,14 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     modalTitle: {
       color: T.text,
-      fontSize: 18,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 8,
     },
 
     modalMessage: {
       color: T.textSub,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       textAlign: 'center',
       lineHeight: 18,
     },
@@ -570,14 +571,14 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     forgotTitle: {
       color: T.text,
-      fontSize: 20,
-      fontWeight: '600',
+      fontSize: FONT_SIZE.heading,
+      fontWeight: FONT_WEIGHT.semibold,
       marginBottom: 14,
     },
 
     forgotBody: {
       color: T.textSub,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 22,
       marginBottom: 22,
     },
@@ -590,8 +591,8 @@ export const makeBrokerAccountStyles = (T: ThemeColors, isDark: boolean, safeTop
 
     forgotSkip: {
       color: MT5_BLUE,
-      fontSize: 15,
-      fontWeight: '700',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: 0,
       paddingHorizontal: 8,
       paddingVertical: 6,

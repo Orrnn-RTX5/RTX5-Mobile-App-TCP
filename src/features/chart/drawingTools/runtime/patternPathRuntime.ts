@@ -54,6 +54,11 @@ export const patternPathEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
   /**
    * Constructor function for the drawing tool class, initializing its state and event listeners.
    */
+  function buildPatternPathLabel(points) {
+    if (!Array.isArray(points) || points.length < 2) return '';
+    return 'Pattern ' + formatDelta(points[points.length - 1].price - points[0].price);
+  }
+
   function PatternTool(chart, series, manager) {
     BaseTool.call(this, 'patterns', chart, series, manager);
     this._points = [];
@@ -90,7 +95,7 @@ export const patternPathEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
     this._points.push(point);
     if (this._points.length >= 3) {
       var points = this._points.slice(0, 3);
-      var patternLabel = 'Pattern ' + formatDelta(points[points.length - 1].price - points[0].price);
+      var patternLabel = buildPatternPathLabel(points);
       var style = normalizePatternPathStyle(null);
       this._completeDrawing(createPolylinePrimitive(points, {
         color: style.color,
@@ -98,6 +103,7 @@ export const patternPathEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
         lineStyle: style.lineStyle,
         opacity: style.opacity,
         label: patternLabel,
+        labelBuilder: buildPatternPathLabel,
         labelBackgroundColor: style.labelBackgroundColor,
         labelTextColor: style.labelTextColor
       }), patternLabel, {
@@ -134,7 +140,8 @@ export const patternPathEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime =
         width: style.width,
         lineStyle: style.lineStyle,
         opacity: style.opacity,
-        label: 'Pattern ' + formatDelta(points[points.length - 1].price - points[0].price),
+        label: buildPatternPathLabel(points),
+        labelBuilder: buildPatternPathLabel,
         labelBackgroundColor: style.labelBackgroundColor,
         labelTextColor: style.labelTextColor
       });

@@ -2,7 +2,7 @@
   "expo": {
     "name": "RTX5",
     "slug": "rtx5-app",
-    "version": "1.1.72",
+    "version": "1.1.80",
     "platforms": [
       "ios",
       "android"
@@ -31,9 +31,7 @@
       "supportsTablet": true,
       "buildNumber": "1",
       "infoPlist": {
-        "UIBackgroundModes": [
-          "fetch"
-        ],
+        "CADisableMinimumFrameDurationOnPhone": true,
         "NSLocalNetworkUsageDescription": "RTX5 uses local loopback networking to communicate with its encrypted trading bridge.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true,

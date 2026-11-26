@@ -10,6 +10,7 @@
 
 import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 // Builds the complete Help & FAQ stylesheet for the requested theme colors and dark/light mode.
 function buildHelpStyles(T: ThemeColors, isDark = false) {
@@ -71,9 +72,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     headerTitle: {
       color: palette.text,
-      fontSize: 20,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 26,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
     },
 
@@ -91,9 +92,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     headerBadgeText: {
       color: palette.accent,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.6,
     },
 
@@ -141,18 +142,18 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     summaryLabel: {
       color: palette.accent,
-      fontSize: 10.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 14,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7,
       textTransform: 'uppercase',
     },
 
     summaryTitle: {
       color: palette.text,
-      fontSize: 21,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 26,
-      fontWeight: '800',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.3,
       marginTop: 1,
     },
@@ -170,23 +171,23 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     summaryStatValue: {
       color: palette.text,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 16,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     summaryStatLabel: {
       color: palette.textMuted,
-      fontSize: 9.5,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 12,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     summaryBody: {
       color: palette.textSubtle,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 19.5,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       marginTop: 12,
       paddingTop: 12,
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -209,9 +210,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       flex: 1,
       minHeight: 42,
       color: palette.text,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '500',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       paddingHorizontal: 10,
       paddingVertical: 0,
@@ -258,9 +259,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     questionOptionTitle: {
       color: palette.text,
-      fontSize: 14.5,
+      fontSize: FONT_SIZE.base,
       lineHeight: 19,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     questionStatusBadge: {
@@ -274,16 +275,16 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     questionStatusBadgeText: {
       color: palette.badgeGoldText,
-      fontSize: 9.5,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 12,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.4,
       textTransform: 'uppercase',
     },
 
     questionOptionBody: {
       color: palette.textMuted,
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 17.5,
       marginTop: 3,
     },
@@ -317,15 +318,15 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     filterChipText: {
       color: palette.textSubtle,
-      fontSize: 12.5,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
     filterChipTextActive: {
       color: palette.text,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
     },
 
     filterChipCount: {
@@ -337,9 +338,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
       backgroundColor: palette.chipCountBg,
       textAlign: 'center',
       textAlignVertical: 'center',
-      fontSize: 11,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 20,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       paddingHorizontal: 5,
     },
 
@@ -366,18 +367,18 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     listEyebrow: {
       color: palette.accent,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7,
       textTransform: 'uppercase',
     },
 
     listTitle: {
       color: palette.text,
-      fontSize: 17,
+      fontSize: FONT_SIZE.titleSm,
       lineHeight: 22,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.2,
       marginTop: 2,
     },
@@ -396,9 +397,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     resultPillText: {
       color: palette.accent,
-      fontSize: 12,
+      fontSize: FONT_SIZE.sm,
       lineHeight: 16,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
     },
 
@@ -448,9 +449,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     faqCategory: {
       color: palette.category,
-      fontSize: 10,
+      fontSize: FONT_SIZE.micro,
       lineHeight: 13,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0.7,
       textTransform: 'uppercase',
       marginBottom: 2,
@@ -458,9 +459,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     faqQuestion: {
       color: palette.text,
-      fontSize: 15,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 20,
-      fontWeight: '600',
+      fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.1,
     },
 
@@ -490,9 +491,9 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     answerText: {
       color: palette.textSubtle,
-      fontSize: 13.5,
+      fontSize: FONT_SIZE.md,
       lineHeight: 20,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
     },
 
@@ -519,17 +520,17 @@ function buildHelpStyles(T: ThemeColors, isDark = false) {
 
     emptyTitle: {
       color: palette.text,
-      fontSize: 15.5,
+      fontSize: FONT_SIZE.lg,
       lineHeight: 20,
-      fontWeight: '700',
+      fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
     },
 
     emptyBody: {
       color: palette.textMuted,
-      fontSize: 13,
+      fontSize: FONT_SIZE.md,
       lineHeight: 18,
-      fontWeight: '400',
+      fontWeight: FONT_WEIGHT.regular,
       letterSpacing: 0,
       marginTop: 5,
       textAlign: 'center',

@@ -75,7 +75,7 @@ import { useUIState } from '../../state/uiState';
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../utils/backendDailyChange';
-import { spacing } from '../../ui/theme/index';
+import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight } from '../../ui/theme/glass';
 import { useLiveCandles, useLiveTick } from '../../domain/candles/hooks/useLiveCandles';
@@ -412,7 +412,7 @@ const LivePriceHeader = React.memo(({ symbol, styles, displayDecimals, priceSour
   const currentPrice = selectedQuote;
 
   // No price yet: show dashes.
-  if (currentPrice === null) return <View style={styles.priceSection}><Text style={[styles.livePriceText, { fontWeight: '700', opacity: 0.9 }]}>---</Text></View>;
+  if (currentPrice === null) return <View style={styles.priceSection}><Text style={[styles.livePriceText, { fontWeight: FONT_WEIGHT.uiSemibold, opacity: 0.9 }]}>---</Text></View>;
 
   // "LIVE PRICE" when the price is fresh enough to trade on, otherwise "DELAYED SNAPSHOT".
   const priceLabel = resolveSessionQuoteActionAvailability(q).allowed
@@ -637,7 +637,7 @@ const LiveTvLegend = React.memo(({ symbol, styles, displayDecimals, candles, act
     <View style={styles.tvLegendContainer} pointerEvents="box-none">
       <View>
         <View style={styles.tvLegendRow}>
-          <Text style={[styles.tvLegendPriceChange, { fontWeight: '500', color: hasDailyChange ? (isUp ? T.trading.profit : '#F23645') : T.textMuted }]}>
+          <Text style={[styles.tvLegendPriceChange, { fontWeight: FONT_WEIGHT.medium, color: hasDailyChange ? (isUp ? T.trading.profit : '#F23645') : T.textMuted }]}>
             {formatBackendPrice(latestBid || 0)} {formatBackendDailyChange(changePct)}
           </Text>
         </View>
@@ -700,7 +700,7 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
       }}>
         {/* Month name with arrows to go to the previous or next month. */}
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16, alignItems: 'center' }}>
-          <Text style={{ color: text, fontWeight: '700', fontSize: 14 }}>{currentDate.toLocaleString('default', { month: 'long', year: 'numeric' })}</Text>
+          <Text style={{ color: text, fontWeight: FONT_WEIGHT.uiSemibold, fontSize: FONT_SIZE.base }}>{currentDate.toLocaleString('default', { month: 'long', year: 'numeric' })}</Text>
           <div style={{ display: 'flex', gap: 12 }}>
             <Ionicons name="arrow-up" size={16} color={text} style={{ cursor: 'pointer' }} onClick={handlePrev} />
             <Ionicons name="arrow-down" size={16} color={text} style={{ cursor: 'pointer' }} onClick={handleNext} />
@@ -708,13 +708,13 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
         </div>
 
         {/* Weekday names. */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, textAlign: 'center', fontSize: 11, marginBottom: 8, color: accent, fontWeight: '600' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, textAlign: 'center', fontSize: FONT_SIZE.xs, marginBottom: 8, color: accent, fontWeight: FONT_WEIGHT.medium }}>
           {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(d => <div key={d}>{d}</div>)}
         </div>
 
         {/* Grid of days. Clicking a day selects it and closes the calendar. Empty cells are
             invisible. */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, textAlign: 'center', fontSize: 13 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, textAlign: 'center', fontSize: FONT_SIZE.md }}>
           {/* One cell per day; today's cell has the accent color. */}
           {days.map((d, i) => (
             <div key={i}
@@ -733,7 +733,7 @@ const CustomDatePicker = ({ visible, onClose, onSelectDate, bg, text, accent, bo
         </div>
 
         {/* Clear (just close) and Today (select today and close). */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16, fontSize: 13, cursor: 'pointer', fontWeight: '600' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 16, fontSize: FONT_SIZE.md, cursor: 'pointer', fontWeight: FONT_WEIGHT.medium }}>
           <Text style={{ color: accent }} onPress={(e: any) => { e.stopPropagation(); onClose(); }}>Clear</Text>
           <Text style={{ color: accent }} onPress={(e: any) => { e.stopPropagation(); onSelectDate(new Date()); onClose(); }}>Today</Text>
         </div>
@@ -1467,7 +1467,7 @@ export function ChartScreen() {
       layout: {
         background: { type: ColorType.Solid, color: resolvedChartColors.background },
         textColor: resolvedChartColors.foreground,
-        fontSize: 11,
+        fontSize: FONT_SIZE.xs,
       },
 
       // Grid lines, only when the user turned the grid on.
@@ -2420,7 +2420,7 @@ export function ChartScreen() {
                 <View style={styles.toolbarLeadingGroup}>
                   {/* Symbol name and a plus button; both open the symbol list. */}
                   <Pressable style={styles.toolbarSymbolButton} onPressIn={handleOpenSymbolPicker} hitSlop={8} unstable_pressDelay={0}>
-                    <Text style={{ fontSize: 12, fontWeight: '500', color: isDark ? '#D1D4DC' : '#131722' }}>{displaySymbol}</Text>
+                    <Text style={{ fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, color: isDark ? '#D1D4DC' : '#131722' }}>{displaySymbol}</Text>
                   </Pressable>
                   <Pressable style={styles.toolbarIconButton} onPressIn={handleOpenSymbolPicker} unstable_pressDelay={0}>
                     <Ionicons name="add-outline" size={16} color={toolbarNeutralIconColor} />
@@ -2432,7 +2432,7 @@ export function ChartScreen() {
                 {/* Current timeframe; opens the timeframe list. */}
                 {/* 3: Timeframe */}
                 <Pressable style={styles.toolbarTimeframeButton} onPressIn={() => runImmediateAction('chart.web.timeframePicker.open', () => setTfOpen(true))} hitSlop={8} unstable_pressDelay={0}>
-                  <Text style={{ fontSize: 12, fontWeight: '500', color: isDark ? '#D1D4DC' : '#131722' }}>{chartTimeframe.toUpperCase()}</Text>
+                  <Text style={{ fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, color: isDark ? '#D1D4DC' : '#131722' }}>{chartTimeframe.toUpperCase()}</Text>
                 </Pressable>
 
                 <View style={styles.toolbarSeparator} />
@@ -2678,8 +2678,8 @@ export function ChartScreen() {
                   backgroundColor: 'transparent',
                   color: '#787B86',
                   border: 'none',
-                  fontSize: 12,
-                  fontWeight: '500',
+                  fontSize: FONT_SIZE.sm,
+                  fontWeight: FONT_WEIGHT.regular,
                   fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
                   outline: 'none',
                   cursor: 'pointer',

@@ -65,7 +65,36 @@ type CachedLogoResolution = {
   expiresAt: number;
 };
 
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
+
+const SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES = 40;
 const resolvedLogoCache = new Map<string, CachedLogoResolution>();
+
+function setResolvedLogoCacheEntry(key: string, entry: CachedLogoResolution): void {
+  resolvedLogoCache.delete(key);
+  resolvedLogoCache.set(key, entry);
+  while (resolvedLogoCache.size > SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES) {
+    const oldestKey = resolvedLogoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    resolvedLogoCache.delete(oldestKey);
+  }
+}
+
+export function clearSuperAdminBrokerLogoCache(): void {
+  resolvedLogoCache.clear();
+}
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning') {
+    resolvedLogoCache.clear();
+    return;
+  }
+  while (resolvedLogoCache.size > 16) {
+    const oldestKey = resolvedLogoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    resolvedLogoCache.delete(oldestKey);
+  }
+});
 const inFlightLogoResolutions = new Map<string, Promise<string>>();
 
 // Base64 alphabet for pure-JS encoding (works identically in Hermes, JSC, V8, and Node).
@@ -544,7 +573,7 @@ export async function resolveRenderableSuperAdminLogoUri(
 
       if (!response.ok) {
         if (response.status === 404 || response.status === 410) {
-          resolvedLogoCache.set(cleanUrl, {
+          setResolvedLogoCacheEntry(cleanUrl, {
             uri: '',
             expiresAt: Date.now() + SUPER_ADMIN_LOGO_MISSING_TTL_MS,
           });
@@ -559,7 +588,7 @@ export async function resolveRenderableSuperAdminLogoUri(
       const bytes = new Uint8Array(buffer);
 
       if (bytes.length === 0) {
-        resolvedLogoCache.set(cleanUrl, {
+        setResolvedLogoCacheEntry(cleanUrl, {
           uri: '',
           expiresAt: Date.now() + SUPER_ADMIN_LOGO_MISSING_TTL_MS,
         });
@@ -569,7 +598,7 @@ export async function resolveRenderableSuperAdminLogoUri(
       if (hasIcoSignature(bytes) || contentType.includes('icon')) {
         const converted = convertIcoBytesToImageDataUri(bytes);
         if (converted) {
-          resolvedLogoCache.set(cleanUrl, {
+          setResolvedLogoCacheEntry(cleanUrl, {
             uri: converted,
             expiresAt: Date.now() + SUPER_ADMIN_LOGO_SUCCESS_TTL_MS,
           });
@@ -586,7 +615,7 @@ export async function resolveRenderableSuperAdminLogoUri(
         const versionedUrl = etagToken
           ? appendQueryParam(cleanUrl, 'v', etagToken)
           : cleanUrl;
-        resolvedLogoCache.set(cleanUrl, {
+        setResolvedLogoCacheEntry(cleanUrl, {
           uri: versionedUrl,
           expiresAt: Date.now() + SUPER_ADMIN_LOGO_SUCCESS_TTL_MS,
         });
@@ -594,7 +623,7 @@ export async function resolveRenderableSuperAdminLogoUri(
       }
 
       // Non-image response (e.g. JSON or HTML error page with 200 status).
-      resolvedLogoCache.set(cleanUrl, {
+      setResolvedLogoCacheEntry(cleanUrl, {
         uri: '',
         expiresAt: Date.now() + SUPER_ADMIN_LOGO_MISSING_TTL_MS,
       });

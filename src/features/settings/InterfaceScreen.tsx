@@ -254,6 +254,7 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
 });
 
 const INTERFACE_STYLES_CACHE = new Map<string, ReturnType<typeof buildInterfaceStyles>>();
+const MAX_INTERFACE_STYLES_CACHE = 4;
 
 // Returns cached light/dark styles keyed by theme and top safe-area inset.
 function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
@@ -265,6 +266,10 @@ function makeStyles(T: ThemeColors, isDark: boolean, safeTop: number) {
     }
 
     const created = buildInterfaceStyles(T, isDark, safeTop);
+    if (INTERFACE_STYLES_CACHE.size >= MAX_INTERFACE_STYLES_CACHE) {
+      const oldestKey = INTERFACE_STYLES_CACHE.keys().next().value;
+      if (oldestKey !== undefined) INTERFACE_STYLES_CACHE.delete(oldestKey);
+    }
     INTERFACE_STYLES_CACHE.set(key, created);
 
     return created;

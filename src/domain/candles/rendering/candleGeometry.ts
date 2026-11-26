@@ -95,10 +95,17 @@ export const getOptimalCandlestickWickWidth = (
   pixelRatio: number,
   bodyWidth: number,
 ) => {
-  const pixelAlignedWidth = Math.floor(pixelRatio);
+  const pixelAlignedWidth = Math.max(1, Math.floor(pixelRatio));
+  const bitmapSpacing = barSpacing * pixelRatio;
+  if (bitmapSpacing < pixelAlignedWidth * 2) {
+    // Ultra-dense zoom-out (down to MT5's 0.875dp minBarSpacing): allow 1px physical
+    // vertical bars with a crisp gap so adjacent candles never collide or drop on 2x/2.5x/3x screens.
+    const denseWidth = Math.max(1, Math.floor(bitmapSpacing * 0.5));
+    return Math.max(1, Math.min(pixelAlignedWidth, denseWidth, bodyWidth));
+  }
   const requestedWidth = Math.min(
     pixelAlignedWidth,
-    Math.floor(barSpacing * pixelRatio),
+    Math.floor(bitmapSpacing),
   );
 
   return Math.max(pixelAlignedWidth, Math.min(requestedWidth, bodyWidth));

@@ -21,10 +21,10 @@ func envOrDefault(key, fallback string) string {
 
 func startMobileBridge(customDataDir string) {
 	bridgeOnce.Do(func() {
-		// Cap Go heap growth on 3-4GB mobile devices (iPhone SE/11/12 mini/13 mini)
-		// so the in-process bridge never contributes to iOS Jetsam termination.
-		debug.SetGCPercent(50)
-		debug.SetMemoryLimit(48 << 20)
+		// Cap Go heap growth on mobile devices (iOS + Android) so the in-process bridge
+		// stays lean (~8-24 MiB) and never contributes to iOS Jetsam or Android LMK kills.
+		debug.SetGCPercent(25)
+		debug.SetMemoryLimit(24 << 20)
 
 		dataDir := strings.TrimSpace(customDataDir)
 		if dataDir == "" {

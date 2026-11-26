@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,12 +18,62 @@ import (
 )
 
 const (
-	wsOrderReqIDSize   = 4
-	wsOrderModeALen    = wsOrderReqIDSize + rtx5tcp.BinaryOrderFastReqHeaderSize     // 132 bytes
-	wsOrderModeBMinLen = wsOrderReqIDSize + rtx5tcp.BinaryOrderFastReqHeaderSize + 2 // 134 bytes
-	wsOrderWorkers     = 32
-	wsOrderQueueCap    = 256
+	wsOrderReqIDSize        = 4
+	wsOrderModeALen         = wsOrderReqIDSize + rtx5tcp.BinaryOrderFastReqHeaderSize     // 132 bytes
+	wsOrderModeBMinLen      = wsOrderReqIDSize + rtx5tcp.BinaryOrderFastReqHeaderSize + 2 // 134 bytes
+	wsOrderWorkers          = 32
+	wsOrderMobileWorkers    = 4
+	wsOrderQueueCap         = 256
+	wsOrderMobileQueueCap   = 32
 )
+
+// Track active /__rtx5_binary_order_ws connections per DesktopClient so background suspend
+// closes lingering sockets and terminates their worker goroutines promptly.
+var (
+	binaryOrderWSMu    sync.Mutex
+	binaryOrderWSConns = make(map[*DesktopClient]map[*websocket.Conn]struct{})
+)
+
+func (c *DesktopClient) registerBinaryOrderWS(conn *websocket.Conn) {
+	if c == nil || conn == nil {
+		return
+	}
+	binaryOrderWSMu.Lock()
+	set := binaryOrderWSConns[c]
+	if set == nil {
+		set = make(map[*websocket.Conn]struct{})
+		binaryOrderWSConns[c] = set
+	}
+	set[conn] = struct{}{}
+	binaryOrderWSMu.Unlock()
+}
+
+func (c *DesktopClient) unregisterBinaryOrderWS(conn *websocket.Conn) {
+	if c == nil || conn == nil {
+		return
+	}
+	binaryOrderWSMu.Lock()
+	if set := binaryOrderWSConns[c]; set != nil {
+		delete(set, conn)
+		if len(set) == 0 {
+			delete(binaryOrderWSConns, c)
+		}
+	}
+	binaryOrderWSMu.Unlock()
+}
+
+func (c *DesktopClient) closeAllBinaryOrderWS() {
+	if c == nil {
+		return
+	}
+	binaryOrderWSMu.Lock()
+	set := binaryOrderWSConns[c]
+	delete(binaryOrderWSConns, c)
+	binaryOrderWSMu.Unlock()
+	for conn := range set {
+		_ = conn.Close()
+	}
+}
 
 // clientBinaryAccountSubs stores the latest active raw FrameBinaryAccountSub payload ([]byte)
 // per *DesktopClient (only when AccountLogin > 0) so reconnects automatically rebind
@@ -30,8 +81,8 @@ const (
 var clientBinaryAccountSubs sync.Map
 
 var binaryOrderWSUpgrader = websocket.Upgrader{
-	ReadBufferSize:    16 * 1024,
-	WriteBufferSize:   16 * 1024,
+	ReadBufferSize:    4 * 1024,
+	WriteBufferSize:   4 * 1024,
 	EnableCompression: false,
 	CheckOrigin:       isLoopbackOrderOrigin,
 }
@@ -333,13 +384,22 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 	if err != nil {
 		return
 	}
-	defer wsConn.Close()
+	c.registerBinaryOrderWS(wsConn)
+	defer func() {
+		c.unregisterBinaryOrderWS(wsConn)
+		_ = wsConn.Close()
+	}()
 
+	isMobileOrderWS := runtime.GOOS == "ios" || runtime.GOOS == "android"
 	if netConn := wsConn.UnderlyingConn(); netConn != nil {
 		if tc, ok := netConn.(*net.TCPConn); ok {
 			_ = tc.SetNoDelay(true)
-			_ = tc.SetReadBuffer(256 * 1024)
-			_ = tc.SetWriteBuffer(256 * 1024)
+			bufBytes := 256 * 1024
+			if isMobileOrderWS {
+				bufBytes = 32 * 1024
+			}
+			_ = tc.SetReadBuffer(bufBytes)
+			_ = tc.SetWriteBuffer(bufBytes)
 		}
 	}
 
@@ -434,9 +494,15 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 		_ = writeWSRawResp(job.reqID, rawResp)
 	}
 
-	workCh := make(chan wsBinaryOrderJob, wsOrderQueueCap)
+	workerCount := wsOrderWorkers
+	queueCap := wsOrderQueueCap
+	if isMobileOrderWS {
+		workerCount = wsOrderMobileWorkers
+		queueCap = wsOrderMobileQueueCap
+	}
+	workCh := make(chan wsBinaryOrderJob, queueCap)
 	var workersWG sync.WaitGroup
-	for i := 0; i < wsOrderWorkers; i++ {
+	for i := 0; i < workerCount; i++ {
 		workersWG.Add(1)
 		go func() {
 			defer workersWG.Done()

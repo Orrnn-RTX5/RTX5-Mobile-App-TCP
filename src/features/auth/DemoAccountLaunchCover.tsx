@@ -27,7 +27,9 @@
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useThemeModeState } from '../../state/themeMode';
+import { useUserPreferences } from '../../state/userPreferences';
 import type { ThemeMode } from '../../state/userPreferences/types';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { isStartupBackgroundWorkAllowed } from '../../utils/startupWorkGate';
 import { getAuthFlowState, subscribeAuthFlow } from '../trade/authFlowState';
@@ -95,6 +97,7 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
   const layerRef = useRef<View>(null);
   const hasBuiltOnceRef = useRef(false);
   const retainedThemeMode = useThemeModeState((state) => state.retainedThemeMode);
+  const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
 
   // The theme the mounted copy was built for; null while no copy exists.
   const [builtThemeMode, setBuiltThemeMode] = useState<ThemeMode | null>(null);
@@ -142,6 +145,11 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
         return;
       }
 
+      // Authenticated users never need a pre-built guest demo signup form pinned in RAM.
+      if (useUserPreferences.getState().isLoggedIn) {
+        return;
+      }
+
       hasBuiltOnceRef.current = true;
       setBuiltThemeMode(useThemeModeState.getState().retainedThemeMode);
     };
@@ -173,6 +181,16 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
       });
     });
   }, [built]);
+
+  useEffect(() => {
+    if (isLoggedIn && builtThemeMode !== null) {
+      setBuiltThemeMode(null);
+    }
+  }, [builtThemeMode, isLoggedIn]);
+
+  useEffect(() => registerMemoryPressureListener(() => {
+    setBuiltThemeMode(null);
+  }), []);
 
   useEffect(() => subscribeAuthFlow(() => {
     // The cover only bridges the gap until the demo dialog is on screen. Any

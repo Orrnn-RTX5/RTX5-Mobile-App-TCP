@@ -28,6 +28,7 @@ import { RetainedRoutePrewarmGateContext } from './retainedRoutePrewarmContext';
 
 // Import the multi-frame RAF scheduler utility used to defer heavy mounts until after visual frames paint.
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 
 // Props for the pass-through `DeferredRouteMount` wrapper component.
 type DeferredRouteMountProps = {
@@ -237,8 +238,28 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
     }
   }, [ready]);
 
+  // Release hidden retained bodies on backgrounding or OS memory warnings so off-screen
+  // sidebar screens drop their view trees, FlatLists, and query observers. Re-focusing
+  // immediately remounts the body because `ready` remains latched.
+  const [releasedForMemory, setReleasedForMemory] = useState(false);
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+
+  useEffect(() => {
+    if (focused && releasedForMemory) {
+      setReleasedForMemory(false);
+    }
+  }, [focused, releasedForMemory]);
+
+  useEffect(() => registerMemoryPressureListener(() => {
+    if (!focusedRef.current && bodyBuiltRef.current) {
+      bodyBuiltRef.current = false;
+      setReleasedForMemory(true);
+    }
+  }), []);
+
   // Return whether the retained screen's heavy body content should be mounted in the UI.
-  return ready;
+  return focused ? ready : (!releasedForMemory && ready);
 }
 
 /**

@@ -19,7 +19,7 @@ import type { JournalLogEntry } from './journalModel';
 
 // Safety caps keeping cached filter responses bounded in memory.
 export const JOURNAL_CACHE_MAX_ENTRIES = 8;
-export const JOURNAL_CACHE_MAX_ROWS = 20_000;
+export const JOURNAL_CACHE_MAX_ROWS = 4_000;
 
 /** Retain recent filters without retaining every response from a long search session. */
 export function createJournalResultCache() {

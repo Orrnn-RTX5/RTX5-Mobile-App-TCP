@@ -46,6 +46,7 @@ import { captureActiveBrokerSession, getActiveBrokerSessionProvenance } from '..
 import { getAuthFlowState, subscribeAuthFlow, dismissAuthFlow, showAuthForm, beginAuthBrokerSelection, cancelAuthBrokerSelection, beginAuthSubmission, isAuthAttemptCurrent, setAuthProgress, completeAuthenticatedLogin, completeAuthenticatedFlow, retainAuthEntryHandoff, openAuthFlow, completeDeferredAuthEntry } from '../trade/authFlowState';
 import { authenticateGuest, demoRegistrationBody, GuestAuthError, loginRequestBody, isDemoRegistrationEnabled } from '../../api/guestAuthentication';
 import { authorizeBrokerSessionCommit, cancelBrokerSessionCommitAuthorization, commitBrokerSession, logoutBrokerSession } from '../../services/brokerSessionCoordinator';
+import { clearLegacyAuthSessionCredentials } from '../../state/brokerSessionStorage';
 import { selectGuestBroker } from '../../services/selectGuestBroker';
 import { bootstrapApp } from '../../services/bootstrapApp';
 import { acceptTradingHydration } from '../../services/tradingAccess';
@@ -71,6 +72,17 @@ import { getDemoBrokerOptions } from './demoBrokerOptions';
 import { resolveStartupGuestBroker } from './startupGuestBroker';
 import { hideBrokersLaunch } from '../settings/brokersLaunchController';
 import { ActionSheet } from '../../ui/components/ActionSheet';
+
+// Dismisses the keyboard on the next visual frame so POST /auth/login leaves
+// the device on Frame 0 instead of stalling behind UIKit's keyboard animation.
+const scheduleGuestAuthKeyboardDismiss = () => {
+  const dismissKeyboard = () => Keyboard.dismiss();
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    globalThis.requestAnimationFrame(dismissKeyboard);
+    return;
+  }
+  setTimeout(dismissKeyboard, 0);
+};
 
 // Native text/autofill events update this ref before React commits a render,
 // so an immediate Login tap submits the latest value on its first attempt.
@@ -291,6 +303,14 @@ export function GuestFlowHost() {
     return () => controller.abort();
   }, [context, shouldFetchBrokerConfig]);
 
+  // Pre-scrub any retired legacy SecureStore keys when the login/demo auth sheet opens
+  // so iOS Keychain does not serialize 7 redundant SecItemDelete XPC calls on submit.
+  useEffect(() => {
+    if (flow.screen === 'login' || flow.screen === 'demo') {
+      void clearLegacyAuthSessionCredentials().catch(() => undefined);
+    }
+  }, [flow.screen]);
+
   // For signed-out guests, fetch the public market catalog to seed the Quotes
   // watchlist and Chart symbol with active pairs; fall back to another broker on failure.
   useEffect(() => {
@@ -374,15 +394,17 @@ export function GuestFlowHost() {
 
     // Transition the auth flow into "submitting" and lock a unique attempt token.
     const operation = beginAuthSubmission(); if (!operation) return;
-    Keyboard.dismiss();
     const attempt = operation.state.attempt; const selected = operation.state.context!;
     submitting.current = attempt; setLocalError('');
     authorization.current = authorizeBrokerSessionCommit();
     const submittedPassword = passwordValue.current; const submittedRemember = rememberValue.current;
     const authStartedAt = Date.now();
     try {
-      // 1) Authenticate with the broker's login or demo-registration endpoint.
-      const session = await authenticateGuest(selected, operation.state.form === 'demo' ? 'register' : 'login', body, operation.signal);
+      // 1) Authenticate with the broker's login or demo-registration endpoint
+      // immediately before dismissing the keyboard so iOS starts the network RTT on Frame 0.
+      const authRequestPromise = authenticateGuest(selected, operation.state.form === 'demo' ? 'register' : 'login', body, operation.signal);
+      scheduleGuestAuthKeyboardDismiss();
+      const session = await authRequestPromise;
       if (__DEV__) console.info('[AuthTiming] authentication response', Date.now() - authStartedAt);
       if (!isAuthAttemptCurrent(attempt)) return;
       if (operation.state.form === 'demo') setRegisteredAccount({ attempt, metadata: session.metadata });

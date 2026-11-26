@@ -87,6 +87,7 @@ import {
   type ComponentProps,
   type RefCallback,
 } from 'react';
+import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 
 // Import React Native core components, styling utilities, platform info, and window dimension hook.
 import {
@@ -622,6 +623,28 @@ export function FastTabView({
   // Set of route keys that have been visited/loaded at least once and must remain mounted in memory.
   const loadedRouteKeysRef = useRef(new Set<string>([focusedRouteKey]));
 
+  // Stagger hidden `lazy: false` tabs one per visual frame AFTER the initial
+  // focused tab paints and lifts the boot logo so Frame 0 only commits Quotes.
+  // Tapping any tab early bypasses staging via `visibleRouteName` / `focusedRouteKey`.
+  const [stagedEagerCount, setStagedEagerCount] = useState(0);
+  const eagerHiddenRouteCount = state.routes.reduce(
+    (count, route) => (
+      route.key !== focusedRouteKey && descriptors[route.key]?.options.lazy === false
+        ? count + 1
+        : count
+    ),
+    0,
+  );
+
+  useEffect(() => {
+    if (stagedEagerCount >= eagerHiddenRouteCount) {
+      return undefined;
+    }
+    return scheduleAfterVisualFrame(() => {
+      setStagedEagerCount((current) => Math.min(eagerHiddenRouteCount, current + 1));
+    });
+  }, [eagerHiddenRouteCount, stagedEagerCount]);
+
   // Read current window width and height for screen headers and layout context.
   const { width, height } = useWindowDimensions();
   const layout = useMemo(() => ({ width, height }), [height, width]);
@@ -649,9 +672,17 @@ export function FastTabView({
     loadedRouteKeysRef.current.add(routeKey);
   }
 
+  let eagerHiddenSlot = 0;
   for (const route of state.routes) {
     if (descriptors[route.key].options.lazy === false) {
-      loadedRouteKeysRef.current.add(route.key);
+      if (route.key === focusedRouteKey || route.name === visibleRouteName) {
+        loadedRouteKeysRef.current.add(route.key);
+      } else {
+        if (eagerHiddenSlot < stagedEagerCount) {
+          loadedRouteKeysRef.current.add(route.key);
+        }
+        eagerHiddenSlot += 1;
+      }
     }
   }
 
@@ -719,6 +750,12 @@ export function FastTabView({
 
           // Do not mount a lazy tab until it has been loaded/visited at least once.
           if (lazy && !loaded && !navigationFocused) {
+            return null;
+          }
+
+          // Hold hidden `lazy: false` tabs off Frame 0 until their post-paint
+          // frame adds them to `loadedRouteKeysRef` (tapping early mounts immediately).
+          if (!loaded && !navigationFocused && route.name !== visibleRouteName) {
             return null;
           }
 

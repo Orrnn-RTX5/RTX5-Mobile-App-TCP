@@ -399,7 +399,7 @@ export const ChartTradeReceiptStack = React.memo(({
                 initialNumToRender={Math.max(32, receipts.length)}
                 maxToRenderPerBatch={Math.max(32, receipts.length)}
                 updateCellsBatchingPeriod={0}
-                windowSize={21}
+                windowSize={7}
                 removeClippedSubviews={false}
 
                 // Allow scrolling, and show the scroll bar, only when the cards do not all fit.

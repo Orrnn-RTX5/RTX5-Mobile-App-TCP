@@ -111,9 +111,9 @@ export const DEFAULT_CANDLE_HISTORY_LIMIT = MAX_CANDLE_SERIES_LENGTH;
 export const MIN_TRUSTED_BOOTSTRAP_CANDLE_COUNT = 8;
 
 // Keep enough chart contexts in the authenticated runtime cache for a normal
-// multi-symbol browsing session. The smaller persisted cap below remains
-// intentionally separate so this does not increase AsyncStorage usage.
-export const MAX_CANDLE_CACHE_ENTRIES = 24;
+// multi-symbol browsing session without retaining 60,000+ bars in Hermes RAM.
+// The smaller persisted cap below remains intentionally separate.
+export const MAX_CANDLE_CACHE_ENTRIES = 10;
 
 // Maximum number of `Symbol.Timeframe` series persisted to AsyncStorage per session (8 entries).
 export const MAX_PERSISTED_CANDLE_CACHE_ENTRIES = 8;

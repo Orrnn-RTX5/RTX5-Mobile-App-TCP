@@ -3445,6 +3445,7 @@ function BrokerLogoAvatar({
 // Building styles takes time, so they are kept in a cache, by theme and top size.
 // ============================================================================
 const ACCOUNTS_STYLES_CACHE = new Map<string, ReturnType<typeof buildAccountsStyles>>();
+const MAX_ACCOUNTS_STYLES_CACHE = 4;
 
 // makeStyles: returns the styles for a theme.
 // T = the colours, isDark = dark theme, safeTop = the size of the notch area.
@@ -3460,8 +3461,12 @@ const makeStyles = (T: ThemeColors, isDark: boolean, safeTop: number) => {
       return cached;
     }
 
-    // Not built yet: build it and keep it in the cache.
+    // Not built yet: build it and keep it in the cache (bounded LRU).
     const created = buildAccountsStyles(T, isDark, safeTop);
+    if (ACCOUNTS_STYLES_CACHE.size >= MAX_ACCOUNTS_STYLES_CACHE) {
+      const oldestKey = ACCOUNTS_STYLES_CACHE.keys().next().value;
+      if (oldestKey !== undefined) ACCOUNTS_STYLES_CACHE.delete(oldestKey);
+    }
     ACCOUNTS_STYLES_CACHE.set(key, created);
 
     return created;

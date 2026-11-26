@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const {
   withAndroidManifest,
   withAppDelegate,
@@ -40,6 +41,156 @@ function withBridgeManifestAttributes(config) {
   });
 }
 
+function getNewestGoSourceMtimeMs(dir) {
+  let newest = 0;
+  if (!fs.existsSync(dir)) return newest;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile() && (entry.name.endsWith('.go') || entry.name === 'go.mod' || entry.name === 'go.sum')) {
+        try {
+          const mtime = fs.statSync(fullPath).mtimeMs;
+          if (mtime > newest) newest = mtime;
+        } catch { }
+      }
+    }
+  }
+  return newest;
+}
+
+function findAndroidNdkPrebuiltBinDir() {
+  const candidates = [];
+  if (process.env.ANDROID_NDK_HOME) candidates.push(process.env.ANDROID_NDK_HOME);
+  if (process.env.ANDROID_NDK_ROOT) candidates.push(process.env.ANDROID_NDK_ROOT);
+  const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (sdkRoot) {
+    const ndkParent = path.join(sdkRoot, 'ndk');
+    if (fs.existsSync(ndkParent)) {
+      try {
+        const versions = fs.readdirSync(ndkParent).sort().reverse();
+        for (const ver of versions) {
+          candidates.push(path.join(ndkParent, ver));
+        }
+      } catch { }
+    }
+  }
+  const hostTag = process.platform === 'darwin' ? 'darwin-x86_64' : process.platform === 'win32' ? 'windows-x86_64' : 'linux-x86_64';
+  for (const ndkRoot of candidates) {
+    const binDir = path.join(ndkRoot, 'toolchains', 'llvm', 'prebuilt', hostTag, 'bin');
+    if (fs.existsSync(binDir)) {
+      return binDir;
+    }
+  }
+  return null;
+}
+
+function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
+  const bridgeRoot = path.join(projectRoot, 'native', 'rtx5-mobile-bridge');
+  const bridgeSrc = path.join(bridgeRoot, 'desktop-clients');
+  if (!fs.existsSync(bridgeSrc)) return false;
+
+  const abis = [
+    { abi: 'arm64-v8a', goarch: 'arm64', goarm: '', clang: 'aarch64-linux-android24-clang' },
+    { abi: 'armeabi-v7a', goarch: 'arm', goarm: '7', clang: 'armv7a-linux-androideabi24-clang' },
+    { abi: 'x86_64', goarch: 'amd64', goarm: '', clang: 'x86_64-linux-android24-clang' },
+    { abi: 'x86', goarch: '386', goarm: '', clang: 'i686-linux-android24-clang' },
+  ];
+
+  const newestGoMtime = getNewestGoSourceMtimeMs(bridgeRoot);
+  const needsRebuild = abis.some(({ abi }) => {
+    const prebuilt = path.join(srcRoot, abi, 'librtx5tcp.so');
+    if (!fs.existsSync(prebuilt)) return true;
+    try {
+      return newestGoMtime > fs.statSync(prebuilt).mtimeMs;
+    } catch {
+      return true;
+    }
+  });
+  if (!needsRebuild) {
+    return false;
+  }
+
+  // On EAS / Linux / macOS with Android NDK available, auto-compile fresh librtx5tcp.so
+  // from native/rtx5-mobile-bridge (matching iOS build-ios-bridge.sh) so Android builds
+  // always ship the latest Go bridge memory limits and JNI hooks.
+  const ndkBinDir = findAndroidNdkPrebuiltBinDir();
+  if (!ndkBinDir || process.platform === 'win32') {
+    console.warn('[RTX5TCP] Go bridge sources are newer than native/jniLibs/*/librtx5tcp.so; skipping local Windows/no-NDK auto-compile and using existing prebuilt .so files.');
+    return false;
+  }
+
+  try {
+    let goPathEnv = `/tmp/rtx5-go/go/bin:/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:${process.env.PATH || ''}`;
+    let hasCompatibleGo = false;
+    try {
+      const goVer = execFileSync('go', ['version'], { env: { ...process.env, PATH: goPathEnv }, encoding: 'utf8' });
+      if (/go1\.(25|26|27|28)/.test(goVer)) {
+        hasCompatibleGo = true;
+      }
+    } catch { }
+
+    if (!hasCompatibleGo) {
+      const goOs = process.platform === 'darwin' ? 'darwin' : 'linux';
+      const goArch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+      console.log(`[RTX5TCP] Downloading Go 1.27.4 for ${goOs}-${goArch} to compile Android librtx5tcp.so...`);
+      execFileSync('bash', [
+        '-euo',
+        'pipefail',
+        '-c',
+        `rm -rf /tmp/rtx5-go && mkdir -p /tmp/rtx5-go && curl -fsSL "https://go.dev/dl/go1.27.4.${goOs}-${goArch}.tar.gz" | tar -xz -C /tmp/rtx5-go`,
+      ], { stdio: 'inherit' });
+      goPathEnv = `/tmp/rtx5-go/go/bin:${goPathEnv}`;
+    }
+
+    for (const target of abis) {
+      const ccPath = path.join(ndkBinDir, target.clang);
+      if (!fs.existsSync(ccPath)) {
+        throw new Error(`Missing NDK compiler: ${ccPath}`);
+      }
+      const outDir = path.join(dstRoot, target.abi);
+      fs.mkdirSync(outDir, { recursive: true });
+      const outFile = path.join(outDir, 'librtx5tcp.so');
+      console.log(`[RTX5TCP] Compiling Android librtx5tcp.so (${target.abi})...`);
+      const buildEnv = {
+        ...process.env,
+        PATH: goPathEnv,
+        CGO_ENABLED: '1',
+        GOOS: 'android',
+        GOARCH: target.goarch,
+        CC: ccPath,
+      };
+      if (target.goarm) {
+        buildEnv.GOARM = target.goarm;
+      } else {
+        delete buildEnv.GOARM;
+      }
+      execFileSync(
+        'go',
+        ['build', '-mod=vendor', '-buildmode=c-shared', '-trimpath', '-ldflags=-s -w', '-o', outFile, './cmd/rtx5-mobile-bridge'],
+        { cwd: bridgeSrc, env: buildEnv, stdio: 'inherit' },
+      );
+      try {
+        fs.chmodSync(outFile, 0o755);
+      } catch { }
+    }
+    console.log('[RTX5TCP] Built all 4 Android librtx5tcp.so binaries from updated Go sources.');
+    return true;
+  } catch (err) {
+    console.warn('[RTX5TCP] Android Go auto-compile failed; falling back to prebuilt native/jniLibs/*/librtx5tcp.so:', err?.message || err);
+    return false;
+  }
+}
+
 function withBridgeJniLibsCopy(config) {
   return withDangerousMod(config, [
     'android',
@@ -49,16 +200,19 @@ function withBridgeJniLibsCopy(config) {
       const srcRoot = path.join(projectRoot, 'native', 'jniLibs');
       const dstRoot = path.join(platformProjectRoot, 'app', 'src', 'main', 'jniLibs');
 
-      for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']) {
-        const srcFile = path.join(srcRoot, abi, 'librtx5tcp.so');
-        const dstDir = path.join(dstRoot, abi);
-        const dstFile = path.join(dstDir, 'librtx5tcp.so');
-        if (fs.existsSync(srcFile)) {
-          fs.mkdirSync(dstDir, { recursive: true });
-          fs.copyFileSync(srcFile, dstFile);
-          try {
-            fs.chmodSync(dstFile, 0o755);
-          } catch { }
+      const builtFromSource = maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot);
+      if (!builtFromSource) {
+        for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']) {
+          const srcFile = path.join(srcRoot, abi, 'librtx5tcp.so');
+          const dstDir = path.join(dstRoot, abi);
+          const dstFile = path.join(dstDir, 'librtx5tcp.so');
+          if (fs.existsSync(srcFile)) {
+            fs.mkdirSync(dstDir, { recursive: true });
+            fs.copyFileSync(srcFile, dstFile);
+            try {
+              fs.chmodSync(dstFile, 0o755);
+            } catch { }
+          }
         }
       }
 
@@ -92,31 +246,107 @@ function withBridgeMainApplicationLauncher(config) {
 
     const helperMethod = `
   private external fun nativeStartRtx5Bridge(dataDir: String)
+  private external fun nativeEnsureRtx5BridgeActive(dataDir: String): Boolean
+  private external fun nativeSuspendRtx5Bridge()
+  private external fun nativeTrimRtx5BridgeMemory()
+
+  private val rtx5LifecycleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private var rtx5StartedActivities = 0
 
   private fun startRtx5BinaryTcpBridge() {
     // ${BRIDGE_MARKER}
-    try {
-      System.loadLibrary("rtx5tcp")
+    // Load librtx5tcp.so and wait for its local loopback listener off the
+    // Android Main UI Thread so Application.onCreate() never stalls cold start
+    // (previously blocked up to 1,200ms before React Native could boot).
+    // Because rtx5LifecycleExecutor is a single-thread serial executor, later
+    // lifecycle hooks (onActivityStarted / onTrimMemory) naturally queue after
+    // nativeStartRtx5Bridge completes.
+    val bridgeDataDir = filesDir.absolutePath
+    rtx5LifecycleExecutor.execute {
       try {
-        nativeStartRtx5Bridge(filesDir.absolutePath)
-      } catch (jniErr: Throwable) {
-        android.util.Log.w("RTX5TCP", "nativeStartRtx5Bridge JNI call fallback to JNI_OnLoad", jniErr)
-      }
-      val deadline = System.currentTimeMillis() + 1200L
-      while (System.currentTimeMillis() < deadline) {
+        System.loadLibrary("rtx5tcp")
         try {
-          java.net.Socket().use { sock ->
-            sock.connect(java.net.InetSocketAddress("127.0.0.1", 18404), 30)
-            android.util.Log.i("RTX5TCP", "librtx5tcp.so in-process bridge ready on 127.0.0.1:18404")
-            return
+          nativeStartRtx5Bridge(bridgeDataDir)
+        } catch (jniErr: Throwable) {
+          android.util.Log.w("RTX5TCP", "nativeStartRtx5Bridge JNI call fallback to JNI_OnLoad", jniErr)
+        }
+        val deadline = System.currentTimeMillis() + 1200L
+        while (System.currentTimeMillis() < deadline) {
+          try {
+            java.net.Socket().use { sock ->
+              sock.connect(java.net.InetSocketAddress("127.0.0.1", 18404), 30)
+              android.util.Log.i("RTX5TCP", "librtx5tcp.so in-process bridge ready on 127.0.0.1:18404")
+              return@execute
+            }
+          } catch (_: Throwable) {
+            Thread.sleep(15)
           }
-        } catch (_: Throwable) {
-          Thread.sleep(15)
+        }
+        android.util.Log.i("RTX5TCP", "librtx5tcp.so loaded in-process (continuing startup)")
+      } catch (outer: Throwable) {
+        android.util.Log.e("RTX5TCP", "startRtx5BinaryTcpBridge fatal error", outer)
+      }
+    }
+  }
+
+  private fun registerRtx5BridgeLifecycleCallbacks() {
+    registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+      override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+      override fun onActivityStarted(activity: android.app.Activity) {
+        val wasBackground = rtx5StartedActivities == 0
+        rtx5StartedActivities += 1
+        if (wasBackground) {
+          rtx5LifecycleExecutor.execute {
+            try {
+              nativeEnsureRtx5BridgeActive(filesDir.absolutePath)
+            } catch (_: UnsatisfiedLinkError) {
+              // Older prebuilt librtx5tcp.so without resume hook.
+            } catch (_: Throwable) {
+            }
+          }
         }
       }
-      android.util.Log.i("RTX5TCP", "librtx5tcp.so loaded in-process (continuing startup)")
-    } catch (outer: Throwable) {
-      android.util.Log.e("RTX5TCP", "startRtx5BinaryTcpBridge fatal error", outer)
+      override fun onActivityResumed(activity: android.app.Activity) {}
+      override fun onActivityPaused(activity: android.app.Activity) {}
+      override fun onActivityStopped(activity: android.app.Activity) {
+        rtx5StartedActivities = kotlin.math.max(0, rtx5StartedActivities - 1)
+        if (rtx5StartedActivities == 0 && !activity.isChangingConfigurations) {
+          rtx5LifecycleExecutor.execute {
+            try {
+              nativeSuspendRtx5Bridge()
+            } catch (_: UnsatisfiedLinkError) {
+              // Older prebuilt librtx5tcp.so without suspend hook.
+            } catch (_: Throwable) {
+            }
+          }
+        }
+      }
+      override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+      override fun onActivityDestroyed(activity: android.app.Activity) {}
+    })
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+      rtx5LifecycleExecutor.execute {
+        try {
+          nativeTrimRtx5BridgeMemory()
+        } catch (_: UnsatisfiedLinkError) {
+        } catch (_: Throwable) {
+        }
+      }
+    }
+  }
+
+  override fun onLowMemory() {
+    super.onLowMemory()
+    rtx5LifecycleExecutor.execute {
+      try {
+        nativeTrimRtx5BridgeMemory()
+      } catch (_: UnsatisfiedLinkError) {
+      } catch (_: Throwable) {
+      }
     }
   }
 
@@ -125,19 +355,19 @@ function withBridgeMainApplicationLauncher(config) {
     try {
       com.facebook.react.modules.network.OkHttpClientProvider.setOkHttpClientFactory {
         val client = com.facebook.react.modules.network.OkHttpClientProvider.createClientBuilder(this).build()
-        client.dispatcher.maxRequests = 128
-        client.dispatcher.maxRequestsPerHost = 32
+        client.dispatcher.maxRequests = 48
+        client.dispatcher.maxRequestsPerHost = 16
         client
       }
     } catch (err: Throwable) {
-      android.util.Log.w("RTX5TCP", "Failed to raise OkHttp Dispatcher concurrency", err)
+      android.util.Log.w("RTX5TCP", "Failed to configure OkHttp Dispatcher concurrency", err)
     }
   }
 `;
 
     contents = contents.replace(
       /super\.onCreate\(\)/,
-      `super.onCreate()\n    configureRtx5OkHttpDispatcher()\n    startRtx5BinaryTcpBridge()`,
+      `super.onCreate()\n    configureRtx5OkHttpDispatcher()\n    startRtx5BinaryTcpBridge()\n    registerRtx5BridgeLifecycleCallbacks()`,
     );
 
     const lastBrace = contents.lastIndexOf('}');
@@ -392,7 +622,7 @@ function withIosBinaryTcpBridge(config) {
         '  dispatch_once(&onceToken, ^{',
         '    Rtx5URLSessionConfigProvider provider = ^NSURLSessionConfiguration * _Nullable(void) {',
         '      NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];',
-        '      config.HTTPMaximumConnectionsPerHost = 64;',
+        '      config.HTTPMaximumConnectionsPerHost = 16;',
         '      config.URLCache = nil;',
         '      config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;',
         '      config.waitsForConnectivity = NO;',

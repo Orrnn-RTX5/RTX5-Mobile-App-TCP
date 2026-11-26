@@ -210,3 +210,9 @@ export function getInitialEconomicCalendarData(): EconomicEvent[] {
 export function getEconomicCalendarCacheTime(): number | null {
   return _cacheTimestamp || null;
 }
+
+/** Releases cached economic calendar rows on session teardown or memory warnings. */
+export function clearEconomicCalendarCache(): void {
+  _cachedEvents = null;
+  _cacheTimestamp = 0;
+}

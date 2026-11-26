@@ -21,6 +21,7 @@
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { HistoryFilterScreen } from './HistoryFilterScreen';
+import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import {
   historyFilterHostController,
   hideHistoryFilterHost,
@@ -110,13 +111,15 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
       >
         {/* Build the filter screen only while open, in "hosted" mode; its back button closes the
             layer. */}
-        {active ? (
-          <HistoryFilterScreen
-            hosted
-            hostedActive
-            onHostedBack={closeHost}
-          />
-        ) : null}
+        <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
+          {active ? (
+            <HistoryFilterScreen
+              hosted
+              hostedActive
+              onHostedBack={closeHost}
+            />
+          ) : null}
+        </IosRetainedSlideLayer>
       </View>
     </View>
   );

@@ -181,6 +181,11 @@ export function subscribeOrderLatencySamples(listener: (sample: OrderLatencySamp
   };
 }
 
+/** Clears recorded order latency samples on account switch/logout while preserving active subscribers. */
+export function clearOrderLatencyTelemetry(): void {
+  samples = [];
+}
+
 /** Test-only reset. */
 export function resetOrderLatencyTelemetryForTests(): void {
   samples = [];

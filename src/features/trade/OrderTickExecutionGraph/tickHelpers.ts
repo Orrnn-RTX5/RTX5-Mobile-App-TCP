@@ -60,14 +60,20 @@ export const createInitialTickHistory = (
 // Finds the smallest positive price difference across observed ticks (at least 10^-priceDecimals).
 export const resolveFallbackTickSize = (ticks: TickPoint[], priceDecimals: number) => {
   const fallbackPoint = Math.pow(10, -Math.max(0, priceDecimals || 0));
-  const values = ticks
-    .flatMap((tick) => [tick.bid, tick.ask])
-    .filter((value) => Number.isFinite(value))
-    .sort((left, right) => left - right);
+  const values: number[] = [];
+  for (let i = 0; i < ticks.length; i += 1) {
+    const tick = ticks[i];
+    if (Number.isFinite(tick.bid)) values.push(tick.bid);
+    if (Number.isFinite(tick.ask)) values.push(tick.ask);
+  }
+  if (values.length < 2) {
+    return fallbackPoint;
+  }
+  values.sort((left, right) => left - right);
 
   let minDiff = Number.POSITIVE_INFINITY;
   for (let index = 1; index < values.length; index += 1) {
-    const diff = Math.abs(values[index] - values[index - 1]);
+    const diff = values[index] - values[index - 1];
     if (diff > 0 && diff < minDiff) {
       minDiff = diff;
     }

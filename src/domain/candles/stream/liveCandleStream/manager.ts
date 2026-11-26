@@ -54,8 +54,9 @@ import {
 import { logCandleSeriesDiagnosticsInDevelopment } from '../../core/candleValidator';
 import { sanitizeCandlesForChart } from '../../normalization/chartAdapter';
 import type { CandleStreamState, Timeframe } from '../../core/candleTypes';
-import { candleMemoryCache } from '../candleMemoryCache';
+import { candleMemoryCache, markCandlesPreSanitized } from '../candleMemoryCache';
 import {
+  DEFAULT_HISTORY_LIMIT,
   EMPTY_CANDLES,
   FLUSH_INTERVAL_MS,
   MAX_BUFFERED_LIVE_EVENTS,
@@ -560,6 +561,27 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
 
   /** @internal Used by historyFetching helpers; not part of the public API. */
   public commit(entry: StreamEntry): void {
+    // Keep the live forming-candle map bounded on long-running sessions so old buckets
+    // covered by history or beyond the retention window cannot grow indefinitely.
+    const maxLiveMapSize = DEFAULT_HISTORY_LIMIT + 128;
+    if (entry.liveCandleMap.size > maxLiveMapSize) {
+      const cutoff = entry.historyLastTime;
+      if (cutoff !== null) {
+        for (const time of entry.liveCandleMap.keys()) {
+          if (time <= cutoff) {
+            entry.liveCandleMap.delete(time);
+          }
+        }
+      }
+      if (entry.liveCandleMap.size > maxLiveMapSize) {
+        const sortedTimes = Array.from(entry.liveCandleMap.keys()).sort((a, b) => a - b);
+        const dropCount = sortedTimes.length - DEFAULT_HISTORY_LIMIT;
+        for (let i = 0; i < dropCount; i += 1) {
+          entry.liveCandleMap.delete(sortedTimes[i]);
+        }
+      }
+    }
+
     const liveCandles = materializeLiveCandleMap(entry.liveCandleMap, entry.historyLastTime, {
       preserveProvenance: true,
     });
@@ -604,6 +626,9 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     entry.isLiveConnected = true;
     entry.lastUpdateTime = Date.now();
 
+    // `safeNextCandles` is already sanitized for `entry.timeframe`; mark it pre-sanitized
+    // so `candleMemoryCache.set` skips a redundant O(N) sanitization pass on every 16ms tick.
+    markCandlesPreSanitized(safeNextCandles);
     candleMemoryCache.set(entry.symbol, entry.timeframe, safeNextCandles);
 
     if (isSameSeries(entry.candles, nextParams)) {
@@ -628,9 +653,33 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
-    entry.candles = Object.freeze(
-      nextParams.map((candle) => Object.freeze({ ...candle })),
-    ) as unknown as CandleParams[];
+    // Reuse already-frozen historical prefix objects across 60Hz live tick commits
+    // so only changed tail candle(s) are cloned and frozen instead of allocating
+    // 2,500+ fresh objects on every 16ms tick.
+    const previousCandles = entry.candles;
+    const frozen = new Array<CandleParams>(nextParams.length);
+    for (let i = 0; i < nextParams.length; i += 1) {
+      const nextBar = nextParams[i];
+      const prevBar = i < previousCandles.length ? previousCandles[i] : undefined;
+      if (
+        prevBar &&
+        prevBar.time === nextBar.time &&
+        prevBar.open === nextBar.open &&
+        prevBar.high === nextBar.high &&
+        prevBar.low === nextBar.low &&
+        prevBar.close === nextBar.close &&
+        prevBar.volume === nextBar.volume &&
+        prevBar.tickVolume === nextBar.tickVolume &&
+        prevBar.realVolume === nextBar.realVolume &&
+        prevBar.source === nextBar.source &&
+        prevBar.closed === nextBar.closed
+      ) {
+        frozen[i] = prevBar;
+      } else {
+        frozen[i] = Object.freeze({ ...nextBar });
+      }
+    }
+    entry.candles = Object.freeze(frozen) as unknown as CandleParams[];
 
     this.notify(entry);
   }
@@ -673,6 +722,7 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       flushTimer: null,
       eventOrder: 0,
       historyRetryTimer: null,
+      historyRetryResumeUnsubscribe: null,
       historyRetryAttempt: 0,
       seededFromCache: false,
     };
@@ -873,6 +923,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     if (entry.historyRetryTimer) {
       clearTimeout(entry.historyRetryTimer);
       entry.historyRetryTimer = null;
+    }
+
+    if (entry.historyRetryResumeUnsubscribe) {
+      entry.historyRetryResumeUnsubscribe();
+      entry.historyRetryResumeUnsubscribe = null;
     }
 
     entry.bufferedEvents = [];

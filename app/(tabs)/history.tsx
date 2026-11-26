@@ -16,8 +16,8 @@
 // Import `memo` from React to prevent unnecessary re-renders coming from the parent tab navigator.
 import { memo } from 'react';
 
-// Import the main HistoryScreen component that displays closed trades, orders, and profit/loss history.
-import { HistoryScreen } from '../../src/features/history/HistoryScreen';
+// Import the main HistoryScreen component (lazily evaluated on first render) that displays closed trades, orders, and profit/loss history.
+import { HistoryScreen } from '../../src/features/history';
 
 // Memo barrier: navigator re-renders (route pushes, tab-bar option churn) must
 // not cascade into the screen body — HistoryScreen takes no props, so it only

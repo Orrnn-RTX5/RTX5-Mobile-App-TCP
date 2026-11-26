@@ -127,10 +127,10 @@ test('preview viewport bridge owns recent range and live-edge clamping', () => {
     /window\._chartType === 'area'[\s\S]*var visibleBarMax = isAreaSeries[\s\S]*Math\.round\(window\._areaVisibleBarTarget[\s\S]*var visibleBarTargetPx = isAreaSeries[\s\S]*\? 0\.65/,
   );
 
-  // Minimum spacing: half a pixel for Area, 3 pixels for other chart types.
+  // MT5-matched spacing limits: 0.5px for Area, 0.875px min / 28px max for candles & other chart types.
   assert.match(
     LIVE_CHART_PREVIEW_VIEWPORT_SCRIPT,
-    /minBarSpacing: window\._chartType === 'area'[\s\S]*\? 0\.5[\s\S]*: 3/,
+    /minBarSpacing: window\._chartType === 'area'[\s\S]*\? 0\.5[\s\S]*: 0\.875[\s\S]*maxBarSpacing: 28/,
   );
 
   // The view ends at the right edge (newest candle plus the gap) and never starts before the first

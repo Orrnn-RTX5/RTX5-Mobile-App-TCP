@@ -3,6 +3,7 @@ package clientcore
 import (
 	"encoding/binary"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,9 +29,15 @@ type clientBinaryMarketHub struct {
 
 func newClientBinaryMarketHub() *clientBinaryMarketHub {
 	return &clientBinaryMarketHub{
-		latestTicks: make(map[string]rtx5tcp.BinaryTick, 256),
-		subs:        make(map[*localBinaryStreamSub]struct{}),
+		subs: make(map[*localBinaryStreamSub]struct{}),
 	}
+}
+
+func (h *clientBinaryMarketHub) hasSubscribers() bool {
+	h.mu.RLock()
+	n := len(h.subs)
+	h.mu.RUnlock()
+	return n > 0
 }
 
 func wrapLocalBinaryFrame(frameType uint8, payload []byte) []byte {
@@ -52,24 +59,37 @@ func (h *clientBinaryMarketHub) handleControlFrame(frameType uint8, payload []by
 	}
 	switch frameType {
 	case rtx5tcp.FrameBinaryTickBatch:
-		ticks, err := rtx5tcp.DecodeBinaryTickBatch(payload)
-		if err == nil && len(ticks) > 0 {
-			h.mu.Lock()
-			for _, t := range ticks {
-				h.latestTicks[t.Symbol] = t
+		// Only decode & cache binary ticks when at least one non-tradeOnly stream subscriber exists
+		// or on desktop; mobile uses ?only=trade and receives quotes via WS.
+		if runtime.GOOS != "ios" && runtime.GOOS != "android" {
+			ticks, err := rtx5tcp.DecodeBinaryTickBatch(payload)
+			if err == nil && len(ticks) > 0 {
+				h.mu.Lock()
+				if h.latestTicks == nil {
+					h.latestTicks = make(map[string]rtx5tcp.BinaryTick, 64)
+				}
+				for _, t := range ticks {
+					h.latestTicks[t.Symbol] = t
+				}
+				h.mu.Unlock()
 			}
-			h.mu.Unlock()
 		}
 		h.framesRx.Add(1)
-		h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryTickBatch, payload))
+		if h.hasSubscribers() {
+			h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryTickBatch, payload))
+		}
 
 	case rtx5tcp.FrameBinaryCandleBatch:
 		h.framesRx.Add(1)
-		h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryCandleBatch, payload))
+		if h.hasSubscribers() {
+			h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryCandleBatch, payload))
+		}
 
 	case rtx5tcp.FrameBinaryTradeEvent:
 		h.framesRx.Add(1)
-		h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryTradeEvent, payload))
+		if h.hasSubscribers() {
+			h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryTradeEvent, payload))
+		}
 	}
 }
 
@@ -108,7 +128,7 @@ func (h *clientBinaryMarketHub) broadcastPacket(pkt []byte) {
 			}
 			continue
 		}
-		if s.tradeOnly {
+		if s.tradeOnly || s.ch == nil {
 			continue
 		}
 		select {
@@ -120,7 +140,7 @@ func (h *clientBinaryMarketHub) broadcastPacket(pkt []byte) {
 
 func (h *clientBinaryMarketHub) clearCache() {
 	h.mu.Lock()
-	h.latestTicks = make(map[string]rtx5tcp.BinaryTick, 256)
+	h.latestTicks = nil
 	h.mu.Unlock()
 }
 
@@ -164,9 +184,20 @@ func (c *DesktopClient) serveLocalBinaryMarketStream(w http.ResponseWriter, r *h
 	w.WriteHeader(http.StatusOK)
 
 	tradeOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("only")), "trade")
+	isMobileStream := runtime.GOOS == "ios" || runtime.GOOS == "android"
+	prioCap := 512
+	dataCap := 2048
+	if isMobileStream {
+		prioCap = 64
+		dataCap = 64
+	}
+	var dataCh chan []byte
+	if !tradeOnly {
+		dataCh = make(chan []byte, dataCap)
+	}
 	sub := &localBinaryStreamSub{
-		prioCh:    make(chan []byte, 512),
-		ch:        make(chan []byte, 2048),
+		prioCh:    make(chan []byte, prioCap),
+		ch:        dataCh,
 		doneCh:    make(chan struct{}),
 		tradeOnly: tradeOnly,
 	}

@@ -144,6 +144,11 @@ import { useUserPreferences } from '../../src/state/userPreferences';
 
 // Import the helper that prefetches historical candle bars for a given symbol and timeframe into React Query cache.
 import { prefetchChartSelectionHistory } from '../../src/utils/navigationPrefetch';
+import { preloadChartScreenModule } from '../../src/features/chart/ChartScreen';
+import {
+  captureActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../../src/state/activeBrokerSession';
 
 // Import the idle-work scheduler so non-urgent prefetch tasks run only after animations and frame paints finish.
 import { scheduleIdleWork } from '../../src/utils/startupScheduler';
@@ -927,6 +932,77 @@ const AnonymousChartHistoryStartupPrefetch = memo(function AnonymousChartHistory
   return null;
 });
 
+/**
+ * Warms the Chart JS/HTML module and active authenticated broker chart history
+ * from the lightweight tabs shell after Quotes finishes its initial paint.
+ * Especially critical on iOS 26 NativeTabs (where Chart mounts lazily on first
+ * tab visit) and fast first taps right after login.
+ */
+const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHistoryWarmup() {
+  const backgroundWorkAllowed = useSyncExternalStore(
+    subscribeStartupBackgroundWork,
+    isStartupBackgroundWorkAllowed,
+    isStartupBackgroundWorkAllowed,
+  );
+  const hasHydrated = useUserPreferences((state) => state.hasHydrated);
+  const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
+  const chartSymbol = useUserPreferences((state) => state.chartSymbol);
+  const chartTimeframe = useUserPreferences((state) => state.chartTimeframe);
+  const activeSessionNamespace = useSyncExternalStore(
+    subscribeActiveBrokerSession,
+    () => captureActiveBrokerSession()?.session.cacheNamespace ?? '',
+    () => captureActiveBrokerSession()?.session.cacheNamespace ?? '',
+  );
+  const warmedModuleRef = useRef(false);
+  const dispatchedAuthPrefetchKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!backgroundWorkAllowed || !hasHydrated) {
+      return undefined;
+    }
+
+    const normalizedSymbol = chartSymbol.trim().toUpperCase();
+    const normalizedTimeframe = chartTimeframe.trim().toUpperCase();
+    const needsModuleWarm = !warmedModuleRef.current;
+    const authPrefetchKey =
+      isLoggedIn && activeSessionNamespace && normalizedSymbol && normalizedTimeframe
+        ? `${activeSessionNamespace}:${normalizedSymbol}:${normalizedTimeframe}`
+        : '';
+    const needsAuthHistoryWarm =
+      authPrefetchKey.length > 0 && dispatchedAuthPrefetchKeyRef.current !== authPrefetchKey;
+
+    if (!needsModuleWarm && !needsAuthHistoryWarm) {
+      return undefined;
+    }
+
+    return scheduleIdleWork(
+      () => {
+        if (!warmedModuleRef.current) {
+          warmedModuleRef.current = true;
+          preloadChartScreenModule();
+        }
+        if (authPrefetchKey && dispatchedAuthPrefetchKeyRef.current !== authPrefetchKey) {
+          dispatchedAuthPrefetchKeyRef.current = authPrefetchKey;
+          void prefetchChartSelectionHistory(normalizedSymbol, normalizedTimeframe);
+        }
+      },
+      {
+        delayMs: 300,
+        timeoutMs: 1100,
+      },
+    );
+  }, [
+    activeSessionNamespace,
+    backgroundWorkAllowed,
+    chartSymbol,
+    chartTimeframe,
+    hasHydrated,
+    isLoggedIn,
+  ]);
+
+  return null;
+});
+
 // Helper wrapper component that gives the left Sidebar Drawer direct access to the bottom-tab `navigation` object.
 function SidebarTabNavigationRegistrar({
   // Child elements (the tab screens and bottom tab bar) rendered inside the navigator layout.
@@ -1335,6 +1411,9 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
       <ChartTradeSheetPortalProvider>
         {/* Headless helper that prefetches initial chart candles for logged-out users during idle time. */}
         <AnonymousChartHistoryStartupPrefetch />
+
+        {/* Headless helper that warms the Chart bundle and authenticated chart history right after Quotes paints. */}
+        <ChartStartupModuleAndHistoryWarmup />
 
         {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. Wrapped in BlurTargetView solely as the Android backdrop source for the Quotes-only translucent symbol sheet. */}
         <BlurTargetView ref={quotesSymbolActionSheetBlurTargetRef} style={styles.root}>

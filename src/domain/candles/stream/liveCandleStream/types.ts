@@ -162,6 +162,9 @@ export type StreamEntry = {
    */
   historyRetryTimer: ReturnType<typeof setTimeout> | null;
 
+  /** Unsubscribe handle if a background history retry deferred until foreground resume. */
+  historyRetryResumeUnsubscribe: (() => void) | null;
+
   /** Auto-retries already attempted for the current failed initial history load. */
   historyRetryAttempt: number;
 
@@ -204,11 +207,11 @@ export const PAGINATED_HISTORY_LIMIT = Math.min(500, MAX_CANDLE_SERIES_LENGTH);
  */
 export const CLOSED_MARKET_HISTORY_WARM_LIMIT = PAGINATED_HISTORY_LIMIT;
 
-/** Hard cap for lazily rendered history; high enough for deep M1 scroll, bounded for mobile WebView cost. */
-export const MAX_RENDERED_HISTORY_CANDLES = Math.max(MAX_CANDLE_SERIES_LENGTH, 10_000);
+/** Hard cap for lazily rendered history; covers days of M1 / months of H1 / 15+ years of D1 while bounding WebView RAM. */
+export const MAX_RENDERED_HISTORY_CANDLES = Math.max(MAX_CANDLE_SERIES_LENGTH, 4_000);
 
 /** Retained normalized REST history cap; larger than render cap so repeated pagination can dedupe safely. */
-export const MAX_RETAINED_HISTORY_CANDLES = Math.max(MAX_RENDERED_HISTORY_CANDLES, MAX_CANDLE_SERIES_LENGTH * 8);
+export const MAX_RETAINED_HISTORY_CANDLES = Math.max(MAX_RENDERED_HISTORY_CANDLES, 6_000);
 
 /** Max buffer size before we forcefully drop ticks to save memory. */
 export const MAX_BUFFERED_LIVE_EVENTS = 4096;

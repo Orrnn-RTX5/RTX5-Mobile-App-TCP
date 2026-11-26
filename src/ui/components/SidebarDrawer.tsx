@@ -978,7 +978,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         {/* Overlay */}
         <Animated.View
           pointerEvents="box-none"
-          renderToHardwareTextureAndroid
+          renderToHardwareTextureAndroid={interactive}
           needsOffscreenAlphaCompositing={Platform.OS !== 'ios'}
           style={[
             ds.overlay,

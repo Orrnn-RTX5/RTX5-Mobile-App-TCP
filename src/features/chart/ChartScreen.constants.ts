@@ -87,8 +87,14 @@ export const CHART_DEFAULT_RESET_BAR_SPACING_MIN = 5;
 // padding so the live forming candle has a place to live in the visible
 // range. 7 bars gives the MT5-style professional gap between the live candle
 // and the right price scale without wasting too much chart width.
+// Reserved empty bars on the right of the time-scale, plus MT5-matched horizontal zoom bounds.
+// Measured directly on live MT5 mobile (1080x2400 @ 400dpi / DPR 2.5, 892px = 356.8dp plot):
+// - Max zoom-in saturates at 70.0px = 28.0 CSS px/dp (~12.8 candles across plot).
+// - Min zoom-out saturates at 2.1875px = 0.875 CSS px/dp (~408 candles across plot).
+// - Exact 32x (5-octave, 2^5) MT5 pinch-zoom span from 0.875 to 28 CSS px.
 export const CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET = 7;
-export const CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING = 3;
+export const CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING = 0.875;
+export const CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING = 28;
 
 // Do not lock the left edge of the time scale; the user may scroll back freely.
 export const CHART_TIME_SCALE_FIX_LEFT_EDGE = false;
@@ -153,8 +159,9 @@ export const CHART_TRADE_SHEET_TOP_GAP = 10;
 export const FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT = 44;
 export const FOOTER_LOT_PICKER_VALUE_ITEM_WIDTH = 56;
 
-// Safety time: if a chart touch never reports its end, treat it as ended after 8 seconds.
-export const CHART_VIEWPORT_TOUCH_FAILSAFE_MS = 8000;
+// Safety time: if a chart touch never reports its end (common on iOS WKWebView gesture capture),
+// release it promptly after 2.5 seconds so live candle painting is never starved.
+export const CHART_VIEWPORT_TOUCH_FAILSAFE_MS = 2500;
 
 // The symbol picker loads data for at most 8 symbols ahead of time, 32 ms apart.
 export const CHART_SYMBOL_PICKER_PREFETCH_LIMIT = 8;

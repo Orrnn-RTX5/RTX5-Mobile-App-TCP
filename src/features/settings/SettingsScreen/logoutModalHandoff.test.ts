@@ -15,6 +15,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { createLogoutConfirmationController } from './logoutConfirmationController';
+import { GDark, GLight } from '../../../ui/theme/glass';
 
 type Element = { type: string; props: Record<string, any>; children: Element[] };
 
@@ -27,7 +28,11 @@ const compiled = ts.transpileModule(`${component.getText(source)}\nexports.rende
 }).outputText;
 
 // Helper that mounts the logout confirmation component in an isolated VM with minimal fake React hooks
-function mount(platform: string, onConfirm: () => void = () => {}) {
+function mount(
+  platform: string,
+  onConfirm: () => void = () => { },
+  themeOverride?: { T: Record<string, any>; isDark?: boolean },
+) {
   const slots: any[] = [];
   const cleanups: Array<() => void> = [];
   let cursor = 0;
@@ -55,11 +60,23 @@ function mount(platform: string, onConfirm: () => void = () => {}) {
     Platform: { OS: platform }, Modal: 'Modal', View: 'View', ScrollView: 'ScrollView', Text: 'Text',
     FastPressable: 'Button', Ionicons: 'Icon', StyleSheet: { absoluteFillObject: {} },
     OVERLAY_MODAL_PROPS: {}, styles: {},
+    setTimeout: (fn: () => void, ms?: number) => {
+      const handle = setTimeout(fn, ms);
+      handle.unref?.();
+      return handle;
+    },
+    clearTimeout,
   });
 
   const render = () => {
     cursor = 0;
-    return exports.render!({ layout: {}, T: { trading: { sell: {} } }, onConfirm: () => { confirms++; onConfirm(); }, onCancel: () => { cancels++; } });
+    return exports.render!({
+      layout: {},
+      T: themeOverride?.T ?? { trading: { sell: {} } },
+      isDark: themeOverride?.isDark,
+      onConfirm: () => { confirms++; onConfirm(); },
+      onCancel: () => { cancels++; },
+    });
   };
 
   const find = (tree: Element, id: string): Element | undefined => {
@@ -69,6 +86,7 @@ function mount(platform: string, onConfirm: () => void = () => {}) {
 
   return {
     render,
+    find: (id: string) => find(render(), id),
     confirm: () => find(render(), 'logout-confirmation-confirm')!.props.onPress(),
     cancel: () => find(render(), 'logout-confirmation-cancel')!.props.onPress(),
     unmount: () => cleanups.forEach(cleanup => cleanup()),
@@ -130,4 +148,50 @@ test('a replacement session cannot be logged out by a delayed confirmation', () 
   sessionGuard.reconcileSession(activeSession);
   dialog.render().props.onDismiss();
   assert.equal(logouts, 0);
+});
+
+// Verify Light Theme Cancel button renders with light surface + readable dark text on both Android and iOS
+test('Light Theme styles the Logout dialog Cancel button with high-contrast light colors on both Android and iOS', () => {
+  const flattenStyle = (styleList: any[]): Record<string, any> =>
+    Object.assign({}, ...styleList.filter(Boolean));
+
+  for (const platform of ['android', 'ios'] as const) {
+    // Works both when `isDark={false}` is passed explicitly and when inferred from `GLight`.
+    for (const isDarkProp of [false, undefined] as const) {
+      const dialog = mount(platform, () => { }, { T: GLight, isDark: isDarkProp });
+      const card = dialog.find('logout-confirmation-dialog')!;
+      const cardStyle = flattenStyle(card.props.style);
+      assert.equal(cardStyle.backgroundColor, GLight.glass2);
+      assert.equal(cardStyle.borderColor, 'rgba(15,23,42,0.09)');
+
+      const cancelButton = dialog.find('logout-confirmation-cancel')!;
+      const restingStyle = flattenStyle(cancelButton.props.style({ pressed: false }));
+      const pressedStyle = flattenStyle(cancelButton.props.style({ pressed: true }));
+      const cancelLabel = cancelButton.children[0];
+      const cancelLabelStyle = flattenStyle(cancelLabel.props.style);
+
+      assert.equal(restingStyle.backgroundColor, '#F1F5F9', `${platform} light Cancel button must not use dark #2A2A2D background`);
+      assert.equal(restingStyle.borderColor, 'rgba(15,23,42,0.12)');
+      assert.equal(pressedStyle.backgroundColor, '#E2E8F0');
+      assert.equal(cancelLabelStyle.color, GLight.text);
+    }
+
+    // Dark theme retains its dark charcoal Cancel button surface with white text.
+    for (const isDarkProp of [true, undefined] as const) {
+      const darkDialog = mount(platform, () => { }, { T: GDark, isDark: isDarkProp });
+      const darkCancelButton = darkDialog.find('logout-confirmation-cancel')!;
+      const darkRestingStyle = flattenStyle(darkCancelButton.props.style({ pressed: false }));
+      const darkPressedStyle = flattenStyle(darkCancelButton.props.style({ pressed: true }));
+      const darkLabelStyle = flattenStyle(darkCancelButton.children[0].props.style);
+
+      assert.equal(darkRestingStyle.backgroundColor, '#2A2A2D');
+      assert.equal(darkRestingStyle.borderColor, 'rgba(255,255,255,0.12)');
+      assert.equal(darkPressedStyle.backgroundColor, GDark.inputBg);
+      assert.equal(darkLabelStyle.color, GDark.text);
+    }
+  }
+
+  // SettingsScreen explicitly forwards `isDark={themeMode === 'dark'}` to LogoutConfirmation.
+  const settingsSource = readFileSync('src/features/settings/SettingsScreen/SettingsScreen.tsx', 'utf8');
+  assert.match(settingsSource, /<LogoutConfirmation[\s\S]*?isDark=\{themeMode === 'dark'\}/);
 });

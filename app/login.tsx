@@ -65,7 +65,8 @@ import { isLoginRequestAbortedError, loginAPI } from '../src/api/auth';
 import { redactAuthPayload, redactSensitiveString } from '../src/api/authRedaction';
 
 // Broker config API — validates broker_id before login and provides server_name
-import { checkBrokerServerHealth, type BrokerServer } from '../src/api/broker';
+import { checkBrokerServerHealth, switchTcpBroker, type BrokerServer } from '../src/api/broker';
+import { clearLegacyAuthSessionCredentials } from '../src/state/brokerSessionStorage';
 
 // Import broker URL validation and endpoint resolution helpers so login only talks to verified broker servers.
 import {
@@ -1192,7 +1193,20 @@ export function AccountLoginScreen() {
 
     warmedBrokerServerUrlRef.current = serverUrl;
     void probeBrokerHealth(serverUrl);
+    if (selectedBrokerOption?.brokerId) {
+      void switchTcpBroker({
+        brokerId: selectedBrokerOption.brokerId,
+        name: selectedBrokerOption.brokerName,
+        tcpAddr: selectedBrokerOption.endpoints?.tcpAddr,
+      });
+    }
   }, [savedCredentialsChecked, selectedBrokerOption, clearBrokerHealthReprobe, clearBrokerHealthVerification, probeBrokerHealth]);
+
+  // Pre-scrub retired legacy SecureStore keys once when Login opens so iOS Keychain
+  // does not serialize 7 redundant SecItemDelete XPC calls during login session commit.
+  useEffect(() => {
+    void clearLegacyAuthSessionCredentials().catch(() => undefined);
+  }, []);
 
   // Validates whether a typed/selected Broker ID matches a usable broker in the loaded directory.
   const resolveBrokerSelectionError = useCallback((candidateBrokerId: string, candidateServerUrl = '') => {

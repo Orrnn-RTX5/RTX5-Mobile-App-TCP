@@ -21,7 +21,7 @@
 // Imports: React and React Native building blocks, app stores and queries (preferences, quotes,
 // instrument details, market status), and chart helpers shared with the main chart.
 import { Ionicons } from '@expo/vector-icons';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   StyleSheet,
   Text,
@@ -57,6 +57,8 @@ import type { ChartWindowVisualPreferences } from '../chartWindowVisualPreferenc
 import type { PersistedChartDrawing } from '../drawingPersistence';
 import type { ChartWindowPaneGesture } from '../chartWindowRadialMenu';
 import { buildAuxiliaryChartTradeOverlayPriceLines } from '../auxiliaryChartTradeOverlays';
+import { chartConfigDestinationController } from '../chartConfigDestinationController';
+import { chartSettingsHostController } from '../chartSettingsHostController';
 import LiveChartPreviewNative, {
   type PreviewOverlayPriceLine,
 } from '../preview/LiveChartPreview.native';
@@ -275,9 +277,25 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
   onIncreaseLot,
   renderTradeRow,
 }: AuxiliaryChartPaneProps) {
-  // Pause split-pane quote/status subscriptions and countdowns while backgrounded.
+  // Pause split-pane quote/status subscriptions and countdowns while backgrounded or covered by
+  // Chart Preferences / Schema & Colors overlays, and unmount this secondary WebView whenever the
+  // Schema & Colors preview WebView opens so the app never holds 3 live WebViews in RAM at once.
   const appForeground = useAppForeground();
-  const paneRuntimeActive = isRouteFocused && appForeground;
+  const chartSettingsOverlayVisible = useSyncExternalStore(
+    chartSettingsHostController.subscribe,
+    () => chartSettingsHostController.getSnapshot().visible,
+    () => false,
+  );
+  const schemaColorsOverlayVisible = useSyncExternalStore(
+    chartConfigDestinationController.subscribe,
+    () => {
+      const snap = chartConfigDestinationController.getSnapshot();
+      return snap.visible && snap.destination === 'schema-colors';
+    },
+    () => false,
+  );
+  const paneRuntimeActive =
+    isRouteFocused && appForeground && !chartSettingsOverlayVisible && !schemaColorsOverlayVisible;
   const isScreenFocused = paneRuntimeActive;
 
   // Pick the dark or light color set of the app.
@@ -605,7 +623,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
         {/* While the screen is focused, keep the live chart WebView mounted and pause runtime work while backgrounded. */}
         {/* Keep the pane-local type unchanged. The shared preview owns the
             Area gradient and the Renko history transformation. */}
-        {isRouteFocused ? (
+        {isRouteFocused && !schemaColorsOverlayVisible ? (
           // The live chart for this pane. Most props pass on the user's chart settings (colors,
           // chart type, volume pane, auto scale, drawings, lines).
           <LiveChartPreviewNative

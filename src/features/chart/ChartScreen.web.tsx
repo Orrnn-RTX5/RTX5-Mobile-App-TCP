@@ -201,6 +201,7 @@ import {
   CHART_SYMBOL_PICKER_PREFETCH_DELAY_MS,
   CHART_SYMBOL_PICKER_PREFETCH_LIMIT,
   CHART_DEFAULT_TIME_SCALE_BAR_SPACING,
+  CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
   CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
   CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH,
   CHART_TIME_SCALE_FIX_LEFT_EDGE,
@@ -1519,6 +1520,7 @@ export function ChartScreen() {
         rightOffset: 0,
         barSpacing: CHART_DEFAULT_TIME_SCALE_BAR_SPACING,
         minBarSpacing: CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
+        maxBarSpacing: CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
         shiftVisibleRangeOnNewBar: true,
         fixLeftEdge: CHART_TIME_SCALE_FIX_LEFT_EDGE,
         fixRightEdge: CHART_TIME_SCALE_FIX_RIGHT_EDGE,
@@ -1586,6 +1588,7 @@ export function ChartScreen() {
       minBarSpacing: chartType === 'area'
         ? CHART_AREA_TIME_SCALE_MIN_BAR_SPACING
         : CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
+      maxBarSpacing: CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
     });
 
     // Colors from the chosen scheme. The line color of an area chart follows the price direction.

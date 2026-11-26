@@ -460,6 +460,29 @@ const startActionSheetEntryAnimation = ({
   }
 
   // Fallback / `'standard'` path: animate `overlayOpacity` (0 -> 1) and `sheetTranslateY` (offset -> 0) in parallel via React Native `Animated`.
+  // On iOS, use a native-driver UIKit-calibrated spring glide so sheets slide up smoothly like built-in iOS sheets instead of snapping abruptly.
+  if (!isMt5Slide && Platform.OS === 'ios') {
+    overlayOpacity.setValue(0);
+    sheetTranslateY.setValue(Math.min(180, Math.max(96, mt5TranslateY * 0.45)));
+    Animated.parallel([
+      Animated.timing(overlayOpacity, {
+        toValue: 1,
+        duration: 190,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.spring(sheetTranslateY, {
+        toValue: 0,
+        damping: 26,
+        stiffness: 350,
+        mass: 0.78,
+        overshootClamping: true,
+        useNativeDriver: true,
+      }),
+    ]).start();
+    return;
+  }
+
   overlayOpacity.setValue(0);
   sheetTranslateY.setValue(isMt5Slide ? mt5TranslateY : ACTION_SHEET_OPEN_TRANSLATE_Y);
   Animated.parallel([
@@ -494,21 +517,24 @@ const startActionSheetExitAnimation = ({
   sheetTranslateY: Animated.Value;
   onComplete?: (result: { finished: boolean }) => void;
 }) => {
-  // Instant-open sheets slide down 80px on exit; standard sheets stay at 0 while fading out.
-  const closeSheetTranslateY = instantOpen ? 80 : ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y;
+  const isIosSheetExit = Platform.OS === 'ios';
+  // Instant-open sheets slide down 80px on exit (140px smooth iOS sheet dismiss); standard sheets stay at 0 on Android while fading out.
+  const closeSheetTranslateY = isIosSheetExit
+    ? 140
+    : (instantOpen ? 80 : ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y);
 
   overlayOpacity.stopAnimation();
   sheetTranslateY.stopAnimation();
   Animated.parallel([
     Animated.timing(overlayOpacity, {
       toValue: 0,
-      duration: instantOpen ? 60 : ACTION_SHEET_CLOSE_OVERLAY_DURATION_MS,
+      duration: isIosSheetExit ? 150 : (instantOpen ? 60 : ACTION_SHEET_CLOSE_OVERLAY_DURATION_MS),
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }),
     Animated.timing(sheetTranslateY, {
       toValue: closeSheetTranslateY,
-      duration: instantOpen ? 80 : ACTION_SHEET_CLOSE_SHEET_DURATION_MS,
+      duration: isIosSheetExit ? 170 : (instantOpen ? 80 : ACTION_SHEET_CLOSE_SHEET_DURATION_MS),
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }),
@@ -1054,7 +1080,7 @@ export function ActionSheet({
 
         overlayOpacity.stopAnimation();
         sheetTranslateY.stopAnimation();
-        if (activeEntryMotion === 'instant') {
+        if (activeEntryMotion === 'instant' && Platform.OS !== 'ios') {
           overlayOpacity.setValue(ACTION_SHEET_INSTANT_OPEN_OPACITY);
           sheetTranslateY.setValue(ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y);
         } else {
@@ -1062,7 +1088,7 @@ export function ActionSheet({
           sheetTranslateY.setValue(
             activeEntryMotion === 'mt5Slide'
               ? resolveMt5EntryTranslateY()
-              : ACTION_SHEET_OPEN_TRANSLATE_Y,
+              : (Platform.OS === 'ios' ? 140 : ACTION_SHEET_OPEN_TRANSLATE_Y),
           );
         }
       }
@@ -1904,10 +1930,13 @@ export function ActionSheet({
     estimatedActionsHeight <= actionsMaxHeight;
 
   // Run only UI-thread opacity and translate animations. Layout and content
-  // are already resolved before the first visible frame.
+  // are already resolved before the first visible frame. On iOS, promote
+  // `'instant'` opens to the smooth native-driver UIKit sheet glide.
   const runEntryAnimation = useCallback((mode: ActionSheetEntryMotion = 'standard') => {
+    const resolvedMode: ActionSheetEntryMotion =
+      Platform.OS === 'ios' && mode === 'instant' ? 'standard' : mode;
     startActionSheetEntryAnimation({
-      mode,
+      mode: resolvedMode,
       mt5SlideMotionProfile: activeMt5SlideMotionProfile,
       overlayOpacity,
       sheetTranslateY,

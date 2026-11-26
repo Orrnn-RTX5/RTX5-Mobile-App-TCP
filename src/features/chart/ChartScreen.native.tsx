@@ -532,9 +532,9 @@ import {
   type ChartQuoteSessionPhase,
 } from '../../market/chartMarketSessionPolicy';
 
-// The HTML page that runs inside the chart WebView, and checks that decide whether a "ready" or
-// "painted" message from that page belongs to the chart we are showing now.
-import { CH_HTML } from "./rendering/ChartWebViewHtml";
+// Checks that decide whether a "ready" or "painted" message from the chart WebView page belongs
+// to the chart we are showing now. (`ChartWebViewHtml` itself is loaded lazily only once
+// `chartSurfaceReady` flips true so the 1.5 MB HTML bundle never slows down cold app startup.)
 import {
   buildChartInitSignature,
   readChartInitContextEpoch,
@@ -600,7 +600,7 @@ import {
 } from './chartWindowRadialMenu';
 
 // Shared chart constants and small helpers (spacing, colors, timing, trade volume limits).
-import { ChartTapMenuViewport, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AXIS_DIVIDER_DARK_COLOR as MT5_DARK_AXIS_BORDER_COLOR, CHART_AXIS_DIVIDER_LIGHT_COLOR as MT5_LIGHT_AXIS_BORDER_COLOR, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_LINE_STYLE, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE, CHART_TRADE_COMPACT_SHEET_TOP_GAP, CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT, CHART_TRADE_SHEET_TOP_GAP, CHART_VIEWPORT_TOUCH_FAILSAFE_MS, formatLooseTradeVolumeLabel, resolveMaxTradeVolumeForMargin, getChartTradeContractSize, resolveVisibleTradeStopPreviewPrice, timeframes, ChartTradePreviewDragKey, TextInputCommitEvent, type ChartVisiblePriceRange } from "./ChartScreen.constants";
+import { ChartTapMenuViewport, CHART_AREA_TIME_SCALE_MIN_BAR_SPACING, CHART_AXIS_DIVIDER_DARK_COLOR as MT5_DARK_AXIS_BORDER_COLOR, CHART_AXIS_DIVIDER_LIGHT_COLOR as MT5_LIGHT_AXIS_BORDER_COLOR, CHART_DEFAULT_TIME_SCALE_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_RIGHT_OFFSET, CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING, CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING, CHART_DRAWING_MAGNET_THRESHOLD_PX, CHART_GRID_LINE_STYLE, CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH, CHART_TAP_MENU_LOT_INPUT_SUPPRESSION_MS, CHART_TIME_SCALE_FIX_LEFT_EDGE, CHART_TIME_SCALE_FIX_RIGHT_EDGE, CHART_TRADE_COMPACT_SHEET_TOP_GAP, CHART_TRADE_INLINE_FOOTER_FALLBACK_HEIGHT, CHART_TRADE_SHEET_TOP_GAP, CHART_VIEWPORT_TOUCH_FAILSAFE_MS, formatLooseTradeVolumeLabel, resolveMaxTradeVolumeForMargin, getChartTradeContractSize, resolveVisibleTradeStopPreviewPrice, timeframes, ChartTradePreviewDragKey, TextInputCommitEvent, type ChartVisiblePriceRange } from "./ChartScreen.constants";
 
 // Symbol metadata (flags, logos, full names), "show on chart" keys, exact quotes for the chart,
 // the live tick accumulator (builds the current candle from incoming prices), context-scoped
@@ -665,8 +665,33 @@ const getSentimentForSymbol = (symbol: string) => {
   return { buyPct, sellPct: 100 - buyPct };
 };
 
-// What the chart WebView loads: the built-in chart HTML, with no real web address.
-const CHART_SOURCE = { html: CH_HTML, baseUrl: 'about:blank' };
+// Lazy-loaded chart WebView payload: avoids assembling and hashing the 1.5 MB
+// inline HTML/JS chart bundle until `chartSurfaceReady` actually activates.
+const EMPTY_CHART_SOURCE = { html: '', baseUrl: 'about:blank' } as const;
+let cachedChartWebViewPayload: {
+  source: { html: string; baseUrl: string };
+  devSourceKey: string;
+} | null = null;
+
+function getChartWebViewPayload() {
+  if (!cachedChartWebViewPayload) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { CH_HTML } = require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml');
+    cachedChartWebViewPayload = {
+      source: { html: CH_HTML, baseUrl: 'about:blank' },
+      devSourceKey: getDevRefreshKey(
+        'chart-native-webview',
+        typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
+      ),
+    };
+  }
+  return cachedChartWebViewPayload;
+}
+
+/** Pre-warms the Chart WebView HTML payload off the user tap frame during idle time. */
+export function preloadChartWebViewPayload(): void {
+  getChartWebViewPayload();
+}
 
 // Strictly iOS WKWebView props. Passing a string `dataDetectorTypes` prop on Android
 // Fabric crashes `RNCWebViewManagerDelegate.setProperty` with a fatal
@@ -676,10 +701,11 @@ const CHART_SOURCE = { html: CH_HTML, baseUrl: 'about:blank' };
 const IOS_ONLY_CHART_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
   Platform.OS === 'ios'
     ? {
-        allowsLinkPreview: false,
-        textInteractionEnabled: false,
-        dataDetectorTypes: ['none'],
-      }
+      allowsLinkPreview: false,
+      textInteractionEnabled: false,
+      dataDetectorTypes: ['none'],
+      incognito: true,
+    }
     : undefined;
 
 // One shared scheduler that refreshes account data after a trade. Several trades close together
@@ -688,13 +714,6 @@ const chartTradeResultRefreshScheduler = createCoalescedSessionRefreshScheduler(
   shouldDefer: () => hasPendingMarketOrders() || hasProtectedPositionsMutation(),
   subscribeWakeup: marketOrderRequests.subscribe,
 });
-
-// In development only, this key changes when the chart HTML changes, so a hot reload rebuilds the
-// WebView with the new page. In a release build it never changes.
-const CHART_DEV_SOURCE_KEY = getDevRefreshKey(
-  'chart-native-webview',
-  typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
-);
 
 // Turn on to print extra bridge logs in development.
 const CHART_BRIDGE_DEBUG = false;
@@ -2139,6 +2158,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     footerLotKeyboardSeenOpenRef.current = false;
     if (androidFooterLotKeyboardSync) {
       androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+      if (Platform.OS === 'ios' && androidFooterLotKeyboardSync.keyboardHeight.value <= 0) {
+        androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+      }
     }
     footerLotEditorInputRef.current?.blur();
     setFooterLotEditorFocused(false);
@@ -2216,6 +2238,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       return;
     }
 
+    const pendingCloseDraft = pendingAndroidCloseDraftRef.current;
     clearPendingAndroidFooterLotGlideTimers();
     pendingAndroidCloseDraftRef.current = null;
 
@@ -2223,9 +2246,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     footerLotEditorActiveRef.current = true;
     footerLotKeyboardSeenOpenRef.current = false;
 
-    const initialDraft = footerLotInvalid
-      ? footerLotInvalidDisplay
-      : formatTradeVolume(tradeVolume, tradeVolumeBounds);
+    const initialDraft =
+      pendingCloseDraft !== null
+        ? pendingCloseDraft
+        : footerLotInvalid
+          ? footerLotInvalidDisplay
+          : formatTradeVolume(tradeVolume, tradeVolumeBounds);
 
     // Android bottom single-chart GPU-translate path:
     // Pause live quote commits, flip UI-thread translate mode + focus synchronously
@@ -2264,7 +2290,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setFooterLotEditorOpening(Platform.OS === 'android');
     setFooterLotEditorFocused(true);
 
-    if (Platform.OS === 'android') {
+    // Both Android and iOS keep the persistent TextInput mounted (including top-panel,
+    // split-chart, and trade-sheet layouts), so explicitly call `.focus()` on both platforms.
+    if (Platform.OS === 'android' || Platform.OS === 'ios') {
       footerLotEditorInputRef.current?.focus();
     }
   }, [
@@ -2291,6 +2319,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     suppressFooterLotBlurUntilRef.current = 0;
     if (androidFooterLotKeyboardSync) {
       androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+      if (Platform.OS === 'ios' && androidFooterLotKeyboardSync.keyboardHeight.value <= 0) {
+        androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+      }
     }
     footerLotEditorInputRef.current?.blur();
     setFooterLotEditorOpening(false);
@@ -2332,6 +2363,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       pendingAndroidCloseCommitTimerRef.current = null;
       const draft = pendingAndroidCloseDraftRef.current;
       pendingAndroidCloseDraftRef.current = null;
+      if (Platform.OS === 'ios') {
+        androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+      }
       resumeAndroidKeyboardGlideLiveWork();
       setKeyboardVisibleHeight(0);
       setKeyboardDockOffset(0);
@@ -2831,9 +2865,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     [safeInsets.bottom, screenHeight, screenWidth, fontScale],
   );
   const chartBottomTabBarHeightShared = useSharedValue(chartBottomTabBarHeight);
+  const iosFooterRestingBottomGapShared = useSharedValue(chartBottomTabBarHeight);
   useEffect(() => {
     chartBottomTabBarHeightShared.value = chartBottomTabBarHeight;
-  }, [chartBottomTabBarHeight, chartBottomTabBarHeightShared]);
+    if (Platform.OS === 'ios' && androidFooterLotTranslateModeShared.value === 0) {
+      iosFooterRestingBottomGapShared.value = chartBottomTabBarHeight;
+    }
+  }, [
+    androidFooterLotTranslateModeShared,
+    chartBottomTabBarHeight,
+    chartBottomTabBarHeightShared,
+    iosFooterRestingBottomGapShared,
+  ]);
 
   // Total lift for the footer: the keyboard lift plus the tab bar height (0 when there is no
   // lift).
@@ -2921,12 +2964,63 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     footerTradeRowAnchorRef.current.measureInWindow((_x, y, _width, height) => {
       if (Number.isFinite(y) && Number.isFinite(height) && height > 0) {
-        footerTradeRowAnchorBottomRef.current = y + height;
+        const bottomY = y + height;
+        footerTradeRowAnchorBottomRef.current = bottomY;
+        if (
+          Platform.OS === 'ios' &&
+          bottomY > 0 &&
+          androidFooterLotTranslateModeShared.value === 0 &&
+          androidFooterLotKeyboardHeightShared.value <= 0 &&
+          !footerLotEditorActiveRef.current &&
+          !showChartTradeSheet
+        ) {
+          const liveWindowHeight = Dimensions.get('window').height;
+          const measuredGap = Math.max(0, Math.round(liveWindowHeight - bottomY));
+          if (measuredGap <= liveWindowHeight * 0.5) {
+            iosFooterRestingBottomGapShared.value = measuredGap;
+          }
+        }
       }
 
       onMeasured?.();
     });
-  }, []);
+  }, [
+    androidFooterLotKeyboardHeightShared,
+    androidFooterLotTranslateModeShared,
+    iosFooterRestingBottomGapShared,
+    showChartTradeSheet,
+  ]);
+
+  // Re-measure the resting bottom gap on iOS after tab reveal, rotation, Display Zoom,
+  // or split/panel changes so every iPhone (SE, mini, 15/16 Pro, Pro Max) and iPad aligns flush.
+  useEffect(() => {
+    if (
+      Platform.OS !== 'ios' ||
+      !isScreenFocused ||
+      footerLotEditorFocused ||
+      showChartTradeSheet
+    ) {
+      return undefined;
+    }
+
+    const frame = requestAnimationFrame(() => {
+      measureFooterTradeRowAnchorFrame();
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [
+    chartBottomTabBarHeight,
+    chartOneClickPanelAtBottom,
+    chartWindows.isSplit,
+    footerLotEditorFocused,
+    isChartExpanded,
+    isScreenFocused,
+    measureFooterTradeRowAnchorFrame,
+    safeInsets.bottom,
+    screenHeight,
+    screenWidth,
+    showChartTradeSheet,
+  ]);
 
   // Measures both, one after the other, then calls the callback.
   const measureKeyboardDockAnchors = useCallback((onMeasured?: () => void) => {
@@ -4348,6 +4442,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // Facts used by the drawing menus: any drawings, the selected one, any hidden, any locked.
   const hasChartDrawings = chartDrawingRecords.length > 0;
+  const hasVisibleChartDrawings = useMemo(
+    () => !chartHideAll && chartDrawingRecords.some((record) => record.hidden !== true),
+    [chartDrawingRecords, chartHideAll],
+  );
   const selectedDrawingRecord = useMemo(
     () => (selectedDrawingId
       ? chartDrawingRecords.find((record) => record.id === selectedDrawingId) ?? null
@@ -5029,6 +5127,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // close (about 100 to 150 ms on a phone). The redraw itself still happens now, in the same
   // turn: sheets that open in several frame steps (symbol picker) need it out of the way first.
   const closeChartTapMenu = useCallback(() => {
+    chartTapMenuOpenedAtRef.current = null;
     chartTapRadialMenuRef.current?.hideNow();
     setChartTapMenuAnchor(null);
   }, []);
@@ -5532,6 +5631,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (!hasChartDrawings) {
       return;
     }
+    if (!hasVisibleChartDrawings) {
+      return;
+    }
 
     // Build the menu items from the current drawing state.
     const actions = dismissBeforeDrawingToolsSelection(
@@ -5604,6 +5706,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     hasChartDrawings,
     hasHiddenChartDrawings,
     hasLockedChartDrawings,
+    hasVisibleChartDrawings,
     hideChartActionSheet,
     selectedDrawingId,
     selectedDrawingRecord,
@@ -5624,13 +5727,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     if (
       !chartWindowSplitModeRef.current
       && hasChartDrawings
+      && hasVisibleChartDrawings
       && !selectedDrawingId
       && openedAt !== null
       && Date.now() - openedAt <= 450
     ) {
       openDrawingQuickActionsSheet();
     }
-  }, [closeChartTapMenu, hasChartDrawings, openDrawingQuickActionsSheet, selectedDrawingId]);
+  }, [closeChartTapMenu, hasChartDrawings, hasVisibleChartDrawings, openDrawingQuickActionsSheet, selectedDrawingId]);
 
   // Locks or unlocks moving the chart up and down.
   const handleToggleVerticalScrollingLock = () => {
@@ -7868,6 +7972,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         }
         pendingAndroidHideCommitTimerRef.current = setTimeout(() => {
           pendingAndroidHideCommitTimerRef.current = null;
+          if (Platform.OS === 'ios') {
+            androidFooterLotTranslateModeShared.value = 0;
+          }
           setKeyboardVisibleHeight(0);
           setKeyboardDockOffset(0);
           setFooterLotEditorOpening(false);
@@ -7890,32 +7997,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const unsubscribeAndroidSettled =
       (Platform.OS === 'android' || Platform.OS === 'ios')
         ? subscribeAndroidChartFooterLotKeyboardSettled((settledState) => {
-            if (settledState === 'open') {
-              if (footerLotEditorActiveRef.current) {
-                footerLotKeyboardSeenOpenRef.current = true;
-              }
-              flushPendingAndroidOpenCommitRef.current();
-              return;
+          if (settledState === 'open') {
+            if (footerLotEditorActiveRef.current) {
+              footerLotKeyboardSeenOpenRef.current = true;
             }
+            flushPendingAndroidOpenCommitRef.current();
+            return;
+          }
 
-            // settledState === 'closed': Gboard finished landing; commit cleanly.
-            if (pendingAndroidHideCommitTimerRef.current !== null) {
-              clearTimeout(pendingAndroidHideCommitTimerRef.current);
-              pendingAndroidHideCommitTimerRef.current = null;
-            }
-            if (pendingAndroidCloseCommitTimerRef.current !== null) {
-              clearTimeout(pendingAndroidCloseCommitTimerRef.current);
-              pendingAndroidCloseCommitTimerRef.current = null;
-            }
-            const pendingDraft = pendingAndroidCloseDraftRef.current;
-            pendingAndroidCloseDraftRef.current = null;
-            setKeyboardVisibleHeight(0);
-            setKeyboardDockOffset(0);
-            setFooterLotEditorOpening(false);
-            if (pendingDraft !== null || footerLotEditorActiveRef.current) {
-              finishFooterLotEditorRef.current(pendingDraft ?? undefined);
-            }
-          })
+          // settledState === 'closed': Gboard finished landing; commit cleanly.
+          if (pendingAndroidHideCommitTimerRef.current !== null) {
+            clearTimeout(pendingAndroidHideCommitTimerRef.current);
+            pendingAndroidHideCommitTimerRef.current = null;
+          }
+          if (pendingAndroidCloseCommitTimerRef.current !== null) {
+            clearTimeout(pendingAndroidCloseCommitTimerRef.current);
+            pendingAndroidCloseCommitTimerRef.current = null;
+          }
+          const pendingDraft = pendingAndroidCloseDraftRef.current;
+          pendingAndroidCloseDraftRef.current = null;
+          setKeyboardVisibleHeight(0);
+          setKeyboardDockOffset(0);
+          setFooterLotEditorOpening(false);
+          if (pendingDraft !== null || footerLotEditorActiveRef.current) {
+            finishFooterLotEditorRef.current(pendingDraft ?? undefined);
+          }
+        })
         : null;
 
     // Remove listeners when the screen goes away.
@@ -8992,7 +9099,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // unmount/remount or synthetic blur handoff).
   const useNativeGpuInlineFooterLot =
     (Platform.OS === 'android' || Platform.OS === 'ios') &&
-    isAndroidAnimatedKeyboardInsetActive() &&
+    (androidFooterLotKeyboardSync != null || isAndroidAnimatedKeyboardInsetActive()) &&
     !showChartTradeSheet &&
     !chartWindows.isSplit &&
     chartOneClickPanelAtBottom &&
@@ -9009,9 +9116,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // row by the exact height delta via GPU translateY (zero WebView reflow, zero overlap).
   const iosTradeSheetFooterLift =
     Platform.OS === 'ios' &&
-    showChartTradeSheet &&
-    chartTradeSheetPortalEnabled &&
-    !isChartExpanded
+      showChartTradeSheet &&
+      chartTradeSheetPortalEnabled &&
+      !isChartExpanded
       ? Math.max(0, chartTradeSheetCollapsedHeight - chartBottomTabBarHeight)
       : 0;
   const iosTradeSheetFooterLiftShared = useSharedValue(iosTradeSheetFooterLift);
@@ -9039,7 +9146,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         androidFooterLotTranslateModeShared.value === 1
           ? Math.max(
             0,
-            androidFooterLotKeyboardHeightShared.value - chartBottomTabBarHeightShared.value,
+            androidFooterLotKeyboardHeightShared.value - iosFooterRestingBottomGapShared.value,
           )
           : 0;
       const translateY = -Math.max(keyboardLift, iosTradeSheetFooterLiftShared.value);
@@ -11865,6 +11972,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       minBarSpacing: chartType === 'area'
         ? CHART_AREA_TIME_SCALE_MIN_BAR_SPACING
         : CHART_DEFAULT_TIME_SCALE_MIN_BAR_SPACING,
+      maxBarSpacing: CHART_DEFAULT_TIME_SCALE_MAX_BAR_SPACING,
       shiftVisibleRangeOnNewBar: true,
       fixLeftEdge: CHART_TIME_SCALE_FIX_LEFT_EDGE,
       fixRightEdge: CHART_TIME_SCALE_FIX_RIGHT_EDGE,
@@ -12322,9 +12430,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 
   // When the app comes back from a real background suspension and the chart is focused, recover cleanly.
+  const trimChartWebViewMemoryRef = useRef<() => void>(() => { });
   useEffect(() => {
     const trimIosWebViewMemory = () => {
-      if (Platform.OS !== 'ios') return;
       const keepSig = chartDataContextSigRef.current;
       const lru = paintedChartContextLruRef.current;
       const kept = keepSig ? lru.get(keepSig) : undefined;
@@ -12339,8 +12447,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           }
           true;
         `);
-      } catch (_trimError) {}
+      } catch (_trimError) { }
     };
+    trimChartWebViewMemoryRef.current = trimIosWebViewMemory;
 
     let wasBackgrounded = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (state) => {
@@ -12349,7 +12458,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       }
       if (state !== 'active') {
         wasBackgrounded = true;
-        if (Platform.OS === 'ios' && state === 'background') {
+        if (state === 'background') {
           trimIosWebViewMemory();
         }
         return;
@@ -12374,6 +12483,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       memoryWarningSub?.remove();
     };
   }, [isScreenFocused, refreshShowOnChartSources, requestChartViewportRecovery]);
+
+  // Trim non-active WebView snapshots, magnifier backing store, and redo stacks whenever the user
+  // leaves the Chart tab so inactive chart memory is reclaimed immediately on both iOS and Android,
+  // while keeping the active symbol/timeframe intact for instant tab return.
+  const wasChartFocusedForTrimRef = useRef(isScreenFocused);
+  useEffect(() => {
+    if (wasChartFocusedForTrimRef.current && !isScreenFocused) {
+      trimChartWebViewMemoryRef.current();
+    }
+    wasChartFocusedForTrimRef.current = isScreenFocused;
+  }, [isScreenFocused]);
 
   // While the app is in the background its live prices are paused, so the candles of that time
   // are missing when the user comes back and the chart shows a hole. After a real absence, reload
@@ -13568,6 +13688,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         if (!oldestKey) break;
         lru.delete(oldestKey);
       }
+    } else {
+      while (lru.size > 4) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
     }
   }, [chartWebViewGeneration, currentSig, displayDecimals, chartSymbol, chartTimeframe, chartMarketDataCacheNamespace]);
 
@@ -13898,9 +14024,11 @@ useEffect(() => {
     .filter((timeframe, index, list) => (
       Boolean(timeframe) && timeframe !== currentTimeframe && list.indexOf(timeframe) === index
     ));
-  // On iOS, cap eager background timeframe preloading to 2 adjacent timeframes
-  // so WKWebView WebContent RAM stays well below Jetsam pressure thresholds.
+  // On iOS and Android, cap eager background timeframe preloading to 2 adjacent timeframes
+  // so WebView memory stays low instead of caching all 8 extra timeframes in WebContent/Chromium.
   if (Platform.OS === 'ios' && queue.length > 2) {
+    queue.length = 2;
+  } else if (queue.length > 2) {
     queue.length = 2;
   }
 
@@ -13945,6 +14073,12 @@ useEffect(() => {
       lru.delete(oldestKey);
     }
     if (Platform.OS === 'ios') {
+      while (lru.size > 4) {
+        const oldestKey = lru.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        lru.delete(oldestKey);
+      }
+    } else {
       while (lru.size > 4) {
         const oldestKey = lru.keys().next().value as string | undefined;
         if (!oldestKey) break;
@@ -14279,10 +14413,14 @@ useEffect(() => {
   let disposed = false;
 
   // Send the active/paused flag to the WebView; do nothing after cleanup.
-  const syncRuntime = (state: AppStateStatus) => {
+  const syncRuntime = (state: AppStateStatus, isInitialSync = false) => {
     if (disposed) return;
-    if (Platform.OS === 'ios' && state === 'inactive') return;
-    const active = chartRuntimeActive && (state == null || state === 'active');
+    if (!isInitialSync && Platform.OS === 'ios' && state === 'inactive') return;
+    const foregroundState =
+      state == null ||
+      state === 'active' ||
+      (Platform.OS === 'ios' && state === 'inactive');
+    const active = chartRuntimeActive && foregroundState;
     try {
       webView.injectJavaScript(`
           if (typeof setChartRuntimeActive === 'function') setChartRuntimeActive(${active});
@@ -14292,8 +14430,8 @@ useEffect(() => {
   };
 
   // Send it now, and again every time the app goes to the background or comes back.
-  syncRuntime(AppState.currentState);
-  const subscription = AppState.addEventListener('change', syncRuntime);
+  syncRuntime(AppState.currentState, true);
+  const subscription = AppState.addEventListener('change', (nextState) => syncRuntime(nextState, false));
 
   // Cleanup (chart hidden or WebView replaced): stop listening and pause the WebView's timers.
   return () => {
@@ -14313,9 +14451,12 @@ useEffect(() => {
 // same init was just sent.
 // Core init function — safe to call repeatedly.
 // The WebView's initChart tears down any existing chart and rebuilds.
+const webViewReadyRef = useRef(false);
+webViewReadyRef.current = webViewReady;
+
 const sendInit = useCallback((force: boolean = false) => {
   // WebView page not loaded yet: wait for its "ready" message.
-  if (!webViewRef.current || !webViewReady) return;
+  if (!webViewRef.current || (!webViewReady && !webViewReadyRef.current)) return;
 
   // The chart is already built with this look: live candle updates do the rest.
   // Once the current chart config is already live, incremental candle sync
@@ -14400,6 +14541,9 @@ const sendInit = useCallback((force: boolean = false) => {
     };
   } catch (_e) { /* WebView may have been disposed */ }
 }, [webViewReady, currentSig, chartDataContextSig, chartDataContextEpoch, chartOptions, chartType, displayDecimals, buildMappedData, readCurrentProjectedChartCandles, retainCurrentChartCandles, showChartVolumePane, periodSeparatorOptions, periodSeparatorPayload]);
+
+const sendInitRef = useRef(sendInit);
+sendInitRef.current = sendInit;
 
 // Send the init whenever the candles or the chart setup change; sendInit skips repeats by
 // itself.
@@ -14801,13 +14945,24 @@ useEffect(() => {
   };
 
   let lastIosCanonicalLivePaintAt = 0;
+  let lastLiveTickHeartbeatPaintAt = 0;
 
   // Runs the planned paint now (called by the next frame or by the backup timer, whichever is
   // first).
   const flushCanonicalLivePaint = () => {
     cancelLivePaintSchedule();
     if (disposed || !livePaintPending) return;
-    if (Platform.OS === 'ios' && isIosScrollPaused() && !chartTradeLineDragActiveRef.current) {
+    // On iOS, briefly defer live candle paint during active scroll/pan, but cap deferral at
+    // 450ms so prolonged chart holds or swallowed WKWebView touch releases can never freeze
+    // live candle generation or falsely stall the live countdown.
+    const sinceLastIosPaint = Date.now() - lastIosCanonicalLivePaintAt;
+    if (
+      Platform.OS === 'ios' &&
+      isIosScrollPaused() &&
+      !chartTradeLineDragActiveRef.current &&
+      lastIosCanonicalLivePaintAt > 0 &&
+      sinceLastIosPaint < 450
+    ) {
       livePaintTimer = setTimeout(flushCanonicalLivePaint, 120);
       return;
     }
@@ -14815,6 +14970,7 @@ useEffect(() => {
     livePaintPending = false;
     pendingAllowUnchangedSnapshot = false;
     lastIosCanonicalLivePaintAt = Date.now();
+    lastLiveTickHeartbeatPaintAt = lastIosCanonicalLivePaintAt;
     paintCanonicalLiveTick(allowUnchangedSnapshot);
   };
 
@@ -14909,8 +15065,13 @@ useEffect(() => {
       ? previousAccumulator
       : accumulateCurrentChartBid(exactQuote, canonicalCandles);
 
-    // Nothing changed (same candle state and the same Bid): no paint needed.
+    // Nothing changed (same candle state and the same Bid): skip redundant paints,
+    // EXCEPT periodically (every 3s) let fresh backend ticks refresh the WebView's live
+    // tick clock so flat/ask-only ticks never make the live candle countdown look stale.
+    const nowTickMs = Date.now();
+    const needsHeartbeatRefresh = nowTickMs - lastLiveTickHeartbeatPaintAt >= 3_000;
     if (
+      !needsHeartbeatRefresh &&
       nextAccumulator === previousAccumulator &&
       previousAccumulator &&
       retainedChartTradeDisplayQuoteRef.current?.bid === exactQuote.bid
@@ -17300,8 +17461,8 @@ const chartTradeOverlayLayer = (
     // The floating Sell / lot / Buy row and the lot picker: when they show, how they move above
     // the keyboard, and the lot being typed.
     footer={{
-      showFloatingFooterTradeRow: shouldMountFloatingFooterTradeRow,
-      floatingFooterTradeRowVisible: isFloatingFooterTradeRowVisible,
+      showFloatingFooterTradeRow: effectiveMountFloatingFooterTradeRow,
+      floatingFooterTradeRowVisible: effectiveFloatingFooterTradeRowVisible,
       footerTradeRowKeyboardOffset,
       keyboardVisibleHeight,
       keyboardResizesHost: androidFooterHostResizedForKeyboard,
@@ -17418,11 +17579,16 @@ const auxiliaryTradeReceiptViewportStyle = auxiliaryTradeReceiptViewportReady
   : null;
 
 canUseAndroidFooterLotTranslateRef.current =
-  Platform.OS === 'android' &&
+  (Platform.OS === 'android' || Platform.OS === 'ios') &&
   !showChartTradeSheet &&
   !chartWindows.isSplit &&
   chartOneClickPanelAtBottom &&
   !isChartExpanded;
+
+// Only evaluate and cache the 1.5 MB inline WebView HTML once the chart surface actually activates.
+const chartWebViewPayload = chartSurfaceReady ? getChartWebViewPayload() : null;
+const CHART_SOURCE = chartWebViewPayload?.source ?? EMPTY_CHART_SOURCE;
+const CHART_DEV_SOURCE_KEY = chartWebViewPayload?.devSourceKey ?? '';
 
 // What the chart screen draws, from top to bottom: the header (menu button and toolbar), a
 // broker feed warning, then the chart area. The chart area holds the inline Sell / lot / Buy
@@ -17975,7 +18141,7 @@ return (
                     onShouldStartLoadWithRequest={allowLocalChartNavigation}
                     {...IOS_ONLY_CHART_WEBVIEW_PROPS}
                     javaScriptEnabled={true}
-                    cacheEnabled={false}
+                    cacheEnabled={!__DEV__}
 
                     // Do not let Android recolor the page in dark mode or scale the DOM price
                     // badge relative to the canvas price axis when Android font size is raised.
@@ -17995,6 +18161,7 @@ return (
                       // remounted WebView can inherit ready=true and wait for
                       // the three-second watchdog before initChart is retried.
                       resetChartBridgeState();
+                      webViewReadyRef.current = false;
                       setWebViewReady(false);
                     }}
 
@@ -18037,7 +18204,11 @@ return (
                           allowNextEmptyDrawingSyncRef.current = false;
                           hasAcceptedNonEmptyWebViewDrawingsRef.current = drawingRecordsRef.current.length > 0;
                           setTextLevelEditRequest(null);
+                          webViewReadyRef.current = true;
                           setWebViewReady(true);
+                          // Dispatch initChart immediately on READY without waiting for an
+                          // extra full ChartScreen React re-render round-trip.
+                          sendInitRef.current();
 
                           // Chart visible: make sure the chart gets its correct size again.
                           if (isScreenFocused) {
@@ -18565,6 +18736,26 @@ return (
 
                           // Open the quick actions sheet for drawings (and close the tap menu).
                         } else if (msg.type === 'DRAWING_QUICK_ACTIONS_REQUEST') {
+                          if (
+                            !chartInitializedRef.current ||
+                            !chartCanvasReady ||
+                            lastInitSigRef.current !== currentSig ||
+                            (
+                              chartWindows.isSplit
+                              && msg.chartWindowPaneId !== chartWindows.activePane.id
+                            )
+                          ) {
+                            return;
+                          }
+                          const reportedVisibleCount =
+                            typeof msg.visibleDrawingCount === 'number' && Number.isFinite(msg.visibleDrawingCount)
+                              ? msg.visibleDrawingCount
+                              : typeof msg.drawingCount === 'number' && Number.isFinite(msg.drawingCount)
+                                ? msg.drawingCount
+                                : 0;
+                          if (reportedVisibleCount <= 0 || !hasVisibleChartDrawings) {
+                            return;
+                          }
                           closeChartTapMenu();
                           openDrawingQuickActionsSheet();
 
@@ -20019,10 +20210,10 @@ return (
               buyColor={BLUE}
               sellColor={T.trading.sell.primary}
 
-              // On Android with one chart, hide this row while its floating copy above the
-              // keyboard is shown.
-              hideInlineTradeRow={!chartWindows.isSplit && Platform.OS === 'android' && isFloatingFooterTradeRowVisible}
-              showFloatingFooterTradeRow={!chartWindows.isSplit && shouldMountFloatingFooterTradeRow}
+              // On Android/iOS GPU-translate mode, keep the inline row persistently mounted so
+              // there is never a floating-dock unmount/remount or synthetic blur bounce.
+              hideInlineTradeRow={!chartWindows.isSplit && Platform.OS === 'android' && effectiveFloatingFooterTradeRowVisible}
+              showFloatingFooterTradeRow={!chartWindows.isSplit && effectiveMountFloatingFooterTradeRow}
               chartSymbol={chartSymbol}
               chartWindowPaneId={chartWindows.activePane.id}
               displayDecimals={displayDecimals}

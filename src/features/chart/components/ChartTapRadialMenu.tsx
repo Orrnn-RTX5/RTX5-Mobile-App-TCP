@@ -1039,7 +1039,7 @@ function ChartTapRadialMenuComponent({
             and keeps every option synchronized with the measured MT5 curve. */}
         <Animated.View
           accessibilityLabel={timeframeMenuLabel}
-          renderToHardwareTextureAndroid
+          renderToHardwareTextureAndroid={visible}
           style={[
             styles.menuContent,
             {

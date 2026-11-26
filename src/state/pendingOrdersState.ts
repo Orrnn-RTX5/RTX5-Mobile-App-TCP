@@ -169,3 +169,13 @@ export function rollbackPendingOrderRemoval(
     revision: state.revision + 1,
   });
 }
+
+/** Clears session-scoped pending order ledger and tombstones on logout or account switch. */
+export function resetPendingOrdersSessionState(): void {
+  terminalTickets.clear();
+  usePendingOrdersState.setState((state) => ({
+    cacheNamespace: '',
+    orders: EMPTY_PENDING_ORDERS,
+    revision: state.revision + 1,
+  }));
+}

@@ -31,6 +31,7 @@ import {
   type ChartConfigDestination,
 } from './chartConfigDestinationController';
 import { ChartPropertiesScreen } from '../settings/ChartPropertiesScreen';
+import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 
 // The four pages that have a layer, in drawing order.
 const DESTINATION_ORDER: ChartConfigDestination[] = [
@@ -146,40 +147,42 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
               >
                 {/* Pick the page for this layer. Each runs in "hosted" mode: it knows if it is on
                     screen and uses the host's close function as its back action. */}
-                {destination === 'schema-colors' ? (
-                  <ChartPropertiesScreen
-                    hosted
-                    hostedActive={active}
-                    onHostedBack={closeHost}
-                  />
-                ) : null}
+                <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
+                  {destination === 'schema-colors' ? (
+                    <ChartPropertiesScreen
+                      hosted
+                      hostedActive={active}
+                      onHostedBack={closeHost}
+                    />
+                  ) : null}
 
-                {/* Price source page (which price the chart draws). */}
-                {destination === 'price-source' ? (
-                  <ChartPriceSourceScreen
-                    hosted
-                    hostedActive={active}
-                    onHostedBack={closeHost}
-                  />
-                ) : null}
+                  {/* Price source page (which price the chart draws). */}
+                  {destination === 'price-source' ? (
+                    <ChartPriceSourceScreen
+                      hosted
+                      hostedActive={active}
+                      onHostedBack={closeHost}
+                    />
+                  ) : null}
 
-                {/* Open order mode page (Regular, Risk calculator or One-click). */}
-                {destination === 'open-order-mode' ? (
-                  <ChartOpenOrderModeScreen
-                    hosted
-                    hostedActive={active}
-                    onHostedBack={closeHost}
-                  />
-                ) : null}
+                  {/* Open order mode page (Regular, Risk calculator or One-click). */}
+                  {destination === 'open-order-mode' ? (
+                    <ChartOpenOrderModeScreen
+                      hosted
+                      hostedActive={active}
+                      onHostedBack={closeHost}
+                    />
+                  ) : null}
 
-                {/* Price alerts page. */}
-                {destination === 'alerts' ? (
-                  <PriceAlertsScreen
-                    hosted
-                    hostedActive={active}
-                    onHostedBack={closeHost}
-                  />
-                ) : null}
+                  {/* Price alerts page. */}
+                  {destination === 'alerts' ? (
+                    <PriceAlertsScreen
+                      hosted
+                      hostedActive={active}
+                      onHostedBack={closeHost}
+                    />
+                  ) : null}
+                </IosRetainedSlideLayer>
               </View>
             ) : null}
           </View>

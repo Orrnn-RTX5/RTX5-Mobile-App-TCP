@@ -1995,6 +1995,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
         // Pass current theme colours so the modal matches Light or Dark mode.
         T={T}
+        isDark={themeMode === 'dark'}
 
         // Dismiss modal if the user taps Cancel or outside the dialog.
         onCancel={cancelLogout}

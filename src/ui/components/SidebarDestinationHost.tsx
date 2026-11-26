@@ -47,6 +47,7 @@ import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
 
 // Import foreground resume lifecycle hook to re-sync native layer visibility when returning from background.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { IosRetainedSlideLayer } from './IosRetainedSlideLayer';
 
 // Props passed by `SidebarDestinationHost` to each destination adapter's `View`.
 export type SidebarDestinationViewProps = Readonly<{
@@ -147,6 +148,9 @@ type SidebarDestinationLayerProps = Readonly<{
 
   // Ref callback used by the host to store the native `View` handle for imperative `setNativeProps` swaps.
   layerRef: RefCallback<View>;
+
+  // Handler invoked when the user completes an iOS native left-edge swipe back.
+  onIosSwipeBack: () => void;
 }>;
 
 // Memoized full-screen layer wrapping a single sidebar destination view.
@@ -156,6 +160,7 @@ const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
   active,
   visualActive,
   layerRef,
+  onIosSwipeBack,
 }: SidebarDestinationLayerProps) {
   // Extract the adapted destination component.
   const DestinationView = adapter.View;
@@ -189,13 +194,15 @@ const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
       // Stable testID for e2e and unit testing.
       testID={`sidebar-destination-${destination}`}
     >
-      {/* Give visible/active destination layers immediate theme-switch priority, and hidden layers retained priority */}
-      <ThemeModeRenderPriorityContext.Provider
-        value={active || visualActive ? 'immediate' : 'retained'}
-      >
-        {/* Render the destination screen shell, passing `active` to gate heavy body queries/effects */}
-        <DestinationView active={active} />
-      </ThemeModeRenderPriorityContext.Provider>
+      <IosRetainedSlideLayer active={visualActive} onSwipeBack={onIosSwipeBack}>
+        {/* Give visible/active destination layers immediate theme-switch priority, and hidden layers retained priority */}
+        <ThemeModeRenderPriorityContext.Provider
+          value={active || visualActive ? 'immediate' : 'retained'}
+        >
+          {/* Render the destination screen shell, passing `active` to gate heavy body queries/effects */}
+          <DestinationView active={active} />
+        </ThemeModeRenderPriorityContext.Provider>
+      </IosRetainedSlideLayer>
     </View>
   );
 });
@@ -345,6 +352,16 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     return () => subscription.remove();
   }, [controller]);
 
+  const handleIosSwipeBack = useCallback(() => {
+    if (!controller.isVisible()) {
+      return;
+    }
+    if (controller.requestBack()) {
+      return;
+    }
+    controller.hide();
+  }, [controller]);
+
   // If no destination is active or visible and none of the adapters support eager inactive mounting, render nothing.
   if (!activeDestination && !visualDestination) {
     const hasEagerAdapter = SIDEBAR_HOST_DESTINATIONS.some(
@@ -381,6 +398,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
             active={active}
             visualActive={visualActive}
             layerRef={layerRefSetters[destination]}
+            onIosSwipeBack={handleIosSwipeBack}
           />
         );
       })}

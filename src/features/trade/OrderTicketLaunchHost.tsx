@@ -25,12 +25,15 @@
 
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { BackHandler, StyleSheet, type ViewProps } from 'react-native';
+import { BackHandler, Dimensions, Platform, StyleSheet, type ViewProps } from 'react-native';
 import Animated, {
+  Easing,
+  cancelAnimation,
   executeOnUIRuntimeSync,
   makeMutable,
   useAnimatedProps,
   useAnimatedStyle,
+  withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
 import { OrderTicketLaunchShell } from './OrderTicketLaunchShell';
@@ -50,6 +53,7 @@ import { safeRouterBack } from '../../utils/navigation';
 // Global holder so hot-reloads reuse the same native visibility flag instead of allocating duplicates.
 type OrderTicketLaunchHostGlobal = typeof globalThis & {
   __rtx5OrderTicketLaunchVisibility?: SharedValue<number>;
+  __rtx5OrderTicketLaunchTranslateX?: SharedValue<number>;
 };
 
 const hostGlobal = globalThis as OrderTicketLaunchHostGlobal;
@@ -58,22 +62,42 @@ const hostGlobal = globalThis as OrderTicketLaunchHostGlobal;
 const orderTicketLaunchVisibility =
   hostGlobal.__rtx5OrderTicketLaunchVisibility ?? makeMutable(0);
 
+const orderTicketLaunchTranslateX =
+  hostGlobal.__rtx5OrderTicketLaunchTranslateX ?? makeMutable(0);
+
 hostGlobal.__rtx5OrderTicketLaunchVisibility = orderTicketLaunchVisibility;
+hostGlobal.__rtx5OrderTicketLaunchTranslateX = orderTicketLaunchTranslateX;
 
 // Flips overlay visibility synchronously on the native UI thread, with an async fallback if unavailable.
+// On iOS, adds a crisp native UI-thread push slide so opening New Order from an ActionSheet glides smoothly.
 function writeOrderTicketLaunchVisibilityNow(visible: boolean) {
   const nextValue = visible ? 1 : 0;
+  const isIos = Platform.OS === 'ios';
+  const startOffset = isIos && visible
+    ? Math.round(Math.min(Math.max((Dimensions.get('window').width || 390) * 0.28, 84), 160))
+    : 0;
   try {
-    executeOnUIRuntimeSync((value: number) => {
+    executeOnUIRuntimeSync((value: number, iosSlideOffset: number) => {
       'worklet';
+      cancelAnimation(orderTicketLaunchTranslateX);
       orderTicketLaunchVisibility.value = value;
-    })(nextValue);
+      if (value === 1 && iosSlideOffset > 0) {
+        orderTicketLaunchTranslateX.value = iosSlideOffset;
+        orderTicketLaunchTranslateX.value = withTiming(0, {
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+        });
+      } else {
+        orderTicketLaunchTranslateX.value = 0;
+      }
+    })(nextValue, startOffset);
   } catch (error) {
     if (typeof __DEV__ !== 'undefined' && __DEV__) {
       console.log('[OrderTicketLaunch] sync UI write unavailable, using async fallback:', error);
     }
 
     orderTicketLaunchVisibility.value = nextValue;
+    orderTicketLaunchTranslateX.value = 0;
   }
 }
 
@@ -92,7 +116,7 @@ export function OrderTicketLaunchHost() {
     orderTicketLaunchController.getSnapshot,
   );
 
-  // Drives opacity and stacking order directly on the UI thread for zero-frame appearance.
+  // Drives opacity, iOS push slide, and stacking order directly on the UI thread for smooth appearance.
   const animatedStyle = useAnimatedStyle(() => {
     const visible = orderTicketLaunchVisibility.value === 1;
 
@@ -100,6 +124,7 @@ export function OrderTicketLaunchHost() {
       elevation: visible ? 38 : 0,
       opacity: visible ? 1 : 0,
       zIndex: visible ? 38 : 0,
+      transform: [{ translateX: orderTicketLaunchTranslateX.value }],
     };
   });
 

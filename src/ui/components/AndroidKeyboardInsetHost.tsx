@@ -28,9 +28,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
 } from 'react';
-import { Keyboard, Platform, StyleSheet, View } from 'react-native';
+import { Dimensions, Keyboard, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
+  Easing,
   KeyboardState,
   runOnJS,
   type SharedValue,
@@ -39,6 +42,7 @@ import Animated, {
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pauseLiveQuoteSnapshotNotifications } from '../../features/quotes/useLiveQuotes';
@@ -304,31 +308,244 @@ function AndroidKeyboardInsetHostNative({ children }: PropsWithChildren) {
   );
 }
 
+// Matches Apple's native iOS keyboard spring curve (UIViewAnimationCurve(7),
+// ~450 ms settle accounting for ~10 ms RN KeyboardWillShow bridge dispatch)
+// within ~1% across open and close without crawling private UIKit keyboard
+// windows (which can skip cold-start animations and break on iOS 26 UIScene).
+const IOS_KEYBOARD_EASING = Easing.bezier(0.25, 0.92, 0.32, 1);
+const IOS_KEYBOARD_CURVE_DURATION_MS = 450;
+
+/**
+ * Resolves the UI-thread Reanimated duration for an iOS keyboard transition.
+ * Honors instant (0 ms) transitions for hardware keyboards / Reduce Motion,
+ * maps UIKit's `keyboard` curve (curve 7, reported as 250 ms) to its true
+ * ~450 ms spring settle duration, and clamps custom curves cleanly.
+ */
+export function resolveIosKeyboardGlideDurationMs(event?: {
+  duration?: number;
+  easing?: string;
+}): number {
+  const rawDuration = event?.duration;
+  if (typeof rawDuration === 'number' && Number.isFinite(rawDuration)) {
+    if (rawDuration <= 0) {
+      return 0;
+    }
+    if (event?.easing === 'keyboard') {
+      return IOS_KEYBOARD_CURVE_DURATION_MS;
+    }
+    return Math.max(120, Math.min(500, rawDuration));
+  }
+  return IOS_KEYBOARD_CURVE_DURATION_MS;
+}
+
+/**
+ * Computes the visible bottom-docked iOS keyboard height from UIKit `endCoordinates`.
+ * - During `keyboardWillChangeFrame` right before hide, UIKit keeps `height`
+ *   non-zero while placing `screenY` at or below `windowHeight`, so intersecting
+ *   with `windowHeight - screenY` accurately yields 0 on close.
+ * - On iPad (`windowWidth >= 600`), floating keyboards (`width < windowWidth * 0.72`)
+ *   and undocked/split keyboards (`screenY + height < windowHeight - 32`) do not
+ *   anchor to the bottom edge and return 0 so bottom chrome never jumps into thin air.
+ */
+export function resolveIosVisibleKeyboardHeight(
+  endCoordinates?: { height?: number; width?: number; screenY?: number } | null,
+  windowHeight?: number,
+  windowWidth?: number,
+): number {
+  const rawHeight =
+    typeof endCoordinates?.height === 'number' && Number.isFinite(endCoordinates.height)
+      ? Math.max(0, endCoordinates.height)
+      : 0;
+  const rawWidth =
+    typeof endCoordinates?.width === 'number' && Number.isFinite(endCoordinates.width)
+      ? Math.max(0, endCoordinates.width)
+      : 0;
+  const screenY = endCoordinates?.screenY;
+  const hasWindowWidth =
+    typeof windowWidth === 'number' && Number.isFinite(windowWidth) && windowWidth > 0;
+  const isTabletWindow = hasWindowWidth && windowWidth >= 600;
+
+  // iPad Floating Keyboard sits detached over the middle of the screen (typically ~320pt wide).
+  if (isTabletWindow && rawWidth > 0 && rawWidth < windowWidth * 0.72) {
+    return 0;
+  }
+
+  if (
+    typeof screenY === 'number' &&
+    Number.isFinite(screenY) &&
+    typeof windowHeight === 'number' &&
+    Number.isFinite(windowHeight) &&
+    windowHeight > 0
+  ) {
+    // iPad Undocked / Split Keyboard hovers well above the bottom edge of the window.
+    if (isTabletWindow && rawHeight > 0 && screenY + rawHeight < windowHeight - 32) {
+      return 0;
+    }
+
+    const overlap = Math.max(0, windowHeight - screenY);
+    return rawHeight > 0 ? Math.min(rawHeight, overlap) : overlap;
+  }
+  return rawHeight;
+}
+
 function AndroidKeyboardInsetHostIos({ children }: PropsWithChildren) {
+  const insets = useSafeAreaInsets();
+  const bottomInsetShared = useSharedValue(insets.bottom);
+  const keyboardHeight = useSharedValue(0);
+  const chartFooterLotTranslateMode = useSharedValue(0);
+  const chartFooterLotEditorActive = useSharedValue(0);
+  const iosKeyboardOpenRef = useRef(false);
+  const iosKeyboardShowingRef = useRef(false);
+  const iosTargetHeightRef = useRef(0);
+
   useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardWillShow', () => {
-      pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
-    });
-    const didShowSub = Keyboard.addListener('keyboardDidShow', () => {
+    bottomInsetShared.value = insets.bottom;
+  }, [bottomInsetShared, insets.bottom]);
+
+  useEffect(() => {
+    activeAndroidAnimatedKeyboardInsetHosts += 1;
+
+    return () => {
+      activeAndroidAnimatedKeyboardInsetHosts = Math.max(
+        0,
+        activeAndroidAnimatedKeyboardInsetHosts - 1,
+      );
       resumeAndroidKeyboardGlideLiveWork();
-    });
-    const hideSub = Keyboard.addListener('keyboardWillHide', () => {
+    };
+  }, []);
+
+  const lift = useDerivedValue(() => {
+    const rawKeyboardHeight = keyboardHeight.value;
+    const rawBottomInset = bottomInsetShared.value;
+    return rawKeyboardHeight > 0
+      ? Math.max(0, rawKeyboardHeight - Math.max(0, rawBottomInset))
+      : 0;
+  });
+
+  useEffect(() => {
+    const animateIosKeyboardHeight = (
+      targetHeight: number,
+      event?: { duration?: number; easing?: string },
+    ) => {
+      const clampedTarget =
+        Number.isFinite(targetHeight) && targetHeight > 0 ? targetHeight : 0;
+      iosTargetHeightRef.current = clampedTarget;
+      const duration = resolveIosKeyboardGlideDurationMs(event);
+      if (duration <= 0) {
+        cancelAnimation(keyboardHeight);
+        keyboardHeight.value = clampedTarget;
+        return;
+      }
+      keyboardHeight.value = withTiming(clampedTarget, {
+        duration,
+        easing: IOS_KEYBOARD_EASING,
+      });
+    };
+
+    const measureVisibleHeight = (
+      endCoordinates?: { height?: number; width?: number; screenY?: number } | null,
+    ) => {
+      const windowMetrics = Dimensions.get('window');
+      return resolveIosVisibleKeyboardHeight(
+        endCoordinates,
+        windowMetrics.height,
+        windowMetrics.width,
+      );
+    };
+
+    const showSub = Keyboard.addListener('keyboardWillShow', (event) => {
+      // If an unrelated input opened the keyboard while the Chart footer lot
+      // editor is inactive, guarantee Chart footer translate mode stays off.
+      if (chartFooterLotEditorActive.value === 0) {
+        chartFooterLotTranslateMode.value = 0;
+      }
+      iosKeyboardShowingRef.current = true;
+      const nextHeight = measureVisibleHeight(event?.endCoordinates);
       pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
+      animateIosKeyboardHeight(nextHeight, event);
     });
+
+    const changeFrameSub = Keyboard.addListener('keyboardWillChangeFrame', (event) => {
+      // Track mid-open height adjustments too (iPhone 15/16 Pro & iOS 18/26 often emit
+      // keyboardWillShow followed by keyboardWillChangeFrame once InputAccessoryView or
+      // QuickType bar attaches, before keyboardDidShow settles).
+      if (!iosKeyboardOpenRef.current && !iosKeyboardShowingRef.current) {
+        return;
+      }
+      const nextHeight = measureVisibleHeight(event?.endCoordinates);
+      if (Math.abs(nextHeight - iosTargetHeightRef.current) < 1) {
+        return;
+      }
+      pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
+      animateIosKeyboardHeight(nextHeight, event);
+    });
+
+    const didShowSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      iosKeyboardOpenRef.current = true;
+      iosKeyboardShowingRef.current = false;
+      const settledHeight = measureVisibleHeight(event?.endCoordinates);
+      if (Math.abs(settledHeight - iosTargetHeightRef.current) >= 1) {
+        iosTargetHeightRef.current = settledHeight;
+        cancelAnimation(keyboardHeight);
+        keyboardHeight.value = settledHeight;
+      }
+      if (chartFooterLotTranslateMode.value === 1) {
+        notifyAndroidChartFooterLotKeyboardSettled('open');
+      } else {
+        resumeAndroidKeyboardGlideLiveWork();
+      }
+    });
+
+    const hideSub = Keyboard.addListener('keyboardWillHide', (event) => {
+      iosKeyboardShowingRef.current = false;
+      pauseAndroidKeyboardGlideLiveWork(ANDROID_KEYBOARD_GLIDE_LIVE_PAUSE_MS);
+      animateIosKeyboardHeight(0, event);
+    });
+
     const didHideSub = Keyboard.addListener('keyboardDidHide', () => {
-      resumeAndroidKeyboardGlideLiveWork();
+      iosKeyboardOpenRef.current = false;
+      iosKeyboardShowingRef.current = false;
+      iosTargetHeightRef.current = 0;
+      cancelAnimation(keyboardHeight);
+      keyboardHeight.value = 0;
+      if (chartFooterLotTranslateMode.value === 1) {
+        notifyAndroidChartFooterLotKeyboardSettled('closed');
+        if (chartFooterLotEditorActive.value === 0) {
+          chartFooterLotTranslateMode.value = 0;
+        }
+      } else {
+        resumeAndroidKeyboardGlideLiveWork();
+      }
     });
 
     return () => {
       showSub.remove();
+      changeFrameSub.remove();
       didShowSub.remove();
       hideSub.remove();
       didHideSub.remove();
       resumeAndroidKeyboardGlideLiveWork();
     };
-  }, []);
+  }, [chartFooterLotEditorActive, chartFooterLotTranslateMode, keyboardHeight]);
 
-  return <View style={styles.host}>{children}</View>;
+  const contextValue = useMemo<AndroidChartFooterLotKeyboardSync>(
+    () => ({
+      lift,
+      keyboardHeight,
+      chartFooterLotTranslateMode,
+      chartFooterLotEditorActive,
+    }),
+    [chartFooterLotEditorActive, chartFooterLotTranslateMode, keyboardHeight, lift],
+  );
+
+  // Plain `<View>` at the root on iOS (no root `<Animated.View>` wrapper and zero
+  // root paddingBottom mutation) while providing UI-thread keyboard sync context so
+  // the Chart footer lot row glides smoothly at 60/120Hz via pure GPU translateY.
+  return (
+    <AndroidKeyboardAnimationContext.Provider value={contextValue}>
+      <View style={styles.host}>{children}</View>
+    </AndroidKeyboardAnimationContext.Provider>
+  );
 }
 
 export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
@@ -336,9 +553,9 @@ export function AndroidKeyboardInsetHost({ children }: PropsWithChildren) {
     return <>{children}</>;
   }
 
-  // On iOS, avoid mounting Reanimated's `useAnimatedKeyboard()` + root
-  // `<Animated.View>` wrapper (root `paddingBottom` was always 0 on iOS).
-  // Keep lightweight native keyboard-glide live-tick pausing via `Keyboard`.
+  // On iOS, drive UI-thread keyboard sync from native UIKit keyboardWillShow/Hide
+  // notifications with Apple's keyboard curve (no private UIKit view crawling and
+  // no root `<Animated.View>` padding wrapper).
   if (Platform.OS === 'ios') {
     return (
       <AndroidKeyboardInsetHostIos>

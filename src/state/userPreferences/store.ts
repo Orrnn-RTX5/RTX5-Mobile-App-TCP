@@ -1190,6 +1190,7 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
       let persistedStorageValue = authSnapshot.sanitizedStorageValue;
       let runtimeStorageValue = persistedStorageValue;
       let verifiedStartupTenant: ChartPersistenceTenant | null = null;
+      let didFailClosedRewrite = false;
 
       // If the persisted state was logged in with a valid account identity and broker ID, restore or migrate SecureStore credentials.
       if (
@@ -1221,12 +1222,14 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
           // Secure credential restore failed: reset persisted and runtime auth/environment fields to logged-out defaults.
           persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
           runtimeStorageValue = persistedStorageValue;
+          didFailClosedRewrite = true;
         }
       } else {
         // Incomplete session metadata or orphaned legacy tokens: fail closed so partial auth state never hydrates.
         if (authSnapshot.shouldRestoreAuthenticatedSession || authSnapshot.legacyCredentials) {
           persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
           runtimeStorageValue = persistedStorageValue;
+          didFailClosedRewrite = true;
         }
 
         // A SecureStore manifest + credential bundle is the cold-start session
@@ -1264,10 +1267,7 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
       initialRawChartIndicatorRecordsReadPromise = null;
 
       // If legacy secrets were stripped or fail-closed state altered the envelope, overwrite the plain AsyncStorage blob immediately.
-      if (
-        authSnapshot.containedAuthSecrets ||
-        JSON.stringify(persistedStorageValue) !== value
-      ) {
+      if (authSnapshot.containedAuthSecrets || didFailClosedRewrite) {
         try {
           await AsyncStorage.setItem(name, JSON.stringify(persistedStorageValue));
         } catch (rewriteError) {

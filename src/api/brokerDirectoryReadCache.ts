@@ -53,6 +53,17 @@ export function createBrokerDirectoryReadCache<T>(ttlMs: number, now = Date.now)
     return request;
   };
 
-  // Return `read` and `clear` helpers
-  return { read, clear: () => successful.clear() };
+  // Synchronously returns the cached value when present and within TTL, or null if cold/expired
+  const peek = (key: string): T | null => {
+    const cached = successful.get(key);
+    const age = cached ? now() - cached.readAt : Infinity;
+    if (cached && age >= 0 && age < ttlMs) {
+      return cached.value;
+    }
+
+    return null;
+  };
+
+  // Return `read`, `peek`, and `clear` helpers
+  return { read, peek, clear: () => successful.clear() };
 }

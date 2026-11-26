@@ -42,7 +42,7 @@ test('auxiliary pane is session-keyed and hidden-screen work is gated', () => {
   assert.doesNotMatch(source, /scopeKey[^\n]*symbol|scopeKey[^\n]*paneId|normalizeSymbol\(props\.symbol\)/);
   assert.match(source, /useExecutableQuote\([\s\S]*symbol,[\s\S]*isScreenFocused/);
   assert.match(source, /useInstrumentMeta\(symbol, isScreenFocused\)/);
-  assert.match(source, /\{isScreenFocused \? \([\s\S]*<LiveChartPreviewNative/);
+  assert.match(source, /\{isRouteFocused && !schemaColorsOverlayVisible \? \([\s\S]*<LiveChartPreviewNative/);
   assert.match(source, /manageQuoteSubscription=\{false\}/);
   assert.match(source, /root:\s*\{[\s\S]*borderWidth: 1\.5/);
   assert.doesNotMatch(source, /activeRoot/);

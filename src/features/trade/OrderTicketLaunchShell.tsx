@@ -32,6 +32,12 @@ import { hasDisplayableLiveQuotePrice } from '../quotes/liveQuoteSnapshot';
 import { useLiveQuoteSnapshot } from '../quotes/useLiveQuotes';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
+// The iPhone look of this preview (a still copy of the iOS New Order screen).
+import { OrderTicketIosLaunchPreview } from './OrderTicketIosLayout';
+
+// True on iPhone: the preview is then the still copy of the iOS New Order screen.
+const ORDER_TICKET_SHELL_IOS_LOOK = Platform.OS === 'ios';
+
 // Props controlling which symbol to display, Back handling, and whether live ticks repaint.
 type OrderTicketLaunchShellProps = Readonly<{
   symbol: string;
@@ -77,6 +83,29 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
   const spreadText = displayable && typeof liveQuote?.spread === 'number'
     ? parseFloat(Number(liveQuote.spread).toFixed(1)).toString()
     : '--';
+
+  // iPhone look: the real New Order screen has a different layout on iOS (OrderTicketIosLayout.tsx),
+  // so the preview shown before it must look the same, or the screen would jump when the real one
+  // takes over. Only the Back button works here, as on Android.
+  if (ORDER_TICKET_SHELL_IOS_LOOK) {
+    return (
+      <View style={[styles.root, { paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
+        <OrderTicketIosLaunchPreview
+          T={T}
+          isDark={isDark}
+          t={t}
+          topInset={insets.top}
+          symbol={normalizedSymbol}
+          volumeLabel={volumeLabel}
+          bid={displayable && typeof liveQuote?.bid === 'number' ? liveQuote.bid : 0}
+          ask={displayable && typeof liveQuote?.ask === 'number' ? liveQuote.ask : 0}
+          active={active}
+          onBack={onBack}
+          backLatencyLabel={backLatencyLabel}
+        />
+      </View>
+    );
+  }
 
   // Render the look-alike Order Ticket layout so the handoff to the real ticket looks seamless:
   // 1. Header with interactive Back button and symbol name

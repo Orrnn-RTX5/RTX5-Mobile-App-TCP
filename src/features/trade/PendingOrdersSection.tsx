@@ -37,7 +37,7 @@ import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
 import { useLiveQuoteSnapshot, useLiveQuoteSubscription } from '../quotes/useLiveQuotes';
 import { useTheme } from '../../ui/theme/useTheme';
 import { FastPressable } from '../../ui/components/FastPressable';
-import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme';
+import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS } from '../../ui/theme';
 import { useUIState, type ActionSheetConfig } from '../../state/uiState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { runImmediateAction } from '../../utils/actionLatency';
@@ -46,6 +46,9 @@ import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCu
 import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from './pendingBulkCancel';
 import { cancelBulkPendingOrdersImmediately } from './pendingBulkFlow';
 import { useTranslation } from '../../i18n/useTranslation';
+
+// iOS-only SF Pro typography refinement for pending order rows (Android keeps its exact styles).
+const PENDING_IOS_TYPOGRAPHY = Platform.OS === 'ios';
 
 // Formats a symbol string into clean uppercase display format (e.g. "EUR/USD" -> "EURUSD").
 function formatPendingSymbol(symbol: string): string {
@@ -159,21 +162,21 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
         {/* Left Column: shares one clean vertical left edge like Open Position cards. */}
         <View style={styles.leftCol}>
           {/* Line 1: Ticket ID (#ticket). */}
-          <Text style={[styles.ticket, { color: T.textMuted }]} selectable={false} numberOfLines={1}>
+          <Text style={[styles.ticket, PENDING_IOS_TYPOGRAPHY && styles.ticketIos, { color: T.textMuted }]} selectable={false} numberOfLines={1}>
             #{order.ticket}
           </Text>
 
           {/* Line 2: Instrument Symbol + Colored Order Type Badge (e.g. "buy limit") + Lot Volume. */}
           <View style={styles.symbolLine}>
-            <Text style={[styles.symbol, { color: T.text }]} numberOfLines={1}>
+            <Text style={[styles.symbol, PENDING_IOS_TYPOGRAPHY && styles.symbolIos, { color: T.text }]} numberOfLines={1}>
               {formatPendingSymbol(order.symbol)}
             </Text>
             <View style={[styles.sideBadge, { backgroundColor: sideBadgeBg }]}>
-              <Text style={[styles.sideText, { color: sideColor }]}>
+              <Text style={[styles.sideText, PENDING_IOS_TYPOGRAPHY && styles.sideTextIos, { color: sideColor }]}>
                 {t(order.type.replace(/_/g, ' '))}
               </Text>
             </View>
-            <Text style={[styles.volume, { color: T.textMuted }]} numberOfLines={1}>
+            <Text style={[styles.volume, PENDING_IOS_TYPOGRAPHY && styles.volumeIos, { color: T.textMuted }]} numberOfLines={1}>
               {formatPendingVolume(order.volume)} {t('lots')}
             </Text>
           </View>
@@ -182,18 +185,18 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
           <View style={styles.priceProgressionRow}>
             <Text
               numberOfLines={1}
-              style={[styles.orderPriceText, { color: T.text }]}
+              style={[styles.orderPriceText, PENDING_IOS_TYPOGRAPHY && styles.orderPriceTextIos, { color: T.text }]}
             >
               {formatPendingPrice(order.price)}
             </Text>
-            <Ionicons name="arrow-forward-outline" size={13} color={T.textMuted} style={styles.priceArrow} />
+            <Ionicons name="arrow-forward-outline" size={PENDING_IOS_TYPOGRAPHY ? 12 : 13} color={T.textMuted} style={styles.priceArrow} />
             <Text
               numberOfLines={1}
-              style={[styles.livePriceText, { color: T.textSub }]}
+              style={[styles.livePriceText, PENDING_IOS_TYPOGRAPHY && styles.livePriceTextIos, { color: T.textSub }]}
             >
               {formatPendingPrice(liveMarketPrice)}
             </Text>
-            <Text style={[styles.marketSideHint, { color: T.textMuted }]}>
+            <Text style={[styles.marketSideHint, PENDING_IOS_TYPOGRAPHY && styles.marketSideHintIos, { color: T.textMuted }]}>
               ({t(isBuy ? 'Ask' : 'Bid')})
             </Text>
           </View>
@@ -211,12 +214,12 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
             ]}
           >
             <View style={[styles.statusDot, { backgroundColor: pendingColor }]} />
-            <Text style={[styles.statusText, { color: pendingColor }]}>{t('Pending')}</Text>
+            <Text style={[styles.statusText, PENDING_IOS_TYPOGRAPHY && styles.statusTextIos, { color: pendingColor }]}>{t('Pending')}</Text>
           </View>
 
           <View style={styles.expiryRightRow}>
             <Ionicons name="time-outline" size={12} color={T.textMuted} />
-            <Text style={[styles.expiryText, { color: T.textMuted }]} numberOfLines={1}>
+            <Text style={[styles.expiryText, PENDING_IOS_TYPOGRAPHY && styles.expiryTextIos, { color: T.textMuted }]} numberOfLines={1}>
               {expiry}
             </Text>
             <Ionicons name="chevron-forward" size={14} color={T.textMuted} />
@@ -228,11 +231,12 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
       <View style={[styles.protectionStrip, { borderTopColor: dividerColor }]}>
         {/* Stop Loss Cell */}
         <View style={styles.protectionCell}>
-          <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('SL')}</Text>
+          <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('SL')}</Text>
           <Text
             numberOfLines={1}
             style={[
               styles.detailValue,
+              PENDING_IOS_TYPOGRAPHY && styles.detailValueIos,
               { color: hasSl ? (T.down ?? '#EF4444') : T.textSub },
             ]}
           >
@@ -242,11 +246,12 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
 
         {/* Take Profit Cell */}
         <View style={[styles.protectionCell, !hasStopLimit && styles.protectionCellRight]}>
-          <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('TP')}</Text>
+          <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('TP')}</Text>
           <Text
             numberOfLines={1}
             style={[
               styles.detailValue,
+              PENDING_IOS_TYPOGRAPHY && styles.detailValueIos,
               { color: hasTp ? (T.up ?? '#10B981') : T.textSub },
             ]}
           >
@@ -257,8 +262,8 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
         {/* Optional Stop-Limit Trigger Price Cell (only shown for buy_stop_limit / sell_stop_limit orders) */}
         {hasStopLimit ? (
           <View style={[styles.protectionCell, styles.protectionCellRight]}>
-            <Text style={[styles.detailLabel, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
-            <Text numberOfLines={1} style={[styles.detailValue, { color: T.text }]}>
+            <Text style={[styles.detailLabel, PENDING_IOS_TYPOGRAPHY && styles.detailLabelIos, { color: T.textMuted }]}>{t('Stop Limit')}</Text>
+            <Text numberOfLines={1} style={[styles.detailValue, PENDING_IOS_TYPOGRAPHY && styles.detailValueIos, { color: T.text }]}>
               {formatPendingPrice(order.priceLimit)}
             </Text>
           </View>
@@ -612,6 +617,79 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
+  },
+
+  // iOS-only SF Pro typography refinements for Pending Order rows (Android never applies these).
+  ticketIos: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  symbolIos: {
+    fontSize: FONT_SIZE.lg,
+    lineHeight: 20,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+  },
+  sideTextIos: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.normal,
+  },
+  volumeIos: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  orderPriceTextIos: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  livePriceTextIos: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  marketSideHintIos: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.regular,
+  },
+  statusTextIos: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.badge,
+  },
+  expiryTextIos: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  detailLabelIos: {
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.caps,
+  },
+  detailValueIos: {
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
   },
 
   // Error retry banner when pending orders fail to load.

@@ -457,20 +457,20 @@ export function ChartFooterLotPicker({
         onPress={onClose}
       />
 
-      {/* The card, placed just above the Buy / Sell bar, at most 228 wide and 384 high. */}
+      {/* The card, placed just above the Buy / Sell bar, wide enough for 4 quick buttons (+0.01, +0.1, +0.5, +1). */}
       <View
         style={[
           styles.footerLotPickerCard,
           styles.footerLotPickerCardVertical,
           {
             bottom: bottomOffset,
-            width: Math.min(availableWidth, 228),
+            width: Math.min(availableWidth, 260),
             maxHeight: Math.min(availableHeight, 384),
           },
         ]}
       >
         <View style={styles.footerLotPickerVerticalBody}>
-          {/* Left column: quick buttons. */}
+          {/* Top row: positive quick-jump range buttons (+0.01, +0.1, +0.5, +1). */}
           <View style={styles.footerLotPickerQuickRail}>
             {quickAdjustments.map((option) => {
               // In arrow mode, highlight the chosen quick button.
@@ -493,7 +493,10 @@ export function ChartFooterLotPicker({
                   }}
                   hitSlop={6}
                 >
-                  <Text style={[styles.footerLotPickerQuickText, active && styles.footerLotPickerQuickTextActive]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.footerLotPickerQuickText, active && styles.footerLotPickerQuickTextActive]}
+                  >
                     {option.label}
                   </Text>
                 </Pressable>

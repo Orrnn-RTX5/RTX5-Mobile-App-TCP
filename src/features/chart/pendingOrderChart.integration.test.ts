@@ -54,9 +54,12 @@ test('placed orders render dashed ticket labels with a scoped edit action and di
 
   // Find the entry line of the new order by its ticket number.
   const entry = lines.find(line => line.id === `order-entry-${result.ticket}`)!;
-  assert.equal(entry.lineStyle, CHART_LINE_STYLE.Dashed);
+  const stopLimit = lines.find(line => line.id === `order-stop-limit-${result.ticket}`)!;
+  assert.equal(entry.lineStyle, CHART_LINE_STYLE.Dotted);
+  assert.equal(stopLimit.lineStyle, CHART_LINE_STYLE.Dotted);
   assert.match(entry.title, new RegExp(`#${result.ticket} BUY STOP LIMIT 0.01 @ 110`));
   assert.deepEqual({ ...entry.pendingOrderControl }, { ...scope, ticket: Number(result.ticket) });
+  assert.deepEqual({ ...stopLimit.pendingOrderControl }, { ...scope, ticket: Number(result.ticket) });
 
   // One line each for SL, limit price, TP and stop price.
   assert.deepEqual(lines.map(line => line.price).sort((a, b) => a - b), [99, 100, 101, 110]);

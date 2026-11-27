@@ -572,8 +572,8 @@ test('pending chart CTA gates the retained submission flow independently from pr
 
   assertSourceContains(
     handlerSource,
-    /snapTradeSheet\('collapsed'\)/,
-    'pending CTA must expose chart-side draggable levels after submission',
+    /snapTradeSheet\('hidden', true\)/,
+    'pending CTA must hide the draft sheet after submission so no duplicate draft line remains on the chart',
   );
 
   if (/Pending Order Preview|Chart-side pending submission is still preview-only in this build|Alert\.alert/.test(handlerSource)) {

@@ -88,14 +88,15 @@ test('settings screens gate connected account UI behind authenticated session st
   assert.match(settingsSource, /hasAuthenticatedAccountSession\(isLoggedIn, accountDetails\)/);
   assert.match(accountsSource, /hasAuthenticatedAccountSession\(isLoggedIn, accountDetails\)/);
 
-  // Cut out the part of the Settings screen that draws the account card:
-  // from "{isAccountConnected ? (" up to the metrics row.
+  // Cut out the part of the Settings screen that draws the account profile header:
+  // from "{isAccountConnected ? (" up to the divider below it inside Card 1.
   const settingsCardStart = settingsSource.indexOf('{isAccountConnected ? (');
-  const settingsCardEnd = settingsSource.indexOf('<View style={styles.metricsRow}', settingsCardStart);
+  const settingsCardEnd = settingsSource.indexOf('styles.accountHeaderDivider', settingsCardStart);
   const settingsCardBlock = settingsSource.slice(settingsCardStart, settingsCardEnd);
 
-  // That starting text must exist in the file.
+  // Both boundary markers must exist in the file.
   assert.notEqual(settingsCardStart, -1);
+  assert.notEqual(settingsCardEnd, -1);
 
   // The card must have the tap label that opens the Accounts screen.
   assert.match(settingsCardBlock, /latencyLabel="settings\.accounts\.open"/);

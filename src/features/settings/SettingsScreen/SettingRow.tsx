@@ -2,9 +2,11 @@
 // FILE: src/features/settings/SettingsScreen/SettingRow.tsx
 //
 // WHAT THIS FILE DOES (in simple words):
-// Renders one reusable row inside SettingsScreen: a tinted left icon square,
+// Renders one reusable inset-grouped row inside SettingsScreen: a refined
+// translucent-tinted squircle icon tile with a hairline border and crisp glyph
+// on the left (or a custom icon tile such as the Charts glyph or RTX5 logo),
 // a title with an optional subtitle, and on the right either a custom control
-// (such as a toggle switch) or an optional notification badge + chevron arrow.
+// (such as a toggle switch) or an optional notification badge + disclosure chevron.
 // =============================================================================
 
 import React from 'react';
@@ -18,15 +20,20 @@ import type { SettingsStyles } from './styles';
 const SETTINGS_ROW_PRESS_RETENTION_OFFSET = { top: 8, bottom: 8, left: 18, right: 18 } as const;
 
 /**
- * A reusable UI list row component used across the settings screens to display individual configurable options.
+ * A reusable UI list row component used across the settings screen to display
+ * individual configurable options inside rounded inset-grouped cards.
  */
 export const SettingRow = React.memo(function SettingRow({
   icon,
+  iconElement,
   color,
+  iconBg,
+  iconBorderColor,
   title,
   sub,
   badge,
   rightElement,
+  chevronColor,
   onPress,
   onPressIn,
   onTouchStart,
@@ -35,12 +42,16 @@ export const SettingRow = React.memo(function SettingRow({
   T,
   styles,
 }: {
-  icon: any;
+  icon?: any;
+  iconElement?: React.ReactNode;
   color: string;
+  iconBg?: string;
+  iconBorderColor?: string;
   title: string;
   sub?: string;
   badge?: string;
   rightElement?: React.ReactNode;
+  chevronColor?: string;
   onPress?: () => void;
   onPressIn?: () => void;
   onTouchStart?: () => void;
@@ -49,6 +60,8 @@ export const SettingRow = React.memo(function SettingRow({
   T: ThemeColors;
   styles: SettingsStyles;
 }) {
+  const resolvedChevronColor = chevronColor ?? T.textMuted;
+
   return (
     <FastPressable
       style={({ pressed }) => [
@@ -66,27 +79,41 @@ export const SettingRow = React.memo(function SettingRow({
       android_ripple={rightElement ? undefined : { color: `${color}24` }}
       accessibilityRole={onPress ? 'button' : undefined}
     >
-      {/* Leading tinted icon badge */}
-      <View style={[styles.iconBox, { backgroundColor: `${color}1A` }, styles.iconBoxTint]}>
-        <Ionicons name={icon} size={20} color={color} />
-      </View>
+      {/* Leading institutional tinted squircle icon tile (or custom badge element) */}
+      {iconElement ? (
+        <View style={[styles.iconBoxCustom, iconBg ? { backgroundColor: iconBg } : null, iconBorderColor ? { borderColor: iconBorderColor } : null]}>
+          {iconElement}
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.iconBox,
+            {
+              backgroundColor: iconBg ?? `${color}1A`,
+              borderColor: iconBorderColor ?? `${color}2E`,
+            },
+          ]}
+        >
+          <Ionicons name={icon} size={19} color={color} />
+        </View>
+      )}
 
       {/* Primary option title and optional secondary description */}
       <View style={styles.rowTextWrap}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        {sub && <Text style={styles.rowSub}>{sub}</Text>}
+        <Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
+        {sub ? <Text style={styles.rowSub} numberOfLines={1}>{sub}</Text> : null}
       </View>
 
       {/* Trailing area: either a custom right control (like a Switch) or a badge + chevron arrow */}
       <View style={styles.rowRight}>
         {rightElement ? rightElement : (
           <>
-            {badge && (
+            {badge ? (
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{badge}</Text>
               </View>
-            )}
-            <Ionicons name="chevron-forward" size={16} color={T.textMuted} />
+            ) : null}
+            <Ionicons name="chevron-forward" size={16} color={resolvedChevronColor} />
           </>
         )}
       </View>

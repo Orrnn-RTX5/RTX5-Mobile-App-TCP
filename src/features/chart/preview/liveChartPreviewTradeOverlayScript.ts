@@ -225,12 +225,14 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
           label._rtx5SplitMode = true;
         }
         var isOpenPositionValue = isPreviewOpenPositionLine(item);
+        var isPendingEntryValue = typeof item.id === 'string' && (item.id.indexOf('order-entry-') === 0 || item.id.indexOf('order-stop-limit-') === 0);
+        var separatorText = isPendingEntryValue ? ' ' : ', ';
         var sideColor = item.labelSideColor || item.color;
         var valueColor = item.labelValueColor || item.color;
         var spanBg = isOpenPositionValue ? chartBackground : 'transparent';
         if (side._rtx5Text !== item.labelSideText) { side._rtx5Text = item.labelSideText; side.textContent = item.labelSideText; }
         if (side._rtx5Color !== sideColor) { side._rtx5Color = sideColor; side.style.color = sideColor; }
-        if (separator._rtx5Text !== ', ') { separator._rtx5Text = ', '; separator.textContent = ', '; }
+        if (separator._rtx5Text !== separatorText) { separator._rtx5Text = separatorText; separator.textContent = separatorText; }
         if (separator._rtx5Color !== sideColor) { separator._rtx5Color = sideColor; separator.style.color = sideColor; }
         if (value._rtx5Text !== item.labelValueText) { value._rtx5Text = item.labelValueText; value.textContent = item.labelValueText; }
         if (value._rtx5Color !== valueColor) { value._rtx5Color = valueColor; value.style.color = valueColor; }

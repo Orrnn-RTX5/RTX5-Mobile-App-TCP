@@ -1,0 +1,355 @@
+// =============================================================================
+// FILE: tests/ios/iosPlainScreensAndOrderTicket.test.ts
+//
+// WHAT THIS FILE TESTS:
+//   The iPhone-only looks added for the Trade, Quotes, History and New Order
+//   screens, and that Android keeps its own layout in every one of them.
+//   1. Trade: floating profit/loss in the top bar with a "+" button, plain rows,
+//      and still only one live-account subscription.
+//   2. Quotes: rows without a card surface.
+//   3. History: no card surfaces, and the record types as one option row.
+//   4. New Order: the iOS layout is fed by the same handlers as Android, and
+//      its big price is cut the MT5 way.
+// =============================================================================
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import ts from 'typescript';
+
+const readSource = (relativePath: string) =>
+  readFileSync(resolve(process.cwd(), relativePath), 'utf8');
+
+test('Trade screen: iPhone shows floating P/L and "+" in the top bar; Android keeps its header and cards', () => {
+  const screen = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
+  const summary = readSource('src/features/trade/TradeScreen/SummaryHeader.tsx');
+  const ios = readSource('src/features/trade/TradeScreen/TradeIosLayout.tsx');
+  const row = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
+
+  // One switch, true on iOS only.
+  assert.match(screen, /const TRADE_IOS_PLAIN_LAYOUT = Platform\.OS === 'ios';/);
+
+  // iOS gets its own top bar; the Android header is untouched in the other branch.
+  assert.match(
+    screen,
+    /\{TRADE_IOS_PLAIN_LAYOUT \? \(\s*<TradeIosTopBar active=\{isScreenFocused\} onNewOrder=\{handleIosNewOrderPress\} \/>\s*\) : \(\s*<AppHeader title=\{t\('Trade'\)\} noBorder \/>\s*\)\}/,
+  );
+
+  // The plain look turns the pinned card off and reaches both halves of the summary and the rows.
+  assert.match(screen, /const iosStickyHeroEnabled = isIosStickyHero && !TRADE_IOS_PLAIN_LAYOUT;/);
+  assert.match(screen, /<TradeSummaryDetailsHeader[\s\S]*iosPlain=\{TRADE_IOS_PLAIN_LAYOUT\}/);
+  assert.match(screen, /<TradeSummaryHeader[\s\S]*iosPlain=\{TRADE_IOS_PLAIN_LAYOUT\}/);
+  assert.match(screen, /plain=\{TRADE_IOS_PLAIN_LAYOUT\}/);
+
+  // The top bar reads a small store that the single live subscription writes to.
+  assert.equal(summary.match(/useTradeLiveAccountSummary\(\{/g)?.length, 1);
+  assert.match(summary, /if \(!iosPlain\) return;\s*publishTradeIosHeadline\(\{/);
+  assert.match(summary, /if \(iosPlain\) \{\s*return \(\s*<TradeIosSummaryDetails/);
+  assert.match(ios, /useSyncExternalStore\(subscribeTradeIosHeadline, getTradeIosHeadline, getTradeIosHeadline\)/);
+  assert.doesNotMatch(ios, /useTradeLiveAccountSummary/);
+
+  // With no open trade the title is the screen name, never a 0.00 readout.
+  assert.match(ios, /headline\.hasOpenPositions\s*\? `\$\{fmt\.pnlPrecise\(floating\)\} \$\{headline\.currency \|\| 'USD'\}`\s*: t\('Trade'\)/);
+
+  // "+" runs the same guards as the "Trade" action of a position before opening the ticket.
+  const open = ios.slice(ios.indexOf('export function openTradeIosNewOrder'), ios.indexOf('// Top bar'));
+  assert.ok(open.indexOf('requestOrrnnDemoTradeAuth') < open.indexOf('router.navigate('));
+  assert.ok(open.indexOf('blockInvestorTradeAction') < open.indexOf('router.navigate('));
+  assert.match(open, /pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'trade' \}/);
+
+  // The row's plain look is opt-in and part of its memo check.
+  assert.match(row, /plain && styles\.rowPlain/);
+  assert.match(row, /prev\.plain === next\.plain &&/);
+  assert.match(row, /formatLivePositionPnl\(displayPnl\)/);
+});
+
+test('Quotes screen: iPhone rows have no card surface; Android keeps the themed card', () => {
+  const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
+
+  assert.match(quotes, /const QUOTES_IOS_PLAIN_ROWS = Platform\.OS === 'ios';/);
+  assert.match(
+    quotes,
+    /const animatedCardBackground: AnimatedColorValue = QUOTES_IOS_PLAIN_ROWS\s*\? 'transparent'\s*: themedCardBackground;/,
+  );
+
+  // Every row variant (loading, no price yet, live, edit) drops the border and rounding.
+  assert.equal(quotes.match(/QUOTES_IOS_PLAIN_ROWS && sc\.cardPlain/g)?.length, 4);
+  assert.match(quotes, /cardPlain: \{[\s\S]*borderRadius: 0,[\s\S]*borderWidth: 0,/);
+});
+
+test('History screen: iPhone has no card surfaces and the date filter is the icon in the top bar', () => {
+  const history = readSource('src/features/history/HistoryScreen.tsx');
+  const actions = readSource('src/features/history/HistoryIosHeaderActions.tsx');
+  const header = readSource('src/ui/components/AppHeader.tsx');
+
+  assert.match(history, /const HISTORY_IOS_PLAIN = Platform\.OS === 'ios';/);
+
+  // iOS: the title bar carries the History filter. Android: the plain title.
+  assert.match(
+    history,
+    /\{HISTORY_IOS_PLAIN \? \(\s*<AppHeader\s*title=\{t\('History'\)\}\s*noBorder\s*sideSlotWidth=\{HISTORY_IOS_HEADER_ACTIONS_WIDTH\}\s*rightActions=\{\s*<HistoryIosHeaderActions[\s\S]*?\) : \(\s*<AppHeader title=\{t\('History'\)\} noBorder \/>\s*\)\}/,
+  );
+  const usage = history.slice(history.indexOf('<HistoryIosHeaderActions'), history.indexOf('{historyBodyContent}'));
+  assert.match(usage, /onFilter=\{openHistoryFilter\}/);
+  assert.doesNotMatch(usage, /onSort|sortLabel|onPickType|openHistoryIosTypeSheet/);
+
+  // The date filter is the only title-bar icon. Sort By is the "..." on the list band.
+  assert.equal(actions.indexOf('onPress={onSort}'), -1);
+  assert.ok(actions.includes('onPress={onFilter}'), 'the date filter icon must stay');
+  assert.equal(actions.match(/accessibilityRole="button"/g)?.length, 1);
+  assert.match(actions, /export const HISTORY_IOS_HEADER_ACTIONS_WIDTH = BUTTON_SIZE;/);
+  assert.doesNotMatch(actions, /swap-vertical|onPickType|list-outline|history\.recordType\.open/);
+
+  // Orders, Positions and Deals are choices in the Sort By sheet. There is no Trade Records sheet.
+  assert.match(history, /const HISTORY_IOS_TABS: Tab\[\] = \['Orders', 'Positions', 'Deals'\];/);
+  const sortSheet = history.slice(
+    history.indexOf('const historySortSheetConfig = useMemo'),
+    history.indexOf('const openHistorySortSheet = useCallback'),
+  );
+  assert.match(sortSheet, /HISTORY_IOS_TABS\.map\(\(option\) => \(\{\s*label: t\(option\),\s*selected: option === tab,\s*onPress: \(\) => startTransition\(\(\) => setTab\(option\)\),/);
+  assert.match(sortSheet, /SORT_OPTIONS\.map/);
+  assert.doesNotMatch(history, /historyIosTypeSheetConfig|history\.recordTypeSheet\.open/);
+
+  // The in-list controls row (sort, four tabs, filter) is Android only, and unchanged there.
+  assert.match(history, /\{HISTORY_IOS_PLAIN \? null : \(\s*<View style=\{styles\.topControlsRow\}>/);
+  assert.match(history, /<View style=\{styles\.segment\}>\s*\{TABS\.map\(\(item\) => \(/);
+  assert.match(history, /const TABS: Tab\[\] = \['Orders', 'Positions', 'Deals', 'Deals & Orders'\];/);
+  assert.match(history, /latencyLabel=\{`history\.tab\.\$\{item\}`\}/);
+  assert.doesNotMatch(history, /IosOptionSelector/);
+
+  // iPhone shows the Trade "Positions" band (the chosen record name and "..."). Android keeps
+  // the Trade Records title.
+  const listHeader = history.slice(
+    history.indexOf('const HistoryListHeader = memo('),
+    history.indexOf('const HistoryItemRow = memo('),
+  );
+  assert.match(listHeader, /\{HISTORY_IOS_PLAIN \? \(\s*<View style=\{\[historyIosStyles\.recordBand/);
+  assert.match(listHeader, /ellipsis-horizontal/);
+  assert.match(listHeader, /\{t\(tab\)\}/);
+  assert.match(listHeader, /\) : \(\s*<View style=\{\[styles\.sectionHeader/);
+  assert.match(listHeader, /t\('Trade Records'\)/);
+  assert.doesNotMatch(listHeader, /HISTORY_IOS_PLAIN \? t\(tab\)/);
+
+  // The "Account Summary" title is hidden on iOS through its style; its markup is untouched.
+  assert.match(history, /accountSummaryHeading: \{ \.\.\.StyleSheet\.flatten\(styles\.accountSummaryHeading\), display: 'none' \},/);
+  assert.match(history, /<View pointerEvents="none">\s*<Text style=\{styles\.accountSummaryHeading\}>\{t\('Account Summary'\)\}<\/Text>/);
+
+  // The top bar only widens its side slots when a screen asks for it.
+  assert.match(header, /const actionSlotWidth = sideSlotWidth \?\? \(rightActions && availableWidth < 360 \? 76 : HEADER_ACTION_SLOT_WIDTH\);/);
+
+  // The card shells are made see-through for iOS only, and the rows too.
+  assert.match(history, /if \(!HISTORY_IOS_PLAIN\) return styles;/);
+  assert.match(history, /withHistoryIosPlainSurfaces\(makeStyles\(listT, listIsDark\)\)/);
+  assert.match(history, /HISTORY_IOS_PLAIN && rStyles\.rowCardPlain/);
+  assert.match(history, /HISTORY_IOS_PLAIN && cpStyles\.rowPlain/);
+
+  // No line is drawn between the trades in the iPhone look.
+  const generalRowPlain = history.slice(history.indexOf('rowCardPlain: {'), history.indexOf('cardShadowLight:'));
+  const closedRowStart = history.indexOf('rowPlain: {');
+  const closedRowPlain = history.slice(closedRowStart, history.indexOf('shadowLight:', closedRowStart));
+  assert.ok(generalRowPlain.length > 0 && closedRowPlain.length > 0, 'plain row styles not found');
+  assert.doesNotMatch(generalRowPlain + closedRowPlain, /borderBottomWidth|borderTopWidth|hairlineWidth/);
+});
+
+test('History screen: iPhone lists the account details vertically; Android keeps the grid', () => {
+  const history = readSource('src/features/history/HistoryScreen.tsx');
+  const details = readSource('src/features/history/HistoryIosDetails.tsx');
+
+  // iOS draws the list, and only iOS; the grid is the other branch.
+  assert.match(history, /\{HISTORY_IOS_PLAIN && historySummaryDetailsVisible \? \(\s*<HistoryIosDetailsList/);
+  assert.match(
+    history,
+    /\{!HISTORY_IOS_PLAIN && historySummaryDetailsVisible \? \(\s*<View\s*style=\{\[\s*styles\.summaryDetailsCard,/,
+  );
+
+  // The list gets the same values as the grid.
+  const usage = history.slice(history.indexOf('<HistoryIosDetailsList'), history.indexOf('{/* Summary details grid'));
+  for (const prop of [
+    'accountLogin={accountLoginStr}',
+    'deposit={deposit}',
+    'closedPnl={totalClosedPnl}',
+    'closedCommission={closedCommission}',
+  ]) {
+    assert.ok(usage.includes(prop), `missing ${prop}`);
+  }
+  assert.doesNotMatch(usage, /onOpenFilter|rangeLabel/);
+
+  // Every detail has its own line. Range is only the summary line under this list.
+  for (const label of ['Account ID', 'Deposit', 'Closed P/L', 'Commission']) {
+    assert.ok(details.includes(`t('${label}')`), `${label} line missing`);
+  }
+  assert.doesNotMatch(details, /t\('Symbol'\)|t\('Swap'\)|t\('Range'\)/);
+  assert.match(details, /value=\{fmt\.int\(deposit\)\}/);
+  assert.match(details, /value=\{fmt\.pnl\(closedPnl\)\}[\s\S]*valueColor=\{closedPnl >= 0 \? T\.up : T\.down\}/);
+  assert.doesNotMatch(details, /onPress|FastPressable|onOpenFilter/);
+
+  // A plain list: no card and no dividing lines.
+  assert.doesNotMatch(details, /borderWidth|borderBottomWidth|borderTopWidth|hairlineWidth|backgroundColor/);
+});
+
+test('History screen: iPhone rows drop the FILLED / CLOSED tag and the "Close #number" comment', () => {
+  const history = readSource('src/features/history/HistoryScreen.tsx');
+
+  // Both row kinds ask the helpers; nothing decides from the raw fields any more.
+  assert.match(history, /\{shouldShowHistoryStatus\(item\.status\) \? \(/);
+  assert.equal(history.match(/\{shouldShowHistoryNote\(item\.note\) \? \(/g)?.length, 2);
+  assert.doesNotMatch(history, /\{item\.status \? \(|\{item\.note \? \(/);
+
+  // Run the real helper text for each platform, without loading React Native.
+  const start = history.indexOf('const HISTORY_IOS_HIDDEN_STATUSES');
+  const end = history.indexOf('const SORT_OPTIONS');
+  assert.ok(start >= 0 && end > start, 'History row helpers not found');
+  const code = ts.transpileModule(history.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const load = (ios: boolean) => new Function(
+    'HISTORY_IOS_PLAIN',
+    `${code}; return { shouldShowHistoryStatus, shouldShowHistoryNote };`,
+  )(ios) as {
+    shouldShowHistoryStatus: (status?: string) => boolean;
+    shouldShowHistoryNote: (note?: string) => boolean;
+  };
+
+  const iphone = load(true);
+
+  // The normal outcomes lose their tag; a failed or unfinished order keeps it.
+  for (const status of ['filled', 'FILLED', 'closed', ' Closed ']) {
+    assert.equal(iphone.shouldShowHistoryStatus(status), false, `${status} tag must be hidden`);
+  }
+  for (const status of ['canceled', 'cancelled', 'rejected', 'expired', 'partial']) {
+    assert.equal(iphone.shouldShowHistoryStatus(status), true, `${status} tag must stay`);
+  }
+  assert.equal(iphone.shouldShowHistoryStatus(undefined), false);
+  assert.equal(iphone.shouldShowHistoryStatus(''), false);
+
+  // Only the automatic "Close #number" comment is left out.
+  for (const note of ['Close #1234567', 'close #12', '[close #99]', 'Closed position #55', 'Close by #7']) {
+    assert.equal(iphone.shouldShowHistoryNote(note), false, `"${note}" must be hidden`);
+  }
+  for (const note of ['EA close', 'scalper v2', 'close', 'Close at market', 'tp #3 reached']) {
+    assert.equal(iphone.shouldShowHistoryNote(note), true, `"${note}" must stay`);
+  }
+  assert.equal(iphone.shouldShowHistoryNote(undefined), false);
+
+  // Android draws every tag and every comment, as before.
+  const android = load(false);
+  for (const status of ['filled', 'closed', 'canceled']) {
+    assert.equal(android.shouldShowHistoryStatus(status), true);
+  }
+  assert.equal(android.shouldShowHistoryNote('Close #1234567'), true);
+  assert.equal(android.shouldShowHistoryNote(undefined), false);
+  assert.equal(android.shouldShowHistoryStatus(undefined), false);
+});
+
+test('New Order screen: the iPhone layout is fed by the same trading handlers as Android', () => {
+  const ticket = readSource('src/features/trade/OrderTicketScreen.tsx');
+  const layout = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const shell = readSource('src/features/trade/OrderTicketLaunchShell.tsx');
+
+  assert.match(ticket, /const ORDER_TICKET_IOS_LAYOUT = Platform\.OS === 'ios';/);
+  assert.match(ticket, /\{ORDER_TICKET_IOS_LAYOUT \? \(\s*<OrderTicketIosLayout/);
+
+  // Same submit, same protection and same pending handlers as the Android layout below it.
+  const iosProps = ticket.slice(ticket.indexOf('<OrderTicketIosLayout'), ticket.indexOf('{/* Compact header:'));
+  assert.match(iosProps, /onPlaceMarket=\{\(side\) => \{ void handlePlaceOrder\(side\); \}\}/);
+  assert.match(iosProps, /onPlacePending=\{\(\) => \{ void handlePlacePendingOrder\(\); \}\}/);
+  assert.match(iosProps, /onStepProtection=\{handleStopLevelAdjustment\}/);
+  assert.match(iosProps, /isSideDisabled=\{isSideActionDisabled\}/);
+  assert.match(iosProps, /protectionLocked=\{protectionBackendLocked\}/);
+  assert.match(iosProps, /pendingSubmitDisabled=\{pendingOrderPlacementBackendLocked \|\| tradeActionDisabled \|\| pendingEntryPrice <= 0\}/);
+  assert.match(iosProps, /quoteUnavailableMessage=\{quoteIsUnavailable \? quoteUnavailableMessage : ''\}/);
+
+  // The layout file only draws: it never sends an order itself.
+  assert.doesNotMatch(layout, /ordersApi|placeMarketOrder|placePendingOrder/);
+  assert.match(layout, /testID="order-ticket-sell-market-button"/);
+  assert.match(layout, /testID="order-ticket-buy-market-button"/);
+  assert.match(layout, /testID="order-ticket-pending-submit"/);
+
+  // Locked order types cannot be chosen, and the market buttons keep the critical tap budget.
+  assert.match(layout, /locked: isPendingOrderTypeBackendLocked\(type\)/);
+  assert.equal(layout.match(/latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/g)?.length, 2);
+
+  // The loading preview matches the iOS layout so the screen does not jump on hand-over.
+  assert.match(shell, /if \(ORDER_TICKET_SHELL_IOS_LOOK\) \{[\s\S]*<OrderTicketIosLaunchPreview/);
+  assert.match(shell, /testID="order-ticket-launch-shell"/);
+});
+
+test('New Order screen: the big iPhone price is cut the MT5 way', () => {
+  const layout = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const start = layout.indexOf('export function splitIosTicketPrice');
+  const end = layout.indexOf('// Remembers which way a price last moved');
+  assert.ok(start >= 0 && end > start, 'splitIosTicketPrice not found');
+
+  // Run the real function text, without loading React Native.
+  const code = ts.transpileModule(layout.slice(start, end).replace('export function', 'function'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const split = new Function(`${code}; return splitIosTicketPrice;`)() as (text: string) => {
+    lead: string; big: string; raised: string;
+  };
+
+  // 5 and 3 decimals: two big digits and one small raised digit.
+  assert.deepEqual(split('0.95049'), { lead: '0.95', big: '04', raised: '9' });
+  assert.deepEqual(split('106.475'), { lead: '106.', big: '47', raised: '5' });
+
+  // 2 and 4 decimals: the last two digits are big, nothing is raised.
+  assert.deepEqual(split('3672.51'), { lead: '3672.', big: '51', raised: '' });
+  assert.deepEqual(split('1.0854'), { lead: '1.08', big: '54', raised: '' });
+
+  // One decimal, whole numbers and placeholders stay readable.
+  assert.deepEqual(split('45210.5'), { lead: '45210.', big: '5', raised: '' });
+  assert.deepEqual(split('45210'), { lead: '45210', big: '', raised: '' });
+  assert.deepEqual(split('--'), { lead: '--', big: '', raised: '' });
+});
+
+test('Trade & History rows: iPhone uses unified premium SF Pro row typography without touching Android or above-list summaries', () => {
+  const tradeRowStyles = readSource('src/ui/components/TradePositionRow/styles.ts');
+  const tradeRow = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
+  const history = readSource('src/features/history/HistoryScreen.tsx');
+  const pending = readSource('src/features/trade/PendingOrdersSection.tsx');
+
+  const tradePlainBlock = tradeRowStyles.slice(tradeRowStyles.indexOf('rowPlain: {'));
+  const historyPlainBlock = history.slice(
+    history.indexOf('const hRow = StyleSheet.create({'),
+    history.indexOf('const historyIosStyles = StyleSheet.create({'),
+  );
+
+  // Both Trade and History iOS plain trade rows share the exact refined institutional scale (no 24px hero or 700 bold wall).
+  for (const [label, block] of [['TradePositionRow', tradePlainBlock], ['HistoryScreen', historyPlainBlock]] as const) {
+    assert.match(block, /symbolPlain:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*letterSpacing:\s*LETTER_SPACING\.title,/, `${label} symbolPlain`);
+    assert.match(block, /sideTextPlain:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.md,[\s\S]*fontWeight:\s*FONT_WEIGHT\.medium,/, `${label} sideTextPlain`);
+    assert.match(block, /volumePlain:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.md,[\s\S]*fontWeight:\s*FONT_WEIGHT\.medium,[\s\S]*fontVariant:\s*TABULAR_NUMS,/, `${label} volumePlain`);
+    assert.match(block, /pricePlain:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.md,[\s\S]*fontWeight:\s*FONT_WEIGHT\.regular,[\s\S]*fontVariant:\s*TABULAR_NUMS,/, `${label} pricePlain`);
+    assert.match(block, /pnlPlain:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.xl,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*letterSpacing:\s*LETTER_SPACING\.heading,[\s\S]*fontVariant:\s*TABULAR_NUMS,/, `${label} pnlPlain`);
+    assert.doesNotMatch(block, /FONT_SIZE\.hero|FONT_WEIGHT\.bold/, `${label} iOS plain row must avoid hero/bold-wall weights`);
+  }
+
+  // Arrow icons on iOS plain rows are scaled down to 12px to match 13pt prices, while Android stays 14px.
+  assert.match(tradeRow, /size=\{plain \? 12 : 14\}/);
+  assert.match(history, /size=\{HISTORY_IOS_PLAIN \? 12 : 14\}/);
+
+  // Pending order row typography refinements are strictly gated to iOS only.
+  assert.match(pending, /const PENDING_IOS_TYPOGRAPHY = Platform\.OS === 'ios';/);
+  assert.match(pending, /PENDING_IOS_TYPOGRAPHY && styles\.symbolIos/);
+  assert.match(pending, /PENDING_IOS_TYPOGRAPHY && styles\.orderPriceTextIos/);
+});
+
+test('History screen: iPhone Balance word and amount use refined SF Pro typography; Android keeps its card hero', () => {
+  const history = readSource('src/features/history/HistoryScreen.tsx');
+
+  // iOS-only surface helper refines Balance label (title-case 15pt Semibold) and figure (20pt Semibold tabular + 13pt currency).
+  const iosPlainFn = history.slice(history.indexOf('function withHistoryIosPlainSurfaces'));
+  assert.match(iosPlainFn, /if \(!HISTORY_IOS_PLAIN\) return styles;/);
+  assert.match(iosPlainFn, /summaryLabel:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*textTransform:\s*'none',/);
+  assert.match(iosPlainFn, /summaryBalanceValue:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.heading,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*letterSpacing:\s*LETTER_SPACING\.heading,[\s\S]*fontVariant:\s*TABULAR_NUMS,/);
+  assert.match(iosPlainFn, /balanceQuickCurrency:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.md,[\s\S]*fontWeight:\s*FONT_WEIGHT\.medium,/);
+
+  // Label color is promoted to primary text on iOS only; Android retains muted card eyebrow color.
+  assert.match(history, /style=\{\[styles\.summaryLabel, \{ color: HISTORY_IOS_PLAIN \? listT\.text : listT\.textMuted \}\]\}>\{t\('Balance'\)\}/);
+
+  // Android base stylesheet keeps its original uppercase eyebrow and displayLg hero intact.
+  const baseStyles = history.slice(history.indexOf('function createHistoryStyles'), history.indexOf('const DARK_HISTORY_STYLES'));
+  assert.match(baseStyles, /summaryLabel: \{ fontSize: FONT_SIZE\.xs, fontWeight: FONT_WEIGHT\.medium, letterSpacing: 0, textTransform: 'uppercase'/);
+  assert.match(baseStyles, /summaryBalanceValue: \{ minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE\.displayLg, fontWeight: FONT_WEIGHT\.bold/);
+});

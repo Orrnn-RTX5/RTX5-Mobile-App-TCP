@@ -103,6 +103,9 @@ import { useDeferredRouteContentReady } from '../../ui/components/DeferredRouteM
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS, runImmediateAction } from '../../utils/actionLatency';
 import { useTranslation } from '../../i18n/useTranslation';
 import { OrderTicketLaunchShell } from './OrderTicketLaunchShell';
+
+// The iPhone look of this screen. It only draws; all the trading logic stays in this file.
+import { OrderTicketIosLayout } from './OrderTicketIosLayout';
 import {
   getOrderTicketOriginHref,
   hideOrderTicketLaunch,
@@ -171,6 +174,10 @@ type OrderTicketTradeAction = {
 };
 
 const ORDER_TICKET_FULL_CONTENT_DELAY_MS = 0;
+
+// True on iPhone: the ticket body is then drawn by OrderTicketIosLayout.tsx instead of the layout
+// in this file. Android never uses it.
+const ORDER_TICKET_IOS_LAYOUT = Platform.OS === 'ios';
 
 const ORDER_TICKET_DIAGNOSTICS_ENABLED =
   typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CHART_TRADE === 'true';
@@ -1645,6 +1652,62 @@ function OrderTicketInteractiveContent() {
     >
       <Stack.Screen options={{ headerShown: false }} />
 
+      {/* iPhone look: the top bar, the form, the prices and the buttons are drawn by
+          OrderTicketIosLayout.tsx. Every value and every action still comes from this component,
+          so the trading logic is the same on both platforms. Android draws the layout below. */}
+      {ORDER_TICKET_IOS_LAYOUT ? (
+        <OrderTicketIosLayout
+          T={T}
+          isDark={isDark}
+          t={t}
+          topInset={insets.top}
+          symbol={symbol}
+          onBack={handleOrderTicketBack}
+          onOpenSymbolPicker={handleOpenSymbolPicker}
+          orderType={orderType}
+          onSelectOrderType={setOrderType}
+          volumeInput={volumeInput}
+          volumePlaceholder={formatTradeVolume(volume, volumeBounds)}
+          onVolumeInputChange={(text) => setVolumeInput(sanitizeTradeVolumeDraft(text))}
+          onVolumeInputCommit={commitVolumeInput}
+          onVolumeDelta={(delta) => updateVolume(volume + delta)}
+          protectionLocked={protectionBackendLocked}
+          slPrice={slEnabled ? slPrice : 0}
+          tpPrice={tpEnabled ? tpPrice : 0}
+          onStepProtection={handleStopLevelAdjustment}
+          onSlChange={(value) => { setSlEnabled(value > 0); setSlPrice(value); }}
+          onTpChange={(value) => { setTpEnabled(value > 0); setTpPrice(value); }}
+          pendingPrice={pendingEntryPrice}
+          pendingStopLimitPrice={pendingStopLimitPrice}
+          onPendingPriceChange={handlePendingEntryPriceChange}
+          onPendingStopLimitPriceChange={setPendingStopLimitPrice}
+          priceStep={priceTickSize}
+          roundPrice={roundPendingPrice}
+          timeInForce={pendingTimeInForce}
+          expirySeconds={pendingExpirySeconds}
+          onExpiration={(mode, timestamp) => { setPendingTimeInForce(mode); setPendingExpirySeconds(timestamp); }}
+          pendingFieldsDisabled={pendingSide !== null || investorReadOnly}
+          pendingPlacementLocked={pendingOrderPlacementBackendLocked}
+          pendingSubmitDisabled={pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0}
+          pendingBusy={pendingSide !== null}
+          onPlacePending={() => { void handlePlacePendingOrder(); }}
+          fillPolicyLabel={t('Immediate or Cancel')}
+          bid={BID}
+          ask={ASK}
+          priceDecimals={priceDecimals}
+          tickTimestamp={tickTimestamp}
+          tradeUnavailable={tradeActionUnavailable}
+          isSideDisabled={isSideActionDisabled}
+          isSideBusy={isTradeActionPending}
+          onPlaceMarket={(side) => { void handlePlaceOrder(side); }}
+          quoteUnavailableMessage={quoteIsUnavailable ? quoteUnavailableMessage : ''}
+          graphReady={heavyContentReady}
+          graphHeight={executionGraphHeight}
+          receiptAnchor={orderTicketReceiptAnchor}
+          scrollPauseHandlers={iosScrollPauseHandlers}
+        />
+      ) : (
+      <>
       {/* Compact header: back button, current symbol, and symbol picker. */}
       <View style={[styles.header, { paddingTop: insets.top + 6, zIndex: 10 }]}>
         <FastPressable
@@ -2041,6 +2104,8 @@ function OrderTicketInteractiveContent() {
           </Text>
         </View>
       </ScrollView>
+      </>
+      )}
 
       {/* Keep the virtualized One-Click stack outside the page ScrollView. */}
       <View style={styles.tradeReceiptHost} pointerEvents="box-none">

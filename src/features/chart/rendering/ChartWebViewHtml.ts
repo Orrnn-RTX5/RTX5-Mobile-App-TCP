@@ -220,6 +220,8 @@ export const CH_HTML = `
       #chart .tv-lightweight-charts, #chart table, #chart td { touch-action: none; }
       [data-trade-stop-drag-key] { touch-action: none; user-select: none; -webkit-user-select: none; cursor: ns-resize; }
       [data-trade-stop-drag-key]::before { content: ''; position: absolute; inset: -12px 0; }
+      [data-pending-order] { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+      [data-pending-order]::before { content: ''; position: absolute; inset: -12px -6px; }
       .rtx5-anchored-trade-line[data-rtx5-line-style="dashed"] {
         border-top-width: 0px !important;
         border-top-color: transparent !important;
@@ -13245,7 +13247,7 @@ export const CH_HTML = `
               }
             }
             if (labelNode) {
-              var isPendingDraftOrEntry = isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0;
+              var isPendingDraftOrEntry = isPendingOrderDraftLine(ln) || ln.id.indexOf('order-entry-') === 0 || ln.id.indexOf('order-stop-limit-') === 0;
               if (isPendingDraftOrEntry) {
                 applyPendingOrderDraftLabelLayout(labelNode);
               } else {
@@ -14504,7 +14506,7 @@ export const CH_HTML = `
           var item = labels[i];
           var top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - OVERLAY_LABEL_LINE_GAP);
           if (isPendingOrderDraftLine(item)) top = Math.round(item.y - OVERLAY_LABEL_LINE_HEIGHT - 2);
-          var isPendingEntry = typeof item.id === 'string' && item.id.indexOf('order-entry-') === 0;
+          var isPendingEntry = typeof item.id === 'string' && (item.id.indexOf('order-entry-') === 0 || item.id.indexOf('order-stop-limit-') === 0);
           // Open-position price lines stay on their real price coordinate. Close
           // entries may overlap at the default scale; zooming the price scale
           // naturally separates them as its numeric interval becomes finer.
@@ -14862,11 +14864,10 @@ export const CH_HTML = `
         var lineColor = item.color || '#2962FF';
         var isPendingDraft = isPendingOrderDraftLine(item);
         var isPlacedPendingEntry = typeof item.id === 'string' && /^(?:order-entry-|order-stop-limit-)/.test(item.id);
-        var borderStyle = isPendingDraft
+        var borderStyle = (isPendingDraft || isPlacedPendingEntry)
           ? 'dotted'
           : (
             isOpenPositionOverlayLine(item) ||
-            isPlacedPendingEntry ||
             item.lineStyle === 2 ||
             item.lineStyle === 3 ||
             (typeof item.id === 'string' && /^(?:sl-|tp-|order-sl-|order-tp-|chart-trade-sl-preview|chart-trade-tp-preview)/.test(item.id))
@@ -15357,7 +15358,7 @@ export const CH_HTML = `
             var isAnchoredTradeLabel = item.drawAnchoredTradeLine === true;
             var isOpenPositionTradeLabel = isOpenPositionOverlayLine(item);
             var isPendingDraftLabel = isPendingOrderDraftLine(item);
-            var isPendingEntryLabel = typeof item.id === 'string' && item.id.indexOf('order-entry-') === 0;
+            var isPendingEntryLabel = typeof item.id === 'string' && (item.id.indexOf('order-entry-') === 0 || item.id.indexOf('order-stop-limit-') === 0);
             var activeAnchoredLabelLane = isOpenPositionTradeLabel
               ? openPositionLabelLane
               : anchoredLabelLane;
@@ -15503,7 +15504,7 @@ export const CH_HTML = `
               label.setAttribute('title', item.text);
             }
             label.style.whiteSpace = 'nowrap';
-            label.style.overflow = 'hidden';
+            label.style.overflow = item.pendingOrderControl ? 'visible' : 'hidden';
             label.style.textOverflow = 'ellipsis';
             label.style.textShadow = 'none';
             label.style.zIndex = isAnchoredTradeLabel ? '18' : '11';
@@ -15511,11 +15512,56 @@ export const CH_HTML = `
             if (item.pendingOrderControl) {
               label.setAttribute('data-pending-order', String(item.pendingOrderControl.ticket));
               label.style.cursor = 'pointer';
+              label._rtx5PendingOrderControl = item.pendingOrderControl;
+              var dispatchPendingOrderAction = function(event, fromPointerUp) {
+                var control = label._rtx5PendingOrderControl;
+                if (!control) return;
+                if (event) {
+                  if (typeof event.preventDefault === 'function') event.preventDefault();
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                }
+                var nowTs = Date.now();
+                if (!fromPointerUp && label._rtx5LastPendingTapAt && nowTs - label._rtx5LastPendingTapAt < 350) {
+                  return;
+                }
+                if (fromPointerUp) {
+                  label._rtx5LastPendingTapAt = nowTs;
+                }
+                if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+                  window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, control, { type: 'CHART_PENDING_ORDER_ACTION' })));
+                }
+              };
+              if (!label._rtx5PendingTapBound && typeof label.addEventListener === 'function') {
+                label._rtx5PendingTapBound = true;
+                var pendingTapStart = null;
+                label.addEventListener('pointerdown', function(event) {
+                  if (!label._rtx5PendingOrderControl) return;
+                  pendingTapStart = { x: event.clientX, y: event.clientY };
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                });
+                label.addEventListener('pointerup', function(event) {
+                  var start = pendingTapStart;
+                  pendingTapStart = null;
+                  if (!label._rtx5PendingOrderControl) return;
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                  if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) return;
+                  dispatchPendingOrderAction(event, true);
+                });
+                label.addEventListener('pointercancel', function() { pendingTapStart = null; });
+                label.addEventListener('touchstart', function(event) {
+                  if (!label._rtx5PendingOrderControl) return;
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                }, { passive: true });
+                label.addEventListener('touchend', function(event) {
+                  if (!label._rtx5PendingOrderControl) return;
+                  if (typeof event.stopPropagation === 'function') event.stopPropagation();
+                }, { passive: true });
+              }
               label.onclick = function(event) {
-                if (event) { event.preventDefault(); event.stopPropagation(); }
-                window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({}, item.pendingOrderControl, { type: 'CHART_PENDING_ORDER_ACTION' })));
+                dispatchPendingOrderAction(event, false);
               };
             } else {
+              label._rtx5PendingOrderControl = null;
               label.removeAttribute('data-pending-order');
               label.onclick = null;
             }
@@ -15592,7 +15638,7 @@ export const CH_HTML = `
               text: formatChartBrokerPrice(pln.price),
               id: pln.id,
               pendingDraft: isPendingDraftBox,
-              pendingEntry: typeof pln.id === 'string' && pln.id.indexOf('order-entry-') === 0,
+              pendingEntry: typeof pln.id === 'string' && (pln.id.indexOf('order-entry-') === 0 || pln.id.indexOf('order-stop-limit-') === 0),
               dragKey: isTradeStopDragKey(pln.dragKey) ? pln.dragKey : undefined,
             };
             if (isOpenPositionBox) {

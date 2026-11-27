@@ -54,6 +54,9 @@ import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
 import { IOS_STICKY_HERO_DEFAULT_HEIGHT, TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
 import { makeTradeScreenStyles } from './styles';
+
+// The iPhone look of this screen: a top bar with the live floating profit/loss and a "+" button.
+import { TradeIosTopBar, openTradeIosNewOrder } from './TradeIosLayout';
 import {
   captureActiveBrokerSession,
   captureActiveBrokerSessionOwnerStamp,
@@ -95,6 +98,12 @@ const TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT = '400';
 // focused fallback poll for new/closed positions when websocket events lag.
 const TRADE_SCREEN_FETCH_DELAY_MS = 0;
 const TRADE_SCREEN_REFRESH_INTERVAL_MS = 3000;
+
+// The iPhone look of this screen (see TradeIosLayout.tsx). The floating profit/loss sits in the
+// top bar next to a "+" button, and the account numbers and the positions are plain rows on the
+// app background, without cards. Android never uses it. Set this to `false` to get the older
+// iPhone look back (the pinned Floating Profit/Loss card that the code below still supports).
+const TRADE_IOS_PLAIN_LAYOUT = Platform.OS === 'ios';
 
 // Checks whether two sets of position IDs contain the exact same tickets so we skip redundant state updates while scrolling.
 function areStringSetsEqual(left: Set<string>, right: Set<string>) {
@@ -230,6 +239,7 @@ const TradePositionListRow = React.memo(function TradePositionListRow({
       closeSellDisabled={closeSellDisabled}
       pnlCurrency={pnlCurrency}
       active={rowActive}
+      plain={TRADE_IOS_PLAIN_LAYOUT}
     />
   );
 });
@@ -257,6 +267,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   //   fixed at the top while account details and position rows scroll smoothly underneath.
   // Android keeps its existing pinned hero + plain FlatList completely untouched.
   const isIosStickyHero = Platform.OS === 'ios' && !scrollSummary;
+
+  // The pinned card is only used by the older iPhone look. In the plain look the floating
+  // profit/loss is in the top bar, so the list is a normal one with no card pinned over it.
+  const iosStickyHeroEnabled = isIosStickyHero && !TRADE_IOS_PLAIN_LAYOUT;
   const iosScrollY = useRef(new Animated.Value(0)).current;
   const iosHeroTranslateY = useMemo(
     () =>
@@ -278,8 +292,13 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   );
   const [iosStickyHeroHeight, setIosStickyHeroHeight] = useState(IOS_STICKY_HERO_DEFAULT_HEIGHT);
   const handleIosHeroLayout = useCallback((height: number) => {
-    setIosStickyHeroHeight((current) => (Math.abs(current - height) < 0.5 ? current : height));
+    setIosStickyHeroHeight((current) => (Math.abs(current - height) < 0.25 ? current : height));
   }, []);
+  useEffect(() => {
+    if (!isIosStickyHero) {
+      iosScrollY.setValue(0);
+    }
+  }, [iosScrollY, isIosStickyHero]);
   const s = useMemo(() => makeTradeScreenStyles(T, isDark), [T, isDark]);
   const bulkActionIconColor = isDark ? TRADE_BULK_ACTION_ICON_DARK : TRADE_BULK_ACTION_ICON_LIGHT;
   const positionCloseActionColor = isDark ? TRADE_POSITION_CLOSE_ACTION_DARK : TRADE_POSITION_CLOSE_ACTION_LIGHT;
@@ -905,6 +924,16 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     ],
   );
 
+  // iPhone look: the "+" in the top bar opens the New Order screen for the symbol last shown on
+  // the chart (the first open position's symbol is the fallback).
+  const handleIosNewOrderPress = useCallback(() => {
+    openTradeIosNewOrder({
+      resolvedLogin,
+      fallbackSymbol: renderablePositions[0]?.symbol,
+      translate: t,
+    });
+  }, [renderablePositions, resolvedLogin, t]);
+
   const tradeListEmptyComponent = useMemo(
     () =>
       activeSection === 'positions' ? (
@@ -949,10 +978,11 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         onBulkPress={handleBulkPress}
         bulkDisabled={isBulkDisabled}
         scrollSummary={scrollSummary}
-        iosStickyHeroSpacerHeight={isIosStickyHero ? iosStickyHeroHeight : undefined}
+        iosStickyHeroSpacerHeight={iosStickyHeroEnabled ? iosStickyHeroHeight : undefined}
         activeSection={activeSection}
         onSelectSection={setActiveSection}
         pendingOrdersCount={pendingOrders.length}
+        iosPlain={TRADE_IOS_PLAIN_LAYOUT}
       />
     ),
     [
@@ -962,7 +992,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       iosStickyHeroHeight,
       isBulkDisabled,
       isDark,
-      isIosStickyHero,
+      iosStickyHeroEnabled,
       pendingOrders.length,
       renderablePositions,
       s,
@@ -973,8 +1003,14 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
   return (
     <Screen noBottomInset style={s.screen}>
-      {/* Top title bar and optional warning banner if the live quote stream is stale or disconnected. */}
-      <AppHeader title={t('Trade')} noBorder />
+      {/* Top title bar and optional warning banner if the live quote stream is stale or disconnected.
+          The iPhone look has its own top bar: the live floating profit/loss as the title and a "+"
+          button that opens the New Order screen. */}
+      {TRADE_IOS_PLAIN_LAYOUT ? (
+        <TradeIosTopBar active={isScreenFocused} onNewOrder={handleIosNewOrderPress} />
+      ) : (
+        <AppHeader title={t('Trade')} noBorder />
+      )}
       {feedHealthModel?.visible ? (
         <View accessibilityRole="alert" style={[s.marketDataBanner, feedHealthModel.tone === 'critical' ? s.marketDataBannerCritical : s.marketDataBannerWarning]}>
           <Ionicons name={feedHealthModel.tone === 'critical' ? 'cloud-offline-outline' : 'time-outline'} size={18} color={feedHealthModel.tone === 'critical' ? '#EF4444' : '#F59E0B'} />
@@ -1006,9 +1042,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         active={tradeLiveActive}
         restAccountSummary={accountSummary}
         scrollSummary={scrollSummary}
-        iosStickyHero={isIosStickyHero}
-        iosHeroTranslateY={isIosStickyHero ? iosHeroTranslateY : undefined}
-        onIosHeroLayout={isIosStickyHero ? handleIosHeroLayout : undefined}
+        iosStickyHero={iosStickyHeroEnabled}
+        iosHeroTranslateY={iosStickyHeroEnabled ? iosHeroTranslateY : undefined}
+        onIosHeroLayout={iosStickyHeroEnabled ? handleIosHeroLayout : undefined}
+        iosPlain={TRADE_IOS_PLAIN_LAYOUT}
       >
         {/* Main vertical scrolling list for the Trade screen:
             - `ListHeaderComponent` renders the collapsible account breakdown card + "Positions / Pending Orders" switcher.
@@ -1016,7 +1053,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
         <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : undefined}>
-          {isIosStickyHero ? (
+          {iosStickyHeroEnabled ? (
             <Animated.FlatList
               ref={flatListRef}
               scrollEnabled={!rowSwipeActive}
@@ -1025,6 +1062,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               nestedScrollEnabled
               overScrollMode="always"
               bounces
+              alwaysBounceVertical
+              automaticallyAdjustContentInsets={false}
+              contentInsetAdjustmentBehavior="never"
+              automaticallyAdjustsScrollIndicatorInsets={false}
               style={s.list}
               data={listEntries}
               keyExtractor={tradeListKeyExtractor}
@@ -1055,6 +1096,14 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               nestedScrollEnabled
               overScrollMode="always"
               bounces
+              {...(Platform.OS === 'ios'
+                ? {
+                    alwaysBounceVertical: true,
+                    automaticallyAdjustContentInsets: false,
+                    contentInsetAdjustmentBehavior: 'never' as const,
+                    automaticallyAdjustsScrollIndicatorInsets: false,
+                  }
+                : undefined)}
               style={s.list}
               data={listEntries}
               keyExtractor={tradeListKeyExtractor}

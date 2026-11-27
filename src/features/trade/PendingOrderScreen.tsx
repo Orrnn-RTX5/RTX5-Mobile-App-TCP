@@ -59,6 +59,7 @@ import { pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendi
 import { PendingOrderFields } from './PendingOrderFields';
 import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import { useTheme } from '../../ui/theme/useTheme';
+import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
@@ -123,6 +124,7 @@ function resolveContractSize(symbol: string, metaContractSize?: number): number 
 export function PendingOrderScreen() {
   const params = useLocalSearchParams<{ ticket: string; accountScope?: string }>();
   const T = useTheme() as Record<string, any>;
+  const isDark = useIsDarkTheme();
   const bgColor = T.bg ?? '#121212';
   const panelColor = T.glass2 ?? '#1E1E1E';
   const softColor = T.glass1 ?? '#141414';
@@ -423,7 +425,16 @@ export function PendingOrderScreen() {
     <Stack.Screen options={{ headerShown: false }} />
 
     {/* Top Navigation Header */}
-    <View style={[styles.header, { paddingTop: Math.max(0, insets.top) + 4, borderBottomColor: borderColor, backgroundColor: bgColor }]}>
+    <View style={[
+      styles.header,
+      {
+        paddingTop: Math.max(0, insets.top) + 4,
+        paddingLeft: Math.max(14, insets.left + 8),
+        paddingRight: Math.max(14, insets.right + 8),
+        borderBottomColor: borderColor,
+        backgroundColor: bgColor,
+      },
+    ]}>
       <FastPressable onPress={handleBack}
         accessibilityRole="button" accessibilityLabel="Back" latencyLabel="pendingOrder.back" hitSlop={16}
         unstable_pressDelay={0} style={[styles.backBtn, { backgroundColor: panelColor, borderColor: borderColor }]}>
@@ -448,7 +459,13 @@ export function PendingOrderScreen() {
       onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
       automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
       showsVerticalScrollIndicator={false}
-      contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: Math.max(16, insets.bottom + 10), gap: 8 }}
+      contentContainerStyle={{
+        paddingLeft: Math.max(14, insets.left + 8),
+        paddingRight: Math.max(14, insets.right + 8),
+        paddingTop: 8,
+        paddingBottom: Math.max(16, insets.bottom + 10),
+        gap: 8,
+      }}
     >
       {/* Show guard cards if the user switched accounts or the pending order already filled/cancelled; otherwise render the full editor. */}
       {!scopeCurrent ? (
@@ -522,7 +539,9 @@ export function PendingOrderScreen() {
             const active = tab.key === activeOrderType;
             const activeBorder = tab.isBuy ? 'rgba(59, 130, 246, 0.55)' : 'rgba(239, 68, 68, 0.55)';
             const activeBg = tab.isBuy ? 'rgba(59, 130, 246, 0.14)' : 'rgba(239, 68, 68, 0.14)';
-            const activeText = tab.isBuy ? '#60A5FA' : '#F87171';
+            const activeText = tab.isBuy
+              ? (isDark ? '#60A5FA' : buyColor)
+              : (isDark ? '#F87171' : sellColor);
 
             return (
               <FastPressable
@@ -779,7 +798,7 @@ export function PendingOrderScreen() {
               accessibilityRole="button"
               accessibilityLabel="Delete pending order"
             >
-              <Text style={[styles.cancelOrderBtnText, { color: '#F87171' }]} numberOfLines={1}>
+              <Text style={[styles.cancelOrderBtnText, { color: isDark ? '#F87171' : sellColor }]} numberOfLines={1}>
                 Delete Order
               </Text>
             </FastPressable>
@@ -830,7 +849,7 @@ export function PendingOrderScreen() {
             bidColor="#2563EB"
             askColor="#EF4444"
             height={176}
-            isDark={true}
+            isDark={isDark}
             backgroundColor={panelColor}
           />
         </View>

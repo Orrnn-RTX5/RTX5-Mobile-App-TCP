@@ -49,8 +49,8 @@ test('history summary and control cards use the accounts live card shell', () =>
     assert.match(styleSource, /borderColor: T\.border/);
     assert.match(styleSource, /shadowColor: isDark \? '#000000' : '#64748B'/);
     assert.match(styleSource, /shadowOffset: \{ width: 0, height: isDark \? 4 : 2 \}/);
-    assert.match(styleSource, /shadowOpacity: isDark \? 0\.08 : 0\.06/);
-    assert.match(styleSource, /shadowRadius: isDark \? 16 : 8/);
+    assert.match(styleSource, /shadowOpacity: Platform\.OS === 'ios' \? 0 : \(isDark \? 0\.08 : 0\.06\)/);
+    assert.match(styleSource, /shadowRadius: Platform\.OS === 'ios' \? 0 : \(isDark \? 16 : 8\)/);
     assert.doesNotMatch(styleSource, /T\.borderSubtle|#0F172A|height: isDark \? 4 : 8|shadowRadius: isDark \? 16 : 24/);
   }
 

@@ -21,8 +21,8 @@ import { ChartTradeButtons } from './ChartTradeButtonsFeature';
 import type { TradeFeedback } from './ChartTradeButtonsFeature/useTradeHandler';
 import type { AuxiliaryChartTradeRowRenderContext } from './AuxiliaryChartPane';
 
-// How the lot picker opens: to choose a size, or ready to raise or lower it.
-type FooterLotPickerMode = 'absolute' | 'increase' | 'decrease';
+// How the lot picker opens: to choose a size directly, or ready to add positive increments.
+type FooterLotPickerMode = 'absolute' | 'increase';
 
 /**
  * Props: the pane's symbol data ("context"), whether the row follows live prices ("active"), a

@@ -6,13 +6,15 @@
 //
 // What the user sees and can do (top to bottom):
 // - "Account Summary" with the balance. Tapping it opens or closes a details grid: account id,
-//   symbol, deposit, closed P/L, swap, commission and the date range (tap the range to change it).
+//   deposit, closed P/L and commission. On iPhone the chosen date range is the summary line
+//   under those details. On Android the grid still includes Range, and tapping it opens the filter.
 // - A controls card: a Sort button, four tabs (Orders, Positions, Deals, Deals & Orders) and a
-//   clock button that opens the date filter. Under them, small "pills": Range, Win Rate (or Filled
-//   for orders), number of Trades and Net P/L (tap Net P/L on Positions for a detailed P/L
-//   screen).
-// - "Trade Records": one card per record. Closed positions show symbol, side, size, open and close
-//   price, close time and final profit. Orders and deals show their own details and status.
+//   clock button that opens the date filter. Under them, small pills: Range, Win Rate (or Filled
+//   for orders), number of Trades and Net P/L. On iPhone these are plain name-and-value lines,
+//   like the Trade screen, and Win Rate is not shown. Android keeps Win Rate.
+// - On iPhone the list has the same "Positions" band as the Trade screen (the name of the
+//   chosen records, and "..." on the right), and each row is laid out like a Trade position.
+//   Android keeps the "Trade Records" title and one card per record.
 //
 // Trading words: a position is a trade; a closed position is a finished trade. An order is an
 // instruction sent to the MT5 trading server. A deal is one executed buy or sell. P/L means
@@ -44,12 +46,17 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
-import { router } from 'expo-router';
 import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { Screen } from '../../ui/components/Screen';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { FastPressable } from '../../ui/components/FastPressable';
+
+// The iPhone look of the account details: a plain vertical list instead of the two-column grid.
+import { HistoryIosDetailsList } from './HistoryIosDetails';
+
+// The iPhone look of the controls: the date filter on the right of the "History" title.
+import { HISTORY_IOS_HEADER_ACTIONS_WIDTH, HistoryIosHeaderActions } from './HistoryIosHeaderActions';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
@@ -70,12 +77,13 @@ import { ClosedPosition } from '../../api/positions';
 import { filterClosedRecordsByDateRange, filterOrderRecordsByDateRange, resolveEffectiveHistoryDateRange } from './historyDateRange';
 import { deriveClosedPositionsFromDeals, mergeClosedPositionSources } from './derivedClosedPositions';
 import { keyHistoryRows } from './historyRowKeys';
+import { classifyHistoryRecord, selectHistoryRowsForTab, type HistoryRecordKind } from './historyRecordKind';
 import {
   calculateHistoryMoneySummary,
   resolveClosedPositionNetProfit,
   resolveDealBalanceOperation,
 } from './historyMoney';
-import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
+import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
@@ -85,6 +93,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { useShallow } from 'zustand/shallow';
 import { runImmediateAction } from '../../utils/actionLatency';
 import { calculateWinRatePercentFromPnl } from '../../utils/winRate';
+import { formatLivePositionPnl } from '../trade/livePositionMetrics';
 import { showHistoryFilterHost } from './historyFilterHostController';
 import { useResponsiveLayout } from '../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../trade/summaryViewport';
@@ -132,6 +141,46 @@ type Tone = 'positive' | 'negative' | 'neutral';
 
 // Tab order on screen, and the order of the sort choices.
 const TABS: Tab[] = ['Orders', 'Positions', 'Deals', 'Deals & Orders'];
+
+// The iPhone look of this screen. Three things change, and Android keeps everything as it is:
+// - No card surfaces: the balance card, the controls card and the rows are drawn straight on the
+//   app background, with no lines between the rows.
+// - The account details (Account ID, Deposit, Closed P/L, Commission) are a plain vertical list, one item
+//   per line like the account rows of the Trade screen, instead of a two-column grid.
+// - One icon sits on the right of the "History" title: the History filter. Sort By is the "..."
+//   on the list band. That sheet also offers Orders, Positions and Deals, and choosing one shows
+//   only that kind of record.
+//   The row with the four tabs is not drawn, and the "Account Summary" title above the Balance
+//   row is hidden.
+// - A row has no "FILLED" or "CLOSED" tag and no "Close #1234567" comment line (see the two
+//   helpers below).
+const HISTORY_IOS_PLAIN = Platform.OS === 'ios';
+
+// iPhone look: Orders, Positions and Deals live in the Sort By sheet. "Deals & Orders" is not
+// offered on iPhone; Android keeps all four tabs (TABS above).
+const HISTORY_IOS_TABS: Tab[] = ['Orders', 'Positions', 'Deals'];
+
+// iPhone look: the status tags that are not drawn on a row. "Filled" and "closed" are the normal
+// outcome of an order, so the tag says nothing new. An order that was canceled, rejected or
+// expired keeps its tag, because without it the row would look like a completed order.
+const HISTORY_IOS_HIDDEN_STATUSES = new Set(['filled', 'closed', 'close']);
+
+// True when a row's status tag should be drawn. Android always draws it.
+function shouldShowHistoryStatus(status: string | undefined): status is string {
+  if (!status) return false;
+  return !(HISTORY_IOS_PLAIN && HISTORY_IOS_HIDDEN_STATUSES.has(status.trim().toLowerCase()));
+}
+
+// The comment the broker writes on a closing order by itself, such as "Close #1234567".
+const HISTORY_CLOSE_TICKET_NOTE = /^\s*\[?\s*clos(?:e|ed|ing)\b[^#]*#\s*\d+/i;
+
+// True when a row's comment line should be drawn. On iPhone the automatic "Close #number" comment
+// is left out; any other comment (a note typed by the user, a robot's name) still shows. Android
+// always draws the line.
+function shouldShowHistoryNote(note: string | undefined): note is string {
+  if (!note) return false;
+  return !(HISTORY_IOS_PLAIN && HISTORY_CLOSE_TICKET_NOTE.test(note));
+}
 const SORT_OPTIONS: SortBy[] = ['Default', 'Symbol', 'Ticket', 'Type', 'Volume', 'Open Time', 'Close Time', 'Profit'];
 
 // Shared empty lists. Using the same empty list every time stops calculations below from running
@@ -154,6 +203,12 @@ const historyRowKey = (item: { listKey: string }) => item.listKey;
  * background and side borders instead of a gap. Net content height is unchanged.
  */
 const SUMMARY_DETAILS_OVERSCROLL_BLEED = 96;
+
+// Frame-0 height estimate for the iOS sticky Account Summary + Balance overlay
+// (iPhone: the Account Summary title is hidden, and the balance row starts 4px under the
+// header, the same as Trade. `summaryBlock` marginTop 4 + balance line 42 + paddingBottom 10 = 56.)
+// Refined immediately by `onLayout`.
+const HISTORY_IOS_STICKY_HERO_DEFAULT_HEIGHT = 56;
 
 // A small memory of times already turned into text, so long lists do not format the same time
 // again and again. It is emptied when it reaches this size so it cannot grow forever.
@@ -458,6 +513,7 @@ function mapDealToRow(d: Deal): HistoryRow {
       openTime: dealTimeStr,
       closeTime: dealTimeStr,
       profit: null,
+      recordKind: 'deal',
       note: d.comment?.trim() || undefined,
     };
   }
@@ -494,6 +550,7 @@ function mapDealToRow(d: Deal): HistoryRow {
     openTime: timeStr,
     closeTime: timeStr,
     profit: netProfit,
+    recordKind: 'deal',
 
     // Only forward non-empty comments — EA names, manual notes, or reason codes
     note: d.comment?.trim() || undefined,
@@ -559,6 +616,16 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
   };
 }
 
+// Turns one server row into the card for its real kind. A closed position that arrived inside the
+// orders list still becomes a position card, and an order that arrived inside the positions list
+// still becomes an order card. The tab filter below then shows only the kind the user picked.
+function mapServerRecordToHistoryRow(record: object, fallback: HistoryRecordKind): HistoryRow {
+  const kind = classifyHistoryRecord(record, fallback);
+  if (kind === 'closed-position') return mapClosedPositionToRow(record as ClosedPosition);
+  if (kind === 'deal') return mapDealToRow(record as Deal);
+  return mapOrderToRow(record as LoginOrder);
+}
+
 // The real History screen. "isScreenFocused" is true while the History tab is the visible tab.
 // memo means: skip redrawing when the props did not change.
 /**
@@ -602,6 +669,49 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // and the translation function.
   const T = useTheme();
   const scrollSummary = shouldScrollTradingSummary(useResponsiveLayout());
+  // Native-driver sticky Account Summary + Balance hero on iOS:
+  // - Pulling down past top (`scrollY < 0`): translates down 1:1 on the UI thread so Account Summary
+  //   and the Balance card move together with the fused details grid as one rigid card (matching Trade).
+  // - Scrolling up (`scrollY >= 0`): clamps at `translateY = 0` so Account Summary + Balance stay
+  //   pinned at the top while details, controls, and trade records scroll smoothly underneath.
+  const isIosStickyHero = Platform.OS === 'ios' && !scrollSummary;
+  const iosScrollY = useRef(new Animated.Value(0)).current;
+  const iosHeroTranslateY = useMemo(
+    () =>
+      iosScrollY.interpolate({
+        inputRange: [-1000, 0, 1],
+        outputRange: [1000, 0, 0],
+        extrapolateLeft: 'extend',
+        extrapolateRight: 'clamp',
+      }),
+    [iosScrollY],
+  );
+  const iosHeroScrollEvent = useMemo(
+    () =>
+      Animated.event(
+        [{ nativeEvent: { contentOffset: { y: iosScrollY } } }],
+        { useNativeDriver: true },
+      ),
+    [iosScrollY],
+  );
+  const [iosStickyHeroHeight, setIosStickyHeroHeight] = useState(HISTORY_IOS_STICKY_HERO_DEFAULT_HEIGHT);
+  const handleIosHeroLayout = useCallback((height: number) => {
+    setIosStickyHeroHeight((current) => (Math.abs(current - height) < 0.25 ? current : height));
+  }, []);
+  const handleIosHeroOverlayLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      const measuredHeight = event.nativeEvent.layout.height;
+      if (Number.isFinite(measuredHeight) && measuredHeight > 0) {
+        handleIosHeroLayout(measuredHeight);
+      }
+    },
+    [handleIosHeroLayout],
+  );
+  useEffect(() => {
+    if (!isIosStickyHero) {
+      iosScrollY.setValue(0);
+    }
+  }, [iosScrollY, isIosStickyHero]);
   const { t } = useTranslation();
 
   // The list follows theme changes right away while visible. While hidden it follows them a little
@@ -613,10 +723,22 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Pick the color set and styles for the list. useMemo remembers a calculated value and only
   // recalculates it when the listed inputs change.
   const listT = listIsDark ? GDark : GLight;
-  const styles = useMemo(() => makeStyles(listT, listIsDark), [listT, listIsDark]);
+  const styles = useMemo(
+    // The iPhone look takes the card surfaces out of these styles; Android gets them unchanged.
+    () => withHistoryIosPlainSurfaces(makeStyles(listT, listIsDark)),
+    [listT, listIsDark],
+  );
+  // Memoize the Animated.View style array so React Native Fabric's `useAnimatedProps`
+  // never rebuilds the native transform node or restores default `translateY = 0` mid-drag
+  // when balance, focus, or list rows update on iPhone 15 / iOS 16–26.
+  const iosStickyHeroAnimatedStyle = useMemo(
+    () => [styles.iosStickyHeroOverlay, { transform: [{ translateY: iosHeroTranslateY }] }],
+    [iosHeroTranslateY, styles.iosStickyHeroOverlay],
+  );
 
-  // The "Sort By" sheet: title, plain MT5-like look, opens at once with a slide, and one choice
-  // per sort option with the current one marked. Choosing an option changes the sort as a
+  // The "Sort By" sheet: title, plain MT5-like look, opens at once with a slide. On iPhone the
+  // same sheet also offers Orders, Positions and Deals (there is no separate Trade Records sheet).
+  // Android's sheet is sort choices only; its tabs stay in the list. Choosing an option is a
   // low-priority update ("startTransition") so the tap itself stays smooth.
   const historySortSheetConfig = useMemo<Parameters<typeof showHistoryActionSheet>[0]>(() => ({
     title: t('Sort By'),
@@ -627,13 +749,22 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     runActionAfterClose: false,
 
     // A name for exactly this version of the sheet, so a prepared copy can be shown at once.
-    visualKey: `history.sortBy|${sortBy}|${t('Sort By')}`,
-    actions: SORT_OPTIONS.map((option) => ({
-      label: t(option),
-      selected: option === sortBy,
-      onPress: () => startTransition(() => setSortBy(option)),
-    })),
-  }), [sortBy, t]);
+    visualKey: `history.sortBy|${sortBy}|${HISTORY_IOS_PLAIN ? tab : ''}|${t('Sort By')}`,
+    actions: [
+      ...(HISTORY_IOS_PLAIN
+        ? HISTORY_IOS_TABS.map((option) => ({
+            label: t(option),
+            selected: option === tab,
+            onPress: () => startTransition(() => setTab(option)),
+          }))
+        : []),
+      ...SORT_OPTIONS.map((option) => ({
+        label: t(option),
+        selected: option === sortBy,
+        onPress: () => startTransition(() => setSortBy(option)),
+      })),
+    ],
+  }), [sortBy, tab, t]);
 
   // Opens the Sort By sheet when the sort button is tapped (timed for speed checks).
   const openHistorySortSheet = useCallback(() => {
@@ -906,7 +1037,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [accountLogin, mergedDeals, effectiveHistoryFromMs, effectiveHistoryToMs],
   );
 
-  // Totals for the details grid: swap, commission, closed P/L and deposit.
+  // Totals for the details grid: commission, closed P/L and deposit.
   // Keep all money math in one pure helper: closed P/L includes swap,
   // commission, and fee once; deposit prefers exact ledger rows when present.
   const historyMoneySummary = useMemo(
@@ -918,7 +1049,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     [accountLogin, positionHistory, rawDeals, balance],
   );
 
-  const { closedSwap, closedCommission, totalClosedPnl, deposit } = historyMoneySummary;
+  const { closedCommission, totalClosedPnl, deposit } = historyMoneySummary;
 
   // Remembers the last list of each kind and the rows made from it. If the list has not changed,
   // the old rows are reused instead of being built again (faster tab switches).
@@ -947,7 +1078,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     const getOrderRows = () => {
       if (cache.ordersSrc !== orderHistory) {
         cache.ordersSrc = orderHistory;
-        cache.ordersRows = orderHistory.map(mapOrderToRow);
+        cache.ordersRows = orderHistory.map((row) => mapServerRecordToHistoryRow(row, 'order'));
       }
 
       return cache.ordersRows;
@@ -957,7 +1088,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     const getDealRows = () => {
       if (cache.dealsSrc !== dealHistory) {
         cache.dealsSrc = dealHistory;
-        cache.dealsRows = dealHistory.map(mapDealToRow);
+        cache.dealsRows = dealHistory.map((row) => mapServerRecordToHistoryRow(row, 'deal'));
       }
 
       return cache.dealsRows;
@@ -967,20 +1098,28 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     const getPositionRows = () => {
       if (cache.positionsSrc !== positionHistory) {
         cache.positionsSrc = positionHistory;
-        cache.positionsRows = positionHistory.map(mapClosedPositionToRow);
+        cache.positionsRows = positionHistory.map((row) => mapServerRecordToHistoryRow(row, 'closed-position'));
       }
 
       return cache.positionsRows;
     };
 
-    // Pick the rows for the active tab. "Deals & Orders" shows deals first, then orders. Positions
-    // is the default.
-    // GET /api/v2/account/orders — real order history, replaces static mock
-    if (tab === 'Orders') return getOrderRows();
-    if (tab === 'Deals') return getDealRows();
-    if (tab === 'Deals & Orders') return [...getDealRows(), ...getOrderRows()];
+    // One list per kind. A row is kept once, under the kind it actually is, so a closed position
+    // that arrived with the orders (or an order that arrived with the positions) cannot show on
+    // the wrong tab. Positions from the positions list win when the same row is in two lists.
+    const seenIds = new Set<string>();
+    const rows: HistoryRow[] = [];
+    const pushUnique = (row: HistoryRow) => {
+      if (seenIds.has(row.id)) return;
+      seenIds.add(row.id);
+      rows.push(row);
+    };
+    for (const row of getPositionRows()) pushUnique(row);
+    for (const row of getOrderRows()) pushUnique(row);
+    for (const row of getDealRows()) pushUnique(row);
 
-    return getPositionRows();
+    // Orders, Positions and Deals each show only that kind. "Deals & Orders" shows those two.
+    return selectHistoryRowsForTab(tab, rows);
   }, [tab, dealHistory, orderHistory, positionHistory]);
 
   // Give every row a stable list key before sorting, then sort in the chosen order.
@@ -997,11 +1136,6 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
 
   const handleSelectTab = useCallback((nextTab: Tab) => {
     startTransition(() => setTab(nextTab));
-  }, []);
-
-  // Opens the detailed Net Profit/Loss screen.
-  const handleNetPnlPress = useCallback(() => {
-    router.push({ pathname: '/history/filter', params: { view: 'net-pnl' } });
   }, []);
 
   // Rows that have a profit value (closed trades and closing deals).
@@ -1025,9 +1159,8 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Green for profit, red for loss, plain for zero.
   const netTone: Tone = netProfit > 0 ? 'positive' : netProfit < 0 ? 'negative' : 'neutral';
 
-  // Translated name of the chosen period, and the symbol label (always all symbols here).
+  // Translated name of the chosen period.
   const historyRangeLabel = t(historyRange);
-  const historySymbolLabel = t('All symbols');
 
   // Opens or closes the summary details grid when the balance is tapped.
   const toggleHistorySummaryDetails = useCallback(() => {
@@ -1095,7 +1228,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     // The "Account Summary" title and the balance card.
     const historySummaryHeader = (
       <>
-        <Text style={styles.accountSummaryHeading}>{t('Account Summary')}</Text>
+        <View pointerEvents="none">
+          <Text style={styles.accountSummaryHeading}>{t('Account Summary')}</Text>
+        </View>
 
         {/* Balance card. While the details are open, its bottom edge is squared so it joins the
             grid below. */}
@@ -1110,13 +1245,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             style={styles.summaryTop}
           >
             {/* "Balance" label on the left. */}
-            <Text style={[styles.summaryLabel, { color: listT.textMuted }]}>{t('Balance')}</Text>
+            <Text style={[styles.summaryLabel, { color: HISTORY_IOS_PLAIN ? listT.text : listT.textMuted }]}>{t('Balance')}</Text>
 
             {/* Balance amount and currency on the right. The amount shrinks to fit; "--" when
                 unknown. */}
             <View style={styles.summaryBalanceInline}>
               <Text
-                style={[styles.summaryBalanceValue, { color: listT.text, opacity: 0.9 }]}
+                style={[styles.summaryBalanceValue, { color: listT.text }]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
               >
@@ -1133,16 +1268,15 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       <HistoryListHeader
         scrollSummary={scrollSummary}
         summaryHeader={scrollSummary ? historySummaryHeader : null}
+        iosStickyHeroSpacerHeight={isIosStickyHero ? iosStickyHeroHeight : undefined}
         historySummaryDetailsVisible={historySummaryDetailsVisible}
         styles={styles}
         listIsDark={listIsDark}
         listT={listT}
         t={t}
         accountLoginStr={accountLoginStr}
-        historySymbolLabel={historySymbolLabel}
         deposit={deposit}
         totalClosedPnl={totalClosedPnl}
-        closedSwap={closedSwap}
         closedCommission={closedCommission}
         historyRangeLabel={historyRangeLabel}
         openHistoryFilter={openHistoryFilter}
@@ -1156,9 +1290,53 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
         winRate={winRate}
         netProfit={netProfit}
         netTone={netTone}
-        handleNetPnlPress={handleNetPnlPress}
       />
     );
+
+    if (isIosStickyHero) {
+      return (
+        <View style={styles.iosStickySummaryHost}>
+          {/* On iOS normal viewports, drive the Account Summary + Balance overlay from the list's
+              native scroll offset so pull-down bounce moves the entire fused card as one unit
+              (zero stretch/gap) while scrolling up pins Balance cleanly at the top. */}
+          <Animated.FlatList
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches
+            nestedScrollEnabled
+            bounces
+            alwaysBounceVertical
+            automaticallyAdjustContentInsets={false}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustsScrollIndicatorInsets={false}
+            style={styles.iosStickyList}
+            key={tab}
+            extraData={tab}
+            data={data}
+            keyExtractor={historyRowKey}
+            contentContainerStyle={listContentContainerStyle}
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={isScreenFocused ? 8 : 3}
+            maxToRenderPerBatch={8}
+            updateCellsBatchingPeriod={50}
+            windowSize={isScreenFocused ? 7 : 2}
+            removeClippedSubviews={false}
+            scrollEventThrottle={1}
+            onScroll={iosHeroScrollEvent}
+            {...iosScrollPauseHandlers}
+            ListHeaderComponent={listHeader}
+            renderItem={renderHistoryRow}
+            ListEmptyComponent={listEmptyComponent}
+          />
+          <Animated.View
+            pointerEvents="box-none"
+            onLayout={handleIosHeroOverlayLayout}
+            style={iosStickyHeroAnimatedStyle}
+          >
+            {historySummaryHeader}
+          </Animated.View>
+        </View>
+      );
+    }
 
     return (
       <>
@@ -1171,7 +1349,18 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
         <FlatList
           keyboardShouldPersistTaps="always"
           canCancelContentTouches={Platform.OS === 'ios'}
+          {...(Platform.OS === 'ios'
+            ? {
+                bounces: true,
+                alwaysBounceVertical: true,
+                automaticallyAdjustContentInsets: false,
+                contentInsetAdjustmentBehavior: 'never' as const,
+                automaticallyAdjustsScrollIndicatorInsets: false,
+              }
+            : undefined)}
           style={styles.list}
+          key={tab}
+          extraData={tab}
           data={data}
           keyExtractor={historyRowKey}
           contentContainerStyle={listContentContainerStyle}
@@ -1202,19 +1391,21 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     accountLoginStr,
     balance,
     closedCommission,
-    closedSwap,
     currency,
     data,
     deposit,
     filledCount,
-    handleNetPnlPress,
+    handleIosHeroOverlayLayout,
     handleSelectTab,
     historyError,
     historyLoading,
     historyRangeLabel,
     historySummaryDetailsVisible,
-    historySymbolLabel,
+    iosHeroScrollEvent,
     iosScrollPauseHandlers,
+    iosStickyHeroAnimatedStyle,
+    iosStickyHeroHeight,
+    isIosStickyHero,
     isScreenFocused,
     listContentContainerStyle,
     listEmptyComponent,
@@ -1237,7 +1428,25 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // The screen: dark background in dark mode, the "History" top bar, then the body above.
   return (
     <Screen noBottomInset style={isDark ? { backgroundColor: '#121212' } : undefined}>
-      <AppHeader title={t('History')} noBorder />
+      {/* iPhone look: the top bar carries the History filter on the right of the title.
+          Sort By is the "..." on the list band, and that sheet also holds Orders, Positions
+          and Deals. Android keeps the plain title; its controls are the row inside the list. */}
+      {HISTORY_IOS_PLAIN ? (
+        <AppHeader
+          title={t('History')}
+          noBorder
+          sideSlotWidth={HISTORY_IOS_HEADER_ACTIONS_WIDTH}
+          rightActions={
+            <HistoryIosHeaderActions
+              color={T.text}
+              filterLabel={t('Range')}
+              onFilter={openHistoryFilter}
+            />
+          }
+        />
+      ) : (
+        <AppHeader title={t('History')} noBorder />
+      )}
       {historyBodyContent}
     </Screen>
   );
@@ -1257,16 +1466,15 @@ export function HistoryScreen() {
 const HistoryListHeader = memo(function HistoryListHeader({
   scrollSummary,
   summaryHeader,
+  iosStickyHeroSpacerHeight,
   historySummaryDetailsVisible,
   styles,
   listIsDark,
   listT,
   t,
   accountLoginStr,
-  historySymbolLabel,
   deposit,
   totalClosedPnl,
-  closedSwap,
   closedCommission,
   historyRangeLabel,
   openHistoryFilter,
@@ -1280,20 +1488,18 @@ const HistoryListHeader = memo(function HistoryListHeader({
   winRate,
   netProfit,
   netTone,
-  handleNetPnlPress,
 }: {
   scrollSummary: boolean;
   summaryHeader: ReactNode;
+  iosStickyHeroSpacerHeight?: number;
   historySummaryDetailsVisible: boolean;
   styles: ReturnType<typeof createHistoryStyles>;
   listIsDark: boolean;
   listT: ThemeColors;
   t: (key: string) => string;
   accountLoginStr: string;
-  historySymbolLabel: string;
   deposit: number;
   totalClosedPnl: number;
-  closedSwap: number;
   closedCommission: number;
   historyRangeLabel: string;
   openHistoryFilter: () => void;
@@ -1307,19 +1513,44 @@ const HistoryListHeader = memo(function HistoryListHeader({
   winRate: string;
   netProfit: number;
   netTone: Tone;
-  handleNetPnlPress: () => void;
 }) {
+  const useIosStickySpacer =
+    !scrollSummary &&
+    typeof iosStickyHeroSpacerHeight === 'number' &&
+    iosStickyHeroSpacerHeight > 0;
+
   return (
     <>
       {/* On small screens or with large text, the balance scrolls with the list instead of
           staying fixed. */}
       {scrollSummary ? summaryHeader : null}
+      {useIosStickySpacer ? <View pointerEvents="none" style={{ height: iosStickyHeroSpacerHeight }} /> : null}
+
+      {/* iPhone look: the same details as the grid below, but as a plain vertical list (one item
+          per line, name on the left and value on the right, like the account rows of the Trade
+          screen). Only while opened, like the grid. */}
+      {HISTORY_IOS_PLAIN && historySummaryDetailsVisible ? (
+        <HistoryIosDetailsList
+          T={listT}
+          t={t}
+          accountLogin={accountLoginStr}
+          deposit={deposit}
+          closedPnl={totalClosedPnl}
+          closedCommission={closedCommission}
+        />
+      ) : null}
 
       {/* Summary details grid, only while opened. It looks like the bottom half of the
-          balance card. */}
-      {historySummaryDetailsVisible ? (
-        <View style={[styles.summaryDetailsCard, scrollSummary && styles.summaryDetailsCardScrolling]}>
-          {/* Grid row: Account ID and Symbol. */}
+          balance card. Not drawn in the iPhone look, which uses the list above instead. */}
+      {!HISTORY_IOS_PLAIN && historySummaryDetailsVisible ? (
+        <View
+          style={[
+            styles.summaryDetailsCard,
+            scrollSummary && styles.summaryDetailsCardScrolling,
+            useIosStickySpacer && styles.summaryDetailsCardIosSticky,
+          ]}
+        >
+          {/* Grid row: Account ID and Deposit. */}
           <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
             <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1329,35 +1560,19 @@ const HistoryListHeader = memo(function HistoryListHeader({
             </View>
             <View style={styles.gridCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Symbol')}:</Text>
-              </View>
-              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{historySymbolLabel}</Text>
-            </View>
-          </View>
-
-          {/* Grid row: Deposit and Closed P/L (green when zero or more, red when negative). */}
-          <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-            <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Deposit')}:</Text>
               </View>
               <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.int(deposit)}</Text>
             </View>
-            <View style={styles.gridCol}>
+          </View>
+
+          {/* Grid row: Closed P/L (green when zero or more, red when negative) and Commission. */}
+          <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
+            <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Closed P/L')}:</Text>
               </View>
               <Text style={[styles.gridValue, { color: totalClosedPnl >= 0 ? listT.up : listT.down, opacity: 0.9 }]}>{fmt.pnl(totalClosedPnl)}</Text>
-            </View>
-          </View>
-
-          {/* Grid row: Swap and Commission of the closed trades. */}
-          <View style={[styles.gridRow, { borderBottomWidth: 1, borderBottomColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-            <View style={[styles.gridCol, { borderRightWidth: 1, borderRightColor: listIsDark ? 'rgba(255,255,255,0.06)' : listT.borderSubtle }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Text style={[styles.gridLabel, { color: listIsDark ? 'rgba(148,163,184,0.5)' : listT.textMuted }]}>{t('Swap')}:</Text>
-              </View>
-              <Text style={[styles.gridValue, { color: listT.text, opacity: 0.7 }]}>{fmt.pnl(closedSwap)}</Text>
             </View>
             <View style={styles.gridCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1387,7 +1602,10 @@ const HistoryListHeader = memo(function HistoryListHeader({
       {/* Controls card. */}
       {/* ── Controls Card ── */}
       <View style={styles.topBlock}>
-        {/* Top line: Sort button, tabs, filter (clock) button. */}
+        {/* Top line: Sort button, tabs, filter (clock) button. Not drawn in the iPhone look: there
+            the date filter is the clock on the right of the "History" title
+            (HistoryIosHeaderActions.tsx), and Sort By is the "..." on the list band. */}
+        {HISTORY_IOS_PLAIN ? null : (
         <View style={styles.topControlsRow}>
           {/* Sort button (up/down arrows). On iOS fire on release so vertical drags never misfire. */}
           <FastPressable
@@ -1434,10 +1652,13 @@ const HistoryListHeader = memo(function HistoryListHeader({
             <Ionicons name='time-outline' size={20} color={listT.text} />
           </FastPressable>
         </View>
+        )}
 
-        {/* Row of metric pills. */}
-        <View style={styles.metricsRow}>
-          {/* Range pill: the chosen period; tapping it opens the date filter. */}
+        {/* Summary lines, name on the left and value on the right, like the Trade account rows.
+            In the iPhone look nothing sits above them in this block. */}
+        <View style={[styles.metricsRow, HISTORY_IOS_PLAIN && historyIosStyles.metricsRow]}>
+          {/* Range: the period chosen from the date filter. On iPhone it only shows that period.
+              Android still opens the filter from this pill. */}
           <MetricPill
             label={t('Range')}
             value={historyRangeLabel}
@@ -1445,26 +1666,28 @@ const HistoryListHeader = memo(function HistoryListHeader({
             tone='neutral'
             T={listT}
             isDark={listIsDark}
-            onPress={openHistoryFilter}
+            onPress={HISTORY_IOS_PLAIN ? undefined : openHistoryFilter}
           />
 
-          {/* Second pill: on Orders, filled orders out of all orders; on other tabs, the
-              win rate. Shows "--" while loading or when loading failed with nothing to
-              show. */}
-          <MetricPill
-            label={tab === 'Orders' ? t('Filled') : t('Win Rate')}
-            value={historyLoading || (historyError && dataLength === 0) ? '--' : tab === 'Orders' ? `${filledCount} / ${dataLength}` : winRate}
-            icon={tab === 'Orders' ? 'checkmark-done-outline' : 'stats-chart-outline'}
-            tone={tab === 'Orders' ? (filledCount > 0 ? 'positive' : 'neutral') : 'positive'}
-            T={listT}
-            isDark={listIsDark}
-          />
+          {/* On Orders, filled orders out of all orders. On the other tabs Android shows the
+              win rate. iPhone does not show Win Rate. "--" while loading or when loading failed
+              with nothing to show. */}
+          {HISTORY_IOS_PLAIN && tab !== 'Orders' ? null : (
+            <MetricPill
+              label={tab === 'Orders' ? t('Filled') : t('Win Rate')}
+              value={historyLoading || (historyError && dataLength === 0) ? '--' : tab === 'Orders' ? `${filledCount} / ${dataLength}` : winRate}
+              icon={tab === 'Orders' ? 'checkmark-done-outline' : 'stats-chart-outline'}
+              tone={tab === 'Orders' ? (filledCount > 0 ? 'positive' : 'neutral') : 'positive'}
+              T={listT}
+              isDark={listIsDark}
+            />
+          )}
 
           {/* Trades pill: number of rows shown. */}
           <MetricPill label={t('Trades')} value={historyLoading || (historyError && dataLength === 0) ? '--' : String(dataLength)} icon='layers-outline' tone='neutral' T={listT} isDark={listIsDark} />
 
-          {/* Net P/L pill, green or red. Only on the Positions tab it can be tapped to open
-              the detailed Net Profit/Loss screen. */}
+          {/* Net P/L pill, green or red. It only shows the number; tapping it does nothing (the
+              separate Net Profit/Loss screen it used to open was removed). */}
           <MetricPill
             label={t('Net P/L')}
             value={historyLoading || (historyError && dataLength === 0) ? '--' : fmt.pnl(netProfit)}
@@ -1472,25 +1695,190 @@ const HistoryListHeader = memo(function HistoryListHeader({
             tone={netTone}
             T={listT}
             isDark={listIsDark}
-            onPress={tab === 'Positions' ? handleNetPnlPress : undefined}
           />
         </View>
       </View>
 
-      {/* "Trade Records" title with the number of records. */}
-      {/* ── Section Header ── */}
+      {/* iPhone: the same band as Trade, "Positions" (or Orders / Deals) on the left and "..."
+          on the right. The "..." opens Sort By, which also holds those three record types.
+          Android keeps the "Trade Records" title and the record count. */}
+      {HISTORY_IOS_PLAIN ? (
+        <View style={[historyIosStyles.recordBand, { backgroundColor: listIsDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.05)' }]}>
+          <Text style={[historyIosStyles.recordBandTitle, { color: listT.text }]}>{t(tab)}</Text>
+          <FastPressable
+            onPress={openHistorySortSheet}
+            latencyLabel="history.sort.open"
+            accessibilityRole="button"
+            accessibilityLabel={t('Sort By')}
+            unstable_pressDelay={0}
+            hitSlop={10}
+            style={historyIosStyles.recordBandMenu}
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={listT.textMuted} />
+          </FastPressable>
+        </View>
+      ) : (
       <View style={[styles.sectionHeader, { borderBottomColor: listT.border }]}>
         <View>
           <Text style={[styles.sectionTitle, { color: listT.text }]}>{t('Trade Records')}</Text>
           <Text style={[styles.sectionMeta, { color: listT.textMuted }]}>{dataLength} {t('records')}</Text>
         </View>
       </View>
+      )}
     </>
   );
 });
 
-// One card in the list. Closed positions use their own card (below); orders, deals and balance
-// rows use this general card.
+// Lot size the same way the Trade screen prints it: two decimals, and micro-lots stay visible.
+function formatHistoryLots(value: number): string {
+  const safe = Number.isFinite(value) && value > 0 ? value : 0;
+  if (!(safe > 0)) return '0.00';
+  const rounded = Math.round(safe * 1e8) / 1e8;
+  const fixed2 = rounded.toFixed(2);
+  if (Math.abs(rounded - parseFloat(fixed2)) < 1e-8) return fixed2;
+  return rounded.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+// Comment under a row. Callers decide whether the comment is shown.
+function HistoryNoteLine({ note, T }: { note: string; T: ThemeColors }) {
+  return (
+    <View style={hRow.noteRow}>
+      <Ionicons name="chatbubble-ellipses-outline" size={11} color={T.textMuted} />
+      <Text style={[hRow.noteText, { color: T.textMuted }]} numberOfLines={1}>{note}</Text>
+    </View>
+  );
+}
+
+// The inside of a history row, matching a Trade position: symbol, side and size on the
+// left with the prices under them, and the profit on the right. The iPhone look hides the
+// ticket and the time, drops the side pill, and shows a larger profit number.
+function HistoryTradeLikeBody({
+  T,
+  ticket,
+  symbol,
+  side,
+  isBuy,
+  isSell,
+  volume,
+  openText,
+  closeText,
+  priceFallback,
+  profit,
+  currency,
+  timeText,
+  statusSlot,
+}: {
+  T: ThemeColors;
+  ticket: string;
+  symbol: string;
+  side: string;
+  isBuy: boolean;
+  isSell: boolean;
+  volume: string;
+  openText?: string;
+  closeText?: string;
+  priceFallback: string;
+  profit: number | null;
+  currency: string;
+  timeText: string;
+  statusSlot?: ReactNode;
+}) {
+  const sideColor = isBuy ? T.trading.buy.hover : isSell ? T.trading.sell.hover : T.textMuted;
+  const showArrow = openText != null || closeText != null;
+  const profitText = profit === null
+    ? null
+    : HISTORY_IOS_PLAIN
+      ? formatLivePositionPnl(profit).replace(/^\+/, '')
+      : `${formatLivePositionPnl(profit)} ${currency}`;
+
+  return (
+    <View style={[hRow.headerRow, HISTORY_IOS_PLAIN && hRow.headerRowPlain]}>
+      <View style={[hRow.leftCol, HISTORY_IOS_PLAIN && hRow.leftColPlain]}>
+        {HISTORY_IOS_PLAIN ? null : (
+          <Text style={[hRow.ticketId, { color: T.textMuted }]} numberOfLines={1}>#{ticket}</Text>
+        )}
+
+        <View style={[hRow.symbolLine, HISTORY_IOS_PLAIN && hRow.symbolLinePlain]}>
+          <Text style={[hRow.symbol, HISTORY_IOS_PLAIN && hRow.symbolPlain, { color: T.text }]} numberOfLines={1}>
+            {symbol}
+          </Text>
+
+          {side ? (
+            <View
+              style={[
+                hRow.sideBadge,
+                isBuy
+                  ? { backgroundColor: 'rgba(37,99,235,0.15)' }
+                  : isSell
+                    ? { backgroundColor: 'rgba(220,38,38,0.12)' }
+                    : { backgroundColor: 'rgba(148,163,184,0.12)' },
+                HISTORY_IOS_PLAIN && hRow.sideBadgePlain,
+              ]}
+            >
+              <Text style={[hRow.sideText, HISTORY_IOS_PLAIN && hRow.sideTextPlain, { color: sideColor }]}>
+                {side}
+              </Text>
+            </View>
+          ) : null}
+
+          {volume ? (
+            <Text
+              style={[
+                hRow.volume,
+                HISTORY_IOS_PLAIN && hRow.volumePlain,
+                { color: HISTORY_IOS_PLAIN && (isBuy || isSell) ? sideColor : T.textMuted },
+              ]}
+              numberOfLines={1}
+            >
+              {volume}
+            </Text>
+          ) : null}
+
+          {statusSlot}
+        </View>
+
+        {showArrow ? (
+          <View style={hRow.priceLeft}>
+            <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1}>
+              {openText || '---'}
+            </Text>
+            <Ionicons name="arrow-forward-outline" size={HISTORY_IOS_PLAIN ? 12 : 14} color={T.textSub} style={hRow.arrow} />
+            <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1}>
+              {closeText || '---'}
+            </Text>
+          </View>
+        ) : (
+          <Text style={[hRow.price, HISTORY_IOS_PLAIN && hRow.pricePlain, { color: T.textSub }]} numberOfLines={1}>
+            {priceFallback}
+          </Text>
+        )}
+      </View>
+
+      <View style={hRow.rightCol}>
+        {profitText !== null ? (
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit ?? 0) >= 1000}
+            minimumFontScale={0.82}
+            style={[hRow.pnl, HISTORY_IOS_PLAIN && hRow.pnlPlain, { color: (profit ?? 0) >= 0 ? T.trading.profit : T.trading.loss }]}
+          >
+            {profitText}
+          </Text>
+        ) : (
+          <Text style={[hRow.timeOnly, HISTORY_IOS_PLAIN && hRow.timeOnlyPlain, { color: T.textSub }]} numberOfLines={1}>{timeText}</Text>
+        )}
+
+        {profitText !== null && !HISTORY_IOS_PLAIN ? (
+          <Text style={[hRow.dateRight, { color: T.textSub }]} numberOfLines={1}>{timeText}</Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+// One row in the list, laid out like a Trade position: ticket and symbol on the left, profit and
+// time on the right. Closed positions use their own row (below); orders, deals and balance rows
+// use this general row.
 /**
  * Renders a generic row for historical account operations such as deposits, withdrawals, or balance adjustments.
  */
@@ -1529,10 +1917,70 @@ const HistoryItemRow = memo(function HistoryItemRow({
   // Status color: green for filled, amber for expired, red for rejected, grey otherwise.
   const statusColor = item.status === 'filled' ? '#16A34A'
     : item.status === 'expired' ? '#D97706' : item.status === 'rejected' ? '#DC2626' : T.textMuted;
+
+  const arrowParts = item.line2.includes('→') ? item.line2.split('→') : null;
+
+  if (HISTORY_IOS_PLAIN) {
+    return (
+      <View style={[
+        rStyles.rowCard,
+        {
+          backgroundColor: isDark ? '#1E1E1E' : T.glass2,
+          borderColor: T.border,
+        },
+        !isDark && rStyles.cardShadowLight,
+        isDark && rStyles.cardShadowDark,
+
+        // iPhone look: no card surface.
+        HISTORY_IOS_PLAIN && rStyles.rowCardPlain,
+      ]}>
+        <HistoryTradeLikeBody
+          T={T}
+          ticket={item.ticketLabel}
+          symbol={symbol}
+          side={side}
+          isBuy={isBuy}
+          isSell={isSell}
+          volume={volume}
+          openText={arrowParts ? arrowParts[0].trim() : undefined}
+          closeText={arrowParts ? arrowParts[1].trim() : undefined}
+          priceFallback={item.line2}
+          profit={profit}
+          currency={currency}
+          timeText={profit === null ? shortTime(item.time) : item.time}
+          statusSlot={(
+            <>
+              {/* Status badge (FILLED, CANCELED, ...). The iPhone look leaves out FILLED and CLOSED
+                  and keeps the others (CANCELED, REJECTED, ...). */}
+              {shouldShowHistoryStatus(item.status) ? (
+                <View
+                  style={[
+                    hRow.statusBadge,
+                    {
+                      backgroundColor: isDark ? 'rgba(148, 163, 184, 0.08)' : T.glass1,
+                      borderColor: isDark ? 'rgba(148, 163, 184, 0.16)' : T.borderSubtle,
+                    },
+                  ]}
+                >
+                  <Text style={[hRow.statusText, { color: statusColor }]}>{item.status.toUpperCase()}</Text>
+                </View>
+              ) : null}
+            </>
+          )}
+        />
+
+        {/* Deal comment — shown when present. The iPhone look leaves out the broker's automatic
+            "Close #number" comment. */}
+        {shouldShowHistoryNote(item.note) ? (
+          <HistoryNoteLine note={item.note} T={T} />
+        ) : null}
+      </View>
+    );
+  }
+
   const cardBg = T.glass2;
 
   return (
-    // The card frame with border and a soft shadow (different in light and dark mode).
     <View style={[
       rStyles.rowCard,
       {
@@ -1542,16 +1990,11 @@ const HistoryItemRow = memo(function HistoryItemRow({
       !isDark && rStyles.cardShadowLight,
       isDark && rStyles.cardShadowDark,
     ]}>
-      {/* Small ticket number in the top-left corner. */}
       <Text style={[rStyles.cornerId, { color: T.textMuted }]}>#{item.ticketLabel}</Text>
       <View style={rStyles.rowBody}>
-        {/* Top line: symbol, side badge, size and status on the left; profit or time on the right. */}
         <View style={rStyles.rowTop}>
           <View style={rStyles.symbolLine}>
-            {/* Symbol name. */}
             <Text style={[rStyles.symbolText, { color: T.text }]}>{symbol}</Text>
-
-            {/* Side badge: blue-ish for buy, red-ish for sell, grey for anything else. */}
             {side ? (
               <View style={[
                 rStyles.sideBadge,
@@ -1567,12 +2010,8 @@ const HistoryItemRow = memo(function HistoryItemRow({
                 </Text>
               </View>
             ) : null}
-
-            {/* Size (lots), when known. */}
             {volume ? <Text style={[rStyles.volumeText, { color: T.textMuted }]}>{volume}</Text> : null}
-
-            {/* Status badge (FILLED, CANCELED, ...), when the row has a status. */}
-            {item.status ? (
+            {shouldShowHistoryStatus(item.status) && (
               <View
                 style={[
                   rStyles.statusBadge,
@@ -1584,12 +2023,9 @@ const HistoryItemRow = memo(function HistoryItemRow({
               >
                 <Text style={[rStyles.statusText, { color: statusColor }]}>{item.status.toUpperCase()}</Text>
               </View>
-            ) : null}
+            )}
           </View>
-
-          {/* Right side. */}
           <View style={rStyles.rightCol}>
-            {/* With a profit: show it with a sign, green or red, shrinking to fit. */}
             {profit !== null ? (
               <Text
                 numberOfLines={1}
@@ -1599,54 +2035,36 @@ const HistoryItemRow = memo(function HistoryItemRow({
               >
                 {profit >= 0 ? '+' : ''}{profit.toFixed(2)}
               </Text>
-
-              // Without a profit: show just the clock time.
             ) : (
               <Text style={[rStyles.timeOnly, { color: T.textSub }]}>{shortTime(item.time)}</Text>
             )}
           </View>
         </View>
-
-        {/* Second line: price text on the left, full time on the right. */}
         <View style={rStyles.priceRow}>
-          {/* Price text with an arrow ("open → close"): draw the two prices with an arrow icon
-              between them. */}
           {item.line2.includes('→') ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, maxWidth: '100%' }}>
               <Text style={[rStyles.priceTrack, { color: T.textSub }]}>{item.line2.split('→')[0].trim()}</Text>
               <Ionicons name="arrow-forward-outline" size={16} color={T.textSub} />
               <Text style={[rStyles.priceTrack, { color: T.text, fontWeight: FONT_WEIGHT.medium }]}>{item.line2.split('→')[1].trim()}</Text>
             </View>
-
-            // Plain price text (for example "market at 1.08500").
           ) : (
             <Text style={[rStyles.priceTrack, { color: T.textSub }]}>{item.line2}</Text>
           )}
           <Text style={[rStyles.timeText, { color: T.textMuted }]}>{item.time}</Text>
         </View>
-
-        {/* Optional comment line with a small speech-bubble icon. */}
-        {/* Deal comment — shown when present (EA notes, manual reason codes, etc.) */}
-        {item.note ? (
+        {shouldShowHistoryNote(item.note) && (
           <View style={rStyles.noteRow}>
             <Ionicons name="chatbubble-ellipses-outline" size={11} color={T.textMuted} />
             <Text style={[rStyles.noteText, { color: T.textMuted }]} numberOfLines={1}>{item.note}</Text>
           </View>
-        ) : null}
+        )}
       </View>
     </View>
   );
 });
 
-// Card for one closed trade. It looks like the open-trade card on the Trade screen, but shows the
-// final close price and final profit instead of live values.
-/**
- * Closed-position card — mirrors the open-position card on the Trade screen,
- * but renders the *final* close price and close P&L instead of streaming live values.
- */
+// One closed trade. On iPhone it matches a Trade position row. Android keeps the card.
 const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, currency }: { item: HistoryRow; T: ThemeColors; isDark: boolean; currency: string }) {
-  // Read the values for the card. Raw values are preferred; the display text is the backup. Prices
-  // that are missing become "not a number" so they show as "---".
   const symbol = item.symbolRaw ?? item.parsedSymbol ?? parseLine1(item.line1).symbol;
   const sideRaw = (item.sideRaw ?? '').toLowerCase();
   const isBuy = sideRaw === 'buy';
@@ -1657,12 +2075,51 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
     : Number(item.parsedVolume ?? parseLine1(item.line1).volume) || 0;
   const openPrice = typeof item.openPrice === 'number' ? item.openPrice : NaN;
   const closePrice = typeof item.closePrice === 'number' ? item.closePrice : NaN;
-
-  // Final profit, 0 when unknown.
   const profit = typeof item.profit === 'number' ? item.profit : 0;
 
+  if (HISTORY_IOS_PLAIN) {
+    return (
+      <View
+        style={[
+          cpStyles.row,
+          {
+            backgroundColor: isDark ? '#1E1E1E' : T.glass2,
+            borderColor: T.border,
+            borderLeftColor: T.border,
+          },
+          !isDark && cpStyles.shadowLight,
+          isDark && cpStyles.shadowDark,
+
+          // iPhone look: no card surface.
+          HISTORY_IOS_PLAIN && cpStyles.rowPlain,
+        ]}
+      >
+        <HistoryTradeLikeBody
+          T={T}
+          ticket={item.ticketLabel}
+          symbol={fmt.symbol(symbol)}
+          side={sideLabel}
+          isBuy={isBuy}
+          isSell={isSell}
+          volume={formatHistoryLots(volumeNum)}
+          openText={Number.isFinite(openPrice) ? formatBackendPrice(openPrice) : '---'}
+          closeText={Number.isFinite(closePrice) ? formatBackendPrice(closePrice) : '---'}
+          priceFallback=""
+          profit={profit}
+          currency={currency}
+          timeText={item.time.replace(' ', '   ')}
+        />
+
+        {/* Optional comment line. The iPhone look leaves out the broker's automatic
+            "Close #number" comment. */}
+        {shouldShowHistoryNote(item.note) ? (
+          <HistoryNoteLine note={item.note} T={T} />
+        ) : null}
+      </View>
+    );
+  }
+
   return (
-    // Card frame with border and shadow.
     <View
       style={[
         cpStyles.row,
@@ -1675,17 +2132,11 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
         isDark && cpStyles.shadowDark,
       ]}
     >
-      {/* Small ticket number in the top-left corner. */}
       <Text style={[cpStyles.cornerId, { color: T.textMuted }]}>#{item.ticketLabel}</Text>
-
       <View style={cpStyles.body}>
-        {/* Top line: symbol, side badge and size on the left, profit on the right. */}
         <View style={cpStyles.headerRow}>
           <View style={cpStyles.symbolLine}>
-            {/* Symbol name (any "/" removed, for example EUR/USD becomes EURUSD). */}
             <Text style={[cpStyles.symbol, { color: T.text }]}>{fmt.symbol(symbol)}</Text>
-
-            {/* Side badge with a blue tint for buy and a red tint for sell. */}
             {sideLabel ? (
               <View
                 style={[
@@ -1697,7 +2148,6 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
                       : { backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : T.glass1 },
                 ]}
               >
-                {/* Side text, colored like the buy and sell buttons. */}
                 <Text
                   style={[
                     cpStyles.sideText,
@@ -1708,12 +2158,8 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
                 </Text>
               </View>
             ) : null}
-
-            {/* Size in lots with two decimals. */}
             <Text style={[cpStyles.volume, { color: T.textMuted }]}>{volumeNum.toFixed(2)}</Text>
           </View>
-
-          {/* Final profit with sign and currency, green or red, shrinking to fit. */}
           <View style={cpStyles.rightCol}>
             <Text
               numberOfLines={1}
@@ -1725,8 +2171,6 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
             </Text>
           </View>
         </View>
-
-        {/* Second line: open price → close price on the left, close time on the right. */}
         <View style={cpStyles.priceRow}>
           <View style={cpStyles.priceLeft}>
             <Text style={[cpStyles.price, { color: T.textSub }]}>
@@ -1737,29 +2181,25 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
               {Number.isFinite(closePrice) ? formatBackendPrice(closePrice) : '---'}
             </Text>
           </View>
-
-          {/* Close time, with extra space between the date and the clock time. */}
           <Text style={[cpStyles.dateRight, { color: T.textSub }]}>
             {item.time.replace(' ', '   ')}
           </Text>
         </View>
-
-        {/* Optional comment line. */}
-        {item.note ? (
+        {shouldShowHistoryNote(item.note) && (
           <View style={cpStyles.noteRow}>
             <Ionicons name="chatbubble-ellipses-outline" size={11} color={T.textMuted} />
             <Text style={[cpStyles.noteText, { color: T.textMuted }]} numberOfLines={1}>{item.note}</Text>
           </View>
-        ) : null}
+        )}
       </View>
     </View>
   );
 });
 
-// A small box in the metrics row: icon and label on top, value below, colored by its tone. When it
-// has a tap action it is drawn as a button; otherwise as a plain box.
+// Android: a small pill, icon and label on top, value below. iPhone: a plain name-and-value line,
+// like a Trade account row. On iPhone the Range line is not a button.
 /**
- * Reusable UI component displaying a small colored badge or pill with a specific metric value (e.g., profit/loss amount).
+ * Reusable UI component displaying a history summary figure (range, win rate, trades, net P/L).
  */
 const MetricPill = memo(function MetricPill({
   label, value, icon, tone, T, isDark, onPress,
@@ -1769,47 +2209,34 @@ const MetricPill = memo(function MetricPill({
   tone: Tone; T: ThemeColors; isDark: boolean;
   onPress?: () => void;
 }) {
-  const cardBg = T.glass1;
+  const valueStyle = [
+    HISTORY_IOS_PLAIN ? mpS.iosMetricValue : mpS.metricValue,
+    { color: T.text },
+    tone === 'positive' && { color: T.trading.profit },
+    tone === 'negative' && { color: T.down },
+  ];
 
-  // Tappable version.
-  if (onPress) {
-    return (
-      <FastPressable
-        style={[mpS.metricPill, { borderColor: isDark ? T.border : 'transparent', backgroundColor: isDark ? cardBg : T.glass1 }]}
-        onPress={onPress}
-        latencyLabel={`history.metric.${label}`}
-      >
-        {/* Icon and label; the label shrinks to fit on one line. */}
-        <View style={mpS.metricTop}>
-          <Ionicons name={icon} size={12} color={T.textSub} />
-          <Text
-            style={[mpS.metricLabel, { color: T.textSub }]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.7}
-          >
-            {label}
-          </Text>
-        </View>
-
-        {/* The value: green for positive, red for negative, normal color otherwise. */}
-        <Text
-          style={[
-            mpS.metricValue,
-            { color: T.text },
-            tone === 'positive' && { color: T.trading.profit },
-            tone === 'negative' && { color: T.down },
-          ]}
-        >
-          {value}
-        </Text>
-      </FastPressable>
+  if (HISTORY_IOS_PLAIN) {
+    const line = (
+      <>
+        <Text style={[mpS.iosMetricLabel, { color: T.text }]} numberOfLines={1}>{label}</Text>
+        <Text style={valueStyle} numberOfLines={1}>{value}</Text>
+      </>
     );
+    if (onPress) {
+      return (
+        <FastPressable style={mpS.iosMetricLine} onPress={onPress} latencyLabel={`history.metric.${label}`}>
+          {line}
+        </FastPressable>
+      );
+    }
+    return <View style={mpS.iosMetricLine}>{line}</View>;
   }
 
-  // Plain (not tappable) version with the same content.
-  return (
-    <View style={[mpS.metricPill, { borderColor: isDark ? T.border : 'transparent', backgroundColor: isDark ? cardBg : T.glass1 }]}>
+  const cardBg = T.glass1;
+  const pillStyle = [mpS.metricPill, { borderColor: isDark ? T.border : 'transparent', backgroundColor: isDark ? cardBg : T.glass1 }];
+  const pillBody = (
+    <>
       <View style={mpS.metricTop}>
         <Ionicons name={icon} size={12} color={T.textSub} />
         <Text
@@ -1821,19 +2248,26 @@ const MetricPill = memo(function MetricPill({
           {label}
         </Text>
       </View>
-      <Text
-        style={[
-          mpS.metricValue,
-          { color: T.text },
-          tone === 'positive' && { color: T.trading.profit },
-          tone === 'negative' && { color: T.down },
-        ]}
-      >
-        {value}
-      </Text>
-    </View>
+      <Text style={valueStyle}>{value}</Text>
+    </>
   );
+
+  if (onPress) {
+    return (
+      <FastPressable style={pillStyle} onPress={onPress} latencyLabel={`history.metric.${label}`}>
+        {pillBody}
+      </FastPressable>
+    );
+  }
+
+  return <View style={pillStyle}>{pillBody}</View>;
 });
+
+// From "date time" text, keeps only the time part (or the whole text if there is no space).
+function shortTime(input: string) {
+  const parts = input.split(' ');
+  return parts[1] ?? input;
+}
 
 // Splits a row's top text ("EURUSD buy 0.10") into symbol, side and size. The size is only
 // returned when it is a real number, written with two decimals.
@@ -1847,12 +2281,6 @@ function parseLine1(line1: string) {
   const volume = hasVolume ? Number(volumeRaw).toFixed(2) : '';
 
   return { symbol, side, volume };
-}
-
-// From "date time" text, keeps only the time part (or the whole text if there is no space).
-function shortTime(input: string) {
-  const parts = input.split(' ');
-  return parts[1] ?? input;
 }
 
 // Returns the rows in the chosen order. The original list is not changed.
@@ -1897,13 +2325,24 @@ function sortHistoryRows<Row extends HistoryRow>(rows: Row[], sortBy: SortBy) {
 
 /* ─── Static layout-only stylesheets ──────────────────────────────────────── */
 
-// Styles of the general card (orders, deals, balance rows).
+// Android card for orders, deals and balance rows. iPhone adds `rowCardPlain` and uses `hRow`.
 const rStyles = StyleSheet.create({
-  // Card frame, plus light and dark shadows.
   rowCard: {
     marginHorizontal: spacing.md, marginTop: spacing.sm,
     paddingTop: 18, paddingBottom: 10, paddingHorizontal: spacing.md,
     borderRadius: 16, borderWidth: 1,
+  },
+
+  // iPhone look (added on top of `rowCard`): no card surface and no line between the rows.
+  rowCardPlain: {
+    marginHorizontal: 0,
+    marginTop: 0,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingHorizontal: spacing.md + 12,
+    backgroundColor: 'transparent',
+    borderRadius: 0,
+    borderWidth: 0,
   },
 
   cardShadowLight: Platform.OS === 'ios'
@@ -1919,8 +2358,6 @@ const rStyles = StyleSheet.create({
         elevation: 4,
       },
 
-  // Card content: corner ticket, top line, symbol, badges, size, status and the right column.
-  // "tabular-nums" gives all digits the same width so numbers line up.
   cornerId: { position: 'absolute', top: 4, left: 8, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], letterSpacing: 0 },
   rowBody: { width: '100%' },
   rowTop: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'flex-start' },
@@ -1932,25 +2369,17 @@ const rStyles = StyleSheet.create({
   statusBadge: { borderRadius: 3, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 2 },
   statusText: { fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0 },
   rightCol: { alignItems: 'flex-end', justifyContent: 'flex-start', marginLeft: 'auto', maxWidth: '100%', flexShrink: 1 },
-
-  // Profit, price line and time texts.
   pnlText: { maxWidth: '100%', textAlign: 'right', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
   priceRow: { marginTop: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' },
   priceTrack: { maxWidth: '100%', flexShrink: 1, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
   timeText: { maxWidth: '100%', marginLeft: 'auto', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, textAlign: 'right', fontVariant: ['tabular-nums'] },
   timeOnly: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
-
-  // The optional comment line.
-  /** Deal comment row — only rendered when a non-empty comment exists on the deal */
   noteRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
   noteText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, flex: 1 },
 });
 
-// Styles of the closed-position card.
-/* Closed-position card — visually mirrors TradePositionRow so the user sees the
- * same shape as live open positions, with close price + close time + final P&L. */
+// Android closed-position card. iPhone adds `rowPlain` and uses `hRow`.
 const cpStyles = StyleSheet.create({
-  // Card frame, plus light and dark shadows.
   row: {
     marginHorizontal: spacing.md,
     marginTop: spacing.sm,
@@ -1961,6 +2390,18 @@ const cpStyles = StyleSheet.create({
     borderWidth: 1,
   },
 
+  // iPhone look (added on top of `row`): no card surface and no line between the rows.
+  rowPlain: {
+    marginHorizontal: 0,
+    marginTop: 0,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingHorizontal: spacing.md + 12,
+    backgroundColor: 'transparent',
+    borderRadius: 0,
+    borderWidth: 0,
+  },
+
   shadowLight: Platform.OS === 'ios'
     ? {}
     : { shadowColor: '#64748B', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 1 },
@@ -1968,8 +2409,6 @@ const cpStyles = StyleSheet.create({
     ? {}
     : { shadowColor: '#000000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 16, elevation: 4 },
 
-  // Card content: top line, symbol, side badge, size, profit, price line, arrow, close time,
-  // corner ticket and comment line.
   body: { width: '100%' },
   headerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'flex-start' },
   symbolLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 },
@@ -1989,16 +2428,139 @@ const cpStyles = StyleSheet.create({
   noteText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, flex: 1 },
 });
 
-// Styles of the metric pills: the box, the icon-and-label line, the label and the value.
+// iPhone row interior, matching a Trade position. Android does not use these.
+const hRow = StyleSheet.create({
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  headerRowPlain: { alignItems: 'center' },
+  leftCol: { flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 4 },
+  leftColPlain: { gap: 3 },
+  symbolLine: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0, alignSelf: 'stretch' },
+  symbolLinePlain: { gap: 5 },
+  ticketId: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], letterSpacing: 0 },
+  symbol: { fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, textTransform: 'uppercase', letterSpacing: 0, flexShrink: 1 },
+  symbolPlain: {
+    fontSize: FONT_SIZE.lg,
+    lineHeight: 20,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+  },
+  sideBadge: { borderRadius: 3, paddingHorizontal: 6, paddingVertical: 2, flexShrink: 0 },
+  sideBadgePlain: { paddingHorizontal: 0, paddingVertical: 0, borderRadius: 0, backgroundColor: 'transparent' },
+  sideText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold, textTransform: 'lowercase', letterSpacing: 0 },
+  sideTextPlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+  },
+  volume: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, flexShrink: 0 },
+  volumePlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  statusBadge: { borderRadius: 3, borderWidth: 1, paddingHorizontal: 6, paddingVertical: 2, flexShrink: 0 },
+  statusText: {
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    textTransform: 'uppercase',
+    letterSpacing: LETTER_SPACING.caps,
+  },
+  priceLeft: { flexDirection: 'row', alignItems: 'center', gap: 3, minWidth: 0, alignSelf: 'stretch' },
+  price: { flexShrink: 1, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
+  pricePlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  arrow: { marginHorizontal: 2, flexShrink: 0 },
+  rightCol: { alignItems: 'flex-end', justifyContent: 'flex-start', flexShrink: 0 },
+  pnl: { minWidth: 110, maxWidth: 150, textAlign: 'right', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
+  pnlPlain: {
+    minWidth: 0,
+    maxWidth: 200,
+    fontSize: FONT_SIZE.xl,
+    lineHeight: LINE_HEIGHT.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.heading,
+    fontVariant: TABULAR_NUMS,
+  },
+  dateRight: { marginTop: 4, textAlign: 'right', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
+  timeOnly: { textAlign: 'right', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
+  timeOnlyPlain: {
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
+  noteText: { fontSize: FONT_SIZE.xs, lineHeight: LINE_HEIGHT.xs, fontWeight: FONT_WEIGHT.regular, flex: 1 },
+});
+
+// iPhone look: small layout changes of the list header.
+const historyIosStyles = StyleSheet.create({
+  // The summary lines follow Commission with the same 5px space as the detail lines above.
+  metricsRow: {
+    marginTop: 5,
+    flexDirection: 'column',
+    flexWrap: 'nowrap',
+    gap: 5,
+    paddingHorizontal: spacing.md,
+  },
+
+  // The "Positions" band from the Trade screen: the record name on the left, "..." on the right.
+  recordBand: {
+    minHeight: 34,
+    marginTop: 8,
+    paddingLeft: spacing.md + 12,
+    paddingRight: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  recordBandTitle: {
+    fontSize: FONT_SIZE.lg,
+    fontWeight: FONT_WEIGHT.semibold,
+  },
+  recordBandMenu: {
+    width: 36,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
+
+// Android pills, plus the iPhone name-and-value lines.
 const mpS = StyleSheet.create({
   metricPill: { flexGrow: 1, flexShrink: 1, flexBasis: 130, minWidth: 0, minHeight: 52, borderRadius: 10, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 6, alignItems: 'center', justifyContent: 'center' },
   metricTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginBottom: 4, paddingHorizontal: 2 },
   metricLabel: { marginLeft: 6, flexShrink: 1, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0 },
   metricValue: { fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  iosMetricLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 12,
+    minHeight: 22,
+  },
+  iosMetricLabel: { flexShrink: 1, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.regular },
+  iosMetricValue: { flexShrink: 0, textAlign: 'right', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
 });
 
 // Builds the screen styles that depend on the theme colors.
 function createHistoryStyles(T: ThemeColors, isDark: boolean) {
+  const screenBg = isDark ? '#121212' : T.bg;
   const cardBg = T.glass2;
 
   // Background of the balance card and the details grid.
@@ -2008,8 +2570,33 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     // Clip the details bleed so expanding the grid cannot cover the balance.
     list: { flex: 1, overflow: 'hidden', zIndex: 0 },
 
-    // Space under the last row (extra iOS room clears the floating Liquid Glass tab bar).
-    listContent: { paddingBottom: Platform?.OS === 'ios' ? 116 : 32 },
+    // iOS-only sticky-hero list container (`minHeight: 0` guarantees flex viewport shrink on all iOS sizes/iPads).
+    iosStickyList: { flex: 1, minHeight: 0, backgroundColor: screenBg, overflow: 'hidden', zIndex: 0 },
+
+    // iOS-only viewport wrapper holding the scrolling list and the native-driver sticky Account Summary + Balance overlay.
+    iosStickySummaryHost: {
+      flex: 1,
+      minHeight: 0,
+      position: 'relative',
+      overflow: 'hidden',
+      backgroundColor: screenBg,
+    },
+
+    // iOS-only native-driver Account Summary + Balance sticky overlay:
+    // - Opaque `screenBg` masks scrolled rows cleanly above the rounded top corners and behind the heading.
+    // - Translates down 1:1 on pull-down overscroll (`scrollY < 0`) so Balance stays glued to Account ID/Deposit/Range,
+    //   and clamps at `translateY = 0` when scrolling up (`scrollY >= 0`) so Account Summary + Balance stay pinned at the top.
+    iosStickyHeroOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 2,
+      backgroundColor: screenBg,
+    },
+
+    // Space under the last row (extra iOS room clears the floating Liquid Glass tab bar; `flexGrow: 1` on iOS keeps pull-down bounce smooth even on empty/short lists).
+    listContent: Platform?.OS === 'ios' ? { flexGrow: 1, paddingBottom: 116 } : { paddingBottom: 32 },
     headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12 },
     menuBtn: { width: 40, height: 40, borderRadius: 10, backgroundColor: T.glass1, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: T.border },
 
@@ -2029,7 +2616,7 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     },
 
     // Inside the balance card: label on the left, amount and currency on the right.
-    summaryTop: { minHeight: 52, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'transparent', gap: 12 },
+    summaryTop: { minHeight: 64, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'transparent', gap: 12 },
     summaryLabel: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0, textTransform: 'uppercase', marginTop: 1 },
     summaryBalanceInline: {
       flex: 1,
@@ -2040,8 +2627,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       gap: 4,
     },
 
-    summaryBalanceValue: { minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE.hero, fontWeight: FONT_WEIGHT.bold, letterSpacing: 0, lineHeight: 30, marginTop: 1, fontVariant: ['tabular-nums'] },
-    balanceQuickCurrency: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, flexShrink: 0 },
+    summaryBalanceValue: { minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE.displayLg, fontWeight: FONT_WEIGHT.bold, letterSpacing: -0.6, lineHeight: 42, fontVariant: ['tabular-nums'] },
+    balanceQuickCurrency: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium, flexShrink: 0 },
 
     /** Applied to the pinned balance card only while the details grid is expanded.
      *  It squares off the bottom edge and recolors it to the old in-card divider, so
@@ -2076,6 +2663,11 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     // When the balance scrolls with the list, the pull-up trick is not needed.
     summaryDetailsCardScrolling: { marginTop: 0, paddingTop: 0 },
 
+    // On iOS sticky mode, tuck the fused details card 1px behind the opaque `zIndex: 2` Balance hero
+    // (net content height unchanged) so fractional 2x/3x Retina scroll offsets never show a hairline seam
+    // and pull-down bounce never exposes a large stretched gap.
+    summaryDetailsCardIosSticky: { marginTop: -1, paddingTop: 1 },
+
     // Rows, columns, labels and values of the details grid.
     gridRow: { flexDirection: 'row' },
     gridCol: { flex: 1, minWidth: 0, flexWrap: 'wrap', gap: 4, paddingVertical: 10, paddingHorizontal: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
@@ -2102,10 +2694,10 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
     segmentButtonActive: { backgroundColor: isDark ? T.glass3 : T.glass2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: isDark ? 0 : 0.05, shadowRadius: 2, elevation: 1 },
     segmentText: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, textAlign: 'center' },
 
-    // Metric pills row (it wraps to two lines on narrow screens).
+    // Metric pills row (it wraps to two lines on narrow screens). iPhone replaces this.
     metricsRow: { marginTop: 14, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 
-    // "Trade Records" title area, and the empty-list text.
+    // Android "Trade Records" title. iPhone does not draw this block.
     sectionHeader: { marginTop: spacing.lg, marginHorizontal: spacing.md, paddingVertical: 8, paddingHorizontal: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1 },
     sectionTitle: { fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0 },
     sectionMeta: { marginTop: 2, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
@@ -2122,4 +2714,77 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
   if (T === GDark && isDark) return DARK_HISTORY_STYLES;
   if (T === GLight && !isDark) return LIGHT_HISTORY_STYLES;
   return createHistoryStyles(T, isDark);
+}
+
+// The iPhone versions already made, one per style set, so the work below runs once.
+const historyIosPlainStyles = new WeakMap<object, ReturnType<typeof createHistoryStyles>>();
+
+/**
+ * iPhone look: gives back the same styles with the two card shells (the balance card and the
+ * controls card) made see-through, with no border and no rounded corners. The controls card
+ * also loses its top margin so the summary lines follow Commission. The details grid needs
+ * no change here: on iOS it is not drawn at all
+ * (HistoryIosDetails.tsx draws a plain list instead). On Android the styles come back untouched.
+ */
+function withHistoryIosPlainSurfaces(styles: ReturnType<typeof createHistoryStyles>) {
+  if (!HISTORY_IOS_PLAIN) return styles;
+
+  const cached = historyIosPlainStyles.get(styles);
+  if (cached) return cached;
+
+  const noSurface = { backgroundColor: 'transparent', borderRadius: 0, borderWidth: 0 } as const;
+  const plain = {
+    ...styles,
+    // Same 4px start as the Trade account rows. The shared card keeps its own top margin.
+    summaryBlock: { ...StyleSheet.flatten(styles.summaryBlock), ...noSurface, marginTop: 4 },
+    summaryTop: {
+      ...StyleSheet.flatten(styles.summaryTop),
+      minHeight: 0,
+      paddingTop: 6,
+      paddingBottom: 8,
+    },
+
+    // Institutional iOS Balance header: crisp title-case SF Pro label paired with a refined
+    // 20pt Semibold tabular balance figure and subordinate currency code (replaces Android's
+    // 11pt uppercase card eyebrow + 36pt bold hero).
+    summaryLabel: {
+      ...StyleSheet.flatten(styles.summaryLabel),
+      fontSize: FONT_SIZE.lg,
+      lineHeight: LINE_HEIGHT.lg,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: LETTER_SPACING.title,
+      textTransform: 'none',
+      marginTop: 0,
+    },
+    summaryBalanceInline: {
+      ...StyleSheet.flatten(styles.summaryBalanceInline),
+      gap: 5,
+    },
+    summaryBalanceValue: {
+      ...StyleSheet.flatten(styles.summaryBalanceValue),
+      fontSize: FONT_SIZE.heading,
+      lineHeight: LINE_HEIGHT.heading,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: LETTER_SPACING.heading,
+      fontVariant: TABULAR_NUMS,
+    },
+    balanceQuickCurrency: {
+      ...StyleSheet.flatten(styles.balanceQuickCurrency),
+      fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: LETTER_SPACING.badge,
+    },
+
+    // The "Account Summary" title above the Balance row is not shown. It is hidden through its
+    // style, so the title's markup stays the same for both platforms.
+    accountSummaryHeading: { ...StyleSheet.flatten(styles.accountSummaryHeading), display: 'none' },
+
+    // The controls no longer sit inside a card. No inner padding, and no top margin, so
+    // Range, Trades and Net P/L sit directly under Commission.
+    topBlock: { ...StyleSheet.flatten(styles.topBlock), ...noSurface, padding: 0, paddingBottom: 0, marginTop: 0 },
+  } as unknown as ReturnType<typeof createHistoryStyles>;
+
+  historyIosPlainStyles.set(styles, plain);
+  return plain;
 }

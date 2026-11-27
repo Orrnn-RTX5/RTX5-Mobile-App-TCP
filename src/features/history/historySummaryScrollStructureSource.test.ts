@@ -20,7 +20,7 @@ import test from 'node:test';
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
 // The labels of the summary details grid.
-const DETAILS_LABELS = ['Account ID', 'Symbol', 'Deposit', 'Closed P/L', 'Swap', 'Commission', 'Range'];
+const DETAILS_LABELS = ['Account ID', 'Deposit', 'Closed P/L', 'Commission', 'Range'];
 
 // Finds the screen's main parts in the source text: the balance header block, the fixed area above
 // the list, and the list header.
@@ -31,28 +31,37 @@ const DETAILS_LABELS = ['Account ID', 'Symbol', 'Deposit', 'Closed P/L', 'Swap',
  */
 function historyScreenRegions() {
   const source = readSource('src/features/history/HistoryScreen.tsx');
-  const screenStart = source.indexOf('<Screen noBottomInset');
-  const flatListStart = source.indexOf('<FlatList', screenStart);
-  const headerStart = source.indexOf('ListHeaderComponent={', flatListStart);
-  const headerEnd = source.indexOf('renderItem={', headerStart);
+  const bodyStart = source.indexOf('const historyBodyContent = useMemo(() => {');
+  const summaryHeaderStart = source.indexOf('const historySummaryHeader = (', bodyStart);
+  const listHeaderCallStart = source.indexOf('const listHeader = (', summaryHeaderStart);
+  const iosStickyBranchStart = source.indexOf('if (isIosStickyHero) {', listHeaderCallStart);
+  const flatListStart = source.indexOf('<FlatList', iosStickyBranchStart);
+  const screenStart = source.indexOf('<Screen noBottomInset', flatListStart);
+  const listHeaderComponentStart = source.indexOf('const HistoryListHeader = memo(', screenStart);
+  const listHeaderComponentEnd = source.indexOf('const HistoryItemRow = memo(', listHeaderComponentStart);
 
-  assert.notEqual(screenStart, -1);
+  assert.notEqual(bodyStart, -1);
+  assert.notEqual(summaryHeaderStart, -1);
+  assert.notEqual(listHeaderCallStart, -1);
+  assert.notEqual(iosStickyBranchStart, -1);
   assert.notEqual(flatListStart, -1);
-  assert.notEqual(headerStart, -1);
-  assert.notEqual(headerEnd, -1);
+  assert.notEqual(screenStart, -1);
+  assert.notEqual(listHeaderComponentStart, -1);
+  assert.notEqual(listHeaderComponentEnd, -1);
 
   return {
     source,
-    summaryHeader: source.slice(source.indexOf('const historySummaryHeader = ('), screenStart),
-    pinned: source.slice(screenStart, flatListStart),
-    listHeader: source.slice(headerStart, headerEnd),
+    summaryHeader: source.slice(summaryHeaderStart, listHeaderCallStart),
+    iosStickyBranch: source.slice(iosStickyBranchStart, flatListStart),
+    pinned: source.slice(iosStickyBranchStart, flatListStart),
+    listHeader: source.slice(listHeaderComponentStart, listHeaderComponentEnd),
   };
 }
 
 // The balance and its open/close toggle sit outside the list on normal screens (inside it on small
 // ones), and every part of the details grid lives in the scrolling list header.
 test('history pins the balance when space permits and scrolls its details grid', () => {
-  const { pinned, listHeader, summaryHeader, source } = historyScreenRegions();
+  const { pinned, listHeader, summaryHeader, iosStickyBranch, source } = historyScreenRegions();
 
   // The balance header (and its expand/collapse toggle) stays outside the list.
   assert.match(summaryHeader, /styles\.summaryTop/);
@@ -64,8 +73,23 @@ test('history pins the balance when space permits and scrolls its details grid',
   assert.match(summaryHeader, /toggleHistorySummaryDetails/);
   assert.match(source, /shouldScrollTradingSummary\(useResponsiveLayout\(\)\)/);
   assert.match(pinned, /\{!scrollSummary \? historySummaryHeader : null\}/);
-  assert.match(listHeader, /\{scrollSummary \? historySummaryHeader : null\}/);
+  assert.match(listHeader, /\{scrollSummary \? summaryHeader : null\}/);
   assert.match(listHeader, /scrollSummary && styles\.summaryDetailsCardScrolling/);
+  assert.match(listHeader, /useIosStickySpacer && styles\.summaryDetailsCardIosSticky/);
+
+  // Strictly iOS-only sticky Account Summary + Balance overlay keeps pull-down bounce glued as one
+  // rigid card across all iOS devices (iPhone SE through Pro Max & iPads) without touching Android.
+  assert.match(source, /const isIosStickyHero = Platform\.OS === 'ios' && !scrollSummary;/);
+  assert.match(source, /Animated\.event\(\s*\[\{ nativeEvent: \{ contentOffset: \{ y: iosScrollY \} \} \}\],\s*\{ useNativeDriver: true \}/);
+  assert.match(source, /iosScrollY\.interpolate\(\{\s*inputRange: \[-1000, 0, 1\],\s*outputRange: \[1000, 0, 0\],\s*extrapolateLeft: 'extend',\s*extrapolateRight: 'clamp'/);
+  assert.match(iosStickyBranch, /styles\.iosStickySummaryHost/);
+  assert.match(iosStickyBranch, /<Animated\.FlatList[\s\S]*bounces[\s\S]*alwaysBounceVertical[\s\S]*automaticallyAdjustContentInsets=\{false\}[\s\S]*contentInsetAdjustmentBehavior="never"[\s\S]*scrollEventThrottle=\{1\}[\s\S]*onScroll=\{iosHeroScrollEvent\}/);
+  assert.match(source, /const iosStickyHeroAnimatedStyle = useMemo\(\s*\(\) => \[styles\.iosStickyHeroOverlay, \{ transform: \[\{ translateY: iosHeroTranslateY \}\] \}\]/);
+  assert.match(iosStickyBranch, /onLayout=\{handleIosHeroOverlayLayout\}[\s\S]*style=\{iosStickyHeroAnimatedStyle\}/);
+  assert.match(source, /handleIosHeroLayout\(measuredHeight\)/);
+  assert.match(summaryHeader, /<View pointerEvents="none">\s*<Text style=\{styles\.accountSummaryHeading\}>/);
+  assert.match(listHeader, /\{useIosStickySpacer \? <View pointerEvents="none" style=\{\{ height: iosStickyHeroSpacerHeight \}\} \/> : null\}/);
+  assert.match(source, /summaryDetailsCardIosSticky: \{ marginTop: -1, paddingTop: 1 \}/);
 
   // Nothing from the details grid may remain pinned.
   assert.doesNotMatch(pinned, /summaryDetailsCard/);
@@ -80,10 +104,11 @@ test('history pins the balance when space permits and scrolls its details grid',
   for (const label of DETAILS_LABELS) {
     assert.match(listHeader, new RegExp(`t\\('${label}'\\)`), `${label} must scroll with the list`);
   }
+  assert.doesNotMatch(listHeader, /t\('Symbol'\)|t\('Swap'\)/);
 });
 
 // In the list header, the details grid comes first, then the controls card with the tabs, then the
-// "Trade Records" title.
+// Android "Trade Records" title. iPhone skips that title.
 test('history list header orders details grid, then tabs, then trade records', () => {
   const { listHeader } = historyScreenRegions();
   const detailsIndex = listHeader.indexOf('styles.summaryDetailsCard');
@@ -99,6 +124,8 @@ test('history list header orders details grid, then tabs, then trade records', (
   );
 
   assert.ok(controlsIndex < recordsIndex, 'controls card must precede the Trade Records header');
+  assert.match(listHeader, /\{HISTORY_IOS_PLAIN \? null : \(/);
+  assert.match(listHeader, /t\('Trade Records'\)/);
 });
 
 // The Range cell in the scrolling grid still opens the date filter.

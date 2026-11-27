@@ -33,7 +33,7 @@
 // and the position of the app header's menu button (to line up the symbol name with it).
 import { FOOTER_LOT_PICKER_VALUE_ITEM_HEIGHT } from './ChartScreen.constants';
 import { GDark, GLight, ThemeColors } from "../../ui/theme/glass";
-import { spacing , FONT_SIZE, FONT_WEIGHT } from "../../ui/theme/index";
+import { spacing, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from "../../ui/theme/index";
 import { StyleSheet, Platform } from "react-native";
 import { MENU_BTN_GUTTER, MENU_BUTTON_VISUAL_LEFT } from "../../ui/components/AppHeader";
 
@@ -256,15 +256,20 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 2,
       minWidth: 0,
+      maxWidth: '100%',
     },
 
-    // The symbol name text.
+    // The symbol name text. Explicit lineHeight + TEXT_METRICS prevent Android
+    // Fabric font-padding clipping, and flexShrink: 1 + ellipsizeMode="tail"
+    // keeps the ticker visible instead of collapsing under auto-sizing.
     symbolText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
       fontSize: FONT_SIZE.md,
+      lineHeight: LINE_HEIGHT.md,
       fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
       flexShrink: 1,
+      ...TEXT_METRICS,
     },
 
     // Small outlined badge next to the name (for example "FX") and its text.
@@ -291,15 +296,18 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 4,
       minWidth: 0,
+      maxWidth: '100%',
       marginTop: SYMBOL_OVERLAY_ROW_GAP,
     },
 
     symbolSubText: {
       color: isDark ? '#94A3B8' : '#64748B',
       fontSize: FONT_SIZE.xs,
+      lineHeight: LINE_HEIGHT.xs,
       fontWeight: FONT_WEIGHT.regular,
       flexShrink: 1,
       minWidth: 0,
+      ...TEXT_METRICS,
     },
 
     // Row with the open, high, low and close prices; it may wrap onto a second line.
@@ -1184,16 +1192,20 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     chartTradeSheetSymbolText: {
       color: BLUE,
       fontSize: FONT_SIZE.titleSm,
+      lineHeight: LINE_HEIGHT.titleSm,
       fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
       flexShrink: 1,
+      ...TEXT_METRICS,
     },
 
     chartTradeSheetSymbolMeta: {
       color: TRADE_SHEET_TEXT_MUTED,
       fontSize: FONT_SIZE.xs,
+      lineHeight: LINE_HEIGHT.xs,
       fontWeight: FONT_WEIGHT.regular,
       marginTop: 2,
+      ...TEXT_METRICS,
     },
 
     // Short text of the chosen order type, and the grey instrument details line.
@@ -2696,7 +2708,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 6,
+      gap: 4,
     },
 
     // A wider row of quick buttons with space below it.
@@ -2711,7 +2723,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // One quick lot button.
     footerLotPickerQuickButton: {
       flex: 1,
-      minHeight: 42,
+      minHeight: 40,
+      paddingHorizontal: 2,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: 8,
@@ -2725,7 +2738,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Quick button text: blue, bold when chosen.
     footerLotPickerQuickText: {
       color: '#3B82F6',
-      fontSize: FONT_SIZE.base,
+      fontSize: FONT_SIZE.sm,
       fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
     },

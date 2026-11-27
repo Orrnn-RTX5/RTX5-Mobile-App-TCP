@@ -144,8 +144,8 @@ test('persisted pending labels send a scoped edit action and bypass chart gestur
   }
 });
 
-// Checks that persisted Buy/Sell Limit orders render dashed side-colored lines/boxes, track panning, hide offscreen, and clear cleanly
-test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide prices after pan', () => {
+// Checks that persisted Buy/Sell Limit orders render dotted side-colored lines/boxes, track panning, hide offscreen, and clear cleanly
+test('pending Buy Limit and Sell Limit use Buy/Sell colors, dotted lines, with exact guide prices after pan', () => {
   const runtime = createRuntime();
   const messages: unknown[] = [];
   runtime.context.window = { ReactNativeWebView: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) } };
@@ -174,7 +174,7 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
     assert.equal(label.style.left, '24px');
     assert.equal(label.style.top, `${y - 12}px`);
     assert.equal(stroke.style.top, `${y}px`);
-    assert.equal(stroke.style.borderTop, `1px dashed ${pendingColor}`);
+    assert.equal(stroke.style.borderTop, `1px dotted ${pendingColor}`);
     assert.equal(badge.style.border, `1px solid ${pendingColor}`);
     assert.equal(badge.style.color, pendingColor);
     assert.equal(badge.style.top, `${y - 9}px`, 'nearby pending entries cannot displace the price badge');
@@ -198,6 +198,64 @@ test('pending Buy Limit and Sell Limit use Buy/Sell colors, with exact guide pri
   assert.equal(runtime.nodes['label:anchored:order-entry-42'].style.visibility, 'visible');
   runtime.render([]);
   assert.equal(Object.keys(runtime.nodes).length, 0, 'cancelled or filled orders leave no chart decoration');
+});
+
+// Checks MT5 parity for all 6 placed pending order types vs executed open trades:
+// - Buy Limit, Sell Limit, Buy Stop, Sell Stop render exactly 1 dotted line (even if a server echoes stopLimitPrice)
+// - Buy Stop Limit and Sell Stop Limit render exactly 2 dotted lines (trigger + limit price)
+// - Executed open trades render the normal dashed Buy/Sell line
+test('all 6 placed pending orders use dotted lines with exact line count, while executed trades use normal dashed lines', () => {
+  const colors = {
+    background: '#10141C', foreground: '#E2E8F0', grid: '#333', candlesUptrend: '#0f0', candlesDowntrend: '#f00',
+    hollowBody: '#000', barsUptrend: '#0f0', barsDowntrend: '#f00', lineBody: '#fff', tradeOpen: '#2962FF', tradeTpSl: '#0f0', tradeStopOut: '#f00',
+  };
+  const scope = { sessionScope: 'account-1', dataContextSig: 'XAUUSD:M1', chartGeneration: 2, symbol: 'XAUUSD' };
+
+  const singleLineTypes = ['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop'] as const;
+  for (const type of singleLineTypes) {
+    const isSell = type.startsWith('sell');
+    const color = isSell ? '#F23645' : '#2962FF';
+    const lines = buildPendingOrderLines([{
+      ticket: 100, account_login: 200019, symbol: 'XAUUSD', type,
+      side: isSell ? 'sell' : 'buy', volume: 0.05,
+      price_open: 110, stopLimitPrice: 105, // spurious server echo must never create a 2nd line
+      price_sl: 0, price_tp: 0, status: 'PENDING', comment: '', time_setup: 0, time_done: 0,
+    }], colors, '#F23645', scope);
+
+    assert.equal(lines.length, 1, `${type} must produce exactly 1 pending line`);
+    assert.equal(lines[0].id, 'order-entry-100');
+    const runtime = createRuntime();
+    runtime.render(lines);
+    assert.equal(runtime.nodes['line:order-entry-100'].style.borderTop, `1px dotted ${color}`);
+    assert.equal(runtime.nodes['line:pending-handle:order-entry-100'], undefined, 'placed order has no leftover draft bubble');
+  }
+
+  for (const type of ['buy_stop_limit', 'sell_stop_limit'] as const) {
+    const isSell = type.startsWith('sell');
+    const color = isSell ? '#F23645' : '#2962FF';
+    const lines = buildPendingOrderLines([{
+      ticket: 200, account_login: 200019, symbol: 'XAUUSD', type,
+      side: isSell ? 'sell' : 'buy', volume: 0.05,
+      price_open: 120, stopLimitPrice: 115,
+      price_sl: 0, price_tp: 0, status: 'PENDING', comment: '', time_setup: 0, time_done: 0,
+    }], colors, '#F23645', scope);
+
+    assert.equal(lines.length, 2, `${type} must produce exactly 2 pending lines (trigger + limit)`);
+    const runtime = createRuntime();
+    runtime.render(lines);
+    assert.equal(runtime.nodes['line:order-entry-200'].style.borderTop, `1px dotted ${color}`);
+    assert.equal(runtime.nodes['line:order-stop-limit-200'].style.borderTop, `1px dotted ${color}`);
+    assert.equal(runtime.nodes['label:anchored:order-stop-limit-200'].style.left, '24px');
+  }
+
+  // Executed open trade uses the normal dashed Buy/Sell line
+  const openRuntime = createRuntime();
+  openRuntime.render([{
+    id: 'open-300', price: 110, color: '#2962FF', lineWidth: 1, lineStyle: 2,
+    axisLabelVisible: true, title: 'BUY 0.05, +1.00 USD', labelSideText: 'BUY 0.05',
+    labelValueText: '+1.00 USD', labelPlacement: 'line',
+  }]);
+  assert.equal(openRuntime.nodes['line:open-300'].style.borderTop, '1px dashed #2962FF');
 });
 
 const draft = (type: string, price = 100) => ({

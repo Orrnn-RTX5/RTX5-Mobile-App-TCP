@@ -681,10 +681,10 @@ test('chart pending CTA gates the retained submission flow independently from pr
   assertSourceContains(handlerSource, /price_tp: chartTradeTpPrice/, 'pending CTA must include enabled TP price');
   assertSourceContains(handlerSource, /stopLimitPrice: chartTradeStopLimitPrice/, 'pending CTA must include stop-limit price');
 
-  // After sending, the order list is reloaded (so the new order line appears) and the sheet folds
-  // down so the user can see the levels on the chart.
+  // After sending, the order list is reloaded (so the new order line appears) and the sheet hides
+  // immediately so the leftover draft preview line cannot double-display beside the placed order.
   assertSourceContains(handlerSource, /refetchOrders\(\)/, 'pending CTA must refresh orders so overlays can draw the new order');
-  assertSourceContains(handlerSource, /snapTradeSheet\('collapsed'\)/, 'pending CTA must expose chart-side levels after submission');
+  assertSourceContains(handlerSource, /snapTradeSheet\('hidden', true\)/, 'pending CTA must hide the draft sheet after submission so only the placed order line remains');
 
   // Stop-limit orders do not get an extra special-case block.
   assert.doesNotMatch(handlerSource, /\|\|\s*isStopLimitChartOrder/);

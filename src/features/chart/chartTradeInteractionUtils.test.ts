@@ -49,14 +49,17 @@ import {
   shouldShowChartTradeSheetHeader,
 } from './chartTradeInteractionUtils';
 
-// Sample broker lot limits: minimum 0.01, maximum 1 (or 10 for the wide set), step 0.01.
+// Sample broker lot limits: minimum 0.01, maximum 1 (or 10 / 100 / 500 for wider sets), step 0.01.
 const lotBounds = { minVolume: 0.01, maxVolume: 1, stepVolume: 0.01 };
 const wideLotBounds = { minVolume: 0.01, maxVolume: 10, stepVolume: 0.01 };
+const standardLotBounds = { minVolume: 0.01, maxVolume: 100, stepVolume: 0.01 };
 
-// Helper: the labels of the lot picker values for a selected range (in steps of 0.01), starting
-// from the smallest lot for increase or the largest for decrease, so no limit cuts the list.
-const activeLotRangeLabels = (selectedMultiplier: number, mode: 'increase' | 'decrease' = 'increase') =>
-  buildFooterLotPickerValues(mode === 'increase' ? 0.01 : 10, mode, wideLotBounds, selectedMultiplier)
+// Helper: the labels of the positive lot picker values for a selected range (in steps of 0.01).
+const activeLotRangeLabels = (
+  selectedMultiplier: number,
+  bounds: { minVolume: number; maxVolume: number; stepVolume: number } = wideLotBounds,
+) =>
+  buildFooterLotPickerValues(0.01, 'increase', bounds, selectedMultiplier)
     .map((option: any) => option.label);
 
 // Helper: read a project file as text (paths are relative to the project folder).
@@ -372,19 +375,15 @@ test('resolveFooterLotChevronPressBehavior falls back to direct step when no lot
   );
 });
 
-// The picker's range buttons for increase are +0.01, +0.1 and +0.5.
-test('buildFooterLotPickerQuickAdjustments shows the expected increase range selectors', () => {
+// The picker's positive quick buttons are +0.01, +0.1, +0.5 and +1 (filtered by maxVolume).
+test('buildFooterLotPickerQuickAdjustments shows the expected positive range selectors (+0.01, +0.1, +0.5, +1)', () => {
   assert.deepEqual(
     buildFooterLotPickerQuickAdjustments(0.01, 'increase', lotBounds).map((option: any) => option.label),
-    ['+0.01', '+0.1', '+0.5'],
+    ['+0.01', '+0.1', '+0.5', '+1'],
   );
-});
-
-// For decrease they are -0.01, -0.1 and -0.5.
-test('buildFooterLotPickerQuickAdjustments mirrors decrease range selectors with negative labels', () => {
   assert.deepEqual(
-    buildFooterLotPickerQuickAdjustments(0.01, 'decrease', lotBounds).map((option: any) => option.label),
-    ['-0.01', '-0.1', '-0.5'],
+    buildFooterLotPickerQuickAdjustments(0.01, 'increase', { minVolume: 0.01, maxVolume: 0.5, stepVolume: 0.01 }).map((option: any) => option.label),
+    ['+0.01', '+0.1', '+0.5'],
   );
 });
 
@@ -412,60 +411,35 @@ test('buildFooterLotPickerValues shows the next positive hundredth range after s
   );
 });
 
-// For decrease, the small range goes from -0.01 to -0.1.
-test('buildFooterLotPickerValues mirrors the small range for lot decrease', () => {
-  assert.deepEqual(
-    activeLotRangeLabels(1, 'decrease'),
-    ['-0.01', '-0.02', '-0.03', '-0.04', '-0.05', '-0.06', '-0.07', '-0.08', '-0.09', '-0.1'],
-  );
+// With the +1 whole-lot range chosen on a 100-lot symbol, the scrollable list continues +1 through +100
+// (+1, +2, ..., +10, +11, +12, +13, ..., +100) without stopping at +10.
+test('buildFooterLotPickerValues continues continuously from +1 through +100 (+11, +12, ..., +100) up to maxVolume', () => {
+  const options = buildFooterLotPickerValues(0.01, 'increase', standardLotBounds, 100);
+  const expectedLabels = Array.from({ length: 100 }, (_, i) => `+${i + 1}`);
+  assert.deepEqual(options.map((option: any) => option.label), expectedLabels);
+  assert.equal(options[10].label, '+11');
+  assert.equal(options[10].value, 11.01);
+  assert.equal(options[10].rangeMultiplier, 100, 'tapping +11 keeps the +1..+100 range active');
+  assert.equal(options[99].label, '+100');
+  assert.equal(options[99].value, 100, 'adding +100 clamps cleanly at maxVolume');
+  assert.ok(options.every((option: any) => !String(option.label).startsWith('-')), 'never emits negative lots');
 });
 
-// A decrease value means "current lot minus that amount": 0.1 minus 0.03 gives 0.07, and 1 minus
-// 0.4 gives 0.6.
-test('buildFooterLotPickerValues commits decrease selections as current lot minus selected amount', () => {
-  const smallRange = buildFooterLotPickerValues(0.1, 'decrease', wideLotBounds, 1);
-  const minusThreeSteps = smallRange.find((option: any) => option.label === '-0.03');
-
-  assert.ok(minusThreeSteps, 'expected -0.03 decrease option');
-  assert.equal(minusThreeSteps.value, 0.07);
-
-  const tenthRange = buildFooterLotPickerValues(1, 'decrease', wideLotBounds, 10);
-  const minusFourTenths = tenthRange.find((option: any) => option.label === '-0.4');
-
-  assert.ok(minusFourTenths, 'expected -0.4 decrease option');
-  assert.equal(minusFourTenths.value, 0.6);
-});
-
-// At the minimum lot, the decrease list still shows all labels, but each one keeps the minimum lot
-// (0.01) as its value.
-test('buildFooterLotPickerValues shows the negative ladder even when the current lot is already at minimum', () => {
-  const options = buildFooterLotPickerValues(0.01, 'decrease', lotBounds, 1);
-
+// Symbols with smaller maxVolume cap the +1..+100 list at maxVolume, and >100 symbols add bounded coarse steps.
+test('buildFooterLotPickerValues respects smaller maxVolume and scales cleanly above 100 lots', () => {
   assert.deepEqual(
-    options.map((option: any) => option.label),
-    ['-0.01', '-0.02', '-0.03', '-0.04', '-0.05', '-0.06', '-0.07', '-0.08', '-0.09', '-0.1'],
+    activeLotRangeLabels(100, wideLotBounds),
+    ['+1', '+2', '+3', '+4', '+5', '+6', '+7', '+8', '+9', '+10'],
   );
 
-  assert.deepEqual(
-    options.map((option: any) => option.value),
-    Array(10).fill(0.01),
-  );
-});
-
-// For decrease, the tenth range goes from -0.1 to -1.
-test('buildFooterLotPickerValues mirrors the tenth range for lot decrease', () => {
-  assert.deepEqual(
-    activeLotRangeLabels(10, 'decrease'),
-    ['-0.1', '-0.2', '-0.3', '-0.4', '-0.5', '-0.6', '-0.7', '-0.8', '-0.9', '-1'],
-  );
-});
-
-// For decrease with -0.5 chosen, the values go from -0.5 to -1.
-test('buildFooterLotPickerValues mirrors the hundredth range for lot decrease after selecting -0.5', () => {
-  assert.deepEqual(
-    activeLotRangeLabels(50, 'decrease'),
-    ['-0.5', '-0.6', '-0.7', '-0.8', '-0.9', '-1'],
-  );
+  const hugeBounds = { minVolume: 0.01, maxVolume: 500, stepVolume: 0.01 };
+  const hugeLabels = activeLotRangeLabels(100, hugeBounds);
+  assert.equal(hugeLabels[0], '+1');
+  assert.equal(hugeLabels[10], '+11');
+  assert.equal(hugeLabels[99], '+100');
+  assert.equal(hugeLabels[100], '+110');
+  assert.equal(hugeLabels[hugeLabels.length - 1], '+500');
+  assert.ok(hugeLabels.length <= 130, 'list stays bounded for fast Android/iOS rendering');
 });
 
 // Choosing +0.2 makes the list start at +0.2 and go up to +1.

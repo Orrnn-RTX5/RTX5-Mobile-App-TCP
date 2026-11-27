@@ -1079,9 +1079,9 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   const tabsSource = readSource('app/(tabs)/_layout.tsx');
   const rootSource = readSource('app/_layout.tsx');
   const accountCardStart = settingsSource.indexOf("onPress={() => openReadySettingsRoute('/settings/accounts')}");
-  const metricsRowStart = settingsSource.indexOf('<View style={styles.metricsRow}', accountCardStart);
+  const accountCardEnd = settingsSource.indexOf('styles.accountHeaderDivider', accountCardStart);
   const registerRowStart = settingsSource.indexOf("onPress={() => openReadySettingsRoute('/register-entry')}");
-  const marketUpdatesStart = settingsSource.indexOf("t('MARKET UPDATES')", registerRowStart);
+  const economicCalendarStart = settingsSource.indexOf("openReadySettingsRoute('/settings/economic-calendar')", registerRowStart);
 
   assert.match(rowSource, /<FastPressable[\s\S]*latencyLabel=\{`settings\.row\.\$\{title\}`\}[\s\S]*onPress=\{onPress\}/);
   assert.match(rowSource, /activateOnPressIn\?: boolean/);
@@ -1093,13 +1093,13 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(rowSource, /unstable_pressDelay=\{(?:0|Platform\.OS === 'ios' \? 95 : 0)\}/);
   assert.doesNotMatch(rowSource, /traceUiInteraction/);
   assert.notEqual(accountCardStart, -1);
-  assert.notEqual(metricsRowStart, -1);
+  assert.notEqual(accountCardEnd, -1);
   assert.notEqual(registerRowStart, -1);
-  assert.notEqual(marketUpdatesStart, -1);
-  assert.match(settingsSource.slice(accountCardStart, metricsRowStart), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/settings\/accounts'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
-  assert.doesNotMatch(settingsSource.slice(accountCardStart, metricsRowStart), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/settings\/accounts'\)\}|activateOnPressIn/);
-  assert.match(settingsSource.slice(registerRowStart, marketUpdatesStart), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/register-entry'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
-  assert.doesNotMatch(settingsSource.slice(registerRowStart, marketUpdatesStart), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/register-entry'\)\}|activateOnPressIn/);
+  assert.notEqual(economicCalendarStart, -1);
+  assert.match(settingsSource.slice(accountCardStart, accountCardEnd), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/settings\/accounts'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
+  assert.doesNotMatch(settingsSource.slice(accountCardStart, accountCardEnd), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/settings\/accounts'\)\}|activateOnPressIn/);
+  assert.match(settingsSource.slice(registerRowStart, economicCalendarStart), /onPressIn=\{\(\) => prepareReadySettingsRoute\('\/register-entry'\)\}[\s\S]*pressRetentionOffset=\{SETTINGS_SCROLL_PRESS_RETENTION_OFFSET\}/);
+  assert.doesNotMatch(settingsSource.slice(registerRowStart, economicCalendarStart), /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/register-entry'\)\}|activateOnPressIn/);
   assert.match(backBarSource, /<FastPressable[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/settings'\)[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*latencyLabel="settings\.back"/);
   assert.doesNotMatch(settingsSource, /SETTINGS_LOWER_CONTENT_DELAY_MS|lowerSettingsReady/);
   assert.doesNotMatch(settingsSource, /SETTINGS_BODY_PREWARM_DELAY_MS|routeBodyReady|useDeferredRouteContentReady/);
@@ -1549,6 +1549,7 @@ test('close position actions use the immediate trade path', () => {
 
 test('high-traffic tab screens keep fast actions off the old trace wrapper', () => {
   const quotesSource = readSource('src/features/quotes/QuotesScreen.tsx');
+  const quotesSearchSource = readSource('src/features/quotes/QuotesHeaderSearch.tsx');
   const historySource = readSource('src/features/history/HistoryScreen.tsx');
   const tradeSummarySource = readSource('src/features/trade/TradeScreen/SummaryHeader.tsx');
   const chartSettingsSource = readSource('src/features/chart/ChartSettingsScreen.tsx');
@@ -1562,10 +1563,16 @@ test('high-traffic tab screens keep fast actions off the old trace wrapper', () 
   assert.match(quotesSource, /latencyLabel="quotes\.addSymbol\.search\.clear"/);
   assert.match(quotesSource, /latencyLabel=\{`quotes\.addSymbol\.folder\.\$\{item\.key\}`\}/);
   assert.match(quotesSource, /canCancelContentTouches=\{(?:false|Platform\.OS\s*===\s*['"]ios['"])\}/);
-  assert.match(quotesSource, /onPress=\{toggleEditMode\}[\s\S]*activateOnPressIn[\s\S]*latencyLabel="quotes\.editMode\.toggle"/);
+  // The top bar's search button opens the search field (it took the place of the edit pencil).
+  assert.match(quotesSource, /onPress=\{openQuoteSearch\}[\s\S]*activateOnPressIn[\s\S]*latencyLabel="quotes\.search\.open"/);
+  assert.match(quotesSource, /<QuotesHeaderSearch[\s\S]*open=\{quoteSearchOpen\}[\s\S]*onRequestClose=\{closeQuoteSearch\}[\s\S]*<AppHeader/);
   assert.match(quotesSource, /onPress=\{handleHeaderBack\}[\s\S]*activateOnPressIn[\s\S]*latencyLabel="quotes\.addSymbol\.back"/);
-  assert.match(quotesSource, /latencyLabel="quotes\.search\.clear"/);
+
+  // The search field itself (its close and clear buttons) lives in QuotesHeaderSearch.tsx.
+  assert.match(quotesSearchSource, /onPress=\{onRequestClose\}[\s\S]*activateOnPressIn[\s\S]*latencyLabel="quotes\.search\.close"/);
+  assert.match(quotesSearchSource, /latencyLabel="quotes\.search\.clear"/);
   assert.doesNotMatch(quotesSource, /traceUiInteraction/);
+  assert.doesNotMatch(quotesSearchSource, /traceUiInteraction/);
   assert.match(historySource, /latencyLabel="history\.sort\.open"/);
   assert.match(historySource, /latencyLabel="history\.sort\.open"[\s\S]*activateOnTouchStart/);
   assert.match(historySource, /latencyLabel=\{`history\.tab\.\$\{item\}`\}/);
@@ -1635,10 +1642,9 @@ test('fast action surfaces keep light and dark theme styling wired', () => {
   assert.match(settingsStyles, /screen: \{ flex: 1, backgroundColor: settingsBackground \}/);
   assert.match(settingsStyles, /container: \{ flex: 1, backgroundColor: settingsBackground \}/);
   assert.match(settingsStyles, /headerWrap: \{[\s\S]*backgroundColor: settingsBackground/);
-  assert.match(settingsStyles, /metricBlock: \{[\s\S]*backgroundColor: settingsCardBackground/);
   assert.match(settingsStyles, /singleRowCard: \{[\s\S]*backgroundColor: settingsCardBackground/);
   assert.match(settingsStyles, /singleRowCardLogout: \{[\s\S]*backgroundColor: settingsCardBackground/);
-  assert.match(settingsStyles, /groupCard: \{ backgroundColor: settingsCardBackground/);
+  assert.match(settingsStyles, /groupCard: \{\s*backgroundColor: settingsCardBackground/);
   assert.match(orderTicketSource, /function makeStyles\(T: ThemeColors, isDark: boolean\)/);
   assert.match(orderTicketSource, /root: \{ flex: 1, backgroundColor: BG \}/);
   assert.match(sidebarSource, /const themeMode = useThemeMode\(\)/);

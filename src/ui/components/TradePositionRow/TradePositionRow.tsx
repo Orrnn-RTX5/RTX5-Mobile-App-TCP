@@ -236,6 +236,7 @@ function TradePositionRowComponent({
   pnlCurrency = 'USD',
   selected = false,
   active = true,
+  plain = false,
 }: {
   // Position snapshot for this row (id, symbol, side, volume, openPrice, sl, tp, swap, openTime, etc.).
   item: PositionItem;
@@ -266,6 +267,10 @@ function TradePositionRowComponent({
 
   // Whether the Trade screen and this row are currently visible/active for live WebSocket subscriptions.
   active?: boolean;
+
+  // iPhone plain look (the iOS Trade screen): the row is drawn straight on the app background,
+  // without the card, the ticket line and the date line. Android never sets this.
+  plain?: boolean;
 }) {
   // Read the current theme color palette (`T`).
   const T = useTheme();
@@ -897,6 +902,9 @@ function TradePositionRowComponent({
         !isDark && styles.shadowLight,
         isDark && styles.shadowDark,
         selected && { backgroundColor: T.glass1, borderColor: T.border },
+
+        // iPhone plain look: no card shell, the row sits straight on the app background.
+        plain && styles.rowPlain,
       ]}
     >
       {/* Main tappable card body: tap toggles the expanded 2x2 detail grid; long-press opens the position menu sheet.
@@ -947,36 +955,47 @@ function TradePositionRowComponent({
           not absolute-positioned, so all three share the same start x.
         */}
         {/* Top summary row splitting Left Column (Ticket, Symbol/Side/Vol, Open->Live Price) and Right Column (P/L, Open Time). */}
-        <View style={styles.headerRow}>
+        <View style={[styles.headerRow, plain && styles.headerRowPlain]}>
           {/* Left column stack aligned along a single left x-edge. */}
-          <View style={styles.leftCol}>
-            {/* Line 1: Position ticket ID (e.g., "#1048576"). */}
-            <Text style={[styles.ticketId, { color: T.textMuted }]} numberOfLines={1}>
-              #{item.id}
-            </Text>
+          <View style={[styles.leftCol, plain && styles.leftColPlain]}>
+            {/* Line 1: Position ticket ID (e.g., "#1048576"). Not shown in the iPhone plain look;
+                the ticket is still in the details that open when the row is tapped. */}
+            {plain ? null : (
+              <Text style={[styles.ticketId, { color: T.textMuted }]} numberOfLines={1}>
+                #{item.id}
+              </Text>
+            )}
 
             {/* Line 2: Instrument symbol + colored `buy`/`sell` pill badge + formatted lot volume. */}
-            <View style={styles.symbolLine}>
+            <View style={[styles.symbolLine, plain && styles.symbolLinePlain]}>
               {/* Uppercase formatted symbol name. */}
-              <Text style={[styles.symbol, { color: T.text }]} numberOfLines={1}>
+              <Text style={[styles.symbol, plain && styles.symbolPlain, { color: T.text }]} numberOfLines={1}>
                 {fmt.symbol(item.symbol)}
               </Text>
 
-              {/* Tinted pill badge: blue tint for `buy`, red tint for `sell`. */}
+              {/* Tinted pill badge: blue tint for `buy`, red tint for `sell`. The iPhone plain look
+                  drops the tint and shows "buy 0.1" / "sell 0.1" as colored text. */}
               <View style={[
                 styles.sideBadge,
                 isBuy
                   ? { backgroundColor: 'rgba(37,99,235,0.15)' }
                   : { backgroundColor: 'rgba(220,38,38,0.12)' },
+                plain && styles.sideBadgePlain,
               ]}>
                 {/* Side label ("buy" or "sell") colored with the theme's buy/sell hover token. */}
-                <Text style={[styles.sideText, { color: isBuy ? T.trading.buy.hover : T.trading.sell.hover }]}>
+                <Text style={[styles.sideText, plain && styles.sideTextPlain, { color: isBuy ? T.trading.buy.hover : T.trading.sell.hover }]}>
                   {item.side}
                 </Text>
               </View>
 
               {/* Traded lot volume (preserves micro-lots so active trades never round to 0.00). */}
-              <Text style={[styles.volume, { color: T.textMuted }]}>
+              <Text
+                style={[
+                  styles.volume,
+                  plain && styles.volumePlain,
+                  { color: plain ? (isBuy ? T.trading.buy.hover : T.trading.sell.hover) : T.textMuted },
+                ]}
+              >
                 {formatTradePositionLotSize(livePosition.volume)}
               </Text>
             </View>
@@ -984,15 +1003,15 @@ function TradePositionRowComponent({
             {/* Line 3: Entry price -> Live market price progression. */}
             <View style={styles.priceLeft}>
               {/* Position open price formatted to exact backend/LP instrument decimals. */}
-              <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
+              <Text style={[styles.price, plain && styles.pricePlain, { color: T.textSub }]} numberOfLines={1}>
                 {Number.isFinite(item.openPrice) ? formatBackendPrice(item.openPrice, '---', priceDigits) : '---'}
               </Text>
 
               {/* Right-pointing arrow icon separating open price from live price. */}
-              <Ionicons name="arrow-forward-outline" size={14} color={T.textSub} style={styles.arrow} />
+              <Ionicons name="arrow-forward-outline" size={plain ? 12 : 14} color={T.textSub} style={styles.arrow} />
 
               {/* Live mark price updating on every symbol tick. */}
-              <Text style={[styles.price, { color: T.textSub }]} numberOfLines={1}>
+              <Text style={[styles.price, plain && styles.pricePlain, { color: T.textSub }]} numberOfLines={1}>
                 {Number.isFinite(livePrice) ? formatBackendPrice(livePrice, '---', priceDigits) : '---'}
               </Text>
             </View>
@@ -1000,18 +1019,24 @@ function TradePositionRowComponent({
 
           {/* Right column stack: Live floating Profit/Loss on top, broker open timestamp below. */}
           <View style={styles.rightCol}>
-            {/* Live floating P/L with currency code, colored green when >= 0 and red when < 0. */}
+            {/* Live floating P/L with currency code, colored green when >= 0 and red when < 0. The
+                iPhone plain look shows the bare number without "+" and without the currency
+                (the currency is in the top bar's total). */}
             <Text
               numberOfLines={1}
-              style={[styles.pnl, { color: displayPnl >= 0 ? T.trading.profit : T.trading.loss }]}
+              style={[styles.pnl, plain && styles.pnlPlain, { color: displayPnl >= 0 ? T.trading.profit : T.trading.loss }]}
             >
-              {formatLivePositionPnl(displayPnl)} {pnlCurrency}
+              {plain
+                ? formatLivePositionPnl(displayPnl).replace(/^\+/, '')
+                : `${formatLivePositionPnl(displayPnl)} ${pnlCurrency}`}
             </Text>
 
             {/* Formatted broker open date and time with wider spacing between date and clock time. */}
-            <Text style={[styles.dateRight, { color: T.textSub }]}>
-              {formatBrokerTime(item.openTime).replace(' ', '   ')}
-            </Text>
+            {plain ? null : (
+              <Text style={[styles.dateRight, { color: T.textSub }]}>
+                {formatBrokerTime(item.openTime).replace(' ', '   ')}
+              </Text>
+            )}
           </View>
         </View>
 
@@ -1021,14 +1046,14 @@ function TradePositionRowComponent({
             {/* Stop Loss pill badge (accent color). */}
             {!!item.sl && (
               <View style={styles.slTpBadge}>
-                <Text style={[styles.slTpText, { color: T.accent }]}>SL {formatBackendPrice(item.sl)}</Text>
+                <Text style={[styles.slTpText, plain && styles.slTpTextPlain, { color: T.accent }]}>SL {formatBackendPrice(item.sl)}</Text>
               </View>
             )}
 
             {/* Take Profit pill badge (green `#388E3C`). */}
             {!!item.tp && (
               <View style={styles.slTpBadge}>
-                <Text style={[styles.slTpText, { color: '#388E3C' }]}>TP {formatBackendPrice(item.tp)}</Text>
+                <Text style={[styles.slTpText, plain && styles.slTpTextPlain, { color: '#388E3C' }]}>TP {formatBackendPrice(item.tp)}</Text>
               </View>
             )}
           </View>
@@ -1043,14 +1068,14 @@ function TradePositionRowComponent({
           <View style={styles.detailGrid}>
             {/* Cell 1: Tappable Stop Loss / Take Profit limits readout that opens Modify Position on release. */}
             <View style={styles.detailCell}>
-              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Limits</Text>
+              <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Limits</Text>
 
               {/* Fire on release: the row's swipe pan must be able to cancel
                   this press when a swipe starts on the Limits text. */}
               <Pressable onPress={navigateToModifyPosition} hitSlop={12} unstable_pressDelay={0}>
                 <Text
                   numberOfLines={2}
-                  style={[styles.detailValue, styles.limitsValue, { color: T.accent }]}
+                  style={[styles.detailValue, plain && styles.detailValuePlain, styles.limitsValue, { color: T.accent }]}
                 >
                   {limitsText}
                 </Text>
@@ -1059,8 +1084,8 @@ function TradePositionRowComponent({
 
             {/* Cell 2: Formatted position entry (OPEN) price. */}
             <View style={styles.detailCell}>
-              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>OPEN</Text>
-              <Text style={[styles.detailValue, { color: detailColor }]}>
+              <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>OPEN</Text>
+              <Text style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>
                 {formatBackendPrice(item.openPrice)}
               </Text>
             </View>
@@ -1070,16 +1095,16 @@ function TradePositionRowComponent({
           <View style={[styles.detailGrid, styles.detailGridLast]}>
             {/* Cell 3: Rollover Swap fee (highlighted in loss red when non-zero). */}
             <View style={styles.detailCell}>
-              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Swap</Text>
-              <Text style={[styles.detailValue, { color: item.swap !== 0 ? T.trading.loss : detailColor }]}>
+              <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Swap</Text>
+              <Text style={[styles.detailValue, plain && styles.detailValuePlain, { color: item.swap !== 0 ? T.trading.loss : detailColor }]}>
                 {item.swap.toFixed(2)}
               </Text>
             </View>
 
             {/* Cell 4: Position Ticket ID (`#id`). */}
             <View style={styles.detailCell}>
-              <Text style={[styles.detailLabel, { color: detailLabelColor }]}>Ticket</Text>
-              <Text style={[styles.detailValue, { color: detailColor }]}>
+              <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Ticket</Text>
+              <Text style={[styles.detailValue, plain && styles.detailValuePlain, { color: detailColor }]}>
                 #{item.id}
               </Text>
             </View>
@@ -1093,7 +1118,7 @@ function TradePositionRowComponent({
         <View
           collapsable={false}
           removeClippedSubviews={false}
-          style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: 16 }]}
+          style={[StyleSheet.absoluteFill, { overflow: 'hidden', borderRadius: plain ? 0 : 16 }]}
           pointerEvents="box-none"
         >
           <OverlayActions
@@ -1134,6 +1159,7 @@ export const TradePositionRow = memo(TradePositionRowComponent, (prev, next) => 
   prev.pnlCurrency === next.pnlCurrency &&
   prev.selected === next.selected &&
   prev.active === next.active &&
+  prev.plain === next.plain &&
   prev.onPress === next.onPress &&
   prev.onLongPress === next.onLongPress &&
   prev.onBulkPress === next.onBulkPress &&

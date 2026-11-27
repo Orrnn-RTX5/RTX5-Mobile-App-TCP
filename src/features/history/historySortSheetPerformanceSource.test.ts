@@ -37,7 +37,7 @@ test('History sort sheet prepares its actions before the press-in opener runs', 
   assert.match(configSource, /detent: 'adaptive'/);
   assert.match(configSource, /entryMotion: 'mt5Slide'/);
   assert.match(configSource, /runActionAfterClose: false/);
-  assert.match(configSource, /actions: SORT_OPTIONS\.map/);
+  assert.match(configSource, /SORT_OPTIONS\.map/);
   assert.match(
     source.slice(openerStart, triggerStart),
     /runImmediateAction\('history\.sortSheet\.open'[\s\S]*showHistoryActionSheet\(historySortSheetConfig\)/,

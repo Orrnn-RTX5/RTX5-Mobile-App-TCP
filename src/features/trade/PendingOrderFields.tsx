@@ -37,25 +37,26 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Record<string, any>) {
   const buyColor = T.trading?.buy?.primary ?? T.accent ?? '#3B82F6';
   const sellColor = T.trading?.sell?.primary ?? T.down ?? '#EF4444';
+  const valueColor = T.text ?? '#F8FAFC';
   const normalized = label.toLowerCase();
 
   if (normalized.includes('stop loss')) {
     return {
       dotColor: '#EF4444',
-      valueColor: '#F8FAFC',
+      valueColor,
     };
   }
 
   if (normalized.includes('take profit')) {
     return {
       dotColor: '#3B82F6',
-      valueColor: '#F8FAFC',
+      valueColor,
     };
   }
 
   return {
     dotColor: isBuyOrder ? buyColor : sellColor,
-    valueColor: '#F8FAFC',
+    valueColor,
   };
 }
 
@@ -271,10 +272,17 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
     gap: 8,
   }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32, gap: 10 }}>
-      <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}>Expiration</Text>
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}
+      >
+        Expiration
+      </Text>
       <View style={{
         flexDirection: 'row',
         alignItems: 'center',
+        flexShrink: 0,
         width: 174,
         height: 32,
         borderRadius: 7,
@@ -306,7 +314,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
             <Text
               numberOfLines={1}
               style={{
-                color: active ? '#60A5FA' : textSub,
+                color: active ? accentColor : textSub,
                 fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
                 fontSize: FONT_SIZE.xs,
               }}

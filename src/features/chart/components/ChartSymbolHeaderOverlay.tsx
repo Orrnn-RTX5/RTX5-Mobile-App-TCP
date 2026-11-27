@@ -24,7 +24,7 @@ import {
 } from '../chartSymbolMetadata';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
-import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, TEXT_METRICS } from '../../../ui/theme/typography';
 
 // Colors for the High value (green) and the Low value (red).
 export const CHART_OHLC_HIGH_COLOR = GDark.trading.profit;
@@ -118,11 +118,11 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
             <Text
               style={[styles.symbolText, compact && styles.symbolTextCompact, { color: neutralColor }]}
               numberOfLines={1}
-              adjustsFontSizeToFit
+              ellipsizeMode="tail"
             >
               {displaySymbol}
             </Text>
-            {onSymbolPress ? <Ionicons name="chevron-down" size={10} color={neutralColor} /> : null}
+            {onSymbolPress ? <Ionicons name="chevron-down" size={10} color={neutralColor} style={{ flexShrink: 0 }} /> : null}
 
             {/* Category badge (for example "Forex"), hidden in compact mode or when the category is
                 unknown. */}
@@ -137,7 +137,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
 
           {/* Second line: the full name of the symbol, hidden in compact mode. */}
           {!compact ? (
-            <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} adjustsFontSizeToFit>
+            <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} ellipsizeMode="tail">
               {fullName}
             </Text>
           ) : null}
@@ -193,12 +193,14 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.md,
     lineHeight: 16,
     fontWeight: FONT_WEIGHT.medium,
+    ...TEXT_METRICS,
   },
 
   symbolTextCompact: {
     fontSize: FONT_SIZE.micro,
     lineHeight: 13,
     fontWeight: FONT_WEIGHT.medium,
+    ...TEXT_METRICS,
   },
 
   // Small rounded badge with a thin border for the category.
@@ -223,6 +225,7 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.xs,
     lineHeight: 14,
     fontWeight: FONT_WEIGHT.regular,
+    ...TEXT_METRICS,
   },
 
   // The OHLC row: items in a line with small gaps, wrapping when there is no room.

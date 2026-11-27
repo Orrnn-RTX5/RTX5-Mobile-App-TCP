@@ -6062,20 +6062,32 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   );
 
   // Puts the trade sheet fully away: off screen, mode "hidden", not shown. The next open starts
-  // from the collapsed position.
+  // from the collapsed position. Also clears any focused trade-sheet input state and dismisses a
+  // lingering iOS/Android keyboard when the footer lot editor is not active.
   const finalizeChartTradeSheetHide = useCallback(() => {
     chartTradeSheetLastVisibleOffsetRef.current = chartTradeSheetCollapsedTranslateY;
     chartTradeSheetDragStartY.value = chartTradeSheetCollapsedTranslateY;
     chartTradeSheetTranslateY.value = chartTradeSheetHiddenTranslateY;
+    chartTradeCommentSubmitIntentRef.current = false;
+    setChartTradeCommentFocused(false);
+    setChartTradeVolumeInputFocused(false);
+    if (
+      !footerLotEditorActiveRef.current &&
+      (showChartTradeSheet || chartTradeCommentFocused || chartTradeVolumeInputFocused)
+    ) {
+      Keyboard.dismiss();
+    }
     setChartTradeSheetMode('hidden');
     setShowChartTradeSheet(false);
   }, [
-    chartTradeSheetCollapsedTranslateY,
+    chartTradeCommentFocused,
     chartTradeSheetCollapsedTranslateY,
     chartTradeSheetDragStartY,
     chartTradeSheetHiddenTranslateY,
     chartTradeSheetLastVisibleOffsetRef,
     chartTradeSheetTranslateY,
+    chartTradeVolumeInputFocused,
+    showChartTradeSheet,
   ]);
 
   // After a drag, store where the sheet stopped. Near the collapsed position counts as
@@ -7330,8 +7342,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           volume,
         }, hasBrokerOrderTicket ? 'placed' : 'unconfirmed');
 
-        // Shrink the trade sheet after a successful submit.
-        snapTradeSheet('collapsed');
+        // Hide the trade sheet immediately after a successful submit so the pending
+        // draft preview line (and its drag bubble) cannot stay on the chart alongside
+        // the newly placed pending order line.
+        snapTradeSheet('hidden', true);
 
         // Reload orders, account summary and positions in the background. We do not wait for them,
         // so the receipt is not delayed.
@@ -9331,7 +9345,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         ? buildChartPositionStopDragKey(previewPositionTarget.id, 'tp')
         : 'tp';
 
-    // Pending order: dashed entry line at the trigger price, draggable.
+    // Pending order: dotted entry line at the trigger price, draggable.
     if (isPendingChartOrderType(chartTradeOrderType)) {
       const pendingTriggerPrice =
         Number.isFinite(chartTradePrice) && chartTradePrice > 0
@@ -9343,7 +9357,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         price: pendingTriggerPrice,
         color: pendingEntryColor,
         lineWidth: 1,
-        lineStyle: CHART_LINE_STYLE.Dashed,
+        lineStyle: CHART_LINE_STYLE.Dotted,
         axisLabelVisible: false,
         title: chartTradePreviewEntryLabel,
         labelPlacement: 'line',
@@ -9351,14 +9365,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       });
     }
 
-    // Stop Limit order: a second dashed line for the limit price, draggable.
+    // Stop Limit order: a second dotted line for the limit price, draggable.
     if (isStopLimitChartOrder && Number.isFinite(chartTradeStopLimitPrice) && chartTradeStopLimitPrice > 0) {
       previewLines.push({
         id: 'chart-trade-stop-limit-preview',
         price: chartTradeStopLimitPrice,
         color: T.text,
         lineWidth: 1,
-        lineStyle: CHART_LINE_STYLE.Dashed,
+        lineStyle: CHART_LINE_STYLE.Dotted,
         axisLabelVisible: false,
         title: showChartTradeStopLabelsOnChart
           ? 'STOP LIMIT PRICE'
@@ -17173,12 +17187,12 @@ const renderChartTradeSheetTopHeader = () => (
         unstable_pressDelay={0}
       >
         <View style={styles.chartTradeSheetSymbolRow}>
-          <Text style={styles.chartTradeSheetSymbolText} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={styles.chartTradeSheetSymbolText} numberOfLines={1} ellipsizeMode="tail">
             {displaySymbol}
           </Text>
-          <Ionicons name="chevron-down" size={12} color={TEXT_MUTED} />
+          <Ionicons name="chevron-down" size={12} color={TEXT_MUTED} style={{ flexShrink: 0 }} />
         </View>
-        <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} adjustsFontSizeToFit>
+        <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} ellipsizeMode="tail">
           {symbolName}
         </Text>
       </Pressable>
@@ -19391,7 +19405,7 @@ return (
                     // Touch handlers that let the user drag the header.
                     {...chartSymbolHeaderPanHandlers}
                   >
-                    <View style={[styles.symbolSection, { minHeight: 'auto' }]}>
+                    <View style={[styles.symbolSection, { minHeight: 0 }]}>
                       {/* Tap target that opens the symbol picker. When the header can be moved,
                             the picker opens on release instead of on touch, so a drag does not open
                             it. */}
@@ -19411,11 +19425,27 @@ return (
                           {chartDisplay.showTicker ? (
                             <>
                               {/* Symbol name with a small down arrow, and the category badge (for
-                                    example Forex) when there is room. */}
+                                    example Forex) when there is room. Never use adjustsFontSizeToFit
+                                    inside this auto-width row: RN 0.88 Android Fabric passes
+                                    YogaMeasureMode.EXACTLY with NaN width, collapsing the ticker. */}
                               <View style={styles.symbolNameRow}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                                  <Text style={[styles.symbolText, { opacity: 0.9, textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 }]} numberOfLines={1} adjustsFontSizeToFit>{displaySymbol}</Text>
-                                  <Ionicons name="chevron-down" size={10} color={T.text} />
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
+                                  <Text
+                                    style={[
+                                      styles.symbolText,
+                                      {
+                                        opacity: 0.9,
+                                        textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)',
+                                        textShadowOffset: { width: 0, height: 1 },
+                                        textShadowRadius: 2,
+                                      },
+                                    ]}
+                                    numberOfLines={1}
+                                    ellipsizeMode="tail"
+                                  >
+                                    {displaySymbol}
+                                  </Text>
+                                  <Ionicons name="chevron-down" size={10} color={T.text} style={{ flexShrink: 0 }} />
                                   {!compactVerticalChartWindow && symbolCategory ? (
                                     <View style={[styles.fxBadge, { marginLeft: 4 }]}>
                                       <Text style={styles.fxBadgeText} numberOfLines={1}>{symbolCategory}</Text>
@@ -19427,7 +19457,18 @@ return (
                               {/* Full symbol name, plus "Market Closed" when the market is closed
                                     (hidden in short stacked windows). */}
                               {!compactVerticalChartWindow ? <View style={styles.symbolMetaRow}>
-                                <Text style={[styles.symbolSubText, { textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 2 }]} numberOfLines={1} adjustsFontSizeToFit>
+                                <Text
+                                  style={[
+                                    styles.symbolSubText,
+                                    {
+                                      textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)',
+                                      textShadowOffset: { width: 0, height: 1 },
+                                      textShadowRadius: 2,
+                                    },
+                                  ]}
+                                  numberOfLines={1}
+                                  ellipsizeMode="tail"
+                                >
                                   {symbolName}{isChartMarketClosed ? ` · ${t('Market Closed')}` : ''}
                                 </Text>
                               </View> : null}

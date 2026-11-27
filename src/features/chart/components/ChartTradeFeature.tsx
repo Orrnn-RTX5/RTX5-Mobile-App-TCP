@@ -1173,12 +1173,12 @@ function ChartTradeSheetContent({
             >
               {/* Symbol code with a small down arrow, then the long symbol name under it. */}
               <View style={styles.chartTradeSheetSymbolRow}>
-                <Text style={styles.chartTradeSheetSymbolText} numberOfLines={1} adjustsFontSizeToFit>
+                <Text style={styles.chartTradeSheetSymbolText} numberOfLines={1} ellipsizeMode="tail">
                   {symbolHeader.displaySymbol}
                 </Text>
-                <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
+                <Ionicons name="chevron-down" size={12} color={colors.textMuted} style={{ flexShrink: 0 }} />
               </View>
-              <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} ellipsizeMode="tail">
                 {symbolHeader.symbolName}
               </Text>
             </Pressable>
@@ -1344,7 +1344,11 @@ function ChartTradeSheetContent({
                 gap: 10,
               }}
             >
-              <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}
+              >
                 {t('Trigger Price')}
               </Text>
 
@@ -1353,6 +1357,7 @@ function ChartTradeSheetContent({
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
+                  flexShrink: 0,
                   width: 174,
                   height: 34,
                   borderRadius: 7,
@@ -1460,7 +1465,11 @@ function ChartTradeSheetContent({
                 gap: 10,
               }}
             >
-              <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}
+              >
                 {t('Stop Limit Price')}
               </Text>
 
@@ -1469,6 +1478,7 @@ function ChartTradeSheetContent({
                 style={{
                   flexDirection: 'row',
                   alignItems: 'center',
+                  flexShrink: 0,
                   width: 174,
                   height: 34,
                   borderRadius: 7,
@@ -1887,15 +1897,15 @@ function ChartTradeSheetPinnedHeader({
           >
             {/* Symbol code with a small down arrow. */}
             <View style={styles.chartTradeSheetSymbolRow}>
-              <Text style={styles.chartTradeSheetSymbolText} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={styles.chartTradeSheetSymbolText} numberOfLines={1} ellipsizeMode="tail">
                 {symbolHeader.displaySymbol}
               </Text>
-              <Ionicons name="chevron-down" size={12} color={colors.textMuted} />
+              <Ionicons name="chevron-down" size={12} color={colors.textMuted} style={{ flexShrink: 0 }} />
             </View>
 
             {/* The long symbol name under the code, left out in the compact version to save height. */}
             {!compactForAppMenu ? (
-              <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} adjustsFontSizeToFit>
+              <Text style={styles.chartTradeSheetSymbolMeta} numberOfLines={1} ellipsizeMode="tail">
                 {symbolHeader.symbolName}
               </Text>
             ) : null}
@@ -2147,7 +2157,11 @@ function ChartTradeSheetBody({
               gap: 10,
             }}
           >
-            <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}
+            >
               {t('Trigger Price')}
             </Text>
 
@@ -2156,6 +2170,7 @@ function ChartTradeSheetBody({
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
+                flexShrink: 0,
                 width: 174,
                 height: 34,
                 borderRadius: 7,
@@ -2260,7 +2275,11 @@ function ChartTradeSheetBody({
               gap: 10,
             }}
           >
-            <Text style={{ color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.1 }}
+            >
               {t('Stop Limit Price')}
             </Text>
 
@@ -2269,6 +2288,7 @@ function ChartTradeSheetBody({
               style={{
                 flexDirection: 'row',
                 alignItems: 'center',
+                flexShrink: 0,
                 width: 174,
                 height: 34,
                 borderRadius: 7,
@@ -3123,7 +3143,7 @@ type ChartTradeInlineFooterProps = {
 
   // Lot field: open the editor, current text, the input box, typing callbacks, and minus / plus.
   onEditLot: () => void;
-  onOpenLotEditor: (mode?: 'absolute' | 'increase' | 'decrease') => void;
+  onOpenLotEditor: (mode?: 'absolute' | 'increase') => void;
   isLotEditing: boolean;
   lotDraft: string;
   lotInputRef: React.RefObject<TextInput | null>;

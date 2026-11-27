@@ -33,6 +33,10 @@ import {
 import type { TradeAccountSummary } from '../accountSummary';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import type { TradeScreenStyles } from './styles';
+
+// The iPhone look of this summary: plain rows instead of cards, and the floating profit/loss in
+// the screen's top bar.
+import { TradeIosSummaryDetails, publishTradeIosHeadline } from './TradeIosLayout';
 import type { AccountSummary as ApiAccountSummary } from '../../../api/account';
 import { formatMarginLevel } from '../../../api/account';
 
@@ -163,6 +167,7 @@ export const TradeSummaryDetailsHeader = React.memo(({
   activeSection = 'positions',
   onSelectSection,
   pendingOrdersCount = 0,
+  iosPlain = false,
 }: {
   positions: PositionItem[];
   s: TradeScreenStyles;
@@ -176,6 +181,9 @@ export const TradeSummaryDetailsHeader = React.memo(({
   activeSection?: 'positions' | 'pending';
   onSelectSection?: (section: 'positions' | 'pending') => void;
   pendingOrdersCount?: number;
+
+  /** iPhone look: plain account rows and a "Positions" band instead of the cards. */
+  iosPlain?: boolean;
 }) => {
   const { t } = useTranslation();
   const account = React.useContext(TradeAccountSummaryContext);
@@ -204,6 +212,24 @@ export const TradeSummaryDetailsHeader = React.memo(({
     typeof iosStickyHeroSpacerHeight === 'number' &&
     iosStickyHeroSpacerHeight > 0 &&
     hasOpenPositions;
+
+  // iPhone look: the account numbers are plain rows on the app background, followed by a thin
+  // "Positions" band. The floating profit/loss is in the top bar, so there is no card here.
+  if (iosPlain) {
+    return (
+      <TradeIosSummaryDetails
+        account={account}
+        hasOpenPositions={hasOpenPositions}
+        T={T}
+        isDark={isDark}
+        activeSection={activeSection}
+        onSelectSection={onSelectSection}
+        pendingOrdersCount={pendingOrdersCount}
+        onBulkPress={onBulkPress}
+        bulkDisabled={bulkDisabled}
+      />
+    );
+  }
 
   return (
     <>
@@ -631,6 +657,7 @@ export const TradeSummaryHeader = React.memo(({
   iosStickyHero = false,
   iosHeroTranslateY,
   onIosHeroLayout,
+  iosPlain = false,
 }: {
   positions: PositionItem[];
   hydratedLogin: string | null;
@@ -645,6 +672,9 @@ export const TradeSummaryHeader = React.memo(({
   iosStickyHero?: boolean;
   iosHeroTranslateY?: Animated.AnimatedInterpolation<number>;
   onIosHeroLayout?: (height: number) => void;
+
+  /** iPhone look: no pinned card here; the floating profit/loss is shown in the top bar. */
+  iosPlain?: boolean;
 }) => {
   const account = useTradeLiveAccountSummary({
     positions,
@@ -655,6 +685,50 @@ export const TradeSummaryHeader = React.memo(({
     quoteCommitIntervalMs: Platform.OS === 'ios' ? 100 : 0,
   });
 
+  // Keep the Animated.View style and layout callback referentially stable across live P/L ticks
+  // so RN Fabric's `useAnimatedProps` never detaches or resets `translateY` mid-pull on iOS.
+  const iosStickyHeroAnimatedStyle = useMemo(
+    () => [
+      s.iosStickyHeroOverlay,
+      iosHeroTranslateY ? { transform: [{ translateY: iosHeroTranslateY }] } : null,
+    ],
+    [iosHeroTranslateY, s.iosStickyHeroOverlay],
+  );
+  const handleIosHeroOverlayLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      const measuredHeight = event.nativeEvent.layout.height;
+      if (Number.isFinite(measuredHeight) && measuredHeight > 0) {
+        onIosHeroLayout?.(measuredHeight);
+      }
+    },
+    [onIosHeroLayout],
+  );
+
+  // iPhone look: the top bar sits above this component in the tree, so it cannot read the context
+  // below. Hand it the latest floating profit/loss instead. This component still holds the
+  // screen's only live-account subscription.
+  const accountFloating = account.floating;
+  const accountCurrency = account.currency;
+  const openPositionCount = positions.length;
+  React.useEffect(() => {
+    if (!iosPlain) return;
+
+    publishTradeIosHeadline({
+      floating: accountFloating,
+      currency: accountCurrency || 'USD',
+      hasOpenPositions: openPositionCount > 0,
+    });
+  }, [accountCurrency, accountFloating, iosPlain, openPositionCount]);
+
+  // iPhone look: no pinned card. The list (with its plain account rows) is all that is drawn.
+  if (iosPlain) {
+    return (
+      <TradeAccountSummaryContext.Provider value={account}>
+        {children}
+      </TradeAccountSummaryContext.Provider>
+    );
+  }
+
   if (iosStickyHero && !scrollSummary) {
     return (
       <TradeAccountSummaryContext.Provider value={account}>
@@ -663,16 +737,8 @@ export const TradeSummaryHeader = React.memo(({
           {positions.length > 0 ? (
             <Animated.View
               pointerEvents="box-none"
-              onLayout={(event) => {
-                const measuredHeight = event.nativeEvent.layout.height;
-                if (Number.isFinite(measuredHeight) && measuredHeight > 0) {
-                  onIosHeroLayout?.(measuredHeight);
-                }
-              }}
-              style={[
-                s.iosStickyHeroOverlay,
-                iosHeroTranslateY ? { transform: [{ translateY: iosHeroTranslateY }] } : null,
-              ]}
+              onLayout={handleIosHeroOverlayLayout}
+              style={iosStickyHeroAnimatedStyle}
             >
               <TradeFloatingSummaryHeader positions={positions} s={s} T={T} isDark={isDark} iosStickyHero />
             </Animated.View>

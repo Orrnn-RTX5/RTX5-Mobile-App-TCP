@@ -56,8 +56,8 @@ import { useTradeHandler, type TradeFeedback } from './useTradeHandler';
 import { resolveChartTradeQuoteAvailability } from './tradeAvailability';
 import type { ChartTradeQueueEvent } from '../ChartTradeReceiptStack';
 
-// How the lot picker opens: to type a value, or to pick a bigger or smaller one.
-type FooterLotPickerMode = 'absolute' | 'increase' | 'decrease';
+// How the lot picker opens: to choose a lot directly, or to add positive lot increments.
+type FooterLotPickerMode = 'absolute' | 'increase';
 
 // Extra touch area around the lot arrows and around the lot value.
 const LOT_ADJUST_HIT_SLOP = { top: 8, bottom: 8, left: 6, right: 6 } as const;
@@ -190,7 +190,6 @@ type ChartTradeLotSlotContentProps = {
   isLotEditing: boolean;
   hasLotValueEditor: boolean;
   hasLotPicker: boolean;
-  canUseDecreaseLotControl: boolean;
   canUseIncreaseLotControl: boolean;
   tradeControlsDisabled: boolean;
   lotDraft?: string;
@@ -200,7 +199,6 @@ type ChartTradeLotSlotContentProps = {
   onEditLot?: () => void;
   handleLotCenterPress?: () => void;
   handleLotCenterLongPress?: () => void;
-  handleDecreaseLotPress?: () => void;
   handleIncreaseLotPress?: () => void;
   onLotDraftChange?: (text: string) => void;
   onLotDraftBlur?: () => void;
@@ -215,7 +213,6 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   isLotEditing,
   hasLotValueEditor,
   hasLotPicker,
-  canUseDecreaseLotControl,
   canUseIncreaseLotControl,
   tradeControlsDisabled,
   lotDraft,
@@ -225,7 +222,6 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   onEditLot,
   handleLotCenterPress,
   handleLotCenterLongPress,
-  handleDecreaseLotPress,
   handleIncreaseLotPress,
   onLotDraftChange,
   onLotDraftBlur,
@@ -289,43 +285,14 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           hasLotPicker && themeStyles.actionLotControlPicker,
         ]}
       >
-        {/* Down arrow button: smaller lot. Dimmed and disabled when it cannot be used. */}
-        <Pressable
-          style={[
-            baseStyles.actionLotAdjustButton,
-            compactPane && baseStyles.actionLotAdjustButtonCompact,
-            (!canUseDecreaseLotControl || tradeControlsDisabled) && baseStyles.actionLotAdjustButtonDisabled,
-          ]}
-          onPress={handleDecreaseLotPress}
-          disabled={!canUseDecreaseLotControl || tradeControlsDisabled}
-          accessibilityState={{ disabled: !canUseDecreaseLotControl || tradeControlsDisabled }}
-          accessibilityLabel="Decrease lot"
-          testID="chart-trade-lot-decrease-button"
-          hitSlop={LOT_ADJUST_HIT_SLOP}
-          activateOnPressIn
-        >
-          {/* Down arrow icon. Kept permanently visible on Android (zero mount/unmount during IME glide);
-              hidden on iOS when not typing because the committed overlay draws it on top. */}
-          <Ionicons
-            name="chevron-down"
-            size={12}
-            style={[
-              themeStyles.actionLotAdjustIcon,
-              { marginLeft: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
-              (!canUseDecreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-              !keepPersistentAndroidInput && !isLotEditing && baseStyles.actionLotUnderlayIconHidden,
-            ]}
-          />
-        </Pressable>
-
-        {/* Center lot value / inline numeric editor. On Android, keep the
+        {/* Center lot value / inline numeric editor. On Android and iOS, keep the
             decimal-pad TextInput persistently mounted and ALWAYS visible
             (opacity 1, caretHidden=false) under a transparent tap/long-press
             overlay so tapping focuses synchronously on frame 0 with ZERO React
             setState, ZERO Fabric ShadowTree commits mid-glide, ZERO duplicate
             showSoftInput(), and ZERO IME detachment on close (no QWERTY flash). */}
         {keepPersistentAndroidInput ? (
-          <View style={baseStyles.actionLotCenterSlot}>
+          <View style={[baseStyles.actionLotCenterSlot, { paddingLeft: compactPane ? 6 : 24 }]}>
             <View style={baseStyles.actionLotInputWrap}>
               <TextInput
                 ref={lotInputRef}
@@ -390,7 +357,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           </View>
         ) : isLotEditing ? (
           <>
-            <View style={baseStyles.actionLotInputWrap}>
+            <View style={[baseStyles.actionLotInputWrap, { paddingLeft: compactPane ? 6 : 24 }]}>
               {/* Lot text field: decimal keyboard, selects all text and opens the keyboard at once. */}
               <TextInput
                 ref={lotInputRef}
@@ -433,7 +400,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           </>
         ) : (
           <Pressable
-            style={baseStyles.actionLotPill}
+            style={[baseStyles.actionLotPill, { paddingLeft: compactPane ? 6 : 24 }]}
             onPress={handleLotCenterPress}
             onLongPress={handleLotCenterLongPress}
             disabled={tradeControlsDisabled}
@@ -497,25 +464,15 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
           importantForAccessibility="no-hide-descendants"
           style={baseStyles.actionLotCommittedOverlay}
         >
-          {/* Left part of the overlay: the down arrow, dimmed when it cannot be used. */}
-          <View style={[
-            baseStyles.actionLotCommittedIconBox,
-            compactPane && baseStyles.actionLotCommittedIconBoxCompact,
-          ]}>
-            <Ionicons
-              name="chevron-down"
-              size={12}
-              style={[
-                themeStyles.actionLotAdjustIcon,
-                { marginLeft: compactPane ? 0 : LOT_CHEVRON_INWARD_MARGIN },
-                (!canUseDecreaseLotControl || tradeControlsDisabled) && themeStyles.actionLotAdjustIconDisabled,
-              ]}
-            />
-          </View>
-
           {/* The lot value; red when invalid. */}
           <Text
-            style={[textBaseStyles.actionLotValue, baseStyles.actionLotCommittedValue, themeStyles.actionLotValue, lotInvalid && { color: INVALID_LOT_COLOR }]}
+            style={[
+              textBaseStyles.actionLotValue,
+              baseStyles.actionLotCommittedValue,
+              themeStyles.actionLotValue,
+              { paddingLeft: compactPane ? 6 : 24 },
+              lotInvalid && { color: INVALID_LOT_COLOR },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit
           >
@@ -742,29 +699,22 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const lotEditorAction = hasLotValueEditor ? onEditLot : undefined;
   const lotPickerAction = typeof onOpenLotEditor === 'function' ? onOpenLotEditor : undefined;
 
-  // What each arrow does: open the lot picker when there is one, else step the lot, else nothing.
-  const decreaseLotPressBehavior = resolveFooterLotChevronPressBehavior({
-    hasStepAction: typeof onDecreaseLot === 'function',
-    hasLotPickerAction: typeof lotPickerAction === 'function',
-  });
-
+  // What the up arrow does: open the positive lot picker when there is one, else step the lot up.
   const increaseLotPressBehavior = resolveFooterLotChevronPressBehavior({
     hasStepAction: typeof onIncreaseLot === 'function',
     hasLotPickerAction: typeof lotPickerAction === 'function',
   });
 
-  // Can the lot still go down / up one step within the allowed lot limits?
-  const { canDecreaseLot, canIncreaseLot } = resolveFooterLotChevronState({
+  // Can the lot still go up one step within the allowed lot limits?
+  const { canIncreaseLot } = resolveFooterLotChevronState({
     lotSize,
     bounds: volumeBounds,
-    hasDecreaseAction: decreaseLotPressBehavior !== 'none',
+    hasDecreaseAction: false,
     hasIncreaseAction: increaseLotPressBehavior !== 'none',
   });
 
-  // An arrow is usable when it opens the picker, or when one more step is allowed.
-  const canOpenDecreaseLotPicker = decreaseLotPressBehavior === 'picker' && typeof lotPickerAction === 'function';
+  // The up arrow is usable when it opens the positive lot picker, or when one more step is allowed.
   const canOpenIncreaseLotPicker = increaseLotPressBehavior === 'picker' && typeof lotPickerAction === 'function';
-  const canUseDecreaseLotControl = canOpenDecreaseLotPicker || canDecreaseLot;
   const canUseIncreaseLotControl = canOpenIncreaseLotPicker || canIncreaseLot;
 
   // Tap on the lot value: edit it, or open the picker to type a value. A long press opens the
@@ -778,19 +728,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
   const handleLotCenterLongPress = handleLotCenterFallbackPicker;
   void handleLotCenterPress;
 
-  // What the down arrow does on tap: step down, open the picker in "smaller" mode, or nothing.
-  // useMemo = remembers a calculated value and only recalculates when the listed inputs change.
-  const handleDecreaseLotPress = React.useMemo(() => {
-    if (!canUseDecreaseLotControl) return undefined;
-    if (decreaseLotPressBehavior === 'step') return onDecreaseLot;
-    if (decreaseLotPressBehavior === 'picker' && lotPickerAction) {
-      return () => lotPickerAction('decrease');
-    }
-
-    return undefined;
-  }, [canUseDecreaseLotControl, decreaseLotPressBehavior, lotPickerAction, onDecreaseLot]);
-
-  // What the up arrow does on tap: step up, open the picker in "bigger" mode, or nothing.
+  // What the up arrow does on tap: step up, open the positive lot picker, or nothing.
   const handleIncreaseLotPress = React.useMemo(() => {
     if (!canUseIncreaseLotControl) return undefined;
     if (increaseLotPressBehavior === 'step') return onIncreaseLot;
@@ -981,7 +919,6 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           isLotEditing={isLotEditing}
           hasLotValueEditor={hasLotValueEditor}
           hasLotPicker={typeof lotPickerAction === 'function'}
-          canUseDecreaseLotControl={canUseDecreaseLotControl}
           canUseIncreaseLotControl={canUseIncreaseLotControl}
           tradeControlsDisabled={tradeControlsDisabled}
           lotDraft={lotDraft}
@@ -991,7 +928,6 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           onEditLot={onEditLot}
           handleLotCenterPress={memoizedLotCenterPress}
           handleLotCenterLongPress={handleLotCenterLongPress}
-          handleDecreaseLotPress={handleDecreaseLotPress}
           handleIncreaseLotPress={handleIncreaseLotPress}
           onLotDraftChange={onLotDraftChange}
           onLotDraftBlur={onLotDraftBlur}

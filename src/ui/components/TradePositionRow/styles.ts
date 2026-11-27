@@ -28,7 +28,7 @@
 import { StyleSheet } from 'react-native';
 
 // Import shared spacing and global typography tokens from the design system.
-import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, TABULAR_NUMS, TEXT_METRICS, TYPE, spacing } from '../../theme/index';
+import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE, spacing } from '../../theme/index';
 
 // Compiled StyleSheet shared by `TradePositionRow.tsx` and `OverlayActions.tsx`.
 export const tradePositionRowStyles = StyleSheet.create({
@@ -533,5 +533,110 @@ export const tradePositionRowStyles = StyleSheet.create({
   actionBtnDisabled: {
     // Dim disabled buttons to 55% opacity so the user sees actions are temporarily locked.
     opacity: 0.55,
+  },
+
+  // ---------------------------------------------------------------------------
+  // iPhone plain look (used by the iOS Trade screen; Android never applies these).
+  // The row is drawn straight on the app background: no card, no border, no rounding.
+  // Each style here is added on top of the card style with the same base name.
+  // ---------------------------------------------------------------------------
+
+  // The row itself: full width, no card shell, airy Apple HIG list rhythm.
+  rowPlain: {
+    marginHorizontal: 0,
+    marginTop: 0,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingHorizontal: 16,
+    borderRadius: 0,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+  },
+
+  // Symbol line and price line on the left, the profit/loss centered on the right.
+  headerRowPlain: {
+    alignItems: 'center',
+  },
+
+  leftColPlain: {
+    gap: 3,
+  },
+
+  symbolLinePlain: {
+    gap: 5,
+  },
+
+  // Primary left anchor ("XAUUSD"): refined SF Pro Semibold without bold-wall weight.
+  symbolPlain: {
+    fontSize: FONT_SIZE.lg,
+    lineHeight: 20,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+  },
+
+  // "buy 0.10" / "sell 0.10" as clean semantic inline text, without the tinted pill.
+  sideBadgePlain: {
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+  },
+
+  sideTextPlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+  },
+
+  volumePlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  // Secondary price progression ("3598.58 -> 3672.51") in crisp tabular regular weight.
+  pricePlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.regular,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  // Right-aligned P/L focal anchor: disciplined institutional scale matching Quotes prices.
+  pnlPlain: {
+    minWidth: 0,
+    maxWidth: 200,
+    fontSize: FONT_SIZE.xl,
+    lineHeight: LINE_HEIGHT.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.heading,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  slTpTextPlain: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+  },
+
+  detailLabelPlain: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.caps,
+  },
+
+  detailValuePlain: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
   },
 });

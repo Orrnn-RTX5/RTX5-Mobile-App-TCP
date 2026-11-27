@@ -62,9 +62,11 @@ export const buildPendingOrderLines = (
     const stopLimitValue = Number(order.stopLimitPrice ?? order.stop_limit_price ?? order.price_stop_limit);
 
     // Order type in capitals, for example "SELL LIMIT". The order counts as a sell when its side
-    // says so or its type contains SELL.
+    // says so or its type contains SELL. Only Buy Stop Limit and Sell Stop Limit carry a second
+    // limit-execution price line.
     const pendingType = normalizeOrderType(order.type).toUpperCase();
     const isSell = order.side === 'sell' || /\bSELL\b/.test(pendingType);
+    const isStopLimitOrder = pendingType.includes('STOP LIMIT');
     const entryColor = isSell ? (sellColor || '#DC2626') : (colors.tradeOpen || '#2962FF');
 
     // Label for the side part, for example "BUY LIMIT". Adds the side in front when the type does
@@ -73,14 +75,15 @@ export const buildPendingOrderLines = (
       ? pendingType
       : `${isSell ? 'SELL' : 'BUY'} ${pendingType}`;
 
-    // Dashed line at the order price, labelled with the type and the lots.
+    // Dotted line at the pending order trigger/entry price, labelled with the type and the lots.
+    // Once triggered and executed as an open trade, the position uses the normal open-trade line.
     if (Number.isFinite(entryPrice) && entryPrice > 0) {
       accumulator.push({
         id: `order-entry-${order.ticket}`,
         price: entryPrice,
         color: entryColor,
         lineWidth: 1,
-        lineStyle: CHART_LINE_STYLE.Dashed,
+        lineStyle: CHART_LINE_STYLE.Dotted,
         axisLabelVisible: false,
 
         // Full text such as "#123 BUY LIMIT 0.10 @ 1.0850", plus the two label parts: type and
@@ -98,19 +101,27 @@ export const buildPendingOrderLines = (
       });
     }
 
-    // Stop-limit orders also get a dashed line at their limit price.
-    if (Number.isFinite(stopLimitValue) && stopLimitValue > 0) {
+    // Stop-limit orders ONLY (Buy Stop Limit / Sell Stop Limit) get a second dotted line at their
+    // limit execution price. Single-price pending orders (Buy/Sell Limit, Buy/Sell Stop) never emit
+    // a second entry line even if the server echoes a non-zero price_limit field.
+    if (isStopLimitOrder && Number.isFinite(stopLimitValue) && stopLimitValue > 0) {
+      const stopLimitSideLabel = `${isSell ? 'SELL' : 'BUY'} STOP LIMIT`;
       accumulator.push({
         id: `order-stop-limit-${order.ticket}`,
         price: stopLimitValue,
         color: entryColor,
         lineWidth: 1,
-        lineStyle: CHART_LINE_STYLE.Dashed,
+        lineStyle: CHART_LINE_STYLE.Dotted,
         axisLabelVisible: false,
 
         // Label such as "BUY STOP LIMIT 0.10".
-        title: `${isSell ? 'SELL' : 'BUY'} STOP LIMIT ${Number(order.volume).toFixed(2)}`,
+        title: `${stopLimitSideLabel} ${Number(order.volume).toFixed(2)}`,
+        labelSideText: stopLimitSideLabel,
+        labelValueText: formatPositionLots(Number(order.volume)),
+        labelSideColor: entryColor,
+        labelValueColor: entryColor,
         labelPlacement: 'line',
+        ...(scope ? { pendingOrderControl: { ...scope, ticket: order.ticket, symbol: order.symbol } } : {}),
       });
     }
 

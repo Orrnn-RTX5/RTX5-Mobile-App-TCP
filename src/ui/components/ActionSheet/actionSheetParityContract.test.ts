@@ -50,6 +50,8 @@ test('shared ActionSheet surfaces use the instant host contract', () => {
 
   // Chart position controls contribute the details and grouped-position sheets,
   // and TradeScreen contributes the Bulk Operations sheet.
+  // HistoryScreen opens one Sort By sheet. On iPhone that sheet also lists Orders, Positions
+  // and Deals; there is no second Trade Records sheet.
   assert.equal(scopedActionSheetCalls.length, 17);
   const positionControlsSource = readSource('src/features/chart/useChartPositionControls.ts');
   assert.equal([...positionControlsSource.matchAll(/\.showChartActionSheet\(/g)].length, 2);
@@ -172,10 +174,10 @@ test('high-traffic shared action sheets open through immediate action wrappers',
   const accountsSource = readSource('src/features/settings/AccountsScreen.tsx');
   const brokerDetailSource = readSource('src/features/settings/BrokerDetailScreen.tsx');
 
-  assert.match(tradeSource, /runImmediateAction\('trade\.bulkSheet\.open'[\s\S]*showTradeActionSheet\((?:themeSheetRefs\.current\.)?bulkActionSheetConfig\)/);
+  assert.match(tradeSource, /runImmediateAction\('trade\.bulkSheet\.open', \(\) => showTradeActionSheet\(config\)\)/);
   assert.match(tradeSource, /const bulkActionSheetConfig = useMemo[\s\S]*entryMotion: 'mt5Slide'[\s\S]*runActionAfterClose: false/);
   assert.match(tradeSource, /runImmediateAction\('trade\.positionSheet\.open'[\s\S]*showTradeActionSheet\(\{/);
-  assert.match(historySource, /const historySortSheetConfig = useMemo[\s\S]*title: t\('Sort By'\),[\s\S]*presentation: 'mt5Plain'[\s\S]*entryMotion: 'mt5Slide'[\s\S]*runActionAfterClose: false[\s\S]*actions: SORT_OPTIONS\.map/);
+  assert.match(historySource, /const historySortSheetConfig = useMemo[\s\S]*title: t\('Sort By'\),[\s\S]*presentation: 'mt5Plain'[\s\S]*entryMotion: 'mt5Slide'[\s\S]*runActionAfterClose: false[\s\S]*SORT_OPTIONS\.map/);
   assert.match(historySource, /runImmediateAction\('history\.sortSheet\.open'[\s\S]*showHistoryActionSheet\(historySortSheetConfig\)/);
   assert.match(accountsSource, /const accountsOptionsSheetConfig = React\.useMemo[\s\S]*entryMotion: 'mt5Slide'[\s\S]*runActionAfterClose: false/);
   assert.match(accountsSource, /runImmediateAction\('accounts\.optionsSheet\.open'[\s\S]*showAccountsActionSheet\(accountsOptionsSheetConfig\)/);

@@ -5,12 +5,13 @@
 // instrument such as EURUSD or XAUUSD) with its BID (sell) and ASK (buy) price. The Advanced view
 // also shows the daily change, volume, spread (ask minus bid) and today's low and high.
 //
-// What the user can do: watch prices move live (green/red arrows), search the list, tap a row for
-// the options sheet (New Order, Chart, Properties, Market Statistics, Simple/Advanced view; guests
-// get Create Demo Account and Login instead of New Order), long-press for Chart, Properties and
-// Hide, use + to open the "Add symbol" screen, and the pencil to remove or reorder symbols. The
-// line under the title shows the broker time of the newest price, the live speed (ticks per
-// second; a tick is one new price) and the feed status (LIVE, Connecting..., ...).
+// What the user can do: watch prices move live (green/red arrows), tap a row for the options sheet
+// (New Order, Chart, Properties, Market Statistics, Simple/Advanced view; guests get Create Demo
+// Account and Login instead of New Order), long-press for Chart, Properties and Hide, use + to
+// open the "Add symbol" screen, and use the search button to search the list (the search field
+// grows out of that button and covers the top bar; see QuotesHeaderSearch.tsx). The line under
+// the title shows the broker time of the newest price, the live speed (ticks per second; a tick
+// is one new price) and the feed status (LIVE, Connecting..., ...).
 //
 // Parts, in order: helpers and colors; the feed banner (hidden today); loading rows; QuoteCard
 // (one live row); the edit row; an old unused picker; the "Add symbol" screen with its folder and
@@ -83,6 +84,9 @@ import { resolveQuoteDisplayDigits } from '../../utils/quoteSpread';
 import { formatBackendDailyChange } from '../../utils/backendDailyChange';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { Screen } from '../../ui/components/Screen';
+
+// The search field that grows out of the search button in the top bar.
+import { QuotesHeaderSearch } from './QuotesHeaderSearch';
 
 // Small helpers from this folder: card size rules, the "Updated" time text and which rows are
 // live.
@@ -221,6 +225,10 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 const QUOTE_ROW_HEIGHT = 88;
 const QUOTE_ROW_SIMPLE_HEIGHT = 64;
 const QUOTE_ROW_SPACING = 16;
+
+// iPhone look: quote rows have no card surface. They are drawn straight on the screen background,
+// without the card color, the border and the rounded corners. Android keeps its cards.
+const QUOTES_IOS_PLAIN_ROWS = Platform.OS === 'ios';
 
 // Five grey placeholder rows, each with two placeholder price columns (bid and ask).
 const QUOTE_INITIAL_SKELETON_ROWS = [0, 1, 2, 3, 4] as const;
@@ -858,6 +866,7 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
             { borderColor: palette.cardBorder },
             !isDark && sc.cardShadowLight,
             isDark && sc.cardShadowDark,
+            QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
           ]}
         >
           {/* The card background color. */}
@@ -1170,6 +1179,7 @@ const QuoteCard = React.memo(function QuoteCard({
             borderColor: cardBorder,
             ...(isStaticCardBackground ? { backgroundColor: cardBackground } : {}),
           },
+          QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
           pressed && !suppressPressFeedback && sc.cardPressed,
           pressed && suppressPressFeedback && sc.cardPressedNoShrink,
         ]}
@@ -1198,8 +1208,9 @@ const QuoteCard = React.memo(function QuoteCard({
           />
         ) : null}
 
-        {/* The faint shine over the card (skipped in dark mode where highlight is transparent). */}
-        {!isDark ? (
+        {/* The faint shine over the card (skipped in dark mode where highlight is transparent, and
+            in the iPhone look, which has no card surface). */}
+        {!isDark && !QUOTES_IOS_PLAIN_ROWS ? (
           <LinearGradient
             pointerEvents="none"
             colors={cardHighlight}
@@ -1358,6 +1369,7 @@ const QuoteCard = React.memo(function QuoteCard({
         isStaticCardBackground && { backgroundColor: cardBackground },
         Platform.OS !== 'ios' && !isDark && sc.cardShadowLight,
         Platform.OS !== 'ios' && isDark && sc.cardShadowDark,
+        QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
         pressed && !suppressPressFeedback && sc.cardPressed,
         pressed && suppressPressFeedback && sc.cardPressedNoShrink,
       ]}
@@ -1542,9 +1554,9 @@ const QuoteCard = React.memo(function QuoteCard({
   );
 });
 
-// One row in edit mode (after the pencil button in the top bar is tapped). It has a red minus
-// button that removes the symbol, and up/down arrow buttons that move it one place. There is no
-// dragging; the arrows do the moving.
+// One row in edit mode. (Edit mode has no button at the moment: the search button took the place
+// of its pencil button in the top bar.) It has a red minus button that removes the symbol, and
+// up/down arrow buttons that move it one place. There is no dragging; the arrows do the moving.
 /**
  * Renders an individual draggable row in the watchlist edit mode, allowing users to reorder or remove symbols.
  */
@@ -1590,6 +1602,7 @@ function EditQuoteRow({
           justifyContent: 'space-between',
           paddingVertical: 16,
         },
+        QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
       ]}
     >
       {/* The card background color. */}
@@ -1602,14 +1615,16 @@ function EditQuoteRow({
         ]}
       />
 
-      {/* The faint shine over the card. */}
-      <LinearGradient
-        pointerEvents="none"
-        colors={cardHighlight}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
-      />
+      {/* The faint shine over the card (not in the iPhone look, which has no card surface). */}
+      {QUOTES_IOS_PLAIN_ROWS ? null : (
+        <LinearGradient
+          pointerEvents="none"
+          colors={cardHighlight}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
+        />
+      )}
 
       {/* Left group: the remove button and the symbol name. */}
       <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, marginRight: 8 }}>
@@ -3483,8 +3498,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const appForeground = useAppForeground();
   const {
     animatedFullscreenBackground,
-    animatedCardBackground,
+    animatedCardBackground: themedCardBackground,
   } = useQuotesThemeRotation(isDark, isScreenFocused && appForeground);
+
+  // iPhone look: the rows have no card surface, so their background is see-through and the screen
+  // background shows. Android keeps the themed card color.
+  const animatedCardBackground: AnimatedColorValue = QUOTES_IOS_PLAIN_ROWS
+    ? 'transparent'
+    : themedCardBackground;
 
   // The saved watchlist and the actions that change it.
   const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
@@ -3781,6 +3802,17 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
 
+  // True while the search field covers the top bar. The search button opens it. The X button (or
+  // the Android back button) closes it and clears the text, so the full watchlist shows again.
+  const [quoteSearchOpen, setQuoteSearchOpen] = useState(false);
+  const openQuoteSearch = useCallback(() => {
+    setQuoteSearchOpen(true);
+  }, []);
+  const closeQuoteSearch = useCallback(() => {
+    setQuoteSearchOpen(false);
+    setSearch('');
+  }, []);
+
   // The add screen is no longer part of this screen, so this is always false. Opening or closing
   // it now shows or hides the separate host layer.
   const showAddModal = false;
@@ -3792,8 +3824,10 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }
   }, []);
 
-  // Edit mode (remove and reorder symbols) on or off.
-  const [isEditing, setIsEditing] = useState(false);
+  // Edit mode (remove and reorder symbols) on or off. Nothing turns it on at the moment: its
+  // pencil button in the top bar was replaced by the search button. The edit rows further down
+  // are kept, so a new entry point only has to set this to true.
+  const [isEditing] = useState(false);
 
   // The broker's exact names for the watchlist symbols, used by the live feed.
   // The route wrapper already keeps this screen mounted only for the Quotes
@@ -3868,12 +3902,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     quoteSheetFeedPauseReleaseRef.current = null;
     quotesWsService.resumeReconnectAfterInteraction?.();
   }, []);
-
-  // Pencil / done button. Turning edit mode on clears the search, so every row can be edited.
-  const toggleEditMode = () => {
-    if (!isEditing) setSearch('');
-    setIsEditing(!isEditing);
-  };
 
   // Not called anywhere at the moment; the add screen closes itself through its host.
   /**
@@ -4752,8 +4780,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     quoteCardLayout,
   ]);
 
-  // What the user sees, from top to bottom: the top bar, the "Updated / Speed / Status" line, the
-  // feed banner, the search box and the list of quote cards.
+  // What the user sees, from top to bottom: the top bar (with the search field that opens over
+  // it), the "Updated / Speed / Status" line, the feed banner and the list of quote cards.
   return (
     // The whole screen.
     <View style={s.root}>
@@ -4770,51 +4798,68 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           background above shows. */}
       <Screen noBottomInset style={{ backgroundColor: 'transparent' }}>
         <View style={[s.screen, { paddingTop: 0 }]}>
-          {/* Top bar with the title "Quotes" and two buttons on the right. */}
-          <AppHeader
-            title={t('Quotes')}
-            noBorder
-            rightActions={
-              <View style={s.headerActions}>
-                {/* The + button: opens the "Add symbol" screen. It reacts at the first touch. */}
-                <FastPressable
-                  onPress={openAddSymbolModal}
-                  activateOnPressIn
-                  latencyLabel="quotes.addAsset.open"
-                  activateOnTouchStart
-                  unstable_pressDelay={0}
-                  hitSlop={12}
-                  style={[
-                    s.headerActionButton,
-                    { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
-                  ]}
-                >
-                  <Ionicons name="add-outline" size={20} color={T.text} />
-                </FastPressable>
+          {/* Top bar with the title "Quotes" and two buttons on the right. It sits inside the
+              search bar component: tapping the search button makes the search field grow out of
+              that button and cover this bar (glass on iOS, a normal solid bar on Android). */}
+          <QuotesHeaderSearch
+            open={quoteSearchOpen}
+            active={isScreenFocused}
+            value={search}
+            onChangeText={handleSearchChange}
+            onRequestClose={closeQuoteSearch}
+            placeholder={t('Search symbols ...')}
+            closeLabel={t('Close')}
+            clearLabel={t('Clear')}
+            isDark={isDark}
+            textColor={T.text}
+            mutedColor={T.textMuted}
+            placeholderColor={palette.searchPlaceholder}
+            surfaceColor={palette.searchBg}
+            borderColor={palette.searchBorder}
+          >
+            <AppHeader
+              title={t('Quotes')}
+              noBorder
+              rightActions={
+                <View style={s.headerActions}>
+                  {/* The + button: opens the "Add symbol" screen. It reacts at the first touch. */}
+                  <FastPressable
+                    onPress={openAddSymbolModal}
+                    activateOnPressIn
+                    latencyLabel="quotes.addAsset.open"
+                    activateOnTouchStart
+                    unstable_pressDelay={0}
+                    hitSlop={12}
+                    style={[
+                      s.headerActionButton,
+                      { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
+                    ]}
+                  >
+                    <Ionicons name="add-outline" size={20} color={T.text} />
+                  </FastPressable>
 
-                {/* The pencil button: turns edit mode on or off. */}
-                <FastPressable
-                  onPress={toggleEditMode}
-                  activateOnPressIn
-                  latencyLabel="quotes.editMode.toggle"
-                  activateOnTouchStart
-                  unstable_pressDelay={0}
-                  hitSlop={12}
-                  style={[
-                    s.headerActionButton,
-                    { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
-                  ]}
-                >
-                  {/* Shows check marks while editing, a pencil otherwise. */}
-                  <Ionicons
-                    name={isEditing ? 'checkmark-done-outline' : 'pencil-outline'}
-                    size={18}
-                    color={T.text}
-                  />
-                </FastPressable>
-              </View>
-            }
-          />
+                  {/* The search button: opens the search field. On Android it reacts at the first
+                      touch; on iOS it waits for a completed tap, like the menu button. */}
+                  <FastPressable
+                    onPress={openQuoteSearch}
+                    activateOnPressIn={Platform.OS !== 'ios'}
+                    latencyLabel="quotes.search.open"
+                    activateOnTouchStart={Platform.OS !== 'ios'}
+                    unstable_pressDelay={0}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Search symbols ...')}
+                    style={[
+                      s.headerActionButton,
+                      { backgroundColor: palette.actionBg, borderColor: palette.actionBorder },
+                    ]}
+                  >
+                    <Ionicons name="search" size={18} color={T.text} />
+                  </FastPressable>
+                </View>
+              }
+            />
+          </QuotesHeaderSearch>
 
           {/* The line under the top bar: "Server Time: HH:MM:SS" on the left, clickable "Ping"
               (gateway time / trade time toggle) on the right. */}
@@ -4852,38 +4897,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             />
           ) : null}
 
-          {/* The search box. */}
-          <View
-            style={[
-              s.searchBar,
-              { backgroundColor: palette.searchBg, borderColor: palette.searchBorder },
-            ]}
-          >
-            <Ionicons name="search" size={18} color={T.textMuted} />
-
-            {/* Search field. It types capital letters and does not auto-correct. */}
-            <TextInput
-              value={search}
-              onChangeText={handleSearchChange}
-              style={[s.searchInput, { color: T.text }, { outlineStyle: 'none' } as any]}
-              placeholder={t('Search symbols ...')}
-              placeholderTextColor={palette.searchPlaceholder}
-              autoCapitalize="characters"
-              autoCorrect={false}
-            />
-
-            {/* Clear (x) button. It is invisible and turned off while the search is empty. */}
-            <FastPressable
-              onPress={() => setSearch('')}
-              latencyLabel="quotes.search.clear"
-              disabled={search.length === 0}
-              style={[s.searchClearButton, search.length === 0 && s.searchClearButtonHidden]}
-            >
-              <Ionicons name="close-circle" size={16} color={T.textMuted} />
-            </FastPressable>
-          </View>
-
-          {/* The watchlist. FlatList only draws the rows that are near the screen. */}
+          {/* The watchlist. FlatList only draws the rows that are near the screen. The search field
+              lives in the top bar (QuotesHeaderSearch above), so the list starts right here. */}
           <FlatList
 
             // No rows while the grey loading rows show; otherwise the symbols that match the
@@ -5274,7 +5289,7 @@ const s = StyleSheet.create({
   safe: { flex: 1 },
   screen: { flex: 1, paddingTop: 16 },
 
-  // The row with the + and pencil buttons, and one button.
+  // The row with the + and search buttons, and one button.
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -5391,7 +5406,8 @@ const s = StyleSheet.create({
     fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
-  // The search box and its parts.
+  // The search box of the old, unused symbol picker. (The Quotes search field has its own styles
+  // in QuotesHeaderSearch.tsx.)
   searchBar: {
     borderWidth: 1,
     borderRadius: 20,
@@ -5404,18 +5420,8 @@ const s = StyleSheet.create({
     gap: 10,
   },
 
-  // The text field and the clear button (invisible when the search is empty).
+  // The text field inside that search box.
   searchInput: { flex: 1, minWidth: 0, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.regular },
-  searchClearButton: {
-    width: 18,
-    height: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  searchClearButtonHidden: {
-    opacity: 0,
-  },
 
   // The list and the space under its last row (clears the floating iOS Liquid Glass tab pill).
   list: { flex: 1, paddingHorizontal: 16 },
@@ -5550,6 +5556,18 @@ const sc = StyleSheet.create({
     paddingVertical: 10,
     paddingLeft: 20,
     paddingRight: 18,
+  },
+
+  // iPhone look (added on top of `card`): no border, no rounding, no gap under the row and no
+  // side padding of its own, so the row sits straight on the screen background and lines up with
+  // the list's edge.
+  cardPlain: {
+    marginBottom: 0,
+    borderRadius: 0,
+    borderWidth: 0,
+    paddingLeft: 0,
+    paddingRight: 0,
+    shadowOpacity: 0,
   },
 
   // A layer that fills the whole card (used for the background color).

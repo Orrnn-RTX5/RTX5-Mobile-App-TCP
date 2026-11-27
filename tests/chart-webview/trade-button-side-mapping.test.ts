@@ -182,7 +182,7 @@ test('chart trade button rows use ltr layout so buy and sell touch targets canno
   );
 });
 
-test('compact footer lot chevrons open range picker without opening manual lot edit', () => {
+test('compact footer lot control removes chevron-down/negative picker and keeps editable lot + positive chevron-up picker', () => {
   const buttonSource = readSource(
     'src/features/chart/components/ChartTradeButtonsFeature/ChartTradeButtonsFeature.tsx',
   );
@@ -202,12 +202,11 @@ test('compact footer lot chevrons open range picker without opening manual lot e
     /const LOT_VALUE_HIT_SLOP = \{ top: 8, bottom: 8, left: 0, right: 0 \} as const;/,
   );
 
-  assert.match(
-    buttonSource,
-    /onPress=\{handleDecreaseLotPress\}[\s\S]*testID="chart-trade-lot-decrease-button"[\s\S]*hitSlop=\{LOT_ADJUST_HIT_SLOP\}[\s\S]*activateOnPressIn/,
-  );
+  // Decrease chevron & negative lot picker must be completely absent on both Android and iOS.
+  assert.equal(decreaseButtonIndex, -1, 'decrease lot button must be removed from compact footer');
+  assert.doesNotMatch(buttonSource, /name="chevron-down"/);
+  assert.doesNotMatch(buttonSource, /lotPickerAction\('decrease'\)/);
 
-  assert.match(buttonSource, /return \(\) => lotPickerAction\('decrease'\);/);
   assert.match(
     buttonSource,
     /onPress=\{handleIncreaseLotPress\}[\s\S]*testID="chart-trade-lot-increase-button"[\s\S]*hitSlop=\{LOT_ADJUST_HIT_SLOP\}[\s\S]*activateOnPressIn/,
@@ -236,12 +235,6 @@ test('compact footer lot chevrons open range picker without opening manual lot e
 
   assert.match(buttonSource, /const LOT_CHEVRON_INWARD_MARGIN = 20;/);
   assert.equal(
-    buttonSource.match(/\{ marginLeft: compactPane \? 0 : LOT_CHEVRON_INWARD_MARGIN \}/g)?.length,
-    2,
-    'down chevron must use the compact-aware inward offset in both display and edit modes',
-  );
-
-  assert.equal(
     buttonSource.match(/\{ marginRight: compactPane \? 0 : LOT_CHEVRON_INWARD_MARGIN \}/g)?.length,
     2,
     'up chevron must use the compact-aware inward offset in both display and edit modes',
@@ -249,10 +242,9 @@ test('compact footer lot chevrons open range picker without opening manual lot e
 
   assert.ok(increaseButtonIndex >= 0, 'increase lot button should render in compact footer');
   assert.ok(valueButtonIndex >= 0, 'lot value/edit button should render in compact footer');
-  assert.ok(decreaseButtonIndex >= 0, 'decrease lot button should render in compact footer');
   assert.ok(
-    decreaseButtonIndex < valueButtonIndex && valueButtonIndex < increaseButtonIndex,
-    'compact footer lot controls should render decrease-left, value-center, increase-right',
+    valueButtonIndex < increaseButtonIndex,
+    'compact footer lot controls should render value-left/center, increase-right',
   );
 });
 

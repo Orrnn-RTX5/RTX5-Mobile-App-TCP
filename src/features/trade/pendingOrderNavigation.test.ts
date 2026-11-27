@@ -71,6 +71,11 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
       if (changed(hook, dependencies)) { hook.value = callback; hook.dependencies = dependencies; }
       return hook.value;
     },
+    useMemo: (factory: () => unknown, dependencies: unknown[]) => {
+      const hook = next();
+      if (changed(hook, dependencies)) { hook.value = factory(); hook.dependencies = dependencies; }
+      return hook.value;
+    },
     useEffect: (effect: () => void | (() => void), dependencies: unknown[]) => {
       const hook = next();
       if (changed(hook, dependencies)) { hook.cleanup?.(); hook.dependencies = dependencies; hook.cleanup = effect() || undefined; }
@@ -101,6 +106,8 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
     '../../query/instruments': { useInstrumentMeta: () => ({ data: { digits: 2, tickSize: 0.01, stopsLevel: 0 } }) },
     '../../query/websocket': { useLiveSymbolQuote: () => ({ bid: 99, ask: 101 }) },
     '../quotes/useExecutableQuote': { useExecutableQuote: () => ({ quote: { bid: 99, ask: 101 }, getCurrentAvailability: () => ({ allowed: true, bid: 99, ask: 101 }) }) },
+    '../../utils/iosScrollPauseState': { useIosScrollPauseHandlers: () => ({}) },
+    '../../state/themeMode': { useIsDarkTheme: () => true },
     '../../api/orders/pendingOrders': {
       modifyPendingOrder: (ticket: number, body: Record<string, unknown>) => { commands.push('modify'); modifications.push({ ticket, body }); return request; },
       cancelPendingOrder: () => { commands.push('cancel'); return request; },
@@ -109,6 +116,7 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
     './PendingOrderFields': { PendingOrderFields: 'Fields' },
     './OrderTickExecutionGraph': { LiveOrderTickExecutionGraph: 'LiveOrderTickExecutionGraph' },
     '../../ui/theme/useTheme': { useTheme: () => ({}) },
+    '../../ui/theme/typography': { FONT_SIZE: { micro: 10, xs: 11, sm: 12, md: 13, base: 14, lg: 16, xl: 18 }, FONT_WEIGHT: { medium: '500', semibold: '600', uiSemibold: '600', bold: '700' } },
     '../../ui/components/FastPressable': { FastPressable: 'Button' },
     '../../ui/components/Screen': { Screen: 'Screen' },
     '../../hooks/useInvestorReadOnlySession': { blockInvestorTradeAction: () => false, useInvestorReadOnlySession: () => false },

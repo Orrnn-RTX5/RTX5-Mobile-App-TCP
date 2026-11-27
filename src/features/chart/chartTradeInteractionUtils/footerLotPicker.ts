@@ -34,18 +34,21 @@ import {
   type TradeVolumeBounds,
 } from '../../../utils/tradeVolume';
 
-// Quick buttons change the lot by 1, 10 or 50 steps.
-const FOOTER_LOT_PICKER_QUICK_ADJUSTMENT_MULTIPLIERS = [1, 10, 50] as const;
+// Quick buttons change the lot by 1, 10, 50 or 100 steps (+0.01, +0.1, +0.5, +1 for 0.01 step).
+const FOOTER_LOT_PICKER_QUICK_ADJUSTMENT_MULTIPLIERS = [1, 10, 50, 100] as const;
 
-// The grid in "absolute" mode shows 10 values, each 10 steps apart (for example 0.1, 0.2 ... 1.0
-// when the step is 0.01).
+// The grid in "absolute" mode and fractional "increase" ranges steps in groups of 10.
 const FOOTER_LOT_PICKER_GRID_MULTIPLIER = 10;
 const FOOTER_LOT_PICKER_GRID_ENTRY_COUNT = 10;
 
+// In the whole-lot (+1) range, list every integer lot continuously from +1 through +100
+// (+1, +2, ..., +10, +11, +12, ..., +100), capped by the symbol's maxVolume.
+const FOOTER_LOT_PICKER_CONTINUOUS_WHOLE_LOT_MAX = 100;
+
 /**
- * Picker mode: pick a lot directly, or pick an amount to add or to take away.
+ * Picker mode: pick a lot directly, or pick a positive amount to add.
  */
-export type FooterLotPickerMode = 'absolute' | 'increase' | 'decrease';
+export type FooterLotPickerMode = 'absolute' | 'increase';
 
 /**
  * One quick button: a unique key, the text shown (for example "+0.1"), the lot after the tap, and
@@ -180,10 +183,10 @@ export function resolveFooterLotChevronPressBehavior({
 }
 
 /**
- * Builds the quick buttons of the lot picker (1, 10 and 50 steps). In "absolute" mode each button
- * shows the real change after the lot is kept inside the bounds; buttons that would change
- * nothing, or give the same lot as another button, are left out. In "increase" / "decrease" mode
- * each button shows the asked change with its sign.
+ * Builds the positive quick buttons of the lot picker (+0.01, +0.1, +0.5, +1 for 0.01 step).
+ * In "absolute" mode each button shows the real change after clamping inside bounds; buttons that
+ * would change nothing or duplicate another option are skipped. In "increase" mode each button
+ * selects a positive step range up to the symbol's maxVolume.
  */
 export function buildFooterLotPickerQuickAdjustments(
   value: number,
@@ -199,18 +202,22 @@ export function buildFooterLotPickerQuickAdjustments(
   const seen = new Set<number>();
   const options: FooterLotPickerQuickAdjustment[] = [];
 
-  // One button per step count.
-  for (const multiplier of FOOTER_LOT_PICKER_QUICK_ADJUSTMENT_MULTIPLIERS) {
-    // How much this button changes the lot: negative in "decrease" mode.
+  // One button per step count (always positive).
+  for (let index = 0; index < FOOTER_LOT_PICKER_QUICK_ADJUSTMENT_MULTIPLIERS.length; index += 1) {
+    const multiplier = FOOTER_LOT_PICKER_QUICK_ADJUSTMENT_MULTIPLIERS[index];
     const rawAmount = roundLotPickerAmount(resolved.stepVolume * multiplier, resolved.decimals);
-    const signedAmount = mode === 'decrease' ? -rawAmount : rawAmount;
+
+    // Do not offer a quick-jump larger than the symbol's max lot (always keep the first step).
+    if (index > 0 && rawAmount > resolved.maxVolume + epsilon) {
+      continue;
+    }
 
     // The lot after the change, kept inside the bounds, and the real change that gives.
-    const nextValue = normalizeTradeVolume(currentValue + signedAmount, bounds);
+    const nextValue = normalizeTradeVolume(currentValue + rawAmount, bounds);
     const actualAmount = roundLotPickerAmount(nextValue - currentValue, resolved.decimals);
 
-    // The text shows the real change in "absolute" mode, the asked change otherwise.
-    const labelAmount = mode === 'absolute' ? actualAmount : signedAmount;
+    // The text shows the real change in "absolute" mode, the positive jump amount otherwise.
+    const labelAmount = mode === 'absolute' ? actualAmount : rawAmount;
 
     // The lot is already at the limit, so this button would do nothing: skip it.
     if (mode === 'absolute' && Math.abs(actualAmount) <= epsilon) {
@@ -236,10 +243,12 @@ export function buildFooterLotPickerQuickAdjustments(
 }
 
 /**
- * Builds the grid values of the lot picker. "absolute" mode: up to 10 lots, 10 steps apart, inside
- * the allowed range. "increase" / "decrease" mode: amounts to add or take away, starting at the
- * quick button the user chose and counting up through that range (for example 1 to 10 steps, or 10
- * to 100 steps).
+ * Builds the scrollable values of the lot picker.
+ * - "absolute" mode: up to 10 lots, 10 steps apart, inside the allowed range.
+ * - "increase" mode: positive amounts to add. Fractional ranges (+0.01..+0.1, +0.1..+1, +0.5..+1)
+ *   step in decades; once at whole lots (+1 and above), lists every whole lot continuously from
+ *   +1 through +100 (+1, +2, ..., +10, +11, +12, ..., +100), capped by the symbol's maxVolume
+ *   (and continuing in clean coarse steps above +100 if maxVolume > 100).
  */
 export function buildFooterLotPickerValues(
   value: number,
@@ -250,6 +259,7 @@ export function buildFooterLotPickerValues(
   // Read the bounds and round the current lot. The set remembers what was already added.
   const resolved = resolveTradeVolumeBounds(bounds);
   const currentValue = normalizeTradeVolume(value, bounds);
+  const epsilon = resolved.stepVolume / 1000;
   const seen = new Set<number>();
   const values: FooterLotPickerValueOption[] = [];
 
@@ -288,30 +298,82 @@ export function buildFooterLotPickerValues(
     return values;
   }
 
-  // "increase" / "decrease" mode: add or take away.
-  const direction = mode === 'decrease' ? -1 : 1;
-
-  // The step count of the chosen quick button (1 when none is chosen), as a whole number of at
-  // least 1.
+  // "increase" mode: positive increments only.
   const selectedMultiplier =
     typeof selectedQuickMultiplier === 'number' && Number.isFinite(selectedQuickMultiplier)
       ? Math.max(1, Math.floor(selectedQuickMultiplier))
       : FOOTER_LOT_PICKER_QUICK_ADJUSTMENT_MULTIPLIERS[0];
 
-  // Count in steps of the chosen button's size class (1 for 1, 10 for 10 or 50) up to ten of those
-  // (10 or 100 steps).
+  // Number of stepVolume units in 1 whole lot (e.g., 100 for 0.01 step, 10 for 0.1 step, 1 for >=1 step).
+  const wholeLotMultiplier = resolved.stepVolume >= 1
+    ? 1
+    : Math.max(1, Math.round(1 / resolved.stepVolume));
+  const maxStepMultiplier = Math.max(1, Math.floor((resolved.maxVolume + epsilon) / resolved.stepVolume));
+
+  // Whole-lot ladder (+1, +2, ..., +10, +11, +12, ..., +100 up to maxVolume).
+  if (selectedMultiplier >= wholeLotMultiplier) {
+    const lotIncrement = Math.max(1, resolved.stepVolume);
+    const maxWholeSteps = Math.max(1, Math.floor((resolved.maxVolume + epsilon) / lotIncrement));
+    const continuousEnd = Math.min(maxWholeSteps, FOOTER_LOT_PICKER_CONTINUOUS_WHOLE_LOT_MAX);
+
+    const lotAmounts: number[] = [];
+    for (let count = 1; count <= continuousEnd; count += 1) {
+      lotAmounts.push(roundLotPickerAmount(count * lotIncrement, resolved.decimals));
+    }
+
+    // For symbols with maxVolume > 100 lots, append clean coarse steps up to maxVolume so the
+    // picker stays fast without rendering thousands of rows.
+    if (resolved.stepVolume < 1 && maxWholeSteps > FOOTER_LOT_PICKER_CONTINUOUS_WHOLE_LOT_MAX) {
+      const coarseRanges: ReadonlyArray<readonly [number, number, number]> = [
+        [110, Math.min(maxWholeSteps, 200), 10],
+        [250, Math.min(maxWholeSteps, 500), 50],
+        [600, Math.min(maxWholeSteps, 1000), 100],
+      ];
+      for (const [start, end, step] of coarseRanges) {
+        for (let lot = start; lot <= end; lot += step) {
+          lotAmounts.push(roundLotPickerAmount(lot, resolved.decimals));
+        }
+      }
+      const maxExact = roundLotPickerAmount(maxWholeSteps * lotIncrement, resolved.decimals);
+      if (lotAmounts[lotAmounts.length - 1] !== maxExact) {
+        lotAmounts.push(maxExact);
+      }
+    }
+
+    for (const amount of lotAmounts) {
+      const multiplier = Math.max(1, Math.round(amount / resolved.stepVolume));
+      if (seen.has(multiplier)) {
+        continue;
+      }
+
+      seen.add(multiplier);
+      const candidate = normalizeTradeVolume(currentValue + amount, bounds);
+      values.push({
+        key: `${mode}:${wholeLotMultiplier}:${multiplier}:${candidate}`,
+        label: formatSignedTradeVolumePickerLabel(amount, bounds),
+        value: candidate,
+        multiplier,
+        // Keep the +1 whole-lot range active when tapping +10, +11, ..., +100 so the list stays
+        // in place and the +1 quick pill stays highlighted.
+        rangeMultiplier: wholeLotMultiplier,
+      });
+    }
+
+    return values;
+  }
+
+  // Fractional decade ranges (+0.01..+0.1, +0.1..+1, +0.5..+1).
   const rangeStep = Math.max(1, Math.pow(10, Math.floor(Math.log10(selectedMultiplier))));
   const startMultiplier = selectedMultiplier;
-  const endMultiplier = rangeStep * FOOTER_LOT_PICKER_GRID_MULTIPLIER;
+  const endMultiplier = Math.min(
+    rangeStep * FOOTER_LOT_PICKER_GRID_MULTIPLIER,
+    Math.max(startMultiplier, maxStepMultiplier),
+  );
 
-  // One grid value per step count: the amount, the lot it gives (kept inside the bounds) and the
-  // signed text.
   for (let multiplier = startMultiplier; multiplier <= endMultiplier; multiplier += rangeStep) {
     const amount = roundLotPickerAmount(resolved.stepVolume * multiplier, resolved.decimals);
-    const candidate = normalizeTradeVolume(currentValue + direction * amount, bounds);
-    const displayAmount = roundLotPickerAmount(direction * amount, resolved.decimals);
+    const candidate = normalizeTradeVolume(currentValue + amount, bounds);
 
-    // Skip doubles.
     if (seen.has(multiplier)) {
       continue;
     }
@@ -319,7 +381,7 @@ export function buildFooterLotPickerValues(
     seen.add(multiplier);
     values.push({
       key: `${mode}:${selectedMultiplier}:${multiplier}:${candidate}`,
-      label: formatSignedTradeVolumePickerLabel(displayAmount, bounds),
+      label: formatSignedTradeVolumePickerLabel(amount, bounds),
       value: candidate,
       multiplier,
       rangeMultiplier: multiplier,

@@ -89,13 +89,67 @@ const MENU_BUTTON_LEFT_INSET = MENU_BUTTON_VISUAL_LEFT - HEADER_HORIZONTAL_PADDI
 // Generous invisible touch expansion around the hamburger button so edge taps register reliably.
 const MENU_BUTTON_HIT_SLOP = { top: 8, bottom: 8, left: 16, right: 8 } as const;
 
+// The empty space between the header's outer edges and its row of content (menu button, title,
+// action buttons), in pixels.
+export type AppHeaderContentInsets = Readonly<{
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}>;
+
+/**
+ * Works out the padding around the header's content row.
+ *
+ * `AppHeader` uses these numbers for its own layout. A screen can use the same numbers to draw a
+ * layer exactly on top of that row (the Quotes search bar does this), so the two never drift apart.
+ *
+ * @param paddingBottom Space under the row (the same value given to `AppHeader`, 12 by default).
+ * @param extraTopPad Extra space above the row (the same value given to `AppHeader`, 0 by default).
+ */
+export function useAppHeaderContentInsets(paddingBottom = 12, extraTopPad = 0): AppHeaderContentInsets {
+  // Hardware safe-area insets (top status bar/notch, left/right landscape cutouts).
+  const insets = useSafeAreaInsets();
+
+  // True when a parent `Screen` already added the left/right safe-area insets.
+  const sideInsetsHandled = useScreenSideInsetsHandled();
+
+  // Usable viewport width and whether the screen height is short.
+  const { availableWidth, isShort } = useResponsiveLayout();
+
+  // Tighter 12px horizontal padding on very narrow viewports (<360px wide); 16px on standard screens.
+  const horizontalPadding = availableWidth < 360 ? 12 : HEADER_HORIZONTAL_PADDING;
+
+  return {
+    // Safe-area top inset + breathing room (4px on short screens, 6px otherwise) + caller offset.
+    top: Math.max(insets.top, 0) + (isShort ? 4 : 6) + extraTopPad,
+
+    // Bottom padding is capped at 8px on short screens to save vertical space.
+    bottom: isShort ? Math.min(paddingBottom, 8) : paddingBottom,
+
+    // Side padding, plus the side safe-area inset when `Screen` has not already added it.
+    left: horizontalPadding + (sideInsetsHandled ? 0 : Math.max(insets.left, 0)),
+    right: horizontalPadding + (sideInsetsHandled ? 0 : Math.max(insets.right, 0)),
+  };
+}
+
 // Props accepted by the shared `AppHeader` component.
 interface AppHeaderProps {
   /** Main title string shown centered in the header */
   title: string;
 
+  /** Optional title color (the iOS Trade screen shows its live profit/loss here in red or blue) */
+  titleColor?: string;
+
   /** Optional right-side action buttons (icons, badges, etc.) */
   rightActions?: ReactNode;
+
+  /**
+   * Optional width of both side slots, for a screen whose right-side buttons need more room than
+   * the default (the iOS History screen shows the date filter). Both slots get the same width, so the
+   * title stays centered. Only used together with `rightActions`.
+   */
+  sideSlotWidth?: number;
 
   /** Extra bottom padding if content starts immediately below (default 12) */
   paddingBottom?: number;
@@ -118,8 +172,14 @@ export function AppHeader({
   // Screen title displayed in the center of the header bar.
   title,
 
+  // Optional color for the title; the theme text color is used when it is not given.
+  titleColor,
+
   // Optional right-hand action buttons or badges.
   rightActions,
+
+  // Optional wider side slots for a screen with more right-hand buttons than usual.
+  sideSlotWidth,
 
   // Default bottom spacing below the header row (12px unless overridden).
   paddingBottom = 12,
@@ -139,14 +199,12 @@ export function AppHeader({
   // Check whether dark theme is active to pick the subtle bottom divider color.
   const isDark = useIsDarkTheme();
 
-  // Read hardware safe-area insets (top status bar/notch, left/right landscape cutouts).
-  const insets = useSafeAreaInsets();
+  // Padding around the content row: clears the status bar / notch at the top and adds the edge
+  // padding (plus safe-area insets not already handled by `Screen`) at the sides.
+  const contentInsets = useAppHeaderContentInsets(paddingBottom, extraTopPad);
 
-  // Check if an ancestor `Screen` wrapper already applied horizontal safe-area insets so we don't double-pad.
-  const sideInsetsHandled = useScreenSideInsetsHandled();
-
-  // Read current usable viewport width and whether the screen height is short.
-  const { availableWidth, isShort } = useResponsiveLayout();
+  // Read current usable viewport width (narrow phones get smaller side slots).
+  const { availableWidth } = useResponsiveLayout();
 
   // Select the `hideActionSheet` action from global UI state so opening the drawer closes any open sheet.
   const hideActionSheet = useUIState((s) => s.hideActionSheet);
@@ -157,17 +215,9 @@ export function AppHeader({
     scheduleAfterSidebarOpenVisual(hideActionSheet);
   }, [hideActionSheet]);
 
-  // Clamp top safe-area inset to a non-negative pixel value.
-  const safeTop = Math.max(insets.top, 0);
-
-  // Compute total top padding: safe-area top inset + vertical breathing room (4px on short screens, 6px otherwise) + caller offset.
-  const topPad = safeTop + (isShort ? 4 : 6) + extraTopPad;
-
-  // Tighter 12px horizontal padding on very narrow viewports (<360px wide); 16px on standard screens.
-  const horizontalPadding = availableWidth < 360 ? 12 : HEADER_HORIZONTAL_PADDING;
-
   // Use 76px side slots when `rightActions` exist on narrow screens (<360px), or 88px on standard screens.
-  const actionSlotWidth = rightActions && availableWidth < 360 ? 76 : HEADER_ACTION_SLOT_WIDTH;
+  // A screen with more buttons than usual can ask for its own width through `sideSlotWidth`.
+  const actionSlotWidth = sideSlotWidth ?? (rightActions && availableWidth < 360 ? 76 : HEADER_ACTION_SLOT_WIDTH);
 
   // Pick the matching base width style for both left and right slots so the center title stays balanced.
   const sideSlotStyle = rightActions
@@ -182,16 +232,16 @@ export function AppHeader({
         styles.container,
         {
           // Dynamic top padding clearing the device status bar / notch.
-          paddingTop: topPad,
+          paddingTop: contentInsets.top,
 
-          // Cap bottom padding at 8px on short screens to save vertical space.
-          paddingBottom: isShort ? Math.min(paddingBottom, 8) : paddingBottom,
+          // Bottom padding (capped at 8px on short screens to save vertical space).
+          paddingBottom: contentInsets.bottom,
 
-          // Apply left horizontal padding plus left safe-area inset if not already handled by `Screen`.
-          paddingLeft: horizontalPadding + (sideInsetsHandled ? 0 : Math.max(insets.left, 0)),
+          // Left horizontal padding plus left safe-area inset if not already handled by `Screen`.
+          paddingLeft: contentInsets.left,
 
-          // Apply right horizontal padding plus right safe-area inset if not already handled by `Screen`.
-          paddingRight: horizontalPadding + (sideInsetsHandled ? 0 : Math.max(insets.right, 0)),
+          // Right horizontal padding plus right safe-area inset if not already handled by `Screen`.
+          paddingRight: contentInsets.right,
 
           // Subtle translucent white (dark mode) or black (light mode) bottom border color.
           borderBottomColor: isDark
@@ -223,8 +273,8 @@ export function AppHeader({
       {/* Centered title */}
       <Text
 
-        // Apply centered typography and theme text color.
-        style={[styles.title, { color: T.text }]}
+        // Apply centered typography and the title color (theme text color unless one is given).
+        style={[styles.title, { color: titleColor ?? T.text }]}
 
         // Allow wrapping up to 2 lines for longer localized or multi-word screen titles.
         numberOfLines={2}

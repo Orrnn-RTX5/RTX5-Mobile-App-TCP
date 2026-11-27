@@ -109,7 +109,8 @@ test('trade pins its hero when space permits and scrolls account details and pos
   assert.match(tradeScreenSource, /<TradeSummaryDetailsHeader[\s\S]*scrollSummary=\{scrollSummary\}/);
   assert.match(tradeScreenSource, /Animated\.event\(\s*\[\{ nativeEvent: \{ contentOffset: \{ y: iosScrollY \} \} \}\],\s*\{ useNativeDriver: true \}/);
   assert.match(tradeScreenSource, /iosScrollY\.interpolate\(\{\s*inputRange: \[-1000, 0, 1\],\s*outputRange: \[1000, 0, 0\],\s*extrapolateLeft: 'extend',\s*extrapolateRight: 'clamp'/);
-  assert.match(tradeScreenSource, /<Animated\.FlatList[\s\S]*scrollEventThrottle=\{1\}[\s\S]*onScroll=\{iosHeroScrollEvent\}/);
+  assert.match(tradeScreenSource, /<Animated\.FlatList[\s\S]*bounces[\s\S]*alwaysBounceVertical[\s\S]*automaticallyAdjustContentInsets=\{false\}[\s\S]*contentInsetAdjustmentBehavior="never"[\s\S]*scrollEventThrottle=\{1\}[\s\S]*onScroll=\{iosHeroScrollEvent\}/);
+  assert.match(summarySource, /const iosStickyHeroAnimatedStyle = useMemo\(/);
   assert.match(summarySource, /if \(iosStickyHero && !scrollSummary\)/);
   assert.match(summarySource, /s\.iosStickyHeroOverlay/);
   assert.match(summarySource, /\{!scrollSummary \? <TradeFloatingSummaryHeader/);

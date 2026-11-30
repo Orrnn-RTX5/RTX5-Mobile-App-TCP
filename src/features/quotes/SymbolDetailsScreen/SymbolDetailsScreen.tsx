@@ -2,34 +2,21 @@
 // FILE: SymbolDetailsScreen.tsx
 //
 // What this file does:
-// The "Quote Details" screen (also called Properties). It opens when the user taps a symbol on the
-// Quotes screen and picks Properties in the options sheet. Route: /quotes/details?symbol=XXX.
+// The "Quote Details" screen — a focused live quote & quick execution hub.
+// Opened when the user taps a symbol on Quotes and picks "Quote Details".
+// Route: /quotes/details?symbol=XXX.
 //
-// What the user sees, top to bottom:
-// - A top bar with a back arrow and the title.
+// What the user sees, top to bottom (zero duplication with Market Statistics or Properties):
+// - A top bar with a back orb/arrow, "Quote Details" title, and Price Alert / Share actions.
 // - A feed health banner when live prices have a problem.
-// - A big card with the symbol and its full name, Price Alert and Share buttons, the current price
-//   with the day's change, SELL and BUY buttons with live prices and the spread, a "Live Market
-//   Data / Market Closed" line, four small numbers (Mid, Open, Prev, Volume), the day's low-high
-//   range bar, and a buyers/sellers bar.
-// - "Trade Now" (opens the order ticket) and "Full Chart" (switches to the Chart tab) buttons.
-// - The symbol's contract specification table.
+// - Pure typographic instrument masthead: symbol, live/closed status, full name, spot price,
+//   daily % change, and points moved today.
+// - Monochrome Bid / Ask clickable execution card (SELL / BID & BUY / ASK) with live spread.
+// - "Trade Now" (order ticket) and "Full Chart" (Chart tab) quick actions.
+// - "More Information" drill-down links to:
+//     • Market Statistics (/quotes/market-statistics) — real-time highs/lows, range & sentiment
+//     • Properties (/quotes/properties) — broker contract specifications & trading sessions
 // - Pop-up receipts for orders sent from this screen.
-//
-// Trading words: symbol (EURUSD, XAUUSD = gold, ...), bid = sell price, ask = buy price, spread =
-// the gap between them, point/pip = small price steps, volume/lot = order size, swap = overnight
-// fee, leverage = how much bigger a trade can be than the money behind it, MT5 = the MetaTrader 5
-// trading server.
-//
-// How it opens fast: a light copy of this screen (the launch shell) is shown first. This file
-// shows that shell until the real body is ready, then tells the launch controller to remove the
-// cover. Back works the same way in reverse (see quoteInfoLaunchController.ts).
-//
-// Main pieces:
-// - Small number formatters.
-// - SymbolDetailsScreen: the route component that handles the shell, focus and Back.
-// - SymbolDetailsInteractiveContent: the real screen (data, calculations, trade buttons and
-//   layout).
 // =============================================================================
 
 // Imports: a fast button (used under the name Pressable), icons, blur and gradient effects,
@@ -50,6 +37,7 @@ import { Alert, ScrollView, Share, StyleSheet, Text, View, Platform } from 'reac
 // receipts, instrument details, account, alerts and daily candles.
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { useMarketData } from '../../../query/websocket';
+import { useLiveQuoteSnapshot } from '../useLiveQuotes';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { useUserPreferences } from '../../../state/userPreferences';
@@ -63,17 +51,14 @@ import { ChartTradeReceiptStack } from '../../chart/components/ChartTradeReceipt
 import { OneClickRiskDisclaimerOverlay } from '../../chart/components/OneClickRiskDisclaimerOverlay';
 import { useMarketTradeReceipts } from '../../trade/useMarketTradeReceipts';
 import { useInstrumentMeta } from '../../../query/instruments';
-import { useAccountSummary } from '../../../query/account';
 import { useAlertsQuery } from '../../../query/alerts';
 import { useLatestDailyCandle } from '../../../domain/candles/query/candles';
 
-// Helpers: account number, price formatting, buyers/sellers calculation, trade checks, error texts
-// and navigation.
-import { resolveTradingLogin, resolveTradingLoginString, useResolvedTradingLogin } from '../../../state/tradingLogin';
+// Helpers: account number, price formatting, trade checks, error texts and navigation.
+import { resolveTradingLogin, resolveTradingLoginString } from '../../../state/tradingLogin';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../../utils/backendDailyChange';
 import { splitFormattedChartTradePrice } from '../../chart/components/ChartTradeButtonsFeature/pricePresentation';
-import { calculateMarketSentiment } from '../../../domain/marketSentiment';
 import { normalizeSymbol } from '../../../domain/symbols';
 import {
   quoteActionBlockMessage,
@@ -92,7 +77,6 @@ import {
 } from '../../../utils/navigationPrefetch';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { dCol, getMeta, normalizeTradingSessions } from './instrumentMeta';
-import { MetricPill, MomentumBar, RangeBar, Row, Section } from './SubComponents';
 import { makeSymbolDetailsStyles } from './styles';
 
 // Fast-open helpers: the light shell and launch controller for this screen, deferred loading, and
@@ -101,10 +85,21 @@ import { QuoteInfoLaunchShell } from '../QuoteInfoLaunchShell';
 import {
   beginQuoteInfoBackCover,
   completeQuoteInfoLaunch,
+  hideQuoteInfoLaunch,
   markQuoteInfoLaunchCovered,
+  prepareQuoteInfoLaunch,
   quoteInfoLaunchController,
   scheduleQuoteInfoBackCoverRemoval,
+  scheduleQuoteInfoLaunchNavigation,
+  showQuoteInfoLaunch,
 } from '../quoteInfoLaunchController';
+import {
+  MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY,
+  SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+  loadMarketStatisticsScreenRoute,
+  loadSymbolPropertiesScreenRoute,
+} from '../quotesRoutePreloads';
+import { prefetchSymbolSpecification } from '../../specification/useSymbolSpecification';
 import {
   preloadDeferredRouteModule,
   useDeferredRouteContentReady,
@@ -120,18 +115,14 @@ import {
   showOrderTicketLaunch,
 } from '../../trade/orderTicketLaunchController';
 
-// Other parts: frame timing, tab switching, the feed health banner, the login prompt, trade
-// timing, and the specification table.
+// Other parts: frame timing, tab switching, the feed health banner, the login prompt, and trade timing.
 import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 import { showFastTabVisual } from '../../../ui/navigation/fastTabVisualController';
 import { BrokerFeedHealthBanner } from '../../../market/BrokerFeedHealthBanner';
 import { requestOrrnnDemoTradeAuth } from '../../trade/tradeAuthPrompt';
 import { markTradeIntent } from '../../../utils/tradeIntent';
-import {
-  SymbolSpecificationModal,
-  SymbolSpecificationSurface,
-} from '../../specification/SymbolSpecificationModal';
-import { useSymbolSpecification } from '../../specification/useSymbolSpecification';
+import { IosGlassSurface } from '../../../ui/components/IosGlassSurface';
+import { splitIosTicketPrice } from '../../trade/OrderTicketIosLayout';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // When Full Chart is tapped, wait for one painted frame, but never longer than 34 ms.
@@ -139,45 +130,25 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 // never let a throttled Android frame hold a confirmed tap.
 const FULL_CHART_REVEAL_FALLBACK_MS = 34;
 
-// Formats a plain number for the details: whole numbers as they are, others with a sensible number
-// of decimals and no trailing zeros. "--" when missing.
-const formatDetailNumber = (value: number | null | undefined) => {
-  // Missing or not a real number.
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return '--';
-  }
-
-  // Whole number: show it as it is.
-  if (Number.isInteger(value)) {
-    return String(value);
-  }
-
-  // Small numbers (below 1) get enough decimals to show their first digits (between 2 and 10
-  // decimals); larger numbers get 4.
-  const abs = Math.abs(value);
-  const decimals = abs > 0 && abs < 1
-    ? Math.min(10, Math.max(2, Math.ceil(-Math.log10(abs)) + 2))
-    : 4;
-
-  // Remove zeros at the end, and a dot left at the end.
-  return value.toFixed(decimals).replace(/0+$/, '').replace(/\.$/, '');
-};
+// Strictly iOS-only institutional Quote Details (Properties) above-part UI; Android keeps its existing card layout.
+const QUOTE_DETAILS_IOS_PREMIUM = Platform.OS === 'ios';
 
 // Returns the first value that is a real number, or undefined.
 const resolveDetailNumber = (...values: Array<number | null | undefined>) =>
   values.find((value): value is number => typeof value === 'number' && Number.isFinite(value));
 
-// Swap value with " pts" (points) after it, or "--".
-const formatSwapValue = (value: number | null | undefined) => {
-  const formatted = formatDetailNumber(value);
-  return formatted === '--' ? formatted : `${formatted} pts`;
-};
-
-// Price text for a positive price, otherwise "--".
-const formatDetailPrice = (value: number | null | undefined) =>
+// Price text for a positive price with exact instrument trailing-zero precision, otherwise "--".
+const formatDetailPrice = (value: number | null | undefined, digits?: number) =>
   typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? formatBackendPrice(value)
+    ? formatBackendPrice(value, '--', digits)
     : '--';
+
+const formatCompactVolume = (volume?: number) => {
+  if (typeof volume !== 'number' || !Number.isFinite(volume) || volume <= 0) return null;
+  if (volume >= 1_000_000) return `${(volume / 1_000_000).toFixed(2)}M`;
+  if (volume >= 1_000) return `${(volume / 1_000).toFixed(1)}K`;
+  return volume.toLocaleString();
+};
 
 /**
  * The route component for /quotes/details. Until the real body may be shown it draws the light
@@ -196,27 +167,13 @@ export function SymbolDetailsScreen() {
     quoteInfoLaunchController.getSnapshot,
   );
 
-  // True while the root launch shell for Properties is covering the screen.
-  // Optimistic cover already hides mount cost — mount the body on the same
-  // focus frame so markCovered can swap as soon as the interactive tree paints.
-  // Keep readiness sticky after markCovered removes the cover, so the body is
-  // not torn down while the deferred 2-frame timer is still catching up.
+  // True while the root launch shell for Quote Details is covering the screen.
   const launchCovers = launchSnapshot.visible
-    && launchSnapshot.destination === 'properties';
+    && launchSnapshot.destination === 'details';
 
   // Becomes true (and stays true) once the screen has been focused.
   const deferredReady = useDeferredRouteContentReady(0, isScreenFocused);
 
-  // Once the screen is focused and ready (or covered by the shell), the real body is drawn and
-  // stays drawn for the life of this screen. useRef = a box that keeps a value between redraws
-  // without causing a redraw.
-  // Latched for the life of this route instance once it has been focused. A
-  // route stacked on top (Price Alerts, the order ticket) blurs this screen
-  // but leaves it mounted underneath. Dropping the body on that blur put the
-  // teardown of this whole tree into the same commit as the incoming screen,
-  // and a full rebuild into the commit that returns here, so both the open
-  // and the Back froze. The body pauses its own live work while blurred. An
-  // instance that was never focused (boot prefetch) still renders the shell.
   const bodyMountedRef = useRef(false);
   if (isScreenFocused && (deferredReady || launchCovers)) {
     bodyMountedRef.current = true;
@@ -234,38 +191,28 @@ export function SymbolDetailsScreen() {
   const wasFocusedRef = useRef(false);
   const backNavigationStartedRef = useRef(false);
 
-  // Talks to the launch controller when focus or readiness changes. useEffect = runs after the
-  // screen is drawn and again when the listed values change.
+  // Talks to the launch controller when focus or readiness changes.
   useEffect(() => {
-    // The screen is in front: remember that and allow Back again.
     if (isScreenFocused) {
       wasFocusedRef.current = true;
       backNavigationStartedRef.current = false;
 
-      // The real body is drawn: the shell cover can be removed.
-      // Keep the optimistic layer visible until this route has produced its
-      // own painted body. Focus can arrive before the native stack surface is
-      // actually visible; hiding here caused a one-frame Quotes flash.
       if (contentReady) {
-        markQuoteInfoLaunchCovered('properties');
+        markQuoteInfoLaunchCovered('details');
       }
 
       return;
     }
 
-    // The screen just lost focus (for example the user left it without our Back button). If no
-    // Back is running, end the launch.
     if (wasFocusedRef.current) {
       wasFocusedRef.current = false;
       if (!backNavigationStartedRef.current) {
-        completeQuoteInfoLaunch('properties');
+        completeQuoteInfoLaunch('details');
       }
     }
   }, [contentReady, isScreenFocused]);
 
-  // Back button. It first shows the shell again above everything, then goes back after one painted
-  // frame, then removes the shell. So the user never sees a half-drawn Quotes screen. A second tap
-  // while this runs is ignored. useCallback = keeps the same function between redraws.
+  // Back button. Re-covers with the launch shell, navigates back on the next painted frame, then clears the cover.
   const handleBack = useCallback(() => {
     if (backNavigationStartedRef.current) {
       return;
@@ -273,13 +220,8 @@ export function SymbolDetailsScreen() {
 
     backNavigationStartedRef.current = true;
 
-    // Show the cover.
-    // Re-cover with the root retained shell first so stack pop never flashes
-    // a laggy Quotes remount (same class as RegisterLaunch back cover).
-    const coverRevision = beginQuoteInfoBackCover('properties', symbol);
+    const coverRevision = beginQuoteInfoBackCover('details', symbol);
 
-    // After one frame: go back (to Quotes if there is no history), then remove the cover after two
-    // more frames.
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, '/(tabs)/quotes');
       scheduleQuoteInfoBackCoverRemoval(coverRevision);
@@ -290,13 +232,8 @@ export function SymbolDetailsScreen() {
   if (!contentReady) {
     return (
       <QuoteInfoLaunchShell
-
-        // Focus-gated: this branch also renders for the boot-prefetched route
-        // instance, which must not hold a live per-tick quote subscription
-        // while hidden. The root QuoteInfoLaunchHost cover carries the live
-        // shell during the open transition.
         active={isScreenFocused}
-        destination="properties"
+        destination="details"
         symbol={symbol}
         onBack={handleBack}
         backLatencyLabel="quoteInfo.properties.initial.back"
@@ -371,13 +308,40 @@ export function SymbolDetailsInteractiveContent({
   const { data: alerts = [] } = useAlertsQuery({ enabled: active });
   const alertOn = alerts.some((alert) => !alert.triggered && normalizeSymbol(alert.symbol) === symbol);
 
-  // The trading account number, as text.
-  const resolvedLogin = useResolvedTradingLogin();
-  const accountLoginString = resolvedLogin !== undefined ? String(resolvedLogin) : undefined;
-
   // Opens the Price Alerts screen for this symbol.
   const handleOpenPriceAlerts = useCallback(() => {
     router.push({ pathname: '/chart/alerts', params: { symbol } });
+  }, [symbol]);
+
+  // Opens dedicated Market Statistics via the instant UI-thread launch shell.
+  const handleOpenMarketStatistics = useCallback(() => {
+    prepareQuoteInfoLaunch(symbol);
+    const launchRevision = showQuoteInfoLaunch('market-statistics', symbol);
+    scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
+      try {
+        router.push({ pathname: '/quotes/market-statistics', params: { symbol } });
+      } catch {
+        hideQuoteInfoLaunch(launchRevision);
+      }
+    });
+  }, [symbol]);
+
+  // Opens dedicated Properties (Contract Specification & Trading Hours) via the instant UI-thread launch shell.
+  const handleOpenProperties = useCallback(() => {
+    void preloadDeferredRouteModule(
+      SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+      loadSymbolPropertiesScreenRoute,
+    );
+    prefetchSymbolSpecification(symbol);
+    prepareQuoteInfoLaunch(symbol);
+    const launchRevision = showQuoteInfoLaunch('properties', symbol);
+    scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
+      try {
+        router.push({ pathname: '/quotes/properties', params: { symbol } });
+      } catch {
+        hideQuoteInfoLaunch(launchRevision);
+      }
+    });
   }, [symbol]);
 
   // A planned "show the chart" step, so it can be cancelled if the screen closes first.
@@ -419,6 +383,7 @@ export function SymbolDetailsInteractiveContent({
   // Live price for the symbol (only while active), and whether trading with it is allowed right
   // now.
   const liveQuotes = useMarketData([symbol], active);
+  const liveSnapshot = useLiveQuoteSnapshot(symbol, active, Platform.OS === 'ios' ? 250 : 0);
   const liveQuote = liveQuotes[symbol] as Partial<QuoteItem> | undefined;
   const quoteActionAvailability = resolveSessionQuoteActionAvailability(liveQuote);
 
@@ -432,31 +397,29 @@ export function SymbolDetailsInteractiveContent({
   // Screen background color.
   const screenBg = isDark ? '#121212' : T.bg;
 
-  // Instrument details from the server (contract size, volumes, swaps, ...) and the specification
-  // table data.
+  // Instrument details from the server (name, volume limits, point size).
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
-  const spec = useSymbolSpecification(symbol, active, remoteMeta);
 
-  // Whether the full specification pop-up is open. useState = a value the screen remembers;
-  // changing it redraws the screen.
-  const [specModalOpen, setSpecModalOpen] = useState(false);
-
-  // Account summary (used for the leverage), only while active and when an account is known.
-  const { data: accountSummary } = useAccountSummary(accountLoginString, {
-    enabled: active && !!accountLoginString,
-  });
-
-  // While active, load the order ticket screen code and its data in the background, so Trade Now
-  // opens fast.
+  // While active, warm the order ticket, Properties, and Market Statistics modules + data so
+  // every drill-down tap opens immediately with zero loading lag.
   useEffect(() => {
     if (!active) return;
     preloadDeferredRouteModule(
       ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
       loadOrderTicketScreenRoute,
     );
+    preloadDeferredRouteModule(
+      SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+      loadSymbolPropertiesScreenRoute,
+    );
+    preloadDeferredRouteModule(
+      MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY,
+      loadMarketStatisticsScreenRoute,
+    );
 
-    prefetchOrderTicketData(accountLoginString, symbol);
-  }, [accountLoginString, active, symbol]);
+    prefetchOrderTicketData(resolveTradingLoginString(), symbol);
+    prefetchSymbolSpecification(symbol);
+  }, [active, symbol]);
 
   // One combined quote for the screen: the live price, plus details from the server. Missing
   // prices become NaN ("not a number") so the formatters show "--".
@@ -520,7 +483,7 @@ export function SymbolDetailsInteractiveContent({
     };
   }, [symbol, remoteMeta]);
 
-  // Today's daily candle (open, high, low, volume), used for the day's range.
+  // Today's daily candle (used for day open -> points moved today).
   const { data: dailyRangeCandle = null } = useLatestDailyCandle(symbol, active);
 
   // Number of decimals in the price (2 when unknown).
@@ -530,25 +493,11 @@ export function SymbolDetailsInteractiveContent({
   const hasDailyChange = Number.isFinite(q.changePct);
   const col = hasDailyChange ? dCol(q.changePct, T) : T.textMuted;
 
-  // Mid price: halfway between sell and buy.
-  const mid = ((q.bid || 0) + (q.ask || 0)) / 2;
-
-  // Price texts, and each split into the main part and the last two decimals (shown highlighted,
-  // like MT5).
-  const bidPriceText = formatDetailPrice(q.bid);
-  const askPriceText = formatDetailPrice(q.ask);
+  // Price texts with fixed instrument decimals (trailing zeros preserved so split-pip never collapses).
+  const bidPriceText = formatDetailPrice(q.bid, d);
+  const askPriceText = formatDetailPrice(q.ask, d);
   const bidPriceParts = splitFormattedChartTradePrice(bidPriceText);
   const askPriceParts = splitFormattedChartTradePrice(askPriceText);
-
-  // The day's high and low, and where the price sits in that range. It is also shown as a
-  // buyers/sellers split.
-  const marketSentiment = useMemo(
-    () => calculateMarketSentiment(q, dailyRangeCandle),
-    [dailyRangeCandle, q],
-  );
-
-  const dynHigh = marketSentiment.dayHigh;
-  const dynLow = marketSentiment.dayLow;
 
   // The day's open price: from the daily candle when known, else the quote's open, close or bid.
   const dynOpen = useMemo(() => {
@@ -560,43 +509,9 @@ export function SymbolDetailsInteractiveContent({
     return baseOpen;
   }, [dailyRangeCandle, q.bid, q.close, q.open]);
 
-  // The day's volume: from the daily candle when positive (or when quote volume is absent),
-  // else the quote's backend volume.
-  const dynVol = useMemo(() => {
-    let baseVol = q.volume;
-    if (dailyRangeCandle && (dailyRangeCandle.volume > 0 || baseVol === undefined)) {
-      baseVol = dailyRangeCandle.volume;
-    }
-
-    return baseVol;
-  }, [dailyRangeCandle, q.volume]);
-
-  // The day's range in price and in percent of the low.
-  const rng = dynHigh - dynLow;
-  const rPct = dynLow > 0 && dynLow !== Infinity ? (rng / dynLow) * 100 : 0;
-
-  // Where the price sits in the day's range, 0 to 100 percent.
-  const rangePositionPct = marketSentiment.rangePositionPct;
-
-  // The smallest price step for the shown decimals, and the instrument's point size (server
-  // first).
+  // The smallest price step for the shown decimals, and the instrument's point size (server first).
   const pip = 1 / Math.pow(10, d);
   const point = remoteMeta?.point ?? q.point ?? q.tickSize ?? pip;
-
-  // Account leverage as "1:100" style text, or "--".
-  const resolvedLeverage = accountSummary?.leverage && accountSummary.leverage > 0
-    ? accountSummary.leverage
-    : undefined;
-
-  const leverageText = resolvedLeverage && resolvedLeverage > 0
-    ? `1:${formatDetailNumber(resolvedLeverage)}`
-    : '--';
-
-  // Swap values, and whether any is known.
-  const swapLong = resolveDetailNumber(remoteMeta?.swapLong, q.swapLong);
-  const swapShort = resolveDetailNumber(remoteMeta?.swapShort, q.swapShort);
-  const hasSwapRates = (swapLong !== undefined && Number.isFinite(swapLong))
-    || (swapShort !== undefined && Number.isFinite(swapShort));
 
   // Spread in points: the quote's spread, or calculated from ask minus bid, or 0.
   const rawSpreadPoints = q.spread && q.spread > 0
@@ -605,19 +520,18 @@ export function SymbolDetailsInteractiveContent({
       ? Math.abs(q.ask - q.bid) / point
       : 0;
 
-  // Spread in pips. For prices with 5 or 3 decimals one pip is 10 points.
-  const spp = (rawSpreadPoints / (d === 5 || d === 3 ? 10 : 1)).toFixed(1);
+  // Spread in pips. Only show pips separately on fractional-pip (5- or 3-digit) instruments so 2-digit symbols never repeat "12 pts · 12.0 pips".
+  const hasFractionalPip = d === 5 || d === 3;
+  const spp = (rawSpreadPoints / (hasFractionalPip ? 10 : 1)).toFixed(1);
 
-  // Tick value: from the quote, or a rough guess from the mid price.
-  const ctk = q.tickValue ?? (Number.isFinite(mid) && mid > 0 ? 10 / mid : undefined);
-
-  // How many points the sell price moved since the day's open, as text with a + sign when not
-  // negative ("--" when unknown).
+  // How many points the sell price moved since the day's open, formatted with thousands separators.
   const ptsRaw = Number.isFinite(q.bid) && Number.isFinite(dynOpen)
     ? (q.bid - dynOpen) / (pip || 1)
     : Number.NaN;
 
-  const pts = Number.isFinite(ptsRaw) ? `${ptsRaw >= 0 ? '+' : ''}${ptsRaw.toFixed(0)}` : '--';
+  const pts = Number.isFinite(ptsRaw)
+    ? `${ptsRaw >= 0 ? '+' : ''}${Math.round(ptsRaw).toLocaleString()}`
+    : '--';
 
   // Is the day's change up?
   const isUp = q.changePct >= 0;
@@ -788,38 +702,150 @@ export function SymbolDetailsInteractiveContent({
     prefetchOrderTicketData(resolveTradingLoginString(), symbol);
   }, [symbol]);
 
+  const displaySymbol = symbol.replace(/m$/i, '').replace(/\//g, '');
+  const spreadPointsText = parseFloat(Number(rawSpreadPoints || 0).toFixed(2)).toString();
+  const iosBidSplit = splitIosTicketPrice(bidPriceText);
+  const iosAskSplit = splitIosTicketPrice(askPriceText);
+
+  // Institutional live connection status palette: emerald green for Live (never Buy blue), crimson for Closed.
+  const liveEmerald = isDark ? '#22C55E' : '#16A34A';
+  const marketStatusLabel = isMarketOpen
+    ? t('Live')
+    : q.tradeAllowed === false
+      ? t('Closed')
+      : t('Unavailable');
+  const marketStatusColor = isMarketOpen ? liveEmerald : q.tradeAllowed === false ? T.down : T.textMuted;
+  const marketStatusHaloBg = isMarketOpen
+    ? (isDark ? 'rgba(34,197,94,0.20)' : 'rgba(22,163,74,0.16)')
+    : q.tradeAllowed === false
+      ? (isDark ? 'rgba(239,68,68,0.20)' : 'rgba(220,38,38,0.14)')
+      : (isDark ? 'rgba(148,163,184,0.16)' : 'rgba(100,116,139,0.14)');
+
+  // Price delta mathematically consistent with broker changePct (e.g. "-11.36 (-0.31%)"), falling back to daily open.
+  const priceDeltaText = useMemo(() => {
+    if (!Number.isFinite(q.bid) || q.bid <= 0) return null;
+    let delta: number | null = null;
+    if (hasDailyChange && Math.abs(1 + q.changePct / 100) > 1e-6) {
+      const impliedPrev = q.bid / (1 + q.changePct / 100);
+      delta = q.bid - impliedPrev;
+    } else if (Number.isFinite(dynOpen) && dynOpen > 0) {
+      delta = q.bid - dynOpen;
+    }
+    if (delta === null || !Number.isFinite(delta)) return null;
+    const sign = delta >= 0 ? '+' : '-';
+    return `${sign}${formatBackendPrice(Math.abs(delta), '--', d)}`;
+  }, [d, dynOpen, hasDailyChange, q.bid, q.changePct]);
+
+  const spreadBridgeLabel = hasFractionalPip
+    ? `${spp} ${t('pips')}`
+    : `${spreadPointsText} ${t('pts')}`;
+
+  // Live data-driven subtitles for the Instrument Data navigation rows (no generic boilerplate).
+  const activeAlertsCount = alerts.filter((alert) => !alert.triggered && normalizeSymbol(alert.symbol) === symbol).length;
+  const previewLow = dailyRangeCandle?.low ?? (Number.isFinite(q.low) && q.low > 0 ? q.low : undefined);
+  const previewHigh = dailyRangeCandle?.high ?? (Number.isFinite(q.high) && q.high > 0 ? q.high : undefined);
+  const previewVolume = formatCompactVolume(liveQuote?.volume ?? liveSnapshot?.volume ?? dailyRangeCandle?.volume);
+  const marketStatsSubtitle = useMemo(() => {
+    const parts: string[] = [];
+    if (previewLow !== undefined && previewHigh !== undefined) {
+      parts.push(`${formatDetailPrice(previewLow, d)} – ${formatDetailPrice(previewHigh, d)}`);
+    }
+    if (previewVolume) {
+      parts.push(`${t('Vol')} ${previewVolume}`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : t('Session highs, lows, volume & day range');
+  }, [d, previewHigh, previewLow, previewVolume, t]);
+
+  const propertiesSubtitle = useMemo(() => {
+    const parts: string[] = [];
+    if (typeof q.contractSize === 'number' && Number.isFinite(q.contractSize) && q.contractSize > 0) {
+      parts.push(`${t('Contract')} ${q.contractSize.toLocaleString()}`);
+    }
+    if (typeof q.minVolume === 'number' && Number.isFinite(q.minVolume) && q.minVolume > 0) {
+      parts.push(`${t('Min')} ${q.minVolume}`);
+    }
+    parts.push(`${d} ${t('Digits')}`);
+    return parts.length > 1 ? parts.join(' · ') : t('Contract size, swaps, margin & trading hours');
+  }, [d, q.contractSize, q.minVolume, t]);
+
+  const tradeSideDisabled = !isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed;
+
   return (
     // Whole screen.
     <View style={{ flex: 1, backgroundColor: screenBg }}>
-      {/* Top bar area, below the status bar, with a thin line at the bottom. */}
+      {/* Top bar area, below the status bar. On iOS: borderless nav with glass back orb & crisp toolbar icons. */}
       <View style={{
         paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,
         backgroundColor: screenBg,
-        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomWidth: QUOTE_DETAILS_IOS_PREMIUM ? 0 : StyleSheet.hairlineWidth,
         borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
       }}>
-        {/* Bar row: back arrow, centered title, and an empty box that keeps the title centered. */}
-        <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 }}>
+        {/* Bar row: back orb/arrow, centered title, and (on iOS) Price Alerts + Share toolbar icons. */}
+        <View style={QUOTE_DETAILS_IOS_PREMIUM ? s.ios.navBar : { height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 }}>
           {/* Back button. Reacts on touch-down for speed. */}
-          <Pressable
-            onPress={onBack}
-            activateOnPressIn
-            latencyLabel="quoteInfo.properties.back"
-            latencyBudgetMs={50}
-            unstable_pressDelay={0}
-            hitSlop={15}
-            style={{ width: 42, alignItems: 'flex-start', padding: 4 }}
-          >
-            <Ionicons name="arrow-back" size={24} color={T.text} />
-          </Pressable>
+          <View style={QUOTE_DETAILS_IOS_PREMIUM ? s.ios.navLeftSlot : undefined}>
+            <Pressable
+              onPress={onBack}
+              activateOnPressIn
+              latencyLabel="quoteInfo.properties.back"
+              latencyBudgetMs={50}
+              unstable_pressDelay={0}
+              hitSlop={15}
+              style={QUOTE_DETAILS_IOS_PREMIUM ? s.ios.navBackOrb : { width: 42, alignItems: 'flex-start', padding: 4 }}
+            >
+              {QUOTE_DETAILS_IOS_PREMIUM ? (
+                <IosGlassSurface
+                  active={active}
+                  isDark={isDark}
+                  radius={18}
+                  solidColor={T.glass1}
+                  solidBorderColor={T.border}
+                />
+              ) : null}
+              <Ionicons
+                name={QUOTE_DETAILS_IOS_PREMIUM ? 'chevron-back' : 'arrow-back'}
+                size={QUOTE_DETAILS_IOS_PREMIUM ? 21 : 24}
+                color={T.text}
+                style={QUOTE_DETAILS_IOS_PREMIUM ? { marginLeft: -1 } : undefined}
+              />
+            </Pressable>
+          </View>
 
           {/* Title "Quote Details". */}
-          <Text style={{ flex: 1, textAlign: 'center', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, color: T.text }}>
+          <Text
+            numberOfLines={1}
+            style={QUOTE_DETAILS_IOS_PREMIUM ? s.ios.navTitle : { flex: 1, textAlign: 'center', fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, color: T.text }}
+          >
             {t('Quote Details')}
           </Text>
-          <View style={{ width: 42 }} />
+
+          {QUOTE_DETAILS_IOS_PREMIUM ? (
+            <View style={s.ios.navRightSlot}>
+              <Pressable
+                style={s.ios.navIconBtn}
+                accessibilityRole="button"
+                accessibilityLabel={t('Price Alerts')}
+                activateOnPressIn
+                disabled={!active}
+                latencyLabel="quoteInfo.properties.priceAlerts"
+                onPress={handleOpenPriceAlerts}
+              >
+                <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={21} color={alertOn ? '#FACC15' : T.text} />
+              </Pressable>
+              <Pressable
+                style={s.ios.navIconBtn}
+                accessibilityRole="button"
+                accessibilityLabel={t('Share')}
+                onPress={handleShare}
+              >
+                <Ionicons name="share-outline" size={21} color={T.text} />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={{ width: 42 }} />
+          )}
         </View>
       </View>
 
@@ -833,8 +859,8 @@ export function SymbolDetailsInteractiveContent({
         onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
-          paddingBottom: Math.max(60, insets.bottom + 24),
-          paddingTop: 6,
+          paddingBottom: Math.max(28, insets.bottom + 14),
+          paddingTop: QUOTE_DETAILS_IOS_PREMIUM ? 0 : 4,
           paddingLeft: insets.left,
           paddingRight: insets.right,
         }}
@@ -844,262 +870,399 @@ export function SymbolDetailsInteractiveContent({
         <BrokerFeedHealthBanner
           compact
           latencyLabel="symbolDetails.feedHealth.retry"
-          style={{ marginHorizontal: 12, marginBottom: 8 }}
+          style={{ marginHorizontal: 12, marginBottom: 6 }}
         />
 
-        {/* The big "glass" card. Skip live BlurView inside ScrollView on iOS so CoreAnimation
-            never runs nested multi-pass UIVisualEffectView re-blurs on every scroll & price-tick frame. */}
-        <View style={s.glassHero.container}>
-          {isDark && Platform.OS !== 'ios' && <BlurView intensity={20} tint="dark" style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]} />}
-          {isDark && (
-            <LinearGradient
-              colors={['rgba(255,255,255,0.035)', 'rgba(255,255,255,0.008)', 'transparent']}
-              start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }}
-              style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]}
-            />
-          )}
-          {isDark && <View style={s.glassHero.borderHighlight} />}
-
-          {/* Card header: symbol and full name on the left, alert and share buttons on the right. */}
-          <View style={[s.glassHero.header, { alignItems: 'flex-start' }]}>
-            {/* Symbol (without a trailing "m" and "/") and its full name. */}
-            <View style={{ flex: 1 }}>
-              <Text style={s.hero.sym}>{symbol.replace(/m$/i, '').replace(/\//g, '')}</Text>
-              <Text style={s.hero.name}>{meta.name}</Text>
-            </View>
-
-            {/* Price Alerts bell (yellow and filled when an alert is set) and Share button. */}
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 6, marginRight: -8 }}>
-              {/* Opens on touch-down like the other launchers on this screen.
-                  Disabled while a stacked route covers this one, so a queued
-                  second touch cannot push Price Alerts twice. */}
-              <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }}
-                accessibilityRole="button" accessibilityLabel={t('Price Alerts')}
-                activateOnPressIn
-                disabled={!active}
-                latencyLabel="quoteInfo.properties.priceAlerts"
-                onPress={handleOpenPriceAlerts}>
-                <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={22} color={alertOn ? '#FACC15' : T.textSub} />
-              </Pressable>
-
-              {/* Share button. */}
-              <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }} onPress={handleShare}>
-                <Ionicons name="share-outline" size={22} color={T.textSub} />
-              </Pressable>
-            </View>
-          </View>
-
-          {/* Big sell price in the change color, with the change pill (arrow and percent) and the
-              points moved today. */}
-          <View style={s.glassHero.priceRow}>
-            <Text style={[s.glassHero.bigPrice, { color: col }]}>{bidPriceText}</Text>
-            <View style={{ alignItems: 'flex-start', justifyContent: 'center' }}>
-              <View style={s.hero.changePill}>
-                <Ionicons name={hasDailyChange ? (isUp ? 'caret-up' : 'caret-down') : 'remove'} size={14} color={col} />
-                <Text style={[s.hero.changeTxt, { color: col }]}>{formatBackendDailyChange(q.changePct)}</Text>
-              </View>
-              <Text style={s.glassHero.ptsTxt}>{pts} {t('pts today')}</Text>
-            </View>
-          </View>
-
-          {/* Trading panel: spread badge, SELL and BUY buttons, and the market status line. */}
-          <View style={s.ticker.container}>
-            {isDark && Platform.OS !== 'ios' && <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFillObject} />}
-            {isDark && <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />}
-
-            {/* Spread badge at the top. */}
-            <View style={s.ticker.spreadBadge}>
-              <Text style={s.ticker.spreadVal}>{parseFloat(Number(rawSpreadPoints || 0).toFixed(2)).toString()}</Text>
-              <Text style={s.ticker.spreadLbl}>{t('Spread').toUpperCase()}</Text>
-            </View>
-
-            {/* Row with the SELL button, the pip badge and the BUY button. */}
-            <View style={[s.ticker.inner]}>
-              {/* SELL button (red). Disabled and faded when one-click trading is on but the price
-                  may not be used. Guests can always tap it (it asks them to log in). */}
-              <Pressable
-                style={[s.ticker.side, (!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed) && { opacity: 0.5 }]}
-                disabled={!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed}
-                onPress={() => handleTrade('sell')}
-                activateOnPressIn={Platform.OS !== 'ios'}
-                activateOnTouchStart={Platform.OS !== 'ios'}
-                unstable_pressDelay={0}
-                latencyLabel="symbolDetails.trade.sell"
-                latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-              >
-                <LinearGradient colors={[isDark ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.02)', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />
-
-                {/* "SELL" label with a down arrow. */}
-                <View style={s.ticker.sideHeader}>
-                  <Text style={[s.ticker.sideLabel, { color: T.down }]}>{t('SELL')}</Text>
-                  <View style={s.ticker.arrowWrap}>
-                    <Ionicons name="caret-down" size={10} color={T.down} style={{ marginTop: 1 }} />
+        {QUOTE_DETAILS_IOS_PREMIUM ? (
+          <>
+            {/* Editorial Apple Stocks / Bloomberg instrument masthead — single left-aligned spine, zero boxes. */}
+            <View style={s.ios.masthead}>
+              <View style={s.ios.mastheadTopRow}>
+                <Text style={s.ios.mastheadSymbol} numberOfLines={1}>{displaySymbol}</Text>
+                <View style={s.ios.mastheadStatus}>
+                  <View style={[s.ios.mastheadStatusHalo, { backgroundColor: marketStatusHaloBg }]}>
+                    <View style={[s.ios.mastheadStatusDot, { backgroundColor: marketStatusColor }]} />
                   </View>
-                </View>
-
-                {/* Sell price; the last two decimals are highlighted. Long prices shrink to fit. */}
-                <View style={s.ticker.priceWrap}>
-                  <Text style={s.ticker.priceBase} numberOfLines={1} adjustsFontSizeToFit>
-                    {bidPriceParts.leading}<Text style={[s.ticker.pipHighlight, { color: T.down }]}>{bidPriceParts.trailing}</Text>
-                  </Text>
-                </View>
-              </Pressable>
-
-              {/* Middle column: a thin line and the spread in pips. */}
-              <View style={s.ticker.dividerCol}>
-                <View style={s.ticker.dividerLine} />
-                <View style={s.ticker.pipBadge}>
-                  <Text style={s.ticker.pipVal}>{spp}</Text>
-                  <Text style={s.ticker.pipUnit}>{t('PIP')}</Text>
+                  <Text style={[s.ios.mastheadStatusText, { color: marketStatusColor }]}>{marketStatusLabel}</Text>
                 </View>
               </View>
 
-              {/* BUY button (green), with the same rules as SELL. */}
-              <Pressable
-                style={[s.ticker.side, (!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed) && { opacity: 0.5 }]}
-                disabled={!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability.allowed}
-                onPress={() => handleTrade('buy')}
-                activateOnPressIn={Platform.OS !== 'ios'}
-                activateOnTouchStart={Platform.OS !== 'ios'}
-                unstable_pressDelay={0}
-                latencyLabel="symbolDetails.trade.buy"
-                latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-              >
-                <LinearGradient colors={[T.upGlow, 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />
+              <Text style={s.ios.mastheadName} numberOfLines={1}>
+                {meta.name}
+                {meta.category ? <Text style={s.ios.mastheadCategoryMuted}> · {t(meta.category)}</Text> : null}
+              </Text>
 
-                {/* "BUY" label with an up arrow. */}
-                <View style={s.ticker.sideHeader}>
-                  <Text style={[s.ticker.sideLabel, { color: T.up }]}>{t('BUY')}</Text>
-                  <View style={s.ticker.arrowWrap}>
-                    <Ionicons name="caret-up" size={10} color={T.up} style={{ marginTop: -1 }} />
-                  </View>
-                </View>
+              <Text style={s.ios.mastheadSpotPrice} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.76}>
+                {bidPriceText}
+              </Text>
 
-                {/* Buy price with the last two decimals highlighted. */}
-                <View style={s.ticker.priceWrap}>
-                  <Text style={s.ticker.priceBase} numberOfLines={1} adjustsFontSizeToFit>
-                    {askPriceParts.leading}<Text style={[s.ticker.pipHighlight, { color: T.up }]}>{askPriceParts.trailing}</Text>
+              <View style={s.ios.mastheadDeltaRow}>
+                <View style={s.ios.mastheadChangeGroup}>
+                  <Ionicons name={hasDailyChange ? (isUp ? 'caret-up' : 'caret-down') : 'remove'} size={10} color={col} />
+                  <Text style={[s.ios.mastheadChangeText, { color: col }]} numberOfLines={1}>
+                    {priceDeltaText
+                      ? `${priceDeltaText} (${formatBackendDailyChange(q.changePct)})`
+                      : formatBackendDailyChange(q.changePct)}
                   </Text>
+                  <Text style={s.ios.mastheadTodayText} numberOfLines={1}>{t('Today')}</Text>
                 </View>
-              </Pressable>
-            </View>
 
-            {/* Status line with a dot: "Live Market Data" (green), "Market Closed", or "Market Data
-                Unavailable". */}
-            <View style={[s.ticker.infoStrip, { justifyContent: 'center' }]}>
-              <View style={s.ticker.infoItem}>
-                {/* Status dot: green with a glow when open, grey otherwise. */}
-                <View style={[
-                  s.nav.liveDot,
-                  { marginRight: 2, backgroundColor: isMarketOpen ? T.up : T.textMuted, shadowColor: isMarketOpen ? T.up : 'transparent' }
-                ]} />
-
-                {/* Status text: open, closed by the server, or no usable data. */}
-                <Text style={[s.ticker.infoTxt, { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0.4, color: T.textSub }]}>
-                  {isMarketOpen ? t('Live Market Data') : q.tradeAllowed === false ? t('Market Closed') : t('Market Data Unavailable')}
+                <Text
+                  style={[
+                    s.ios.execModeLabel,
+                    { color: oneClickAccepted ? liveEmerald : T.textMuted },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {oneClickAccepted ? t('One-Click On') : t('Order Ticket')}
                 </Text>
               </View>
             </View>
-          </View>
 
-          {/* Four small numbers: mid price, day open, previous price, and volume. */}
-          <View style={s.glassHero.metricsRow}>
-            <MetricPill label={t('Mid').toUpperCase()} value={formatDetailPrice(mid)} icon="analytics-outline" />
-            <MetricPill label={t('Open').toUpperCase()} value={formatDetailPrice(dynOpen)} icon="time-outline" />
-            <MetricPill label={t('PREV')} value={formatDetailPrice(q.close ?? q.ask)} icon="calendar-outline" />
-            <MetricPill label={t('Vol').toUpperCase()} value={dynVol === undefined ? '--' : dynVol.toLocaleString()} icon="bar-chart-outline" />
-          </View>
+            <View style={s.ios.mastheadDivider} />
 
-          {/* Day range card: low on the left, range in percent in the middle, high on the right,
-              and a bar showing where the price is. */}
-          <View style={s.glassHero.rangeCard}>
-            <View style={s.glassHero.rangeTop}>
-              {/* Day low (the bid when no low is known). */}
-              <View>
-                <Text style={s.glassHero.rangeLbl}>{t('LOW')}</Text>
-                <Text style={s.glassHero.rangeVal}>{formatDetailPrice(dynLow !== Infinity ? dynLow : q.bid)}</Text>
+            {/* Standalone pro-trader SELL / BUY execution deck bridged by floating Spread pill (zero nested boxes). */}
+            <View style={s.ios.execDeck}>
+              <View style={s.ios.quoteRow}>
+                <Pressable
+                  style={({ pressed }) => [
+                    s.ios.quoteSide,
+                    s.ios.quoteSideSell,
+                    tradeSideDisabled && { opacity: 0.45 },
+                    pressed && !tradeSideDisabled && s.ios.quoteSideSellPressed,
+                  ]}
+                  disabled={tradeSideDisabled}
+                  onPress={() => handleTrade('sell')}
+                  activateOnPressIn={Platform.OS !== 'ios'}
+                  activateOnTouchStart={Platform.OS !== 'ios'}
+                  unstable_pressDelay={0}
+                  latencyLabel="symbolDetails.trade.sell"
+                  latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                >
+                  <View style={s.ios.quoteSideHeaderLeft}>
+                    <Text style={[s.ios.quoteSideLabel, { color: T.down }]}>{t('SELL')}</Text>
+                  </View>
+                  <View style={s.ios.quotePriceLine}>
+                    <Text style={s.ios.quotePriceLead} numberOfLines={1}>{iosBidSplit.lead}</Text>
+                    {iosBidSplit.big ? (
+                      <Text style={s.ios.quotePriceBig} numberOfLines={1}>{iosBidSplit.big}</Text>
+                    ) : null}
+                    {iosBidSplit.raised ? (
+                      <Text style={s.ios.quotePriceRaised} numberOfLines={1}>{iosBidSplit.raised}</Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    s.ios.quoteSide,
+                    s.ios.quoteSideBuy,
+                    tradeSideDisabled && { opacity: 0.45 },
+                    pressed && !tradeSideDisabled && s.ios.quoteSideBuyPressed,
+                  ]}
+                  disabled={tradeSideDisabled}
+                  onPress={() => handleTrade('buy')}
+                  activateOnPressIn={Platform.OS !== 'ios'}
+                  activateOnTouchStart={Platform.OS !== 'ios'}
+                  unstable_pressDelay={0}
+                  latencyLabel="symbolDetails.trade.buy"
+                  latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                >
+                  <View style={s.ios.quoteSideHeaderRight}>
+                    <Text style={[s.ios.quoteSideLabel, { color: T.up }]}>{t('BUY')}</Text>
+                  </View>
+                  <View style={s.ios.quotePriceLine}>
+                    <Text style={s.ios.quotePriceLead} numberOfLines={1}>{iosAskSplit.lead}</Text>
+                    {iosAskSplit.big ? (
+                      <Text style={s.ios.quotePriceBig} numberOfLines={1}>{iosAskSplit.big}</Text>
+                    ) : null}
+                    {iosAskSplit.raised ? (
+                      <Text style={s.ios.quotePriceRaised} numberOfLines={1}>{iosAskSplit.raised}</Text>
+                    ) : null}
+                  </View>
+                </Pressable>
               </View>
 
-              {/* Day range in percent, in the change color. */}
-              <View style={{ alignItems: 'center' }}>
-                <Text style={s.glassHero.rangeLbl}>{t('Day Range').toUpperCase()}</Text>
-                <Text style={[s.glassHero.rangeVal, { color: col }]}>{(rPct || 0).toFixed(2)}%</Text>
-              </View>
-
-              {/* Day high. */}
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={s.glassHero.rangeLbl}>{t('HIGH')}</Text>
-                <Text style={s.glassHero.rangeVal}>{formatDetailPrice(dynHigh)}</Text>
+              {/* Floating Spread pill aligned cleanly with the SELL / BUY header row. */}
+              <View pointerEvents="none" style={s.ios.spreadBridgeWrap}>
+                <View style={s.ios.spreadBridgePill}>
+                  <Text style={s.ios.spreadBridgeText} numberOfLines={1}>{spreadBridgeLabel}</Text>
+                </View>
               </View>
             </View>
 
-            {/* The range bar. */}
-            <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
-              <RangeBar pos={rangePositionPct} color={col} />
+            {/* Monochrome institutional action row — crisp contrast CTA without clashing under SELL/BUY. */}
+            <View style={s.ios.actionsRow}>
+              <Pressable
+                style={({ pressed }) => [s.ios.actionBtn, s.ios.actionPrimary, pressed && { opacity: 0.85 }]}
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
+                unstable_pressDelay={0}
+                latencyLabel="quoteInfo.properties.tradeNow"
+                latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                onPress={handleTradeNow}
+              >
+                <Ionicons name="flash" size={15} color={isDark ? '#0F172A' : '#FFFFFF'} />
+                <Text style={s.ios.actionPrimaryText}>{t('Trade Now')}</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [s.ios.actionBtn, s.ios.actionSecondary, pressed && { opacity: 0.8 }]}
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
+                unstable_pressDelay={0}
+                latencyLabel="quoteInfo.properties.fullChart"
+                onPress={handleOpenFullChart}
+              >
+                <Ionicons name="stats-chart-outline" size={15} color={T.text} />
+                <Text style={s.ios.actionSecondaryText}>{t('Full Chart')}</Text>
+              </Pressable>
             </View>
-          </View>
+          </>
+        ) : (
+          <>
+            {/* The big "glass" card (Android layout, focused on live quote & quick execution). Skip live BlurView
+            inside ScrollView on iOS so CoreAnimation never runs nested multi-pass UIVisualEffectView re-blurs. */}
+            <View style={s.glassHero.container}>
+              {isDark && Platform.OS !== 'ios' && <BlurView intensity={20} tint="dark" style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]} />}
+              {isDark && (
+                <LinearGradient
+                  colors={['rgba(255,255,255,0.035)', 'rgba(255,255,255,0.008)', 'transparent']}
+                  start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }}
+                  style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]}
+                />
+              )}
+              {isDark && <View style={s.glassHero.borderHighlight} />}
 
-          {/* Buyers / sellers bar, based on where the price sits in the day's range. */}
-          <MomentumBar sentiment={marketSentiment} />
-        </View>
+              {/* Card header: symbol and full name on the left, alert and share buttons on the right. */}
+              <View style={[s.glassHero.header, { alignItems: 'flex-start' }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.hero.sym}>{displaySymbol}</Text>
+                  <Text style={s.hero.name}>{meta.name}</Text>
+                </View>
 
-        {/* Two action buttons. */}
-        <View style={s.act.row}>
-          {/* Blue "Trade Now" button with a lightning icon: opens the order ticket. */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 6, marginRight: -8 }}>
+                  <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }}
+                    accessibilityRole="button" accessibilityLabel={t('Price Alerts')}
+                    activateOnPressIn
+                    disabled={!active}
+                    latencyLabel="quoteInfo.properties.priceAlerts"
+                    onPress={handleOpenPriceAlerts}>
+                    <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={22} color={alertOn ? '#FACC15' : T.textSub} />
+                  </Pressable>
+
+                  <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }} onPress={handleShare}>
+                    <Ionicons name="share-outline" size={22} color={T.textSub} />
+                  </Pressable>
+                </View>
+              </View>
+
+              {/* Big sell price in the change color, with the change pill and points moved today. */}
+              <View style={s.glassHero.priceRow}>
+                <Text style={[s.glassHero.bigPrice, { color: col }]}>{bidPriceText}</Text>
+                <View style={{ alignItems: 'flex-start', justifyContent: 'center' }}>
+                  <View style={s.hero.changePill}>
+                    <Ionicons name={hasDailyChange ? (isUp ? 'caret-up' : 'caret-down') : 'remove'} size={14} color={col} />
+                    <Text style={[s.hero.changeTxt, { color: col }]}>{formatBackendDailyChange(q.changePct)}</Text>
+                  </View>
+                  <Text style={s.glassHero.ptsTxt}>{pts} {t('pts today')}</Text>
+                </View>
+              </View>
+
+              {/* Trading panel: spread badge, SELL and BUY buttons, and the market status line. */}
+              <View style={s.ticker.container}>
+                {isDark && Platform.OS !== 'ios' && <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFillObject} />}
+                {isDark && <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />}
+
+                <View style={s.ticker.spreadBadge}>
+                  <Text style={s.ticker.spreadVal}>{spreadPointsText}</Text>
+                  <Text style={s.ticker.spreadLbl}>{t('Spread').toUpperCase()}</Text>
+                </View>
+
+                <View style={[s.ticker.inner]}>
+                  <Pressable
+                    style={[s.ticker.side, tradeSideDisabled && { opacity: 0.5 }]}
+                    disabled={tradeSideDisabled}
+                    onPress={() => handleTrade('sell')}
+                    activateOnPressIn={Platform.OS !== 'ios'}
+                    activateOnTouchStart={Platform.OS !== 'ios'}
+                    unstable_pressDelay={0}
+                    latencyLabel="symbolDetails.trade.sell"
+                    latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                  >
+                    <LinearGradient colors={[isDark ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.02)', 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />
+
+                    <View style={s.ticker.sideHeader}>
+                      <Text style={[s.ticker.sideLabel, { color: T.down }]}>{t('SELL')}</Text>
+                      <View style={s.ticker.arrowWrap}>
+                        <Ionicons name="caret-down" size={10} color={T.down} style={{ marginTop: 1 }} />
+                      </View>
+                    </View>
+
+                    <View style={s.ticker.priceWrap}>
+                      <Text style={s.ticker.priceBase} numberOfLines={1} adjustsFontSizeToFit>
+                        {bidPriceParts.leading}<Text style={[s.ticker.pipHighlight, { color: T.down }]}>{bidPriceParts.trailing}</Text>
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <View style={s.ticker.dividerCol}>
+                    <View style={s.ticker.dividerLine} />
+                    <View style={s.ticker.pipBadge}>
+                      <Text style={s.ticker.pipVal}>{spp}</Text>
+                      <Text style={s.ticker.pipUnit}>{t('PIP')}</Text>
+                    </View>
+                  </View>
+
+                  <Pressable
+                    style={[s.ticker.side, tradeSideDisabled && { opacity: 0.5 }]}
+                    disabled={tradeSideDisabled}
+                    onPress={() => handleTrade('buy')}
+                    activateOnPressIn={Platform.OS !== 'ios'}
+                    activateOnTouchStart={Platform.OS !== 'ios'}
+                    unstable_pressDelay={0}
+                    latencyLabel="symbolDetails.trade.buy"
+                    latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                  >
+                    <LinearGradient colors={[T.upGlow, 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />
+
+                    <View style={s.ticker.sideHeader}>
+                      <Text style={[s.ticker.sideLabel, { color: T.up }]}>{t('BUY')}</Text>
+                      <View style={s.ticker.arrowWrap}>
+                        <Ionicons name="caret-up" size={10} color={T.up} style={{ marginTop: -1 }} />
+                      </View>
+                    </View>
+
+                    <View style={s.ticker.priceWrap}>
+                      <Text style={s.ticker.priceBase} numberOfLines={1} adjustsFontSizeToFit>
+                        {askPriceParts.leading}<Text style={[s.ticker.pipHighlight, { color: T.up }]}>{askPriceParts.trailing}</Text>
+                      </Text>
+                    </View>
+                  </Pressable>
+                </View>
+
+                <View style={[s.ticker.infoStrip, { justifyContent: 'center' }]}>
+                  <View style={s.ticker.infoItem}>
+                    <View style={[
+                      s.nav.liveDot,
+                      { marginRight: 2, backgroundColor: isMarketOpen ? T.up : T.textMuted, shadowColor: isMarketOpen ? T.up : 'transparent' }
+                    ]} />
+                    <Text style={[s.ticker.infoTxt, { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0.4, color: T.textSub }]}>
+                      {isMarketOpen ? t('Live Market Data') : q.tradeAllowed === false ? t('Market Closed') : t('Market Data Unavailable')}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            {/* Two action buttons. */}
+            <View style={s.act.row}>
+              <Pressable
+                style={({ pressed }) => [s.act.btn, s.act.buyBtn, pressed && { opacity: 0.85 }]}
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
+                unstable_pressDelay={0}
+                latencyLabel="quoteInfo.properties.tradeNow"
+                latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
+                onPress={handleTradeNow}
+              >
+                <LinearGradient colors={['#2563EB', '#1D4ED8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFillObject} />
+                <Ionicons name="flash" size={15} color="#fff" />
+                <Text style={s.act.buyTxt}>{t('Trade Now')}</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [s.act.btn, s.act.chartBtn, pressed && { opacity: 0.85 }]}
+                activateOnPressIn={Platform.OS !== 'ios'}
+                activateOnTouchStart={Platform.OS !== 'ios'}
+                unstable_pressDelay={0}
+                latencyLabel="quoteInfo.properties.fullChart"
+                onPress={handleOpenFullChart}
+              >
+                <Ionicons name="stats-chart-outline" size={15} color={isDark ? "#94A3B8" : T.textSub} />
+                <Text style={s.act.chartTxt}>{t('Full Chart')}</Text>
+              </Pressable>
+            </View>
+          </>
+        )}
+
+        {/* Drill-down navigation to dedicated Market Statistics, Properties, and Price Alerts with live data previews. */}
+        <Text style={s.ios.linkSectionLabel}>{t('Instrument Data')}</Text>
+        <View style={s.ios.card}>
           <Pressable
-
-            // Slightly faded while pressed. Reacts on touch-down for speed on Android.
-            style={({ pressed }) => [s.act.btn, s.act.buyBtn, pressed && { opacity: 0.85 }]}
-            activateOnPressIn={Platform.OS !== 'ios'}
-            activateOnTouchStart={Platform.OS !== 'ios'}
+            style={({ pressed }) => [s.ios.linkRow, pressed && s.ios.linkRowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Market Statistics')}
+            disabled={!active}
             unstable_pressDelay={0}
-            latencyLabel="quoteInfo.properties.tradeNow"
-            latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-            onPress={handleTradeNow}
+            latencyLabel="quoteInfo.details.openMarketStatistics"
+            onPress={handleOpenMarketStatistics}
           >
-            {/* Blue gradient background, icon and label. */}
-            <LinearGradient colors={['#2563EB', '#1D4ED8']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFillObject} />
-            <Ionicons name="flash" size={15} color="#fff" />
-            <Text style={s.act.buyTxt}>{t('Trade Now')}</Text>
+            <View style={s.ios.linkIconBox}>
+              <Ionicons name="pulse-outline" size={17} color={T.text} />
+            </View>
+            <View style={s.ios.linkCopy}>
+              <Text style={s.ios.linkTitle} numberOfLines={1}>{t('Market Statistics')}</Text>
+              <Text style={s.ios.linkSubtitle} numberOfLines={1}>
+                {marketStatsSubtitle}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={T.textMuted} />
           </Pressable>
 
-          {/* "Full Chart" button: switches to the Chart tab on this symbol. */}
-          <Pressable
-            style={({ pressed }) => [s.act.btn, s.act.chartBtn, pressed && { opacity: 0.85 }]}
-            activateOnPressIn={Platform.OS !== 'ios'}
-            activateOnTouchStart={Platform.OS !== 'ios'}
-            unstable_pressDelay={0}
-            latencyLabel="quoteInfo.properties.fullChart"
-            onPress={handleOpenFullChart}
-          >
-            {/* Chart icon and label. */}
-            <Ionicons name="stats-chart-outline" size={15} color={isDark ? "#94A3B8" : T.textSub} />
-            <Text style={s.act.chartTxt}>{t('Full Chart')}</Text>
-          </Pressable>
-        </View>
+          <View style={s.ios.linkRowDivider} />
 
-        {/* Contract specification table for the symbol (from the server, with a local fallback). */}
-        <View style={{ marginHorizontal: 16, marginTop: 4 }}>
-          <SymbolSpecificationSurface
-            symbol={symbol}
-            instrument={spec.instrument}
-            fallbackInstrument={spec.fallbackInstrument}
-            requestStatus={spec.requestStatus}
-            scrollable={false}
-          />
+          <Pressable
+            style={({ pressed }) => [s.ios.linkRow, pressed && s.ios.linkRowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Properties')}
+            disabled={!active}
+            unstable_pressDelay={0}
+            latencyLabel="quoteInfo.details.openProperties"
+            onPress={handleOpenProperties}
+          >
+            <View style={s.ios.linkIconBox}>
+              <Ionicons name="document-text-outline" size={17} color={T.text} />
+            </View>
+            <View style={s.ios.linkCopy}>
+              <Text style={s.ios.linkTitle} numberOfLines={1}>{t('Properties')}</Text>
+              <Text style={s.ios.linkSubtitle} numberOfLines={1}>
+                {propertiesSubtitle}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={T.textMuted} />
+          </Pressable>
+
+          <View style={s.ios.linkRowDivider} />
+
+          <Pressable
+            style={({ pressed }) => [s.ios.linkRow, pressed && s.ios.linkRowPressed]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Manage Price Alerts')}
+            disabled={!active}
+            latencyLabel="quoteInfo.details.openPriceAlerts"
+            onPress={handleOpenPriceAlerts}
+          >
+            <View style={s.ios.linkIconBox}>
+              <Ionicons
+                name={alertOn ? 'notifications' : 'notifications-outline'}
+                size={17}
+                color={alertOn ? '#FACC15' : T.text}
+              />
+            </View>
+            <View style={s.ios.linkCopy}>
+              <Text style={s.ios.linkTitle} numberOfLines={1}>{t('Price Alerts')}</Text>
+              <Text style={[s.ios.linkSubtitle, alertOn && { color: '#FACC15' }]} numberOfLines={1}>
+                {activeAlertsCount > 0
+                  ? `${activeAlertsCount} ${t(activeAlertsCount === 1 ? 'active alert' : 'active alerts')}`
+                  : t('Set target price notification')}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={T.textMuted} />
+          </Pressable>
         </View>
 
       </ScrollView>
-
-      {/* Full specification pop-up, controlled by the open flag above. */}
-      <SymbolSpecificationModal
-        isOpen={specModalOpen}
-        onClose={() => setSpecModalOpen(false)}
-        symbol={symbol}
-        instrument={spec.instrument}
-        fallbackInstrument={spec.fallbackInstrument}
-        requestStatus={spec.requestStatus}
-      />
       <OneClickRiskDisclaimerOverlay
         visible={pendingOneClickSide !== null}
         isDark={isDark}

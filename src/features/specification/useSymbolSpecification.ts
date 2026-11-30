@@ -2,23 +2,31 @@
 // FILE: src/features/specification/useSymbolSpecification.ts
 //
 // WHAT THIS FILE DOES (in simple words):
-// React hook (`useSymbolSpecification`) that loads the full contract
-// specification for a trading symbol (like `EURUSD` or `XAUUSD`) — including
-// contract size, spread, margin rates, swap rates, commission tiers, and
-// trading hours.
+// React hook (`useSymbolSpecification`) + background prefetcher
+// (`prefetchSymbolSpecification`) that loads the full contract specification for
+// a trading symbol (contract size, spread, margin rates, swap rates, commission
+// tiers, and trading hours).
 //
-// HOW IT WORKS:
-// - When the user is signed in, it fetches the fresh specification from the
-//   broker API and cancels stale requests automatically if the user switches
-//   symbols or accounts (`AbortController`).
-// - When logged out (or while loading), it safely falls back to cached catalog
-//   metadata so the Specification screen still renders immediately.
+// HOW IT STAYS INSTANT & SESSION-ISOLATED:
+// - Caches verified broker specifications in memory strictly keyed by the
+//   immutable active broker session namespace (`brokerId:accountLogin:epoch:nonce`)
+//   so opening Properties renders on Frame 1 with zero loading spinner on cache
+//   hit, while never leaking data across accounts or brokers.
+// - Deduplicates concurrent prefetch + mount requests via an in-flight map so
+//   tapping Properties while a sheet-settle or Quote Details prefetch is already
+//   running joins that exact network request instead of restarting it.
+// - Silently revalidates stale cached entries in the background without flashing
+//   a loading spinner.
 // =============================================================================
 
 import { useEffect, useMemo, useState } from 'react';
 import { getInstrumentSpecification } from '../../api/specification';
 import { getCachedInstrumentMeta } from '../../api/instrumentMeta';
 import { useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';
+import {
+  getActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../../state/activeBrokerSession';
 import { useUserPreferences } from '../../state/userPreferences';
 import { getPublicSpecificationSource } from './symbolSpecificationModel';
 
@@ -34,9 +42,153 @@ export interface UseSymbolSpecificationResult {
   requestKey: string | null;
 }
 
+type CachedSpecificationEntry = Readonly<{
+  scopeKey: string;
+  symbol: string;
+  instrument: Readonly<Record<string, unknown>>;
+  fetchedAt: number;
+}>;
+
+const MAX_SPEC_CACHE_ENTRIES = 64;
+const SPEC_FRESH_TTL_MS = 60_000;
+const SPEC_STALE_MAX_MS = 10 * 60_000;
+
+const specificationCache = new Map<string, CachedSpecificationEntry>();
+const inFlightSpecifications = new Map<string, Promise<Readonly<Record<string, unknown>> | null>>();
+
+// Drop cached specifications from previous sessions whenever the active broker session changes.
+subscribeActiveBrokerSession((event) => {
+  const nextScope = event.activeSession?.cacheNamespace;
+  if (!nextScope) {
+    specificationCache.clear();
+    inFlightSpecifications.clear();
+    return;
+  }
+
+  for (const [key, entry] of specificationCache.entries()) {
+    if (entry.scopeKey !== nextScope) {
+      specificationCache.delete(key);
+    }
+  }
+});
+
+const buildScopeKey = (
+  cacheNamespace: string | null | undefined,
+  brokerId: string | null | undefined,
+  brokerServerUrl: string | null | undefined,
+  accountLogin: string | number | null | undefined,
+) => {
+  if (cacheNamespace) return cacheNamespace;
+  return [
+    brokerId || 'default',
+    brokerServerUrl || 'default',
+    accountLogin || 'guest',
+  ].join('|');
+};
+
+const getCachedSpecification = (requestKey: string | null): CachedSpecificationEntry | null => {
+  if (!requestKey) return null;
+  const entry = specificationCache.get(requestKey);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > SPEC_STALE_MAX_MS) {
+    specificationCache.delete(requestKey);
+    return null;
+  }
+  return entry;
+};
+
+const writeCachedSpecification = (
+  requestKey: string,
+  scopeKey: string,
+  symbol: string,
+  instrument: Readonly<Record<string, unknown>>,
+): CachedSpecificationEntry => {
+  if (specificationCache.size >= MAX_SPEC_CACHE_ENTRIES && !specificationCache.has(requestKey)) {
+    const oldestKey = specificationCache.keys().next().value;
+    if (oldestKey) {
+      specificationCache.delete(oldestKey);
+    }
+  }
+
+  const entry: CachedSpecificationEntry = {
+    scopeKey,
+    symbol,
+    instrument,
+    fetchedAt: Date.now(),
+  };
+
+  specificationCache.delete(requestKey);
+  specificationCache.set(requestKey, entry);
+  return entry;
+};
+
+const fetchAndCacheSpecification = (
+  requestKey: string,
+  scopeKey: string,
+  normalizedSymbol: string,
+  accountLogin: string | number | null,
+): Promise<Readonly<Record<string, unknown>> | null> => {
+  const existing = inFlightSpecifications.get(requestKey);
+  if (existing) {
+    return existing;
+  }
+
+  const requestPromise = getInstrumentSpecification(normalizedSymbol, accountLogin)
+    .then((instrument) => {
+      if (instrument) {
+        // Verify the broker session has not switched before persisting into the scoped cache.
+        const currentScope = getActiveBrokerSession()?.cacheNamespace;
+        if (!currentScope || currentScope === scopeKey) {
+          writeCachedSpecification(requestKey, scopeKey, normalizedSymbol, instrument);
+        }
+      }
+      return instrument;
+    })
+    .finally(() => {
+      if (inFlightSpecifications.get(requestKey) === requestPromise) {
+        inFlightSpecifications.delete(requestKey);
+      }
+    });
+
+  inFlightSpecifications.set(requestKey, requestPromise);
+  return requestPromise;
+};
+
+/**
+ * Quietly warms the authenticated contract specification for `symbol` before the
+ * user opens Properties (called when the Quotes sheet settles, on Properties tap,
+ * and while Quote Details is open). Safe no-op for guests or fresh cache hits.
+ */
+export function prefetchSymbolSpecification(symbol: string | null | undefined): void {
+  const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
+  if (!normalizedSymbol) return;
+
+  const prefs = useUserPreferences.getState();
+  const session = getActiveBrokerSession();
+  const accountLogin = session?.accountLogin || prefs.accountDetails?.id || null;
+  const isAuthenticated = Boolean(prefs.isLoggedIn && session && accountLogin);
+  if (!isAuthenticated) return;
+
+  const scopeKey = buildScopeKey(
+    session?.cacheNamespace,
+    prefs.brokerId,
+    prefs.brokerServerUrl,
+    accountLogin,
+  );
+  const requestKey = `${scopeKey}\u0000${normalizedSymbol}`;
+  const cached = getCachedSpecification(requestKey);
+  if (cached && Date.now() - cached.fetchedAt < SPEC_FRESH_TTL_MS) {
+    return;
+  }
+
+  void fetchAndCacheSpecification(requestKey, scopeKey, normalizedSymbol, accountLogin).catch(
+    () => undefined,
+  );
+}
+
 // Loads the authoritative contract specification for one trading symbol.
-// Signed-in accounts fetch live rules from the broker API (canceling stale
-// requests on symbol/account switches); guests safely use cached catalog metadata.
+// Serves fresh/warmed session-scoped specifications synchronously on frame 1
+// (zero loading spinner) and silently revalidates stale entries in the background.
 export function useSymbolSpecification(
   symbol: string | null | undefined,
   active = true,
@@ -54,33 +206,40 @@ export function useSymbolSpecification(
 
   // Build a unique key for the current broker + account so cached specs from
   // one account are never accidentally displayed under another account.
-  const brokerAccountScopeKey = useMemo(() => {
-    if (session?.cacheNamespace) return session.cacheNamespace;
-
-    return [
-      selectedBrokerId || 'default',
-      selectedBrokerServerUrl || 'default',
-      accountLogin || 'guest',
-    ].join('|');
-  }, [accountLogin, selectedBrokerId, selectedBrokerServerUrl, session?.cacheNamespace]);
+  const brokerAccountScopeKey = useMemo(
+    () => buildScopeKey(session?.cacheNamespace, selectedBrokerId, selectedBrokerServerUrl, accountLogin),
+    [accountLogin, selectedBrokerId, selectedBrokerServerUrl, session?.cacheNamespace],
+  );
 
   // Combine account scope and symbol into a single request identity key.
   const targetRequestKey = normalizedSymbol
     ? `${brokerAccountScopeKey}\u0000${normalizedSymbol}`
     : null;
 
+  // Synchronous session-scoped cache lookup so warmed or revisited symbols paint immediately.
+  const syncCachedEntry = isAuthenticated ? getCachedSpecification(targetRequestKey) : null;
+
   const [refreshedSpecification, setRefreshedSpecification] = useState<{
     scopeKey: string;
     symbol: string;
     instrument: Readonly<Record<string, unknown>>;
-  } | null>(null);
+  } | null>(() =>
+    syncCachedEntry
+      ? {
+          scopeKey: syncCachedEntry.scopeKey,
+          symbol: syncCachedEntry.symbol,
+          instrument: syncCachedEntry.instrument,
+        }
+      : null,
+  );
 
   const [specificationRequestStatus, setSpecificationRequestStatus] =
-    useState<SpecificationRequestStatus>('idle');
-  const [specificationRequestKey, setSpecificationRequestKey] = useState<string | null>(null);
+    useState<SpecificationRequestStatus>(() => (syncCachedEntry ? 'ready' : 'idle'));
+  const [specificationRequestKey, setSpecificationRequestKey] = useState<string | null>(() =>
+    syncCachedEntry ? targetRequestKey : null,
+  );
 
-  // Fetch the latest broker specification whenever the view is active and the
-  // symbol or authenticated account scope changes; cancel in-flight requests on cleanup.
+  // Fetch (or join in-flight prefetch for) the broker specification whenever active.
   useEffect(() => {
     if (!active || !normalizedSymbol) {
       return undefined;
@@ -97,24 +256,41 @@ export function useSymbolSpecification(
       return undefined;
     }
 
-    // Clear stale data from a different symbol or account before loading the new one.
-    setRefreshedSpecification(prev =>
-      prev && prev.scopeKey === brokerAccountScopeKey && prev.symbol === normalizedSymbol
-        ? prev
-        : null,
-    );
+    const cached = getCachedSpecification(requestKey);
+    if (cached) {
+      setRefreshedSpecification({
+        scopeKey: cached.scopeKey,
+        symbol: cached.symbol,
+        instrument: cached.instrument,
+      });
+      setSpecificationRequestKey(requestKey);
+      setSpecificationRequestStatus('ready');
 
-    setSpecificationRequestKey(requestKey);
-    setSpecificationRequestStatus('loading');
+      // Fresh cache hit: skip redundant network request completely.
+      if (Date.now() - cached.fetchedAt < SPEC_FRESH_TTL_MS) {
+        return undefined;
+      }
+    } else {
+      // Clear stale data from a different symbol or account before loading the new one.
+      setRefreshedSpecification(prev =>
+        prev && prev.scopeKey === brokerAccountScopeKey && prev.symbol === normalizedSymbol
+          ? prev
+          : null,
+      );
+      setSpecificationRequestKey(requestKey);
+      setSpecificationRequestStatus('loading');
+    }
 
-    const controller = new AbortController();
+    let cancelled = false;
 
-    void getInstrumentSpecification(normalizedSymbol, accountLogin, controller.signal)
+    void fetchAndCacheSpecification(requestKey, brokerAccountScopeKey, normalizedSymbol, accountLogin)
       .then(instrument => {
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
         setSpecificationRequestKey(requestKey);
         if (!instrument) {
-          setSpecificationRequestStatus('unavailable');
+          if (!cached) {
+            setSpecificationRequestStatus('unavailable');
+          }
           return;
         }
 
@@ -127,13 +303,15 @@ export function useSymbolSpecification(
         setSpecificationRequestStatus('ready');
       })
       .catch(() => {
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
         setSpecificationRequestKey(requestKey);
-        setSpecificationRequestStatus('error');
+        if (!cached) {
+          setSpecificationRequestStatus('error');
+        }
       });
 
     return () => {
-      controller.abort();
+      cancelled = true;
     };
   }, [accountLogin, active, brokerAccountScopeKey, isAuthenticated, normalizedSymbol]);
 
@@ -148,18 +326,19 @@ export function useSymbolSpecification(
     return getPublicSpecificationSource(rawFallback);
   }, [catalogFallback, normalizedSymbol, session?.cacheNamespace]);
 
-  // Treat mismatched scope keys as still loading so the UI never flashes an
-  // old symbol's ready status while the next request is spinning up.
+  // Treat mismatched scope keys as still loading only when there is no synchronous cache match.
   const isCurrentScopeMatch =
-    Boolean(targetRequestKey) && specificationRequestKey === targetRequestKey;
+    Boolean(targetRequestKey) && (Boolean(syncCachedEntry) || specificationRequestKey === targetRequestKey);
 
   const resolvedStatus: SpecificationRequestStatus = !normalizedSymbol
     ? 'idle'
     : !isAuthenticated
       ? 'ready'
-      : !isCurrentScopeMatch
-        ? 'loading'
-        : specificationRequestStatus;
+      : syncCachedEntry
+        ? 'ready'
+        : !isCurrentScopeMatch
+          ? 'loading'
+          : specificationRequestStatus;
 
   // Return the server-confirmed specification for logged-in users (only when it
   // matches the current account and symbol), or the public catalog for guests.
@@ -177,6 +356,10 @@ export function useSymbolSpecification(
       return refreshedSpecification.instrument;
     }
 
+    if (syncCachedEntry) {
+      return syncCachedEntry.instrument;
+    }
+
     return undefined;
   }, [
     brokerAccountScopeKey,
@@ -184,6 +367,7 @@ export function useSymbolSpecification(
     isAuthenticated,
     normalizedSymbol,
     refreshedSpecification,
+    syncCachedEntry,
   ]);
 
   return {

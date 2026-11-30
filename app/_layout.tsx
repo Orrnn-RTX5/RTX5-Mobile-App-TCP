@@ -515,8 +515,11 @@ function ThemedNavigatorShell() {
         {/* Main bottom-tab navigator group (Quotes, Chart, Trade, History, Settings). */}
         <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
 
-        {/* Symbol Properties / Contract Specification screen opened from Quotes. */}
+        {/* Quote Details (live quote & quick execution hub) screen opened from Quotes. */}
         <Stack.Screen name='quotes/details' options={{ headerShown: false, animation: 'none' }} />
+
+        {/* Symbol Properties / Contract Specification screen opened from Quotes or Quote Details. */}
+        <Stack.Screen name='quotes/properties' options={{ headerShown: false, animation: 'none' }} />
 
         {/* Market Statistics screen (session OHLC, volume, high/low) opened from Quotes. */}
         <Stack.Screen name='quotes/market-statistics' options={{ headerShown: false, animation: 'none' }} />

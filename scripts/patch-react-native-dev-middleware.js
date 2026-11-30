@@ -767,21 +767,28 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
     changed = true;
   }
 
-  // 6c. Add initial connection retries (up to 3x), faster bounded reconnect backoff (max 5s, 20 tries), and safe socket shutdown.
+  // 6c. Add initial connection retries (up to 3x), faster bounded reconnect backoff (max 5s, 20 tries), tolerant heartbeat during large bundle uploads, and safe socket shutdown.
   const origCreateTunnelFn = 'function createTunnel(){let e=null;let t="created";let r=0;let s=0;let n=null;let a=null;return{async start(c){if(t!=="stopped"){this.stop()}const{maxReconnect:i=10,onStatusChange:g}=c;const h=(0,o.makeContext)(c);if(e&&e.readyState===e.OPEN){return h.proxyUrl}const{promise:b,resolve:m,reject:C}=(0,u.withResolvers)();const onSocketClose=e=>{if(t!=="started")return;if(isIntentionalClose(e.code)||r>i){this.stop();return g?.("disconnected")}const s=Math.min(f*2**r,p);g?.("reconnecting");r+=1;this.stop();n=setTimeout((()=>{n=null;this.start(c)}),s)};const onHeartbeat=()=>{s++};const onMessage=t=>{try{s++;if(e)handleTunnelMessage(e,h,t)}catch(e){d(e)}};try{g?.("connecting");e=(0,l.createWebSocket)(h.apiUrl);t="started";e.once("error",C);e.once("open",m);e.once("close",onSocketClose);e.on("ping",onHeartbeat);e.on("pong",onHeartbeat);e.on("message",onMessage);await b;r=0;s=1;if(a){clearInterval(a)}a=setInterval((()=>{if(!e||e.readyState!==e.OPEN){}else if(s>0){s=0;e.ping()}else{e.terminate()}}),y);g?.("connected");return h.proxyUrl}catch(e){this.stop();throw e}finally{e?.on("error",(()=>{}))}},stop(){t="stopped";if(a){clearInterval(a);a=null}if(n){clearTimeout(n);n=null}e?.close();e=null}}}';
-  const patchedCreateTunnelFn = 'function createTunnel(){let e=null;let t="created";let r=0;let s=0;let n=null;let a=null;return{async start(c,isReconnectAttempt=false){if(t!=="stopped"){this.stop()}const{maxReconnect:i=20,onStatusChange:g}=c;const h=(0,o.makeContext)(c);if(e&&e.readyState===e.OPEN){return h.proxyUrl}const scheduleReconnect=()=>{if(r>i){this.stop();g?.("disconnected");return false}const delay=Math.min(f*2**r,5e3);g?.("reconnecting");r+=1;this.stop();n=setTimeout((()=>{n=null;this.start(c,true).catch((err=>{d(err)}))}),delay);return true};const onSocketClose=ev=>{if(t!=="started")return;if(isIntentionalClose(ev?.code)){this.stop();return g?.("disconnected")}scheduleReconnect()};const onHeartbeat=()=>{s++};const onMessage=msg=>{try{s++;if(e)handleTunnelMessage(e,h,msg)}catch(err){d(err)}};const maxInitialAttempts=isReconnectAttempt?1:3;let lastErr;for(let attempt=1;attempt<=maxInitialAttempts;attempt++){const{promise:b,resolve:m,reject:C}=(0,u.withResolvers)();try{g?.("connecting");const sock=(0,l.createWebSocket)(h.apiUrl);e=sock;t="started";sock.once("error",C);sock.once("open",m);sock.once("close",onSocketClose);sock.on("ping",onHeartbeat);sock.on("pong",onHeartbeat);sock.on("message",onMessage);await b;r=0;s=1;if(a){clearInterval(a)}a=setInterval((()=>{if(!e||e.readyState!==e.OPEN){}else if(s>0){s=0;e.ping()}else{e.terminate()}}),y);g?.("connected");return h.proxyUrl}catch(err){lastErr=err;this.stop();if(!isReconnectAttempt&&attempt<maxInitialAttempts){await new Promise((res=>setTimeout(res,400*attempt)));continue}}}if(isReconnectAttempt){scheduleReconnect();return h.proxyUrl}throw lastErr},stop(){t="stopped";if(a){clearInterval(a);a=null}if(n){clearTimeout(n);n=null}const sock=e;e=null;if(sock){try{sock.on("error",(()=>{}));if(sock.readyState===0)sock.terminate();else sock.close()}catch{}}}}}';
-  if (!tunnelSource.includes('isReconnectAttempt') && tunnelSource.includes(origCreateTunnelFn)) {
-    tunnelSource = tunnelSource.replace(origCreateTunnelFn, patchedCreateTunnelFn);
-    changed = true;
+  const prevPatchedCreateTunnelFn = 'function createTunnel(){let e=null;let t="created";let r=0;let s=0;let n=null;let a=null;return{async start(c,isReconnectAttempt=false){if(t!=="stopped"){this.stop()}const{maxReconnect:i=20,onStatusChange:g}=c;const h=(0,o.makeContext)(c);if(e&&e.readyState===e.OPEN){return h.proxyUrl}const scheduleReconnect=()=>{if(r>i){this.stop();g?.("disconnected");return false}const delay=Math.min(f*2**r,5e3);g?.("reconnecting");r+=1;this.stop();n=setTimeout((()=>{n=null;this.start(c,true).catch((err=>{d(err)}))}),delay);return true};const onSocketClose=ev=>{if(t!=="started")return;if(isIntentionalClose(ev?.code)){this.stop();return g?.("disconnected")}scheduleReconnect()};const onHeartbeat=()=>{s++};const onMessage=msg=>{try{s++;if(e)handleTunnelMessage(e,h,msg)}catch(err){d(err)}};const maxInitialAttempts=isReconnectAttempt?1:3;let lastErr;for(let attempt=1;attempt<=maxInitialAttempts;attempt++){const{promise:b,resolve:m,reject:C}=(0,u.withResolvers)();try{g?.("connecting");const sock=(0,l.createWebSocket)(h.apiUrl);e=sock;t="started";sock.once("error",C);sock.once("open",m);sock.once("close",onSocketClose);sock.on("ping",onHeartbeat);sock.on("pong",onHeartbeat);sock.on("message",onMessage);await b;r=0;s=1;if(a){clearInterval(a)}a=setInterval((()=>{if(!e||e.readyState!==e.OPEN){}else if(s>0){s=0;e.ping()}else{e.terminate()}}),y);g?.("connected");return h.proxyUrl}catch(err){lastErr=err;this.stop();if(!isReconnectAttempt&&attempt<maxInitialAttempts){await new Promise((res=>setTimeout(res,400*attempt)));continue}}}if(isReconnectAttempt){scheduleReconnect();return h.proxyUrl}throw lastErr},stop(){t="stopped";if(a){clearInterval(a);a=null}if(n){clearTimeout(n);n=null}const sock=e;e=null;if(sock){try{sock.on("error",(()=>{}));if(sock.readyState===0)sock.terminate();else sock.close()}catch{}}}}}';
+  const patchedCreateTunnelFn = 'function createTunnel(){let e=null;let t="created";let r=0;let s=0;let missedHeartbeats=0;let n=null;let a=null;return{async start(c,isReconnectAttempt=false){if(t!=="stopped"){this.stop()}const{maxReconnect:i=20,onStatusChange:g}=c;const h=(0,o.makeContext)(c);if(e&&e.readyState===e.OPEN){return h.proxyUrl}const scheduleReconnect=()=>{if(r>i){this.stop();g?.("disconnected");return false}const delay=Math.min(f*2**r,5e3);g?.("reconnecting");r+=1;this.stop();n=setTimeout((()=>{n=null;this.start(c,true).catch((err=>{d(err)}))}),delay);return true};const onSocketClose=ev=>{if(t!=="started")return;if(isIntentionalClose(ev?.code)){this.stop();return g?.("disconnected")}scheduleReconnect()};const onHeartbeat=()=>{s++;missedHeartbeats=0};const onMessage=msg=>{try{s++;missedHeartbeats=0;if(e)handleTunnelMessage(e,h,msg)}catch(err){d(err)}};const maxInitialAttempts=isReconnectAttempt?1:3;let lastErr;for(let attempt=1;attempt<=maxInitialAttempts;attempt++){const{promise:b,resolve:m,reject:C}=(0,u.withResolvers)();try{g?.("connecting");const sock=(0,l.createWebSocket)(h.apiUrl);e=sock;t="started";sock.once("error",C);sock.once("open",m);sock.once("close",onSocketClose);sock.on("ping",onHeartbeat);sock.on("pong",onHeartbeat);sock.on("message",onMessage);await b;r=0;s=1;missedHeartbeats=0;if(a){clearInterval(a)}a=setInterval((()=>{if(!e||e.readyState!==e.OPEN){}else if(s>0||e.bufferedAmount>0){s=0;missedHeartbeats=0;e.ping()}else if(missedHeartbeats<2){missedHeartbeats+=1;e.ping()}else{e.terminate()}}),y);g?.("connected");return h.proxyUrl}catch(err){lastErr=err;this.stop();if(!isReconnectAttempt&&attempt<maxInitialAttempts){await new Promise((res=>setTimeout(res,400*attempt)));continue}}}if(isReconnectAttempt){scheduleReconnect();return h.proxyUrl}throw lastErr},stop(){t="stopped";if(a){clearInterval(a);a=null}if(n){clearTimeout(n);n=null}const sock=e;e=null;if(sock){try{sock.on("error",(()=>{}));if(sock.readyState===0)sock.terminate();else sock.close()}catch{}}}}}';
+  if (!tunnelSource.includes('missedHeartbeats')) {
+    for (const candidate of [prevPatchedCreateTunnelFn, origCreateTunnelFn]) {
+      if (tunnelSource.includes(candidate)) {
+        tunnelSource = tunnelSource.replace(candidate, patchedCreateTunnelFn);
+        changed = true;
+        break;
+      }
+    }
   }
 
-  // 6d. Stream periodic whitespace keep-alives during slow `.bundle` compilations so tunnel edge proxies do not drop idle HTTP responses.
+  // 6d. Stream periodic keep-alives during slow `.bundle` compilations for BOTH JS (Android) and `multipart/mixed` (iOS) so tunnel edge proxies and iOS NSURLSession never drop idle responses.
   const origProxiedFetch = 'let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e4});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{for await(const t of encodeResponse(r.id,g,f)){await new Promise(((r,s)=>e.send(t,(e=>{if(e){s(e)}else{r()}}))))}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{l.delete(r.id);u.delete(r.id)}';
   const prevPatchedProxiedFetch = 'let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e4,redirect:"manual"});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{for await(const t of encodeResponse(r.id,g,f)){await new Promise(((r,s)=>e.send(t,(e=>{if(e){s(e)}else{r()}}))))}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{l.delete(r.id);u.delete(r.id)}';
   const prevPatchedProxiedFetch3e5 = prevPatchedProxiedFetch.replace('connectTimeout:3e4', 'connectTimeout:3e5');
-  const nextPatchedProxiedFetch = 'const isBundleKeepAlive=r.method==="GET"&&y.pathname.endsWith(".bundle")&&!(o.get("accept")||"").includes("multipart/mixed");let earlySent=false;let keepAliveTimer=null;let earlyHeaderTimer=null;let sendChain=Promise.resolve();const sendRaw=bytes=>{sendChain=sendChain.then((()=>new Promise(((res,rej)=>e.send(bytes,(err=>{if(err)rej(err);else res()}))))));return sendChain};const clearKeepAlive=()=>{if(earlyHeaderTimer){clearTimeout(earlyHeaderTimer);earlyHeaderTimer=null}if(keepAliveTimer){clearInterval(keepAliveTimer);keepAliveTimer=null}};if(isBundleKeepAlive){const spaceChunk=new Uint8Array([32]);earlyHeaderTimer=setTimeout((()=>{earlyHeaderTimer=null;if(f.aborted)return;earlySent=true;const earlyHeaders=new Headers({"content-type":"application/javascript; charset=UTF-8","cache-control":"no-store, no-cache, must-revalidate, proxy-revalidate"});sendRaw((0,n.encodeMessage)({type:n.MessageType.Response,id:r.id,hasContent:true,status:200,headers:earlyHeaders})).catch((()=>{}));sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:spaceChunk})).catch((()=>{}));keepAliveTimer=setInterval((()=>{if(f.aborted)return;sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:spaceChunk})).catch((()=>{}))}),5e3)}),12e3)}let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e5,redirect:"manual"});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}clearKeepAlive();await sendChain.catch((()=>{}));if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{if(earlySent){if(g.status!==200||!g.body){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}else{for await(const chunk of(0,n.bodyToChunks)(g.body,{signal:f})){if(f.aborted)break;await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:chunk.done,data:chunk.value||null}))}}}else{for await(const t of encodeResponse(r.id,g,f)){await sendRaw(t)}}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{clearKeepAlive();l.delete(r.id);u.delete(r.id)}';
-  if (!tunnelSource.includes('isBundleKeepAlive')) {
-    for (const candidate of [origProxiedFetch, prevPatchedProxiedFetch, prevPatchedProxiedFetch3e5]) {
+  const prevPatchedProxiedFetchJsOnly = 'const isBundleKeepAlive=r.method==="GET"&&y.pathname.endsWith(".bundle")&&!(o.get("accept")||"").includes("multipart/mixed");let earlySent=false;let keepAliveTimer=null;let earlyHeaderTimer=null;let sendChain=Promise.resolve();const sendRaw=bytes=>{sendChain=sendChain.then((()=>new Promise(((res,rej)=>e.send(bytes,(err=>{if(err)rej(err);else res()}))))));return sendChain};const clearKeepAlive=()=>{if(earlyHeaderTimer){clearTimeout(earlyHeaderTimer);earlyHeaderTimer=null}if(keepAliveTimer){clearInterval(keepAliveTimer);keepAliveTimer=null}};if(isBundleKeepAlive){const spaceChunk=new Uint8Array([32]);earlyHeaderTimer=setTimeout((()=>{earlyHeaderTimer=null;if(f.aborted)return;earlySent=true;const earlyHeaders=new Headers({"content-type":"application/javascript; charset=UTF-8","cache-control":"no-store, no-cache, must-revalidate, proxy-revalidate"});sendRaw((0,n.encodeMessage)({type:n.MessageType.Response,id:r.id,hasContent:true,status:200,headers:earlyHeaders})).catch((()=>{}));sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:spaceChunk})).catch((()=>{}));keepAliveTimer=setInterval((()=>{if(f.aborted)return;sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:spaceChunk})).catch((()=>{}))}),5e3)}),12e3)}let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e5,redirect:"manual"});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}clearKeepAlive();await sendChain.catch((()=>{}));if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{if(earlySent){if(g.status!==200||!g.body){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}else{for await(const chunk of(0,n.bodyToChunks)(g.body,{signal:f})){if(f.aborted)break;await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:chunk.done,data:chunk.value||null}))}}}else{for await(const t of encodeResponse(r.id,g,f)){await sendRaw(t)}}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{clearKeepAlive();l.delete(r.id);u.delete(r.id)}';
+  const nextPatchedProxiedFetch = 'const isBundleReq=r.method==="GET"&&y.pathname.endsWith(".bundle");const isMultipartBundleKeepAlive=isBundleReq&&(o.get("accept")||"").includes("multipart/mixed");const isBundleKeepAlive=isBundleReq&&!isMultipartBundleKeepAlive;const mpBoundary="3beqjf3apnqeu3h5jqorms4i";const mpEncoder=new TextEncoder;const mpPreambleBytes=mpEncoder.encode("If you are seeing this, your client does not support multipart response");const mpPulseBytes=mpEncoder.encode(`\\r\\n--${mpBoundary}\\r\\nContent-Type: application/json\\r\\n\\r\\n{"done":0,"total":1,"percent":0}`);let earlySent=false;let keepAliveTimer=null;let earlyHeaderTimer=null;let sendChain=Promise.resolve();const sendRaw=bytes=>{sendChain=sendChain.then((()=>new Promise(((res,rej)=>e.send(bytes,(err=>{if(err)rej(err);else res()}))))));return sendChain};const clearKeepAlive=()=>{if(earlyHeaderTimer){clearTimeout(earlyHeaderTimer);earlyHeaderTimer=null}if(keepAliveTimer){clearInterval(keepAliveTimer);keepAliveTimer=null}};if(isBundleKeepAlive){const spaceChunk=new Uint8Array([32]);earlyHeaderTimer=setTimeout((()=>{earlyHeaderTimer=null;if(f.aborted)return;earlySent=true;const earlyHeaders=new Headers({"content-type":"application/javascript; charset=UTF-8","cache-control":"no-store, no-cache, must-revalidate, proxy-revalidate"});sendRaw((0,n.encodeMessage)({type:n.MessageType.Response,id:r.id,hasContent:true,status:200,headers:earlyHeaders})).catch((()=>{}));sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:spaceChunk})).catch((()=>{}));keepAliveTimer=setInterval((()=>{if(f.aborted)return;sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:spaceChunk})).catch((()=>{}))}),4e3)}),8e3)}else if(isMultipartBundleKeepAlive){earlyHeaderTimer=setTimeout((()=>{earlyHeaderTimer=null;if(f.aborted)return;earlySent=true;const earlyHeaders=new Headers({"content-type":`multipart/mixed; boundary="${mpBoundary}"`,"cache-control":"no-store, no-cache, must-revalidate, proxy-revalidate"});sendRaw((0,n.encodeMessage)({type:n.MessageType.Response,id:r.id,hasContent:true,status:200,headers:earlyHeaders})).catch((()=>{}));sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:mpPreambleBytes})).catch((()=>{}));sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:mpPulseBytes})).catch((()=>{}));keepAliveTimer=setInterval((()=>{if(f.aborted)return;sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:mpPulseBytes})).catch((()=>{}))}),4e3)}),8e3)}let g;let h=0;while(!g&&!f.aborted&&h++<i){if(h===1){c("Fetching",r.id,r.method,y)}else{c(`Retrying request (attempt ${h}/${i})`,r.id,r.method,y)}try{g=await(0,s.fetch)(y,{signal:d.signal,method:r.method,headers:o,body:p,connectTimeout:3e5,redirect:"manual"});c(`Request completed (attempt ${h})`,r.id,r.method,g.status,y)}catch(e){if(e?.code!=="ECONNREFUSED"){break}else{c("Request failed for request ID",r.id,e);g=undefined;await wait((h+1)*100)}}}clearKeepAlive();await sendChain.catch((()=>{}));if(!g){u.delete(r.id);if(!f.aborted){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}return}try{if(earlySent&&isMultipartBundleKeepAlive){const gCt=(g.headers.get("content-type")||"").toLowerCase();if(g.status===200&&g.body&&gCt.includes("multipart/mixed")){let strippingPreamble=true;let preambleBuf=new Uint8Array(0);for await(const chunk of(0,n.bodyToChunks)(g.body,{signal:f})){if(f.aborted)break;let bytes=chunk.value||null;if(strippingPreamble&&bytes&&bytes.byteLength>0){const merged=new Uint8Array(preambleBuf.byteLength+bytes.byteLength);merged.set(preambleBuf,0);merged.set(bytes,preambleBuf.byteLength);let boundaryIdx=-1;for(let k=0;k<=merged.byteLength-4;k++){if(merged[k]===13&&merged[k+1]===10&&merged[k+2]===45&&merged[k+3]===45){boundaryIdx=k;break}}if(boundaryIdx>=0){strippingPreamble=false;bytes=merged.slice(boundaryIdx);preambleBuf=new Uint8Array(0)}else if(chunk.done||merged.byteLength>256){strippingPreamble=false;bytes=merged;preambleBuf=new Uint8Array(0)}else{preambleBuf=merged;continue}}await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:chunk.done,data:bytes}))}}else if(g.body){let partHead=`\\r\\n--${mpBoundary}\\r\\nX-Http-Status: ${g.status}\\r\\n`;for(const[hk,hv]of(0,a.filterResponseHeaders)(g.headers)){partHead+=`${hk}: ${hv}\\r\\n`}partHead+="\\r\\n";await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:mpEncoder.encode(partHead)}));for await(const chunk of(0,n.bodyToChunks)(g.body,{signal:f})){if(f.aborted)break;if(chunk.value&&chunk.value.byteLength>0){await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:false,data:chunk.value}))}}if(!f.aborted){await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:true,data:mpEncoder.encode(`\\r\\n--${mpBoundary}--\\r\\n`)}))}}else{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}}else if(earlySent){if(g.status!==200||!g.body){e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}else{for await(const chunk of(0,n.bodyToChunks)(g.body,{signal:f})){if(f.aborted)break;await sendRaw((0,n.encodeMessage)({type:n.MessageType.ResponseBodyChunk,id:r.id,end:chunk.done,data:chunk.value||null}))}}}else{for await(const t of encodeResponse(r.id,g,f)){await sendRaw(t)}}}catch{e.send((0,n.encodeMessage)({type:n.MessageType.ResponseAbort,id:r.id,errored:true}))}finally{clearKeepAlive();l.delete(r.id);u.delete(r.id)}';
+  if (!tunnelSource.includes('isMultipartBundleKeepAlive')) {
+    for (const candidate of [prevPatchedProxiedFetchJsOnly, origProxiedFetch, prevPatchedProxiedFetch, prevPatchedProxiedFetch3e5]) {
       if (tunnelSource.includes(candidate)) {
         tunnelSource = tunnelSource.replace(candidate, nextPatchedProxiedFetch);
         changed = true;
@@ -822,7 +829,110 @@ if (fs.existsSync(wsTunnelIndexJsPath)) {
 
   if (changed) {
     fs.writeFileSync(wsTunnelIndexJsPath, tunnelSource);
-    console.log('[postinstall] Patched @expo/ws-tunnel DNS lookup fallback, reconnect stability, and TCP bridge proxy (127.0.0.1:18404).');
+    console.log('[postinstall] Patched @expo/ws-tunnel DNS lookup fallback, iOS multipart keep-alive, reconnect stability, and TCP bridge proxy (127.0.0.1:18404).');
+  }
+}
+
+// 6f. Patch Metro's `MultipartResponse.js` (both root `metro` and `@expo/metro`'s nested copy)
+// to emit a lightweight JSON progress heartbeat every 4s while bundling or serializing so
+// iOS NSURLSession (60s read timeout) and Expo tunnel edge proxies never drop slow builds.
+const metroMultipartResponsePaths = [
+  path.join(nodeModulesDir, 'metro', 'src', 'Server', 'MultipartResponse.js'),
+  path.join(nodeModulesDir, '@expo', 'metro', 'node_modules', 'metro', 'src', 'Server', 'MultipartResponse.js'),
+];
+for (const metroMultipartResponsePath of metroMultipartResponsePaths) {
+  if (fs.existsSync(metroMultipartResponsePath)) {
+    const mpSrc = fs.readFileSync(metroMultipartResponsePath, 'utf8');
+    const origMpBody = `  constructor(res) {
+    this.res = res;
+    this.headers = {};
+    res.writeHead(200, {
+      "Content-Type": \`multipart/mixed; boundary="\${BOUNDARY}"\`,
+    });
+    res.write(
+      "If you are seeing this, your client does not support multipart response",
+    );
+  }
+  writeChunk(headers, data, isLast = false) {
+    if (this.res.finished) {
+      return;
+    }
+    this.res.write(\`\${CRLF}--\${BOUNDARY}\${CRLF}\`);
+    if (headers) {
+      this.res.write(MultipartResponse.serializeHeaders(headers) + CRLF + CRLF);
+    }
+    if (data != null) {
+      this.res.write(data);
+    }
+    if (isLast) {
+      this.res.write(\`\${CRLF}--\${BOUNDARY}--\${CRLF}\`);
+    }
+  }`;
+    const patchedMpBody = `  // RTX5 multipart keep-alive
+  constructor(res) {
+    this.res = res;
+    this.headers = {};
+    this._ended = false;
+    this._lastWriteAt = Date.now();
+    this._lastProgress = '{"done":0,"total":1,"percent":0}';
+    this._clearKeepAlive = () => {
+      if (this._keepAliveTimer) {
+        clearInterval(this._keepAliveTimer);
+        this._keepAliveTimer = null;
+      }
+    };
+    res.once("close", this._clearKeepAlive);
+    res.once("finish", this._clearKeepAlive);
+    res.writeHead(200, {
+      "Content-Type": \`multipart/mixed; boundary="\${BOUNDARY}"\`,
+    });
+    res.write(
+      "If you are seeing this, your client does not support multipart response",
+    );
+    this._keepAliveTimer = setInterval(() => {
+      if (this._ended || this.res.finished || this.res.writableEnded || this.res.destroyed) {
+        this._clearKeepAlive();
+        return;
+      }
+      if (Date.now() - this._lastWriteAt >= 4000) {
+        this.writeChunk({ "Content-Type": "application/json" }, this._lastProgress, false);
+        if (this.res.socket != null && typeof this.res.socket.uncork === "function") {
+          this.res.socket.uncork();
+        }
+      }
+    }, 4000);
+    if (typeof this._keepAliveTimer.unref === "function") {
+      this._keepAliveTimer.unref();
+    }
+  }
+  writeChunk(headers, data, isLast = false) {
+    if (this.res.finished || this.res.writableEnded || this.res.destroyed) {
+      this._clearKeepAlive();
+      return;
+    }
+    this._lastWriteAt = Date.now();
+    if (!isLast && headers && headers["Content-Type"] === "application/json" && typeof data === "string") {
+      this._lastProgress = data;
+    }
+    if (isLast) {
+      this._ended = true;
+      this._clearKeepAlive();
+    }
+    this.res.write(\`\${CRLF}--\${BOUNDARY}\${CRLF}\`);
+    if (headers) {
+      this.res.write(MultipartResponse.serializeHeaders(headers) + CRLF + CRLF);
+    }
+    if (data != null) {
+      this.res.write(data);
+    }
+    if (isLast) {
+      this.res.write(\`\${CRLF}--\${BOUNDARY}--\${CRLF}\`);
+    }
+  }`;
+    if (!mpSrc.includes('// RTX5 multipart keep-alive') && mpSrc.includes(origMpBody)) {
+      fs.writeFileSync(metroMultipartResponsePath, mpSrc.replace(origMpBody, patchedMpBody));
+      console.log(`[postinstall] Patched ${path.relative(projectRoot, metroMultipartResponsePath)} with 4s keep-alive heartbeats for iOS tunnel stability.`);
+    }
   }
 }
 
@@ -1339,7 +1449,18 @@ function installRtx5DevBridgeProxy() {
   } catch {}
 }
 
+function installBridgelessRctEventEmitterCompat() {
+  if (globalThis.__rtx5RctEventEmitterCompatInstalled) return;
+  if (globalThis.RN$Bridgeless !== true || typeof globalThis.RN$registerCallableModule !== 'function') return;
+  try {
+    const noopEmitter = { receiveEvent() {}, receiveTouches() {} };
+    globalThis.RN$registerCallableModule('RCTEventEmitter', () => noopEmitter);
+    globalThis.__rtx5RctEventEmitterCompatInstalled = true;
+  } catch {}
+}
+
 installRtx5DevBridgeProxy();
+installBridgelessRctEventEmitterCompat();
 
 try {
   SplashScreen.hide();

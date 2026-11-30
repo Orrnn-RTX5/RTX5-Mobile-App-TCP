@@ -168,20 +168,18 @@ test('History screen: iPhone lists the account details vertically; Android keeps
   for (const prop of [
     'accountLogin={accountLoginStr}',
     'deposit={deposit}',
-    'closedPnl={totalClosedPnl}',
     'closedCommission={closedCommission}',
   ]) {
     assert.ok(usage.includes(prop), `missing ${prop}`);
   }
-  assert.doesNotMatch(usage, /onOpenFilter|rangeLabel/);
+  assert.doesNotMatch(usage, /onOpenFilter|rangeLabel|closedPnl/);
 
-  // Every detail has its own line. Range is only the summary line under this list.
-  for (const label of ['Account ID', 'Deposit', 'Closed P/L', 'Commission']) {
+  // Every detail has its own line. Range is only the summary line under this list; Closed P/L is omitted.
+  for (const label of ['Account ID', 'Deposit', 'Commission']) {
     assert.ok(details.includes(`t('${label}')`), `${label} line missing`);
   }
-  assert.doesNotMatch(details, /t\('Symbol'\)|t\('Swap'\)|t\('Range'\)/);
+  assert.doesNotMatch(details, /t\('Symbol'\)|t\('Swap'\)|t\('Range'\)|t\('Closed P\/L'\)/);
   assert.match(details, /value=\{fmt\.int\(deposit\)\}/);
-  assert.match(details, /value=\{fmt\.pnl\(closedPnl\)\}[\s\S]*valueColor=\{closedPnl >= 0 \? T\.up : T\.down\}/);
   assert.doesNotMatch(details, /onPress|FastPressable|onOpenFilter/);
 
   // A plain list: no card and no dividing lines.
@@ -335,21 +333,84 @@ test('Trade & History rows: iPhone uses unified premium SF Pro row typography wi
   assert.match(pending, /PENDING_IOS_TYPOGRAPHY && styles\.orderPriceTextIos/);
 });
 
-test('History screen: iPhone Balance word and amount use refined SF Pro typography; Android keeps its card hero', () => {
+test('History screen: Balance typography matches Trade screen on both iOS and Android', () => {
   const history = readSource('src/features/history/HistoryScreen.tsx');
+  const details = readSource('src/features/history/HistoryIosDetails.tsx');
 
-  // iOS-only surface helper refines Balance label (title-case 15pt Semibold) and figure (20pt Semibold tabular + 13pt currency).
+  // iOS-only surface helper matches TradeIosLayout's Balance row exactly (15pt Regular label + 15pt Regular tabular figure,
+  // trailing colon, hidden separate currency suffix, 22px minHeight and 5px gap into Account ID directly beneath).
   const iosPlainFn = history.slice(history.indexOf('function withHistoryIosPlainSurfaces'));
   assert.match(iosPlainFn, /if \(!HISTORY_IOS_PLAIN\) return styles;/);
-  assert.match(iosPlainFn, /summaryLabel:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*textTransform:\s*'none',/);
-  assert.match(iosPlainFn, /summaryBalanceValue:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.heading,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*letterSpacing:\s*LETTER_SPACING\.heading,[\s\S]*fontVariant:\s*TABULAR_NUMS,/);
-  assert.match(iosPlainFn, /balanceQuickCurrency:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.md,[\s\S]*fontWeight:\s*FONT_WEIGHT\.medium,/);
+  assert.match(iosPlainFn, /summaryTop:\s*\{[\s\S]*minHeight:\s*22,[\s\S]*paddingVertical:\s*0,[\s\S]*paddingTop:\s*0,[\s\S]*paddingBottom:\s*5,/);
+  assert.match(iosPlainFn, /summaryLabel:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.regular,[\s\S]*textTransform:\s*'none',/);
+  assert.match(iosPlainFn, /summaryBalanceValue:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*lineHeight:\s*LINE_HEIGHT\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.regular,[\s\S]*fontVariant:\s*TABULAR_NUMS,/);
+  assert.match(iosPlainFn, /balanceQuickCurrency:\s*\{[\s\S]*display:\s*'none',/);
+  assert.match(details, /list:\s*\{[\s\S]*paddingTop:\s*0,/);
 
-  // Label color is promoted to primary text on iOS only; Android retains muted card eyebrow color.
-  assert.match(history, /style=\{\[styles\.summaryLabel, \{ color: HISTORY_IOS_PLAIN \? listT\.text : listT\.textMuted \}\]\}>\{t\('Balance'\)\}/);
+  // Label uses primary text + trailing colon on iOS to match TradeIosLayout; Android retains muted card overline.
+  assert.match(history, /style=\{\[styles\.summaryLabel, \{ color: HISTORY_IOS_PLAIN \? listT\.text : listT\.textMuted \}\]\}>\s*\{HISTORY_IOS_PLAIN \? `\$\{t\('Balance'\)\}:` : t\('Balance'\)\}\s*<\/Text>/);
 
-  // Android base stylesheet keeps its original uppercase eyebrow and displayLg hero intact.
+  // Android base stylesheet matches TradeScreen's pinned hero card (`TYPE.overline` + `TYPE.kpi`).
   const baseStyles = history.slice(history.indexOf('function createHistoryStyles'), history.indexOf('const DARK_HISTORY_STYLES'));
-  assert.match(baseStyles, /summaryLabel: \{ fontSize: FONT_SIZE\.xs, fontWeight: FONT_WEIGHT\.medium, letterSpacing: 0, textTransform: 'uppercase'/);
-  assert.match(baseStyles, /summaryBalanceValue: \{ minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE\.displayLg, fontWeight: FONT_WEIGHT\.bold/);
+  assert.match(baseStyles, /summaryTop:\s*\{ minHeight: 56,/);
+  assert.match(baseStyles, /summaryLabel:\s*\{ \.\.\.TYPE\.overline,/);
+  assert.match(baseStyles, /summaryBalanceValue:\s*\{ minWidth: 0, flexShrink: 1, \.\.\.TYPE\.kpi, textAlign: 'right' \}/);
+});
+
+test('3-Screen Quote Info Architecture: Quote Details hub, deduplicated Market Statistics, and dedicated Properties screen', () => {
+  const detailsScreen = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
+  const detailsStyles = readSource('src/features/quotes/SymbolDetailsScreen/styles.ts');
+  const statsScreen = readSource('src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx');
+  const statsStyles = readSource('src/features/quotes/MarketStatisticsScreen/styles.ts');
+  const propertiesScreen = readSource('src/features/quotes/SymbolPropertiesScreen/SymbolPropertiesScreen.tsx');
+  const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
+  const layout = readSource('app/_layout.tsx');
+
+  // 1) Quote Details (/quotes/details): focused Live Quote & Quick Execution Hub — zero duplicated session stats or contract spec table.
+  assert.match(detailsScreen, /const QUOTE_DETAILS_IOS_PREMIUM = Platform\.OS === 'ios';/);
+  const iosBranch = detailsScreen.slice(
+    detailsScreen.indexOf('{QUOTE_DETAILS_IOS_PREMIUM ? ('),
+    detailsScreen.indexOf('/* The big "glass" card (Android layout,'),
+  );
+  assert.ok(iosBranch.length > 0, 'iOS Quote Details branch missing');
+  assert.match(detailsScreen, /IosGlassSurface/);
+  assert.match(detailsScreen, /splitIosTicketPrice/);
+  assert.match(iosBranch, /s\.ios\.masthead/);
+  assert.match(iosBranch, /s\.ios\.mastheadSpotPrice/);
+  assert.match(iosBranch, /s\.ios\.execDeck/);
+  assert.match(iosBranch, /s\.ios\.quoteRow/);
+  assert.match(iosBranch, /s\.ios\.quotePriceBig/);
+  assert.match(iosBranch, /s\.ios\.spreadBridgePill/);
+  assert.match(iosBranch, /s\.ios\.actionsRow/);
+  assert.doesNotMatch(iosBranch, /BlurView|LinearGradient|glassHero/);
+
+  // Zero duplication on Quote Details: no Day Range, no Market Sentiment, no inline SymbolSpecificationSurface.
+  assert.doesNotMatch(detailsScreen, /SymbolSpecificationSurface|calculateMarketSentiment|<MetricPill|<RangeBar|<MomentumBar/);
+  assert.match(detailsScreen, /handleOpenMarketStatistics[\s\S]*pathname: '\/quotes\/market-statistics'/);
+  assert.match(detailsScreen, /handleOpenProperties[\s\S]*pathname: '\/quotes\/properties'/);
+  assert.match(detailsScreen, /onPress=\{handleOpenMarketStatistics\}/);
+  assert.match(detailsScreen, /onPress=\{handleOpenProperties\}/);
+  assert.match(detailsStyles, /ios: StyleSheet\.create\(\{/);
+  assert.match(detailsStyles, /linkRow:/);
+
+  // 2) Market Statistics (/quotes/market-statistics): pure real-time session analytics with zero duplicate overview grid, static Digits, or synthetic Market Sentiment.
+  assert.match(statsScreen, /IosGlassSurface/);
+  assert.match(statsScreen, /splitIosTicketPrice/);
+  assert.match(statsScreen, /t\('Session Prices'\)/);
+  assert.match(statsScreen, /t\('Day Range'\)/);
+  assert.doesNotMatch(statsScreen, /Market Overview|label: 'Digits'|overviewTiles|Market Sentiment|Derived from session range/);
+  assert.match(statsStyles, /perfStrip:/);
+  assert.match(statsStyles, /analyticsCard:/);
+
+  // 3) Properties (/quotes/properties): dedicated pure Contract Specification & Trading Hours screen.
+  assert.match(propertiesScreen, /export function SymbolPropertiesScreen/);
+  assert.match(propertiesScreen, /<SymbolSpecificationSurface/);
+  assert.match(propertiesScreen, /IosGlassSurface/);
+  assert.doesNotMatch(propertiesScreen, /handleTrade|OrderTicket|calculateMarketSentiment/);
+  assert.match(layout, /name='quotes\/properties'/);
+
+  // 4) Quotes action sheet cleanly exposes all 3 dedicated destinations.
+  assert.match(quotesScreen, /label: t\('Quote Details'\)[\s\S]*onPress: \(\) => goDetail\(sym\)/);
+  assert.match(quotesScreen, /label: t\('Market Statistics'\)[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
+  assert.match(quotesScreen, /label: t\('Properties'\)[\s\S]*onPress: \(\) => openPropertiesForSymbol\(sym\)/);
 });

@@ -191,3 +191,26 @@ test('quote-info launch navigation starts after one paint frame', async () => {
     }
   }
 });
+
+// Quote Details ('details') has its own isolated launch lifecycle separate from Properties and Market Statistics.
+test('quote-info launch controller isolates details, properties, and market-statistics destinations', () => {
+  const controller = createQuoteInfoLaunchController();
+  const visualEvents: Array<string | null> = [];
+  const unregisterVisual = controller.registerVisualApplier((destination) => {
+    visualEvents.push(destination);
+  });
+
+  visualEvents.length = 0;
+
+  const revision = controller.show('details', 'BTCUSD');
+  assert.deepEqual(visualEvents, ['details']);
+  assert.equal(controller.startNavigation(revision), true);
+  assert.equal(controller.markCovered('properties'), false);
+  assert.equal(controller.markCovered('market-statistics'), false);
+  assert.equal(controller.markCovered('details'), true);
+  assert.deepEqual(visualEvents, ['details', null]);
+  assert.equal(controller.complete('details'), true);
+  assert.equal(controller.getSnapshot().phase, 'hidden');
+
+  unregisterVisual();
+});

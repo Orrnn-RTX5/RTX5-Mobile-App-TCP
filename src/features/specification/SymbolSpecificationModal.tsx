@@ -810,7 +810,7 @@ const MarginRatesTable = ({
 // Main embeddable specification surface. Normalizes raw broker data into a
 // snapshot and renders the symbol banner, contract rules, swap rates,
 // commissions, trading sessions, spread margins, and margin rates tables.
-export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProps> = ({
+export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProps> = React.memo(({
   symbol,
   instrument,
   fallbackInstrument,
@@ -1108,7 +1108,7 @@ export const SymbolSpecificationSurface: React.FC<SymbolSpecificationSurfaceProp
       {body}
     </ScrollView>
   );
-};
+});
 
 // Full-screen slide-up popup wrapper around SymbolSpecificationSurface, adding
 // a title bar (with help documentation link and close icon) and a bottom Close button.
@@ -1188,8 +1188,20 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
   );
 };
 
-// Builds the light/dark themed stylesheet for the specification popup and tables.
+const cachedSpecDarkStyles = new WeakMap<ThemeColors, ReturnType<typeof createSpecStyles>>();
+const cachedSpecLightStyles = new WeakMap<ThemeColors, ReturnType<typeof createSpecStyles>>();
+
 function makeStyles(T: ThemeColors, isDark: boolean) {
+  const cache = isDark ? cachedSpecDarkStyles : cachedSpecLightStyles;
+  const hit = cache.get(T);
+  if (hit) return hit;
+  const created = createSpecStyles(T, isDark);
+  cache.set(T, created);
+  return created;
+}
+
+// Builds the light/dark themed stylesheet for the specification popup and tables.
+function createSpecStyles(T: ThemeColors, isDark: boolean) {
   const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
   const cardBorder = isDark ? 'rgba(148,163,184,0.18)' : '#E3E8F0';
   const cellDivider = isDark ? 'rgba(255,255,255,0.06)' : '#EEF2F7';

@@ -488,6 +488,7 @@ export const CH_HTML = `
       var rightPriceScaleFallbackBackgroundNode = null;
       var rightPriceScaleFallbackLabelNodes = [];
       var syntheticRightPriceScaleFallbackRange = null;
+      var _lastSyncedRightScaleCoordRangeKey = '';
       var rightPriceScaleFallbackRaf = 0;
       var gestureRightPriceScaleFallbackTimer = null;
       var gestureRightPriceScaleFallbackFrame = 0;
@@ -1368,6 +1369,7 @@ export const CH_HTML = `
         }
         rightPriceScaleFallbackBackgroundNode = null;
         rightPriceScaleFallbackLabelNodes = [];
+        _lastSyncedRightScaleCoordRangeKey = '';
       }
 
       function clearRightPriceScaleFallbackLayer() {
@@ -1382,6 +1384,7 @@ export const CH_HTML = `
         rightPriceScaleFallbackBackgroundNode = null;
         rightPriceScaleFallbackLabelNodes = [];
         syntheticRightPriceScaleFallbackRange = null;
+        _lastSyncedRightScaleCoordRangeKey = '';
       }
 
       function ensureRightPriceScaleFallbackLayer() {
@@ -2130,6 +2133,13 @@ export const CH_HTML = `
               unusedLabel._rtx5Display = 'none';
               unusedLabel.style.display = 'none';
             }
+          }
+          var syncedCoordRange = typeof resolveRightPriceScaleCoordinateRange === 'function'
+            ? resolveRightPriceScaleCoordinateRange()
+            : null;
+          if (syncedCoordRange && isFinite(syncedCoordRange.from) && isFinite(syncedCoordRange.to)) {
+            _lastSyncedRightScaleCoordRangeKey =
+              syncedCoordRange.from.toFixed(6) + ':' + syncedCoordRange.to.toFixed(6);
           }
           return true;
         } catch (fallbackErr) {
@@ -4764,6 +4774,9 @@ export const CH_HTML = `
           return;
         }
         cancelFreshSeriesVerticalCenter();
+        if (typeof isManualVerticalPanRangeLocked === 'function' && !isManualVerticalPanRangeLocked()) {
+          syntheticRightPriceScaleFallbackRange = null;
+        }
         deferHorizontalGestureDomWork();
         lastCappedDefaultPriceRange = null;
         lastCappedDefaultMaxVisibleSpan = 0;
@@ -13177,6 +13190,155 @@ export const CH_HTML = `
         }
       }
 
+      // Position-only frame-sync pass for the right-axis live price highlight
+      // badge, its right-axis connector extension, and the fallback right price
+      // scale labels. Runs inside repositionTradeOverlayDomNodes() on LWC's
+      // exact canvas paint frame (including active horizontal pan, kinetic
+      // momentum, vertical pan, and pinch-zoom) so the right-side highlight
+      // stays frame-locked to moving candles and the live price line.
+      function repositionMarketPriceScaleDomNodes(layer) {
+        if (!series || typeof series.priceToCoordinate !== 'function') return;
+
+        var coordRangeChanged = false;
+        if (typeof resolveRightPriceScaleCoordinateRange === 'function') {
+          var coordRange = resolveRightPriceScaleCoordinateRange();
+          if (coordRange && isFinite(coordRange.from) && isFinite(coordRange.to)) {
+            var nextCoordRangeKey =
+              coordRange.from.toFixed(6) + ':' + coordRange.to.toFixed(6);
+            if (nextCoordRangeKey !== _lastSyncedRightScaleCoordRangeKey) {
+              coordRangeChanged = true;
+              _lastSyncedRightScaleCoordRangeKey = nextCoordRangeKey;
+              if (
+                typeof isManualVerticalPanRangeLocked === 'function' &&
+                !isManualVerticalPanRangeLocked() &&
+                !verticalPricePanGestureActive
+              ) {
+                syntheticRightPriceScaleFallbackRange = null;
+              }
+              if (typeof renderFallbackRightPriceScaleLabels === 'function') {
+                renderFallbackRightPriceScaleLabels();
+              }
+            }
+          }
+        }
+
+        if (!layer) return;
+        if (typeof lastLivePrice !== 'number' || !isFinite(lastLivePrice) || lastLivePrice <= 0) {
+          return;
+        }
+        var y = series.priceToCoordinate(lastLivePrice);
+        if (typeof y !== 'number' || !isFinite(y)) {
+          return;
+        }
+        var bounds = typeof resolveTradeOverlayPaneBounds === 'function'
+          ? resolveTradeOverlayPaneBounds()
+          : null;
+        var visibility = typeof isTradeOverlayYInsidePane === 'function'
+          ? (isTradeOverlayYInsidePane(y, bounds) ? 'visible' : 'hidden')
+          : 'visible';
+        var liveColor = marketLiveColor || '#2962FF';
+        var axisMetrics = coordRangeChanged && typeof resolveMarketPriceScaleAxisMetrics === 'function'
+          ? resolveMarketPriceScaleAxisMetrics(layer)
+          : null;
+
+        var extension = layer._rtx5MarketExtensionNode;
+        if ((!extension || extension.parentNode !== layer) && typeof layer.querySelector === 'function') {
+          extension = layer.querySelector('.rtx5-market-price-scale-extension');
+          if (extension) {
+            layer._rtx5MarketExtensionNode = extension;
+          }
+        }
+        if (extension) {
+          var nextExtTop = Math.round(y) + 'px';
+          if (extension._rtx5Top !== nextExtTop) {
+            extension._rtx5Top = nextExtTop;
+            extension.style.top = nextExtTop;
+          }
+          if (axisMetrics) {
+            var nextExtLeft = axisMetrics.axisLeft + 'px';
+            var nextExtWidth = axisMetrics.axisWidth + 'px';
+            if (extension._rtx5Left !== nextExtLeft) {
+              extension._rtx5Left = nextExtLeft;
+              extension.style.left = nextExtLeft;
+            }
+            if (extension._rtx5Width !== nextExtWidth) {
+              extension._rtx5Width = nextExtWidth;
+              extension.style.width = nextExtWidth;
+            }
+          }
+          if (extension._rtx5Bg !== liveColor) {
+            extension._rtx5Bg = liveColor;
+            extension.style.background = liveColor;
+          }
+          if (extension._rtx5LastVis !== visibility) {
+            extension._rtx5LastVis = visibility;
+            extension.style.visibility = visibility;
+          }
+        }
+
+        var badgeCache = layer._rtx5MarketBadgesByRole;
+        var liveBadge = badgeCache ? badgeCache['rtx5-market-price-scale-badge-live'] : null;
+        if ((!liveBadge || liveBadge.parentNode !== layer) && typeof layer.querySelector === 'function') {
+          liveBadge = layer.querySelector('.rtx5-market-price-scale-badge.rtx5-market-price-scale-badge-live');
+          if (liveBadge) {
+            if (!badgeCache) {
+              badgeCache = Object.create(null);
+              layer._rtx5MarketBadgesByRole = badgeCache;
+            }
+            badgeCache['rtx5-market-price-scale-badge-live'] = liveBadge;
+          }
+        }
+        if (liveBadge) {
+          var countdownRow = liveBadge._rtx5CountdownRow ||
+            (typeof liveBadge.querySelector === 'function'
+              ? liveBadge.querySelector('.rtx5-market-price-scale-badge-countdown')
+              : null);
+          var hasCountdown = Boolean(
+            countdownRow &&
+            (countdownRow._rtx5Display === 'block' || (countdownRow.style && countdownRow.style.display === 'block'))
+          );
+          var priceRowHeight = hasCountdown
+            ? MARKET_LIVE_PRICE_BADGE_PRICE_ROW_HEIGHT
+            : MARKET_PRICE_SCALE_BADGE_HEIGHT;
+          var nextBadgeTop = Math.round(y - priceRowHeight / 2) + 'px';
+          if (liveBadge._rtx5Top !== nextBadgeTop) {
+            liveBadge._rtx5Top = nextBadgeTop;
+            liveBadge.style.top = nextBadgeTop;
+          }
+          if (axisMetrics) {
+            var nextBadgeLeft = axisMetrics.axisLeft + 'px';
+            var nextBadgeWidth = axisMetrics.axisWidth + 'px';
+            if (liveBadge._rtx5Left !== nextBadgeLeft) {
+              liveBadge._rtx5Left = nextBadgeLeft;
+              liveBadge.style.left = nextBadgeLeft;
+            }
+            if (liveBadge._rtx5Width !== nextBadgeWidth) {
+              liveBadge._rtx5Width = nextBadgeWidth;
+              liveBadge.style.width = nextBadgeWidth;
+            }
+          }
+          if (liveBadge._rtx5Bg !== liveColor) {
+            liveBadge._rtx5Bg = liveColor;
+            liveBadge.style.background = liveColor;
+          }
+          if (liveBadge._rtx5LastVis !== visibility) {
+            liveBadge._rtx5LastVis = visibility;
+            liveBadge.style.visibility = visibility;
+          }
+          var priceRow = liveBadge._rtx5PriceRow ||
+            (typeof liveBadge.querySelector === 'function'
+              ? liveBadge.querySelector('.rtx5-market-price-scale-badge-price')
+              : null);
+          if (priceRow && typeof formatMarketPriceScaleBadgeLabel === 'function') {
+            var nextPriceText = formatMarketPriceScaleBadgeLabel(lastLivePrice);
+            if (priceRow._rtx5Text !== nextPriceText) {
+              priceRow._rtx5Text = nextPriceText;
+              priceRow.textContent = nextPriceText;
+            }
+          }
+        }
+      }
+
       // Position-only pass over the trade-anchored overlay DOM (entry/SL/TP
       // dotted lines, their BUY/SELL labels, right-axis price boxes). It
       // recomputes each node's y from the trade's REAL price via
@@ -13214,6 +13376,9 @@ export const CH_HTML = `
           var historyLayer = ensureOverlayLabelLayer();
           if (historyLayer) {
             renderTradeHistorySegmentDom(historyLayer, payload, null, true);
+          }
+          if (typeof repositionMarketPriceScaleDomNodes === 'function') {
+            repositionMarketPriceScaleDomNodes(historyLayer);
           }
           var lines = payload && Array.isArray(payload.priceLines) ? payload.priceLines : [];
           if (lines.length === 0) return;
@@ -14961,10 +15126,15 @@ export const CH_HTML = `
         var nextExtTop = Math.round(y) + 'px';
         var nextExtWidth = Math.min(axisWidth, Math.max(0, chartWidth - axisLeft)) + 'px';
         var nextExtBg = color || '#2962FF';
+        var extBounds = typeof resolveTradeOverlayPaneBounds === 'function' ? resolveTradeOverlayPaneBounds() : null;
+        var nextExtVis = typeof isTradeOverlayYInsidePane === 'function'
+          ? (isTradeOverlayYInsidePane(y, extBounds) ? 'visible' : 'hidden')
+          : 'visible';
         if (extension._rtx5Left !== nextExtLeft) { extension._rtx5Left = nextExtLeft; extension.style.left = axisLeft + 'px'; }
         if (extension._rtx5Top !== nextExtTop) { extension._rtx5Top = nextExtTop; extension.style.top = nextExtTop; }
         if (extension._rtx5Width !== nextExtWidth) { extension._rtx5Width = nextExtWidth; extension.style.width = Math.min(axisWidth, Math.max(0, chartWidth - axisLeft)) + 'px'; }
         if (extension._rtx5Bg !== nextExtBg) { extension._rtx5Bg = nextExtBg; extension.style.background = nextExtBg; }
+        if (extension._rtx5LastVis !== nextExtVis) { extension._rtx5LastVis = nextExtVis; extension.style.visibility = nextExtVis; }
       }
 
       function renderMarketPriceScaleExtensions(layer) {
@@ -15123,11 +15293,16 @@ export const CH_HTML = `
         var nextTop = Math.round(badge.top) + 'px';
         var nextWidth = axisMetrics.axisWidth + 'px';
         var nextHeight = badge.badgeHeight + 'px';
+        var badgeBounds = typeof resolveTradeOverlayPaneBounds === 'function' ? resolveTradeOverlayPaneBounds() : null;
+        var nextBadgeVis = typeof isTradeOverlayYInsidePane === 'function'
+          ? (isTradeOverlayYInsidePane(badge.y, badgeBounds) ? 'visible' : 'hidden')
+          : 'visible';
         if (el._rtx5Left !== nextLeft) { el._rtx5Left = nextLeft; el.style.left = axisMetrics.axisLeft + 'px'; }
         if (el._rtx5Top !== nextTop) { el._rtx5Top = nextTop; el.style.top = nextTop; }
         if (el._rtx5Width !== nextWidth) { el._rtx5Width = nextWidth; el.style.width = axisMetrics.axisWidth + 'px'; }
         if (el._rtx5Height !== nextHeight) { el._rtx5Height = nextHeight; el.style.height = nextHeight; }
         if (el._rtx5Bg !== badge.color) { el._rtx5Bg = badge.color; el.style.background = badge.color; }
+        if (el._rtx5LastVis !== nextBadgeVis) { el._rtx5LastVis = nextBadgeVis; el.style.visibility = nextBadgeVis; }
         if (el._rtx5StaticFontFamily !== badgeFontFamily) {
           el._rtx5StaticFontFamily = badgeFontFamily;
           el.style.position = 'absolute';

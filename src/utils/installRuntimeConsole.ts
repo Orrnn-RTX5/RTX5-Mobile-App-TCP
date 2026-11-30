@@ -16,8 +16,15 @@
  * ============================================================================
  */
 
+// Register the RN 0.88 Bridgeless `RCTEventEmitter` compatibility shim before any
+// native iOS view mounts so stray legacy `RCTEventDispatcher sendEvent:` calls
+// cannot throw a fatal `Module has not been registered as callable` error.
+import { installBridgelessEventEmitterCompat } from './bridgelessEventEmitterCompat';
+
 // Import the console installer that wraps global console methods with secret redaction.
 import { installSecurityRedactedConsole } from './securityRedactedConsole';
+
+installBridgelessEventEmitterCompat();
 
 // Install during module evaluation so imports mounted by the root layout cannot
 // emit a handled warning/error before the Expo LogBox-safe console is active.

@@ -66,9 +66,11 @@ test('order execution graph renders a price label for the lowest dotted guide', 
     /const bottomGuidePriceLevel =\s*chartMin - chartSpan \/ Math\.max\(GRAPH_LABEL_COUNT - 1, 1\);/,
   );
 
+  // The lowest label uses the symbol's price decimals, like every other label on the scale
+  // (without them 4126.00 was printed as "4126" under "4126.50").
   assert.match(
     source,
-    /y=\{graphBottomGuideY \+ 4\}[\s\S]*\{formatBackendPrice\(bottomGuidePriceLevel\)\}/,
+    /y=\{graphBottomGuideY \+ 4\}[\s\S]*\{formatBackendPrice\(bottomGuidePriceLevel, '--', safePriceDecimals\)\}/,
   );
 });
 

@@ -1979,6 +1979,9 @@ function OrderTicketInteractiveContent() {
                 priceDecimals={priceDecimals}
                 bidColor="#2563EB"
                 askColor="#EF4444"
+                stopLoss={slEnabled && slPrice > 0 ? slPrice : null}
+                takeProfit={tpEnabled && tpPrice > 0 ? tpPrice : null}
+                entryPrice={!isMarketExecution && pendingEntryPrice > 0 ? pendingEntryPrice : null}
                 height={executionGraphHeight}
                 isDark={isDark}
                 backgroundColor={T.bg}

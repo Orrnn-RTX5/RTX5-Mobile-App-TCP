@@ -22,7 +22,7 @@
 
 // React Native's style helper, the shared spacing sizes, and the theme color type.
 import { StyleSheet } from 'react-native';
-import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/index';
+import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS } from '../../../ui/theme/index';
 import type { ThemeColors } from '../../../ui/theme/glass';
 
 /**
@@ -197,7 +197,377 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       buyTxt: { color: '#fff', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold },
       chartBtn: { backgroundColor: isDark ? cardBg : T.glass2, borderWidth: 1, borderColor: cardBorder, shadowColor: isDark ? '#000' : '#64748B', shadowOffset: { width: 0, height: 4 }, shadowOpacity: isDark ? 0.22 : 0.05, shadowRadius: 12, elevation: 1 },
       chartTxt: { color: T.textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold },
-    })
+    }),
+
+    // Strictly iOS-only institutional Quote Details (Properties) above-part design system.
+    // Built on the exact same monochrome card surface (#1E1E1E / #FFFFFF), radius (16), and
+    // hairline grammar as SymbolSpecificationSurface directly below so the entire screen reads
+    // as one cohesive Apple Stocks / Bloomberg-grade terminal. Android never applies these.
+    ios: StyleSheet.create({
+      // Clean borderless Apple HIG navigation bar: glass back orb on left, centered title,
+      // minimal pure-icon Price Alerts & Share actions on right.
+      navBar: {
+        height: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 14,
+      },
+      navLeftSlot: {
+        width: 76,
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+      },
+      navBackOrb: {
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+      navTitle: {
+        flex: 1,
+        textAlign: 'center',
+        fontSize: FONT_SIZE.titleSm,
+        lineHeight: LINE_HEIGHT.titleSm,
+        fontWeight: FONT_WEIGHT.semibold,
+        letterSpacing: LETTER_SPACING.heading,
+        color: T.text,
+      },
+      navRightSlot: {
+        width: 76,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: 6,
+      },
+      navIconBtn: {
+        width: 34,
+        height: 34,
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+
+      // Editorial Apple Stocks / Bloomberg instrument masthead directly on the canvas (zero boxes, zero clutter).
+      masthead: {
+        paddingHorizontal: 16,
+        paddingTop: 6,
+        paddingBottom: 14,
+      },
+      mastheadTopRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+      },
+      mastheadSymbol: {
+        flexShrink: 1,
+        color: T.text,
+        fontSize: 23,
+        lineHeight: 27,
+        fontWeight: FONT_WEIGHT.bold,
+        letterSpacing: -0.5,
+      },
+      mastheadStatus: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        flexShrink: 0,
+      },
+      mastheadStatusHalo: {
+        width: 12,
+        height: 12,
+        borderRadius: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+      mastheadStatusDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+      },
+      mastheadStatusText: {
+        fontSize: FONT_SIZE.sm,
+        lineHeight: LINE_HEIGHT.sm,
+        fontWeight: FONT_WEIGHT.medium,
+        letterSpacing: 0.1,
+      },
+      mastheadName: {
+        color: T.textSub,
+        fontSize: FONT_SIZE.md,
+        lineHeight: LINE_HEIGHT.md,
+        fontWeight: FONT_WEIGHT.regular,
+        letterSpacing: LETTER_SPACING.subtle,
+        marginTop: 2,
+      },
+      mastheadCategoryMuted: {
+        color: T.textMuted,
+      },
+      mastheadSpotPrice: {
+        color: T.text,
+        fontSize: 38,
+        lineHeight: 42,
+        fontWeight: FONT_WEIGHT.bold,
+        letterSpacing: -1.0,
+        fontVariant: TABULAR_NUMS,
+        marginTop: 12,
+      },
+      mastheadDeltaRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        marginTop: 4,
+      },
+      mastheadChangeGroup: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 4,
+        flexShrink: 1,
+      },
+      mastheadChangeText: {
+        fontSize: FONT_SIZE.md,
+        lineHeight: 18,
+        fontWeight: FONT_WEIGHT.semibold,
+        letterSpacing: LETTER_SPACING.title,
+        fontVariant: TABULAR_NUMS,
+      },
+      mastheadTodayText: {
+        color: T.textMuted,
+        fontSize: FONT_SIZE.sm,
+        lineHeight: LINE_HEIGHT.sm,
+        fontWeight: FONT_WEIGHT.regular,
+        marginLeft: 2,
+      },
+      execModeLabel: {
+        fontSize: FONT_SIZE.xs,
+        lineHeight: LINE_HEIGHT.xs,
+        fontWeight: FONT_WEIGHT.medium,
+        letterSpacing: 0.2,
+        flexShrink: 0,
+      },
+      mastheadDivider: {
+        height: StyleSheet.hairlineWidth,
+        marginHorizontal: 16,
+        marginBottom: 14,
+        backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0',
+      },
+
+      // Standalone pro-trader SELL / BUY execution deck directly on canvas (zero nested card-in-card borders).
+      execDeck: {
+        position: 'relative',
+        marginHorizontal: 14,
+        marginBottom: 10,
+      },
+      quoteRow: {
+        flexDirection: 'row',
+        direction: 'ltr',
+        alignItems: 'stretch',
+        gap: 10,
+      },
+      quoteSide: {
+        flex: 1,
+        borderRadius: 14,
+        borderWidth: 1,
+        paddingTop: 10,
+        paddingBottom: 13,
+        paddingHorizontal: 14,
+      },
+      quoteSideSell: {
+        backgroundColor: isDark ? '#1B1315' : '#FEF2F2',
+        borderColor: isDark ? 'rgba(239,68,68,0.28)' : 'rgba(220,38,38,0.22)',
+      },
+      quoteSideBuy: {
+        backgroundColor: isDark ? '#121925' : '#EFF6FF',
+        borderColor: isDark ? 'rgba(59,130,246,0.30)' : 'rgba(37,99,235,0.22)',
+      },
+      quoteSideSellPressed: {
+        backgroundColor: isDark ? '#27171B' : '#FEE2E2',
+      },
+      quoteSideBuyPressed: {
+        backgroundColor: isDark ? '#182438' : '#DBEAFE',
+      },
+      quoteSideHeaderLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-start',
+        marginBottom: 8,
+      },
+      quoteSideHeaderRight: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        marginBottom: 8,
+      },
+      quoteSideLabel: {
+        fontSize: FONT_SIZE.xs,
+        lineHeight: LINE_HEIGHT.xs,
+        fontWeight: FONT_WEIGHT.bold,
+        letterSpacing: 0.7,
+      },
+      quotePriceLine: {
+        flexDirection: 'row',
+        alignItems: 'baseline',
+        justifyContent: 'center',
+      },
+      quotePriceLead: {
+        color: isDark ? 'rgba(255,255,255,0.68)' : '#475569',
+        fontSize: FONT_SIZE.lg,
+        lineHeight: 28,
+        fontWeight: FONT_WEIGHT.medium,
+        fontVariant: TABULAR_NUMS,
+        letterSpacing: -0.2,
+      },
+      quotePriceBig: {
+        color: isDark ? '#FFFFFF' : '#0F172A',
+        fontSize: 26,
+        lineHeight: 28,
+        fontWeight: FONT_WEIGHT.bold,
+        fontVariant: TABULAR_NUMS,
+        letterSpacing: -0.5,
+      },
+      quotePriceRaised: {
+        color: isDark ? '#FFFFFF' : '#0F172A',
+        fontSize: FONT_SIZE.base,
+        lineHeight: 17,
+        fontWeight: FONT_WEIGHT.semibold,
+        fontVariant: TABULAR_NUMS,
+        marginLeft: 1,
+        transform: [{ translateY: -8 }],
+      },
+      // Floating Spread bridge pill aligned cleanly with the SELL / BUY header row so prices stay 100% unobstructed.
+      spreadBridgeWrap: {
+        position: 'absolute',
+        top: 6,
+        left: 0,
+        right: 0,
+        alignItems: 'center',
+        zIndex: 2,
+      },
+      spreadBridgePill: {
+        backgroundColor: isDark ? '#121212' : T.bg,
+        borderWidth: 1,
+        borderColor: isDark ? 'rgba(255,255,255,0.16)' : '#CBD5E1',
+        borderRadius: 8,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+      },
+      spreadBridgeText: {
+        color: isDark ? 'rgba(255,255,255,0.84)' : '#334155',
+        fontSize: 11,
+        lineHeight: 13,
+        fontWeight: FONT_WEIGHT.semibold,
+        fontVariant: TABULAR_NUMS,
+        letterSpacing: 0.2,
+      },
+
+      // Unified monochrome institutional card (used for Instrument Data rows below).
+      card: {
+        marginHorizontal: 14,
+        marginBottom: 10,
+        borderRadius: 16,
+        overflow: 'hidden',
+        backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
+        borderWidth: 1,
+        borderColor: isDark ? 'rgba(148,163,184,0.16)' : '#E3E8F0',
+      },
+
+      // Monochrome institutional action bar (crisp high-contrast primary CTA so zero color clashes under SELL/BUY).
+      actionsRow: {
+        flexDirection: 'row',
+        gap: 10,
+        marginHorizontal: 14,
+        marginBottom: 14,
+      },
+      actionBtn: {
+        flex: 1,
+        height: 44,
+        borderRadius: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+      },
+      actionPrimary: {
+        backgroundColor: isDark ? '#FFFFFF' : '#0F172A',
+      },
+      actionPrimaryText: {
+        color: isDark ? '#0F172A' : '#FFFFFF',
+        fontSize: FONT_SIZE.lg,
+        lineHeight: 20,
+        fontWeight: FONT_WEIGHT.semibold,
+        letterSpacing: LETTER_SPACING.title,
+      },
+      actionSecondary: {
+        backgroundColor: isDark ? '#1E1E1E' : '#FFFFFF',
+        borderWidth: 1,
+        borderColor: isDark ? 'rgba(148,163,184,0.18)' : '#E3E8F0',
+      },
+      actionSecondaryText: {
+        color: T.text,
+        fontSize: FONT_SIZE.lg,
+        lineHeight: 20,
+        fontWeight: FONT_WEIGHT.semibold,
+        letterSpacing: LETTER_SPACING.title,
+      },
+
+      // Clean drill-down navigation rows linking to Market Statistics, Properties, and Price Alerts with live data previews.
+      linkSectionLabel: {
+        color: T.textMuted,
+        fontSize: FONT_SIZE.xs,
+        lineHeight: LINE_HEIGHT.xs,
+        fontWeight: FONT_WEIGHT.semibold,
+        letterSpacing: 0.5,
+        textTransform: 'uppercase',
+        marginHorizontal: 18,
+        marginTop: 2,
+        marginBottom: 6,
+      },
+      linkRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        gap: 12,
+      },
+      linkRowPressed: {
+        backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.03)',
+      },
+      linkRowDivider: {
+        height: StyleSheet.hairlineWidth,
+        marginLeft: 56,
+        backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#EEF2F7',
+      },
+      linkIconBox: {
+        width: 30,
+        height: 30,
+        borderRadius: 8,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)',
+        flexShrink: 0,
+      },
+      linkCopy: {
+        flex: 1,
+        minWidth: 0,
+      },
+      linkTitle: {
+        color: T.text,
+        fontSize: FONT_SIZE.lg,
+        lineHeight: 20,
+        fontWeight: FONT_WEIGHT.semibold,
+        letterSpacing: LETTER_SPACING.title,
+      },
+      linkSubtitle: {
+        color: T.textMuted,
+        fontSize: FONT_SIZE.sm,
+        lineHeight: LINE_HEIGHT.sm,
+        fontWeight: FONT_WEIGHT.regular,
+        fontVariant: TABULAR_NUMS,
+        marginTop: 2,
+      },
+    }),
   };
 }
 

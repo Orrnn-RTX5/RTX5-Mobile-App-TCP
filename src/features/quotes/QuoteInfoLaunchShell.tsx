@@ -173,9 +173,14 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
   // The display texts, rebuilt only when the price changes.
   const readout = useMemo(() => buildLaunchQuoteReadout(liveQuote), [liveQuote]);
 
-  // Title depends on the destination.
+  // Title & structure depend on which of the 3 dedicated quote info screens is opening.
+  const isDetails = destination === 'details';
   const isProperties = destination === 'properties';
-  const title = isProperties ? t('Quote Details') : t('Market Statistics');
+  const title = isDetails
+    ? t('Quote Details')
+    : isProperties
+      ? t('Properties')
+      : t('Market Statistics');
 
   // The full name of the instrument from the local name table (for example "Gold vs US Dollar";
   // unknown symbols get "<symbol> Instrument").
@@ -227,12 +232,24 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
           accessibilityRole="button"
           accessibilityLabel={t('Back')}
         >
-          {/* Back arrow icon. */}
-          <Ionicons name="arrow-back" size={24} color={T.text} />
+          {/* Back arrow icon (Apple HIG chevron on iOS for all 3 screens, standard arrow on Android). */}
+          <Ionicons
+            name={Platform.OS === 'ios' ? 'chevron-back' : 'arrow-back'}
+            size={Platform.OS === 'ios' ? 24 : 24}
+            color={T.text}
+          />
         </FastPressable>
 
         {/* Screen title on one line. */}
-        <Text style={styles.headerTitle} numberOfLines={1}>{title}</Text>
+        <Text
+          style={[
+            styles.headerTitle,
+            Platform.OS === 'ios' && styles.headerTitleIosProperties,
+          ]}
+          numberOfLines={1}
+        >
+          {title}
+        </Text>
 
         {/* Empty box that balances the back button. */}
         <View style={styles.headerSpacer} />
@@ -252,92 +269,88 @@ export const QuoteInfoLaunchShell = memo(function QuoteInfoLaunchShell({
         >
         {/* Main card. */}
         <View style={styles.hero}>
-          {/* Symbol row: an icon (document for Properties, chart for Statistics), the symbol and
-              its full name, and the Open/Closed chip. */}
+          {/* Symbol row: icon, symbol & full name, and status. */}
           <View style={styles.instrumentRow}>
-            {/* Small square icon: a document for Properties, a chart for Market Statistics. */}
             <View style={styles.symbolMark}>
               <Ionicons
-                name={isProperties ? 'document-text-outline' : 'stats-chart-outline'}
+                name={isDetails ? 'flash-outline' : isProperties ? 'document-text-outline' : 'stats-chart-outline'}
                 size={20}
                 color={T.trading.buy.primary}
               />
             </View>
 
-            {/* Symbol (for example EURUSD) and its full name below it. */}
             <View style={styles.instrumentCopy}>
               <Text style={styles.symbol}>{displaySymbol}</Text>
               <Text style={styles.instrumentName} numberOfLines={1}>{instrumentName}</Text>
             </View>
 
-            {/* Open/Closed chip with a colored dot. */}
             <View style={[styles.marketChip, { borderColor: marketStatusColor }]}>
               <View style={[styles.marketDot, { backgroundColor: marketStatusColor }]} />
               <Text style={[styles.marketChipText, { color: marketStatusColor }]}>
-                {marketOpen ? t('Open') : t('Closed')}
+                {marketOpen ? t('Live') : t('Closed')}
               </Text>
             </View>
           </View>
 
-          {/* Price band: the sell (bid) price on the left in red, the buy (ask) price on the right
-              in blue, with a thin line between. Properties says SELL/BUY, Statistics says BID/ASK.
-              Long prices shrink to fit. */}
-          <View style={styles.quoteBand}>
-            {/* Left half: sell (bid) label and price. */}
-            <View style={styles.quoteSide}>
-              <Text style={[styles.quoteLabel, { color: T.down }]}>
-                {isProperties ? t('SELL') : t('BID')}
-              </Text>
-              <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.bidText}</Text>
-            </View>
+          {/* Price band for Quote Details (SELL/BUY) and Market Statistics (BID/ASK). Properties skips live trade prices. */}
+          {!isProperties ? (
+            <View style={styles.quoteBand}>
+              <View style={styles.quoteSide}>
+                <Text style={[styles.quoteLabel, { color: T.down }]}>
+                  {isDetails ? t('SELL') : t('BID')}
+                </Text>
+                <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.bidText}</Text>
+              </View>
 
-            {/* Thin line between the two prices. */}
-            <View style={styles.quoteDivider} />
+              <View style={styles.quoteDivider} />
 
-            {/* Right half: buy (ask) label and price. */}
-            <View style={styles.quoteSide}>
-              <Text style={[styles.quoteLabel, { color: T.trading.buy.primary }]}>
-                {isProperties ? t('BUY') : t('ASK')}
-              </Text>
-              <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.askText}</Text>
+              <View style={styles.quoteSide}>
+                <Text style={[styles.quoteLabel, { color: T.up }]}>
+                  {isDetails ? t('BUY') : t('ASK')}
+                </Text>
+                <Text style={styles.quoteValue} numberOfLines={1} adjustsFontSizeToFit>{readout.askText}</Text>
+              </View>
             </View>
+          ) : null}
+        </View>
+
+        {/* Preview strip for Market Statistics & Quote Details. */}
+        {!isProperties ? (
+          <View style={styles.changeStrip}>
+            <LaunchMetric
+              label={t('Net Change')}
+              value={readout.changeText}
+              valueColor={changeAccent}
+              styles={styles}
+            />
+            <LaunchMetric
+              label={t('Points')}
+              value={readout.pointsText}
+              valueColor={changeAccent}
+              styles={styles}
+            />
+            <LaunchMetric label={t('Spread')} value={readout.spreadText} styles={styles} />
           </View>
-        </View>
+        ) : null}
 
-        {/* Strip with three numbers: day change in percent, points moved since the open, and the
-            spread. */}
-        <View style={styles.changeStrip}>
-          {/* Day change in percent, colored up/down. */}
-          <LaunchMetric
-            label={t('Change')}
-            value={readout.changeText}
-            valueColor={changeAccent}
-            styles={styles}
-          />
-
-          {/* Points moved since the open, same color. */}
-          <LaunchMetric
-            label={t('Points')}
-            value={readout.pointsText}
-            valueColor={changeAccent}
-            styles={styles}
-          />
-
-          {/* Current spread. */}
-          <LaunchMetric label={t('Spread')} value={readout.spreadText} styles={styles} />
-        </View>
-
-        {/* Small table: "Contract Specification" for Properties, "Session Statistics" for Market
-            Statistics, with the day's high, low and open price. */}
-        <LaunchSection
-          title={isProperties ? t('Contract Specification') : t('Session Statistics')}
-          styles={styles}
-        >
-          {/* The day's highest and lowest bid, and the open price (last row, no bottom line). */}
-          <LaunchRow label={t('Bid high')} value={readout.highText} styles={styles} />
-          <LaunchRow label={t('Bid low')} value={readout.lowText} styles={styles} />
-          <LaunchRow label={t('Open price')} value={readout.openText} styles={styles} last />
-        </LaunchSection>
+        {/* Destination-matched preview table. */}
+        {isDetails ? (
+          <LaunchSection title={t('More Information')} styles={styles}>
+            <LaunchRow label={t('Market Statistics')} value="›" styles={styles} />
+            <LaunchRow label={t('Properties')} value="›" styles={styles} last />
+          </LaunchSection>
+        ) : isProperties ? (
+          <LaunchSection title={t('Contract Specification')} styles={styles}>
+            <LaunchRow label={t('Symbol')} value={displaySymbol} styles={styles} />
+            <LaunchRow label={t('Spread')} value={readout.spreadText} styles={styles} last />
+          </LaunchSection>
+        ) : (
+          <LaunchSection title={t('Session Prices')} styles={styles}>
+            <LaunchRow label={t('Bid High')} value={readout.highText} styles={styles} />
+            <LaunchRow label={t('Bid Low')} value={readout.lowText} styles={styles} />
+            <LaunchRow label={t('Open Price')} value={readout.openText} styles={styles} last />
+          </LaunchSection>
+        )}
         </View>
       ) : null}
     </View>
@@ -437,12 +450,12 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
 
-    // Top bar: a row with a thin line below.
+    // Top bar: borderless on iOS to match Quote Details, Market Statistics, and Properties.
     header: {
       alignItems: 'center',
-      backgroundColor: T.bg,
+      backgroundColor: isDark ? '#121212' : T.bg,
       borderBottomColor: T.border,
-      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomWidth: Platform.OS === 'ios' ? 0 : StyleSheet.hairlineWidth,
       flexDirection: 'row',
       minHeight: 44,
       paddingHorizontal: 10,
@@ -460,6 +473,13 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.xl,
       fontWeight: FONT_WEIGHT.medium,
       textAlign: 'center',
+    },
+
+    // iOS Properties launch shell header title matching SymbolDetailsScreen iOS nav bar.
+    headerTitleIosProperties: {
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: -0.3,
     },
 
     // The main card: rounded, bordered, with a soft shadow (stronger in dark mode).
@@ -584,9 +604,9 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
       marginTop: 4,
     },
 
-    // The whole shell fills the screen with the theme background.
+    // The whole shell fills the screen with the exact canvas background of the 3 quote info screens.
     root: {
-      backgroundColor: T.bg,
+      backgroundColor: isDark ? '#121212' : T.bg,
       flex: 1,
     },
 

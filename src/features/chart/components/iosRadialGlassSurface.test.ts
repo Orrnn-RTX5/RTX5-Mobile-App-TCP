@@ -1,14 +1,19 @@
 // =============================================================================
 // FILE: src/features/chart/components/iosRadialGlassSurface.test.ts
 //
-// Tests the strictly iOS-only Liquid Glass radial menu surface:
-//   - Android and Web are completely isolated (never render glass/blur).
-//   - iOS 26+ mounts a single native GlassView only while visible (avoiding the
-//     UIKit opacity: 0 UIGlassEffect drop bug and zeroing idle GPU cost).
-//   - iOS 16–18 falls back cleanly to full-intensity frosted BlurView + Fresnel rim.
-//   - iOS Reduce Transparency degrades to a high-contrast solid surface.
-//   - Radial arc divider ticks sit at the exact 300° and 156° midpoints between
-//     Timeframes and Chart Tool icons.
+// Comprehensive unit + source-contract tests for the strictly iOS-only
+// interactive Apple Liquid Glass Chart Tap Radial Menu (`IosLiquidGlassRadialMenu`):
+//   - Android and Web are completely isolated (original flat ring & drag untouched).
+//   - Exact 1:1 visual parity with `IosLiquidGlassTabBar.tsx` in both Dark & Light
+//     theme (same `NativeGlassView` bare platter, same `48`/`56` crystal `BlurView`
+//     fallback, same `activePillBg` & `lensEdgeBorder`, zero dark shadow smudge,
+//     zero milky droplet fog, zero fake double borders).
+//   - Safe iOS 26 `UIGlassEffect` mount timing (`nativeGlassReady` waits until
+//     ancestor `opacity: 1` and 165ms scale/rotate entrance settle at 1:1 geometry).
+//   - 360° polar coordinate math, continuous angle unwrapping across 359°<->0°,
+//     exact 15-slot resolution (24° per slot), touch zones, and jelly physics.
+//   - Stay-open behavior on iOS: selecting/scrubbing timeframes keeps the radial
+//     menu visible on the chart until the user taps outside the radial menu.
 // =============================================================================
 
 import assert from 'node:assert/strict';
@@ -19,117 +24,215 @@ import {
   IOS_RADIAL_ARC_DIVIDER_ANGLES,
   IOS_RADIAL_DIVIDER_TICK_HEIGHT,
   IOS_RADIAL_DIVIDER_TICK_WIDTH,
+  IOS_RADIAL_NATIVE_GLASS_SETTLE_MS,
+  IOS_RADIAL_SLOT_COUNT,
   buildIosRadialGlassPalette,
+  computePolarFromCenter,
   computeRadialDividerTickLayout,
+  computeRadialLiquidJellyScale,
+  normalizeAngle360,
   resolveIosRadialGlassMode,
+  resolveRadialSlotIndex,
+  resolveRadialTouchZone,
+  shortestAngleDelta,
+  unwrapRadialAngle,
 } from './iosRadialGlassModel';
 
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-test('resolveIosRadialGlassMode strictly gates Liquid Glass to iOS and honors visibility & Reduce Transparency', () => {
-  // Android & Web never activate glass mode.
+test('resolveIosRadialGlassMode gates Liquid Glass to iOS and waits for 1:1 settle before mounting NativeGlassView', () => {
   for (const platform of ['android', 'web']) {
     assert.equal(
-      resolveIosRadialGlassMode({ platform, visible: true, hasNativeGlass: true, reduceTransparency: false }),
-      'none',
-    );
-    assert.equal(
-      resolveIosRadialGlassMode({ platform, visible: false, hasNativeGlass: false, reduceTransparency: true }),
+      resolveIosRadialGlassMode({
+        platform,
+        visible: true,
+        hasNativeGlass: true,
+        nativeGlassReady: true,
+        reduceTransparency: false,
+      }),
       'none',
     );
   }
 
   // Hidden iOS menu unmounts live blur/glass to avoid idle WKWebView GPU work and opacity: 0 UIGlassEffect drop.
   assert.equal(
-    resolveIosRadialGlassMode({ platform: 'ios', visible: false, hasNativeGlass: true, reduceTransparency: false }),
-    'instant-backing',
-  );
-  assert.equal(
-    resolveIosRadialGlassMode({ platform: 'ios', visible: false, hasNativeGlass: false, reduceTransparency: false }),
+    resolveIosRadialGlassMode({
+      platform: 'ios',
+      visible: false,
+      hasNativeGlass: true,
+      nativeGlassReady: true,
+      reduceTransparency: false,
+    }),
     'instant-backing',
   );
 
-  // Visible iOS 26+ selects native Liquid Glass; iOS 16–18 falls back to frosted BlurView.
+  // During the 165ms spin-in (`nativeGlassReady === false`), crystal BlurView renders seamlessly.
   assert.equal(
-    resolveIosRadialGlassMode({ platform: 'ios', visible: true, hasNativeGlass: true, reduceTransparency: false }),
+    resolveIosRadialGlassMode({
+      platform: 'ios',
+      visible: true,
+      hasNativeGlass: true,
+      nativeGlassReady: false,
+      reduceTransparency: false,
+    }),
+    'blur-fallback',
+  );
+
+  // Once `opacity: 1` & 1:1 geometry have settled on iOS 26+, native UIGlassEffect activates.
+  assert.equal(
+    resolveIosRadialGlassMode({
+      platform: 'ios',
+      visible: true,
+      hasNativeGlass: true,
+      nativeGlassReady: true,
+      reduceTransparency: false,
+    }),
     'native-liquid-glass',
   );
+
+  // iOS 16–18 (no ExpoGlassEffect) stays on crystal BlurView fallback.
   assert.equal(
-    resolveIosRadialGlassMode({ platform: 'ios', visible: true, hasNativeGlass: false, reduceTransparency: false }),
+    resolveIosRadialGlassMode({
+      platform: 'ios',
+      visible: true,
+      hasNativeGlass: false,
+      nativeGlassReady: true,
+      reduceTransparency: false,
+    }),
     'blur-fallback',
   );
 
   // Reduce Transparency overrides live glass/blur on iOS.
   assert.equal(
-    resolveIosRadialGlassMode({ platform: 'ios', visible: true, hasNativeGlass: true, reduceTransparency: true }),
+    resolveIosRadialGlassMode({
+      platform: 'ios',
+      visible: true,
+      hasNativeGlass: true,
+      nativeGlassReady: true,
+      reduceTransparency: true,
+    }),
     'reduced-transparency',
   );
-  assert.equal(
-    resolveIosRadialGlassMode({ platform: 'ios', visible: false, hasNativeGlass: true, reduceTransparency: true }),
-    'reduced-transparency',
-  );
+  assert.ok(IOS_RADIAL_NATIVE_GLASS_SETTLE_MS >= 165);
 });
 
-test('buildIosRadialGlassPalette provides distinct high-contrast dark and light frosted tokens', () => {
+test('buildIosRadialGlassPalette matches IosLiquidGlassTabBar crystal tokens identically in Dark and Light mode', () => {
   const dark = buildIosRadialGlassPalette(true);
   const light = buildIosRadialGlassPalette(false);
 
+  // Exact dark mode menubar tokens
   assert.equal(dark.blurTint, 'systemThinMaterialDark');
-  assert.equal(light.blurTint, 'systemThinMaterialLight');
-  assert.ok(dark.blurIntensity >= 90);
-  assert.ok(light.blurIntensity >= 90);
-  assert.equal(dark.rimGradient.length, 4);
-  assert.equal(light.rimGradient.length, 4);
-  assert.notEqual(dark.reducedTransparencyBg, light.reducedTransparencyBg);
-  assert.notEqual(dark.innerApertureBg, light.innerApertureBg);
-});
+  assert.equal(dark.blurIntensity, 48);
+  assert.deepEqual([...dark.bodyGradient], ['rgba(255, 255, 255, 0.03)', 'rgba(14, 17, 23, 0.16)']);
+  assert.equal(dark.outerBorderColor, 'rgba(255, 255, 255, 0.16)');
+  assert.equal(dark.activePillBg, 'rgba(255, 255, 255, 0.16)');
+  assert.equal(dark.lensEdgeBorder, 'rgba(255, 255, 255, 0.34)');
+  assert.equal(dark.reducedTransparencyBg, 'rgba(22, 24, 29, 0.94)');
 
-test('computeRadialDividerTickLayout places ticks radially on the ring centerline at 300° and 156°', () => {
-  assert.deepEqual([...IOS_RADIAL_ARC_DIVIDER_ANGLES], [300, 156]);
+  // Exact light mode menubar tokens
+  assert.equal(light.blurTint, 'systemThinMaterialLight');
+  assert.equal(light.blurIntensity, 56);
+  assert.deepEqual([...light.bodyGradient], ['rgba(255, 255, 255, 0.24)', 'rgba(248, 250, 252, 0.18)']);
+  assert.equal(light.outerBorderColor, 'rgba(15, 23, 42, 0.08)');
+  assert.equal(light.activePillBg, 'rgba(15, 23, 42, 0.065)');
+  assert.equal(light.lensEdgeBorder, 'rgba(15, 23, 42, 0.14)');
+  assert.equal(light.reducedTransparencyBg, 'rgba(248, 250, 252, 0.96)');
 
   const menuSize = 224;
   const ringWidth = 36;
   const expectedRadius = menuSize / 2 - ringWidth / 2;
   const center = menuSize / 2;
 
+  assert.deepEqual([...IOS_RADIAL_ARC_DIVIDER_ANGLES], [300, 156]);
   for (const angle of IOS_RADIAL_ARC_DIVIDER_ANGLES) {
     const tick = computeRadialDividerTickLayout(angle, menuSize, ringWidth);
-    assert.equal(tick.rotate, `${angle}deg`);
-
     const tickCenterX = tick.left + IOS_RADIAL_DIVIDER_TICK_WIDTH / 2;
     const tickCenterY = tick.top + IOS_RADIAL_DIVIDER_TICK_HEIGHT / 2;
-    const distanceFromCenter = Math.hypot(tickCenterX - center, tickCenterY - center);
-    assert.ok(
-      Math.abs(distanceFromCenter - expectedRadius) < 1e-6,
-      `divider tick at ${angle}° must sit exactly on ring centerline radius ${expectedRadius}`,
-    );
+    assert.ok(Math.abs(Math.hypot(tickCenterX - center, tickCenterY - center) - expectedRadius) < 1e-6);
   }
 });
 
-test('ChartTapRadialMenu gates iOS Liquid Glass strictly to Platform.OS === ios and leaves Android ring intact', () => {
-  const radialSource = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
-  const glassSource = readSource('src/features/chart/components/IosRadialGlassSurface.tsx');
+test('polar angle math, continuous unwrapping across 0°/360°, and 15-slot resolution are exact', () => {
+  assert.equal(normalizeAngle360(-90), 270);
+  assert.equal(normalizeAngle360(360), 0);
+  assert.equal(normalizeAngle360(744), 24);
 
-  // Strictly iOS-only branch in ChartTapRadialMenu with original Android ring preserved in else branch.
+  assert.ok(Math.abs(computePolarFromCenter(0, -94).angleDeg - 0) < 1e-6);
+  assert.ok(Math.abs(computePolarFromCenter(94, 0).angleDeg - 90) < 1e-6);
+  assert.ok(Math.abs(computePolarFromCenter(0, 94).angleDeg - 180) < 1e-6);
+  assert.ok(Math.abs(computePolarFromCenter(-94, 0).angleDeg - 270) < 1e-6);
+
+  assert.equal(shortestAngleDelta(355, 5), 10);
+  assert.equal(shortestAngleDelta(5, 355), -10);
+  assert.equal(unwrapRadialAngle(355, 5), 365);
+  assert.equal(unwrapRadialAngle(5, 355), -5);
+  assert.equal(unwrapRadialAngle(715, 10), 730);
+
+  for (let slot = 0; slot < IOS_RADIAL_SLOT_COUNT; slot += 1) {
+    assert.equal(resolveRadialSlotIndex(slot * 24, IOS_RADIAL_SLOT_COUNT), slot);
+    assert.equal(resolveRadialSlotIndex(slot * 24 + 11, IOS_RADIAL_SLOT_COUNT), slot);
+    assert.equal(resolveRadialSlotIndex(slot * 24 - 11, IOS_RADIAL_SLOT_COUNT), slot);
+  }
+});
+
+test('touch zone classification dismisses outside circular dial and keeps active scrubs locked smoothly', () => {
+  const menuSize = 224;
+  assert.equal(resolveRadialTouchZone(140, menuSize, false), 'outside');
+  assert.equal(resolveRadialTouchZone(94, menuSize, false), 'ring');
+  assert.equal(resolveRadialTouchZone(12, menuSize, false), 'center');
+
+  assert.equal(resolveRadialTouchZone(150, menuSize, true), 'ring');
+  assert.equal(resolveRadialTouchZone(10, menuSize, true), 'center');
+});
+
+test('computeRadialLiquidJellyScale mirrors menubar stretch/squish smoothly along the ring tangent', () => {
+  const idle = computeRadialLiquidJellyScale(0, 94);
+  assert.equal(idle.stretchTangent, 1);
+  assert.equal(idle.squishRadial, 1);
+
+  const fast = computeRadialLiquidJellyScale(2400, 94);
+  assert.ok(fast.stretchTangent > 1 && fast.stretchTangent <= 1.10);
+  assert.ok(fast.squishRadial < 1 && fast.squishRadial >= 0.95);
+});
+
+test('iOS radial menu matches menubar clean Liquid Glass with zero shadow smudge, 360° gliding droplet, stay-open UX & Android isolation', () => {
+  const radialSource = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+  const iosRadialSource = readSource('src/features/chart/components/IosLiquidGlassRadialMenu.tsx');
+  const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+
+  // 1. Strictly iOS-only branch in ChartTapRadialMenu; Android keeps original ring, inner dismiss & panHandlers.
   assert.match(radialSource, /const isIOS = Platform\.OS === 'ios';/);
+  assert.match(radialSource, /\{\.\.\.\(isIOS \? undefined : panResponder\.panHandlers\)\}/);
   assert.match(
     radialSource,
-    /\{isIOS \? \(\s*<IosRadialGlassSurface[\s\S]*?\/>[\s\S]*?\) : \(\s*<>[\s\S]*?<View style=\{\[styles\.ring, \{ borderColor: accentColor \}\]\} \/>[\s\S]*?<View pointerEvents="none" style=\{styles\.ringOuterBorder\} \/>[\s\S]*?<View pointerEvents="none" style=\{styles\.ringInnerBorder\} \/>[\s\S]*?<\/>\s*\)\}/,
+    /\{isIOS \? \(\s*<IosLiquidGlassRadialMenu[\s\S]*?onSelectTimeframe=\{onSelectTimeframe\}[\s\S]*?onOutsideTap=\{handleBackdropPress\}[\s\S]*?\/>[\s\S]*?\) : \(\s*<>[\s\S]*?<View style=\{\[styles\.ring, \{ borderColor: accentColor \}\]\} \/>[\s\S]*?TIMEFRAME_ITEMS\.map[\s\S]*?actionItems\.map[\s\S]*?<\/>\s*\)\}/,
   );
 
-  // Active timeframe glass capsule is strictly iOS-only.
-  assert.match(radialSource, /\{isIOS && isActive \? \(\s*<View pointerEvents="none" style=\{styles\.iosActiveTimeframePill\}>/);
-
-  // IosRadialGlassSurface guards non-iOS platforms, uses OTA-safe runtime loader, single GlassView,
-  // regular material, explicit colorScheme, Reduce Transparency listener, and non-interactive pointerEvents.
-  assert.match(glassSource, /if \(!isIOS\) \{\s*return null;\s*\}/);
-  assert.match(glassSource, /loadNativeIosGlassRuntime\(Platform\.OS\)/);
-  assert.match(glassSource, /isReduceTransparencyEnabled/);
-  assert.match(glassSource, /pointerEvents="none"/);
-  assert.equal((glassSource.match(/<NativeGlassView\b/g) ?? []).length, 1);
+  // 2. Exact menubar Liquid Glass purity: single bare NativeGlassView, zero shadowOpacity/shadowRadius smudge,
+  //    zero thick rimGradient, 100% transparent crystal dropletShell with 0.75pt lensEdgeBorder.
+  assert.match(iosRadialSource, /if \(!isIOS\) \{\s*return null;\s*\}/);
+  assert.match(iosRadialSource, /loadNativeIosGlassRuntime\(Platform\.OS\)/);
+  assert.match(iosRadialSource, /createIphoneMenubarHapticsController/);
+  assert.match(iosRadialSource, /registerInteractionLifecycleHandler/);
+  assert.equal((iosRadialSource.match(/<NativeGlassView\b/g) ?? []).length, 1);
   assert.match(
-    glassSource,
-    /<NativeGlassView[\s\S]*?key=\{`ios-radial-glass-\$\{glassColorScheme\}-\$\{anchorKey\}`\}[\s\S]*?glassEffectStyle="regular"[\s\S]*?colorScheme=\{glassColorScheme\}/,
+    iosRadialSource,
+    /<NativeGlassView[\s\S]*?testID="ios-radial-native-glass"[\s\S]*?glassEffectStyle="regular"[\s\S]*?colorScheme=\{glassColorScheme\}[\s\S]*?borderCurve:\s*'continuous'/,
   );
-  assert.doesNotMatch(glassSource, /glassEffectStyle="clear"|dimezisBlurView|GlassContainer/);
+  assert.match(iosRadialSource, /dropletShell:\s*\{[\s\S]*?backgroundColor:\s*'transparent'/);
+  assert.match(iosRadialSource, /borderWidth:\s*0\.75,\s*borderColor:\s*palette\.lensEdgeBorder/);
+  assert.doesNotMatch(
+    iosRadialSource,
+    /shadowOpacity|shadowRadius|glassEffectStyle="clear"|dimezisBlurView|GlassContainer|rimGradient/,
+  );
+
+  // 3. ChartScreen keeps the iOS radial menu open on timeframe switches until the user taps outside it.
+  assert.match(
+    chartSource,
+    /useEffect\(\(\) => \{\s*if \(Platform\.OS !== 'ios'\) \{\s*closeChartTapMenu\(\);\s*\}\s*\}, \[chartTimeframe, closeChartTapMenu\]\);/,
+  );
+  assert.match(
+    chartSource,
+    /if \(Platform\.OS !== 'ios'\) \{\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);\s*\}/,
+  );
 });

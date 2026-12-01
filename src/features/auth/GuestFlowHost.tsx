@@ -734,10 +734,13 @@ export function GuestFlowHost() {
   // top of an identical frame.
   const coverDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === context?.brokerId);
   const coverDemoError = localError || (directory.data && !coverDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '');
+  const guestModalOpen = brokerPickerVisible || (visible && (Boolean(context) || flow.screen === 'select-broker'));
 
   // Render the pre-built instant launch covers alongside one shared full-screen
   // dialog that hosts the broker picker, Demo Account form, Login form, and
-  // the searchable broker switcher sheet.
+  // the searchable broker switcher sheet. Mount the native <Modal> only while
+  // open so a hidden root RCTModalHostView never participates in iOS UIKit
+  // presentation chains during normal app usage.
   return <>
     {/* A constant animation type keeps one native dialog through choice,
         Login, Demo and broker changes, avoiding competing iOS presentations. */}
@@ -752,6 +755,7 @@ export function GuestFlowHost() {
     {/* Pre-built copy of the broker Login page, revealed in the tap that picks
         a broker on the Brokers screen and released the same way. */}
     <LoginAccountLaunchCover directory={directory.data} remember={remember} />
+    {guestModalOpen ? (
     <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent supportedOrientations={GUEST_MODAL_ORIENTATIONS}
       onShow={releaseLaunchCoversAfterPresented}>
       {/* This native modal extends behind system bars; its insets differ from the tab navigator's. */}
@@ -808,5 +812,6 @@ export function GuestFlowHost() {
           instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} />
       </SafeAreaProvider>
     </Modal>
+    ) : null}
   </>;
 }

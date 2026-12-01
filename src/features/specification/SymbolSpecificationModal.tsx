@@ -1183,8 +1183,9 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
   return (
     <Modal
       visible={isOpen}
-      animationType="slide"
+      animationType={Platform.OS === 'ios' ? 'none' : 'slide'}
       transparent
+      presentationStyle="overFullScreen"
       onRequestClose={onClose}
       supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
     >

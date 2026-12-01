@@ -22,6 +22,7 @@ import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'reac
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { HistoryFilterScreen } from './HistoryFilterScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import {
   historyFilterHostController,
   hideHistoryFilterHost,
@@ -65,6 +66,14 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
     () => historyFilterHostController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
+
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      writeVisibilityNow(historyFilterHostController.isVisible());
+    }
+  }), [writeVisibilityNow]);
 
   // Closes the layer through the controller.
   const closeHost = useCallback(() => {

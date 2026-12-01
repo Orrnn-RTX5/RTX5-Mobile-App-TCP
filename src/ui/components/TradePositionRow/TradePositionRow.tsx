@@ -459,10 +459,36 @@ function TradePositionRowComponent({
     }
   }, [active, notifySwipeActive, overlayOpenShared, panLockedList, rowId, translateX]);
 
+  const iosSwipeInactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearIosSwipeInactivityTimer = useCallback(() => {
+    if (iosSwipeInactivityTimerRef.current !== null) {
+      clearTimeout(iosSwipeInactivityTimerRef.current);
+      iosSwipeInactivityTimerRef.current = null;
+    }
+  }, []);
+
+  const armIosSwipeInactivityWatchdog = useCallback(() => {
+    clearIosSwipeInactivityTimer();
+    iosSwipeInactivityTimerRef.current = setTimeout(() => {
+      iosSwipeInactivityTimerRef.current = null;
+      if (!swipeActiveRef.current) {
+        return;
+      }
+      notifySwipeActive(false);
+      if (iosCurrentXRef.current < TRADE_ROW_ACTIONS_WIDTH / 2) {
+        openOverlay();
+      } else {
+        closeOverlay();
+      }
+    }, 1800);
+  }, [clearIosSwipeInactivityTimer, closeOverlay, notifySwipeActive, openOverlay]);
+
   // Release any parent FlatList scroll lock if the OS interrupts an in-flight swipe
   // (e.g., iOS Face ID, Control Center, notification sheet, or backgrounding).
   useEffect(() => {
     return registerInteractionLifecycleHandler((phase) => {
+      clearIosSwipeInactivityTimer();
       if (phase !== 'suspend' || !swipeActiveRef.current) return;
       notifySwipeActive(false);
       if (iosCurrentXRef.current < TRADE_ROW_ACTIONS_WIDTH / 2) {
@@ -471,15 +497,16 @@ function TradePositionRowComponent({
         closeOverlay();
       }
     });
-  }, [closeOverlay, notifySwipeActive, openOverlay]);
+  }, [clearIosSwipeInactivityTimer, closeOverlay, notifySwipeActive, openOverlay]);
 
   // Clear any pending drawer-unlock timeout if the row unmounts while locked.
   useEffect(() => () => {
+    clearIosSwipeInactivityTimer();
     if (overlayActionReleaseTimeoutRef.current) {
       clearTimeout(overlayActionReleaseTimeoutRef.current);
       overlayActionReleaseTimeoutRef.current = null;
     }
-  }, []);
+  }, [clearIosSwipeInactivityTimer]);
 
   // Releases the swipe-drawer button lock either immediately (`delay = 0`) or after `delay` milliseconds.
   const releaseOverlayActionLock = (delay = 0) => {
@@ -656,6 +683,7 @@ function TradePositionRowComponent({
         // Record the drawer's starting X offset, suppress tap-to-expand, and lock parent FlatList scroll on iOS swipe claim.
         onPanResponderGrant: (_event, gestureState) => {
           handleSwipeGestureStart();
+          armIosSwipeInactivityWatchdog();
           cancelAnimation(translateX);
           overlayAnimatingRef.current = false;
           claimDxRef.current = gestureState.dx;
@@ -668,6 +696,7 @@ function TradePositionRowComponent({
         // Follow the user's finger horizontally between `0` (open) and `270` (closed) relative to claimDx with zero 8px jump.
         onPanResponderMove: (_event, gestureState) => {
           markSwipeInteraction();
+          armIosSwipeInactivityWatchdog();
           const deltaX = gestureState.dx - claimDxRef.current;
           const nextX = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, iosStartXRef.current + deltaX));
           iosCurrentXRef.current = nextX;
@@ -679,6 +708,7 @@ function TradePositionRowComponent({
 
         // Spring open or closed symmetrically when the user lifts their finger on iOS and unlock FlatList scroll.
         onPanResponderRelease: (_event, gestureState) => {
+          clearIosSwipeInactivityTimer();
           markSwipeInteraction();
           notifySwipeActive(false);
           const shouldClose =
@@ -693,6 +723,7 @@ function TradePositionRowComponent({
 
         // Settle cleanly by position (never blindly collapsing an opened drawer) if iOS terminates the responder mid-gesture.
         onPanResponderTerminate: () => {
+          clearIosSwipeInactivityTimer();
           markSwipeInteraction();
           notifySwipeActive(false);
           if (translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2) {
@@ -702,12 +733,17 @@ function TradePositionRowComponent({
           }
         },
 
-        // Refuse responder termination AND block the native iOS UIScrollView once a horizontal swipe is claimed
-        // so this row and rows below it cannot scroll vertically or shrink the swipe drawer mid-gesture.
+        onPanResponderReject: () => {
+          clearIosSwipeInactivityTimer();
+          notifySwipeActive(false);
+        },
+
+        // Refuse responder termination AND block the native iOS UIScrollView only while a horizontal swipe is active
+        // so vertical scrolling is never blocked when idle and active row swipes cannot be stolen.
         onPanResponderTerminationRequest: () => false,
-        onShouldBlockNativeResponder: () => true,
+        onShouldBlockNativeResponder: () => swipeActiveRef.current,
       }),
-    [closeOverlay, handleSwipeGestureStart, markSwipeInteraction, notifySwipeActive, openOverlay, overlayOpenShared, startX, translateX],
+    [armIosSwipeInactivityWatchdog, clearIosSwipeInactivityTimer, closeOverlay, handleSwipeGestureStart, markSwipeInteraction, notifySwipeActive, openOverlay, overlayOpenShared, startX, translateX],
   );
 
   // Attach the PanResponder handlers to the card `Animated.View` only on iOS.

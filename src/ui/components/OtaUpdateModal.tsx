@@ -171,8 +171,9 @@ export function OtaUpdateModal({
       // Allow Android hardware back button to dismiss the modal only when an install is not actively running.
       onRequestClose={() => { if (!isInstalling) onDismiss(); }}
 
-      // Smoothly fade the modal backdrop and card in/out.
-      animationType="fade"
+      // Use instant presentation on iOS to avoid UIKit animated cross-dissolve Modal races
+      // (especially with the presentation retry watchdog); keep smooth fade on Android.
+      animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
 
       // Extend the dimmed backdrop behind the Android status bar.
       statusBarTranslucent

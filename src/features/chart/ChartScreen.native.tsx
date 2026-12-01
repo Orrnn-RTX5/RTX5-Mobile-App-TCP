@@ -5139,7 +5139,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   useEffect(() => {
     closeChartTapMenu();
-  }, [chartSymbol, chartTimeframe, chartVisualType, isChartExpanded, closeChartTapMenu]);
+  }, [chartSymbol, chartVisualType, isChartExpanded, closeChartTapMenu]);
+
+  // On iOS, keep the Liquid Glass radial menu visible across timeframe switches
+  // until the user taps outside it; Android keeps closing immediately on change.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      closeChartTapMenu();
+    }
+  }, [chartTimeframe, closeChartTapMenu]);
 
   // Chooses a chart tool ("none", "crosshair" or a drawing tool) and tells the chart page.
   const handleSetTool = useCallback((
@@ -10758,26 +10766,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           (pane) => pane.id === chartWindows.toolbarTargetPaneId,
         );
 
-      // Same timeframe as now: just close the menus.
+      // Same timeframe as now: close the menus on non-iOS; keep iOS Liquid Glass radial open until outside tap.
       if (targetPanes.every((pane) => pane.timeframe === nextTimeframe)) {
-        closeChartTapMenu();
+        if (Platform.OS !== 'ios') {
+          closeChartTapMenu();
+        }
         hideActionSheet();
         return;
       }
 
       // Close menus, go back to the normal "auto" time range, and change the timeframe. The ring
-      // disappears on the native side at once. Its state closes here too, except when the WebView
-      // is about to swap in a chart it already holds for this timeframe: then it closes together
-      // with that swap's own update (settleChartContextActivation). So the screen redraws once,
-      // and the WebView's answer does not wait behind a separate redraw for the closing ring.
+      // disappears on the native side at once on Android. On iOS, the Liquid Glass radial menu
+      // stays open on the chart so the user can keep gliding radially until tapping outside it.
       const tapMenuAnchorAtSelect = chartTapMenuAnchorRef.current;
-      chartTapRadialMenuRef.current?.hideNow();
+      if (Platform.OS !== 'ios') {
+        chartTapRadialMenuRef.current?.hideNow();
+      }
       hideActionSheet();
       setActiveDateRange('auto');
       setCustomDateValue(null);
       chartWindows.updateToolbarTargetContext({ timeframe: nextTimeframe });
       const cachedSwitch = pendingChartContextActivationRef.current;
-      if (
+      if (Platform.OS === 'ios') {
+        // Stay visible on iOS until the user taps outside the radial menu.
+      } else if (
         tapMenuAnchorAtSelect !== null
         && cachedSwitch !== null
         && cachedSwitch.timeframe === normalizeTimeframe(nextTimeframe)

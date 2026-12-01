@@ -153,7 +153,7 @@ export function TextLevelEditOverlay({
 
   return (
     // A see-through pop-up that fades in. The Android back button cancels.
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={cancel} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
+    <Modal visible={visible} transparent animationType={Platform.OS === 'ios' ? 'none' : 'fade'} onRequestClose={cancel} supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}>
       {/* Moves the card up when the keyboard opens (on iPhone by adding space below). The dimmed
           background fills the screen. */}
       <KeyboardAvoidingView

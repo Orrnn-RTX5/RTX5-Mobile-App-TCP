@@ -2325,12 +2325,13 @@ export function ObjectsScreen() {
         actions={selectedDrawingActions}
       />
 
-      {/* Rename pop-up: a see-through dark background with a card in the middle. The Android back
+      {/* Rename pop-up: mounted only while renaming an object. The Android back
           button closes it. */}
+      {renameDrawing ? (
       <Modal
-        visible={Boolean(renameDrawing)}
+        visible
         transparent
-        animationType="fade"
+        animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
         onRequestClose={handleCloseRenameDialog}
         statusBarTranslucent
         supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
@@ -2385,6 +2386,7 @@ export function ObjectsScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      ) : null}
     </Screen>
   );
 }

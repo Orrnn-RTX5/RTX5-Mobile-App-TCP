@@ -527,12 +527,13 @@ export function ConfigBody({
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* The number box pop-up. It is open while a number is being edited; the Android back button
+      {/* The number box pop-up. Mounted only while a number is being edited; the Android back button
           closes it without saving. */}
+      {numberEdit !== null ? (
       <Modal
-        visible={numberEdit !== null}
+        visible
         transparent
-        animationType="fade"
+        animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
         {...OVERLAY_MODAL_PROPS}
         onRequestClose={() => setNumberEdit(null)}
       >
@@ -572,6 +573,7 @@ export function ConfigBody({
           </Pressable>
         </Pressable>
       </Modal>
+      ) : null}
 
       {/* The choice sheet for list parameters. Picking a row saves the value and closes the sheet. */}
       <ActionSheet

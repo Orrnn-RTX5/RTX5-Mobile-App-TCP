@@ -61,6 +61,7 @@ import { ThemeColors } from '../../ui/theme/glass';
 import { useTheme } from '../../ui/theme/useTheme';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { ChartTimeframePickerOverlay } from '../chart/components/ChartTimeframePickerSheet';
 import {
   createChartTimeframePickerController,
@@ -351,17 +352,32 @@ export function ChartPropertiesScreen({
   const pendingPickerDraftRef = useRef<string | null>(null);
   const backNavigationStartedRef = useRef(false);
   const scrollViewRef = useRef<ScrollView | null>(null);
+  const scrollLockWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const timeframePickerHostRef = useRef<ChartPropertiesTimeframePickerHostHandle>(null);
 
-  // Temporarily disables page scrolling while the user pans or zooms inside the embedded chart preview.
-  const lockOuterScroll = useCallback(() => {
-    scrollViewRef.current?.setNativeProps({ scrollEnabled: false });
+  const clearScrollLockWatchdog = useCallback(() => {
+    if (scrollLockWatchdogRef.current !== null) {
+      clearTimeout(scrollLockWatchdogRef.current);
+      scrollLockWatchdogRef.current = null;
+    }
   }, []);
 
   // Re-enables page scrolling when the user lifts their finger from the chart preview.
   const unlockOuterScroll = useCallback(() => {
+    clearScrollLockWatchdog();
     scrollViewRef.current?.setNativeProps({ scrollEnabled: true });
-  }, []);
+  }, [clearScrollLockWatchdog]);
+
+  // Temporarily disables page scrolling while the user pans or zooms inside the embedded chart preview,
+  // paired with a bounded failsafe timer so a missed iOS WKWebView touch-end can never lock scrolling.
+  const lockOuterScroll = useCallback(() => {
+    scrollViewRef.current?.setNativeProps({ scrollEnabled: false });
+    clearScrollLockWatchdog();
+    scrollLockWatchdogRef.current = setTimeout(() => {
+      scrollLockWatchdogRef.current = null;
+      scrollViewRef.current?.setNativeProps({ scrollEnabled: true });
+    }, 3000);
+  }, [clearScrollLockWatchdog]);
 
   const colorEditorOpen = activeColorKey !== null;
 
@@ -373,12 +389,21 @@ export function ChartPropertiesScreen({
   const quoteActive = (hosted || navigationFocused) && !colorEditorOpen;
   const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen;
 
-  // Reset the back-navigation lock whenever this screen becomes focused again.
+  // Reset the back-navigation lock whenever this screen becomes focused again, and
+  // guarantee outer scrolling is unlocked on blur or unmount.
   useEffect(() => {
     if (isScreenFocused) {
       backNavigationStartedRef.current = false;
+    } else {
+      unlockOuterScroll();
     }
-  }, [isScreenFocused]);
+  }, [isScreenFocused, unlockOuterScroll]);
+
+  useEffect(() => registerInteractionLifecycleHandler(() => {
+    unlockOuterScroll();
+  }), [unlockOuterScroll]);
+
+  useEffect(() => clearScrollLockWatchdog, [clearScrollLockWatchdog]);
 
   // Closes the hosted overlay immediately or navigates back to Chart Preferences on the next frame.
   const handleReturnFromSchema = useCallback(() => {
@@ -970,7 +995,7 @@ export function ChartPropertiesScreen({
         <Modal
           transparent
           visible
-          animationType="fade"
+          animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
           {...OVERLAY_MODAL_PROPS}
           onRequestClose={() => setSchemeModalOpen(false)}
         >
@@ -999,7 +1024,7 @@ export function ChartPropertiesScreen({
         <Modal
           transparent
           visible
-          animationType="fade"
+          animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
           {...OVERLAY_MODAL_PROPS}
           onRequestClose={() => setSourceModalOpen(false)}
         >

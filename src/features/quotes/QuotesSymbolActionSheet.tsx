@@ -80,6 +80,7 @@ import { FastPressable } from '../../ui/components/FastPressable';
 import { resolveOptionalExpoHaptics } from '../../ui/navigation/iosLiquidGlassHaptics';
 import { loadNativeIosGlassRuntime } from '../../ui/navigation/iosLiquidGlassRuntime';
 import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
 export type QuotesSymbolActionSheetIconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -567,6 +568,9 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   // clearing the fallback backgroundColor to TRANSPARENT and enabling live optical glass blur.
   const [androidBlurActive, setAndroidBlurActive] = useState(false);
 
+  const [isClosing, setIsClosing] = useState(false);
+  const isClosingRef = useRef(false);
+  const openedRevisionRef = useRef(-1);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasWrittenHiddenRef = useRef(false);
 
@@ -595,6 +599,10 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     windowHeight * 0.86,
     Math.min(estimatedMainCardHeight, maxMainCardHeight) + iosOrbReserveHeight + bottomInset + 28,
   );
+  const entryTranslateYRef = useRef(entryTranslateY);
+  entryTranslateYRef.current = entryTranslateY;
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -656,9 +664,11 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   }, []);
 
   useLayoutEffect(() => {
-    clearCloseTimer();
-
     if (!current.visible || !config) {
+      clearCloseTimer();
+      openedRevisionRef.current = -1;
+      isClosingRef.current = false;
+      setIsClosing(false);
       if (!hasWrittenHiddenRef.current) {
         hasWrittenHiddenRef.current = true;
         writeHiddenValuesOnUI(
@@ -667,7 +677,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           sheetTranslateY,
           sheetScaleX,
           sheetScaleY,
-          entryTranslateY,
+          entryTranslateYRef.current,
           isIOS,
         );
       }
@@ -675,6 +685,17 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       return;
     }
 
+    // Only start an entry animation once per logical open revision so layout,
+    // inset, or accessibility updates mid-close can never cancel `closeTimerRef`
+    // or re-open a dismissing sheet (which would trap touches on iOS).
+    if (openedRevisionRef.current === current.revision) {
+      return;
+    }
+
+    clearCloseTimer();
+    openedRevisionRef.current = current.revision;
+    isClosingRef.current = false;
+    setIsClosing(false);
     hasWrittenHiddenRef.current = false;
     startOpenAnimationOnUI(
       hostOpacity,
@@ -682,8 +703,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       sheetTranslateY,
       sheetScaleX,
       sheetScaleY,
-      entryTranslateY,
-      reduceMotion,
+      entryTranslateYRef.current,
+      reduceMotionRef.current,
       isIOS,
     );
   }, [
@@ -692,10 +713,57 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     config,
     current.revision,
     current.visible,
-    entryTranslateY,
     hostOpacity,
     isIOS,
-    reduceMotion,
+    sheetScaleX,
+    sheetScaleY,
+    sheetTranslateY,
+  ]);
+
+  // Recover immediately on iOS inactive/background transitions (Control Center,
+  // Notification Center, Face ID, incoming call, app switch) so a mid-drag or
+  // mid-close sheet can never leave its `zIndex: 10000` overlay blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      clearCloseTimer();
+      openedRevisionRef.current = -1;
+      isClosingRef.current = false;
+      setIsClosing(false);
+      hasWrittenHiddenRef.current = true;
+      writeHiddenValuesOnUI(
+        hostOpacity,
+        backdropOpacity,
+        sheetTranslateY,
+        sheetScaleX,
+        sheetScaleY,
+        entryTranslateYRef.current,
+        isIOS,
+      );
+      if (getSnapshot().visible) {
+        hideQuotesSymbolActionSheet();
+      }
+      return;
+    }
+
+    if (!getSnapshot().visible) {
+      isClosingRef.current = false;
+      setIsClosing(false);
+      hasWrittenHiddenRef.current = true;
+      writeHiddenValuesOnUI(
+        hostOpacity,
+        backdropOpacity,
+        sheetTranslateY,
+        sheetScaleX,
+        sheetScaleY,
+        entryTranslateYRef.current,
+        isIOS,
+      );
+    }
+  }), [
+    backdropOpacity,
+    clearCloseTimer,
+    hostOpacity,
+    isIOS,
     sheetScaleX,
     sheetScaleY,
     sheetTranslateY,
@@ -704,7 +772,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   useEffect(() => clearCloseTimer, [clearCloseTimer]);
 
   const finishAnimatedCloseWithDuration = useCallback((durationMs: number, withHaptic: boolean) => {
-    if (!current.visible) {
+    if (!current.visible || isClosingRef.current) {
       return;
     }
 
@@ -713,6 +781,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     }
 
     const revision = current.revision;
+    isClosingRef.current = true;
+    setIsClosing(true);
     clearCloseTimer();
     startCloseAnimationOnUI(
       hostOpacity,
@@ -720,13 +790,13 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       sheetTranslateY,
       sheetScaleX,
       sheetScaleY,
-      entryTranslateY,
-      reduceMotion,
+      entryTranslateYRef.current,
+      reduceMotionRef.current,
       isIOS,
       durationMs,
     );
 
-    if (reduceMotion) {
+    if (reduceMotionRef.current) {
       commitHidden(revision);
       return;
     }
@@ -740,10 +810,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     clearCloseTimer,
     current.revision,
     current.visible,
-    entryTranslateY,
     hostOpacity,
     isIOS,
-    reduceMotion,
     sheetScaleX,
     sheetScaleY,
     sheetTranslateY,
@@ -815,7 +883,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     }
 
     return Gesture.Pan()
-      .enabled(current.visible)
+      .enabled(current.visible && !isClosing)
       .activeOffsetY([-8, 8])
       .failOffsetX([-24, 24])
       .onUpdate((event) => {
@@ -852,10 +920,19 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       })
       .onFinalize((_event, success) => {
         'worklet';
-        if (!success && sheetTranslateY.value < QUOTES_IOS_DRAG_DISMISS_DISTANCE_PX) {
-          sheetTranslateY.value = withSpring(0, QUOTES_IOS_SETTLE_SPRING);
-          sheetScaleX.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
-          sheetScaleY.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+        if (!success) {
+          // If iOS cancels the pan gesture mid-drag (system banner, notification,
+          // app switcher), either finish dismissing past threshold or spring back
+          // with full backdrop opacity — never strand the sheet offscreen while
+          // its `zIndex: 10000` host remains visible and captures touches.
+          if (sheetTranslateY.value >= QUOTES_IOS_DRAG_DISMISS_DISTANCE_PX) {
+            runOnJS(completeDragDismissFromUI)(0);
+          } else {
+            sheetTranslateY.value = withSpring(0, QUOTES_IOS_SETTLE_SPRING);
+            sheetScaleX.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+            sheetScaleY.value = withSpring(1, QUOTES_IOS_SETTLE_SPRING);
+            backdropOpacity.value = withTiming(1, { duration: 160 });
+          }
         }
       });
   }, [
@@ -863,6 +940,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     completeDragDismissFromUI,
     current.visible,
     entryTranslateY,
+    isClosing,
     isIOS,
     sheetScaleX,
     sheetScaleY,
@@ -1278,21 +1356,26 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
     return stack;
   };
 
+  const isInteractive = current.visible && !isClosing;
+
   return (
     <View
-      pointerEvents={current.visible ? 'box-none' : 'none'}
-      accessibilityElementsHidden={!current.visible}
-      accessibilityViewIsModal={current.visible}
-      importantForAccessibility={current.visible ? 'auto' : 'no-hide-descendants'}
+      pointerEvents={isInteractive ? 'box-none' : 'none'}
+      accessibilityElementsHidden={!isInteractive}
+      accessibilityViewIsModal={isInteractive}
+      importantForAccessibility={isInteractive ? 'auto' : 'no-hide-descendants'}
       style={[localStyles.host, current.visible ? null : localStyles.hiddenHost]}
       testID="quotes-symbol-action-sheet-host"
     >
       <Reanimated.View
-        pointerEvents={current.visible ? 'box-none' : 'none'}
+        pointerEvents={isInteractive ? 'box-none' : 'none'}
         style={[localStyles.animatedHost, hostStyle]}
       >
         {/* Sharp (zero background blur) dismiss scrim: tapping outside closes the sheet. */}
-        <Reanimated.View style={[StyleSheet.absoluteFillObject, backdropStyle]}>
+        <Reanimated.View
+          pointerEvents={isInteractive ? 'auto' : 'none'}
+          style={[StyleSheet.absoluteFillObject, backdropStyle]}
+        >
           <FastPressable
             accessibilityLabel="Close symbol actions"
             activateOnPressIn
@@ -1304,7 +1387,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
 
         {/* Floating Liquid Glass sheet (no Cancel button below). */}
         <Reanimated.View
-          pointerEvents={current.visible ? 'box-none' : 'none'}
+          pointerEvents={isInteractive ? 'box-none' : 'none'}
           style={[
             localStyles.sheetPosition,
             {

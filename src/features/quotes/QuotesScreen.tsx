@@ -223,6 +223,7 @@ import {
 
 // Runs a job later, when the app is not busy.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -3188,6 +3189,14 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     () => quotesAddSymbolHostController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
+
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      writeVisibilityNow(quotesAddSymbolHostController.getSnapshot().visible);
+    }
+  }), [writeVisibilityNow]);
 
   // Close: hide the keyboard and the layer.
   const handleClose = useCallback(() => {

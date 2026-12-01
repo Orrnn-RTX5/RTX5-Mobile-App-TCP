@@ -407,3 +407,113 @@ test('iOS chart vertical movement is never blocked by passive browse touches or 
   assert.ok(logicalRange.from < logicalAtLift.from, '2D diagonal glide must smoothly coast horizontally in lockstep');
   assert.equal(autoScaleCalls.length, 1, 'kinetic glide frames must not re-invoke setAutoScale(false)');
 });
+
+test('iOS sudden full-screen touch and scroll freeze vectors are eliminated across overlays, stack gestures, scroll locks, and Fabric modals', () => {
+  const actionSheetSource = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
+  const quotesSheetSource = readSource('src/features/quotes/QuotesSymbolActionSheet.tsx');
+  const tabsLayoutSource = readSource('app/(tabs)/_layout.tsx');
+  const rootLayoutSource = readSource('app/_layout.tsx');
+  const slideLayerSource = readSource('src/ui/components/IosRetainedSlideLayer.tsx');
+  const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
+  const tradeRowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
+  const pendingOrderSource = readSource('src/features/trade/PendingOrderScreen.tsx');
+  const chartPropsSource = readSource('src/features/settings/ChartPropertiesScreen.tsx');
+  const calFilterSource = readSource('src/features/settings/EconomicCalendarScreen/EconomicEventFiltersSheet.tsx');
+  const radialMenuSource = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+  const guestHostSource = readSource('src/features/auth/GuestFlowHost.tsx');
+  const otaModalSource = readSource('src/ui/components/OtaUpdateModal.tsx');
+  const oneClickDisableSource = readSource('src/features/trade/OneClickDisableModal.tsx');
+  const oneClickDisclaimerSource = readSource('src/features/chart/components/OneClickRiskDisclaimerOverlay.tsx');
+  const textLevelSource = readSource('src/features/chart/drawingTools/TextLevelEditOverlay.tsx');
+  const chartTradeControlsSource = readSource('src/features/chart/components/ChartTradeControls.tsx');
+  const certDialogSource = readSource('src/features/settings/CertificationDialog.tsx');
+  const chartConnBadgeSource = readSource('src/ui/components/ChartConnectionBadge.tsx');
+  const specModalSource = readSource('src/features/specification/SymbolSpecificationModal.tsx');
+  const chartColorsSource = readSource('src/features/chart/ChartColorsScreen.tsx');
+  const configBodySource = readSource('src/features/chart/IndicatorConfigScreen/ConfigBody.tsx');
+  const indicatorLevelSource = readSource('src/features/chart/IndicatorLevelScreen.tsx');
+  const objectsScreenSource = readSource('src/features/chart/ObjectsScreen/ObjectsScreen.tsx');
+
+  // 1. ActionSheet (zIndex: 9999): standard close releases touches immediately, finalizes even on
+  // interrupted animations (`finished === false`), has bounded exit & retained-adoption watchdogs,
+  // and sweeps native pointerEvents on resume.
+  assert.match(actionSheetSource, /standardExitFailsafeTimerRef/);
+  assert.match(actionSheetSource, /retainedAdoptionWatchdogRef/);
+  assert.match(actionSheetSource, /const finalizeStandardExit = \(\) => \{/);
+  assert.match(actionSheetSource, /standardExitFailsafeTimerRef\.current = setTimeout\(finalizeStandardExit, 360\)/);
+  assert.match(actionSheetSource, /onComplete: \(\) => \{[\s\S]*finalizeStandardExit\(\)/);
+
+  // 2. QuotesSymbolActionSheet (zIndex: 10000) & tabs layout route cleanup: lifecycle suspend/resume,
+  // immediate non-blocking pointerEvents while closing, revision-gated entry animation, complete
+  // drag-cancel recovery in `.onFinalize`, and route-change hide calls.
+  assert.match(quotesSheetSource, /registerInteractionLifecycleHandler/);
+  assert.match(quotesSheetSource, /const isInteractive = current\.visible && !isClosing;/);
+  assert.match(quotesSheetSource, /if \(openedRevisionRef\.current === current\.revision\)/);
+  assert.match(quotesSheetSource, /if \(sheetTranslateY\.value >= QUOTES_IOS_DRAG_DISMISS_DISTANCE_PX\)[\s\S]*runOnJS\(completeDragDismissFromUI\)\(0\)/);
+  assert.match(quotesSheetSource, /backdropOpacity\.value = withTiming\(1, \{ duration: 160 \}\)/);
+  assert.match(tabsLayoutSource, /hideQuotesSymbolActionSheet\(\);/);
+  assert.match(tabsLayoutSource, /hideQuotesAddSymbolHost\(\);/);
+
+  // 3. IosRetainedSlideLayer: left-edge hitSlop avoids hijacking child scrolls/sliders, active-after-swipeBack
+  // safety snapback prevents invisible off-screen touch locks, and lifecycle reset cancels mid-drag state.
+  assert.match(slideLayerSource, /\.hitSlop\(\{ left: 0, width: IOS_SWIPE_BACK_EDGE_WIDTH_PX \}\)/);
+  assert.match(slideLayerSource, /triggerSwipeBackFromUI/);
+  assert.match(slideLayerSource, /if \(activeRef\.current\) \{[\s\S]*translateX\.value = withTiming\(0/);
+  assert.match(slideLayerSource, /registerInteractionLifecycleHandler/);
+
+  // 4. Root Stack: `(tabs)` disables pop gestures and `fullScreenGestureEnabled` is always false on iOS
+  // to avoid the react-native-screens RNSPanGestureRecognizer cancel transition leak.
+  assert.match(rootLayoutSource, /const TABS_SCREEN_OPTIONS = \{[\s\S]*gestureEnabled: false,[\s\S]*fullScreenGestureEnabled: false/);
+  assert.doesNotMatch(rootLayoutSource, /fullScreenGestureEnabled:\s*(?:true|isIosNativeStack)/);
+
+  // 5. Native scroll locks & retained overlays recover cleanly on iOS suspend/resume and dropped touches.
+  assert.match(tradeScreenSource, /rowSwipeUnlockWatchdogRef/);
+  assert.match(tradeScreenSource, /registerInteractionLifecycleHandler/);
+  assert.match(tradeRowSource, /onShouldBlockNativeResponder: \(\) => swipeActiveRef\.current/);
+  assert.match(tradeRowSource, /onPanResponderReject:/);
+  assert.match(tradeRowSource, /armIosSwipeInactivityWatchdog/);
+  assert.match(pendingOrderSource, /const resetSliderDrag = useCallback/);
+  assert.match(pendingOrderSource, /registerInteractionLifecycleHandler/);
+  assert.match(pendingOrderSource, /onResponderReject=\{resetSliderDrag\}/);
+  assert.match(chartPropsSource, /scrollLockWatchdogRef/);
+  assert.match(chartPropsSource, /registerInteractionLifecycleHandler/);
+  assert.match(calFilterSource, /hostRef\.current\?\.setNativeProps\(\{ pointerEvents: 'none', accessibilityElementsHidden: true \}\)/);
+  assert.match(calFilterSource, /registerInteractionLifecycleHandler/);
+  assert.match(radialMenuSource, /registerInteractionLifecycleHandler/);
+
+  for (const hostPath of [
+    'src/features/chart/ChartSettingsHost.tsx',
+    'src/features/chart/ChartConfigDestinationHost.tsx',
+    'src/features/trade/TradePositionActionHost.tsx',
+    'src/features/history/HistoryFilterHost.tsx',
+    'src/features/settings/AboutDetailDestinationHost.tsx',
+    'src/features/quotes/QuotesScreen.tsx',
+    'src/features/chart/components/ChartTimeframePickerSheet.tsx',
+  ]) {
+    assert.match(readSource(hostPath), /registerInteractionLifecycleHandler/, `${hostPath} must re-sync native visibility on lifecycle resume`);
+  }
+
+  // 6. iOS Fabric <Modal> hardening: conditional mounting (no hidden root/screen modals) + instant iOS presentation.
+  assert.match(guestHostSource, /\{guestModalOpen \? \(\s*<Modal/);
+  assert.match(chartColorsSource, /\{activeKey \? \(\s*<Modal/);
+  assert.match(configBodySource, /\{numberEdit !== null \? \(\s*<Modal/);
+  assert.match(indicatorLevelSource, /\{edit !== null \? \(\s*<Modal/);
+  assert.match(objectsScreenSource, /\{renameDrawing \? \(\s*<Modal/);
+
+  for (const [label, src] of [
+    ['OtaUpdateModal', otaModalSource],
+    ['OneClickDisableModal', oneClickDisableSource],
+    ['OneClickRiskDisclaimerOverlay', oneClickDisclaimerSource],
+    ['TextLevelEditOverlay', textLevelSource],
+    ['CertificationDialog', certDialogSource],
+    ['ChartConnectionBadge', chartConnBadgeSource],
+    ['ChartPropertiesScreen', chartPropsSource],
+    ['ConfigBody', configBodySource],
+    ['IndicatorLevelScreen', indicatorLevelSource],
+    ['ObjectsScreen', objectsScreenSource],
+  ] as const) {
+    assert.match(src, /animationType=\{Platform\.OS === 'ios' \? 'none' : 'fade'\}/, `${label} must use animationType="none" on iOS`);
+  }
+  assert.match(chartTradeControlsSource, /animationType=\{isIos \? 'none' : 'fade'\}/);
+  assert.match(specModalSource, /animationType=\{Platform\.OS === 'ios' \? 'none' : 'slide'\}/);
+});

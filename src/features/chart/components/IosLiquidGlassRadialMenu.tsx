@@ -1,0 +1,1315 @@
+// =============================================================================
+// FILE: src/features/chart/components/IosLiquidGlassRadialMenu.tsx
+//
+// Strictly iOS-only interactive Apple Liquid Glass Chart Tap Radial Menu.
+// Matches `IosLiquidGlassTabBar.tsx` pixel-for-pixel in both Dark and Light mode:
+//   - z0: Single bare built-in iOS 26 hardware `UIGlassEffect` platter (`GlassView`
+//     with `glassEffectStyle="regular"`, explicit `colorScheme`, `borderCurve:
+//     'continuous'`, ZERO dark shadow smudge, ZERO double border, ZERO milky/dark
+//     tint overlays). Attaches only after `layer` has committed `opacity: 1` and
+//     the 165ms scale/rotate entrance has landed at exact 1:1 native geometry so
+//     UIKit NEVER drops or distorts `UIGlassEffect`. On iOS 16–18 (and during the
+//     165ms entrance), uses the exact same crystal-clear `<BlurView>` (`48`/`56`)
+//     + hairline border + neutral body wash as `IosLiquidGlassTabBar.tsx`.
+//   - z1: Unified, always-mounted 120Hz radial Liquid Glass capsule & lifted
+//     watch-crystal droplet — identical to `IosLiquidGlassTabBar.tsx` (clean
+//     inset tint at rest, 100% transparent crystal interior with single 0.75pt
+//     `lensEdgeBorder` while gliding 360° smoothly without lifting your finger).
+//   - z2: All 15 radial slots (9 timeframes + 6 chart tools) rendered ABOVE the
+//     droplet with 120Hz UI-thread optical proximity magnification + dual-layer
+//     instant active trading-blue highlight + smooth iOS Taptic Engine haptics.
+//   - Stay-open UX: interacting inside the radial menu keeps it visible on the
+//     chart; tapping outside the circular radial menu dismisses it.
+// =============================================================================
+
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AccessibilityInfo,
+  PanResponder,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type PanResponderGestureState,
+} from 'react-native';
+import Animated, {
+  cancelAnimation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import { createIphoneMenubarHapticsController } from '../../../ui/navigation/iosLiquidGlassHaptics';
+import { loadNativeIosGlassRuntime } from '../../../ui/navigation/iosLiquidGlassRuntime';
+import { GDark, GLight } from '../../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
+import {
+  IOS_RADIAL_ARC_DIVIDER_ANGLES,
+  IOS_RADIAL_DIVIDER_TICK_HEIGHT,
+  IOS_RADIAL_DIVIDER_TICK_WIDTH,
+  IOS_RADIAL_LENS_HEIGHT,
+  IOS_RADIAL_LENS_WIDTH,
+  IOS_RADIAL_NATIVE_GLASS_SETTLE_MS,
+  IOS_RADIAL_RESTING_PILL_HEIGHT,
+  IOS_RADIAL_RESTING_PILL_WIDTH,
+  IOS_RADIAL_SLOT_COUNT,
+  buildIosRadialGlassPalette,
+  computePolarFromCenter,
+  computeRadialDividerTickLayout,
+  computeRadialLiquidJellyScale,
+  resolveIosRadialGlassMode,
+  resolveRadialSlotIndex,
+  resolveRadialTouchZone,
+  shortestAngleDelta,
+  unwrapRadialAngle,
+} from './iosRadialGlassModel';
+
+// Timing & spring physics copied directly from `IosLiquidGlassTabBar.tsx`.
+const HOLD_LENS_DELAY_MS = 85;
+const SCRUB_START_DISTANCE_PX = 3;
+
+const PILL_SETTLE_SPRING = {
+  damping: 22,
+  stiffness: 320,
+  mass: 0.68,
+};
+
+const DRAG_FOLLOW_SPRING = {
+  damping: 24,
+  stiffness: 520,
+  mass: 0.42,
+};
+
+const LENS_INFLATE_SPRING = {
+  damping: 19,
+  stiffness: 310,
+  mass: 0.60,
+};
+
+const RESTING_SCALE_X = IOS_RADIAL_RESTING_PILL_WIDTH / IOS_RADIAL_LENS_WIDTH;
+const RESTING_SCALE_Y = IOS_RADIAL_RESTING_PILL_HEIGHT / IOS_RADIAL_LENS_HEIGHT;
+
+export type IosRadialTimeframeSlotInput = Readonly<{
+  key: string;
+  angle: number;
+  width: number;
+}>;
+
+export type IosRadialActionSlotInput = Readonly<{
+  key: string;
+  angle: number;
+  boxSize?: number;
+  accessibilityLabel: string;
+  render: (color: string) => React.ReactNode;
+  onPress: () => void;
+}>;
+
+export type IosLiquidGlassRadialMenuProps = Readonly<{
+  size: number;
+  ringWidth: number;
+  visible: boolean;
+  anchorKey: string;
+  splitPaneScale: number;
+  activeTimeframe: string;
+  mutedColor: string;
+  isDark: boolean;
+  timeframeItems: readonly IosRadialTimeframeSlotInput[];
+  actionItems: readonly IosRadialActionSlotInput[];
+  timeframeMenuLabel: string;
+  onSelectTimeframe: (timeframe: string) => void;
+  onSelectAction: (onPress: () => void) => void;
+  onOutsideTap: () => void;
+}>;
+
+type UnifiedRadialSlot =
+  | Readonly<{
+      kind: 'timeframe';
+      slotIndex: number;
+      key: string;
+      angle: number;
+      width: number;
+      label: string;
+    }>
+  | Readonly<{
+      kind: 'action';
+      slotIndex: number;
+      key: string;
+      angle: number;
+      boxSize: number;
+      label: string;
+      render: (color: string) => React.ReactNode;
+      onPress: () => void;
+    }>;
+
+// Computes upright tangential rotation for timeframe labels around the dial.
+function getUprightRadialTextRotation(angleFromTop: number): string {
+  let rotation = angleFromTop <= 180 ? angleFromTop : angleFromTop - 360;
+  if (rotation > 90) rotation -= 180;
+  if (rotation < -90) rotation += 180;
+  return `${rotation}deg`;
+}
+
+// Computes exact top-left corner so an item of (width, height) sits centered on the ring.
+function getRadialSlotPosition(
+  angleFromTop: number,
+  radius: number,
+  menuSize: number,
+  itemWidth: number,
+  itemHeight: number,
+) {
+  const rad = ((angleFromTop - 90) * Math.PI) / 180;
+  const center = menuSize / 2;
+  return {
+    left: center + Math.cos(rad) * radius - itemWidth / 2,
+    top: center + Math.sin(rad) * radius - itemHeight / 2,
+  };
+}
+
+// 120Hz UI-thread optical proximity magnifier + dual-layer active blue highlight
+// for each of the 15 radial items (exact radial mirror of `TabSlotMagnifier` + `FastTabVisualItem`).
+const RadialSlotView = memo(function RadialSlotView({
+  slot,
+  menuSize,
+  trackRadius,
+  mutedColor,
+  activeColor,
+  isDark,
+  lensAngleDeg,
+  lensProgress,
+  highlightedSlotShared,
+}: {
+  slot: UnifiedRadialSlot;
+  menuSize: number;
+  trackRadius: number;
+  mutedColor: string;
+  activeColor: string;
+  isDark: boolean;
+  lensAngleDeg: SharedValue<number>;
+  lensProgress: SharedValue<number>;
+  highlightedSlotShared: SharedValue<number>;
+}) {
+  const itemWidth = slot.kind === 'timeframe' ? slot.width : slot.boxSize;
+  const itemHeight = slot.kind === 'timeframe' ? 30 : slot.boxSize;
+  const pos = getRadialSlotPosition(slot.angle, trackRadius, menuSize, itemWidth, itemHeight);
+  const rad = ((slot.angle - 90) * Math.PI) / 180;
+  const cosAngle = Math.cos(rad);
+  const sinAngle = Math.sin(rad);
+  const baseRotation = slot.kind === 'timeframe' ? getUprightRadialTextRotation(slot.angle) : '0deg';
+  const slotAngle = slot.angle;
+  const slotIndex = slot.slotIndex;
+
+  // Smooth 120Hz proximity optical magnification directly above the gliding watch-crystal droplet.
+  const magnifierStyle = useAnimatedStyle(() => {
+    const p = lensProgress.value;
+    if (p <= 0.01) {
+      return {
+        transform: [
+          { translateX: 0 },
+          { translateY: 0 },
+          { rotate: baseRotation },
+          { scale: 1 },
+        ],
+      };
+    }
+
+    const wrappedDiff = (((lensAngleDeg.value - slotAngle) % 360) + 540) % 360 - 180;
+    const distDeg = Math.abs(wrappedDiff);
+    const rawProx = Math.max(0, 1 - distDeg / 26);
+    const smoothProx = rawProx * rawProx * (3 - 2 * rawProx);
+    const lift = 1.8 * p * smoothProx;
+
+    return {
+      transform: [
+        { translateX: cosAngle * lift },
+        { translateY: sinAngle * lift },
+        { rotate: baseRotation },
+        { scale: 1 + 0.18 * p * smoothProx },
+      ],
+    };
+  });
+
+  // Zero-render 120Hz dual-layer active blue highlight directly under the moving glass droplet.
+  const inactiveOpacityStyle = useAnimatedStyle(() => ({
+    opacity: highlightedSlotShared.value === slotIndex ? 0 : 1,
+  }));
+  const activeOpacityStyle = useAnimatedStyle(() => ({
+    opacity: highlightedSlotShared.value === slotIndex ? 1 : 0,
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.slotWrap,
+        {
+          left: pos.left,
+          top: pos.top,
+          width: itemWidth,
+          height: itemHeight,
+        },
+        magnifierStyle,
+      ]}
+    >
+      {/* Inactive layer */}
+      <Animated.View style={[styles.slotLayer, inactiveOpacityStyle]}>
+        {slot.kind === 'timeframe' ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.timeframeText,
+              isDark ? styles.timeframeTextDark : styles.timeframeTextLight,
+              { color: mutedColor },
+            ]}
+          >
+            {slot.key}
+          </Text>
+        ) : (
+          slot.render(mutedColor)
+        )}
+      </Animated.View>
+
+      {/* Active / hovered layer (crisp iOS trading blue matching the Liquid Glass menubar) */}
+      <Animated.View style={[styles.slotLayer, activeOpacityStyle]}>
+        {slot.kind === 'timeframe' ? (
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.timeframeText,
+              styles.timeframeTextActive,
+              { color: activeColor },
+            ]}
+          >
+            {slot.key}
+          </Text>
+        ) : (
+          slot.render(activeColor)
+        )}
+      </Animated.View>
+    </Animated.View>
+  );
+});
+
+const styles = StyleSheet.create({
+  root: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  glassClip: {
+    ...StyleSheet.absoluteFillObject,
+    overflow: 'hidden',
+  },
+  innerRingHairline: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'transparent',
+  },
+  centerReadoutPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 13,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 124,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerReadoutText: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.2,
+    textAlign: 'center',
+  },
+  dividerTick: {
+    position: 'absolute',
+    width: IOS_RADIAL_DIVIDER_TICK_WIDTH,
+    height: IOS_RADIAL_DIVIDER_TICK_HEIGHT,
+    borderRadius: IOS_RADIAL_DIVIDER_TICK_WIDTH / 2,
+  },
+  lensContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: IOS_RADIAL_LENS_WIDTH,
+    height: IOS_RADIAL_LENS_HEIGHT,
+    borderRadius: IOS_RADIAL_LENS_HEIGHT / 2,
+    borderCurve: 'continuous',
+    overflow: 'visible',
+    zIndex: 10,
+  },
+  restingPillFill: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: IOS_RADIAL_LENS_HEIGHT / 2,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  dropletShell: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: IOS_RADIAL_LENS_HEIGHT / 2,
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+    backgroundColor: 'transparent',
+  },
+  slotsHost: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 20,
+    overflow: 'visible',
+  },
+  slotWrap: {
+    position: 'absolute',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotLayer: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeframeText: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: 14,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: 0,
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  timeframeTextDark: {
+    opacity: 0.86,
+  },
+  timeframeTextLight: {
+    opacity: 0.78,
+  },
+  timeframeTextActive: {
+    fontWeight: FONT_WEIGHT.semibold,
+    opacity: 1,
+  },
+});
+
+export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
+  size,
+  ringWidth,
+  visible,
+  anchorKey,
+  splitPaneScale,
+  activeTimeframe,
+  mutedColor,
+  isDark,
+  timeframeItems,
+  actionItems,
+  timeframeMenuLabel,
+  onSelectTimeframe,
+  onSelectAction,
+  onOutsideTap,
+}: IosLiquidGlassRadialMenuProps) {
+  const isIOS = Platform.OS === 'ios';
+
+  // Hardware-native iOS 26 Liquid Glass runtime (100% OTA-safe).
+  const nativeIosGlass = useMemo(
+    () => (isIOS ? loadNativeIosGlassRuntime(Platform.OS) : null),
+    [isIOS],
+  );
+
+  // Strictly iOS-only smooth Taptic Engine controller matching the menubar.
+  const hapticsRef = useRef<ReturnType<typeof createIphoneMenubarHapticsController> | null>(null);
+  if (isIOS && hapticsRef.current === null) {
+    hapticsRef.current = createIphoneMenubarHapticsController({
+      platform: Platform as {
+        OS?: string;
+        isPad?: boolean;
+        isTV?: boolean;
+        isVision?: boolean;
+        isMacCatalyst?: boolean;
+        constants?: { interfaceIdiom?: string; isMacCatalyst?: boolean };
+      },
+    });
+  }
+
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [reduceTransparency, setReduceTransparency] = useState(false);
+  const [scrubReadoutLabel, setScrubReadoutLabel] = useState<string>('');
+  // Mount native UIKit `GlassView` strictly AFTER `layer` commits `opacity: 1` and the 165ms
+  // scale/rotate entrance reaches exact 1:1 geometry so iOS 26 never drops or distorts `UIGlassEffect`.
+  const [nativeGlassReady, setNativeGlassReady] = useState(false);
+
+  useEffect(() => {
+    if (!isIOS || !visible || !nativeIosGlass) {
+      setNativeGlassReady(false);
+      return undefined;
+    }
+
+    setNativeGlassReady(false);
+    const delayMs = reduceMotion ? 16 : IOS_RADIAL_NATIVE_GLASS_SETTLE_MS;
+    const timer = setTimeout(() => {
+      setNativeGlassReady(true);
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [anchorKey, isIOS, nativeIosGlass, reduceMotion, visible]);
+
+  useEffect(() => {
+    if (!isIOS) return undefined;
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    AccessibilityInfo.isReduceTransparencyEnabled?.()
+      .then((enabled) => {
+        if (mounted) setReduceTransparency(Boolean(enabled));
+      })
+      .catch(() => {});
+
+    const motionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      setReduceMotion(Boolean(enabled));
+    });
+    const transparencySub = AccessibilityInfo.addEventListener(
+      'reduceTransparencyChanged',
+      (enabled) => {
+        setReduceTransparency(Boolean(enabled));
+      },
+    );
+    return () => {
+      mounted = false;
+      motionSub.remove();
+      transparencySub.remove();
+    };
+  }, [isIOS]);
+
+  const palette = useMemo(() => buildIosRadialGlassPalette(isDark), [isDark]);
+  const activeColor = isDark ? GDark.trading.buy.primary : GLight.trading.buy.primary;
+
+  // Unified 15-slot clockwise lookup indexed directly by `slotIndex = Math.round(angle / 24) % 15`.
+  const unifiedSlots = useMemo<UnifiedRadialSlot[]>(() => {
+    const slots: UnifiedRadialSlot[] = [];
+    for (const item of timeframeItems) {
+      slots.push({
+        kind: 'timeframe',
+        slotIndex: resolveRadialSlotIndex(item.angle, IOS_RADIAL_SLOT_COUNT),
+        key: item.key,
+        angle: item.angle,
+        width: item.width,
+        label: item.key,
+      });
+    }
+    for (const item of actionItems) {
+      slots.push({
+        kind: 'action',
+        slotIndex: resolveRadialSlotIndex(item.angle, IOS_RADIAL_SLOT_COUNT),
+        key: item.key,
+        angle: item.angle,
+        boxSize: item.boxSize ?? 30,
+        label: item.accessibilityLabel,
+        render: item.render,
+        onPress: item.onPress,
+      });
+    }
+    slots.sort((a, b) => a.slotIndex - b.slotIndex);
+    return slots;
+  }, [actionItems, timeframeItems]);
+
+  const slotByIndexRef = useRef<Map<number, UnifiedRadialSlot>>(new Map());
+  slotByIndexRef.current = useMemo(() => {
+    const map = new Map<number, UnifiedRadialSlot>();
+    for (const slot of unifiedSlots) {
+      map.set(slot.slotIndex, slot);
+    }
+    return map;
+  }, [unifiedSlots]);
+
+  const normalizedActiveTf = String(activeTimeframe ?? '').toUpperCase();
+  const activeTimeframeSlot = useMemo(
+    () =>
+      unifiedSlots.find((s) => s.kind === 'timeframe' && s.key === normalizedActiveTf)
+      ?? unifiedSlots[0],
+    [normalizedActiveTf, unifiedSlots],
+  );
+  const activeSlotIndex = activeTimeframeSlot?.slotIndex ?? 0;
+  const activeSlotAngle = activeTimeframeSlot?.angle ?? 0;
+
+  const trackRadius = size / 2 - ringWidth / 2;
+  const center = size / 2;
+  const outerRadius = size / 2;
+  const innerDiameter = size - ringWidth * 2;
+  const innerRadius = innerDiameter / 2;
+
+  // Measured window-space center of the radial dial for rock-solid polar tracking even when
+  // the finger glides slightly outside the 224x224 bounds during continuous radial scrubbing.
+  const dialRef = useRef<View>(null);
+  const dialCenterPageRef = useRef<{ x: number; y: number } | null>(null);
+  const measureDialCenter = useCallback(() => {
+    dialRef.current?.measureInWindow?.((x, y, width, height) => {
+      if (
+        typeof x === 'number' && Number.isFinite(x) &&
+        typeof y === 'number' && Number.isFinite(y) &&
+        typeof width === 'number' && width > 0 &&
+        typeof height === 'number' && height > 0
+      ) {
+        dialCenterPageRef.current = { x: x + width / 2, y: y + height / 2 };
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    dialCenterPageRef.current = null;
+    if (!visible) return undefined;
+    measureDialCenter();
+    const rafId = requestAnimationFrame(() => {
+      measureDialCenter();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [anchorKey, measureDialCenter, splitPaneScale, visible]);
+
+  // Live refs read synchronously inside PanResponder callbacks.
+  const geometryRef = useRef({
+    size,
+    trackRadius,
+    splitPaneScale,
+    reduceMotion,
+    activeSlotIndex,
+    activeSlotAngle,
+  });
+  geometryRef.current = {
+    size,
+    trackRadius,
+    splitPaneScale,
+    reduceMotion,
+    activeSlotIndex,
+    activeSlotAngle,
+  };
+
+  const callbacksRef = useRef({
+    onSelectTimeframe,
+    onSelectAction,
+    onOutsideTap,
+  });
+  callbacksRef.current = {
+    onSelectTimeframe,
+    onSelectAction,
+    onOutsideTap,
+  };
+
+  // UI-thread 120Hz Reanimated shared values driving the radial glass droplet & magnifiers.
+  const lensAngleDeg = useSharedValue(activeSlotAngle);
+  const lensProgress = useSharedValue(0);
+  const stretchTangent = useSharedValue(1);
+  const squishRadial = useSharedValue(1);
+  const highlightedSlotShared = useSharedValue(activeSlotIndex);
+
+  const unwrappedAngleRef = useRef(activeSlotAngle);
+  const isTouchingRef = useRef(false);
+  const isScrubbingRef = useRef(false);
+  const dismissedOnGrantRef = useRef(false);
+  const lastHoveredSlotRef = useRef<number | null>(null);
+  const lastRawAngleRef = useRef(activeSlotAngle);
+  const lastMoveAtMsRef = useRef(0);
+  const lastJellySpringAtRef = useRef(0);
+  const cumulativeArcPxRef = useRef(0);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wasVisibleRef = useRef(false);
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
+  const updateScrubLabel = useCallback((slotIndex: number | null) => {
+    if (slotIndex === null) {
+      setScrubReadoutLabel('');
+      return;
+    }
+    const slot = slotByIndexRef.current.get(slotIndex);
+    setScrubReadoutLabel(slot?.label ?? '');
+  }, []);
+
+  // Keep resting glass pill synchronized with the active timeframe on open and updates.
+  useEffect(() => {
+    const justOpened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+
+    if (!visible) {
+      clearHoldTimer();
+      isTouchingRef.current = false;
+      isScrubbingRef.current = false;
+      lastHoveredSlotRef.current = null;
+      setScrubReadoutLabel('');
+      hapticsRef.current?.reset();
+      cancelAnimation(lensAngleDeg);
+      cancelAnimation(lensProgress);
+      cancelAnimation(stretchTangent);
+      cancelAnimation(squishRadial);
+      unwrappedAngleRef.current = activeSlotAngle;
+      lensAngleDeg.value = activeSlotAngle;
+      lensProgress.value = 0;
+      stretchTangent.value = 1;
+      squishRadial.value = 1;
+      highlightedSlotShared.value = activeSlotIndex;
+      return;
+    }
+
+    if (isTouchingRef.current || isScrubbingRef.current) {
+      return;
+    }
+
+    highlightedSlotShared.value = activeSlotIndex;
+    if (justOpened || reduceMotion) {
+      unwrappedAngleRef.current = activeSlotAngle;
+      lensAngleDeg.value = activeSlotAngle;
+      lensProgress.value = 0;
+      stretchTangent.value = 1;
+      squishRadial.value = 1;
+    } else {
+      const nextAngle = unwrapRadialAngle(unwrappedAngleRef.current, activeSlotAngle);
+      unwrappedAngleRef.current = nextAngle;
+      lensAngleDeg.value = withSpring(nextAngle, PILL_SETTLE_SPRING);
+    }
+  }, [
+    activeSlotAngle,
+    activeSlotIndex,
+    clearHoldTimer,
+    highlightedSlotShared,
+    lensAngleDeg,
+    lensProgress,
+    reduceMotion,
+    squishRadial,
+    stretchTangent,
+    visible,
+  ]);
+
+  useEffect(
+    () => () => {
+      clearHoldTimer();
+      hapticsRef.current?.reset();
+    },
+    [clearHoldTimer],
+  );
+
+  // Cleanly settle if iOS interrupts an active scrub (Face ID, Control Center, backgrounding).
+  useEffect(() => {
+    if (!isIOS) return undefined;
+    return registerInteractionLifecycleHandler((phase) => {
+      if (phase !== 'suspend') return;
+      clearHoldTimer();
+      const wasActive = isTouchingRef.current || isScrubbingRef.current;
+      isTouchingRef.current = false;
+      isScrubbingRef.current = false;
+      lastHoveredSlotRef.current = null;
+      setScrubReadoutLabel('');
+      hapticsRef.current?.reset();
+      if (!wasActive) return;
+      const { activeSlotIndex: restIdx, activeSlotAngle: restAngle } = geometryRef.current;
+      cancelAnimation(lensAngleDeg);
+      cancelAnimation(lensProgress);
+      cancelAnimation(stretchTangent);
+      cancelAnimation(squishRadial);
+      unwrappedAngleRef.current = restAngle;
+      lensAngleDeg.value = restAngle;
+      lensProgress.value = 0;
+      stretchTangent.value = 1;
+      squishRadial.value = 1;
+      highlightedSlotShared.value = restIdx;
+    });
+  }, [
+    clearHoldTimer,
+    highlightedSlotShared,
+    isIOS,
+    lensAngleDeg,
+    lensProgress,
+    squishRadial,
+    stretchTangent,
+  ]);
+
+  // Capture-phase iOS radial `PanResponder`:
+  // - Tap outside the circular dial -> immediately calls `onOutsideTap()` to dismiss.
+  // - Touch & hold or slide radially around the ring without removing finger -> inflates
+  //   the Liquid Glass watch-crystal droplet at 120Hz, magnifies & highlights every slot
+  //   under the lens, fires smooth Taptic rolling ticks + slot detents, and shows a live
+  //   center readout while scrubbing.
+  // - Release on a timeframe -> glides & settles the glass pill onto that timeframe and
+  //   switches the chart timeframe WITHOUT hiding the radial menu!
+  // - Release in the center -> settles smoothly back to active timeframe and keeps menu open!
+  const radialPanResponder = useMemo(() => {
+    const resolveDeltaFromCenter = (
+      evt: GestureResponderEvent,
+      gestureState?: PanResponderGestureState,
+    ): { dx: number; dy: number } => {
+      const { size: dialSize, splitPaneScale: scale } = geometryRef.current;
+      const pageX = evt.nativeEvent?.pageX;
+      const pageY = evt.nativeEvent?.pageY;
+      const measuredCenter = dialCenterPageRef.current;
+
+      if (
+        measuredCenter &&
+        typeof pageX === 'number' && Number.isFinite(pageX) &&
+        typeof pageY === 'number' && Number.isFinite(pageY)
+      ) {
+        return {
+          dx: (pageX - measuredCenter.x) / scale,
+          dy: (pageY - measuredCenter.y) / scale,
+        };
+      }
+
+      if (
+        measuredCenter &&
+        gestureState &&
+        Number.isFinite(gestureState.moveX) && gestureState.moveX > 0 &&
+        Number.isFinite(gestureState.moveY) && gestureState.moveY > 0
+      ) {
+        return {
+          dx: (gestureState.moveX - measuredCenter.x) / scale,
+          dy: (gestureState.moveY - measuredCenter.y) / scale,
+        };
+      }
+
+      const locationX = evt.nativeEvent?.locationX;
+      const locationY = evt.nativeEvent?.locationY;
+      if (
+        typeof locationX === 'number' && Number.isFinite(locationX) &&
+        typeof locationY === 'number' && Number.isFinite(locationY)
+      ) {
+        return {
+          dx: locationX - dialSize / 2,
+          dy: locationY - dialSize / 2,
+        };
+      }
+
+      return { dx: 0, dy: 0 };
+    };
+
+    const beginLensInflation = () => {
+      const { reduceMotion: reduced } = geometryRef.current;
+      cancelAnimation(lensProgress);
+      lensProgress.value = reduced
+        ? withTiming(1, { duration: 75 })
+        : withSpring(1, LENS_INFLATE_SPRING);
+    };
+
+    const glideLensToAngle = (rawAngleDeg: number, angularVelocityDegPerSec: number) => {
+      const { trackRadius: radius, reduceMotion: reduced } = geometryRef.current;
+      const nextUnwrapped = unwrapRadialAngle(unwrappedAngleRef.current, rawAngleDeg);
+      unwrappedAngleRef.current = nextUnwrapped;
+
+      if (reduced) {
+        lensAngleDeg.value = nextUnwrapped;
+        return;
+      }
+
+      lensAngleDeg.value = withSpring(nextUnwrapped, DRAG_FOLLOW_SPRING);
+
+      // Coalesce secondary tangential jelly springs (~32ms) matching `IosLiquidGlassTabBar.tsx`.
+      const nowMs = Date.now();
+      if (nowMs - lastJellySpringAtRef.current >= 32) {
+        lastJellySpringAtRef.current = nowMs;
+        const jelly = computeRadialLiquidJellyScale(angularVelocityDegPerSec, radius);
+        stretchTangent.value = withSpring(jelly.stretchTangent, { damping: 18, stiffness: 320, mass: 0.45 });
+        squishRadial.value = withSpring(jelly.squishRadial, { damping: 18, stiffness: 320, mass: 0.45 });
+      }
+    };
+
+    const settleToRestAngle = (targetAngleDeg: number, targetSlotIndex: number, pulse: boolean) => {
+      const { reduceMotion: reduced } = geometryRef.current;
+      const snappedAngle = unwrapRadialAngle(unwrappedAngleRef.current, targetAngleDeg);
+      unwrappedAngleRef.current = snappedAngle;
+      highlightedSlotShared.value = targetSlotIndex;
+
+      if (reduced) {
+        lensAngleDeg.value = snappedAngle;
+        lensProgress.value = 0;
+        stretchTangent.value = 1;
+        squishRadial.value = 1;
+        return;
+      }
+
+      lensAngleDeg.value = withSpring(snappedAngle, PILL_SETTLE_SPRING);
+      if (pulse) {
+        lensProgress.value = withSequence(
+          withTiming(0.65, { duration: 100 }),
+          withSpring(0, LENS_INFLATE_SPRING),
+        );
+        stretchTangent.value = withSequence(
+          withTiming(1.06, { duration: 90 }),
+          withSpring(1, PILL_SETTLE_SPRING),
+        );
+        squishRadial.value = withSequence(
+          withTiming(0.96, { duration: 90 }),
+          withSpring(1, PILL_SETTLE_SPRING),
+        );
+      } else {
+        lensProgress.value = withSpring(0, LENS_INFLATE_SPRING);
+        stretchTangent.value = withSpring(1, PILL_SETTLE_SPRING);
+        squishRadial.value = withSpring(1, PILL_SETTLE_SPRING);
+      }
+    };
+
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onStartShouldSetPanResponderCapture: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponderCapture: () => true,
+      onPanResponderTerminationRequest: () => !isScrubbingRef.current,
+      onShouldBlockNativeResponder: () => isScrubbingRef.current,
+
+      onPanResponderGrant: (evt: GestureResponderEvent) => {
+        clearHoldTimer();
+        dismissedOnGrantRef.current = false;
+
+        // Calibrate exact dial center synchronously from pageX/locationX if measurement isn't cached yet.
+        const { size: dialSize, splitPaneScale: scale } = geometryRef.current;
+        const pageX = evt.nativeEvent?.pageX;
+        const pageY = evt.nativeEvent?.pageY;
+        const locationX = evt.nativeEvent?.locationX;
+        const locationY = evt.nativeEvent?.locationY;
+        if (
+          dialCenterPageRef.current === null &&
+          typeof pageX === 'number' && Number.isFinite(pageX) &&
+          typeof pageY === 'number' && Number.isFinite(pageY) &&
+          typeof locationX === 'number' && Number.isFinite(locationX) &&
+          typeof locationY === 'number' && Number.isFinite(locationY)
+        ) {
+          dialCenterPageRef.current = {
+            x: pageX + (dialSize / 2 - locationX) * scale,
+            y: pageY + (dialSize / 2 - locationY) * scale,
+          };
+        }
+
+        const { dx, dy } = resolveDeltaFromCenter(evt);
+        const polar = computePolarFromCenter(dx, dy);
+        const zone = resolveRadialTouchZone(polar.radius, dialSize, false);
+
+        // Tapping outside the circular glass dial (in the 4 bounding corners) dismisses cleanly.
+        if (zone === 'outside') {
+          dismissedOnGrantRef.current = true;
+          callbacksRef.current.onOutsideTap();
+          return;
+        }
+
+        isTouchingRef.current = true;
+        isScrubbingRef.current = false;
+        cumulativeArcPxRef.current = 0;
+        lastMoveAtMsRef.current = Date.now();
+
+        if (zone === 'ring') {
+          const landingIdx = resolveRadialSlotIndex(polar.angleDeg, IOS_RADIAL_SLOT_COUNT);
+          lastHoveredSlotRef.current = landingIdx;
+          lastRawAngleRef.current = polar.angleDeg;
+          highlightedSlotShared.value = landingIdx;
+          hapticsRef.current?.beginGesture(landingIdx, 0);
+
+          // Holding finger steady on the ring inflates the watch-crystal glass droplet right under it.
+          holdTimerRef.current = setTimeout(() => {
+            holdTimerRef.current = null;
+            if (!isTouchingRef.current || isScrubbingRef.current) return;
+            isScrubbingRef.current = true;
+            const holdIdx = lastHoveredSlotRef.current ?? landingIdx;
+            hapticsRef.current?.notifyScrubEngage(holdIdx, 0);
+            highlightedSlotShared.value = holdIdx;
+            updateScrubLabel(holdIdx);
+            beginLensInflation();
+            glideLensToAngle(lastRawAngleRef.current, 0);
+          }, HOLD_LENS_DELAY_MS);
+        } else {
+          // Inside center aperture: stay open and wait to see if user glides outward onto the ring.
+          lastHoveredSlotRef.current = null;
+        }
+      },
+
+      onPanResponderMove: (evt: GestureResponderEvent, gestureState: PanResponderGestureState) => {
+        if (dismissedOnGrantRef.current || !isTouchingRef.current) return;
+
+        const { size: dialSize, trackRadius: radius } = geometryRef.current;
+        const { dx, dy } = resolveDeltaFromCenter(evt, gestureState);
+        const polar = computePolarFromCenter(dx, dy);
+        const movedEnough = Math.hypot(gestureState.dx, gestureState.dy) >= SCRUB_START_DISTANCE_PX;
+        const zone = resolveRadialTouchZone(polar.radius, dialSize, isScrubbingRef.current || movedEnough);
+
+        if (zone !== 'ring') {
+          if (isScrubbingRef.current) {
+            lastHoveredSlotRef.current = null;
+            updateScrubLabel(null);
+          }
+          return;
+        }
+
+        const hoveredIdx = resolveRadialSlotIndex(polar.angleDeg, IOS_RADIAL_SLOT_COUNT);
+        highlightedSlotShared.value = hoveredIdx;
+
+        if (!isScrubbingRef.current && movedEnough) {
+          clearHoldTimer();
+          isScrubbingRef.current = true;
+          lastRawAngleRef.current = polar.angleDeg;
+          lastMoveAtMsRef.current = Date.now();
+          lastHoveredSlotRef.current = hoveredIdx;
+          cumulativeArcPxRef.current = 0;
+          hapticsRef.current?.notifyScrubEngage(hoveredIdx, 0);
+          updateScrubLabel(hoveredIdx);
+          beginLensInflation();
+          glideLensToAngle(polar.angleDeg, 0);
+          return;
+        }
+
+        if (isScrubbingRef.current) {
+          const nowMs = Date.now();
+          const dtSec = Math.max(0.008, (nowMs - lastMoveAtMsRef.current) / 1000);
+          const deltaDeg = shortestAngleDelta(lastRawAngleRef.current, polar.angleDeg);
+          const angularVel = deltaDeg / dtSec;
+
+          lastRawAngleRef.current = polar.angleDeg;
+          lastMoveAtMsRef.current = nowMs;
+          cumulativeArcPxRef.current += Math.abs(deltaDeg) * (Math.PI / 180) * radius;
+
+          if (lastHoveredSlotRef.current !== hoveredIdx) {
+            lastHoveredSlotRef.current = hoveredIdx;
+            updateScrubLabel(hoveredIdx);
+          }
+
+          hapticsRef.current?.notifyScrubMove({
+            tabIndex: hoveredIdx,
+            localX: cumulativeArcPxRef.current,
+            atEdge: false,
+          });
+          glideLensToAngle(polar.angleDeg, angularVel);
+        } else {
+          lastHoveredSlotRef.current = hoveredIdx;
+          lastRawAngleRef.current = polar.angleDeg;
+        }
+      },
+
+      onPanResponderRelease: (evt: GestureResponderEvent, gestureState: PanResponderGestureState) => {
+        if (dismissedOnGrantRef.current) {
+          dismissedOnGrantRef.current = false;
+          return;
+        }
+
+        clearHoldTimer();
+        const wasScrubbing = isScrubbingRef.current;
+        isTouchingRef.current = false;
+        isScrubbingRef.current = false;
+        updateScrubLabel(null);
+
+        const {
+          size: dialSize,
+          activeSlotIndex: currentActiveIdx,
+          activeSlotAngle: currentActiveAngle,
+        } = geometryRef.current;
+        const { dx, dy } = resolveDeltaFromCenter(evt, gestureState);
+        const polar = computePolarFromCenter(dx, dy);
+        const zone = resolveRadialTouchZone(polar.radius, dialSize, wasScrubbing);
+
+        const releaseIdx =
+          zone === 'ring'
+            ? resolveRadialSlotIndex(polar.angleDeg, IOS_RADIAL_SLOT_COUNT)
+            : null;
+        lastHoveredSlotRef.current = null;
+
+        if (releaseIdx === null) {
+          hapticsRef.current?.reset();
+          settleToRestAngle(currentActiveAngle, currentActiveIdx, false);
+          return;
+        }
+
+        const slot = slotByIndexRef.current.get(releaseIdx);
+        if (!slot) {
+          hapticsRef.current?.reset();
+          settleToRestAngle(currentActiveAngle, currentActiveIdx, false);
+          return;
+        }
+
+        if (!wasScrubbing) {
+          hapticsRef.current?.notifyTap(releaseIdx);
+        }
+        hapticsRef.current?.reset();
+
+        if (slot.kind === 'timeframe') {
+          const changed = releaseIdx !== currentActiveIdx;
+          settleToRestAngle(slot.angle, releaseIdx, !wasScrubbing && changed);
+          // Switch timeframe immediately while keeping the radial menu OPEN on the chart!
+          callbacksRef.current.onSelectTimeframe(slot.key);
+        } else {
+          settleToRestAngle(currentActiveAngle, currentActiveIdx, false);
+          callbacksRef.current.onSelectAction(slot.onPress);
+        }
+      },
+
+      onPanResponderTerminate: () => {
+        clearHoldTimer();
+        isTouchingRef.current = false;
+        isScrubbingRef.current = false;
+        lastHoveredSlotRef.current = null;
+        updateScrubLabel(null);
+        hapticsRef.current?.reset();
+        const { activeSlotIndex: restIdx, activeSlotAngle: restAngle } = geometryRef.current;
+        settleToRestAngle(restAngle, restIdx, false);
+      },
+
+      onPanResponderReject: () => {
+        clearHoldTimer();
+        isTouchingRef.current = false;
+        isScrubbingRef.current = false;
+        lastHoveredSlotRef.current = null;
+        updateScrubLabel(null);
+        hapticsRef.current?.reset();
+        const { activeSlotIndex: restIdx, activeSlotAngle: restAngle } = geometryRef.current;
+        settleToRestAngle(restAngle, restIdx, false);
+      },
+    });
+  }, [
+    clearHoldTimer,
+    highlightedSlotShared,
+    lensAngleDeg,
+    lensProgress,
+    squishRadial,
+    stretchTangent,
+    updateScrubLabel,
+  ]);
+
+  // z1 unified Liquid Glass lens orbital transform (120Hz UI thread).
+  const unifiedLensAnimatedStyle = useAnimatedStyle(() => {
+    const rad = ((lensAngleDeg.value - 90) * Math.PI) / 180;
+    const p = lensProgress.value;
+    const orbitRadius = trackRadius + p * 1.5;
+    const cx = center + Math.cos(rad) * orbitRadius;
+    const cy = center + Math.sin(rad) * orbitRadius;
+    return {
+      transform: [
+        { translateX: cx - IOS_RADIAL_LENS_WIDTH / 2 },
+        { translateY: cy - IOS_RADIAL_LENS_HEIGHT / 2 },
+        { rotate: `${lensAngleDeg.value}deg` },
+        { scaleX: interpolate(p, [0, 1], [RESTING_SCALE_X, 1]) * stretchTangent.value },
+        { scaleY: interpolate(p, [0, 1], [RESTING_SCALE_Y, 1]) * squishRadial.value },
+      ],
+    };
+  });
+
+  // Resting inset selection pill dissolves cleanly to 100% transparent crystal interior when lifted.
+  const restingFillAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(lensProgress.value, [0, 0.45, 1], [1, 0.2, 0]),
+  }));
+
+  // Crystal-clear overhanging droplet rim fades in seamlessly as droplet lifts (matches `IosLiquidGlassTabBar`).
+  const dropletShellAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(lensProgress.value, [0, 0.18, 1], [0, 0.72, 1]),
+  }));
+
+  // Center live scrub readout fades in only while actively gliding so your thumb never hides what's targeted.
+  const centerReadoutAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(lensProgress.value, [0, 0.35, 1], [0, 0.35, 1]),
+    transform: [{ scale: interpolate(lensProgress.value, [0, 1], [0.88, 1]) }],
+  }));
+
+  const dividerTicks = useMemo(
+    () =>
+      IOS_RADIAL_ARC_DIVIDER_ANGLES.map((angle) => ({
+        angle,
+        ...computeRadialDividerTickLayout(angle, size, ringWidth),
+      })),
+    [ringWidth, size],
+  );
+
+  // Strictly iOS-only safeguard.
+  if (!isIOS) {
+    return null;
+  }
+
+  const glassColorScheme = isDark ? 'dark' : 'light';
+  const NativeGlassView = nativeIosGlass?.GlassView ?? null;
+  const mode = resolveIosRadialGlassMode({
+    platform: Platform.OS,
+    visible,
+    hasNativeGlass: Boolean(NativeGlassView),
+    nativeGlassReady,
+    reduceTransparency,
+  });
+
+  return (
+    <View
+      ref={dialRef}
+      collapsable={false}
+      onLayout={measureDialCenter}
+      accessibilityLabel={timeframeMenuLabel}
+      testID="ios-liquid-glass-radial-menu"
+      style={[styles.root, { width: size, height: size, borderRadius: outerRadius }]}
+      {...radialPanResponder.panHandlers}
+    >
+      {/* z0: Single pure Apple Liquid Glass circular platter — IDENTICAL to `IosLiquidGlassTabBar`:
+          - iOS 26+: ONE bare native `GlassView` (`regular`, explicit `colorScheme`, `borderCurve:
+            'continuous'`, zero shadow wrapper, zero fake double borders, zero dark/milky overlays).
+          - iOS 16–18 (and during the 165ms spin-in): crisp crystal `<BlurView>` (`48`/`56`) +
+            subtle monochrome body gradient + hairline rim. */}
+      {mode === 'native-liquid-glass' && NativeGlassView ? (
+        <NativeGlassView
+          key={`ios-radial-glass-${glassColorScheme}-${anchorKey}`}
+          testID="ios-radial-native-glass"
+          glassEffectStyle="regular"
+          colorScheme={glassColorScheme}
+          style={[
+            StyleSheet.absoluteFillObject,
+            {
+              borderRadius: outerRadius,
+              borderCurve: 'continuous',
+            },
+          ]}
+        />
+      ) : (
+        <View
+          pointerEvents="none"
+          testID={
+            mode === 'reduced-transparency'
+              ? 'ios-radial-reduced-transparency'
+              : mode === 'blur-fallback'
+                ? 'ios-radial-blur-glass'
+                : 'ios-radial-instant-backing'
+          }
+          style={[
+            styles.glassClip,
+            {
+              borderRadius: outerRadius,
+              borderCurve: 'continuous',
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: palette.outerBorderColor,
+            },
+          ]}
+        >
+          {mode === 'reduced-transparency' || mode === 'instant-backing' ? (
+            <View
+              style={[
+                StyleSheet.absoluteFillObject,
+                {
+                  backgroundColor:
+                    mode === 'reduced-transparency'
+                      ? palette.reducedTransparencyBg
+                      : palette.instantBackingBg,
+                },
+              ]}
+            />
+          ) : (
+            <>
+              <BlurView
+                tint={palette.blurTint}
+                intensity={palette.blurIntensity}
+                style={StyleSheet.absoluteFillObject}
+              />
+              <LinearGradient
+                colors={[palette.bodyGradient[0], palette.bodyGradient[1]]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFillObject}
+              />
+            </>
+          )}
+        </View>
+      )}
+
+      {/* Whisper-clean transparent inner hairline delineating the 36pt radial track + live scrub readout */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.innerRingHairline,
+          {
+            width: innerDiameter,
+            height: innerDiameter,
+            top: ringWidth,
+            left: ringWidth,
+            borderRadius: innerRadius,
+            borderColor: palette.innerRingBorderColor,
+          },
+        ]}
+      >
+        {scrubReadoutLabel ? (
+          <Animated.View
+            style={[
+              styles.centerReadoutPill,
+              {
+                backgroundColor: palette.centerReadoutBg,
+                borderColor: palette.centerReadoutBorderColor,
+              },
+              centerReadoutAnimatedStyle,
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[styles.centerReadoutText, { color: palette.centerReadoutTextColor }]}
+            >
+              {scrubReadoutLabel}
+            </Text>
+          </Animated.View>
+        ) : null}
+      </View>
+
+      {/* Subtle radial divider ticks separating Timeframes (right) from Chart Tools (left) */}
+      {dividerTicks.map((tick) => (
+        <View
+          key={tick.angle}
+          pointerEvents="none"
+          style={[
+            styles.dividerTick,
+            {
+              left: tick.left,
+              top: tick.top,
+              backgroundColor: palette.dividerTickColor,
+              transform: [{ rotate: tick.rotate }],
+            },
+          ]}
+        />
+      ))}
+
+      {/* z1: Unified, always-mounted 120Hz radial Liquid Glass droplet & resting selection capsule —
+          exact menubar styling (clean uniform resting tint + 100% transparent crystal droplet with 0.75pt edge). */}
+      <Animated.View
+        pointerEvents="none"
+        testID="ios-radial-liquid-glass-lens"
+        style={[styles.lensContainer, unifiedLensAnimatedStyle]}
+      >
+        <Animated.View
+          style={[
+            styles.restingPillFill,
+            { backgroundColor: palette.activePillBg },
+            restingFillAnimatedStyle,
+          ]}
+        />
+        <Animated.View
+          style={[
+            styles.dropletShell,
+            {
+              borderWidth: 0.75,
+              borderColor: palette.lensEdgeBorder,
+            },
+            dropletShellAnimatedStyle,
+          ]}
+        />
+      </Animated.View>
+
+      {/* z2: All 15 radial slots ABOVE the gliding droplet (razor-sharp 120Hz magnification + active blue highlight) */}
+      <View pointerEvents="none" style={styles.slotsHost}>
+        {unifiedSlots.map((slot) => (
+          <RadialSlotView
+            key={slot.key}
+            slot={slot}
+            menuSize={size}
+            trackRadius={trackRadius}
+            mutedColor={mutedColor}
+            activeColor={activeColor}
+            isDark={isDark}
+            lensAngleDeg={lensAngleDeg}
+            lensProgress={lensProgress}
+            highlightedSlotShared={highlightedSlotShared}
+          />
+        ))}
+      </View>
+    </View>
+  );
+});
+
+IosLiquidGlassRadialMenu.displayName = 'IosLiquidGlassRadialMenu';

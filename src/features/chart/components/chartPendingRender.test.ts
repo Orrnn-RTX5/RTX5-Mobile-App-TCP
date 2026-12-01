@@ -28,8 +28,18 @@ import React from 'react';
 import ts from 'typescript';
 import { formatBackendPrice } from '../../../utils/backendPrice';
 import { priceAfterVerticalDrag } from '../../trade/priceDrag';
-import { formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime } from '../../trade/pendingExpirationDate';
+import {
+  defaultSpecifiedDateTimeExpirySeconds,
+  defaultSpecifiedDayExpirySeconds,
+  formatPendingExpiryDate,
+  formatPendingExpiryTime,
+  isEndOfLocalDayTimestamp,
+  pendingExpiryEndOfLocalDate,
+  pendingExpiryWithLocalDate,
+  pendingExpiryWithLocalTime,
+} from '../../trade/pendingExpirationDate';
 import { endOfLocalDaySeconds } from '../../../domain/pendingOrders';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 import { CHART_ORDER_TYPES, getChartOrderSide, isPendingChartOrderType } from '../chartTradeOrderUtils';
 import { shouldShowChartTradeSheetMarketExecutionButtons } from '../chartTradeInteractionUtils';
 
@@ -79,12 +89,21 @@ const common = {
   View: nativeView, Text: host, TextInput: host, Pressable: host, FastPressable: host, ScrollView: host,
   Ionicons: host, Platform: { OS: 'ios' }, useTheme: () => theme,
   useTranslation: () => ({ t: (value: string) => value }), formatBackendPrice,
+  FONT_SIZE, FONT_WEIGHT,
 };
 
 // Load the pending order fields (with the expiration picker) using React's real state and effects.
 const pending = load('src/features/trade/PendingOrderFields.tsx', {
-  ...common, useState: React.useState, useEffect: React.useEffect, endOfLocalDaySeconds,
-  Calendar: host, formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime,
+  ...common, memo: React.memo, useState: React.useState, useEffect: React.useEffect, endOfLocalDaySeconds,
+  Calendar: host,
+  defaultSpecifiedDateTimeExpirySeconds,
+  defaultSpecifiedDayExpirySeconds,
+  formatPendingExpiryDate,
+  formatPendingExpiryTime,
+  isEndOfLocalDayTimestamp,
+  pendingExpiryEndOfLocalDate,
+  pendingExpiryWithLocalDate,
+  pendingExpiryWithLocalTime,
 });
 
 // Load the price drag control; touch handling is replaced by an empty stand-in.
@@ -97,7 +116,7 @@ const drag = load('src/features/trade/PriceDragControl.tsx', {
 // panel versions are exported for the test.
 const feature = load('src/features/chart/components/ChartTradeFeature.tsx', {
   ...common, ...drag, PendingExpirationPicker: pending.PendingExpirationPicker,
-  LiveOrderTickExecutionGraph: host, CHART_ORDER_TYPES, getChartOrderSide, isPendingChartOrderType,
+  CHART_ORDER_TYPES, getChartOrderSide, isPendingChartOrderType,
   COMPACT_TRADE_FOOTER_ROW_HEIGHT: 44,
   shouldShowChartTradeSheetMarketExecutionButtons,
   isPendingOrderPlacementBackendLocked: () => false,
@@ -133,10 +152,31 @@ for (const type of CHART_ORDER_TYPES.filter(isPendingChartOrderType)) for (const
       },
     }));
 
-    // The drawn panel must contain the key labels.
+    // The drawn panel must contain the key labels and must NOT render the live tick execution graph.
     const html = render();
     assert.ok(html.includes('Price'));
     assert.ok(html.includes('Expiration'));
     assert.ok(html.includes(`Place ${type}`));
+    assert.ok(!html.includes('Live Tick Execution'));
+    assert.ok(!html.includes('LIVE TICK EXECUTION'));
   });
 }
+
+test('chart SL/TP trade sheet omits LiveOrderTickExecutionGraph and avoids duplicate comment box layers', () => {
+  const tradeFeatureSource = readFileSync('src/features/chart/components/ChartTradeFeature.tsx', 'utf8');
+  const nativeChartSource = readFileSync('src/features/chart/ChartScreen.native.tsx', 'utf8');
+  const stylesSource = readFileSync('src/features/chart/ChartScreen.styles.ts', 'utf8');
+  assert.doesNotMatch(tradeFeatureSource, /LiveOrderTickExecutionGraph/);
+  assert.doesNotMatch(nativeChartSource, /LiveOrderTickExecutionGraph/);
+  assert.match(stylesSource, /chartTradeCommentEditorInlineInputWrap:\s*\{[\s\S]*borderWidth:\s*0,[\s\S]*backgroundColor:\s*'transparent'/);
+  assert.match(stylesSource, /chartTradeCommentEditorInlineSubmitDisabled:\s*\{[\s\S]*backgroundColor:\s*'transparent',[\s\S]*borderWidth:\s*0/);
+
+  // Comment editor scrolls cleanly above the keyboard on all Android & iOS devices and applies on checkmark tap.
+  assert.match(nativeChartSource, /const scrollChartTradeCommentIntoView = useCallback\(/);
+  assert.match(nativeChartSource, /chartTradeSheetScrollRef\.current\?\.scrollToEnd\(\{ animated \}\)/);
+  assert.match(nativeChartSource, /keyboardWillChangeFrame/);
+  assert.match(nativeChartSource, /onCommentContentSizeChange: scrollChartTradeCommentIntoView/);
+  assert.match(tradeFeatureSource, /removeClippedSubviews=\{Platform\.OS === 'android' && !sheet\.chartTradeCommentFocused\}/);
+  assert.match(tradeFeatureSource, /onContentSizeChange=\{\(\) => \{\s*if \(sheet\.chartTradeCommentFocused\) \{\s*handlers\.onCommentContentSizeChange\?\.\(\);/);
+  assert.match(tradeFeatureSource, /accessibilityLabel=\{t\('Apply comment'\)\}\s*onPress=\{handlers\.onSubmitComment\}/);
+});

@@ -414,3 +414,120 @@ test('3-Screen Quote Info Architecture: Quote Details hub, deduplicated Market S
   assert.match(quotesScreen, /label: t\('Market Statistics'\)[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
   assert.match(quotesScreen, /label: t\('Properties'\)[\s\S]*onPress: \(\) => openPropertiesForSymbol\(sym\)/);
 });
+
+test('Modify Position screen: iPhone uses New Order layout fed by the same SL/TP coordinator handlers as Android', () => {
+  const screen = readSource('src/features/trade/ModifyPositionScreen.tsx');
+  const iosLayout = readSource('src/features/trade/ModifyPositionIosLayout.tsx');
+
+  // Strictly gated to iOS so Android keeps its card layout and test contracts intact.
+  assert.match(screen, /const MODIFY_POSITION_IOS_LAYOUT = Platform\.OS === 'ios';/);
+  assert.match(screen, /\{MODIFY_POSITION_IOS_LAYOUT \? \(\s*iosOrderMode === 'modify' \? \(\s*<ModifyPositionIosLayout/);
+  assert.match(screen, /<EmbeddedOrderTicketScreen[\s\S]*initialOrderType=\{iosOrderMode\}[\s\S]*onSelectModifyPosition=\{\(\) => setIosOrderMode\('modify'\)\}/);
+
+  // iOS Modify Position includes the full New Order dropdown (Modify Position + Market + all 6 Pending types) and volume row.
+  assert.match(iosLayout, /<IosOptionSelector[\s\S]*testID="modify-position-ios-order-type"/);
+  assert.match(iosLayout, /CHART_ORDER_TYPES\.map/);
+  assert.match(iosLayout, /VOLUME_STEPS_DOWN/);
+
+  // iOS layout receives the exact same validation, stepper, input, picker, and coordinator submit handlers.
+  const iosProps = screen.slice(
+    screen.indexOf('<ModifyPositionIosLayout'),
+    screen.indexOf('{/* Header */}'),
+  );
+  assert.match(iosProps, /onBack=\{handleBack\}/);
+  assert.match(iosProps, /onOpenPositionPicker=\{handleOpenPositionPicker\}/);
+  assert.match(iosProps, /onStepSlDown=\{\(\) => handleStepSl\(-pipSize \* 10\)\}/);
+  assert.match(iosProps, /onStepSlUp=\{\(\) => handleStepSl\(pipSize \* 10\)\}/);
+  assert.match(iosProps, /onStepTpDown=\{\(\) => handleStepTp\(-pipSize \* 10\)\}/);
+  assert.match(iosProps, /onStepTpUp=\{\(\) => handleStepTp\(pipSize \* 10\)\}/);
+  assert.match(iosProps, /onSlChange=\{handleSlChange\}/);
+  assert.match(iosProps, /onTpChange=\{handleTpChange\}/);
+  assert.match(iosProps, /onSlBlur=\{handleSlBlur\}/);
+  assert.match(iosProps, /onTpBlur=\{handleTpBlur\}/);
+  assert.match(iosProps, /onModify=\{handleModify\}/);
+  assert.match(iosProps, /canModify=\{canModifyPosition\}/);
+
+  // Pure presentational iOS layout matching New Order screen (glass back, split MT5 prices, edge-to-edge Modify button, LiveOrderTickExecutionGraph).
+  assert.doesNotMatch(iosLayout, /positionsApi|submitModifyPosition/);
+  assert.doesNotMatch(iosLayout, /#12151C|#10B981/);
+  assert.match(iosLayout, /IosGlassSurface/);
+  assert.match(iosLayout, /splitIosTicketPrice/);
+  assert.match(iosLayout, /<LiveOrderTickExecutionGraph/);
+  assert.match(iosLayout, /testID="modify-position-submit"/);
+  assert.match(iosLayout, /latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
+
+  // Broker tickSize is resolved from normalized InstrumentMetaDTO (`instrumentMeta?.tickSize`).
+  assert.match(screen, /const candidates = \[instrumentMeta\?\.tickSize, rawTickSize, executableQuote\?\.tickSize\];/);
+
+  // SL displays in red and TP displays in green on iOS Modify Position.
+  assert.match(iosLayout, /sl: isDark \? '#EF4444' : '#DC2626'/);
+  assert.match(iosLayout, /tp: isDark \? '#22C55E' : '#16A34A'/);
+  assert.match(iosLayout, /kind="sl"[\s\S]*valueColor=\{colors\.sl\}/);
+  assert.match(iosLayout, /kind="tp"[\s\S]*valueColor=\{colors\.tp\}/);
+});
+
+test('New Order pending orders: criteria-driven blue/red Place button and white Price / red SL / green TP colors', () => {
+  const iosOrder = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const orderScreen = readSource('src/features/trade/OrderTicketScreen.tsx');
+  const tickGraph = readSource('src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx');
+
+  // Pending order defaults only reset when switching order type (not when user clears Price to retype).
+  assert.match(orderScreen, /const shouldResetPendingDefaults =\s*lastConfiguredPendingOrderTypeRef\.current !== orderType;/);
+  assert.match(orderScreen, /if \(!Number\.isFinite\(nextPrice\) \|\| nextPrice <= 0\) \{\s*setPendingEntryPrice\(0\);\s*return;\s*\}/);
+
+  // Live criteria validation drives Place button highlight: blue for Buy pending, red for Sell pending, muted otherwise.
+  assert.match(iosOrder, /validatePendingOrder\(\{/);
+  assert.match(iosOrder, /const isBuyPending = orderType\.startsWith\('Buy'\);/);
+  assert.match(iosOrder, /const placeButtonColor = pendingCriteriaMatched\s*\? \(isBuyPending \? colors\.buy : colors\.sell\)\s*: colors\.placeButton;/);
+  assert.match(iosOrder, /disabled=\{placeButtonDisabled\}/);
+
+  // Value colors: Price = white, Stop Loss = red, Take Profit = green in both form rows and tick execution graph.
+  assert.match(iosOrder, /priceValue: isDark \? '#FFFFFF' : T\.text/);
+  assert.match(iosOrder, /sl: isDark \? '#EF4444' : '#DC2626'/);
+  assert.match(iosOrder, /tp: isDark \? '#22C55E' : '#16A34A'/);
+  assert.match(iosOrder, /label=\{t\('Price'\)\}[\s\S]*valueColor=\{colors\.priceValue\}/);
+  assert.match(iosOrder, /label=\{t\('Stop Loss'\)\}[\s\S]*valueColor=\{colors\.sl\}/);
+  assert.match(iosOrder, /label=\{t\('Take Profit'\)\}[\s\S]*valueColor=\{colors\.tp\}/);
+
+  // Tick execution graph mirrors white Price, red SL, green TP (including off-scale pinned edge pills).
+  assert.match(tickGraph, /id: 'tp'[\s\S]*lineColor: isDark \? '#22C55E' : '#16A34A'/);
+  assert.match(tickGraph, /id: 'entry'[\s\S]*lineColor: isDark \? '#FFFFFF' : '#111827'/);
+  assert.match(tickGraph, /id: 'sl'[\s\S]*lineColor: isDark \? '#EF4444' : '#DC2626'/);
+  assert.match(tickGraph, /offScaleLevelTags\.map/);
+});
+
+test('Pending expiration offers all 4 types (GTC, Today, Specified, Specified day) and Quotes option is named Order', () => {
+  const pendingFields = readSource('src/features/trade/PendingOrderFields.tsx');
+  const iosOrder = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const modifyScreen = readSource('src/features/trade/ModifyPositionScreen.tsx');
+  const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
+  const tradeIos = readSource('src/features/trade/TradeScreen/TradeIosLayout.tsx');
+
+  // All 4 expiration types are available in PendingExpirationPicker (used by Order, Modify Position pending modes, and Edit Pending Order).
+  assert.match(pendingFields, /\{\s*key:\s*'GTC',\s*label:\s*'GTC'/);
+  assert.match(pendingFields, /\{\s*key:\s*'DAY',\s*label:\s*'Today'/);
+  assert.match(pendingFields, /\{\s*key:\s*'SPECIFIED',\s*label:\s*'Specified'/);
+  assert.match(pendingFields, /\{\s*key:\s*'SPECIFIED_DAY',\s*label:\s*'Specified day'/);
+  assert.match(pendingFields, /specifiedMode === 'datetime' \? \(/);
+
+  // OrderTicketIosLayout uses PendingExpirationPicker and renders distinct labels for Specified day vs Specified;
+  // ModifyPositionScreen embeds OrderTicketScreen so both screens share all 4 expiration types.
+  assert.match(iosOrder, /<PendingExpirationPicker/);
+  assert.match(iosOrder, /isEndOfLocalDayTimestamp\(expirySeconds\)/);
+  assert.match(modifyScreen, /<EmbeddedOrderTicketScreen/);
+
+  // Action option shows "Order" rather than "New Order".
+  assert.match(quotesScreen, /label:\s*t\('Order'\),[\s\S]*onPress:\s*\(\)\s*=>\s*openOrderTicketForSymbol\(sym\)/);
+  assert.doesNotMatch(quotesScreen, /t\('New Order'\)/);
+  assert.match(tradeIos, /accessibilityLabel=\{t\('Order'\)\}/);
+  assert.doesNotMatch(tradeIos, /t\('New Order'\)/);
+
+  // Android parity & Fabric safety: PendingExpirationPicker gates adjustsFontSizeToFit to iOS only
+  // (preventing Android Fabric TextLayoutManager 0px collapse), OrderTicketScreen validates pending
+  // criteria for Blue/Red Place button on Android too, and ModifyPositionScreen supports order-type switching on Android.
+  assert.match(pendingFields, /adjustsFontSizeToFit=\{Platform\.OS === 'ios'\}/);
+  const orderScreen = readSource('src/features/trade/OrderTicketScreen.tsx');
+  assert.match(orderScreen, /androidPendingCriteriaMatched/);
+  assert.match(orderScreen, /embeddedHost\?\.modifyPositionLabel && embeddedHost\?\.onSelectModifyPosition/);
+  assert.match(modifyScreen, /\) : iosOrderMode !== 'modify' \? \(\s*<EmbeddedOrderTicketScreen/);
+});

@@ -820,14 +820,26 @@ export function ChartPropertiesScreen({
                 key={item.key}
                 accessibilityRole="button"
                 onPress={item.onPress}
-                style={styles.previewFooterBadge}
+                style={[
+                  styles.previewFooterBadge,
+                  item.key === 'candles'
+                    ? styles.previewFooterBadgeFixed
+                    : styles.previewFooterBadgeFlexible,
+                ]}
               >
-                <Text style={styles.previewFooterText}>{item.label}</Text>
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={styles.previewFooterText}
+                >
+                  {item.label}
+                </Text>
                 {item.showChevron ? (
                   <Ionicons
                     name="chevron-down"
-                    size={12}
+                    size={11}
                     color={isDark ? '#94A3B8' : '#64748B'}
+                    style={styles.previewFooterChevron}
                   />
                 ) : null}
               </Pressable>
@@ -1341,27 +1353,45 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     previewFooter: {
       marginTop: 12,
       flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
+      flexWrap: 'nowrap',
+      gap: 5,
       alignItems: 'center',
+      justifyContent: 'space-between',
     },
 
     previewFooterBadge: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
+      justifyContent: 'center',
+      gap: 3,
       borderRadius: 999,
-      paddingHorizontal: 9,
-      paddingVertical: 6,
+      paddingHorizontal: 7,
+      paddingVertical: 5,
       backgroundColor: isDark ? 'rgba(148,163,184,0.08)' : 'rgba(148,163,184,0.10)',
       borderWidth: 1,
       borderColor: isDark ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.16)',
     },
 
+    previewFooterBadgeFlexible: {
+      flexShrink: 1,
+      minWidth: 0,
+    },
+
+    previewFooterBadgeFixed: {
+      flexShrink: 0,
+    },
+
+    previewFooterChevron: {
+      flexShrink: 0,
+    },
+
     previewFooterText: {
+      flexShrink: 1,
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: FONT_SIZE.xs,
+      fontSize: 10.5,
+      lineHeight: 14,
       fontWeight: FONT_WEIGHT.regular,
+      fontVariant: ['tabular-nums'],
     },
 
     // ── Settings panel shell and shared navigation row styles ────────────────

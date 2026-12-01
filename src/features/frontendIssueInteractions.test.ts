@@ -82,13 +82,12 @@ test('failed alert deletion shows feedback, releases pending state, and allows r
 });
 
 test('Accounts Back dismisses each popup before allowing screen navigation', () => {
-  for (const kind of ['password', 'notifications', 'delete', 'actions', 'none']) {
+  for (const kind of ['password', 'delete', 'actions', 'none']) {
     const calls: string[] = [];
     const dismiss = handler(accountsPath, 'dismissAccountsPopup', {
-      passwordSheetVisible: kind === 'password', tradeNotificationsSheetVisible: kind === 'notifications',
+      passwordSheetVisible: kind === 'password',
       deleteTarget: kind === 'delete' ? {} : null,
       setPasswordSheetVisible: () => calls.push('password'),
-      setTradeNotificationsSheetVisible: () => calls.push('notifications'),
       setDeleteTarget: () => calls.push('delete'),
       useUIState: { getState: () => ({
         scopedActionSheets: { settingsAccounts: kind === 'actions' ? {} : null },

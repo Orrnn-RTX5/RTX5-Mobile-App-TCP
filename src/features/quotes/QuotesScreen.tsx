@@ -4226,7 +4226,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           sym,
           quoteViewMode,
           describeMarketSymbol(sym),
-          isLoggedIn ? t('New Order') : `${t('Create Demo Account')}|${t('Login')}`,
+          isLoggedIn ? t('Order') : `${t('Create Demo Account')}|${t('Login')}`,
           t('Chart'),
           t('Quote Details'),
           t('Market Statistics'),
@@ -4240,12 +4240,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
         // The option rows. Each one reacts as soon as the finger touches it.
         actions: [
-          // Logged in: New Order. Guests: Create Demo Account and Login instead.
+          // Logged in: Order. Guests: Create Demo Account and Login instead.
           ...(isLoggedIn
             ? [
-              // Opens a new trade ticket for this symbol.
+              // Opens the order ticket for this symbol.
               {
-                label: t('New Order'),
+                label: t('Order'),
                 icon: 'add-circle-outline' as const,
                 activateOnPressIn: true,
                 onPress: () => openOrderTicketForSymbol(sym),

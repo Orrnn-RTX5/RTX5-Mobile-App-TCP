@@ -14,6 +14,18 @@
 //   selected broker and account login ID.
 // ============================================================================
 
+// SecureStore key holding the login screen's remembered autofill payload.
+export const SAVED_LOGIN_KEY = 'rtx5_saved_login';
+
+// Normalized shape stored under `rtx5_saved_login` in native SecureStore.
+export type SavedLoginCredentials = {
+  broker: string;
+  server_url?: string;
+  logo_url?: string;
+  login: string;
+  pass?: string;
+};
+
 // Minimal async key-value storage contract (satisfied by SecureStore adapters).
 type SecureLoginStorage = {
   // Reads the raw JSON string for `key`, or `null` if absent.
@@ -22,6 +34,117 @@ type SecureLoginStorage = {
   // Writes the updated JSON string for `key`.
   setItem: (key: string, value: string) => Promise<void>;
 };
+
+const normalizeBroker = (value: unknown): string => String(value ?? '').trim().toLowerCase();
+const normalizeLogin = (value: unknown): string => String(value ?? '').trim();
+
+export function parseSavedLoginCredentials(raw: string | null | undefined): SavedLoginCredentials | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const broker = typeof parsed.broker === 'string' ? parsed.broker.trim() : '';
+    const login = typeof parsed.login === 'string' || typeof parsed.login === 'number'
+      ? String(parsed.login).trim()
+      : '';
+    const pass = typeof parsed.pass === 'string' && parsed.pass.length > 0 ? parsed.pass : undefined;
+    const serverUrl = typeof parsed.server_url === 'string' && parsed.server_url.trim()
+      ? parsed.server_url.trim()
+      : undefined;
+    const logoUrl = typeof parsed.logo_url === 'string' && parsed.logo_url.trim()
+      ? parsed.logo_url.trim()
+      : undefined;
+    if (!broker && !login && !pass) return null;
+    return {
+      broker,
+      ...(serverUrl ? { server_url: serverUrl } : {}),
+      ...(logoUrl ? { logo_url: logoUrl } : {}),
+      login,
+      ...(pass ? { pass } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function readSavedLoginCredentials(
+  storage: Pick<SecureLoginStorage, 'getItem'>,
+): Promise<SavedLoginCredentials | null> {
+  const raw = await storage.getItem(SAVED_LOGIN_KEY);
+  return parseSavedLoginCredentials(raw);
+}
+
+/**
+ * Persists remembered login autofill credentials under `rtx5_saved_login`,
+ * preserving previously stored `server_url` / `logo_url` when omitted for the same broker.
+ */
+export async function saveSavedLoginCredentials(
+  input: {
+    broker: string;
+    server_url?: string | null;
+    logo_url?: string | null;
+    login: string;
+    pass: string;
+  },
+  storage: SecureLoginStorage,
+): Promise<void> {
+  const broker = input.broker.trim();
+  const login = input.login.trim();
+  if (!broker || !login || !input.pass) return;
+
+  let existing: SavedLoginCredentials | null = null;
+  try {
+    existing = parseSavedLoginCredentials(await storage.getItem(SAVED_LOGIN_KEY));
+  } catch {
+    existing = null;
+  }
+
+  const sameBroker = existing && normalizeBroker(existing.broker) === normalizeBroker(broker);
+  const serverUrl = (input.server_url ?? '').trim() || (sameBroker ? existing?.server_url : '') || '';
+  const logoUrl = (input.logo_url ?? '').trim() || (sameBroker ? existing?.logo_url : '') || '';
+
+  await storage.setItem(
+    SAVED_LOGIN_KEY,
+    JSON.stringify({
+      broker,
+      ...(serverUrl ? { server_url: serverUrl } : {}),
+      ...(logoUrl ? { logo_url: logoUrl } : {}),
+      login,
+      pass: input.pass,
+    }),
+  );
+}
+
+/**
+ * Updates `pass` inside `rtx5_saved_login` after a Master password change when the
+ * stored autofill entry matches `(brokerId, login)` (case-insensitive broker, trimmed login).
+ */
+export async function updateSavedLoginPasswordIfMatching(
+  brokerId: string,
+  login: string,
+  newPassword: string,
+  storage: SecureLoginStorage,
+): Promise<boolean> {
+  if (!brokerId.trim() || !login.trim() || !newPassword) return false;
+  const raw = await storage.getItem(SAVED_LOGIN_KEY);
+  if (!raw) return false;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false;
+  const record = saved as Record<string, unknown>;
+  if (
+    normalizeBroker(record.broker) !== normalizeBroker(brokerId)
+    || normalizeLogin(record.login) !== normalizeLogin(login)
+  ) {
+    return false;
+  }
+  await storage.setItem(SAVED_LOGIN_KEY, JSON.stringify({ ...record, pass: newPassword }));
+  return true;
+}
 
 /** Forget this account's autofill password while preserving broker/login fields. */
 export async function clearSavedLoginPassword(

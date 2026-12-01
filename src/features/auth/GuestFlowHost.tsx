@@ -63,7 +63,10 @@ import { resolveLoginBrokerPresentation } from './loginBrokerPresentation';
 import { LoginAccountScreen } from './LoginAccountScreen';
 import { GuestBrokerPicker } from '../settings/BrokersScreen/BrokersScreen';
 import { buildBrokerDirectoryRows } from '../settings/BrokersScreen/brokerDirectoryRows';
-import { setSavedAccountPassword, removeSavedAccountPassword } from '../../state/savedAccounts';
+import { setSavedAccountPassword, removeSavedAccountPassword, getSavedAccountPassword, resolveSavedCredentialsForBroker, useSavedAccounts } from '../../state/savedAccounts';
+import { clearSavedLoginPassword, saveSavedLoginCredentials } from '../../state/savedLoginCredentials';
+import { getSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
+import { toBrokerServiceRoot } from '../../api/brokerRouting';
 import { scheduleAuthRetryCountdown } from './authRetryCountdown';
 import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 import { resolveDemoAccountPolicy } from './demoAccountPolicy';
@@ -139,6 +142,9 @@ export function GuestFlowHost() {
   const [rateForm, setRateForm] = useState<'login' | 'demo'>('demo');
   const [ambiguous, setAmbiguous] = useState(false);
   const [remember, setRemember, rememberValue] = useImmediateField(true);
+  const userEditedIdentityRef = useRef(false);
+  const userEditedPasswordRef = useRef(false);
+  const autoFilledLoginRef = useRef('');
   const loginVariant = useRef<'login' | 'broker'>('login');
   if (flow.screen === 'choice') loginVariant.current = flow.variant ?? 'broker';
   else if (flow.screen === 'guest' || flow.screen === 'ready') loginVariant.current = 'login';
@@ -158,11 +164,15 @@ export function GuestFlowHost() {
     authorization.current = null;
     committedNamespace.current = null;
     submitting.current = null;
+    userEditedIdentityRef.current = false;
+    userEditedPasswordRef.current = false;
+    autoFilledLoginRef.current = '';
     setName(''); setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
     setInvestorPassword('');
+    setRemember(true);
     setLocalError(''); setAmbiguous(false);
     setRegisteredAccount(null);
-  }), []);
+  }), [setIdentity, setPassword, setPhone, setName, setConfirmation, setInvestorPassword, setRemember]);
 
   // Clean up any pending authorization or open auth flow if the root host unmounts.
   useEffect(() => () => { brokerPickerRequest.current += 1; cancelBrokerSessionCommitAuthorization(authorization.current); dismissAuthFlow(); }, []);
@@ -364,11 +374,68 @@ export function GuestFlowHost() {
 
   const demoAllowed = isDemoRegistrationEnabled(config);
 
-  // Dismiss the auth dialog, clear password inputs, and roll back any incomplete session.
+  // Pre-fill saved credentials for the active broker whenever the Login dialog opens
+  // (including broker-variant login opened from Accounts -> + -> Brokers) or switches
+  // brokers, without overwriting values the user has already typed.
+  const isLoginFormOpen =
+    flow.form === 'login'
+    && (flow.screen === 'login' || (flow.screen === 'choice' && flow.variant === 'broker'));
+  const activeLoginBrokerId = flow.context?.brokerId ?? context?.brokerId ?? '';
+  useEffect(() => {
+    if (!isLoginFormOpen || !activeLoginBrokerId) return;
+    let cancelled = false;
+    userEditedIdentityRef.current = false;
+    userEditedPasswordRef.current = false;
+    autoFilledLoginRef.current = '';
+    void resolveSavedCredentialsForBroker(activeLoginBrokerId).then((saved) => {
+      if (cancelled || !saved) return;
+      const latestFlow = getAuthFlowState();
+      const latestIsLoginOpen =
+        latestFlow.form === 'login'
+        && (latestFlow.screen === 'login' || (latestFlow.screen === 'choice' && latestFlow.variant === 'broker'));
+      if (!latestIsLoginOpen) return;
+      if (userEditedIdentityRef.current || userEditedPasswordRef.current) return;
+      if (identityValue.current || passwordValue.current) return;
+      autoFilledLoginRef.current = saved.login.trim();
+      setIdentity(saved.login);
+      setPassword(saved.password);
+      setRemember(true);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [isLoginFormOpen, activeLoginBrokerId, setIdentity, setPassword, setRemember]);
+
+  // When the user types a previously saved account Login ID for the current broker,
+  // automatically populate its saved password unless they have already edited the password field.
+  useEffect(() => {
+    if (!isLoginFormOpen || !activeLoginBrokerId) return;
+    const trimmedLogin = identity.trim();
+    if (!trimmedLogin || userEditedPasswordRef.current) return;
+    let cancelled = false;
+    void getSavedAccountPassword(activeLoginBrokerId, trimmedLogin).then((savedPass) => {
+      if (cancelled || userEditedPasswordRef.current) return;
+      if (identityValue.current.trim() !== trimmedLogin) return;
+      if (!savedPass) {
+        if (autoFilledLoginRef.current && autoFilledLoginRef.current !== trimmedLogin) {
+          autoFilledLoginRef.current = '';
+          setPassword('');
+        }
+        return;
+      }
+      autoFilledLoginRef.current = trimmedLogin;
+      if (passwordValue.current === savedPass) return;
+      setPassword(savedPass);
+      setRemember(true);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [isLoginFormOpen, activeLoginBrokerId, identity, setPassword, setRemember]);
+
+  // Dismiss the auth dialog, clear form inputs, and roll back any incomplete session.
   const close = () => {
     const committed = committedNamespace.current;
-    dismissAuthFlow(); setPassword(''); setConfirmation('');
+    dismissAuthFlow(); setIdentity(''); setPassword(''); setConfirmation('');
     setInvestorPassword('');
+    userEditedIdentityRef.current = false;
+    userEditedPasswordRef.current = false;
     cancelBrokerSessionCommitAuthorization(authorization.current);
     committedNamespace.current = null;
 
@@ -428,16 +495,83 @@ export function GuestFlowHost() {
           if (!isAuthAttemptCurrent(attempt)) return;
           committedNamespace.current = active.session.cacheNamespace;
 
+          // Persists the authenticated account entry and saved password once per committed login.
+          // Scheduled independently of `isAuthAttemptCurrent` once ordinary login finishes so
+          // post-navigation broker-context reconciliation can never drop saved credentials.
+          let didPersistCredentials = false;
+          const persistAuthenticatedCredentials = () => {
+            if (didPersistCredentials) return;
+            didPersistCredentials = true;
+            const savedServerUrl = toBrokerServiceRoot(selected.endpoints.apiBase) || selected.endpoints.apiBase;
+            const savedPresentation = resolveLoginBrokerPresentation(directory.data, selected);
+            const shouldSavePassword = operation.state.form === 'demo' || submittedRemember;
+            useSavedAccounts.getState().upsertAccount({
+              login: String(session.accountLogin),
+              name: String(session.metadata.name || name.trim() || `Account ${session.accountLogin}`),
+              brokerId: selected.brokerId,
+              server: String(session.metadata.server || selected.name || selected.brokerId),
+              serverUrl: savedServerUrl,
+              logoUrl: savedPresentation.logoUrl,
+              accountType: operation.state.form === 'demo' ? 'demo' : 'unknown',
+              accountEnvironmentSource: operation.state.form === 'demo' ? 'demo-registration' : 'unknown',
+              lastUsedAt: Date.now(),
+              hasCredentials: shouldSavePassword,
+            });
+            if (operation.state.form === 'login') {
+              const passwordWrite = submittedRemember
+                ? Promise.all([
+                  setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword),
+                  saveSavedLoginCredentials(
+                    {
+                      broker: selected.brokerId,
+                      server_url: savedServerUrl,
+                      logo_url: savedPresentation.logoUrl,
+                      login: String(session.accountLogin),
+                      pass: submittedPassword,
+                    },
+                    { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
+                  ),
+                ])
+                : Promise.all([
+                  removeSavedAccountPassword(selected.brokerId, session.accountLogin),
+                  clearSavedLoginPassword(selected.brokerId, String(session.accountLogin), {
+                    getItem: (key) => getSecureItemAsync(key),
+                    setItem: setSecureItemAsync,
+                  }),
+                ]);
+
+              void passwordWrite.catch(() => undefined);
+            } else if (operation.state.form === 'demo') {
+              void Promise.all([
+                setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword),
+                saveSavedLoginCredentials(
+                  {
+                    broker: selected.brokerId,
+                    server_url: savedServerUrl,
+                    logo_url: savedPresentation.logoUrl,
+                    login: String(session.accountLogin),
+                    pass: submittedPassword,
+                  },
+                  { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
+                ),
+              ]).catch(() => undefined);
+            }
+          };
+
           // Finish the ordinary login in this same activation turn. Waiting
           // for the coordinator Promise first permits a full intermediate
           // authenticated render underneath the still-visible login dialog.
           if (completeAuthenticatedLogin(attempt)) {
             didNavigate = true;
-            committedNamespace.current = null; setPhone(''); setPassword(''); setConfirmation('');
+            committedNamespace.current = null; setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
             setInvestorPassword('');
+            userEditedIdentityRef.current = false;
+            userEditedPasswordRef.current = false;
+            autoFilledLoginRef.current = '';
             hideBrokersLaunch();
             router.dismissTo('/(tabs)/quotes');
             if (__DEV__) console.info('[AuthTiming] dashboard navigation', Date.now() - authStartedAt);
+            setTimeout(persistAuthenticatedCredentials, 0);
           }
 
           // Launch background hydration (profile, balances, symbols) and optional password save.
@@ -449,15 +583,7 @@ export function GuestFlowHost() {
             // Plain Login lets the destination paint before sockets, requests
             // and optional saved-password writes compete for its first frame.
             void hydration.catch(() => undefined);
-            if (operation.state.form === 'login') {
-              const passwordWrite = submittedRemember
-                ? setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword)
-                : removeSavedAccountPassword(selected.brokerId, session.accountLogin);
-
-              void passwordWrite.catch(() => undefined);
-            } else if (operation.state.form === 'demo') {
-              void setSavedAccountPassword(selected.brokerId, session.accountLogin, submittedPassword).catch(() => undefined);
-            }
+            persistAuthenticatedCredentials();
           };
 
           if (didNavigate) scheduleAfterVisualFrame(startSessionWork);
@@ -481,8 +607,10 @@ export function GuestFlowHost() {
       const investor = captureActiveBrokerSession()?.session.investor === true;
       const intent = completeAuthenticatedFlow(attempt, true, investor);
       if (__DEV__) console.info('[AuthTiming] authentication ready', Date.now() - authStartedAt);
-      committedNamespace.current = null; setPhone(''); setPassword(''); setConfirmation('');
+      committedNamespace.current = null; setIdentity(''); setPhone(''); setPassword(''); setConfirmation('');
       setInvestorPassword('');
+      userEditedIdentityRef.current = false;
+      userEditedPasswordRef.current = false;
       hideBrokersLaunch();
       if (intent?.symbol && intent.side && !investor) {
         const symbols = extractMarketSymbols(hydrated.instruments);
@@ -648,7 +776,7 @@ export function GuestFlowHost() {
             busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'demo' || !demoAllowed || ambiguous || !selectedDemoBroker?.server}
             termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url}
             onSubmit={() => { void submit(); }} onBack={close}
-            onLogin={() => { setInvestorPassword(''); showAuthForm('login'); setAmbiguous(false); setLocalError(''); }}
+            onLogin={() => { setIdentity(''); setPassword(''); setInvestorPassword(''); userEditedIdentityRef.current = false; userEditedPasswordRef.current = false; showAuthForm('login'); setAmbiguous(false); setLocalError(''); }}
             onChangeBroker={changeBroker}
           /> : <LoginAccountScreen
             key="login" variant={loginVariant.current}
@@ -657,7 +785,18 @@ export function GuestFlowHost() {
             brokerId={loginBroker.brokerId} brokerName={loginBroker.brokerName}
             serverName={loginBroker.serverName} logoUrl={loginBroker.logoUrl}
             identity={identity} password={password} remember={remember}
-            onIdentityChange={setIdentity} onPasswordChange={setPassword} onRememberChange={setRemember}
+            onIdentityChange={(next) => {
+              userEditedIdentityRef.current = true;
+              if (next.trim() !== identityValue.current.trim()) {
+                userEditedPasswordRef.current = false;
+              }
+              setIdentity(next);
+            }}
+            onPasswordChange={(next) => {
+              userEditedPasswordRef.current = next.length > 0;
+              setPassword(next);
+            }}
+            onRememberChange={setRemember}
             explanation={explanation} error={localError || flow.error} recoveryUrl={config?.recovery_url}
             retryMessage={retryAt > now && rateForm === 'login' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
             busy={busy} hydrating={flow.screen === 'hydrating'} disabled={busy || retryAt > now && rateForm === 'login'} demoAllowed={demoAllowed}

@@ -53,22 +53,45 @@ const assertNativeSecureStorage = (): void => {
   }
 };
 
-// Encrypts and writes `value` under `key` in native SecureStore.
+// Encrypts and writes `value` under `key` in native SecureStore (retrying once on transient native error).
 export const setSecureItemAsync = async (key: string, value: string): Promise<void> => {
   assertNativeSecureStorage();
   knownAbsentSecureKeys.delete(key);
-  await SecureStore.setItemAsync(
-    key,
-    value,
-    Platform.OS === 'ios' ? IOS_SECURE_STORE_WRITE_OPTIONS : undefined,
-  );
+  const options = Platform.OS === 'ios' ? IOS_SECURE_STORE_WRITE_OPTIONS : undefined;
+  try {
+    await SecureStore.setItemAsync(key, value, options);
+  } catch (firstError) {
+    // Retry once after a short backoff in case Android Keystore or iOS Keychain
+    // was momentarily busy during foreground/unlock transitions.
+    if (typeof setTimeout === 'function') {
+      await new Promise<void>((resolve) => setTimeout(resolve, 60));
+    }
+    knownAbsentSecureKeys.delete(key);
+    try {
+      await SecureStore.setItemAsync(key, value, options);
+    } catch {
+      throw firstError;
+    }
+  }
 };
 
 // Reads and decrypts the string stored under `key` from native SecureStore (or returns `null`).
 export const getSecureItemAsync = async (key: string, throwOnError = false): Promise<string | null> => {
   try {
     assertNativeSecureStorage();
-    const value = await SecureStore.getItemAsync(key);
+    let value: string | null;
+    try {
+      value = await SecureStore.getItemAsync(key);
+    } catch (firstError) {
+      if (Platform.OS === 'web') {
+        throw firstError;
+      }
+      // Retry once after a short backoff to survive transient Keychain / Keystore lock contention.
+      if (typeof setTimeout === 'function') {
+        await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      }
+      value = await SecureStore.getItemAsync(key);
+    }
     if (value === null) {
       knownAbsentSecureKeys.add(key);
     } else {

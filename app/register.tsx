@@ -69,8 +69,10 @@ import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-conte
 // Import hook returning the active theme mode ('dark' or 'light').
 import { useThemeMode } from '../src/state/themeMode';
 
-// Import saved-accounts store hook and SecureStore password helper so newly created demo accounts are saved automatically.
+// Import saved-accounts store hook and SecureStore password helpers so newly created demo accounts are saved automatically.
 import { useSavedAccounts, setSavedAccountPassword } from '../src/state/savedAccounts';
+import { saveSavedLoginCredentials } from '../src/state/savedLoginCredentials';
+import { getSecureItemAsync, setSecureItemAsync } from '../src/utils/secureStorage';
 
 // Import login API function and abort-error checker used to sign into the newly created demo account.
 import { isLoginRequestAbortedError, loginAPI } from '../src/api/auth';
@@ -963,6 +965,16 @@ function LegacyRegisterScreen() {
       setSavedAccountPassword(canonicalBrokerId, savedLogin, password).catch((err) => {
         console.error('[Register] Failed to persist saved-account credential', redactAuthPayload(err));
       });
+      void saveSavedLoginCredentials(
+        {
+          broker: canonicalBrokerId,
+          server_url: demoAuthRoute.serverUrl,
+          logo_url: demoAuthRoute.logoUrl,
+          login: savedLogin,
+          pass: password,
+        },
+        { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
+      ).catch(() => undefined);
 
       // Invalidate cached queries
       void invalidateSessionQueryRoots(

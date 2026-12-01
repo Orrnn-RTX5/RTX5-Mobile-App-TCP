@@ -13405,10 +13405,10 @@ export const CH_HTML = `
                   lineNode._rtx5LastTop = nextNonOpenLineTop;
                   lineNode.style.top = Math.round(y) + 'px';
                 }
-              }
-              if (lineNode._rtx5LastVis !== visibility) {
-                lineNode._rtx5LastVis = visibility;
-                lineNode.style.visibility = visibility;
+                if (lineNode._rtx5LastVis !== visibility) {
+                  lineNode._rtx5LastVis = visibility;
+                  lineNode.style.visibility = visibility;
+                }
               }
             }
             if (labelNode) {
@@ -13421,7 +13421,7 @@ export const CH_HTML = `
                   isOpenPosition ? openPositionLabelLane : anchoredLabelLane
                 );
               }
-              if (labelNode._rtx5LastVis !== visibility) {
+              if (!isOpenPosition && labelNode._rtx5LastVis !== visibility) {
                 labelNode._rtx5LastVis = visibility;
                 labelNode.style.visibility = visibility;
               }
@@ -13458,10 +13458,10 @@ export const CH_HTML = `
                   boxNode._rtx5LastTop = nextNonOpenBoxTop;
                   boxNode.style.top = nextNonOpenBoxTop;
                 }
-              }
-              if (boxNode._rtx5LastVis !== visibility) {
-                boxNode._rtx5LastVis = visibility;
-                boxNode.style.visibility = visibility;
+                if (boxNode._rtx5LastVis !== visibility) {
+                  boxNode._rtx5LastVis = visibility;
+                  boxNode.style.visibility = visibility;
+                }
               }
             }
           }
@@ -13491,7 +13491,7 @@ export const CH_HTML = `
                   ? overlapState.clusterValueText
                   : record.labelValueText;
                 var nextValueColor = (overlapState && overlapState.isCluster)
-                  ? effectiveRepositionColor
+                  ? (overlapState.clusterValueColor || effectiveRepositionColor)
                   : (record.labelValueColor || effectiveRepositionColor);
                 if (overlapState && overlapState.isCluster) {
                   record.node._rtx5ClusterMemberIds = overlapState.memberIds;
@@ -14959,7 +14959,7 @@ export const CH_HTML = `
       }
 
       function applyOpenPositionBoxOverlapVisibility(openPositionBoxes) {
-        if (!Array.isArray(openPositionBoxes) || openPositionBoxes.length <= 1) {
+        if (!Array.isArray(openPositionBoxes) || openPositionBoxes.length === 0) {
           return;
         }
         var sortedVisible = [];
@@ -14969,8 +14969,13 @@ export const CH_HTML = `
             sortedVisible.push(box);
           }
         }
+        // Match repositionTradeOverlayDomNodes() exact float-y sort order so
+        // full refresh and frame-sync reposition always elect the same visible
+        // box winner for tightly overlapping positions (prevents 1-frame blink).
         sortedVisible.sort(function(left, right) {
-          return left.top - right.top || String(left.id || '').localeCompare(String(right.id || ''));
+          var leftY = typeof left.y === 'number' && isFinite(left.y) ? left.y : left.top;
+          var rightY = typeof right.y === 'number' && isFinite(right.y) ? right.y : right.top;
+          return leftY - rightY || String(left.id || '').localeCompare(String(right.id || ''));
         });
         var lastVisibleTop = null;
         for (var j = 0; j < sortedVisible.length; j++) {
@@ -15009,6 +15014,7 @@ export const CH_HTML = `
         line.style.left = Math.max(0, Math.round(metrics.leftAxisWidth || 0)) + 'px';
         var lineY = typeof displayY === 'number' && isFinite(displayY) ? displayY : item.y;
         line.style.top = Math.round(lineY) + 'px';
+        line._rtx5LastTop = line.style.top;
         // Viewport clipping + dense-overlap line deduplication — off-pane or
         // pixel-identical duplicate lines stay in the DOM at their true
         // coordinate and reappear automatically when scrolled/zoomed apart.
@@ -15016,6 +15022,7 @@ export const CH_HTML = `
         line.style.visibility = lineInsidePane && item._overlapLineOccluded !== true
           ? 'visible'
           : 'hidden';
+        line._rtx5LastVis = line.style.visibility;
         line.style.width = paneWidth + 'px';
         line.style.height = '0px';
         // Render a thin, crisp trade entry and SL/TP stroke.
@@ -15048,9 +15055,11 @@ export const CH_HTML = `
           : (borderStyle === 'dotted'
             ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
             : 'none');
+        line._rtx5LastLineColor = lineColor;
         line.style.opacity = typeof item._overlapLineOpacity === 'string'
           ? item._overlapLineOpacity
           : (isOpenPositionOverlayLine(item) ? '0.9' : '1');
+        line._rtx5LastOpacity = line.style.opacity;
         line.style.pointerEvents = 'none';
         line.style.zIndex = '7';
       }
@@ -15597,6 +15606,10 @@ export const CH_HTML = `
                   valueSpan.style.color = overlapMeta.clusterValueColor || overlapMeta.clusterColor;
                 }
               }
+              label._rtx5LastSideText = sideSpan.textContent;
+              label._rtx5LastValText = valueSpan.textContent;
+              label._rtx5LastColor = sideSpan.style.color;
+              label._rtx5LastValColor = valueSpan.style.color;
               valueSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
               valueSpan.style.marginLeft = isOpenPositionTradeLabel ? '2px' : '0';
               // Keep the text transparent without a dark/black background box.
@@ -15645,7 +15658,13 @@ export const CH_HTML = `
             }
             if (isPendingDraftLabel || isPendingEntryLabel) applyPendingOrderDraftLabelLayout(label);
             label.style.top = top + 'px';
-            label.style.color = item.labelSideColor || item.color;
+            label.style.color =
+              (item._overlapPresentation && item._overlapPresentation.isCluster && item._overlapPresentation.clusterColor)
+                ? item._overlapPresentation.clusterColor
+                : (item.labelSideColor || item.color);
+            if (!hasSplitTradeLabel) {
+              label._rtx5LastColor = label.style.color;
+            }
             label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
             label.style.fontSize = isPendingEntryLabel ? '11px' : hasSplitTradeLabel ? '11.5px' : '11.5px';
             label.style.fontWeight = '500';
@@ -15740,6 +15759,7 @@ export const CH_HTML = `
               // as soon as the user scrolls or zooms the price scale apart.
               var isOccludedByCluster = !!(item._overlapPresentation && item._overlapPresentation.occludedLabel === true);
               label.style.visibility = item.paneVisible === false || isOccludedByCluster ? 'hidden' : 'visible';
+              label._rtx5LastVis = label.style.visibility;
             }
           };
 
@@ -15801,7 +15821,7 @@ export const CH_HTML = `
               y: ry,
               desiredTop: desiredBoxTop,
               top: desiredBoxTop,
-              color: (isOpenPositionBox && openPositionClusterColorById[pln.id]) || pln.color || '#2962FF',
+              color: (isOpenPositionBox && openPositionClusterColorById[pln.id]) || pln.labelSideColor || pln.color || '#2962FF',
               price: pln.price,
               text: formatChartBrokerPrice(pln.price),
               id: pln.id,
@@ -15842,10 +15862,12 @@ export const CH_HTML = `
             // as the bid/ask badges so panning the chart cannot detach them.
             boxEl.style.left = (positionBoxMetrics ? positionBoxMetrics.axisLeft : Math.max(0, (layer.clientWidth || 0) - 72)) + 'px';
             boxEl.style.top = Math.round(box.pendingDraft ? box.y - renderedBoxHeight / 2 : box.top) + 'px';
+            boxEl._rtx5LastTop = boxEl.style.top;
             boxEl.style.width = (positionBoxMetrics ? positionBoxMetrics.axisWidth : Math.min(72, layer.clientWidth || 72)) + 'px';
             boxEl.style.background = lastChartBackgroundColor || '#FFFFFF';
             boxEl.style.color = box.color;
             boxEl.style.border = '1px solid ' + box.color;
+            boxEl._rtx5LastBoxColor = box.color;
             boxEl.style.borderRadius = '3px';
             boxEl.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
             boxEl.style.fontSize = box.pendingDraft ? '11px' : '11.5px';
@@ -15871,6 +15893,7 @@ export const CH_HTML = `
             boxEl.style.visibility = isTradeOverlayYInsidePane(box.y, tradeOverlayPaneBounds) && box.occludedByOverlap !== true
               ? 'visible'
               : 'hidden';
+            boxEl._rtx5LastVis = boxEl.style.visibility;
           }
           // Drop closed/stale trade nodes only — never blank the whole layer.
           pruneOverlayDomNodes(liveOverlayKeys);
@@ -16290,8 +16313,10 @@ export const CH_HTML = `
               var clusterValueSpan = clusterLabel.childNodes[2];
               if (clusterValueSpan && clusterValueSpan.nodeName === 'SPAN') {
                 clusterValueSpan.textContent = clusterMetrics.text;
+                clusterLabel._rtx5LastValText = clusterMetrics.text;
                 if (clusterMetrics.color && clusterValueSpan.style) {
                   clusterValueSpan.style.color = clusterMetrics.color;
+                  clusterLabel._rtx5LastValColor = clusterMetrics.color;
                 }
               }
             }

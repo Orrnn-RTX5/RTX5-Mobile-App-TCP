@@ -29,7 +29,8 @@ import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PENDING_ORDER_PREVIEW_MESSAGE } from '../../config/pendingOrderAvailability';
-import type { PendingTimeInForce } from '../../domain/pendingOrders';
+import type { PendingOrderType } from '../../api/orders/types';
+import { validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { TRADE_SIDE, type TradeSide } from '../../domain/tradeSide';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { IosGlassSurface } from '../../ui/components/IosGlassSurface';
@@ -48,6 +49,11 @@ import {
 } from '../chart/chartTradeOrderUtils';
 import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import type { OrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
+import {
+  formatPendingExpiryDate,
+  formatPendingExpiryTime,
+  isEndOfLocalDayTimestamp,
+} from './pendingExpirationDate';
 import { PendingExpirationPicker } from './PendingOrderFields';
 import { getActiveSltpUnavailableMessage, isPendingOrderTypeBackendLocked } from './tradeBackendCapabilities';
 
@@ -71,6 +77,9 @@ type TicketColors = Readonly<{
   sell: string;
   up: string;
   down: string;
+  priceValue: string;
+  sl: string;
+  tp: string;
   placeButton: string;
 }>;
 
@@ -88,6 +97,9 @@ function resolveTicketColors(T: ThemeColors, isDark: boolean): TicketColors {
     sell: T.trading.sell.primary,
     up: T.up,
     down: T.down,
+    priceValue: isDark ? '#FFFFFF' : T.text,
+    sl: isDark ? '#EF4444' : '#DC2626',
+    tp: isDark ? '#22C55E' : '#16A34A',
     placeButton: isDark ? '#3A3A3C' : '#9CA3AF',
   };
 }
@@ -132,12 +144,17 @@ function useTickColor(value: number, colors: TicketColors): string {
   return direction.current === 'up' ? colors.up : direction.current === 'down' ? colors.down : colors.text;
 }
 
-// The text of the Expiration row: GTC, Today, or the chosen date and time.
+// The text of the Expiration row: GTC, Today, Specified (date + time), or Specified day (date only).
 function expirationLabel(mode: PendingTimeInForce, expirySeconds: number | null): string {
   if (mode === 'GTC') return 'GTC';
   if (mode === 'DAY') return 'Today';
   if (!expirySeconds || expirySeconds <= 0) return 'Specified';
-  return new Date(expirySeconds * 1000).toLocaleString();
+  const date = new Date(expirySeconds * 1000);
+  if (Number.isNaN(date.getTime())) return 'Specified';
+  if (isEndOfLocalDayTimestamp(expirySeconds)) {
+    return `${formatPendingExpiryDate(date)} (Day)`;
+  }
+  return `${formatPendingExpiryDate(date)} ${formatPendingExpiryTime(date)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -165,16 +182,19 @@ const PriceRow = memo(function PriceRow({
   digits,
   disabled,
   colors,
+  valueColor,
   placeholder,
   onStep,
   onChange,
   onRound,
+  onClear,
 }: {
   label: string;
   value: number;
   digits: number;
   disabled: boolean;
   colors: TicketColors;
+  valueColor?: string;
   placeholder: string;
 
   // "-" and "+" taps.
@@ -185,11 +205,14 @@ const PriceRow = memo(function PriceRow({
 
   // Snaps a typed price to the symbol's price step when the user leaves the field.
   onRound: (value: number) => number;
+
+  // Optional one-tap clear button shown when a non-zero value is set.
+  onClear?: () => void;
 }) {
   const format = (price: number) => (price > 0 ? formatBackendPrice(price, '', digits) : '');
 
-  // The text in the field. While the user types it is left alone; otherwise it follows the value
-  // (for example after a "+" tap).
+  // The text in the field. While typing it preserves partial decimals (e.g. "3630."),
+  // and whenever "-" or "+" is tapped it immediately syncs to the updated numeric value.
   const [draft, setDraft] = useState(() => format(value));
   const focused = useRef(false);
 
@@ -199,13 +222,37 @@ const PriceRow = memo(function PriceRow({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [digits, value]);
 
+  const handleStep = (direction: -1 | 1) => {
+    // Allow stepper taps to immediately update the visible text even while the input holds focus.
+    focused.current = false;
+    onStep(direction);
+  };
+
   return (
     <View style={[styles.row, disabled && styles.rowDisabled]}>
-      <Text numberOfLines={1} style={[styles.rowLabel, { color: colors.text }]}>{label}</Text>
+      <View style={styles.rowLabelGroup}>
+        <Text numberOfLines={1} style={[styles.rowLabel, { color: colors.text }]}>{label}</Text>
+        {onClear && value > 0 && !disabled ? (
+          <FastPressable
+            onPress={() => {
+              focused.current = false;
+              setDraft('');
+              onClear();
+            }}
+            hitSlop={10}
+            latencyLabel={`orderTicket.ios.${label}.clear`}
+            accessibilityRole="button"
+            accessibilityLabel={`Clear ${label}`}
+            style={styles.clearButton}
+          >
+            <Ionicons name="close-circle" size={16} color={colors.faint} />
+          </FastPressable>
+        ) : null}
+      </View>
 
       <View style={styles.stepper}>
         <FastPressable
-          onPress={() => onStep(-1)}
+          onPress={() => handleStep(-1)}
           disabled={disabled}
           hitSlop={8}
           latencyLabel={`orderTicket.ios.${label}.decrement`}
@@ -225,7 +272,7 @@ const PriceRow = memo(function PriceRow({
           accessibilityLabel={label}
           placeholder={placeholder}
           placeholderTextColor={colors.faint}
-          style={[styles.stepperInput, { color: colors.text }]}
+          style={[styles.stepperInput, { color: valueColor ?? colors.text }]}
           onFocus={() => {
             focused.current = true;
           }}
@@ -233,18 +280,22 @@ const PriceRow = memo(function PriceRow({
             const normalized = text.replace(',', '.');
             if (!/^\d*\.?\d*$/.test(normalized)) return;
             setDraft(normalized);
-            onChange(Number(normalized));
+            const parsed = normalized.trim() === '' ? 0 : Number(normalized);
+            if (Number.isFinite(parsed)) {
+              onChange(parsed);
+            }
           }}
           onBlur={() => {
             focused.current = false;
-            const rounded = value > 0 ? onRound(value) : 0;
-            if (rounded > 0 && rounded !== value) onChange(rounded);
-            setDraft(format(rounded > 0 ? rounded : value));
+            const parsed = draft.trim() === '' ? 0 : Number(draft);
+            const resolved = Number.isFinite(parsed) && parsed > 0 ? onRound(parsed) : 0;
+            if (resolved !== value) onChange(resolved);
+            setDraft(format(resolved));
           }}
         />
 
         <FastPressable
-          onPress={() => onStep(1)}
+          onPress={() => handleStep(1)}
           disabled={disabled}
           hitSlop={8}
           latencyLabel={`orderTicket.ios.${label}.increment`}
@@ -356,6 +407,8 @@ export type OrderTicketIosLayoutProps = Readonly<{
   // Order type.
   orderType: ChartOrderType;
   onSelectOrderType: (type: ChartOrderType) => void;
+  modifyPositionLabel?: string;
+  onSelectModifyPosition?: () => void;
 
   // Volume (lot size).
   volumeInput: string;
@@ -378,6 +431,7 @@ export type OrderTicketIosLayoutProps = Readonly<{
   onPendingPriceChange: (value: number) => void;
   onPendingStopLimitPriceChange: (value: number) => void;
   priceStep: number;
+  stopsLevel?: string | number;
   roundPrice: (value: number) => number;
   timeInForce: PendingTimeInForce;
   expirySeconds: number | null;
@@ -422,16 +476,22 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
   const isPending = isPendingChartOrderType(orderType);
   const isStopLimit = isStopLimitChartOrderType(orderType);
 
-  // The order types for the list: buy orders in blue, sell orders in red. A type the broker
-  // connection does not support yet is shown locked.
-  const orderTypeOptions = useMemo<IosOption<ChartOrderType>[]>(
-    () => CHART_ORDER_TYPES.map((type) => ({
-      value: type,
-      label: type,
-      color: type.startsWith('Buy') ? colors.buy : type.startsWith('Sell') ? colors.sell : undefined,
-      locked: isPendingOrderTypeBackendLocked(type),
-    })),
-    [colors.buy, colors.sell],
+  // The order types for the list: buy orders in blue, sell orders in red. When opened from
+  // Modify Position, "Modify Position" sits at the top so the user can switch straight back.
+  type OrderTypeSelectorValue = ChartOrderType | '__modify_position__';
+  const orderTypeOptions = useMemo<IosOption<OrderTypeSelectorValue>[]>(
+    () => [
+      ...(props.modifyPositionLabel && props.onSelectModifyPosition
+        ? [{ value: '__modify_position__' as const, label: props.modifyPositionLabel }]
+        : []),
+      ...CHART_ORDER_TYPES.map((type) => ({
+        value: type,
+        label: type,
+        color: type.startsWith('Buy') ? colors.buy : type.startsWith('Sell') ? colors.sell : undefined,
+        locked: isPendingOrderTypeBackendLocked(type),
+      })),
+    ],
+    [colors.buy, colors.sell, props.modifyPositionLabel, props.onSelectModifyPosition],
   );
 
   // True while the calendar of the Expiration row is open.
@@ -457,12 +517,60 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
     return props.graphHeight;
   }, [scrollViewportHeight, graphSectionTopY, graphHeaderHeight, props.graphHeight]);
 
-  // "-" and "+" on the pending price rows move the price by one price step.
+  const isBuyPending = orderType.startsWith('Buy');
+
+  // "-" and "+" on pending price rows move by one tick (or fall back to the live quote if cleared).
   const stepPrice = (current: number, direction: -1 | 1, apply: (value: number) => void) => {
-    const base = current > 0 ? current : props.pendingPrice;
-    if (!(base > 0) || !(priceStep > 0)) return;
-    apply(roundPrice(Math.max(priceStep, base + direction * priceStep)));
+    const effectiveStep = priceStep > 0 ? priceStep : Math.pow(10, -Math.max(0, priceDecimals));
+    const marketFallback = isBuyPending
+      ? (props.ask > 0 ? props.ask : props.bid)
+      : (props.bid > 0 ? props.bid : props.ask);
+    const base = current > 0 ? current : (props.pendingPrice > 0 ? props.pendingPrice : marketFallback);
+    if (!(base > 0) || !(effectiveStep > 0)) return;
+    apply(roundPrice(Math.max(effectiveStep, base + direction * effectiveStep)));
   };
+
+  // Real-time pending-order criteria check across all 6 pending order types (Buy/Sell Limit, Stop, Stop Limit).
+  // When criteria match, Place highlights blue (Buy) or red (Sell); otherwise it stays neutral gray and disabled.
+  const pendingValidationError = useMemo(() => {
+    if (!isPending) return null;
+    const normalizedPendingType = orderType.toLowerCase().replace(/\s+/g, '_') as PendingOrderType;
+    return validatePendingOrder({
+      type: normalizedPendingType,
+      price: props.pendingPrice,
+      priceLimit: props.pendingStopLimitPrice,
+      sl: props.slPrice > 0 ? props.slPrice : null,
+      tp: props.tpPrice > 0 ? props.tpPrice : null,
+      bid: props.bid,
+      ask: props.ask,
+      digits: priceDecimals,
+      tickSize: priceStep,
+      stopsLevel: props.stopsLevel,
+    });
+  }, [
+    isPending,
+    orderType,
+    props.pendingPrice,
+    props.pendingStopLimitPrice,
+    props.slPrice,
+    props.tpPrice,
+    props.bid,
+    props.ask,
+    priceDecimals,
+    priceStep,
+    props.stopsLevel,
+  ]);
+
+  const pendingCriteriaMatched =
+    isPending &&
+    !props.pendingSubmitDisabled &&
+    pendingValidationError === null;
+  const placeButtonDisabled = props.pendingSubmitDisabled || !pendingCriteriaMatched;
+  const placeButtonColor = pendingCriteriaMatched
+    ? (isBuyPending ? colors.buy : colors.sell)
+    : colors.placeButton;
+  const warningBannerMessage = props.quoteUnavailableMessage
+    || (isPending && pendingValidationError ? t(pendingValidationError) : '');
 
   const notSet = t('not set');
   const sellDisabled = props.isSideDisabled(TRADE_SIDE.sell);
@@ -524,7 +632,13 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
           <IosOptionSelector
             options={orderTypeOptions}
             value={orderType}
-            onSelect={props.onSelectOrderType}
+            onSelect={(nextValue) => {
+              if (nextValue === '__modify_position__') {
+                props.onSelectModifyPosition?.();
+                return;
+              }
+              props.onSelectOrderType(nextValue);
+            }}
             textColor={colors.text}
             mutedColor={colors.sub}
             accentColor={colors.accent}
@@ -577,7 +691,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             ))}
           </View>
 
-          {/* Pending order: the price the order waits for. */}
+          {/* Pending order: the price the order waits for (shown in white). */}
           {isPending ? (
             <PriceRow
               label={t('Price')}
@@ -585,6 +699,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               digits={priceDecimals}
               disabled={props.pendingFieldsDisabled}
               colors={colors}
+              valueColor={colors.priceValue}
               placeholder={notSet}
               onStep={(direction) => stepPrice(props.pendingPrice, direction, props.onPendingPriceChange)}
               onChange={props.onPendingPriceChange}
@@ -599,6 +714,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               digits={priceDecimals}
               disabled={props.pendingFieldsDisabled}
               colors={colors}
+              valueColor={colors.priceValue}
               placeholder={notSet}
               onStep={(direction) => stepPrice(props.pendingStopLimitPrice, direction, props.onPendingStopLimitPriceChange)}
               onChange={props.onPendingStopLimitPriceChange}
@@ -606,17 +722,19 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             />
           ) : null}
 
-          {/* Stop Loss and Take Profit. */}
+          {/* Stop Loss (shown in red) and Take Profit (shown in green). */}
           <PriceRow
             label={t('Stop Loss')}
             value={props.slPrice}
             digits={priceDecimals}
             disabled={protectionLocked}
             colors={colors}
+            valueColor={colors.sl}
             placeholder={notSet}
             onStep={(direction) => props.onStepProtection('sl', direction)}
             onChange={props.onSlChange}
             onRound={roundPrice}
+            onClear={() => props.onSlChange(0)}
           />
           <PriceRow
             label={t('Take Profit')}
@@ -624,10 +742,12 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             digits={priceDecimals}
             disabled={protectionLocked}
             colors={colors}
+            valueColor={colors.tp}
             placeholder={notSet}
             onStep={(direction) => props.onStepProtection('tp', direction)}
             onChange={props.onTpChange}
             onRound={roundPrice}
+            onClear={() => props.onTpChange(0)}
           />
           {protectionLocked ? (
             <Text style={[styles.note, { color: colors.sub }]} accessibilityRole="alert">
@@ -648,9 +768,16 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 style={styles.row}
               >
                 <Text style={[styles.rowLabel, { color: colors.text }]}>{t('Expiration')}</Text>
-                <Text numberOfLines={1} style={[styles.rowValue, { color: colors.sub }]}>
-                  {expirationLabel(props.timeInForce, props.expirySeconds)}
-                </Text>
+                <View style={styles.expirationValueRow}>
+                  <Text numberOfLines={1} style={[styles.rowValue, { color: colors.sub }]}>
+                    {expirationLabel(props.timeInForce, props.expirySeconds)}
+                  </Text>
+                  <Ionicons
+                    name={expirationOpen ? 'chevron-up' : 'chevron-down'}
+                    size={15}
+                    color={colors.sub}
+                  />
+                </View>
               </FastPressable>
               {expirationOpen ? (
                 <View style={styles.expirationPanel}>
@@ -677,11 +804,11 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
           <BigPrice value={props.ask} digits={priceDecimals} colors={colors} />
         </View>
 
-        {/* Shown when there is no fresh price: the buttons below are then turned off. */}
-        {props.quoteUnavailableMessage ? (
+        {/* Shown when the quote is stale or a pending order price/SL/TP violates criteria. */}
+        {warningBannerMessage ? (
           <View style={[styles.warning, { borderColor: colors.sell }]} accessibilityRole="alert">
             <Ionicons name="warning-outline" size={18} color={colors.sell} />
-            <Text style={[styles.warningText, { color: colors.sub }]}>{props.quoteUnavailableMessage}</Text>
+            <Text style={[styles.warningText, { color: colors.sub }]}>{warningBannerMessage}</Text>
           </View>
         ) : null}
 
@@ -695,15 +822,15 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               onPress={props.pendingPlacementLocked ? undefined : props.onPlacePending}
               latencyLabel="orderTicket.pending.submit"
               unstable_pressDelay={0}
-              disabled={props.pendingSubmitDisabled}
+              disabled={placeButtonDisabled}
               accessibilityRole="button"
               accessibilityLabel={`Place ${orderType}`}
-              accessibilityState={{ disabled: props.pendingSubmitDisabled, busy: props.pendingBusy }}
+              accessibilityState={{ disabled: placeButtonDisabled, busy: props.pendingBusy }}
               testID="order-ticket-pending-submit"
               style={[
                 styles.actionButton,
-                { backgroundColor: colors.placeButton },
-                props.pendingSubmitDisabled && styles.actionButtonDisabled,
+                { backgroundColor: placeButtonColor },
+                placeButtonDisabled && styles.actionButtonDisabled,
               ]}
             >
               {props.pendingBusy ? (
@@ -831,7 +958,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 askColor={askTraceColor}
                 stopLoss={props.slPrice > 0 ? props.slPrice : null}
                 takeProfit={props.tpPrice > 0 ? props.tpPrice : null}
-                entryPrice={isPending && props.pendingPrice > 0 ? props.pendingPrice : null}
+                entryPrice={isPending ? (isStopLimit && props.pendingStopLimitPrice > 0 ? props.pendingStopLimitPrice : props.pendingPrice > 0 ? props.pendingPrice : null) : null}
                 height={resolvedGraphHeight}
                 isDark={isDark}
                 backgroundColor={graphSurface}
@@ -1043,10 +1170,24 @@ const styles = StyleSheet.create({
     opacity: 0.4,
   },
 
+  rowLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    columnGap: 6,
+    flexShrink: 1,
+  },
+
   rowLabel: {
     flexShrink: 1,
     fontSize: FONT_SIZE.titleSm,
     fontWeight: FONT_WEIGHT.regular,
+  },
+
+  clearButton: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   rowValue: {
@@ -1054,6 +1195,14 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     fontSize: FONT_SIZE.titleSm,
     fontWeight: FONT_WEIGHT.regular,
+  },
+
+  expirationValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    columnGap: 6,
+    flexShrink: 1,
   },
 
   // "-", value, "+" on the right half of a price row.

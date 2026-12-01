@@ -30,7 +30,8 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { useTheme } from '../../../ui/theme/useTheme';
 import {
-  type LayoutChangeEvent, Platform, ScrollView, Text, TextInput, View } from 'react-native';
+  type LayoutChangeEvent, Platform, ScrollView, Text, TextInput, View
+} from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { CHART_ORDER_TYPES, getChartOrderSide, isPendingChartOrderType } from '../chartTradeOrderUtils';
@@ -42,9 +43,6 @@ import {
   shouldShowChartTradeSheetHandle,
   shouldShowChartTradeSheetMarketExecutionButtons,
 } from '../chartTradeInteractionUtils';
-
-// A small live bid / ask price graph shown at the bottom of the trade sheet.
-import { LiveOrderTickExecutionGraph } from '../../trade/OrderTickExecutionGraph';
 
 // Checks that ask the active broker connection which trade features it supports right now.
 import { isPendingOrderPlacementBackendLocked, isPendingOrderTypeBackendLocked } from '../../trade/tradeBackendCapabilities';
@@ -1606,11 +1604,12 @@ function ChartTradeSheetContent({
                       maxLength={31}
                       multiline={false}
                       returnKeyType='done'
+                      underlineColorAndroid='transparent'
                       onSubmitEditing={handlers.onSubmitComment}
                     />
                   </View>
 
-                  {/* Check mark button that saves the comment. Disabled while the text is empty. */}
+                  {/* Check mark button that applies the comment and closes the keyboard. */}
                   <Pressable
 
                     // As soon as the finger touches, note that the user wants to save. The text
@@ -1619,9 +1618,12 @@ function ChartTradeSheetContent({
                     onPressIn={handlers.onPrepareCommentSubmit}
                     style={[
                       styles.chartTradeCommentEditorInlineSubmit,
-                      !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
+                      !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorInlineSubmitDisabled,
                     ]}
-                    disabled={!sheet.chartTradeComment.trim()}
+                    hitSlop={10}
+                    unstable_pressDelay={0}
+                    accessibilityRole='button'
+                    accessibilityLabel={t('Apply comment')}
                     onPress={handlers.onSubmitComment}
                   >
                     <Ionicons
@@ -1688,15 +1690,15 @@ function ChartTradeSheetContent({
               // for an open position), the broker allows it, and the level is switched on.
               stopLossPrice={
                 !stopsTargetExistingPosition &&
-                !sheet.newMarketOrderProtectionBackendLocked &&
-                sheet.chartTradeSlEnabled
+                  !sheet.newMarketOrderProtectionBackendLocked &&
+                  sheet.chartTradeSlEnabled
                   ? sheet.chartTradeSlPrice
                   : undefined
               }
               takeProfitPrice={
                 !stopsTargetExistingPosition &&
-                !sheet.newMarketOrderProtectionBackendLocked &&
-                sheet.chartTradeTpEnabled
+                  !sheet.newMarketOrderProtectionBackendLocked &&
+                  sheet.chartTradeTpEnabled
                   ? sheet.chartTradeTpPrice
                   : undefined
               }
@@ -1757,62 +1759,6 @@ function ChartTradeSheetContent({
             </Pressable>
           </>
         )}
-
-        {/* Live tick graph panel at the bottom of the sheet. */}
-        <View
-          style={{
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor,
-            backgroundColor: panelColor,
-            overflow: 'hidden',
-          }}
-        >
-          {/* Panel title "LIVE TICK EXECUTION" with a small color key: blue dot for bid, red dot
-              for ask. */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              paddingHorizontal: 12,
-              paddingVertical: 7,
-              borderBottomWidth: 1,
-              borderBottomColor: borderColor,
-              backgroundColor: softColor,
-            }}
-          >
-            <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.6 }}>
-              LIVE TICK EXECUTION
-            </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#2563EB' }} />
-                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Bid')}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#EF4444' }} />
-                <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Ask')}</Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Small live graph of the latest bid and ask prices. It only runs while the sheet is
-              open. */}
-          <LiveOrderTickExecutionGraph
-            symbol={sheet.chartSymbol}
-            bid={sheet.chartBid}
-            ask={sheet.chartAsk}
-            timestamp={sheet.chartTradeTickTimestamp}
-            enabled={sheet.showChartTradeSheet}
-            priceDecimals={symbolHeader.displayDecimals}
-            bidColor="#2563EB"
-            askColor="#EF4444"
-            height={176}
-            isDark={isDark}
-            backgroundColor={panelColor}
-          />
-        </View>
       </View>
     </>
   );
@@ -2426,11 +2372,12 @@ function ChartTradeSheetBody({
                     maxLength={31}
                     multiline={false}
                     returnKeyType='done'
+                    underlineColorAndroid='transparent'
                     onSubmitEditing={handlers.onSubmitComment}
                   />
                 </View>
 
-                {/* Check mark that saves the comment. Disabled while the text is empty. */}
+                {/* Check mark button that applies the comment and closes the keyboard. */}
                 <Pressable
 
                   // Note the save at the first touch, so the blur that follows is treated as a
@@ -2438,9 +2385,12 @@ function ChartTradeSheetBody({
                   onPressIn={handlers.onPrepareCommentSubmit}
                   style={[
                     styles.chartTradeCommentEditorInlineSubmit,
-                    !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
+                    !sheet.chartTradeComment.trim() && styles.chartTradeCommentEditorInlineSubmitDisabled,
                   ]}
-                  disabled={!sheet.chartTradeComment.trim()}
+                  hitSlop={10}
+                  unstable_pressDelay={0}
+                  accessibilityRole='button'
+                  accessibilityLabel={t('Apply comment')}
                   onPress={handlers.onSubmitComment}
                 >
                   <Ionicons
@@ -2504,15 +2454,15 @@ function ChartTradeSheetBody({
             // allows it, and the level is switched on.
             stopLossPrice={
               !stopsTargetExistingPosition &&
-              !sheet.newMarketOrderProtectionBackendLocked &&
-              sheet.chartTradeSlEnabled
+                !sheet.newMarketOrderProtectionBackendLocked &&
+                sheet.chartTradeSlEnabled
                 ? sheet.chartTradeSlPrice
                 : undefined
             }
             takeProfitPrice={
               !stopsTargetExistingPosition &&
-              !sheet.newMarketOrderProtectionBackendLocked &&
-              sheet.chartTradeTpEnabled
+                !sheet.newMarketOrderProtectionBackendLocked &&
+                sheet.chartTradeTpEnabled
                 ? sheet.chartTradeTpPrice
                 : undefined
             }
@@ -2569,49 +2519,6 @@ function ChartTradeSheetBody({
           </Pressable>
         </>
       )}
-
-      {/* Live tick graph panel. */}
-      <View
-        style={{
-          marginTop: 8,
-          borderRadius: 10,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: panelColor,
-          overflow: 'hidden',
-        }}
-      >
-        {/* Panel title with a small color key for bid and ask. */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingTop: 7, paddingBottom: 2 }}>
-          <Text style={{ color: textMuted, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.4, textTransform: 'uppercase' }}>
-            {t('Live Tick Execution')}
-          </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.blue }} />
-              <Text style={{ color: textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Bid')}</Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.sellPrimary }} />
-              <Text style={{ color: textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium }}>{t('Ask')}</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Small live graph of bid and ask. It only runs while the sheet is open. */}
-        <LiveOrderTickExecutionGraph
-          symbol={sheet.chartSymbol}
-          bid={sheet.chartBid}
-          ask={sheet.chartAsk}
-          timestamp={sheet.chartTradeTickTimestamp}
-          enabled={sheet.showChartTradeSheet}
-          priceDecimals={symbolHeader.displayDecimals}
-          bidColor="#2563EB"
-          askColor="#EF4444"
-          height={176}
-          isDark={isDark}
-        />
-      </View>
     </View>
   );
 }
@@ -2801,156 +2708,165 @@ export function ChartTradeOverlayLayer({
       >
         {/* The sheet itself. */}
         {mountTradeSheet ? (
-        // Full-size layer for the sheet. While the sheet is closed it stays built but invisible:
-        // no touches, opacity zero, and hidden from screen readers.
-        <View
-          pointerEvents={sheet.showChartTradeSheet ? 'box-none' : 'none'}
-          accessibilityElementsHidden={!sheet.showChartTradeSheet}
-          importantForAccessibility={sheet.showChartTradeSheet ? 'auto' : 'no-hide-descendants'}
-          style={[
-            styles.chartTradeSheetLayer,
-            { opacity: sheet.showChartTradeSheet ? 1 : 0 },
-
-            // While the keyboard is open the parent may give a fixed height, so the layer does not
-            // shrink when Android resizes the window.
-            sheet.chartTradeSheetFrozenLayerHeight > 0 && { height: sheet.chartTradeSheetFrozenLayerHeight },
-          ]}
-        >
-          {/* Animated frame of the sheet. Its slide position comes from the chart screen's
-              animation, which moves it between hidden, collapsed and expanded. */}
-          <Animated.View
+          // Full-size layer for the sheet. While the sheet is closed it stays built but invisible:
+          // no touches, opacity zero, and hidden from screen readers.
+          <View
+            pointerEvents={sheet.showChartTradeSheet ? 'box-none' : 'none'}
+            accessibilityElementsHidden={!sheet.showChartTradeSheet}
+            importantForAccessibility={sheet.showChartTradeSheet ? 'auto' : 'no-hide-descendants'}
             style={[
-              styles.chartTradeSheetFrame,
-              styles.chartTradeSheetOverlayFrame,
-              { height: chartTradeSheetFrameHeight },
-              tradeSheetFrameBottom > 0 && { bottom: tradeSheetFrameBottom },
+              styles.chartTradeSheetLayer,
+              { opacity: sheet.showChartTradeSheet ? 1 : 0 },
 
-              // Always drive translateY — skipping it in collapsed mode left the
-              // sheet at the wrong offset and clipped handle/header/tabs.
-              sheet.chartTradeSheetAnimatedStyle,
+              // While the keyboard is open the parent may give a fixed height, so the layer does not
+              // shrink when Android resizes the window.
+              sheet.chartTradeSheetFrozenLayerHeight > 0 && { height: sheet.chartTradeSheetFrozenLayerHeight },
             ]}
           >
-            {/* The sheet card (rounded panel with background). */}
-            <View
-
-              // Keep this view as a real native view so gestures and measuring work on it.
-              collapsable={false}
+            {/* Animated frame of the sheet. Its slide position comes from the chart screen's
+              animation, which moves it between hidden, collapsed and expanded. */}
+            <Animated.View
               style={[
-                styles.chartTradeSheet,
-                styles.chartTradeSheetInline,
-                styles.chartTradeSheetInlineFloating,
-                sheet.useMtPendingTradeSheetLayout && styles.chartTradeSheetPending,
-                Platform.OS === 'ios' && compactForAppMenu && sheet.chartTradeSheetIosCollapsedBottomInset > 0
-                  ? { paddingBottom: sheet.chartTradeSheetIosCollapsedBottomInset }
-                  : undefined,
+                styles.chartTradeSheetFrame,
+                styles.chartTradeSheetOverlayFrame,
+                { height: chartTradeSheetFrameHeight },
+                tradeSheetFrameBottom > 0 && { bottom: tradeSheetFrameBottom },
+
+                // Always drive translateY — skipping it in collapsed mode left the
+                // sheet at the wrong offset and clipped handle/header/tabs.
+                sheet.chartTradeSheetAnimatedStyle,
               ]}
             >
-              {/* Top part: drag handle and pinned header. When collapsed, it uses a style made for
-                  dragging. */}
+              {/* The sheet card (rounded panel with background). */}
               <View
+
+                // Keep this view as a real native view so gestures and measuring work on it.
                 collapsable={false}
-                style={!showSheetBody ? styles.chartTradeSheetCollapsedDragSurface : undefined}
+                style={[
+                  styles.chartTradeSheet,
+                  styles.chartTradeSheetInline,
+                  styles.chartTradeSheetInlineFloating,
+                  sheet.useMtPendingTradeSheetLayout && styles.chartTradeSheetPending,
+                  Platform.OS === 'ios' && compactForAppMenu && sheet.chartTradeSheetIosCollapsedBottomInset > 0
+                    ? { paddingBottom: sheet.chartTradeSheetIosCollapsedBottomInset }
+                    : undefined,
+                ]}
               >
-                {/* Drag gesture from the chart screen: dragging the handle up or down opens or
+                {/* Top part: drag handle and pinned header. When collapsed, it uses a style made for
+                  dragging. */}
+                <View
+                  collapsable={false}
+                  style={!showSheetBody ? styles.chartTradeSheetCollapsedDragSurface : undefined}
+                >
+                  {/* Drag gesture from the chart screen: dragging the handle up or down opens or
                     closes the sheet. */}
 
-                {/* Keep the pan recognizer on the handle only. The pinned
+                  {/* Keep the pan recognizer on the handle only. The pinned
                     symbol control opens on touch-start, so sharing the whole
                     header with the pan recognizer could open the picker when
                     the user intended to drag the trade sheet. */}
-                <GestureDetector gesture={sheet.chartTradeSheetDragGesture}>
-                  <View collapsable={false}>
-                    {/* The grab handle. */}
-                    <ChartTradeSheetDragHeader
-                      styles={styles}
-                      colors={colors}
-                      sheet={sheet}
-                      handlers={handlers}
-                      compactForAppMenu={compactForAppMenu}
-                    />
-                  </View>
-                </GestureDetector>
+                  <GestureDetector gesture={sheet.chartTradeSheetDragGesture}>
+                    <View collapsable={false}>
+                      {/* The grab handle. */}
+                      <ChartTradeSheetDragHeader
+                        styles={styles}
+                        colors={colors}
+                        sheet={sheet}
+                        handlers={handlers}
+                        compactForAppMenu={compactForAppMenu}
+                      />
+                    </View>
+                  </GestureDetector>
 
-                {/* Symbol button, SL / TP / expand buttons and order type tabs. */}
-                {/* Pinned symbol header - always visible, never scrolls away */}
-                <ChartTradeSheetPinnedHeader
-                  styles={styles}
-                  colors={colors}
-                  symbolHeader={symbolHeader}
-                  sheet={sheet}
-                  handlers={handlers}
-                  compactForAppMenu={compactForAppMenu}
-
-                  // Lets the chart screen scroll the tab row, for example to show the chosen tab.
-                  tabs={{
-                    scrollRef: sheet.chartTradeTypeTabsOverlayScrollRef,
-                  }}
-                  components={components}
-                />
-              </View>
-
-              {/* Scrolling body, only when the sheet is expanded. */}
-              {showSheetBody ? (
-                <ScrollView
-
-                  // On iOS, a finger that starts on a button can still scroll the list.
-                  canCancelContentTouches={Platform.OS === 'ios'}
-
-                  // Lets the chart screen scroll the body, for example to a field above the
-                  // keyboard.
-                  ref={sheet.chartTradeSheetScrollRef}
-                  style={styles.chartTradeSheetContentScroll}
-                  contentContainerStyle={[
-                    styles.chartTradeSheetContent,
-
-                    // Extra space at the end, so the last card is not hidden under the system bar
-                    // or keyboard.
-                    { paddingBottom: sheet.chartTradeSheetContentBottomPadding },
-                  ]}
-                  nestedScrollEnabled
-
-                  // Smooth native scrolling: allow light bounce on iOS, keep
-                  // Android overscroll off, and avoid thrashing on every frame.
-                  bounces={Platform.OS === 'ios'}
-                  alwaysBounceVertical={false}
-                  overScrollMode="never"
-                  decelerationRate="normal"
-
-                  // On Android, skip drawing parts that are scrolled out of view, for smoother
-                  // scrolling.
-                  removeClippedSubviews={Platform.OS === 'android'}
-                  showsVerticalScrollIndicator={false}
-
-                  // Taps work while the keyboard is open.
-                  keyboardShouldPersistTaps="always"
-
-                  // Scrolling closes the keyboard, except while the user types a comment.
-                  keyboardDismissMode={sheet.chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-
-                  // 16ms is enough for offset bookkeeping; lower values force
-                  // JS scroll events every frame and make the sheet feel sticky.
-                  scrollEventThrottle={32}
-
-                  // Tell the chart screen how far the body is scrolled.
-                  onScroll={(event) => {
-                    handlers.onTradeSheetScroll(event.nativeEvent.contentOffset.y);
-                  }}
-                >
-                  {/* The scrolling body with all order cards. */}
-                  <ChartTradeSheetBody
-                    components={components}
+                  {/* Symbol button, SL / TP / expand buttons and order type tabs. */}
+                  {/* Pinned symbol header - always visible, never scrolls away */}
+                  <ChartTradeSheetPinnedHeader
                     styles={styles}
-                    isDark={isDark}
                     colors={colors}
                     symbolHeader={symbolHeader}
                     sheet={sheet}
                     handlers={handlers}
+                    compactForAppMenu={compactForAppMenu}
+
+                    // Lets the chart screen scroll the tab row, for example to show the chosen tab.
+                    tabs={{
+                      scrollRef: sheet.chartTradeTypeTabsOverlayScrollRef,
+                    }}
+                    components={components}
                   />
-                </ScrollView>
-              ) : null}
-            </View>
-          </Animated.View>
-        </View>
+                </View>
+
+                {/* Scrolling body, only when the sheet is expanded. */}
+                {showSheetBody ? (
+                  <ScrollView
+
+                    // On iOS, a finger that starts on a button can still scroll the list.
+                    canCancelContentTouches={Platform.OS === 'ios'}
+
+                    // Lets the chart screen scroll the body, for example to a field above the
+                    // keyboard.
+                    ref={sheet.chartTradeSheetScrollRef}
+                    style={styles.chartTradeSheetContentScroll}
+                    contentContainerStyle={[
+                      styles.chartTradeSheetContent,
+
+                      // Extra space at the end, so the last card is not hidden under the system bar
+                      // or keyboard.
+                      { paddingBottom: sheet.chartTradeSheetContentBottomPadding },
+                    ]}
+                    nestedScrollEnabled
+
+                    // Smooth native scrolling: allow light bounce on iOS, keep
+                    // Android overscroll off, and avoid thrashing on every frame.
+                    bounces={Platform.OS === 'ios'}
+                    alwaysBounceVertical={false}
+                    overScrollMode="never"
+                    decelerationRate="normal"
+
+                    // On Android, skip drawing parts that are scrolled out of view, except while
+                    // editing a comment so Fabric never detaches the focused TextInput while
+                    // scrolling it above the keyboard.
+                    removeClippedSubviews={Platform.OS === 'android' && !sheet.chartTradeCommentFocused}
+                    showsVerticalScrollIndicator={false}
+
+                    // Taps work while the keyboard is open.
+                    keyboardShouldPersistTaps="always"
+
+                    // Scrolling closes the keyboard, except while the user types a comment.
+                    keyboardDismissMode={sheet.chartTradeCommentFocused ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+
+                    // 16ms is enough for offset bookkeeping; lower values force
+                    // JS scroll events every frame and make the sheet feel sticky.
+                    scrollEventThrottle={32}
+
+                    // Keep the Comment editor and apply checkmark scrolled cleanly above the
+                    // keyboard the moment bottom keyboard padding expands on Android or iOS.
+                    onContentSizeChange={() => {
+                      if (sheet.chartTradeCommentFocused) {
+                        handlers.onCommentContentSizeChange?.();
+                      }
+                    }}
+
+                    // Tell the chart screen how far the body is scrolled.
+                    onScroll={(event) => {
+                      handlers.onTradeSheetScroll(event.nativeEvent.contentOffset.y);
+                    }}
+                  >
+                    {/* The scrolling body with all order cards. */}
+                    <ChartTradeSheetBody
+                      components={components}
+                      styles={styles}
+                      isDark={isDark}
+                      colors={colors}
+                      symbolHeader={symbolHeader}
+                      sheet={sheet}
+                      handlers={handlers}
+                    />
+                  </ScrollView>
+                ) : null}
+              </View>
+            </Animated.View>
+          </View>
         ) : null}
       </ChartTradeSheetPortal>
 
@@ -3273,7 +3189,7 @@ export function ChartTradeInlineFooter({
           compactPane={compactPane}
         />
 
-      // Empty box of the same height while the floating copy is shown.
+        // Empty box of the same height while the floating copy is shown.
       ) : shouldPreserveInlineFooterSpace ? (
         <View pointerEvents="none" style={INLINE_FOOTER_TRADE_ROW_RESERVE_STYLE} />
       ) : null}

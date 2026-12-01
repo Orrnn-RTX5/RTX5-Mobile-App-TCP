@@ -21,7 +21,7 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
 import {
   TvRadialIndicators,
   TvFx,
@@ -29,6 +29,7 @@ import {
   TvRadialPencil,
   TvTileWindows,
 } from './ChartToolbarIcons';
+import { IosRadialGlassSurface } from './IosRadialGlassSurface';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
@@ -379,6 +380,36 @@ const createStyles = (isDark: boolean) =>
       fontWeight: FONT_WEIGHT.regular,
     },
 
+    // iOS-only glass typography refinement: crisp legibility over frosted Liquid Glass.
+    iosTimeframeText: {
+      fontWeight: FONT_WEIGHT.medium,
+      opacity: isDark ? 0.84 : 0.78,
+      textShadowColor: isDark ? 'rgba(0,0,0,0.28)' : 'transparent',
+      textShadowOffset: { width: 0, height: 0.5 },
+      textShadowRadius: isDark ? 2 : 0,
+    },
+
+    // iOS-only inset frosted glass capsule highlighting the active chart timeframe.
+    iosActiveTimeframePill: {
+      minWidth: 30,
+      height: 22,
+      paddingHorizontal: 5,
+      borderRadius: 11,
+      borderCurve: 'continuous',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.11)',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: isDark ? 'rgba(255,255,255,0.34)' : 'rgba(15,23,42,0.18)',
+    },
+
+    // Active timeframe label inside the iOS glass capsule: wraps tightly around the text.
+    iosActiveTimeframeText: {
+      minWidth: undefined,
+      fontWeight: FONT_WEIGHT.semibold,
+      opacity: 1,
+    },
+
     // One icon box on the ring.
     actionItem: {
       position: 'absolute',
@@ -462,6 +493,7 @@ function ChartTapRadialMenuComponent({
   const { t } = useTranslation();
 
   // Pick the dark or light styles and read the chart area size.
+  const isIOS = Platform.OS === 'ios';
   const styles = isDark ? DARK_RADIAL_STYLES : LIGHT_RADIAL_STYLES;
   const containerWidth = bounds.width;
   const containerHeight = bounds.height;
@@ -1050,10 +1082,23 @@ function ChartTapRadialMenuComponent({
             },
           ]}
         >
-          {/* The colored ring in the application theme color, framed by crisp hairlines. */}
-          <View style={[styles.ring, { borderColor: accentColor }]} />
-          <View pointerEvents="none" style={styles.ringOuterBorder} />
-          <View pointerEvents="none" style={styles.ringInnerBorder} />
+          {/* iOS renders an Apple Liquid Glass circular dial; Android keeps the flat theme ring. */}
+          {isIOS ? (
+            <IosRadialGlassSurface
+              size={CHART_TAP_MENU_SIZE}
+              ringWidth={CHART_TAP_RING_WIDTH}
+              visible={visible}
+              anchorKey={anchorKey}
+              isDark={isDark}
+            />
+          ) : (
+            <>
+              {/* The colored ring in the application theme color, framed by crisp hairlines. */}
+              <View style={[styles.ring, { borderColor: accentColor }]} />
+              <View pointerEvents="none" style={styles.ringOuterBorder} />
+              <View pointerEvents="none" style={styles.ringInnerBorder} />
+            </>
+          )}
 
           {/* The empty middle of the ring. */}
           {/* Tapping inside the empty inner circle dismisses the menu. Without
@@ -1103,16 +1148,33 @@ function ChartTapRadialMenuComponent({
                   },
                 ]}
               >
-                {/* The timeframe name. */}
-                <Text
-                  style={[
-                    styles.timeframeText,
-                    { color: mutedColor },
-                    isActive && styles.timeframeTextActive,
-                  ]}
-                >
-                  {item.key}
-                </Text>
+                {/* The timeframe name (iOS highlights the active timeframe in a frosted glass pill). */}
+                {isIOS && isActive ? (
+                  <View pointerEvents="none" style={styles.iosActiveTimeframePill}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.timeframeText,
+                        { color: mutedColor },
+                        styles.timeframeTextActive,
+                        styles.iosActiveTimeframeText,
+                      ]}
+                    >
+                      {item.key}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text
+                    style={[
+                      styles.timeframeText,
+                      { color: mutedColor },
+                      isActive && styles.timeframeTextActive,
+                      isIOS && styles.iosTimeframeText,
+                    ]}
+                  >
+                    {item.key}
+                  </Text>
+                )}
               </Pressable>
             );
           })}

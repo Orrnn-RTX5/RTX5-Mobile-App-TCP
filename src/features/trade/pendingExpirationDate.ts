@@ -44,3 +44,41 @@ export function pendingExpiryWithLocalTime(current: Date, text: string): Date | 
 
   return Number.isFinite(next.getTime()) && next.getHours() === hours && next.getMinutes() === minutes ? next : null;
 }
+
+// Parses a "YYYY-MM-DD" string and pins the expiration to the end of that local calendar day (23:59:59).
+export function pendingExpiryEndOfLocalDate(text: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) return null;
+  const [, year, month, day] = match.map(Number);
+  const next = new Date(year, month - 1, day, 23, 59, 59, 0);
+
+  return Number.isFinite(next.getTime()) && next.getFullYear() === year && next.getMonth() === month - 1 && next.getDate() === day ? next : null;
+}
+
+// Returns true when a GTD Unix-seconds timestamp represents a date-only "Specified day" (local 23:59:59).
+export function isEndOfLocalDayTimestamp(expirySeconds: number | null | undefined): boolean {
+  if (!expirySeconds || !Number.isFinite(expirySeconds) || expirySeconds <= 0) return false;
+  const date = new Date(expirySeconds * 1000);
+  if (Number.isNaN(date.getTime())) return false;
+  return date.getHours() === 23 && date.getMinutes() === 59 && date.getSeconds() === 59;
+}
+
+// Default future Unix-seconds timestamp for "Specified" (date + HH:mm with seconds = 0).
+export function defaultSpecifiedDateTimeExpirySeconds(now = new Date()): number {
+  const next = new Date(now);
+  next.setHours(23, 59, 0, 0);
+  if (Math.floor(next.getTime() / 1000) <= Math.floor(now.getTime() / 1000) + 60) {
+    next.setDate(next.getDate() + 1);
+  }
+  return Math.floor(next.getTime() / 1000);
+}
+
+// Default future Unix-seconds timestamp for "Specified day" (end of chosen calendar day at 23:59:59).
+export function defaultSpecifiedDayExpirySeconds(now = new Date()): number {
+  const next = new Date(now);
+  next.setHours(23, 59, 59, 0);
+  if (Math.floor(next.getTime() / 1000) <= Math.floor(now.getTime() / 1000) + 60) {
+    next.setDate(next.getDate() + 1);
+  }
+  return Math.floor(next.getTime() / 1000);
+}

@@ -440,22 +440,22 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
     if (!isPending) setExpirationOpen(false);
   }, [isPending]);
 
-  // Measure ScrollView height and graph card position so the Live Tick panel fills the remaining
-  // viewport cleanly down to the bottom safe area without leaving empty dead space below it.
+  // Measure ScrollView height and graph section position so the full-bleed Live Tick
+  // canvas fills the remaining viewport cleanly down to the bottom safe area.
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
-  const [graphCardTopY, setGraphCardTopY] = useState(0);
-  const [graphHeaderHeight, setGraphHeaderHeight] = useState(33);
+  const [graphSectionTopY, setGraphSectionTopY] = useState(0);
+  const [graphHeaderHeight, setGraphHeaderHeight] = useState(30);
   const resolvedGraphHeight = useMemo(() => {
-    if (scrollViewportHeight > 0 && graphCardTopY > 0) {
+    if (scrollViewportHeight > 0 && graphSectionTopY > 0) {
       const availableSvgHeight = Math.floor(
-        scrollViewportHeight - graphCardTopY - graphHeaderHeight - 12,
+        scrollViewportHeight - graphSectionTopY - graphHeaderHeight - 2,
       );
       if (availableSvgHeight > props.graphHeight) {
         return availableSvgHeight;
       }
     }
     return props.graphHeight;
-  }, [scrollViewportHeight, graphCardTopY, graphHeaderHeight, props.graphHeight]);
+  }, [scrollViewportHeight, graphSectionTopY, graphHeaderHeight, props.graphHeight]);
 
   // "-" and "+" on the pending price rows move the price by one price step.
   const stepPrice = (current: number, direction: -1 | 1, apply: (value: number) => void) => {
@@ -760,23 +760,17 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
           <Text style={[styles.attention, { color: colors.sub }]}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
         ) : null}
 
-        {/* Enterprise live tick execution panel (Bid/Ask trace, spread corridor & telemetry header). */}
+        {/* Full-bleed native live tick execution section matched strictly to the app theme. */}
         {props.graphReady ? (() => {
-          const graphSurface = isDark ? '#12151C' : '#FFFFFF';
-          const graphHeaderBg = isDark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(15, 23, 42, 0.02)';
-          const graphBorder = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.09)';
-          const graphTopBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.08)';
-          const graphDivider = isDark ? 'rgba(255, 255, 255, 0.065)' : 'rgba(15, 23, 42, 0.065)';
-          const spreadPillBg = isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.045)';
-          const spreadPillBorder = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)';
+          const graphSurface = isDark ? T.bg : T.chart.background;
+          const graphDivider = T.borderSubtle;
+          const bidTraceColor = isDark ? T.up : T.trading.buy.primary;
+          const askTraceColor = isDark ? T.down : T.trading.sell.primary;
           const hasLiveQuote =
             Number.isFinite(props.bid) &&
             Number.isFinite(props.ask) &&
             props.bid > 0 &&
             props.ask >= props.bid;
-          const liveBadgeBg = hasLiveQuote
-            ? (isDark ? 'rgba(16, 185, 129, 0.13)' : 'rgba(16, 185, 129, 0.10)')
-            : (isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(148, 163, 184, 0.10)');
           const spreadPoints = hasLiveQuote
             ? Math.max(0, Math.round((props.ask - props.bid) * Math.pow(10, Math.max(0, priceDecimals))))
             : null;
@@ -786,15 +780,14 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               onLayout={({ nativeEvent }) => {
                 const nextY = Math.round(nativeEvent.layout.y);
                 if (nextY > 0) {
-                  setGraphCardTopY((current) => (current === nextY ? current : nextY));
+                  setGraphSectionTopY((current) => (current === nextY ? current : nextY));
                 }
               }}
               style={[
-                styles.graphCard,
+                styles.graphSection,
                 {
                   backgroundColor: graphSurface,
-                  borderColor: graphBorder,
-                  borderTopColor: graphTopBorder,
+                  borderTopColor: graphDivider,
                 },
               ]}
             >
@@ -805,34 +798,25 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                     setGraphHeaderHeight((current) => (current === nextHeaderHeight ? current : nextHeaderHeight));
                   }
                 }}
-                style={[styles.graphHeader, { backgroundColor: graphHeaderBg, borderBottomColor: graphDivider }]}
+                style={[styles.graphTelemetryBar, { borderBottomColor: graphDivider }]}
               >
-                <View style={styles.graphHeaderLeft}>
-                  <View style={[styles.graphLivePill, { backgroundColor: liveBadgeBg }]}>
-                    <View style={[styles.graphLiveDot, { backgroundColor: hasLiveQuote ? '#10B981' : colors.sub }]} />
-                    <Text style={[styles.graphLivePillText, { color: hasLiveQuote ? '#10B981' : colors.sub }]}>
-                      {t('Live')}
-                    </Text>
-                  </View>
-                  <Text numberOfLines={1} style={[styles.graphSymbolMeta, { color: colors.text }]}>
-                    {symbol}
-                  </Text>
-                </View>
-
-                <View style={styles.graphHeaderRight}>
-                  <View style={styles.graphLegendItem}>
-                    <View style={[styles.graphLegendSwatch, { backgroundColor: colors.sell }]} />
-                    <Text style={[styles.graphLegendText, { color: colors.sub }]}>{t('Ask')}</Text>
-                  </View>
-                  <View style={styles.graphLegendItem}>
-                    <View style={[styles.graphLegendSwatch, { backgroundColor: colors.buy }]} />
-                    <Text style={[styles.graphLegendText, { color: colors.sub }]}>{t('Bid')}</Text>
-                  </View>
-                  <View style={[styles.graphSpreadPill, { backgroundColor: spreadPillBg, borderColor: spreadPillBorder }]}>
-                    <Text style={[styles.graphSpreadLabel, { color: colors.sub }]}>{t('Spread')}</Text>
+                <View style={styles.graphTelemetryLeft}>
+                  <View style={styles.graphSpreadInline}>
+                    <Text style={[styles.graphSpreadLabel, { color: colors.faint }]}>{t('Spread')}</Text>
                     <Text style={[styles.graphSpreadValue, { color: colors.text }]}>
                       {spreadPoints !== null ? `${spreadPoints} ${t('pts')}` : '--'}
                     </Text>
+                  </View>
+                </View>
+
+                <View style={styles.graphTelemetryRight}>
+                  <View style={styles.graphLegendItem}>
+                    <View style={[styles.graphLegendSwatch, { backgroundColor: askTraceColor }]} />
+                    <Text style={[styles.graphLegendText, { color: colors.sub }]}>{t('Ask')}</Text>
+                  </View>
+                  <View style={styles.graphLegendItem}>
+                    <View style={[styles.graphLegendSwatch, { backgroundColor: bidTraceColor }]} />
+                    <Text style={[styles.graphLegendText, { color: colors.sub }]}>{t('Bid')}</Text>
                   </View>
                 </View>
               </View>
@@ -843,8 +827,8 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 ask={props.ask}
                 timestamp={props.tickTimestamp}
                 priceDecimals={priceDecimals}
-                bidColor={colors.buy}
-                askColor={colors.sell}
+                bidColor={bidTraceColor}
+                askColor={askTraceColor}
                 stopLoss={props.slPrice > 0 ? props.slPrice : null}
                 takeProfit={props.tpPrice > 0 ? props.tpPrice : null}
                 entryPrice={isPending && props.pendingPrice > 0 ? props.pendingPrice : null}
@@ -1034,7 +1018,7 @@ const styles = StyleSheet.create({
 
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 10,
+    paddingBottom: 0,
   },
 
   // The form band and its rows.
@@ -1232,94 +1216,58 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
 
-  graphCard: {
-    marginHorizontal: 14,
-    marginTop: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
+  graphSection: {
+    width: '100%',
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
 
-  graphHeader: {
+  graphTelemetryBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    columnGap: 8,
+    columnGap: 10,
   },
 
-  graphHeaderLeft: {
+  graphTelemetryLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    columnGap: 7,
     minWidth: 0,
     flexShrink: 1,
   },
 
-  graphLivePill: {
+  graphSpreadInline: {
     flexDirection: 'row',
     alignItems: 'center',
-    columnGap: 5,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 999,
+    columnGap: 4,
   },
 
-  graphLiveDot: {
-    width: 5.5,
-    height: 5.5,
-    borderRadius: 3,
-  },
-
-  graphLivePillText: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.4,
-    textTransform: 'uppercase',
-  },
-
-  graphSymbolMeta: {
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.25,
-  },
-
-  graphHeaderRight: {
+  graphTelemetryRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    columnGap: 9,
+    columnGap: 12,
     flexShrink: 0,
   },
 
   graphLegendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    columnGap: 4,
+    columnGap: 5,
   },
 
   graphLegendSwatch: {
-    width: 8,
-    height: 2.5,
-    borderRadius: 1.5,
+    width: 10,
+    height: 2,
+    borderRadius: 1,
   },
 
   graphLegendText: {
     fontSize: FONT_SIZE.micro,
     fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.25,
+    letterSpacing: 0.35,
     textTransform: 'uppercase',
-  },
-
-  graphSpreadPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: StyleSheet.hairlineWidth,
   },
 
   graphSpreadLabel: {
@@ -1328,7 +1276,7 @@ const styles = StyleSheet.create({
   },
 
   graphSpreadValue: {
-    fontSize: FONT_SIZE.micro,
+    fontSize: FONT_SIZE.xs,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
   },

@@ -2,37 +2,41 @@
 // FILE: src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx
 //
 // WHAT THIS FILE DOES (in simple words):
-// Draws the small live Bid/Ask tick graph shown on the New Order screen and on
-// the position and pending-order screens.
+// Draws the live Bid/Ask tick execution chart shown on the New Order screen
+// and on the position and pending-order screens.
 //
 // WHAT YOU SEE:
-// - Two thin lines: Ask (the buy price) and Bid (the sell price). Every point is
-//   one real price update from the broker. Points are joined by straight lines,
-//   so nothing is smoothed or invented between two updates.
-// - A faint band between the two lines: the spread.
-// - A price scale on the right with round price steps, and two filled badges
-//   that show the current Ask and Bid on that same scale.
-// - A dotted line across the plot at the current Ask and at the current Bid.
-// - A dashed line with a small tag for Stop Loss, Take Profit and the pending
-//   entry price, only when that price is inside the visible price range.
-// - The time of the oldest and of the newest update under the plot.
-//
-// THE LOOK, ON PURPOSE:
-// Flat colors only: no gradients, no shadows, no glowing rings. Each kind of line
-// has its own style so they are never mixed up: solid faint = grid, dotted = live
-// price, dashed = order level, solid strong = the price trace.
+// - Two crisp lines: Ask (buy price) and Bid (sell price). Every point is a
+//   real price update from the broker joined by straight segments (never
+//   smoothed or fabricated).
+// - A soft vertical depth fade under the Bid trace and a subtle spread ribbon
+//   between Ask and Bid so spread expansion/contraction is legible at a glance.
+// - A neutral 2D coordinate grid (dashed horizontal price guides + subtle
+//   vertical time guides) calibrated strictly to the app's Dark/Light tokens.
+// - A right-hand price scale with round price steps and pointed MT5/TradingView
+//   Ask/Bid live price flags anchored directly onto the price axis.
+// - A dedicated bottom time-scale strip with evenly spaced `HH:MM:SS` ticks.
+// - Optional Stop Loss, Take Profit, and pending entry level lines plus subtle
+//   visible-window High/Low markers on full-height order ticket graphs.
 //
 // HOW IT WORKS:
-// - `OrderTickExecutionGraph`: draws only. It gets the list of ticks as a prop.
-// - `LiveOrderTickExecutionGraph`: collects the live ticks with
-//   `useOrderExecutionTicks` and hands them to the drawing component.
+// - `OrderTickExecutionGraph`: pure SVG renderer receiving real ticks as props.
+// - `LiveOrderTickExecutionGraph`: collects live broker ticks with
+//   `useOrderExecutionTicks` and hands them to the renderer.
 // =============================================================================
 
-import { formatBackendPrice } from '../../../utils/backendPrice';
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { ActivityIndicator, LayoutChangeEvent, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
-import { clampValue, isValidTickPoint, resolveFallbackTickSize, roundToDecimals } from './tickHelpers';
+import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import { GDark, GLight } from '../../../ui/theme/glass';
+import { formatBackendPrice } from '../../../utils/backendPrice';
+import {
+  clampValue,
+  isValidTickPoint,
+  resolveFallbackTickSize,
+  resolveTickPriceBounds,
+  roundToDecimals,
+} from './tickHelpers';
 import { useOrderExecutionTicks } from './useOrderExecutionTicks';
 import {
   DEFAULT_GRAPH_HEIGHT,
@@ -53,43 +57,31 @@ import {
   type OrderTickExecutionGraphProps,
 } from './types';
 
-// Price steps on the scale are always 1, 2, 2.5 or 5 times a power of ten.
-const NICE_STEP_MULTIPLIERS = [1, 2, 2.5, 5, 10] as const;
 // The graph never draws more than this many of the newest ticks.
 const MAX_VISIBLE_TICKS = 120;
 // With fewer ticks than this, the trace keeps a fixed gap per tick and grows in from the
 // right, instead of stretching two or three ticks across the whole plot.
 const MIN_TRACE_SLOTS = 40;
-// Free space between the newest point and the price scale.
-const LIVE_HEAD_RIGHT_INSET = 10;
-const LIVE_HEAD_RADIUS = 2.75;
-const BADGE_RADIUS = 3;
+// Free space between the newest live point and the right price axis (clears pulse ring + badge pointer).
+const LIVE_HEAD_RIGHT_INSET = 14;
+const LIVE_HEAD_RADIUS = 2.5;
+const LIVE_HEAD_HALO_RADIUS = 5.2;
+const BADGE_POINTER_WIDTH = 4.5;
+const BADGE_CORNER_RADIUS = 2.5;
 // Text size of the price scale. It shrinks for long prices so they never cross the scale line.
 const AXIS_FONT_MAX = 10;
 const AXIS_FONT_MIN = 7;
 const AXIS_LABEL_LEFT_GAP = 4;
 const TIME_FONT_SIZE = 9;
+const EXTREMUM_FONT_SIZE = 8.5;
 const LEVEL_TAG_HEIGHT = 14;
 const LEVEL_TAG_FONT_SIZE = 8.5;
+// Fixed fractional columns for the subtle vertical time grid so lines never jitter as ticks arrive.
+const VERTICAL_GRID_FRACTIONS_WIDE = [0.22, 0.5, 0.78] as const;
+const VERTICAL_GRID_FRACTIONS_NARROW = [0.33, 0.67] as const;
+const MIN_TIME_LABEL_GAP_PX = 56;
 
-/** Rounds a raw price step up to the next round step (1 / 2 / 2.5 / 5 × 10^n). */
-function resolveNicePriceStep(rawStep: number, minStep: number): number {
-  const safeMin = Number.isFinite(minStep) && minStep > 0 ? minStep : 0.00001;
-  const target = Math.max(Number.isFinite(rawStep) ? rawStep : 0, safeMin);
-  const exponent = Math.floor(Math.log10(target));
-  const magnitude = Math.pow(10, exponent);
-  const normalized = target / magnitude;
-
-  for (let i = 0; i < NICE_STEP_MULTIPLIERS.length; i += 1) {
-    if (normalized <= NICE_STEP_MULTIPLIERS[i] + 1e-9) {
-      return Math.max(safeMin, NICE_STEP_MULTIPLIERS[i] * magnitude);
-    }
-  }
-
-  return Math.max(safeMin, 10 * magnitude);
-}
-
-/** Turns a tick time (seconds or milliseconds) into `HH:MM:SS` for the line under the plot. */
+/** Turns a tick time (seconds or milliseconds) into `HH:MM:SS` for the time scale. */
 function formatTickClock(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
   const ms = timestamp > 1e12 ? timestamp : timestamp > 1e9 ? timestamp * 1000 : 0;
@@ -112,6 +104,26 @@ function estimateLabelEm(label: string): number {
   return em;
 }
 
+/** Builds a TradingView / MT5-style left-pointed price flag path anchored at x = 0 on the right axis. */
+function buildAxisFlagPath(width: number, height: number, pointer: number, radius: number): string {
+  const r = Math.min(radius, height / 2, width / 2);
+  const midY = (height / 2).toFixed(2);
+  const w = width.toFixed(2);
+  const wr = (width - r).toFixed(2);
+  const h = height.toFixed(2);
+  const hr = (height - r).toFixed(2);
+  const rf = r.toFixed(2);
+  const p = pointer.toFixed(2);
+  return `M -${p} ${midY} L 0 0 L ${wr} 0 Q ${w} 0 ${w} ${rf} L ${w} ${hr} Q ${w} ${h} ${wr} ${h} L 0 ${h} Z`;
+}
+
+const AXIS_FLAG_PATH = buildAxisFlagPath(
+  GRAPH_BADGE_WIDTH,
+  GRAPH_BADGE_HEIGHT,
+  BADGE_POINTER_WIDTH,
+  BADGE_CORNER_RADIUS,
+);
+
 // How one order level (Stop Loss, Take Profit or pending entry) is drawn.
 type LevelStyle = {
   id: 'sl' | 'tp' | 'entry';
@@ -123,38 +135,54 @@ type LevelStyle = {
 // An order level with the pixel position of its line and of its tag.
 type PlacedLevelTag = LevelStyle & { lineY: number; tagX: number; tagY: number; tagWidth: number };
 
+type TimeAxisColumn = {
+  x: number;
+  label: string;
+  anchor: 'start' | 'middle' | 'end';
+};
+
 // Pure SVG tick-trace renderer for Bid and Ask lines with a right-side price scale.
 export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGraph({
   ticks,
   height = DEFAULT_GRAPH_HEIGHT,
-  bidColor = '#2563EB',
-  askColor = '#E53935',
+  bidColor,
+  askColor,
   priceDecimals = 5,
   isDark = false,
   backgroundColor,
-  borderRadius = 12,
+  borderRadius = 0,
   stopLoss,
   takeProfit,
   entryPrice,
 }: OrderTickExecutionGraphProps) {
+  // Unique SVG gradient ID per mounted graph instance so multiple graphs never collide.
+  const rawId = useId();
+  const bidAreaGradientId = useMemo(
+    () => `tick-bid-area-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+    [rawId],
+  );
+
   // Measure the real width on layout. Until then use the window width so the first frame can draw.
   const { width: windowWidth } = useWindowDimensions();
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const layoutWidth = measuredWidth > 0
     ? measuredWidth
-    : Math.max(0, Math.round(windowWidth - 32));
+    : Math.max(0, Math.round(windowWidth));
 
   const safePriceDecimals = Number.isInteger(priceDecimals) && priceDecimals >= 0 && priceDecimals <= 10
     ? priceDecimals
     : 5;
 
-  // Colors. Everything that is not a price uses one quiet gray family.
-  const surfaceColor = backgroundColor ?? (isDark ? '#12151C' : '#FFFFFF');
-  const gridColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.07)';
-  const axisColor = isDark ? 'rgba(148,163,184,0.26)' : 'rgba(15,23,42,0.16)';
-  const labelColor = isDark ? '#8B97AD' : '#64748B';
-  const timeLabelColor = isDark ? '#6B778C' : '#94A3B8';
-  const spreadBandColor = isDark ? 'rgba(148,163,184,0.10)' : 'rgba(15,23,42,0.04)';
+  // Theme-matched monochrome palette from `src/ui/theme/glass.ts` (zero cold slate tint).
+  const palette = isDark ? GDark : GLight;
+  const resolvedBidColor = bidColor ?? (isDark ? GDark.up : GLight.trading.buy.primary);
+  const resolvedAskColor = askColor ?? (isDark ? GDark.down : GLight.trading.sell.primary);
+  const surfaceColor = backgroundColor ?? palette.chart.background;
+  const gridColor = isDark ? 'rgba(255,255,255,0.075)' : 'rgba(15,23,42,0.075)';
+  const verticalGridColor = isDark ? 'rgba(255,255,255,0.045)' : 'rgba(15,23,42,0.05)';
+  const axisColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.15)';
+  const labelColor = palette.textMuted;
+  const timeLabelColor = palette.textDimmed;
 
   // Only real ticks are drawn, and only the newest ones.
   const visibleTicks = useMemo(
@@ -173,56 +201,11 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     (height - GRAPH_TOP_PADDING - GRAPH_BOTTOM_PADDING) / Math.max(GRAPH_LABEL_COUNT, 1),
   );
 
-  // Lowest and highest price of the scale, snapped to round price steps.
-  const { chartMin, chartMax } = useMemo(() => {
-    const intervals = Math.max(GRAPH_LABEL_COUNT - 1, 1);
-    if (visibleTicks.length === 0) {
-      return {
-        chartMin: 0,
-        chartMax: roundToDecimals(fallbackTickSize * intervals, safePriceDecimals),
-      };
-    }
-
-    let minPrice = Number.POSITIVE_INFINITY;
-    let maxPrice = Number.NEGATIVE_INFINITY;
-    for (let i = 0; i < visibleTicks.length; i += 1) {
-      const tick = visibleTicks[i];
-      if (tick.bid < minPrice) minPrice = tick.bid;
-      if (tick.ask > maxPrice) maxPrice = tick.ask;
-    }
-
-    const rawSpan = maxPrice - minPrice;
-    const pricePadding = Math.max(rawSpan * 0.24, fallbackTickSize * 1.5);
-    const paddedMin = minPrice - pricePadding;
-    const paddedMax = maxPrice + pricePadding;
-    const niceStep = resolveNicePriceStep((paddedMax - paddedMin) / intervals, fallbackTickSize);
-
-    // Center the round steps on the middle of the prices so the trace sits mid-plot.
-    const midPrice = (minPrice + maxPrice) / 2;
-    const totalSpan = niceStep * intervals;
-    const snappedMin = roundToDecimals(
-      Math.floor((midPrice - totalSpan / 2) / niceStep) * niceStep,
-      safePriceDecimals,
-    );
-    const snappedMax = roundToDecimals(snappedMin + totalSpan, safePriceDecimals);
-
-    if (snappedMax > snappedMin && snappedMin <= minPrice && snappedMax >= maxPrice) {
-      return { chartMin: snappedMin, chartMax: snappedMax };
-    }
-
-    // The centered steps did not cover every price: fall back to a wider step.
-    const widerStep = resolveNicePriceStep(niceStep * 1.25, fallbackTickSize);
-    const widerMin = roundToDecimals(
-      Math.floor(paddedMin / widerStep) * widerStep,
-      safePriceDecimals,
-    );
-    const widerMax = roundToDecimals(widerMin + widerStep * intervals, safePriceDecimals);
-
-    return {
-      chartMin: widerMin,
-      chartMax: widerMax > widerMin ? widerMax : roundToDecimals(widerMin + fallbackTickSize * intervals, safePriceDecimals),
-    };
-  }, [fallbackTickSize, safePriceDecimals, visibleTicks]);
+  // Lowest and highest price of the scale, centered cleanly across all visual grid intervals.
+  const { chartMin, chartMax } = useMemo(
+    () => resolveTickPriceBounds(visibleTicks, safePriceDecimals, GRAPH_LABEL_COUNT, fallbackTickSize),
+    [fallbackTickSize, safePriceDecimals, visibleTicks],
+  );
 
   // The plot rectangle. The price scale takes a fixed strip on the right.
   const plotWidth = Math.max(0, layoutWidth - GRAPH_RIGHT_AXIS_WIDTH - GRAPH_LEFT_PADDING);
@@ -240,7 +223,6 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const chartSpan = Math.max(chartMax - chartMin, fallbackTickSize);
   const tickCount = visibleTicks.length;
   const latestTick = visibleTicks[tickCount - 1];
-  const firstTick = visibleTicks[0];
 
   // The newest tick always sits at the right end. Older ticks step to the left by a fixed gap.
   const tickStepX = traceSpanWidth / Math.max(Math.max(tickCount, MIN_TRACE_SLOTS) - 1, 1);
@@ -250,30 +232,52 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
   const yForPrice = (price: number) =>
     GRAPH_TOP_PADDING + plotHeight - ((price - chartMin) / chartSpan) * plotHeight;
 
-  // The Ask line, the Bid line and the band between them, as straight lines from tick to tick.
-  const { askPath, bidPath, spreadBandPath } = useMemo(() => {
+  // The Ask line, Bid line, Bid depth area fill, and spread corridor between Ask and Bid.
+  const { askPath, bidPath, spreadBandPath, bidAreaPath } = useMemo(() => {
     if (layoutWidth <= 0 || tickCount < 2 || traceSpanWidth <= 0) {
-      return { askPath: '', bidPath: '', spreadBandPath: '' };
+      return { askPath: '', bidPath: '', spreadBandPath: '', bidAreaPath: '' };
     }
 
     const askPoints = new Array<string>(tickCount);
     const bidPoints = new Array<string>(tickCount);
     const bidPointsBackwards = new Array<string>(tickCount);
+    let firstX = '0';
+    let lastX = '0';
+
     for (let index = 0; index < tickCount; index += 1) {
       const x = xForTick(index, tickCount).toFixed(2);
-      const bidPoint = `${x} ${yForPrice(visibleTicks[index].bid).toFixed(2)}`;
-      askPoints[index] = `${x} ${yForPrice(visibleTicks[index].ask).toFixed(2)}`;
+      if (index === 0) firstX = x;
+      if (index === tickCount - 1) lastX = x;
+      const askY = clampValue(yForPrice(visibleTicks[index].ask), 0, graphBottomGuideY).toFixed(2);
+      const bidY = clampValue(yForPrice(visibleTicks[index].bid), 0, graphBottomGuideY).toFixed(2);
+      const bidPoint = `${x} ${bidY}`;
+      askPoints[index] = `${x} ${askY}`;
       bidPoints[index] = bidPoint;
       bidPointsBackwards[tickCount - 1 - index] = bidPoint;
     }
 
     const askD = `M ${askPoints.join(' L ')}`;
+    const bidD = `M ${bidPoints.join(' L ')}`;
+    const bottomY = graphBottomGuideY.toFixed(2);
+
     return {
       askPath: askD,
-      bidPath: `M ${bidPoints.join(' L ')}`,
+      bidPath: bidD,
       spreadBandPath: `${askD} L ${bidPointsBackwards.join(' L ')} Z`,
+      bidAreaPath: `${bidD} L ${lastX} ${bottomY} L ${firstX} ${bottomY} Z`,
     };
-  }, [layoutWidth, visibleTicks, tickCount, chartMin, chartSpan, traceRight, tickStepX, traceSpanWidth, plotHeight]);
+  }, [
+    layoutWidth,
+    visibleTicks,
+    tickCount,
+    chartMin,
+    chartSpan,
+    traceRight,
+    tickStepX,
+    traceSpanWidth,
+    plotHeight,
+    graphBottomGuideY,
+  ]);
 
   // The evenly spaced prices of the scale, from the top one down to the lowest.
   const priceLevels = useMemo(
@@ -291,12 +295,12 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     chartMin - chartSpan / Math.max(GRAPH_LABEL_COUNT - 1, 1);
 
   const latestX = tickCount > 0 ? xForTick(tickCount - 1, tickCount) : traceRight;
-  const latestAskY = latestTick ? yForPrice(latestTick.ask) : 0;
-  const latestBidY = latestTick ? yForPrice(latestTick.bid) : 0;
+  const latestAskY = latestTick ? clampValue(yForPrice(latestTick.ask), 0, graphBottomGuideY) : 0;
+  const latestBidY = latestTick ? clampValue(yForPrice(latestTick.bid), 0, graphBottomGuideY) : 0;
   const latestAskLabel = latestTick ? formatBackendPrice(latestTick.ask, '--', safePriceDecimals) : '';
   const latestBidLabel = latestTick ? formatBackendPrice(latestTick.bid, '--', safePriceDecimals) : '';
 
-  // One text size for the whole price scale and both badges, small enough for the longest price.
+  // One text size for the whole price scale and both flags, small enough for the longest price.
   const axisFontSize = useMemo(() => {
     const widestEm = Math.max(
       estimateLabelEm(formatBackendPrice(chartMax, '--', safePriceDecimals)),
@@ -306,16 +310,143 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     const roomForText = Math.max(0, priceLabelX - plotRight - AXIS_LABEL_LEFT_GAP);
     return clampValue(Math.floor((roomForText / widestEm) * 4) / 4, AXIS_FONT_MIN, AXIS_FONT_MAX);
   }, [chartMax, latestAskLabel, safePriceDecimals, priceLabelX, plotRight]);
-  // Moves a text down from its center line so the digits sit centered on that line.
+  // Moves text down from its center line so digits sit vertically centered on the line.
   const axisTextDrop = axisFontSize * 0.36;
 
-  // Stop Loss, Take Profit and pending entry lines. A level outside the visible prices is left
-  // out, so a far-away target never squeezes the live trace flat.
+  // Fixed vertical time-grid positions across the plot so grid lines stay rock-steady during live updates.
+  const verticalGridXs = useMemo(() => {
+    if (plotWidth <= 0) return [] as number[];
+    const fractions = plotWidth >= 240 ? VERTICAL_GRID_FRACTIONS_WIDE : VERTICAL_GRID_FRACTIONS_NARROW;
+    return fractions.map((fraction) => Math.round(plotLeft + plotWidth * fraction));
+  }, [plotLeft, plotWidth]);
+
+  // Real broker timestamps mapped cleanly onto the bottom time-scale strip with collision filtering.
+  const timeColumns = useMemo<TimeAxisColumn[]>(() => {
+    if (tickCount === 0 || plotWidth <= 0) return [];
+
+    const columns: TimeAxisColumn[] = [];
+    const seenLabels = new Set<string>();
+    const traceStartX = xForTick(0, tickCount);
+
+    const tryPushColumn = (x: number, label: string, anchor: 'start' | 'middle' | 'end') => {
+      if (!label || seenLabels.has(label)) return;
+      for (let i = 0; i < columns.length; i += 1) {
+        if (Math.abs(columns[i].x - x) < MIN_TIME_LABEL_GAP_PX) {
+          return;
+        }
+      }
+      seenLabels.add(label);
+      columns.push({ x, label, anchor });
+    };
+
+    // Always anchor the newest broker tick timestamp on the right end of the time scale.
+    const latestLabel = formatTickClock(visibleTicks[tickCount - 1].time);
+    tryPushColumn(plotRight - 6, latestLabel, 'end');
+
+    // Sample real ticks directly underneath each fixed vertical grid line when the trace spans that column.
+    if (tickCount >= 2 && tickStepX > 0) {
+      for (let i = verticalGridXs.length - 1; i >= 0; i -= 1) {
+        const gridX = verticalGridXs[i];
+        if (gridX < traceStartX - tickStepX * 0.5 || gridX > traceRight) continue;
+        const approxIndex = Math.round(tickCount - 1 - (traceRight - gridX) / tickStepX);
+        if (approxIndex < 0 || approxIndex >= tickCount - 1) continue;
+        const label = formatTickClock(visibleTicks[approxIndex].time);
+        tryPushColumn(gridX, label, 'middle');
+      }
+
+      // Add the oldest tick timestamp on the left when the trace fills the plot and space allows.
+      if (tickCount >= MIN_TRACE_SLOTS) {
+        const firstLabel = formatTickClock(visibleTicks[0].time);
+        tryPushColumn(plotLeft, firstLabel, 'start');
+      }
+    }
+
+    return columns.sort((a, b) => a.x - b.x);
+  }, [plotLeft, plotRight, plotWidth, tickCount, tickStepX, traceRight, verticalGridXs, visibleTicks]);
+
+  // Subtle High/Low micro-markers on full-height graphs so traders see the visible tick range instantly.
+  const visibleExtrema = useMemo(() => {
+    if (height < 200 || tickCount < 12 || traceSpanWidth <= 0) {
+      return null;
+    }
+
+    let highIdx = 0;
+    let lowIdx = 0;
+    for (let i = 1; i < tickCount; i += 1) {
+      if (visibleTicks[i].ask > visibleTicks[highIdx].ask) highIdx = i;
+      if (visibleTicks[i].bid < visibleTicks[lowIdx].bid) lowIdx = i;
+    }
+
+    const highPrice = visibleTicks[highIdx].ask;
+    const lowPrice = visibleTicks[lowIdx].bid;
+    if (highPrice - lowPrice < fallbackTickSize * 3) {
+      return null;
+    }
+
+    const buildMarker = (index: number, price: number, kind: 'high' | 'low') => {
+      if (index >= tickCount - 2) return null;
+      const x = xForTick(index, tickCount);
+      if (latestX - x < 34) return null;
+      const y = clampValue(yForPrice(price), GRAPH_TOP_PADDING, graphBottomGuideY);
+      const textY = kind === 'high' ? y - 5 : y + 11;
+      if (textY < 10 || textY > graphBottomGuideY - 4) return null;
+      const anchor: 'start' | 'middle' | 'end' =
+        x < plotLeft + 34 ? 'start' : x > traceRight - 34 ? 'end' : 'middle';
+      return {
+        x,
+        y,
+        textY,
+        anchor,
+        label: `${kind === 'high' ? 'H' : 'L'} ${formatBackendPrice(price, '--', safePriceDecimals)}`,
+      };
+    };
+
+    const high = buildMarker(highIdx, highPrice, 'high');
+    const low = buildMarker(lowIdx, lowPrice, 'low');
+    if (high && low && Math.abs(high.x - low.x) < 42 && Math.abs(high.textY - low.textY) < 12) {
+      return { high, low: null };
+    }
+    return high || low ? { high, low } : null;
+  }, [
+    fallbackTickSize,
+    graphBottomGuideY,
+    height,
+    latestX,
+    plotLeft,
+    safePriceDecimals,
+    tickCount,
+    traceRight,
+    traceSpanWidth,
+    visibleTicks,
+    chartMin,
+    chartSpan,
+    plotHeight,
+  ]);
+
+  // Stop Loss, Take Profit and pending entry lines across the full visible vertical price span.
   const levelTags = useMemo<PlacedLevelTag[]>(() => {
     const candidates: Array<LevelStyle & { value: number | null | undefined }> = [
-      { id: 'tp', label: 'TP', value: takeProfit, lineColor: '#10B981', textColor: isDark ? '#34D399' : '#047857' },
-      { id: 'entry', label: 'ENTRY', value: entryPrice, lineColor: '#F59E0B', textColor: isDark ? '#FBBF24' : '#B45309' },
-      { id: 'sl', label: 'SL', value: stopLoss, lineColor: '#EF4444', textColor: isDark ? '#F87171' : '#B91C1C' },
+      {
+        id: 'tp',
+        label: 'TP',
+        value: takeProfit,
+        lineColor: isDark ? GDark.up : GLight.trading.profit,
+        textColor: isDark ? GDark.up : GLight.trading.profit,
+      },
+      {
+        id: 'entry',
+        label: 'ENTRY',
+        value: entryPrice,
+        lineColor: '#F59E0B',
+        textColor: isDark ? '#FBBF24' : '#B45309',
+      },
+      {
+        id: 'sl',
+        label: 'SL',
+        value: stopLoss,
+        lineColor: isDark ? GDark.down : GLight.trading.loss,
+        textColor: isDark ? GDark.down : GLight.trading.loss,
+      },
     ];
 
     const placed: PlacedLevelTag[] = [];
@@ -325,13 +456,17 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
         typeof value !== 'number' ||
         !Number.isFinite(value) ||
         value <= 0 ||
-        value < chartMin ||
+        value < bottomGuidePriceLevel ||
         value > chartMax
       ) {
         continue;
       }
 
-      const lineY = GRAPH_TOP_PADDING + plotHeight - ((value - chartMin) / chartSpan) * plotHeight;
+      const lineY = clampValue(
+        GRAPH_TOP_PADDING + plotHeight - ((value - chartMin) / chartSpan) * plotHeight,
+        1,
+        graphBottomGuideY - 1,
+      );
       const tagY = clampValue(lineY - LEVEL_TAG_HEIGHT / 2, 1, Math.max(1, graphBottomGuideY - LEVEL_TAG_HEIGHT));
       const tagWidth = Math.round(level.label.length * LEVEL_TAG_FONT_SIZE * 0.68 + 10);
 
@@ -347,17 +482,31 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     }
 
     return placed;
-  }, [chartMax, chartMin, chartSpan, entryPrice, graphBottomGuideY, isDark, plotHeight, plotLeft, stopLoss, takeProfit]);
+  }, [
+    bottomGuidePriceLevel,
+    chartMax,
+    chartMin,
+    chartSpan,
+    entryPrice,
+    graphBottomGuideY,
+    isDark,
+    plotHeight,
+    plotLeft,
+    stopLoss,
+    takeProfit,
+  ]);
 
-  // Where the Ask and Bid badges sit on the price scale. With a tight spread the two would
-  // overlap, so both move apart by the same amount and stay next to their own line.
+  // Where the Ask and Bid price flags sit on the right axis. Tight spreads nudge them apart cleanly.
   const badgePositions = useMemo(() => {
     if (!latestTick) return null;
 
     const topLimit = 1;
-    const bottomLimit = Math.max(topLimit, Math.min(height - GRAPH_BADGE_HEIGHT - 1, graphBottomGuideY - GRAPH_BADGE_HEIGHT / 2));
-    let askTop = yForPrice(latestTick.ask) - GRAPH_BADGE_HEIGHT / 2;
-    let bidTop = yForPrice(latestTick.bid) - GRAPH_BADGE_HEIGHT / 2;
+    const bottomLimit = Math.max(
+      topLimit,
+      Math.min(height - GRAPH_BADGE_HEIGHT - 1, graphBottomGuideY - GRAPH_BADGE_HEIGHT / 2),
+    );
+    let askTop = latestAskY - GRAPH_BADGE_HEIGHT / 2;
+    let bidTop = latestBidY - GRAPH_BADGE_HEIGHT / 2;
 
     const overlap = askTop + GRAPH_MIN_LINE_GAP - bidTop;
     if (overlap > 0) {
@@ -369,9 +518,9 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     bidTop = clampValue(bidTop, askTop + GRAPH_MIN_LINE_GAP, Math.max(askTop + GRAPH_MIN_LINE_GAP, bottomLimit));
 
     return { askTop, bidTop };
-  }, [latestTick, plotHeight, height, graphBottomGuideY, chartMin, chartSpan]);
+  }, [latestTick, latestAskY, latestBidY, height, graphBottomGuideY]);
 
-  // A scale label that would sit under a badge is hidden, so no half-covered digits show.
+  // A scale label that would sit under a price flag is hidden, so no half-covered digits show.
   const isCoveredByBadge = (labelY: number) => {
     if (!badgePositions) return false;
     const reach = GRAPH_BADGE_HEIGHT / 2 + axisFontSize * 0.5 + 2;
@@ -381,15 +530,10 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     );
   };
 
-  // Times under the plot. The left one shows only once the trace reaches the left edge,
-  // because only then does the left edge stand for the oldest tick.
-  const startClockLabel = firstTick ? formatTickClock(firstTick.time) : '';
-  const latestClockLabel = latestTick ? formatTickClock(latestTick.time) : '';
-  const traceFillsPlot = tickCount >= MIN_TRACE_SLOTS;
-  const showStartClock = Boolean(traceFillsPlot && startClockLabel && startClockLabel !== latestClockLabel);
-  const timeLabelY = Math.min(height - 3, graphBottomGuideY + 12);
+  // Vertical center inside the dedicated bottom time-scale strip.
+  const timeLabelY = Math.min(height - 5, graphBottomGuideY + 15);
 
-  // Keeps the real width once React Native has measured the card.
+  // Keeps the real width once React Native has measured the container.
   const handleLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     if (nextWidth > 0) {
@@ -397,36 +541,76 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     }
   };
 
-  // Layers, from the back to the front:
-  // 1. Grid lines and the price-scale line
-  // 2. The spread band
-  // 3. Stop Loss / Take Profit / entry lines
-  // 4. Dotted lines at the current Ask and Bid
-  // 5. The Ask and Bid traces and their newest points
-  // 6. Price-scale labels and the times under the plot
-  // 7. Level tags and the Ask and Bid badges
+  // Layers, from back to front:
+  // 1. 2D coordinate grid (dashed horizontal price guides + subtle vertical time guides) & axes
+  // 2. Soft Bid area depth gradient & translucent Ask-Bid spread corridor
+  // 3. Stop Loss / Take Profit / entry dashed order level lines
+  // 4. Dotted live horizontal Ask and Bid price lines
+  // 5. Ask and Bid price traces, subtle High/Low markers, and live pulse heads
+  // 6. Right price-scale labels & bottom time-scale labels
+  // 7. Order level tags & TradingView/MT5-style pointed Ask/Bid right-axis flags
   return (
     <View style={[styles.card, { height, backgroundColor: surfaceColor, borderRadius }]} onLayout={handleLayout}>
       {layoutWidth > 0 && tickCount > 0 ? (
         <Svg width={layoutWidth} height={height}>
-          {/* Grid: one faint solid line per price step, with a small notch on the price scale */}
+          <Defs>
+            <LinearGradient id={bidAreaGradientId} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={resolvedBidColor} stopOpacity={isDark ? 0.16 : 0.10} />
+              <Stop offset="75%" stopColor={resolvedBidColor} stopOpacity={isDark ? 0.03 : 0.02} />
+              <Stop offset="100%" stopColor={resolvedBidColor} stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+
+          {/* Horizontal price grid: subtle MT5-style dashed guides + right-axis tick notches */}
           {priceLevels.map((priceLevel, index) => {
             const y = yForPrice(priceLevel);
 
             return (
-              <G key={`grid-${index}`}>
-                <Line x1={0} y1={y} x2={plotRight} y2={y} stroke={gridColor} strokeWidth="0.75" />
+              <G key={`grid-h-${index}`}>
+                <Line
+                  x1={0}
+                  y1={y}
+                  x2={plotRight}
+                  y2={y}
+                  stroke={gridColor}
+                  strokeDasharray="2 3"
+                  strokeWidth="0.75"
+                />
                 <Line x1={plotRight} y1={y} x2={plotRight + 3} y2={y} stroke={axisColor} strokeWidth="0.75" />
               </G>
             );
           })}
 
+          {/* Vertical time grid: stable subtle columns + bottom-axis tick notches */}
+          {verticalGridXs.map((gridX, index) => (
+            <G key={`grid-v-${index}`}>
+              <Line
+                x1={gridX}
+                y1={0}
+                x2={gridX}
+                y2={graphBottomGuideY}
+                stroke={verticalGridColor}
+                strokeDasharray="2 3"
+                strokeWidth="0.75"
+              />
+              <Line
+                x1={gridX}
+                y1={graphBottomGuideY}
+                x2={gridX}
+                y2={graphBottomGuideY + 3}
+                stroke={axisColor}
+                strokeWidth="0.75"
+              />
+            </G>
+          ))}
+
+          {/* Bottom time-scale axis line and right price-scale axis line */}
           <Line
             x1={0}
             y1={graphBottomGuideY}
             x2={plotRight}
             y2={graphBottomGuideY}
-            stroke={gridColor}
+            stroke={axisColor}
             strokeWidth="0.75"
           />
           <Line
@@ -437,12 +621,13 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
             stroke={axisColor}
             strokeWidth="0.75"
           />
-
-          {/* The line that separates the plot from the price scale */}
           <Line x1={plotRight} y1={0} x2={plotRight} y2={height} stroke={axisColor} strokeWidth="0.75" />
 
-          {/* The spread: a faint band between the Ask and the Bid trace */}
-          {spreadBandPath ? <Path d={spreadBandPath} fill={spreadBandColor} /> : null}
+          {/* Subtle depth gradient beneath Bid and translucent spread corridor between Ask and Bid */}
+          {bidAreaPath ? <Path d={bidAreaPath} fill={`url(#${bidAreaGradientId})`} /> : null}
+          {spreadBandPath ? (
+            <Path d={spreadBandPath} fill={resolvedAskColor} fillOpacity={isDark ? 0.11 : 0.07} />
+          ) : null}
 
           {/* Stop Loss / Take Profit / entry lines */}
           {levelTags.map((level) => (
@@ -459,7 +644,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
             />
           ))}
 
-          {/* Dotted lines at the current Ask and Bid, across the plot up to the price scale */}
+          {/* Dotted live reference lines at the current Ask and Bid across the plot */}
           {latestTick ? (
             <>
               <Line
@@ -467,43 +652,157 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
                 y1={latestAskY}
                 x2={plotRight}
                 y2={latestAskY}
-                stroke={askColor}
+                stroke={resolvedAskColor}
                 strokeDasharray="1.5 3"
-                strokeWidth="0.75"
-                strokeOpacity={0.6}
+                strokeWidth="0.85"
+                strokeOpacity={isDark ? 0.72 : 0.62}
               />
               <Line
                 x1={0}
                 y1={latestBidY}
                 x2={plotRight}
                 y2={latestBidY}
-                stroke={bidColor}
+                stroke={resolvedBidColor}
                 strokeDasharray="1.5 3"
-                strokeWidth="0.75"
-                strokeOpacity={0.6}
+                strokeWidth="0.85"
+                strokeOpacity={isDark ? 0.72 : 0.62}
               />
             </>
           ) : null}
 
-          {/* The Ask and Bid traces: a soft wide stroke under a thin sharp one */}
+          {/* Ask and Bid traces: soft outer stroke beneath a sharp core line */}
           {askPath ? (
             <>
-              <Path d={askPath} stroke={askColor} strokeWidth={GRAPH_TRACE_SOFT_STROKE_WIDTH} strokeOpacity={GRAPH_TRACE_SOFT_OPACITY} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-              <Path d={askPath} stroke={askColor} strokeWidth={GRAPH_TRACE_MAIN_STROKE_WIDTH} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+              <Path
+                d={askPath}
+                stroke={resolvedAskColor}
+                strokeWidth={GRAPH_TRACE_SOFT_STROKE_WIDTH}
+                strokeOpacity={GRAPH_TRACE_SOFT_OPACITY}
+                fill="none"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              <Path
+                d={askPath}
+                stroke={resolvedAskColor}
+                strokeWidth={GRAPH_TRACE_MAIN_STROKE_WIDTH}
+                fill="none"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
             </>
           ) : null}
           {bidPath ? (
             <>
-              <Path d={bidPath} stroke={bidColor} strokeWidth={GRAPH_TRACE_SOFT_STROKE_WIDTH} strokeOpacity={GRAPH_TRACE_SOFT_OPACITY} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-              <Path d={bidPath} stroke={bidColor} strokeWidth={GRAPH_TRACE_MAIN_STROKE_WIDTH} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+              <Path
+                d={bidPath}
+                stroke={resolvedBidColor}
+                strokeWidth={GRAPH_TRACE_SOFT_STROKE_WIDTH}
+                strokeOpacity={GRAPH_TRACE_SOFT_OPACITY}
+                fill="none"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              <Path
+                d={bidPath}
+                stroke={resolvedBidColor}
+                strokeWidth={GRAPH_TRACE_MAIN_STROKE_WIDTH}
+                fill="none"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
             </>
           ) : null}
 
-          {/* The newest Ask and Bid point */}
+          {/* First-frame single-tick indicator so tick #1 is legible before tick #2 arrives */}
+          {tickCount === 1 && latestTick ? (
+            <>
+              <Line
+                x1={Math.max(plotLeft, latestX - 18)}
+                y1={latestAskY}
+                x2={latestX}
+                y2={latestAskY}
+                stroke={resolvedAskColor}
+                strokeWidth={GRAPH_TRACE_MAIN_STROKE_WIDTH}
+                strokeLinecap="round"
+              />
+              <Line
+                x1={Math.max(plotLeft, latestX - 18)}
+                y1={latestBidY}
+                x2={latestX}
+                y2={latestBidY}
+                stroke={resolvedBidColor}
+                strokeWidth={GRAPH_TRACE_MAIN_STROKE_WIDTH}
+                strokeLinecap="round"
+              />
+            </>
+          ) : null}
+
+          {/* Subtle visible-window High / Low markers on full-height order graphs */}
+          {visibleExtrema?.high ? (
+            <G>
+              <Circle cx={visibleExtrema.high.x} cy={visibleExtrema.high.y} r={1.8} fill={resolvedAskColor} />
+              <SvgText
+                x={visibleExtrema.high.x}
+                y={visibleExtrema.high.textY}
+                fill={timeLabelColor}
+                fontSize={EXTREMUM_FONT_SIZE}
+                fontWeight="500"
+                textAnchor={visibleExtrema.high.anchor}
+              >
+                {visibleExtrema.high.label}
+              </SvgText>
+            </G>
+          ) : null}
+          {visibleExtrema?.low ? (
+            <G>
+              <Circle cx={visibleExtrema.low.x} cy={visibleExtrema.low.y} r={1.8} fill={resolvedBidColor} />
+              <SvgText
+                x={visibleExtrema.low.x}
+                y={visibleExtrema.low.textY}
+                fill={timeLabelColor}
+                fontSize={EXTREMUM_FONT_SIZE}
+                fontWeight="500"
+                textAnchor={visibleExtrema.low.anchor}
+              >
+                {visibleExtrema.low.label}
+              </SvgText>
+            </G>
+          ) : null}
+
+          {/* Live pulse heads at the newest Ask and Bid point */}
           {latestTick ? (
             <>
-              <Circle cx={latestX} cy={latestAskY} r={LIVE_HEAD_RADIUS} fill={askColor} stroke={surfaceColor} strokeWidth="1.25" />
-              <Circle cx={latestX} cy={latestBidY} r={LIVE_HEAD_RADIUS} fill={bidColor} stroke={surfaceColor} strokeWidth="1.25" />
+              <Circle
+                cx={latestX}
+                cy={latestAskY}
+                r={LIVE_HEAD_HALO_RADIUS}
+                fill={resolvedAskColor}
+                fillOpacity={isDark ? 0.24 : 0.18}
+              />
+              <Circle
+                cx={latestX}
+                cy={latestBidY}
+                r={LIVE_HEAD_HALO_RADIUS}
+                fill={resolvedBidColor}
+                fillOpacity={isDark ? 0.24 : 0.18}
+              />
+              <Circle
+                cx={latestX}
+                cy={latestAskY}
+                r={LIVE_HEAD_RADIUS}
+                fill={resolvedAskColor}
+                stroke={surfaceColor}
+                strokeWidth="1.25"
+              />
+              <Circle
+                cx={latestX}
+                cy={latestBidY}
+                r={LIVE_HEAD_RADIUS}
+                fill={resolvedBidColor}
+                stroke={surfaceColor}
+                strokeWidth="1.25"
+              />
             </>
           ) : null}
 
@@ -540,33 +839,22 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
             </SvgText>
           )}
 
-          {/* Times under the plot: oldest tick on the left, newest tick on the right */}
-          {showStartClock ? (
+          {/* Time-scale labels in the dedicated bottom strip */}
+          {timeColumns.map((column, index) => (
             <SvgText
-              x={plotLeft}
+              key={`time-${index}`}
+              x={column.x}
               y={timeLabelY}
               fill={timeLabelColor}
               fontSize={TIME_FONT_SIZE}
               fontWeight="500"
-              textAnchor="start"
+              textAnchor={column.anchor}
             >
-              {startClockLabel}
+              {column.label}
             </SvgText>
-          ) : null}
-          {latestClockLabel ? (
-            <SvgText
-              x={plotRight - 6}
-              y={timeLabelY}
-              fill={timeLabelColor}
-              fontSize={TIME_FONT_SIZE}
-              fontWeight="500"
-              textAnchor="end"
-            >
-              {latestClockLabel}
-            </SvgText>
-          ) : null}
+          ))}
 
-          {/* Level tags: a small tinted label sitting on its own dashed line */}
+          {/* Order level tags: compact tinted label sitting on its own dashed line */}
           {levelTags.map((level) => (
             <G key={`level-tag-${level.id}`} x={level.tagX} y={level.tagY}>
               <Rect width={level.tagWidth} height={LEVEL_TAG_HEIGHT} rx={3} fill={surfaceColor} />
@@ -593,30 +881,53 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
             </G>
           ))}
 
-          {/* The current Ask and Bid on the price scale, in the same column as the scale labels */}
+          {/* Pointed right-axis Ask and Bid price flags with subtle displacement tether lines */}
           {latestTick && badgePositions ? (
             <>
+              {Math.abs(badgePositions.askTop + GRAPH_BADGE_HEIGHT / 2 - latestAskY) > 2 ? (
+                <Line
+                  x1={plotRight}
+                  y1={latestAskY}
+                  x2={plotRight}
+                  y2={badgePositions.askTop + GRAPH_BADGE_HEIGHT / 2}
+                  stroke={resolvedAskColor}
+                  strokeWidth="1"
+                  strokeOpacity={0.8}
+                />
+              ) : null}
+              {Math.abs(badgePositions.bidTop + GRAPH_BADGE_HEIGHT / 2 - latestBidY) > 2 ? (
+                <Line
+                  x1={plotRight}
+                  y1={latestBidY}
+                  x2={plotRight}
+                  y2={badgePositions.bidTop + GRAPH_BADGE_HEIGHT / 2}
+                  stroke={resolvedBidColor}
+                  strokeWidth="1"
+                  strokeOpacity={0.8}
+                />
+              ) : null}
+
               <G x={plotRight} y={badgePositions.askTop}>
-                <Rect width={GRAPH_BADGE_WIDTH} height={GRAPH_BADGE_HEIGHT} rx={BADGE_RADIUS} fill={askColor} />
+                <Path d={AXIS_FLAG_PATH} fill={resolvedAskColor} />
                 <SvgText
                   x={priceLabelX - plotRight}
                   y={GRAPH_BADGE_HEIGHT / 2 + axisTextDrop}
                   fill="#FFFFFF"
                   fontSize={axisFontSize}
-                  fontWeight="600"
+                  fontWeight="700"
                   textAnchor="end"
                 >
                   {latestAskLabel}
                 </SvgText>
               </G>
               <G x={plotRight} y={badgePositions.bidTop}>
-                <Rect width={GRAPH_BADGE_WIDTH} height={GRAPH_BADGE_HEIGHT} rx={BADGE_RADIUS} fill={bidColor} />
+                <Path d={AXIS_FLAG_PATH} fill={resolvedBidColor} />
                 <SvgText
                   x={priceLabelX - plotRight}
                   y={GRAPH_BADGE_HEIGHT / 2 + axisTextDrop}
                   fill="#FFFFFF"
                   fontSize={axisFontSize}
-                  fontWeight="600"
+                  fontWeight="700"
                   textAnchor="end"
                 >
                   {latestBidLabel}
@@ -653,12 +964,10 @@ export const LiveOrderTickExecutionGraph = React.memo(function LiveOrderTickExec
   );
 });
 
-// The card clips the drawing to its rounded corners.
+// Container clips the SVG cleanly (full-bleed by default; callers may supply borderRadius).
 const styles = StyleSheet.create({
   card: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
     overflow: 'hidden',
   },
 });

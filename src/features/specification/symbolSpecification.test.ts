@@ -28,6 +28,11 @@ import {
   getPublicSpecificationSource,
 } from './symbolSpecificationModel';
 import {
+  buildSpecificationPresentation,
+  formatSpecificationShareText,
+  resolveTradeAccessBadge,
+} from './symbolSpecificationPresentation';
+import {
   unwrapInstrumentSpecification,
   withSpecificationSymbol,
 } from '../../api/specification';
@@ -270,4 +275,103 @@ test('unwrapInstrumentSpecification and withSpecificationSymbol validate symbol 
   });
 
   assert.equal(withSpecificationSymbol({ symbol: 'EURUSD', digits: 5 }, 'XAUUSD'), null);
+});
+
+test('6. Presentation Model: builds executive KPIs, semantic trade access badge, weekly 3x swap strip, and Today-aware sessions', () => {
+  const snapshot = buildSymbolSpecificationSnapshot({
+    symbol: 'EURUSD',
+    description: 'Euro vs US Dollar',
+    page_url: 'https://www.ecb.europa.eu',
+    digits: 5,
+    spread_float: true,
+    contract_size: 100000,
+    currency_base: 'EUR',
+    currency_profit: 'USD',
+    currency_margin: 'EUR',
+    trade_calc_mode: 0,
+    trade_mode: 4,
+    trade_exemode: 2,
+    stops_level: 15,
+    volume_min: 0.01,
+    volume_max: 500,
+    volume_step: 0.01,
+    swap_mode: 1,
+    swap_long: -4.25,
+    swap_short: 1.15,
+    swap_rollover3days: 3,
+    session_time_zone: 'GMT+2',
+    sessions: {
+      monday: { quotes: [{ start_seconds: 0, end_seconds: 86400 }], trade: [{ start_seconds: 300, end_seconds: 86340 }] },
+      wednesday: { quotes: [{ start_seconds: 0, end_seconds: 86400 }], trade: [{ start_seconds: 0, end_seconds: 86400 }] },
+    },
+  });
+
+  // Wednesday = day 3 in JS Date
+  const wednesdayDate = new Date('2026-11-25T12:00:00Z');
+  const model = buildSpecificationPresentation('EURUSD', snapshot, wednesdayDate);
+
+  assert.deepEqual(model.tradeAccessBadge, { label: 'Full access', tone: 'positive' });
+  assert.equal(model.pageUrl, 'https://www.ecb.europa.eu/');
+  assert.equal(model.kpis.length, 4);
+  assert.equal(model.kpis[0].value, '100,000 EUR');
+  assert.equal(model.kpis[1].value, '0.01 – 500');
+  assert.equal(model.kpis[2].value, 'Floating');
+  assert.equal(model.kpis[2].sublabel, '5 Digits');
+  assert.equal(model.kpis[3].isDualSwap, true);
+  assert.equal(model.kpis[3].value, '-4.25');
+  assert.equal(model.kpis[3].valueTone, 'negative');
+  assert.equal(model.kpis[3].secondaryValue, '+1.15');
+  assert.equal(model.kpis[3].secondaryTone, 'positive');
+
+  // Optional unset classification fields are omitted instead of rendering dashes.
+  assert.equal(model.classificationRows.length, 0);
+
+  // Weekly swap strip detects Wednesday 3x rollover cleanly.
+  assert.equal(model.swaps.tripleSwapDay, 'Wednesday');
+  assert.equal(model.swaps.days.length, 5);
+  const wedSwap = model.swaps.days.find(d => d.key === 'wednesday');
+  assert.equal(wedSwap?.isTriple, true);
+  assert.equal(wedSwap?.displayValue, '3×');
+
+  // Trading sessions mark Wednesday as Today and Saturday as Closed.
+  const wedSession = model.sessions.days.find(d => d.day === 'wednesday');
+  const satSession = model.sessions.days.find(d => d.day === 'saturday');
+  assert.equal(wedSession?.isToday, true);
+  assert.equal(wedSession?.quotesText, '00:00 – 24:00');
+  assert.equal(satSession?.isClosedDay, true);
+});
+
+test('7. Presentation Model: trade-disabled symbols mask volume/execution KPIs and format clean Share text', () => {
+  assert.deepEqual(resolveTradeAccessBadge('Close only', true), { label: 'Close only', tone: 'warning' });
+  assert.deepEqual(resolveTradeAccessBadge('Disabled', false), { label: 'Disabled', tone: 'negative' });
+
+  const disabledSnapshot = buildSymbolSpecificationSnapshot({
+    symbol: 'XAUUSD',
+    digits: 2,
+    contract_size: 100,
+    trade_mode: 0,
+    trade_exemode: 2,
+    volume_min: 0.01,
+    volume_max: 100,
+    volume_step: 0.01,
+  });
+
+  const model = buildSpecificationPresentation('XAUUSD', disabledSnapshot);
+  assert.equal(model.isTradeDisabled, true);
+  assert.equal(model.tradeAccessBadge?.tone, 'negative');
+  assert.equal(model.kpis[1].value, '—');
+  assert.equal(model.kpis[3].label, 'Execution');
+  assert.equal(model.kpis[3].value, '—');
+  assert.equal(model.volume.minVolume, '—');
+
+  const shareText = formatSpecificationShareText(
+    'XAUUSD',
+    'Gold vs US Dollar',
+    'Commodity · Precious Metal',
+    disabledSnapshot,
+  );
+  assert.match(shareText, /^XAUUSD — Gold vs US Dollar/);
+  assert.match(shareText, /Contract size: 100/);
+  assert.match(shareText, /Trade: Disabled/);
+  assert.doesNotMatch(shareText, /undefined|null/);
 });

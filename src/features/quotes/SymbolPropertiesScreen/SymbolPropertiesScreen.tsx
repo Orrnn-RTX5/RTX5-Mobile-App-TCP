@@ -4,21 +4,33 @@
 // Dedicated "Properties" (Contract Specification) screen opened from Quotes or
 // Quote Details. Route: /quotes/properties?symbol=XXX.
 //
-// Shows strictly broker contract rules & market schedules with zero duplication
+// Pure institutional contract rules & market schedules with zero duplication
 // of live trade execution or session statistics:
-// - Top bar: native Apple HIG back orb (iOS) / back arrow (Android) + "Properties"
-// - Compact instrument identity header: symbol, full name, category / sector
-// - Full SymbolSpecificationSurface: contract size, digits, spread mode, stops
-//   level, currencies, tick size/value, margin requirements, execution/filling/
-//   expiration/order modes, volume bounds, swap long/short & weekday swap rates,
-//   commissions, Sun–Sat trading sessions, and margin rates tables.
+// - Native Apple HIG borderless header with glass Back & Share orbs (iOS) /
+//   clean Material header (Android)
+// - Pure editorial instrument masthead: bold ticker, broker trade-access pill,
+//   resolved instrument description, classification descriptor, and optional
+//   official broker info link
+// - Full institutional SymbolSpecificationSurface: 2x2 executive KPI grid,
+//   quick-jump section pills, inset-grouped Contract, Execution, Volume,
+//   Overnight Swaps (with weekly 3x rollover strip), Commissions, responsive
+//   Margin & Collateral cards, and today-highlighted 7-day Trading Sessions.
 // =============================================================================
 
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { router, useLocalSearchParams } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Linking,
+  Platform,
+  ScrollView,
+  Share,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { normalizeSymbol } from '../../../domain/symbols';
@@ -28,11 +40,17 @@ import { useIsDarkTheme } from '../../../state/themeMode';
 import { useDeferredRouteContentReady } from '../../../ui/components/DeferredRouteMount';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { IosGlassSurface } from '../../../ui/components/IosGlassSurface';
-import { FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT } from '../../../ui/theme/typography';
-import { useTheme, type ThemeColors } from '../../../ui/theme/useTheme';
+import { useTheme } from '../../../ui/theme/useTheme';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { safeRouterBack, scheduleBackNavigationAfterVisualFrame } from '../../../utils/navigation';
+import { resolveSymbolDescription } from '../../../utils/symbolDescription';
 import { SymbolSpecificationSurface } from '../../specification/SymbolSpecificationModal';
+import { buildSymbolSpecificationSnapshot } from '../../specification/symbolSpecificationModel';
+import {
+  formatSpecificationShareText,
+  safeSpecificationWebUrl,
+  type SpecificationSectionId,
+} from '../../specification/symbolSpecificationPresentation';
 import { useSymbolSpecification } from '../../specification/useSymbolSpecification';
 import { QuoteInfoLaunchShell } from '../QuoteInfoLaunchShell';
 import {
@@ -43,6 +61,7 @@ import {
   scheduleQuoteInfoBackCoverRemoval,
 } from '../quoteInfoLaunchController';
 import { getMeta } from '../SymbolDetailsScreen/instrumentMeta';
+import { makeSymbolPropertiesStyles } from './styles';
 
 const PROPERTIES_IOS_NATIVE_HEADER = Platform.OS === 'ios';
 
@@ -146,17 +165,105 @@ export function SymbolPropertiesInteractiveContent({
   const isDark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
-  const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
+  const styles = useMemo(() => makeSymbolPropertiesStyles(T, isDark), [T, isDark]);
+
+  const scrollViewRef = useRef<ScrollView>(null);
+  const specWrapOffsetYRef = useRef(0);
+  const sectionOffsetsRef = useRef<Readonly<Partial<Record<SpecificationSectionId, number>>>>({});
+  const [activeSectionId, setActiveSectionId] = useState<SpecificationSectionId>('contract');
 
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
   const spec = useSymbolSpecification(symbol, active, remoteMeta);
 
+  const snapshot = useMemo(
+    () => buildSymbolSpecificationSnapshot(spec.instrument, spec.fallbackInstrument),
+    [spec.fallbackInstrument, spec.instrument],
+  );
+
   const localMeta = useMemo(() => getMeta(symbol), [symbol]);
   const displaySymbol = symbol.replace(/m$/i, '').replace(/\//g, '');
-  const instrumentName = remoteMeta?.name ?? localMeta.name;
-  const category = remoteMeta?.category ?? localMeta.category;
-  const sector = remoteMeta?.sector ?? localMeta.sector;
-  const descriptor = [category, sector].filter(Boolean).map((part) => t(part)).join(' · ');
+  const instrumentName =
+    resolveSymbolDescription(symbol, snapshot.description ?? remoteMeta?.name)
+    || localMeta.name;
+  const category = snapshot.category ?? remoteMeta?.category ?? localMeta.category;
+  const sector = snapshot.sector ?? remoteMeta?.sector ?? localMeta.sector;
+  const exchange = snapshot.exchange;
+  const descriptor = [category, sector, exchange]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .map((part) => t(part))
+    .join(' · ');
+
+  const officialPageUrl = useMemo(
+    () => safeSpecificationWebUrl(snapshot.pageUrl),
+    [snapshot.pageUrl],
+  );
+
+  const handleSectionOffsetsChange = useCallback(
+    (offsets: Readonly<Partial<Record<SpecificationSectionId, number>>>) => {
+      sectionOffsetsRef.current = offsets;
+    },
+    [],
+  );
+
+  // Sync active section pill strictly when scroll settles (zero per-frame scroll overhead).
+  const syncActiveSectionFromScroll = useCallback((scrollY: number) => {
+    const entries = Object.entries(sectionOffsetsRef.current) as Array<[SpecificationSectionId, number]>;
+    if (entries.length === 0) return;
+
+    entries.sort((a, b) => a[1] - b[1]);
+    const relativeScrollY = scrollY - specWrapOffsetYRef.current + 36;
+    let current: SpecificationSectionId = entries[0][0];
+    for (const [id, y] of entries) {
+      if (relativeScrollY >= y) {
+        current = id;
+      } else {
+        break;
+      }
+    }
+
+    setActiveSectionId((prev) => (prev === current ? prev : current));
+  }, []);
+
+  const handleScrollEndDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      iosScrollPauseHandlers.onScrollEndDrag(event);
+      syncActiveSectionFromScroll(event.nativeEvent.contentOffset.y);
+    },
+    [iosScrollPauseHandlers, syncActiveSectionFromScroll],
+  );
+
+  const handleMomentumScrollEnd = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      iosScrollPauseHandlers.onMomentumScrollEnd(event);
+      syncActiveSectionFromScroll(event.nativeEvent.contentOffset.y);
+    },
+    [iosScrollPauseHandlers, syncActiveSectionFromScroll],
+  );
+
+  const handleJumpToOffset = useCallback((relativeY: number) => {
+    const entries = Object.entries(sectionOffsetsRef.current) as Array<[SpecificationSectionId, number]>;
+    const matched = entries.find(([, y]) => y === relativeY);
+    if (matched) {
+      setActiveSectionId(matched[0]);
+    }
+    scrollViewRef.current?.scrollTo({
+      y: Math.max(0, specWrapOffsetYRef.current + relativeY - 8),
+      animated: true,
+    });
+  }, []);
+
+  const handleShareSpecification = useCallback(() => {
+    const message = formatSpecificationShareText(
+      displaySymbol,
+      instrumentName,
+      descriptor,
+      snapshot,
+    );
+    void Share.share({
+      title: `${displaySymbol} — ${t('Properties')}`,
+      message,
+    }).catch(() => undefined);
+  }, [descriptor, displaySymbol, instrumentName, snapshot, t]);
 
   return (
     <View style={styles.root}>
@@ -180,7 +287,7 @@ export function SymbolPropertiesInteractiveContent({
               latencyBudgetMs={50}
               unstable_pressDelay={0}
               hitSlop={15}
-              style={PROPERTIES_IOS_NATIVE_HEADER ? styles.iosBackOrb : styles.androidBackBtn}
+              style={PROPERTIES_IOS_NATIVE_HEADER ? styles.iosGlassOrb : styles.androidBackBtn}
               accessibilityRole="button"
               accessibilityLabel={t('Back')}
             >
@@ -206,137 +313,125 @@ export function SymbolPropertiesInteractiveContent({
             {t('Properties')}
           </Text>
 
-          <View style={styles.headerSideSlot} />
+          <View style={styles.headerRightSlot}>
+            <Pressable
+              onPress={handleShareSpecification}
+              hitSlop={12}
+              style={PROPERTIES_IOS_NATIVE_HEADER ? styles.iosGlassOrb : styles.androidHeaderBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t('Share')}
+            >
+              {PROPERTIES_IOS_NATIVE_HEADER ? (
+                <IosGlassSurface
+                  active={active}
+                  isDark={isDark}
+                  radius={18}
+                  solidColor={T.glass1}
+                  solidBorderColor={T.border}
+                />
+              ) : null}
+              <Ionicons
+                name="share-outline"
+                size={PROPERTIES_IOS_NATIVE_HEADER ? 18 : 20}
+                color={T.text}
+              />
+            </Pressable>
+          </View>
         </View>
       </View>
 
-      {/* Scrollable pure Contract Specification surface */}
+      {/* Scrollable pure institutional Contract Specification surface */}
       <ScrollView
+        ref={scrollViewRef}
+        style={styles.scrollView}
         keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         onScrollBeginDrag={iosScrollPauseHandlers.onScrollBeginDrag}
-        onScrollEndDrag={iosScrollPauseHandlers.onScrollEndDrag}
+        onScrollEndDrag={handleScrollEndDrag}
         onMomentumScrollBegin={iosScrollPauseHandlers.onMomentumScrollBegin}
-        onMomentumScrollEnd={iosScrollPauseHandlers.onMomentumScrollEnd}
+        onMomentumScrollEnd={handleMomentumScrollEnd}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
-          paddingBottom: Math.max(48, insets.bottom + 24),
-          paddingTop: 6,
+          paddingBottom: Math.max(44, insets.bottom + 24),
+          paddingTop: PROPERTIES_IOS_NATIVE_HEADER ? 0 : 4,
           paddingLeft: insets.left,
           paddingRight: insets.right,
         }}
       >
-        {/* Clean typographic symbol header */}
-        <View style={styles.identityBlock}>
-          <View style={styles.identityTopRow}>
-            <Text style={styles.symbolText} numberOfLines={1}>{displaySymbol}</Text>
-            {descriptor ? (
-              <Text style={styles.descriptorText} numberOfLines={1}>{descriptor}</Text>
-            ) : null}
-          </View>
-          <Text style={styles.instrumentName} numberOfLines={1}>{instrumentName}</Text>
+        {/* Editorial institutional masthead */}
+        <View style={styles.masthead}>
+          <Text
+            style={styles.symbolText}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            {displaySymbol}
+          </Text>
+
+          <Text style={styles.instrumentName} numberOfLines={1}>
+            {instrumentName}
+          </Text>
+
+          {descriptor || officialPageUrl ? (
+            <View style={styles.metaFooterRow}>
+              {descriptor ? (
+                <Text style={styles.descriptorText} numberOfLines={1}>
+                  {descriptor}
+                </Text>
+              ) : (
+                <View style={{ flex: 1 }} />
+              )}
+
+              {officialPageUrl ? (
+                <Pressable
+                  onPress={() => { void Linking.openURL(officialPageUrl); }}
+                  hitSlop={8}
+                  style={styles.officialLinkPill}
+                  accessibilityRole="link"
+                  accessibilityLabel={t('Official Info')}
+                >
+                  <Text style={styles.officialLinkText}>{t('Official Info')}</Text>
+                  <Ionicons
+                    name="open-outline"
+                    size={11}
+                    color={isDark ? '#60A5FA' : T.trading.buy.primary}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
         </View>
 
-        {/* Full Contract Specification table */}
-        <View style={styles.specWrap}>
+        {/* Full Institutional Contract Specification Surface */}
+        <View
+          style={styles.specWrap}
+          onLayout={(event) => {
+            specWrapOffsetYRef.current = event.nativeEvent.layout.y;
+          }}
+        >
           <SymbolSpecificationSurface
             symbol={symbol}
             instrument={spec.instrument}
             fallbackInstrument={spec.fallbackInstrument}
             requestStatus={spec.requestStatus}
             scrollable={false}
+            showIdentityBanner={false}
+            showQuickNav
+            activeSectionId={activeSectionId}
+            onSectionOffsetsChange={handleSectionOffsetsChange}
+            onJumpToOffset={handleJumpToOffset}
+            onRetry={spec.retry}
           />
+        </View>
+
+        {/* Subtle institutional broker-terms footnote */}
+        <View style={styles.footnoteWrap}>
+          <Text style={styles.footnoteText}>
+            {t('Contract terms are provided by your broker server and may vary by account type.')}
+          </Text>
         </View>
       </ScrollView>
     </View>
   );
-}
-
-function makeStyles(T: ThemeColors, isDark: boolean) {
-  const screenBg = isDark ? '#121212' : T.bg;
-
-  return StyleSheet.create({
-    root: {
-      flex: 1,
-      backgroundColor: screenBg,
-    },
-    headerWrap: {
-      backgroundColor: screenBg,
-      borderBottomWidth: PROPERTIES_IOS_NATIVE_HEADER ? 0 : StyleSheet.hairlineWidth,
-      borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
-    },
-    headerRow: {
-      height: 44,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: PROPERTIES_IOS_NATIVE_HEADER ? 14 : 10,
-    },
-    headerSideSlot: {
-      width: 44,
-      alignItems: 'flex-start',
-      justifyContent: 'center',
-    },
-    iosBackOrb: {
-      width: 36,
-      height: 36,
-      borderRadius: 18,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    androidBackBtn: {
-      width: 42,
-      height: 42,
-      alignItems: 'flex-start',
-      justifyContent: 'center',
-      padding: 4,
-    },
-    headerTitle: {
-      flex: 1,
-      textAlign: 'center',
-      color: T.text,
-      fontSize: PROPERTIES_IOS_NATIVE_HEADER ? FONT_SIZE.titleSm : FONT_SIZE.xl,
-      lineHeight: PROPERTIES_IOS_NATIVE_HEADER ? LINE_HEIGHT.titleSm : LINE_HEIGHT.xl,
-      fontWeight: PROPERTIES_IOS_NATIVE_HEADER ? FONT_WEIGHT.semibold : FONT_WEIGHT.medium,
-      letterSpacing: PROPERTIES_IOS_NATIVE_HEADER ? LETTER_SPACING.heading : 0,
-    },
-    identityBlock: {
-      paddingHorizontal: 16,
-      paddingTop: 8,
-      paddingBottom: 14,
-    },
-    identityTopRow: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      justifyContent: 'space-between',
-      gap: 12,
-    },
-    symbolText: {
-      flexShrink: 1,
-      color: T.text,
-      fontSize: FONT_SIZE.hero,
-      lineHeight: 29,
-      fontWeight: FONT_WEIGHT.bold,
-      letterSpacing: -0.5,
-    },
-    descriptorText: {
-      flexShrink: 1,
-      color: T.textMuted,
-      fontSize: FONT_SIZE.sm,
-      lineHeight: LINE_HEIGHT.sm,
-      fontWeight: FONT_WEIGHT.medium,
-      textAlign: 'right',
-    },
-    instrumentName: {
-      color: T.textSub,
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
-      fontWeight: FONT_WEIGHT.regular,
-      letterSpacing: LETTER_SPACING.subtle,
-      marginTop: 2,
-    },
-    specWrap: {
-      marginHorizontal: 16,
-    },
-  });
 }

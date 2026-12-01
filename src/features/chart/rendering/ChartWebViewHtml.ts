@@ -14697,7 +14697,6 @@ export const CH_HTML = `
       }
 
       var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX = OVERLAY_LABEL_LINE_HEIGHT + 2;
-      var OVERLAY_OPEN_POSITION_LINE_DEDUPE_PX = 2;
 
       function parseOverlayOpenPositionSideAndLot(sideText, explicitSide, explicitVolume) {
         var text = String(sideText || '').trim();
@@ -14865,9 +14864,11 @@ export const CH_HTML = `
             var clusterValueColor = validPnlCount > 0
               ? (totalPnl < 0 ? lossColor : profitColor)
               : (items[leaderIdx].labelValueColor || clusterSideColor);
-            var secondaryOpacity = count >= 4 ? '0.42' : '0.62';
-            var lastVisibleLineY = items[leaderIdx].y;
-
+            // A group shows only ONE line: the leader's line with the "(×N)"
+            // label. Every other trade in the group hides both its label and
+            // its line, so no faded "shadow" lines pile up under the leader.
+            // When the user zooms the price scale in far enough, the trades
+            // move apart, leave the group and each draws its own line again.
             for (var m = 0; m < clusterIndices.length; m++) {
               var idx = clusterIndices[m];
               if (idx === leaderIdx) {
@@ -14886,19 +14887,11 @@ export const CH_HTML = `
                   clusterLossColor: lossColor,
                 };
               } else {
-                var memberY = items[idx].y;
-                var hideDuplicateLine =
-                  typeof memberY === 'number' &&
-                  typeof lastVisibleLineY === 'number' &&
-                  Math.abs(memberY - lastVisibleLineY) < OVERLAY_OPEN_POSITION_LINE_DEDUPE_PX;
-                if (!hideDuplicateLine) {
-                  lastVisibleLineY = memberY;
-                }
                 result[idx] = {
                   isCluster: false,
                   occludedLabel: true,
-                  occludedLine: hideDuplicateLine,
-                  lineOpacity: secondaryOpacity,
+                  occludedLine: true,
+                  lineOpacity: '1',
                   memberIds: null,
                   clusterSideText: null,
                   clusterValueText: null,

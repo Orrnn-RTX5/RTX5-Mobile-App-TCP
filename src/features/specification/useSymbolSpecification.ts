@@ -19,7 +19,7 @@
 //   a loading spinner.
 // =============================================================================
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getInstrumentSpecification } from '../../api/specification';
 import { getCachedInstrumentMeta } from '../../api/instrumentMeta';
 import { useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';
@@ -40,6 +40,7 @@ export interface UseSymbolSpecificationResult {
   fallbackInstrument: unknown;
   requestStatus: SpecificationRequestStatus;
   requestKey: string | null;
+  retry: () => void;
 }
 
 type CachedSpecificationEntry = Readonly<{
@@ -238,6 +239,11 @@ export function useSymbolSpecification(
   const [specificationRequestKey, setSpecificationRequestKey] = useState<string | null>(() =>
     syncCachedEntry ? targetRequestKey : null,
   );
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const retry = useCallback(() => {
+    setRetryNonce(prev => prev + 1);
+  }, []);
 
   // Fetch (or join in-flight prefetch for) the broker specification whenever active.
   useEffect(() => {
@@ -257,7 +263,7 @@ export function useSymbolSpecification(
     }
 
     const cached = getCachedSpecification(requestKey);
-    if (cached) {
+    if (cached && retryNonce === 0) {
       setRefreshedSpecification({
         scopeKey: cached.scopeKey,
         symbol: cached.symbol,
@@ -270,7 +276,7 @@ export function useSymbolSpecification(
       if (Date.now() - cached.fetchedAt < SPEC_FRESH_TTL_MS) {
         return undefined;
       }
-    } else {
+    } else if (!cached) {
       // Clear stale data from a different symbol or account before loading the new one.
       setRefreshedSpecification(prev =>
         prev && prev.scopeKey === brokerAccountScopeKey && prev.symbol === normalizedSymbol
@@ -313,7 +319,7 @@ export function useSymbolSpecification(
     return () => {
       cancelled = true;
     };
-  }, [accountLogin, active, brokerAccountScopeKey, isAuthenticated, normalizedSymbol]);
+  }, [accountLogin, active, brokerAccountScopeKey, isAuthenticated, normalizedSymbol, retryNonce]);
 
   // Prepare sanitized static catalog metadata as a fallback (stripping volatile
   // live bid/ask fields so only contract identity metadata remains).
@@ -376,5 +382,6 @@ export function useSymbolSpecification(
     fallbackInstrument: fallbackSource,
     requestStatus: resolvedStatus,
     requestKey: targetRequestKey,
+    retry,
   };
 }

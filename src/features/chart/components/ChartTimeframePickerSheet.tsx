@@ -68,7 +68,7 @@ type ChartTimeframePickerOverlayProps = {
 // Card color in dark mode.
 const CHART_DARK_PANEL_BACKGROUND = '#1E1E1E';
 
-// The three groups of timeframes in the order they appear in the picker (all 21 standard timeframes).
+// The three groups of timeframes in the order they appear in the picker.
 /**
  * Categorizes the available chart timeframes into Minutes, Hours, and Days for organized rendering in the picker.
  */
@@ -76,12 +76,12 @@ export const TIMEFRAME_PICKER_GROUPS: readonly TimeframePickerGroup[] = [
   {
     // Short-term intraday timeframes (1 minute to 30 minutes)
     title: 'Minutes',
-    options: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M10', 'M12', 'M15', 'M20', 'M30'],
+    options: ['M1', 'M5', 'M15', 'M30'],
   },
   {
-    // Medium-term intraday timeframes (1 hour to 12 hours)
+    // Medium-term intraday timeframes (1 hour to 4 hours)
     title: 'Hours',
-    options: ['H1', 'H2', 'H3', 'H4', 'H6', 'H8', 'H12'],
+    options: ['H1', 'H4'],
   },
   {
     // Long-term macro timeframes (Daily, Weekly, Monthly)

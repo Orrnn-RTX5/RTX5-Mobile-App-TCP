@@ -559,16 +559,16 @@ const resolveActiveTcpStatusRequest = (options?: GatewayProbeOptions): {
   }
 
   // When the mobile app connects via its local loopback Binary TCP bridge
-  // (`127.0.0.1:18404`), poll the deployed web terminal's `/api/tcp-client/status`
-  // first so the Ping readout matches `https://webterminal.orrnn.com/`'s
-  // server-to-broker wire RTT (`avg_rtt_ms` > `rtt_ms`), falling back to the
-  // local bridge only if the deployed status endpoint is unavailable.
+  // (`127.0.0.1:18404`), poll the local bridge's `/api/tcp-client/status` FIRST
+  // (<1 ms loopback read of the phone's true Binary TCP RTT with zero external
+  // internet bandwidth), falling back to the remote web terminal status endpoint
+  // only if the local bridge status endpoint is unavailable.
   const bridgeOrigin = resolveBridgeOriginFromApiBase(effectiveBase);
   if (bridgeOrigin) {
     const webTerminalOrigin = resolveConfiguredWebTerminalStatusOrigin();
     return {
-      statusUrl: `${webTerminalOrigin}/api/tcp-client/status`,
-      fallbackStatusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
+      statusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
+      fallbackStatusUrl: `${webTerminalOrigin}/api/tcp-client/status`,
       headers,
     };
   }

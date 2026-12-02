@@ -55,7 +55,7 @@ import {
 } from 'react-native';
 
 // Import Ionicons vector icons used inside form fields, password eye toggle, and checkboxes.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import Svg and Path to draw the crisp custom vector Back arrow in the top header.
 import Svg, { Path } from 'react-native-svg';

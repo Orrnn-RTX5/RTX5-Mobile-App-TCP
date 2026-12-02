@@ -26,7 +26,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 // Imports: icons, navigation, React, data hooks for the symbol details and market status, theme,
 // translation, and the shared specification view.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useMemo, useEffect, useRef, useState } from 'react';

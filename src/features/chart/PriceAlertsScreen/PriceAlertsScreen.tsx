@@ -39,7 +39,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 // Icons, navigation, focus state, React hooks, native pieces, safe-area sizes, theme, user
 // preferences, translation, the alerts query hooks and type, the safe back helper, the alert row,
 // the styles, and the price text reader.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';

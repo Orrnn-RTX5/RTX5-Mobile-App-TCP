@@ -10,6 +10,7 @@
 // =============================================================================
 
 import { createShakeDetector, type MotionSample } from './shakeDetector';
+import { shouldConserveDeviceMemory } from '../../../utils/devicePerformanceTier';
 
 // Minimal sensor and app-lifecycle interfaces so the subscription stays easy to mock in unit tests.
 type Subscription = { remove: () => void };
@@ -78,8 +79,9 @@ export function subscribeToShake({ loadSensor, lifecycle, canOpen, onShake, now 
       const sensor = await loadSensor();
       if (!isCurrent() || !await sensor.isAvailableAsync() || !isCurrent()) return;
 
-      // 20 Hz is enough for a hand shake, well below Android's 200 Hz cap.
-      sensor.setUpdateInterval(50);
+// 20 Hz on normal devices; step down to ~8.3 Hz (120 ms, still well within the 250 ms
+      // detector sample gap) on 2 GB-class / low-memory phones to cut continuous JS bridge wakeups by 60%.
+      sensor.setUpdateInterval(shouldConserveDeviceMemory() ? 120 : 50);
       sensorSubscription = sensor.addListener((sample) => {
         if (!isCurrent()) return;
         const time = now();

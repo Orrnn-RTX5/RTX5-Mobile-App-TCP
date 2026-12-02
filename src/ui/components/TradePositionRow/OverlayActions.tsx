@@ -35,7 +35,7 @@ import { memo } from 'react';
 import { Platform, View } from 'react-native';
 
 // Vector icon pack used to render the Close, Modify, Add, Chart, Bulk, and Close Sell icons.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Reanimated view primitive that slides the drawer horizontally via `overlayStyle` (`translateX`).
 import Animated from 'react-native-reanimated';

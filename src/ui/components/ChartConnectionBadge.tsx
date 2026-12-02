@@ -16,7 +16,7 @@
 //     horizontal header jitter.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal,

@@ -33,7 +33,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 // Icons, React, React Native views and a pop-up (Modal), safe-area insets, theme, user preferences
 // (chart colours), translations and shared pop-up settings.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useMemo, useState } from 'react';
 import { Modal } from 'react-native';
 import { ScrollView, StyleSheet, Text, View, Platform } from 'react-native';

@@ -450,6 +450,22 @@ export const makeNormalizedSavedAccountCredentialKey = (brokerId: string, login:
 // Shared per-account FIFO queue for serializing password saves, reads, and removals.
 const enqueueCredentialOperation = createSavedAccountCredentialQueue();
 
+// Active credential write promises tracked so pre-OTA reload quiesce can flush them cleanly.
+const pendingCredentialWrites = new Set<Promise<unknown>>();
+
+const trackCredentialWrite = <T>(promise: Promise<T>): Promise<T> => {
+  pendingCredentialWrites.add(promise);
+  return promise.finally(() => {
+    pendingCredentialWrites.delete(promise);
+  });
+};
+
+/** Awaits any in-flight saved-account password writes before an OTA runtime reload. */
+export async function waitForSavedAccountCredentialWrites(): Promise<void> {
+  if (pendingCredentialWrites.size === 0) return;
+  await Promise.allSettled(Array.from(pendingCredentialWrites));
+}
+
 // In-memory set of `accountKey`s whose passwords were saved during the current runtime session.
 const savedCredentialKeys = new Set<string>();
 
@@ -460,7 +476,7 @@ export async function setSavedAccountPassword(
   password: string,
 ): Promise<void> {
   const accountKey = buildAccountEnvironmentKey(brokerId, login);
-  await enqueueCredentialOperation(accountKey, async () => {
+  await trackCredentialWrite(enqueueCredentialOperation(accountKey, async () => {
     const exactKey = makeSavedAccountCredentialKey(brokerId, login);
     await setSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login), password);
     if (typeof makeNormalizedSavedAccountCredentialKey === 'function') {
@@ -475,7 +491,7 @@ export async function setSavedAccountPassword(
         buildAccountEnvironmentKey(account.brokerId, account.login) === accountKey
           ? { ...account, hasCredentials: true } : account),
     }));
-  });
+  }));
 }
 
 // Reads the saved master password for `(brokerId, login)` from SecureStore, ordered behind any pending write.

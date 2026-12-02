@@ -61,11 +61,12 @@ const MAX_RIGHT_OFFSET_REPLACEMENT =
 // Patch 2: When all candles are panned off the left edge of the screen, fall
 // back to the last bar for `_internal_firstBar()` so `firstValue()`,
 // `priceToCoordinate()`, the right price axis, and the live price line stay
-// completely intact and never throw `Value is null`.
+// completely intact and never throw `Value is null`. Uses ES2017-safe null
+// checking (no `??`) for older Android 7-10 System WebViews (Chrome < 80).
 const FIRST_BAR_TARGET =
   'Oa(){const t=this.Qt().Bt().Ae();if(null===t)return null;const i=t.Fa();return this.qt.Hn(i,1)}';
 const FIRST_BAR_REPLACEMENT =
-  'Oa(){const t=this.Qt().Bt().Ae();if(null===t)return null;const i=t.Fa();return this.qt.Hn(i,1)??this.qt.kh()}';
+  'Oa(){const t=this.Qt().Bt().Ae();if(null===t)return null;const i=t.Fa();const n=this.qt.Hn(i,1);return null!==n&&void 0!==n?n:this.qt.kh()}';
 
 // Patch 3 (iOS WKWebView scroll-stuck fix):
 // Upstream Lightweight Charts v5.3.0 `MouseEventHandler` binds only `touchmove`
@@ -141,6 +142,190 @@ src = src
   .replace(TOUCH_CANCEL_INIT_TARGET, TOUCH_CANCEL_INIT_REPLACEMENT)
   .replace(PINCH_END_TARGET, PINCH_END_REPLACEMENT)
   .replace(TOUCH_DRAG_ANGLE_TARGET, TOUCH_DRAG_ANGLE_REPLACEMENT);
+
+// Patch 5 (Android 7-10 System WebView Chrome < 80 compatibility):
+// Lightweight Charts v5.3.0 ships optional chaining (`?.`) and nullish coalescing (`??`),
+// which cause a parse-time SyntaxError on Android 7/8/9/10 WebViews (Chrome 51-79),
+// rendering a completely blank chart. Downlevel ONLY functions/expressions containing
+// `?.` or `??` to ES2017 via TypeScript so older Android WebViews parse cleanly while
+// keeping the rest of the minified production bundle byte-identical and compact.
+const downlevelEs2020ForLegacyWebView = (code) => {
+  if (!code.includes('?.') && !code.includes('??')) return code;
+  let ts;
+  try {
+    ts = require('typescript');
+  } catch {
+    return code;
+  }
+  const sf = ts.createSourceFile('lwc.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const isFnLike = (n) =>
+    ts.isFunctionDeclaration(n) ||
+    ts.isFunctionExpression(n) ||
+    ts.isArrowFunction(n) ||
+    ts.isMethodDeclaration(n) ||
+    ts.isConstructorDeclaration(n) ||
+    ts.isGetAccessorDeclaration(n) ||
+    ts.isSetAccessorDeclaration(n);
+
+  // Check whether `node` contains `?.`, `??`, or ES2019 optional catch binding DIRECTLY (not solely inside a nested function).
+  const isLegacyIncompatibleNode = (n) => {
+    if (
+      (ts.isPropertyAccessExpression(n) ||
+        ts.isElementAccessExpression(n) ||
+        ts.isCallExpression(n)) &&
+      n.questionDotToken
+    ) {
+      return true;
+    }
+    if (
+      ts.isBinaryExpression(n) &&
+      (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+        n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken)
+    ) {
+      return true;
+    }
+    if (ts.isCatchClause(n) && !n.variableDeclaration) {
+      return true;
+    }
+    return false;
+  };
+
+  const containsDirectEs2020Op = (root) => {
+    let found = false;
+    const visit = (n) => {
+      if (found) return;
+      if (n !== root && isFnLike(n)) return;
+      if (isLegacyIncompatibleNode(n)) {
+        found = true;
+        return;
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(root);
+    return found;
+  };
+
+  // Patch only the smallest enclosing functions/methods (excluding the giant outer IIFE)
+  // or individual non-function statements that directly contain `?.` or `??` so every
+  // untouched minified function (dd, Oa, _rtx5CancelTouch, etc.) stays byte-identical.
+  const patches = [];
+  const patchSpan = (node, wrapAsExpr) => {
+    const start = node.getStart(sf);
+    const end = node.getEnd();
+    const raw = code.slice(start, end);
+    const wrapper = wrapAsExpr ? `const __rtx5W=()=>${raw};` : `function __rtx5W(){${raw}}`;
+    const out = ts.transpileModule(wrapper, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2017,
+        removeComments: true,
+      },
+    }).outputText;
+    let replacement;
+    if (wrapAsExpr) {
+      const markerIdx = out.indexOf('const __rtx5W');
+      const arrowIdx = out.indexOf('=>', markerIdx);
+      replacement = out.slice(arrowIdx + 2).trim().replace(/;$/, '');
+    } else {
+      const markerIdx = out.indexOf('function __rtx5W()');
+      const braceStart = out.indexOf('{', markerIdx);
+      const braceEnd = out.lastIndexOf('}');
+      replacement = out.slice(braceStart + 1, braceEnd);
+    }
+    replacement = replacement
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .join('\n');
+    patches.push({ start, end, replacement });
+  };
+
+  const containsAnyEs2020Op = (root) => {
+    let found = false;
+    const visit = (n) => {
+      if (found) return;
+      if (isLegacyIncompatibleNode(n)) {
+        found = true;
+        return;
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(root);
+    return found;
+  };
+
+  const collectBodies = (node) => {
+    if (isFnLike(node) && node.body) {
+      const bodyLen = node.body.getEnd() - node.body.getStart(sf);
+      // For the outer bundle IIFE (huge > 50KB), walk its individual statements instead of reprinting all 200KB.
+      if (bodyLen > 50_000 && ts.isBlock(node.body)) {
+        for (const stmt of node.body.statements) {
+          if (
+            !ts.isFunctionDeclaration(stmt) &&
+            !ts.isClassDeclaration(stmt) &&
+            containsAnyEs2020Op(stmt)
+          ) {
+            patchSpan(stmt, false);
+          } else {
+            collectBodies(stmt);
+          }
+        }
+        return;
+      }
+      if (containsDirectEs2020Op(node.body)) {
+        if (ts.isBlock(node.body)) {
+          const start = node.body.getStart(sf);
+          const end = node.body.getEnd();
+          const rawBody = code.slice(start, end);
+          const out = ts.transpileModule(`function __rtx5W()${rawBody}`, {
+            compilerOptions: {
+              target: ts.ScriptTarget.ES2017,
+              removeComments: true,
+            },
+          }).outputText;
+          const markerIdx = out.indexOf('function __rtx5W()');
+          const braceStart = out.indexOf('{', markerIdx);
+          const braceEnd = out.lastIndexOf('}');
+          const replacement = out
+            .slice(braceStart, braceEnd + 1)
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .join('\n');
+          patches.push({ start, end, replacement });
+        } else {
+          patchSpan(node.body, true);
+        }
+        return;
+      }
+    }
+    ts.forEachChild(node, collectBodies);
+  };
+  collectBodies(sf);
+
+  if (patches.length === 0) return code;
+  patches.sort((a, b) => b.start - a.start);
+  let patched = code;
+  for (const p of patches) {
+    patched = patched.slice(0, p.start) + p.replacement + patched.slice(p.end);
+  }
+  const verifiedSf = ts.createSourceFile('lwc.patched.js', patched, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  if (containsAnyEs2020Op(verifiedSf)) {
+    throw new Error(
+      `[bundle-lightweight-charts] Legacy WebView AST verification found remaining ES2019/ES2020 syntax in v${version}`,
+    );
+  }
+  return patched;
+};
+
+src = downlevelEs2020ForLegacyWebView(src);
+// Per ECMAScript spec, `?.` followed by a decimal digit (e.g. `x?.5:0`) is ternary `?` + `.5`, NOT optional chaining.
+if (/\?\.(?!\d)/.test(src) || src.includes('??')) {
+  throw new Error(
+    `[bundle-lightweight-charts] Legacy WebView downlevel left remaining ES2020 operators (?. or ??) in v${version}`,
+  );
+}
+// Validate that the patched standalone bundle parses cleanly as valid JS.
+new Function(src);
 
 // Step 3: Escape the JS bundle as a safe TS string literal, ending with `true;` for React Native WebView compatibility.
 // Append `true;` so injectedJavaScriptBeforeContentLoaded doesn't warn

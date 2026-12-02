@@ -54,7 +54,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import React from 'react';
 
 // Ionicons = the icon set (arrows, plus and so on).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // useIsFocused = tells if this screen is the one the user is looking at now.
 import { useIsFocused } from '@react-navigation/native';

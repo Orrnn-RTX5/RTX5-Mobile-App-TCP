@@ -36,7 +36,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * screen, search a broker by name, and proceed to the broker-detail screen
  * where they can open a demo / real account or sign into an existing one.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';

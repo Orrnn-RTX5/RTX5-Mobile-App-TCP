@@ -65,7 +65,7 @@
 import NetInfo from '@react-native-community/netinfo';
 
 // Tells us if the app is on screen ("active") or in the background.
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 // Tools to read the active broker session and to check if a saved identity
 // is still the current one.
@@ -81,6 +81,7 @@ import { useTradingState } from '../../state/tradingState';
 
 // The broker API. It gives the exact socket address for the active session.
 import { brokerApi } from '../brokerApi';
+import { createFeedWebSocket } from './feedWebSocket';
 
 // Says if a close code means "the server rejected our login".
 import { isSocketAuthenticationFailure } from './socketClosePolicy';
@@ -315,8 +316,8 @@ export class WebSocketService {
     // Close an old socket first, so two sockets never live together.
     if (this.ws) this.teardownSocket();
     try {
-      // Open the new socket.
-      const socket = new WebSocket(wsUrl);
+      // Open the new socket via the loopback-rewriting feed WebSocket wrapper.
+      const socket = createFeedWebSocket(wsUrl, Platform.OS);
 
       // Remember it as the current socket.
       this.ws = socket;

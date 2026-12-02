@@ -15,7 +15,7 @@
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';

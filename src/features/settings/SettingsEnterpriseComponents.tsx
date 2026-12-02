@@ -17,7 +17,7 @@
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
 import { ScrollView, Text, TextInput, View } from 'react-native';

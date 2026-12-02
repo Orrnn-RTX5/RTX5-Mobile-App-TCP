@@ -24,7 +24,7 @@
 
 // Imports: icons, navigation, React, basic views, the settings store, translation, theme, fast-tap
 // helpers, and the controllers that open the deeper settings pages.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import {

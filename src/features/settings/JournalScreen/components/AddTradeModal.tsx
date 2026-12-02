@@ -26,7 +26,7 @@
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
 // Props controlling close behavior and theme colors for the manual trade logging sheet.

@@ -20,7 +20,7 @@
 // Imports: icons, React, React Native parts, safe-area insets (space for the phone's status
 // bar/notch), symbol cleaning, translation, the fast button, theme colors, price formatters, the
 // live price hook and the instrument name table.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useMemo, type ReactNode } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

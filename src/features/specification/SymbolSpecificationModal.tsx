@@ -35,7 +35,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTranslation } from '../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';

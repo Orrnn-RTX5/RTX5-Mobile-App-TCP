@@ -244,7 +244,7 @@ test('Schema & Colors reuses the retained Chart timeframe picker without reconci
   const hostOpenSource = hostSource.slice(hostOpenStart, hostOpenEnd);
 
   // It imports the timeframe list, the shared picker overlay and its controller.
-  assert.match(source, /import \{ SUPPORTED_TIMEFRAMES \} from '\.\.\/\.\.\/domain\/candles\/core\/timeframeUtils'/);
+  assert.match(source, /import \{ CANDLE_HISTORY_TIMEFRAMES \} from '\.\.\/\.\.\/domain\/candles\/core\/timeframeUtils'/);
   assert.match(source, /import \{ ChartTimeframePickerOverlay \} from '\.\.\/chart\/components\/ChartTimeframePickerSheet'/);
   assert.match(source, /import \{[\s\S]*createChartTimeframePickerController,[\s\S]*type ChartTimeframePickerController,[\s\S]*\} from '\.\.\/chart\/chartTimeframePickerController'/);
 
@@ -268,7 +268,7 @@ test('Schema & Colors reuses the retained Chart timeframe picker without reconci
 
   // The overlay is always drawn with all its settings, never removed or replaced by a pop-up.
   assert.match(hostSource, /return \(\s*<ChartTimeframePickerOverlay/);
-  assert.match(hostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*activeTimeframe=\{activeTimeframe\}[\s\S]*supportedTimeframes=\{SUPPORTED_TIMEFRAMES\}[\s\S]*accentColor=\{accentColor\}[\s\S]*isDark=\{isDark\}[\s\S]*textColor=\{textColor\}[\s\S]*mutedColor=\{mutedColor\}[\s\S]*onSelect=\{handleSelect\}/);
+  assert.match(hostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*activeTimeframe=\{activeTimeframe\}[\s\S]*supportedTimeframes=\{CANDLE_HISTORY_TIMEFRAMES\}[\s\S]*accentColor=\{accentColor\}[\s\S]*isDark=\{isDark\}[\s\S]*textColor=\{textColor\}[\s\S]*mutedColor=\{mutedColor\}[\s\S]*onSelect=\{handleSelect\}/);
   assert.doesNotMatch(hostSource, /\bhostReady\b|\bsetHostReady\b|return null|<Modal|<ActionSheet/);
   assert.doesNotMatch(hostSource, /\{(?:timeframePickerOpen|visible)\s*\?\s*\(/);
 

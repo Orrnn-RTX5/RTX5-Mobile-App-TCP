@@ -20,7 +20,7 @@
 //   inset so re-opening the shell avoids rebuilding styles.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useMemo } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

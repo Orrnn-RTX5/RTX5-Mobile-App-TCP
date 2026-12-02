@@ -7,7 +7,7 @@
 // sub-screen is loading its module or animating onto screen.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import {
   StyleSheet,

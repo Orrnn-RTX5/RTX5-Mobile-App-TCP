@@ -49,38 +49,34 @@ test('iPhone and Android chart compact header keeps horizontal scrolling with ze
   }
 });
 
-test('open-to-close trade history connector renders as a very thin dotted line (never solid)', () => {
+test('open-to-close trade history connector renders as a clear solid line (never dotted)', () => {
   const webViewSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
   const tradeHistorySource = readSource('src/features/chart/chartOverlays/tradeHistory.ts');
 
-  // Ultra-thin stroke width preserved in tradeHistory.ts
-  assert.match(tradeHistorySource, /const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0\.4;/);
+  // Clear readable solid stroke width preserved in tradeHistory.ts
+  assert.match(tradeHistorySource, /const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 1\.5;/);
 
-  // Segment renderer uses dotted repeating-linear-gradient hairline with borderTopStyle = 'none' (no solid stroke)
+  // Segment renderer uses solid colored bar (no dotted repeating-linear-gradient)
   const renderFnStart = webViewSource.indexOf('function renderTradeHistorySegmentDom(');
   const renderFnEnd = webViewSource.indexOf('// Deal arrows:', renderFnStart);
   assert.notEqual(renderFnStart, -1);
   assert.notEqual(renderFnEnd, -1);
   const segmentRenderer = webViewSource.slice(renderFnStart, renderFnEnd);
 
-  assert.match(segmentRenderer, /line\.setAttribute\('data-rtx5-line-style', 'dotted'\)/);
-  assert.match(segmentRenderer, /line\.style\.borderTopStyle = 'none'/);
-  assert.doesNotMatch(segmentRenderer, /borderTopStyle\s*=\s*'solid'/);
-  assert.match(
-    segmentRenderer,
-    /repeating-linear-gradient\(to right, ' \+ color \+ ' 0px, ' \+ color \+ ' 1\.6px, transparent 1\.6px, transparent 4\.6px\)/,
-  );
-  assert.match(segmentRenderer, /scaleY\(' \+ verticalScale \+ '\)/);
+  assert.match(segmentRenderer, /line\.setAttribute\('data-rtx5-line-style', 'solid'\)/);
+  assert.match(segmentRenderer, /line\.style\.backgroundImage = 'none'/);
+  assert.match(segmentRenderer, /line\.style\.backgroundColor = color/);
+  assert.doesNotMatch(segmentRenderer, /repeating-linear-gradient/);
 });
 
-test('open/close trade arrows and dotted connectors render directly on the LWC candle canvas so they move as one with the chart (zero lag)', () => {
+test('open/close trade arrows and solid connectors render directly on the LWC candle canvas so they move as one with the chart (zero lag)', () => {
   const webViewSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
 
   // 1. Must never freeze trade history arrows/connectors during horizontal scroll or pinch-zoom
   assert.doesNotMatch(webViewSource, /var deferHistorySegments\s*=/);
 
-  // 2. Series attaches the canvas paneView primitive that paints very-thin dotted open-to-close lines
-  //    and open/close arrows directly onto the Lightweight Charts candle canvas + syncs open trade lines
+  // 2. Series attaches the canvas paneView primitive that paints solid open-to-close lines
+  //    and filled institutional open/close arrows directly onto the Lightweight Charts candle canvas + syncs open trade lines
   assert.match(webViewSource, /attachTradeOverlayFrameSyncPrimitive\(series\);/);
   assert.match(
     webViewSource,
@@ -91,15 +87,18 @@ test('open/close trade arrows and dotted connectors render directly on the LWC c
     /draw:\s*function\(target\)\s*\{[\s\S]*drawTradeHistoryOnCanvas\(target\);[\s\S]*repositionTradeOverlayDomNodes\(\);/,
   );
 
-  // 3. Canvas renderer draws thin dotted connectors (setLineDash + Math.max(0.75, lineWidth * vpr)) and open/close arrows
+  // 3. Canvas renderer draws solid connectors (ctx.setLineDash([]) with contrast halo) and filled execution arrows with pinpoint anchor
   const drawStart = webViewSource.indexOf('function drawTradeHistoryOnCanvas(target)');
   const drawEnd = webViewSource.indexOf('function attachTradeOverlayFrameSyncPrimitive(targetSeries)', drawStart);
   assert.notEqual(drawStart, -1);
   assert.notEqual(drawEnd, -1);
   const drawBody = webViewSource.slice(drawStart, drawEnd);
   assert.match(drawBody, /target\.useBitmapCoordinateSpace\(/);
-  assert.match(drawBody, /ctx\.setLineDash\(\[dotPx, gapPx\]\)/);
-  assert.match(drawBody, /ctx\.lineWidth = Math\.max\(0\.75, lineWidth \* vpr\)/);
+  assert.match(drawBody, /ctx\.setLineDash\(\[\]\)/);
+  assert.doesNotMatch(drawBody, /ctx\.setLineDash\(\[dotPx/);
+  assert.match(drawBody, /ctx\.lineWidth = Math\.max\(1\.25, lineWidth \* vpr\)/);
+  assert.match(drawBody, /ctx\.arc\(tipX, tipY, pinRadius, 0, Math\.PI \* 2\)/);
+  assert.match(drawBody, /ctx\.fillStyle = arrowColor/);
   assert.match(drawBody, /isTradeHistoryArrowMarker\(arrowMarker\)/);
   assert.match(drawBody, /ctx\.restore\(\)/);
 

@@ -24,7 +24,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  */
 import React, { useMemo, useState } from 'react';
 import { Image, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';

@@ -28,7 +28,7 @@ import { ActivityIndicator, Platform, ScrollView, Text, StyleSheet } from 'react
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 // Import Ionicons for warning, cloud-download, and refresh button icons.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import `expo-updates` to check for, download, and reload into an OTA fix directly from the crash screen.
 import * as Updates from 'expo-updates';
@@ -131,6 +131,10 @@ export class ErrorBoundary extends Component<Props, State> {
           // Download the new OTA bundle or rollback package to local storage.
           const fetchResult = await Updates.fetchUpdateAsync();
           if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
+            // Flush in-flight auth/session writes before restarting into the newly downloaded update.
+            await import('../../utils/otaSessionQuiesce')
+              .then(({ prepareForOtaReload }) => prepareForOtaReload())
+              .catch(() => undefined);
             // Immediately restart the JS/native runtime into the newly downloaded update.
             await Updates.reloadAsync();
             return;
@@ -140,6 +144,9 @@ export class ErrorBoundary extends Component<Props, State> {
         // Already pending from a previous download.
         if (Updates.latestContext.isUpdatePending || !Updates.isEmbeddedLaunch) {
           try {
+            await import('../../utils/otaSessionQuiesce')
+              .then(({ prepareForOtaReload }) => prepareForOtaReload())
+              .catch(() => undefined);
             // Reload the app to apply a previously fetched update or recover the current launch.
             await Updates.reloadAsync();
             return;

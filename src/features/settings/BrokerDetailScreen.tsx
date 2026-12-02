@@ -40,7 +40,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  * an existing account on the selected broker. The "Server" field is
  * pre-populated from the broker the user just picked.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';

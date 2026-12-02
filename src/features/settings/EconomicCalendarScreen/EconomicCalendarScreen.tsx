@@ -36,7 +36,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * animated impact indicators, expandable event detail panels,
  * multi-dimension filtering, and live countdown timers.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useMemo, useState, useCallback, useDeferredValue, useEffect, useRef } from 'react';

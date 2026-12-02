@@ -7,7 +7,7 @@
 // plus the `getLegalDocument` selector used by LegalDocumentScreen.
 // =============================================================================
 
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 
 // Data shapes for a single legal clause and a complete in-app policy document.
 export type LegalDocumentSection = {

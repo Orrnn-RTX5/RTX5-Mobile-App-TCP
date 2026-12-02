@@ -37,7 +37,8 @@ import 'react-native-gesture-handler';
 import '../utils/installRuntimeConsole';
 
 // Vector icon packs rendered across the app's tabs and headers.
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 
 // Expo font loader used to pre-register icon font assets.
 import { loadAsync } from 'expo-font';

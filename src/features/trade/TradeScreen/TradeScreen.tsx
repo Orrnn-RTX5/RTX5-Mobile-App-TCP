@@ -12,7 +12,7 @@
  * changes immediately while the broker confirms in the background) to ensure
  * lightning-fast feedback when order states change locally without waiting for server-side replica sync.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import React, { useMemo, useEffect, useCallback, useRef, useState } from 'react';
@@ -70,6 +70,7 @@ import { getFeedHealthRenderSnapshot, requestFeedHealthRetry, subscribeFeedHealt
 import { feedHealthStateMatchesIdentity } from '../../../market/feedHealthState';
 import { buildFeedHealthBannerModel } from '../../../market/feedHealthPresentation';
 import { quotesWsService } from '../../../api/ws/quotesSocket';
+import { useConnectionTelemetryStore } from '../../../state/useConnectionTelemetryStore';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../../hooks/useInvestorReadOnlySession';
 import { useResponsiveLayout } from '../../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../summaryViewport';
@@ -442,10 +443,21 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     }
 
     let cancelled = false;
+    let lastLedgerRestSyncAt = 0;
     const refreshVisibleTradeLedger = () => {
-      if (!cancelled && appForegroundRef.current && !isIosScrollPaused()) {
-        void fetchPositions();
+      if (cancelled || !appForegroundRef.current || isIosScrollPaused()) {
+        return;
       }
+      // When the live trade WebSocket / Binary TCP stream is connected, back off
+      // redundant REST position polling from 3s to 30s to save bandwidth & CPU on
+      // 2G/3G networks and low-RAM phones while keeping 3s recovery when disconnected.
+      const wsHealthy = useConnectionTelemetryStore.getState().connectionState === 'connected';
+      const now = Date.now();
+      if (lastLedgerRestSyncAt > 0 && wsHealthy && now - lastLedgerRestSyncAt < 30_000) {
+        return;
+      }
+      lastLedgerRestSyncAt = now;
+      void fetchPositions();
     };
 
     refreshVisibleTradeLedger();

@@ -35,7 +35,7 @@
 import { GDark, GLight } from '../../../../ui/theme/glass';
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { fmt } from '../../../../utils/format';
 import { calculateWinRatePercentFromCounts } from '../../../../utils/winRate';
 import type { TradeJournalEntry } from '../types';

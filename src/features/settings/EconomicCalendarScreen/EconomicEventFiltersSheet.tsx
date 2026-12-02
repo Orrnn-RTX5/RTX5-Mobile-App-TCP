@@ -22,7 +22,7 @@
 //   for 60fps smoothness even while JavaScript is busy.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, {
   useCallback,

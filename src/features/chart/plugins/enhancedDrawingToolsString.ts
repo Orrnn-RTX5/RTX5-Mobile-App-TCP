@@ -3015,18 +3015,18 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
 
     var html = ''
-      + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px;">'
-      + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';font-weight:700;">' + state.timeLabel + '</span>'
+      + '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">'
+      + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';font-weight:700;margin-right:10px;">' + state.timeLabel + '</span>'
       + '<span style="color:' + changeColor + ';font-weight:800;">' + formatCrosshairPercent(changePct) + '</span>'
       + '</div>';
     rows.forEach(function (row) {
-      html += '<div style="display:flex;justify-content:space-between;gap:12px;">'
-        + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';">' + row[0] + '</span>'
+      html += '<div style="display:flex;justify-content:space-between;">'
+        + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';margin-right:12px;">' + row[0] + '</span>'
         + '<span style="font-variant-numeric:tabular-nums;">' + row[1] + '</span>'
         + '</div>';
     }, this);
-    html += '<div style="display:flex;justify-content:space-between;gap:12px;margin-top:3px;">'
-      + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';">Chg</span>'
+    html += '<div style="display:flex;justify-content:space-between;margin-top:3px;">'
+      + '<span style="color:' + this._crosshairConfig.tooltipMuted + ';margin-right:12px;">Chg</span>'
       + '<span style="color:' + changeColor + ';font-variant-numeric:tabular-nums;">' + formatDelta(change) + '</span>'
       + '</div>';
     return html;

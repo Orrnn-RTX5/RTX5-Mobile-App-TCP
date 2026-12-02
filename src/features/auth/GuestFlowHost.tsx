@@ -571,7 +571,9 @@ export function GuestFlowHost() {
             hideBrokersLaunch();
             router.dismissTo('/(tabs)/quotes');
             if (__DEV__) console.info('[AuthTiming] dashboard navigation', Date.now() - authStartedAt);
-            setTimeout(persistAuthenticatedCredentials, 0);
+            // Register saved-account password writes immediately in the credential queue so a rapid
+            // OTA reload waits for them cleanly instead of losing remembered credentials.
+            persistAuthenticatedCredentials();
           }
 
           // Launch background hydration (profile, balances, symbols) and optional password save.

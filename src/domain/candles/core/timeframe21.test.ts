@@ -269,12 +269,13 @@ test('aggregateBaseBarsForTargetTimeframe marks currently-open bucket as forming
   assert.equal(result[0].closed, false);
 });
 
-test('ChartTimeframePickerSheet exposes all 21 timeframes across Minutes, Hours, and Days', () => {
+test('ChartTimeframePickerSheet presents M1/M5/M15/M30 under Minutes, H1/H4 under Hours, and D1/W1/MN under Days', () => {
   const source = readFileSync(
     resolve(process.cwd(), 'src/features/chart/components/ChartTimeframePickerSheet.tsx'),
     'utf8',
   );
-  for (const tf of EXPECTED_21_TIMEFRAMES) {
-    assert.match(source, new RegExp(`'${tf}'`));
-  }
+  assert.match(source, /TIMEFRAME_PICKER_GROUPS[\s\S]*title: 'Minutes'[\s\S]*options: \['M1', 'M5', 'M15', 'M30'\]/);
+  assert.match(source, /title: 'Hours'[\s\S]*options: \['H1', 'H4'\]/);
+  assert.match(source, /title: 'Days'[\s\S]*options: \['D1', 'W1', 'MN'\]/);
+  assert.doesNotMatch(source, /'M2'|'M3'|'M4'|'M6'|'M10'|'M12'|'M20'|'H2'|'H3'|'H6'|'H8'|'H12'/);
 });

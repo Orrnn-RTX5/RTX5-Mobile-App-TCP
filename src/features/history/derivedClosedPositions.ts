@@ -63,10 +63,11 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
   // Exclude admin-canceled deals before deriving closed positions.
   const activeDeals = deals.filter((deal) => deal.canceled !== true);
 
-  // Keep deals that closed (all or part of) a position, including netting `entry_inout` reversals.
-  const entryOutDeals = activeDeals.filter(
-    (deal) => deal.entry === 'entry_out' || deal.entry === 'entry_inout',
-  );
+  // Keep deals that closed (all or part of) a position, including close-by (`entry_out_by`) and netting `entry_inout` reversals.
+  const entryOutDeals = activeDeals.filter((deal) => {
+    const entry = String(deal.entry ?? '').trim().toLowerCase();
+    return entry === 'entry_out' || entry === 'entry_inout' || entry === 'entry_out_by' || entry === 'out_by';
+  });
 
   // The user has not closed anything yet: no closed rows.
   if (entryOutDeals.length === 0) {
@@ -266,14 +267,16 @@ function normalizeTimestampToSeconds(value: unknown): number | null {
  * the two sources from leaking through as duplicate rows.
  */
 function closedPositionDedupKey(record: ClosedPosition): string {
+  const source = record as unknown as Record<string, unknown>;
   const ticket = record.ticket ?? '';
+  const closeDeal = source.close_deal ?? source.closeDeal ?? '';
   const rawCloseTime = record.time_close ?? record.time_update ?? '';
 
   // Use seconds when the time can be read; otherwise keep the raw value so the key is still
-  // unique.
+  // unique. Include close_deal when present so two same-second partial closes never collide.
   const closeTime = normalizeTimestampToSeconds(rawCloseTime) ?? rawCloseTime;
 
-  return `${ticket}|${closeTime}`;
+  return closeDeal ? `${ticket}|${closeTime}|${closeDeal}` : `${ticket}|${closeTime}`;
 }
 
 // Joins the server's closed-history rows with the rows rebuilt from deals, without duplicates.
@@ -562,6 +565,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
   const tradingDeals = deals
     .filter((d) => {
       if (!d || typeof d !== 'object') return false;
+      if (d.canceled === true || d.cancelled === true) return false;
       const vol = readBackendNumber(d.volume ?? d.volume_lots ?? d.quantity);
       if (vol === undefined || vol <= 0) return false;
       const sym = String(d.symbol ?? '').trim();
@@ -698,11 +702,22 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
 
     // Add up every closing deal in the same way, for the average close price.
     for (const exit of group.exits) {
-      const vol = readBackendNumber(exit.volume ?? exit.volume_lots ?? exit.quantity) ?? 0;
+      const closedVol = readBackendNumber(exit.volume_closed ?? exit.volumeClosed);
+      const vol = (closedVol !== undefined && closedVol > 0
+        ? closedVol
+        : readBackendNumber(exit.volume ?? exit.volume_lots ?? exit.quantity)) ?? 0;
       const price = readBackendNumber(exit.price ?? exit.close_price ?? exit.closePrice) ?? 0;
       if (vol > 0 && price > 0) {
         exitVolSum += vol;
         exitWeightedPriceSum += price * vol;
+      }
+
+      if (entryVolSum === 0) {
+        const positionPrice = readBackendNumber(exit.price_position ?? exit.pricePosition);
+        if (positionPrice !== undefined && positionPrice > 0 && vol > 0) {
+          entryVolSum += vol;
+          entryWeightedPriceSum += positionPrice * vol;
+        }
       }
 
       profitSum += readBackendNumber(exit.profit) ?? 0;

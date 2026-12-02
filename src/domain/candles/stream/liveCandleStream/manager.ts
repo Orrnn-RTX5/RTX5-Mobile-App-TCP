@@ -1127,6 +1127,50 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     return { ...event, order: entry.eventOrder } as BufferedLiveEvent;
   }
 
+  /**
+   * Releases idle candle streams, stale prefetches, and deep off-screen candle history
+   * under OS memory warnings or app backgrounding so 2 GB-class devices stay well under
+   * Jetsam / Android LMK limits without clearing the active visible viewport.
+   */
+  public trimMemoryForPressure(reason: 'background' | 'memoryWarning' | 'manual'): void {
+    const maxRetainedBars = reason === 'memoryWarning' ? 400 : 1200;
+
+    // Drop speculative history prefetches immediately.
+    if (this.historyPrefetches.size > 0) {
+      this.historyPrefetches.clear();
+    }
+
+    for (const [key, entry] of Array.from(this.entries.entries())) {
+      // Any stream with zero active UI consumers can be disposed completely.
+      if (entry.consumers <= 0 && entry.listeners.size === 0) {
+        this.disposeEntry(key);
+        continue;
+      }
+
+      if (entry.historyCandles.length > maxRetainedBars) {
+        entry.historyCandles = entry.historyCandles.slice(-maxRetainedBars);
+        entry.historyPaginationCursorTime = entry.historyCandles[0]?.time ?? null;
+      }
+
+      if (entry.candles.length > maxRetainedBars) {
+        entry.candles = entry.candles.slice(-maxRetainedBars);
+        entry.renderHistoryLimit = Math.min(entry.renderHistoryLimit, maxRetainedBars);
+      }
+
+      if (entry.bufferedEvents.length > 256) {
+        entry.bufferedEvents.splice(0, entry.bufferedEvents.length - 256);
+      }
+
+      if (entry.liveCandleMap.size > 64) {
+        const sortedTimes = Array.from(entry.liveCandleMap.keys()).sort((a, b) => a - b);
+        const dropCount = sortedTimes.length - 64;
+        for (let idx = 0; idx < dropCount; idx += 1) {
+          entry.liveCandleMap.delete(sortedTimes[idx]);
+        }
+      }
+    }
+  }
+
   private getKey(symbol: string, timeframe: string): string {
     return createCandleStreamKey(symbol, timeframe);
   }

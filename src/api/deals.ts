@@ -322,8 +322,8 @@ export const dealsApi = {
       offset: String(offset),
     });
 
-    if (from != null) params.set('from', String(from));
-    if (to != null) params.set('to', String(to));
+    if (from != null && Number.isFinite(from)) params.set('from', String(Math.floor(from)));
+    if (to != null && Number.isFinite(to)) params.set('to', String(Math.floor(to)));
 
     // Request `/account/deals` via the authenticated apiClient
     const response = await apiClient(`/account/deals?${params.toString()}`);
@@ -375,8 +375,8 @@ export const dealsApi = {
       offset: String(offset),
     });
 
-    if (from != null) params.set('from', String(from));
-    if (to != null) params.set('to', String(to));
+    if (from != null && Number.isFinite(from)) params.set('from', String(Math.floor(from)));
+    if (to != null && Number.isFinite(to)) params.set('to', String(Math.floor(to)));
 
     const response = await apiClient(`/deals/${login}?${params.toString()}`);
 

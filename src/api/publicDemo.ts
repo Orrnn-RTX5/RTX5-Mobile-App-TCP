@@ -130,7 +130,7 @@ function getDemoSetupUnavailableMessage(statusCode: number): string {
 export function isOrrnnDemoHealthy(status: OrrnnDemoStatusResponse | null | undefined): boolean {
   return (
     Boolean(ORRNN_DEMO_BROKER_ID) &&
-    status?.service === 'orrnn-demo' &&
+    (status?.service === 'orrnn-demo' || status?.service === 'rtx5-demo') &&
     status.broker_id === ORRNN_DEMO_BROKER_ID &&
     status.status === 'ok' &&
     status.broker === 'active' &&

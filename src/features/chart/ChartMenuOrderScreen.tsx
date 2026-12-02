@@ -13,7 +13,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 // Icons, the router, React, React Native views, safe-area insets, the page frame, a safe "go back"
 // helper, theme and translations.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';

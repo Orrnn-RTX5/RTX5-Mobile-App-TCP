@@ -239,6 +239,11 @@ export const IosRetainedSlideLayer = memo(function IosRetainedSlideLayer(
   if (Platform.OS !== 'ios') {
     return <>{props.children}</>;
   }
+  // Avoid allocating Reanimated SharedValues, Pan GestureDetectors, and lifecycle listeners
+  // for hidden retained hosts that currently unmount their children while inactive.
+  if (!props.active && React.Children.toArray(props.children).length === 0) {
+    return null;
+  }
   return <IosRetainedSlideLayerImpl {...props} />;
 });
 

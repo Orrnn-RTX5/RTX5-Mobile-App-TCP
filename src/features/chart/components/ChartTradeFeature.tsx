@@ -26,7 +26,7 @@ import { PendingExpirationPicker } from '../../trade/PendingOrderFields';
 import { PriceDragControl } from '../../trade/PriceDragControl';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { useTheme } from '../../../ui/theme/useTheme';
 import {

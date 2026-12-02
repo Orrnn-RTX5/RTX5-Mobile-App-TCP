@@ -69,7 +69,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Import Ionicons vector icon set (used to render the magnifying-glass icon inside the search bar).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import Reanimated UI-thread primitives so MT5 slide animations run 100% on the native UI runtime without JS bridge lag.
 import Reanimated, {

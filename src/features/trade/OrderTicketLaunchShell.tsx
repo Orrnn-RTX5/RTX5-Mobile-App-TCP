@@ -17,7 +17,7 @@
 //   screen mounts, this shell is hidden.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useMemo } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -237,11 +237,9 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
         <View style={styles.execRow}>
           <View style={[styles.execBtn, { backgroundColor: sellColor }]}>
             <Text style={styles.execCta}>SELL</Text>
-            <Text style={styles.execLots}>{volumeLabel} Lots</Text>
           </View>
           <View style={[styles.execBtn, { backgroundColor: buyColor }]}>
             <Text style={styles.execCta}>BUY</Text>
-            <Text style={styles.execLots}>{volumeLabel} Lots</Text>
           </View>
         </View>
       </View>
@@ -501,14 +499,6 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.md,
       fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0.5,
-    },
-
-    execLots: {
-      color: 'rgba(255,255,255,0.8)',
-      fontSize: FONT_SIZE.xs,
-      fontWeight: FONT_WEIGHT.medium,
-      marginTop: 2,
-      fontVariant: ['tabular-nums'],
     },
   });
 }

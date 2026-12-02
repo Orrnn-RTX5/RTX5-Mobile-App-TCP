@@ -118,6 +118,8 @@ function loadOtaUpdatesModule(overrides?: {
         };
       case './otaReload':
         return { createOtaReloadCoordinator: (fn: unknown) => fn };
+      case './otaSessionQuiesce':
+        return { prepareForOtaReload: async () => undefined };
       case '../config/appDisplayVersion':
         return { APP_DISPLAY_VERSION: '1.1.79' };
       case './startupDiagnostics':

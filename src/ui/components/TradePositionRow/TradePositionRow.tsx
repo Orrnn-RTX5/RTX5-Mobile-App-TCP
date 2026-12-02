@@ -43,7 +43,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, StyleSheet, Text, View, Platform, PanResponder } from 'react-native';
 
 // Ionicons icon set used for the `->` price progression arrow (`arrow-forward-outline`).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Expo Router imperative navigation helper for opening Order Ticket or switching to the Chart tab.
 import { router } from 'expo-router';

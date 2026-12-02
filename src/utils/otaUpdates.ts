@@ -39,6 +39,9 @@ import * as Updates from 'expo-updates';
 // Import the reload coordinator that prevents concurrent `Updates.reloadAsync()` calls.
 import { createOtaReloadCoordinator } from './otaReload';
 
+// Import pre-reload session quiesce helper so active logins and rotated refresh tokens are flushed before restart.
+import { prepareForOtaReload } from './otaSessionQuiesce';
+
 // Import the human-readable app display version string shown in diagnostics and UI.
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
 
@@ -260,6 +263,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     }, OTA_RELOAD_TIMEOUT_MS);
 
     try {
+      // Flush in-flight token refreshes, SecureStore writes, and preferences before restarting the JS runtime
+      // so logged-in users remain signed in seamlessly after installing an OTA update.
+      await prepareForOtaReload();
       await reloadRef.current!();
     } catch (error) {
       clearReloadTimeout();

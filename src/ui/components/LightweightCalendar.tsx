@@ -11,7 +11,7 @@
 
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from './FastPressable';
 import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 import {

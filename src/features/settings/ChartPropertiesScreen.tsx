@@ -30,7 +30,7 @@
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, Stack } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -44,7 +44,7 @@ import {
   safeRouterBack,
   scheduleBackNavigationAfterVisualFrame,
 } from '../../utils/navigation';
-import { SUPPORTED_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
+import { CANDLE_HISTORY_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { useLiveSymbolQuote } from '../../query/websocket';
 import { calculateQuoteSpreadPoints } from '../../utils/quoteSpread';
@@ -224,7 +224,7 @@ const ChartPropertiesTimeframePickerHost = React.memo(React.forwardRef<
     <ChartTimeframePickerOverlay
       controller={controller}
       activeTimeframe={activeTimeframe}
-      supportedTimeframes={SUPPORTED_TIMEFRAMES}
+      supportedTimeframes={CANDLE_HISTORY_TIMEFRAMES}
       accentColor={accentColor}
       isDark={isDark}
       textColor={textColor}

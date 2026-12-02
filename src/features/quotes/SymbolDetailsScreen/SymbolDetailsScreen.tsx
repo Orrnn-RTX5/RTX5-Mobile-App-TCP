@@ -24,8 +24,7 @@
 // helpers, price formatters, trade checks, launch controllers for this screen and for the order
 // ticket, and the specification table.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
@@ -1024,7 +1023,6 @@ export function SymbolDetailsInteractiveContent({
             {/* The big "glass" card (Android layout, focused on live quote & quick execution). Skip live BlurView
             inside ScrollView on iOS so CoreAnimation never runs nested multi-pass UIVisualEffectView re-blurs. */}
             <View style={s.glassHero.container}>
-              {isDark && Platform.OS !== 'ios' && <BlurView intensity={20} tint="dark" style={[StyleSheet.absoluteFillObject, { borderRadius: 24, overflow: 'hidden' }]} />}
               {isDark && (
                 <LinearGradient
                   colors={['rgba(255,255,255,0.035)', 'rgba(255,255,255,0.008)', 'transparent']}
@@ -1071,7 +1069,6 @@ export function SymbolDetailsInteractiveContent({
 
               {/* Trading panel: spread badge, SELL and BUY buttons, and the market status line. */}
               <View style={s.ticker.container}>
-                {isDark && Platform.OS !== 'ios' && <BlurView intensity={30} tint="dark" style={StyleSheet.absoluteFillObject} />}
                 {isDark && <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0.2)']} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} style={StyleSheet.absoluteFillObject} />}
 
                 <View style={s.ticker.spreadBadge}>

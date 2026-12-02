@@ -65,6 +65,7 @@ import {
   BINARY_CANDLE_RECORD_BYTES,
   decodeBinaryCandle64At,
   decodeBinaryCandles64,
+  decodeRtx5RawBinaryCandles,
   extractCandleVolumeFields,
   resolveCandleVolumeFields,
 } from './candleUtils';
@@ -87,6 +88,7 @@ export {
   createCandleStreamKey,
   decodeBinaryCandle64At,
   decodeBinaryCandles64,
+  decodeRtx5RawBinaryCandles,
   extractCandleVolumeFields,
   getBaseAggregationTimeframe,
   getBucketGapCount,

@@ -175,16 +175,17 @@ const parseBundle = (value: string | null): SecureAuthCredentialBundle | null =>
 };
 
 // Checks whether `bundle` matches the optional expected `brokerId` and `accountLogin`.
+// Broker IDs are matched case-insensitively (matching SuperAdmin v1.4.16 case-insensitive IDs).
 const matchesIdentity = (
   bundle: SecureAuthCredentialBundle,
   brokerId?: string | null,
   accountLogin?: string | number | null,
 ): boolean => {
-  const expectedBrokerId = normalizeBrokerId(brokerId);
+  const expectedBrokerId = normalizeBrokerId(brokerId).toLowerCase();
   const expectedAccountLogin = cleanString(accountLogin);
 
   return (
-    (!expectedBrokerId || bundle.brokerId === expectedBrokerId) &&
+    (!expectedBrokerId || bundle.brokerId.toLowerCase() === expectedBrokerId) &&
     (!expectedAccountLogin || bundle.accountLogin === expectedAccountLogin)
   );
 };

@@ -47,6 +47,10 @@ import { persist } from 'zustand/middleware';
 
 // TypeScript contracts for custom Zustand `PersistStorage` adapters and `{ state, version }` envelopes.
 import type { PersistStorage, StorageValue } from 'zustand/middleware';
+import {
+  captureActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../activeBrokerSession';
 
 // Defaults and migration helpers for the Chart "Show on chart" overlay settings.
 import {
@@ -874,12 +878,14 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
         authSnapshot.accountIdentity &&
         authSnapshot.brokerId
       ) {
+        let secureReadFailedTransiently = false;
         const bundle = await migrateLegacyAuthSessionCredentials({
           brokerId: authSnapshot.brokerId,
           accountLogin: authSnapshot.accountIdentity.id,
           credentials: authSnapshot.legacyCredentials,
         }).catch(async (error) => {
-          console.error('[UserPreferences] Secure auth restore failed closed', error);
+          secureReadFailedTransiently = true;
+          console.error('[UserPreferences] Secure auth restore failed transiently', error);
           return null;
         });
 
@@ -890,8 +896,12 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
             bundle,
             authSnapshot.accountIdentity,
           );
+        } else if (secureReadFailedTransiently) {
+          // Keep persisted non-secret profile metadata intact on transient Keychain/Keystore
+          // errors during rapid OTA reload; `restoreBrokerSession()` remains the sole session authority.
+          runtimeStorageValue = failClosedPersistedAuthState(persistedStorageValue);
         } else {
-          // Secure credential restore failed: reset persisted and runtime auth/environment fields to logged-out defaults.
+          // Secure credential restore found no bundle: reset persisted and runtime auth/environment fields to logged-out defaults.
           persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
           runtimeStorageValue = persistedStorageValue;
           didFailClosedRewrite = true;
@@ -1589,3 +1599,27 @@ export const useUserPreferences = create<UserPreferencesState>()(
     }
   )
 );
+
+// Keep UI preferences synchronized whenever `brokerApi` rotates access/refresh tokens.
+subscribeActiveBrokerSession((event) => {
+  if (event.type !== 'credentials_updated') {
+    return;
+  }
+  const capture = captureActiveBrokerSession();
+  if (!capture || !capture.credentials.accessToken) {
+    return;
+  }
+  const current = useUserPreferences.getState();
+  if (
+    current.isLoggedIn &&
+    (current.accessToken !== capture.credentials.accessToken ||
+      current.refreshToken !== capture.credentials.refreshToken ||
+      current.tokenExpiresAt !== capture.credentials.expiresAt)
+  ) {
+    current.updateTokens(
+      capture.credentials.accessToken,
+      capture.credentials.refreshToken,
+      capture.credentials.expiresAt,
+    );
+  }
+});

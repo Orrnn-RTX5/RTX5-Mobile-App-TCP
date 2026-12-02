@@ -726,6 +726,9 @@ export function resetBinaryOrderFastLaneSocket(): void {
 subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetBinaryOrderFastLaneSocket();
+  } else if (event.type === 'credentials_updated' && persistentOrderSocket) {
+    // Clear cached Mode-A auth sync so the next order frame re-binds the freshly rotated JWT.
+    persistentOrderSocket.syncedAuthToken = null;
   }
 
   if (interactionLifecycle.isForeground()) {
@@ -852,6 +855,34 @@ const sendViaWebSocketOnce = (
     }
   });
 
+// Older native clientcore bridge binaries (prior to TLV 0x0400 extras support)
+// slice binary order frames to `128 + 2 + tokenLen` while leaving BIN_FLAG_HAS_EXTRAS
+// set in the header, causing the gateway to reject extras-bearing binary frames with
+// 400 INVALID_BINARY_ORDER. Track any such bridge origin and fall back cleanly to
+// REST JSON so OTA JS updates keep working seamlessly on existing store builds.
+const originsWithoutBinaryExtrasSupport = new Set<string>();
+
+export function isBinaryExtrasUnsupportedBridgeResponse(
+  resp: BinaryOrderFastResponseDecoded | null | undefined,
+): boolean {
+  if (!resp || resp.status !== 400) return false;
+  const code = (resp.errorCode ?? '').trim().toUpperCase();
+  const msg = (resp.message ?? '').trim().toLowerCase();
+  return (
+    code === 'INVALID_BINARY_ORDER' ||
+    code === 'INVALID_EXTRAS' ||
+    code === 'BINARY_DECODE_ERROR' ||
+    msg.includes('extras') ||
+    msg.includes('binary order') ||
+    msg.includes('truncated')
+  );
+}
+
+/** @internal Test seam to reset cached binary-extras bridge compatibility state. */
+export function __resetBinaryOrderExtrasCompatForTests(): void {
+  originsWithoutBinaryExtrasSupport.clear();
+}
+
 /**
  * Executes a `0x38 -> 0x39` Binary TCP Fast-Lane order over `/__rtx5_binary_order_ws`
  * (with HTTP `/__rtx5_binary_order` fallback). Returns `null` if the active
@@ -863,9 +894,32 @@ export async function executeBinaryOrderFast(
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<BinaryOrderFastResponseDecoded | null> {
   // Require an active broker session with an access token
-  const capture = captureActiveBrokerSession();
+  let capture = captureActiveBrokerSession();
   if (!capture?.credentials.accessToken) {
     return null;
+  }
+
+  // If the access JWT is within 60s of expiry, refresh cleanly through `brokerApi` first so
+  // binary fast-lane orders never fail with a stale-JWT 401 after long idle or OTA reload.
+  const rawExpiresAt = capture.credentials.expiresAt;
+  if (rawExpiresAt) {
+    const parsedExpNum = Number(rawExpiresAt);
+    const expiresAtMs = Number.isFinite(parsedExpNum) && parsedExpNum > 0
+      ? (parsedExpNum > 1e12 ? parsedExpNum : parsedExpNum * 1000)
+      : Date.parse(rawExpiresAt);
+    if (Number.isFinite(expiresAtMs) && expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000) {
+      try {
+        const { brokerApi } = await import('./brokerApi');
+        await brokerApi.getValidAccessToken(false);
+        capture = captureActiveBrokerSession();
+        if (!capture?.credentials.accessToken) {
+          return null;
+        }
+      } catch {
+        // Fall through to let the normal REST/apiClient path handle auth error reporting.
+        return null;
+      }
+    }
   }
 
   // Only use the binary fast-lane when `apiBase` points at the local clientcore bridge
@@ -887,6 +941,11 @@ export async function executeBinaryOrderFast(
       parsed.port === '18404' ? `${parsed.protocol}//${parsed.hostname}:18414` : null;
     wsOrigin = `${parsed.protocol === 'https:' ? 'wss:' : 'ws:'}//${parsed.host}`;
   } catch {
+    return null;
+  }
+
+  const hasExtras = buildBinaryOrderExtrasTrailer(input).byteLength > 0;
+  if (hasExtras && originsWithoutBinaryExtrasSupport.has(httpOrigin)) {
     return null;
   }
 
@@ -925,6 +984,15 @@ export async function executeBinaryOrderFast(
 
   const wsResp = wsAttempt.resp;
   if (wsResp && wsResp.status !== 0 && wsResp.status !== 502 && wsResp.status !== 504) {
+    if (wsResp.status === 401) {
+      // Return `null` on terminal Mode-B 401 so the caller seamlessly falls back to `apiClient`,
+      // which runs single-flight `/auth/refresh` (and silent saved-credential recovery) + 1 retry.
+      return null;
+    }
+    if (hasExtras && isBinaryExtrasUnsupportedBridgeResponse(wsResp)) {
+      originsWithoutBinaryExtrasSupport.add(httpOrigin);
+      return null;
+    }
     return wsResp;
   }
 
@@ -969,6 +1037,14 @@ export async function executeBinaryOrderFast(
       const decoded = decodeBinaryOrderFastResp(buf);
       if (!decoded || decoded.status === 0 || decoded.status === 502 || decoded.status === 504) {
         continue;
+      }
+
+      if (decoded.status === 401) {
+        return null;
+      }
+      if (hasExtras && isBinaryExtrasUnsupportedBridgeResponse(decoded)) {
+        originsWithoutBinaryExtrasSupport.add(httpOrigin);
+        return null;
       }
 
       return decoded;

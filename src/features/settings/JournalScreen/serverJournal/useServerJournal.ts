@@ -34,6 +34,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getJournalLogs } from '../../../../api/journal';
 import { interactionLifecycle } from '../../../../utils/interactionLifecycle';
+import { shouldConserveDeviceMemory } from '../../../../utils/devicePerformanceTier';
 import { type JournalLogEntry } from './journalModel';
 import { createJournalResultCache } from './journalResultCache';
 
@@ -340,8 +341,13 @@ export function useServerJournal({
 
   useEffect(() => {
     // Bounded hidden prewarm. Focus stays the only long-lived activator: this
-    // runs once per account scope, never polls, and yields to a real visit.
+    // runs once per account scope, never polls, yields to a real visit, and
+    // skips speculative background downloads on 2 GB-class / low-memory phones.
     if (active || !prewarm || !isAuthenticated) {
+      return undefined;
+    }
+
+    if (shouldConserveDeviceMemory()) {
       return undefined;
     }
 

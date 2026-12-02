@@ -23,7 +23,7 @@
 // Lot size limits helper, symbol name cleaner, and the list of chart timeframes.
 import { TradeVolumeBounds, resolveTradeVolumeBounds } from '../../utils/tradeVolume';
 import { normalizeSymbol } from '../../domain/symbols';
-import { SUPPORTED_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
+import { CANDLE_HISTORY_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
 
 // Size of the round handle on the trade slider, in pixels.
 // Basic constants
@@ -167,8 +167,8 @@ export const CHART_VIEWPORT_TOUCH_FAILSAFE_MS = 2500;
 export const CHART_SYMBOL_PICKER_PREFETCH_LIMIT = 8;
 export const CHART_SYMBOL_PICKER_PREFETCH_DELAY_MS = 32;
 
-// The 21 standard timeframes the user can pick on the chart (M1..MN).
-export const timeframes = [...SUPPORTED_TIMEFRAMES];
+// The timeframes the user can pick on the chart (M1, M5, M15, M30, H1, H4, D1, W1, MN).
+export const timeframes = [...CANDLE_HISTORY_TIMEFRAMES];
 
 // Position and size of the chart area, used to place the tap menu.
 export type ChartTapMenuViewport = {

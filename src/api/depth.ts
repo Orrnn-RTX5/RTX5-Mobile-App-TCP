@@ -18,7 +18,6 @@ import {
 import { getPublicBrokerContext, publicBrokerFetch } from '../state/publicBrokerContext';
 import { apiClient } from './apiClient';
 import { brokerApi } from './brokerApi';
-import { resolveLocalBridgeOrigin } from './ws/binaryTradeEvents';
 import { createFeedWebSocket } from './ws/feedWebSocket';
 
 export const DEPTH_DEFAULT_LEVELS = 10;
@@ -310,7 +309,6 @@ export function subscribeOrderBookDepth(
 
   let active = true;
   const restController = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const tcpController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let ws: WebSocket | null = null;
 
   void fetchOrderBookDepth(cleanSymbol, maxLevels, restController?.signal)
@@ -342,6 +340,7 @@ export function subscribeOrderBookDepth(
       if (!active || !wsUrl) return;
       if (identity && !isActiveBrokerSessionCurrent(identity)) return;
       const channel = `depth.${cleanSymbol}`;
+      const expectedChannelUpper = channel.toUpperCase();
       const resolvedPlatformOs = callbacks.platformOs ?? (
         typeof document !== 'undefined' && (typeof navigator === 'undefined' || navigator.product !== 'ReactNative')
           ? 'web'
@@ -367,7 +366,7 @@ export function subscribeOrderBookDepth(
           const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
           const msgChannel = typeof msg.channel === 'string' ? msg.channel.toUpperCase() : '';
           const msgType = typeof msg.type === 'string' ? msg.type.toLowerCase() : '';
-          if (msgChannel !== channel && msgType !== 'depth') return;
+          if (msgChannel !== expectedChannelUpper && msgType !== 'depth') return;
           const book = normalizeOrderBookPayload(msg.data ?? msg, cleanSymbol, maxLevels, 'ws');
           if (book) callbacks.onSnapshot(book);
         } catch {
@@ -379,61 +378,9 @@ export function subscribeOrderBookDepth(
       // REST / 501 status remains authoritative if WS fails.
     });
 
-  // Optional local Binary TCP (`0x24`) stream when bound to local Go bridge
-  const bridgeOrigin = capture ? resolveLocalBridgeOrigin(capture.session.apiBase) : null;
-  if (bridgeOrigin && tcpController && typeof fetch === 'function') {
-    void (async () => {
-      try {
-        const resp = await fetch(`${bridgeOrigin}/__rtx5_binary_stream`, {
-          method: 'GET',
-          signal: tcpController.signal,
-          headers: { Accept: 'application/octet-stream' },
-          cache: 'no-store',
-        });
-        if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') return;
-        const reader = resp.body.getReader();
-        let accum = new Uint8Array(65_536);
-        let len = 0;
-        while (active && !tcpController.signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done || !value) break;
-          if (len + value.byteLength > accum.byteLength) {
-            const grown = new Uint8Array(Math.max(accum.byteLength * 2, len + value.byteLength));
-            grown.set(accum.subarray(0, len), 0);
-            accum = grown;
-          }
-          accum.set(value, len);
-          len += value.byteLength;
-          const view = new DataView(accum.buffer, accum.byteOffset, len);
-          let offset = 0;
-          while (len - offset >= 4) {
-            const frameType = accum[offset];
-            const payloadLen = view.getUint16(offset + 2, true);
-            const frameEnd = offset + 4 + payloadLen;
-            if (frameEnd > len) break;
-            if (frameType === FRAME_BINARY_DEPTH_BATCH && payloadLen >= 2) {
-              const books = decodeBinaryDepthBatchPayload(accum.subarray(offset + 4, frameEnd), maxLevels);
-              const matched = books.find((b) => b.symbol === cleanSymbol);
-              if (matched && active) callbacks.onSnapshot(matched);
-            }
-            offset = frameEnd;
-          }
-          if (offset > 0) {
-            const remaining = len - offset;
-            if (remaining > 0) accum.copyWithin(0, offset, len);
-            len = remaining;
-          }
-        }
-      } catch {
-        // Best-effort local bridge acceleration.
-      }
-    })();
-  }
-
   return () => {
     active = false;
     try { restController?.abort(); } catch { /* ignore */ }
-    try { tcpController?.abort(); } catch { /* ignore */ }
     if (ws) {
       try {
         if (ws.readyState === WebSocket.OPEN) {

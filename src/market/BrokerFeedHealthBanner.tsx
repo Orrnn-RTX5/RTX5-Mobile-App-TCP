@@ -32,7 +32,7 @@
 // ============================================================================
 
 // Vector icon set used to draw the offline cloud (`cloud-offline-outline`) or clock (`time-outline`) icon in the banner UI.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // React hooks for memoizing the retry handler (`useCallback`), banner model (`useMemo`), and store subscription (`useSyncExternalStore`).
 import React, { useCallback, useMemo, useSyncExternalStore } from 'react';

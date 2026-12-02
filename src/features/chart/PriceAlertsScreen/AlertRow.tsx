@@ -13,7 +13,7 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React from 'react';
 import { Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { PriceAlert } from '../../../api/alerts';
 import { formatBrokerTime } from '../../../utils/brokerTime';
 import { formatBackendPrice } from '../../../utils/backendPrice';

@@ -31,7 +31,7 @@
  *   cancel any unfilled remainder rather than queuing a partial order.
  */
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import {
@@ -126,6 +126,7 @@ import {
   isStopLimitChartOrderType,
   resolveDefaultStopLimitPrice,
   supportsChartTradeFillPolicy,
+  validateChartTradeProtectionLevels,
   type ChartOrderType,
 } from '../chart/chartTradeOrderUtils';
 import {
@@ -510,6 +511,14 @@ function OrderTicketInteractiveContent() {
   const [fillPolicy, setFillPolicy] = useState<OrderFillPolicy>(() =>
     resolveDefaultFillPolicy(instrumentMeta, 'Market Execution'),
   );
+  const [fillPolicyExplicitlySelected, setFillPolicyExplicitlySelected] = useState(false);
+  const handleSelectFillPolicy = useCallback((nextPolicy: OrderFillPolicy) => {
+    setFillPolicyExplicitlySelected(true);
+    setFillPolicy(nextPolicy);
+  }, []);
+  useEffect(() => {
+    setFillPolicyExplicitlySelected(false);
+  }, [symbol, orderType]);
   useEffect(() => {
     setFillPolicy((current) =>
       supportedFillPolicies.includes(current)
@@ -1051,8 +1060,8 @@ function OrderTicketInteractiveContent() {
   // the order endpoint decides final market/margin acceptance. Calculator
   // previews load independently and never hold up an executable order.
   const tradePolicyErrors = useMemo(() => ({
-    buy: checkOrderPolicy(instrumentMeta, volume, 'buy', accountDetails),
-    sell: checkOrderPolicy(instrumentMeta, volume, 'sell', accountDetails),
+    buy: instrumentMeta ? checkOrderPolicy(instrumentMeta, volume, 'buy', accountDetails) : null,
+    sell: instrumentMeta ? checkOrderPolicy(instrumentMeta, volume, 'sell', accountDetails) : null,
   }), [instrumentMeta, volume, accountDetails]);
 
   const tradeActionUnavailable = (!investorReadOnly && quoteIsUnavailable)
@@ -1096,13 +1105,24 @@ function OrderTicketInteractiveContent() {
     }
 
     if (blockInvestorTradeAction(t)) return;
-    const policyError = checkOrderPolicy(instrumentMeta, volume, side, accountDetails);
+    const policyError = instrumentMeta ? checkOrderPolicy(instrumentMeta, volume, side, accountDetails) : null;
     if (policyError) {
       showModal({ visible: true, type: 'error', title: 'Trading unavailable', message: policyError, side });
       return;
     }
 
     const requestedSide = assertTradeSide(side);
+    if (!Number.isFinite(volume) || volume <= 0) {
+      showModal({
+        visible: true,
+        type: 'error',
+        title: 'Invalid Lot Size',
+        message: `Volume must be greater than 0. Current: ${volume}`,
+        side: requestedSide,
+      });
+
+      return;
+    }
     if (!isMarketExecution) {
       logOrderTicketDiagnostic('[TRADE-BUTTON-PRESS]', {
         symbol,
@@ -1145,6 +1165,33 @@ function OrderTicketInteractiveContent() {
       });
 
       return;
+    }
+
+    // Match One-Click Buy/Sell: validate SL/TP direction against live entry price before dispatch.
+    if (!marketProtectionLockedAtSubmit && (slEnabled || tpEnabled)) {
+      const protectionValidation = validateChartTradeProtectionLevels({
+        side: requestedSide,
+        entryPrice: requestedSide === 'buy'
+          ? currentQuoteAvailability.ask
+          : currentQuoteAvailability.bid,
+        slEnabled: slEnabled && slPrice > 0,
+        slPrice: slEnabled && slPrice > 0 ? slPrice : 0,
+        tpEnabled: tpEnabled && tpPrice > 0,
+        tpPrice: tpEnabled && tpPrice > 0 ? tpPrice : 0,
+        pointSize: pricePointSize,
+      });
+
+      if (!protectionValidation.valid) {
+        showModal({
+          visible: true,
+          type: 'error',
+          title: 'Invalid SL/TP',
+          message: protectionValidation.message,
+          side: requestedSide,
+        });
+
+        return;
+      }
     }
 
     logOrderTicketDiagnostic('[TRADE-BUTTON-PRESS]', {
@@ -1226,7 +1273,7 @@ function OrderTicketInteractiveContent() {
         symbol: symbol,
         side: requestedSide,
         volume: volume,
-        execution_policy: fillPolicy,
+        ...(fillPolicyExplicitlySelected ? { execution_policy: fillPolicy } : {}),
         ...(!marketProtectionLockedAtSubmit && slEnabled && slPrice > 0 ? { price_sl: slPrice } : {}),
         ...(!marketProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
         comment: routeComment?.trim() || '',
@@ -1638,7 +1685,7 @@ function OrderTicketInteractiveContent() {
         ...(!pendingProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
         comment: routeComment?.trim() || '',
         type: orderType.toLowerCase().replace(/\s+/g, '_'),
-        ...(supportsChartTradeFillPolicy(orderType) ? { execution_policy: fillPolicy } : {}),
+        ...(fillPolicyExplicitlySelected && supportsChartTradeFillPolicy(orderType) ? { execution_policy: fillPolicy } : {}),
       };
 
       logOrderTicketDiagnostic('[PENDING-ORDER-PAYLOAD]', payload);
@@ -1824,7 +1871,7 @@ function OrderTicketInteractiveContent() {
           onPlacePending={() => { void handlePlacePendingOrder(); }}
           fillPolicy={fillPolicy}
           supportedFillPolicies={supportedFillPolicies}
-          onSelectFillPolicy={setFillPolicy}
+          onSelectFillPolicy={handleSelectFillPolicy}
           fillPolicyLabel={`${fillPolicy} · ${t(FILL_POLICY_LABELS[fillPolicy])}`}
           bid={BID}
           ask={ASK}
@@ -2132,7 +2179,7 @@ function OrderTicketInteractiveContent() {
                         !supported && styles.fillPolicyPillDisabled,
                       ]}
                       disabled={!supported}
-                      onPress={() => setFillPolicy(policy)}
+                      onPress={() => handleSelectFillPolicy(policy)}
                       latencyLabel={`orderTicket.fillPolicy.${policy}`}
                       accessibilityRole="radio"
                       accessibilityLabel={t(FILL_POLICY_LABELS[policy])}
@@ -2211,6 +2258,7 @@ function OrderTicketInteractiveContent() {
                 ]}
                 android_ripple={{ color: 'rgba(255, 255, 255, 0.28)', foreground: true }}
                 onPress={() => { void handlePlaceOrder(action.side); }}
+                activateOnPressIn
                 unstable_pressDelay={0}
                 latencyLabel={`orderTicket.exec.${action.side}`}
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -2222,7 +2270,6 @@ function OrderTicketInteractiveContent() {
               >
                 <View style={styles.execButtonContent}>
                   <Text style={styles.execCta}>{action.marketLabel}</Text>
-                  <Text style={styles.execLots}>{(volume || 0).toFixed(2)} Lots</Text>
                 </View>
               </FastPressable>
             ))}
@@ -2281,17 +2328,14 @@ function OrderTicketInteractiveContent() {
                 unstable_pressDelay={0}
                 disabled={pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0}
                 accessibilityRole="button"
-                accessibilityLabel={`Place ${orderType}`}
+                accessibilityLabel={t(orderType)}
                 accessibilityState={{ disabled: !androidPendingCriteriaMatched }}
                 testID="order-ticket-pending-submit"
               >
                 {pendingSide !== null ? (
                   <ActivityIndicator color={T.text} />
                 ) : (
-                  <>
-                    <Text style={styles.execCta}>PLACE {orderType.toUpperCase()}</Text>
-                    <Text style={styles.execLots}>{volume.toFixed(2)} Lots @ {pendingEntryPrice > 0 ? formatBackendPrice(pendingEntryPrice) : '--'}</Text>
-                  </>
+                  <Text style={styles.execCta}>{t(orderType).toUpperCase()}</Text>
                 )}
               </FastPressable>
             </View>
@@ -2515,7 +2559,6 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     execSell: { backgroundColor: SELL_C, shadowColor: SELL_C },
     execBuy: { backgroundColor: BUY_C, shadowColor: BUY_C },
     execCta: { color: '#FFFFFF', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.5 },
-    execLots: { color: 'rgba(255,255,255,0.8)', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, marginTop: 2, fontVariant: ['tabular-nums'] },
     executionGraphWrap: {
       marginTop: 12,
       backgroundColor: BG,

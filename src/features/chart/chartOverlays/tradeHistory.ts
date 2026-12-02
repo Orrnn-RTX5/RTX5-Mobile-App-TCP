@@ -127,8 +127,8 @@ export type ChartTradeHistoryOverlay = {
 // A tiny amount: volumes smaller than this count as zero (avoids rounding noise).
 const VOLUME_EPSILON = 1e-9;
 
-// Keep overlapping history connectors ultra-thin so they remain crisp without crowding candles.
-const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0.4;
+// Clear solid connector stroke linking exact entry and exit arrow points.
+const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 1.5;
 
 // A number above zero, or null.
 const toFinitePositiveNumber = (value: unknown): number | null => {
@@ -241,6 +241,9 @@ const normalizeDealExecutions = (
   deals.forEach((deal) => {
     // Read the deal's fields in a forgiving way (servers send different shapes).
     const record = deal as unknown as Record<string, unknown>;
+    if (record.canceled === true || record.cancelled === true) {
+      return;
+    }
     const symbol = normalizeChartOverlaySymbol(String(record.symbol ?? ''));
     const action = normalizeAction(record.action);
     const entry = normalizeEntry(record.entry);

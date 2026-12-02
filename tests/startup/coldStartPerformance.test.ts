@@ -76,10 +76,10 @@ test('cold-start session restore skips blocking on secondary SuperAdmin logos an
     brokerApi,
     /if \(options\?\.skipAdditionalLogos\)\s*\{\s*void additionalBrokerDirectoryReadCache\.read\([\s\S]*?\)\.catch\(\(\) => null\);\s*return primary;\s*\}/,
   );
-  assert.match(coordinator, /const DIRECTORY_RESTORE_RETRY_DELAYS_MS = \[80, 250, 800\] as const/);
+  assert.match(coordinator, /const DIRECTORY_RESTORE_RETRY_DELAYS_MS = \[80, 250, 800(?:, 1500)?\] as const/);
   assert.match(
     coordinator,
-    /getBrokerDirectoryForBroker\(manifest\.brokerId,\s*\{\s*skipAdditionalLogos: true,\s*\}\)/,
+    /getBrokerDirectoryForBroker\(manifest\.brokerId,\s*\{\s*skipAdditionalLogos: true,[\s\S]*?\}\)/,
   );
 });
 

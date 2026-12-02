@@ -47,6 +47,7 @@ import { ThemeModeRenderPriorityContext } from '../../state/themeMode';
 
 // Import foreground resume lifecycle hook to re-sync native layer visibility when returning from background.
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import { IosRetainedSlideLayer } from './IosRetainedSlideLayer';
 
 // Props passed by `SidebarDestinationHost` to each destination adapter's `View`.
@@ -362,18 +363,23 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     controller.hide();
   }, [controller]);
 
-  // If no destination is active or visible and none of the adapters support eager inactive mounting, render nothing.
+  const conserveMemory = shouldConserveDeviceMemory();
+
+  // If no destination is active or visible and either memory conservation is active or
+  // none of the adapters support eager inactive mounting, render nothing.
   if (!activeDestination && !visualDestination) {
-    const hasEagerAdapter = SIDEBAR_HOST_DESTINATIONS.some(
-      (destination) => registry[destination].supportsInactiveMount,
-    );
+    const hasEagerAdapter =
+      !conserveMemory &&
+      SIDEBAR_HOST_DESTINATIONS.some(
+        (destination) => registry[destination].supportsInactiveMount,
+      );
 
     if (!hasEagerAdapter) {
       return null;
     }
   }
 
-  // Render the absolute-fill host container and all 7 retained destination layers.
+  // Render the absolute-fill host container and retained destination layers (on-demand on low-RAM phones).
   return (
     <View
       style={styles.host}
@@ -386,7 +392,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
         const adapter = registry[destination];
         const active = activeDestination === destination;
         const visualActive = visualDestination === destination;
-        if (!active && !visualActive && !adapter.supportsInactiveMount) {
+        if (!active && !visualActive && (conserveMemory || !adapter.supportsInactiveMount)) {
           return null;
         }
 

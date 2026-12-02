@@ -20,7 +20,7 @@
 
 // Imports: React and React Native building blocks, app stores and queries (preferences, quotes,
 // instrument details, market status), and chart helpers shared with the main chart.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   StyleSheet,

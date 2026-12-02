@@ -44,7 +44,7 @@
  * user-defined time periods (e.g. Last Month, Last 6 Months).
  * Calculates and visualizes realized PL, Swaps, Commission, and Net Balance evolution.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
 import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';

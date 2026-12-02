@@ -30,7 +30,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * and Main chart sections. Both the real screen and the display-only copy
  * that a tap reveals render these, so the two cannot drift apart.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { TvText, TvTrendLine } from '../components/ChartToolbarIcons';

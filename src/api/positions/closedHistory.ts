@@ -106,6 +106,11 @@ function normalizeClosedHistoryRecord(record: unknown): ClosedPosition | null {
   // End of plain-object check.
   }
 
+  // Exclude admin-canceled closed positions so reverted trades do not pollute History or Net P/L.
+  if (record.canceled === true || record.cancelled === true) {
+    return null;
+  }
+
   // Start from a copy of the row, so the original object is never changed.
   const normalized: JsonRecord = { ...record };
 
@@ -234,7 +239,9 @@ function buildClosedHistoryRecordKey(record: ClosedPosition, fallbackIndex: numb
     // Order ticket number that closed the trade, if provided.
     source.order_ticket,
 
-    // Deal ticket number of the closing deal, if provided.
+    // Deal ticket numbers of the opening and closing deals, if provided (prevents same-second partial-close collisions).
+    source.open_deal,
+    source.close_deal,
     source.deal_ticket,
 
     // Generic record ID, if the server used `id`.

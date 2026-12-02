@@ -83,7 +83,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  *   bypassing the React Native bridge's slow JSON serialization.
  * - Micro-Components: Extracts fast-updating UI (like the live price pill) into memoized blocks isolated from the main layout.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { HeaderGatewayPingBadge } from '../../ui/components/HeaderGatewayPingBadge';
 import { useIsFocused } from '@react-navigation/native';
@@ -114,6 +114,8 @@ import { useLatchedFlag } from '../../hooks/useLatchedFlag';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { beginIosScrollPause, endIosScrollPause, isIosScrollPaused } from '../../utils/iosScrollPauseState';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
 import { useChartSurfaceStartupBoot } from './useChartSurfaceStartupBoot';
 
 // Chart menus: the round menu that opens when you tap the chart, and the timeframe picker (M1, M5,
@@ -677,6 +679,14 @@ function getChartWebViewPayload() {
 export function preloadChartWebViewPayload(): void {
   getChartWebViewPayload();
 }
+
+// Release the cached ~1.2 MB compacted Chart HTML string under OS memoryWarning so Hermes can
+// reclaim the buffer immediately; it is transparently re-materialized on the next Chart mount.
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning') {
+    cachedChartWebViewPayload = null;
+  }
+});
 
 // Strictly iOS WKWebView props. Passing a string `dataDetectorTypes` prop on Android
 // Fabric crashes `RNCWebViewManagerDelegate.setProperty` with a fatal
@@ -1275,9 +1285,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // on the chart even if the account WebSocket misses an event.
   useEffect(() => {
     if (!chartRuntimeActive || !isAppForeground || !accountLogin) return;
+    let lastChartPositionsRestSyncAt = Date.now();
     refreshPositions(String(accountLogin));
     const interval = setInterval(() => {
       if (!isAppForegroundRef.current || isAndroidKeyboardGlidePaused()) return;
+      const wsHealthy = useConnectionTelemetryStore.getState().connectionState === 'connected';
+      const now = Date.now();
+      if (wsHealthy && now - lastChartPositionsRestSyncAt < 30_000) return;
+      lastChartPositionsRestSyncAt = now;
       refreshPositions(String(accountLogin));
     }, 10000);
 
@@ -1493,6 +1508,17 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     }
 
     return retainedRecentlyClosedPositionsRef.current;
+  });
+
+  // Closing deals synthesized immediately on trade close (0ms before /deals REST refetch settles).
+  const retainedRecentlyClosedDealsRef = useRef(usePositionsState.getState().recentlyClosedDeals);
+  const recentlyClosedDeals = usePositionsState((state) => {
+    if (chartRuntimeActive && !isMarketOrderBurstActive()) {
+      retainedRecentlyClosedDealsRef.current = state.recentlyClosedDeals;
+      return state.recentlyClosedDeals;
+    }
+
+    return retainedRecentlyClosedDealsRef.current;
   });
 
   // Memory of trade openings. It keeps the "opened here" arrow of a trade on the chart while the
@@ -1984,7 +2010,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     enabled: chartRuntimeActive,
   });
 
-  const chartDeals = chartDealsData ?? EMPTY_CHART_QUERY_ROWS;
+  const rawChartDeals = chartDealsData ?? EMPTY_CHART_QUERY_ROWS;
+  const chartDeals = useMemo(() => {
+    if (recentlyClosedDeals.length === 0) return rawChartDeals;
+    if (rawChartDeals.length === 0) return recentlyClosedDeals;
+    return [...rawChartDeals, ...recentlyClosedDeals];
+  }, [rawChartDeals, recentlyClosedDeals]);
 
   // Closed positions rebuilt from deals, then merged with the server history and with positions
   // closed a moment ago. Together they draw the past trade arrows on the chart.
@@ -15799,19 +15830,37 @@ const tradeHistoryOverlay = useMemo(() => {
     };
   }
 
-  // Avoid blocking the initial focus frame when returning to Chart right after a bulk close:
-  // keep the previous symbol/timeframe history segments until the short deferred-active window opens.
+  // Avoid blocking the initial focus frame when returning to Chart with large cold history,
+  // unless live openings or freshly closed trades need immediate entry/exit arrows on Frame 0.
+  const hasImmediateTradeActivity =
+    retainedChartTradeOpenings.length > 0
+    || recentlyClosedPositions.length > 0
+    || recentlyClosedDeals.length > 0;
   if (
     !chartHistoryOverlayReady
+    && !hasImmediateTradeActivity
     && retainedTradeHistoryOverlayRef.current.symbol === chartSymbol
     && retainedTradeHistoryOverlayRef.current.timeframe === chartTimeframe
   ) {
     return retainedTradeHistoryOverlayRef.current.result;
   }
 
-  const boundedClosedPositions = closedPositions.length > 150
-    ? closedPositions.slice(0, 150)
-    : closedPositions;
+  // Filter closed positions to the active chart symbol BEFORE bounding so trades on other
+  // symbols can never truncate away closed trades for the currently viewed symbol.
+  const normalizedSymbolForHistory = normalizeChartOverlaySymbol(chartSymbol);
+  const symbolClosedPositions = closedPositions.filter((row) =>
+    normalizeChartOverlaySymbol(String((row as { symbol?: unknown })?.symbol ?? '')) === normalizedSymbolForHistory,
+  );
+  const boundedClosedPositions = symbolClosedPositions.length > 150
+    ? symbolClosedPositions
+      .slice()
+      .sort((a, b) => {
+        const aTime = Number((a as { time_close?: unknown; time_update?: unknown })?.time_close ?? (a as { time_update?: unknown })?.time_update ?? 0) || 0;
+        const bTime = Number((b as { time_close?: unknown; time_update?: unknown })?.time_close ?? (b as { time_update?: unknown })?.time_update ?? 0) || 0;
+        return bTime - aTime;
+      })
+      .slice(0, 150)
+    : symbolClosedPositions;
 
   // Build the arrows and lines for this symbol and timeframe; buys use the trade color, sells
   // the red sell color.
@@ -15844,6 +15893,8 @@ const tradeHistoryOverlay = useMemo(() => {
   closedPositions,
   overlayMarkerCandles,
   preferencesHydrated,
+  recentlyClosedDeals.length,
+  recentlyClosedPositions.length,
   retainedChartTradeOpenings,
   resolvedChartColors.tradeOpen,
 ]);
@@ -16483,6 +16534,7 @@ useEffect(() => {
 const lastChartOverlayInjectAtRef = useRef(0);
 const lastTrackedChartPositionIdsRef = useRef<Set<string>>(new Set());
 const lastInjectedOpenPositionLineCountRef = useRef(0);
+const lastInjectedTradeHistoryCountRef = useRef(0);
 
 // Immediately purge closed open/SL/TP lines from the Chart WebView even while the
 // Chart tab is hidden (e.g. user ran Close All / Close Profitable / Close Losing from Trade),
@@ -16572,10 +16624,14 @@ useEffect(() => {
       0,
     );
 
+  const countTradeHistoryItems = (payload: typeof overlayPayload) =>
+    (payload.markers?.length ?? 0) + (payload.tradeHistorySegments?.length ?? 0);
+
   const injectOverlay = (payload: typeof overlayPayload) => {
     if (!webViewRef.current) return;
     lastChartOverlayInjectAtRef.current = Date.now();
     lastInjectedOpenPositionLineCountRef.current = countOpenPositionLines(payload);
+    lastInjectedTradeHistoryCountRef.current = countTradeHistoryItems(payload);
     const js = `
         if (typeof setChartOverlays === 'function') {
           setChartOverlays(
@@ -16666,10 +16722,13 @@ useEffect(() => {
   // Use the kept overlay (it already holds the newest live label texts).
   const latestPayload = overlayPayloadRef.current ?? overlayPayload;
   const nowMs = Date.now();
-  const openLinesDecreased =
-    countOpenPositionLines(latestPayload) < lastInjectedOpenPositionLineCountRef.current;
+  const nextOpenLineCount = countOpenPositionLines(latestPayload);
+  const nextTradeHistoryCount = countTradeHistoryItems(latestPayload);
+  const openLinesChanged = nextOpenLineCount !== lastInjectedOpenPositionLineCountRef.current;
+  const tradeHistoryChanged = nextTradeHistoryCount !== lastInjectedTradeHistoryCountRef.current;
   const shouldCoalesceOverlay =
-    !openLinesDecreased &&
+    !openLinesChanged &&
+    !tradeHistoryChanged &&
     (isMarketOrderBurstActive() || nowMs - lastChartOverlayInjectAtRef.current < 120);
 
   if (shouldCoalesceOverlay) {

@@ -106,7 +106,7 @@ import { TYPE } from '../src/ui/theme/typography';
 import { useTranslation } from '../src/i18n/useTranslation';
 
 // Import Ionicons vector icons (used here for the custom left Back arrow in Stack headers).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import safeRouterBack so tapping Back pops history when available or safely falls back to "/" without crashing.
 import { safeRouterBack } from '../src/utils/navigation';

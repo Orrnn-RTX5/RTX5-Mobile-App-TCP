@@ -38,7 +38,7 @@
 
 // Imports. First: icons, navigation, safe-area sizes, React hooks and the basic React Native
 // building blocks (views, text, lists, animation, modal, keyboard and back-button handling).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuthMarketDemandAllowed } from '../trade/useAuthMarketVisibility';
 import { useRouter } from 'expo-router';
@@ -224,6 +224,8 @@ import {
 // Runs a job later, when the app is not busy.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -3150,13 +3152,24 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
   const { mutate: serverAdd } = useAddToWatchlistMutation();
 
   // Draw the hidden screen once, in a quiet moment about 320 ms after start, so it is ready.
+  // On 2 GB-class / low-memory devices, defer mounting until the user opens Add Symbol.
   useEffect(() => {
-    if (prewarmed) return undefined;
+    if (prewarmed || shouldConserveDeviceMemory()) return undefined;
 
     return scheduleIdleWork(() => {
       setPrewarmed(true);
     }, { delayMs: 320 });
   }, [prewarmed]);
+
+  // Release the hidden AddSymbolModal React tree under OS memory pressure or backgrounding.
+  useEffect(() => registerMemoryPressureListener((reason) => {
+    if (
+      (reason === 'memoryWarning' || reason === 'background') &&
+      !quotesAddSymbolHostController.getSnapshot().visible
+    ) {
+      setPrewarmed(false);
+    }
+  }), []);
 
   // Shows or hides the layer by changing the native view directly, without waiting for React. It
   // also hides the layer from screen readers and from touches while hidden.

@@ -32,15 +32,11 @@ export const IOS_RADIAL_RESTING_PILL_WIDTH = 42;
 export const IOS_RADIAL_RESTING_PILL_HEIGHT = 26;
 
 export const IOS_RADIAL_OUTER_HIT_SLOP_PX = 10;
+export const IOS_RADIAL_INNER_HIT_SLOP_PX = 12;
+export const IOS_RADIAL_DEFAULT_RING_WIDTH = 36;
 export const IOS_RADIAL_CENTER_DEADZONE_RADIUS = 30;
 export const IOS_RADIAL_SCRUB_DEADZONE_RADIUS = 20;
 
-/**
- * Delay (ms) after `visible` flips true so `layer` commits `opacity: 1` and the
- * 165ms MT5 scale/rotate entrance reaches exact 1:1 geometry before attaching
- * UIKit `UIGlassEffect` (`GlassView`) — guaranteeing iOS 26 never drops or
- * distorts the native Liquid Glass effect.
- */
 export const IOS_RADIAL_NATIVE_GLASS_SETTLE_MS = 175;
 
 export type IosRadialGlassBlurTint = 'systemThinMaterialDark' | 'systemThinMaterialLight';
@@ -49,14 +45,9 @@ export type IosRadialGlassPalette = Readonly<{
   blurTint: IosRadialGlassBlurTint;
   blurIntensity: number;
   bodyGradient: readonly [string, string];
-  outerBorderColor: string;
-  innerRingBorderColor: string;
+  ringFallbackGradient: readonly [string, string];
   activePillBg: string;
   lensEdgeBorder: string;
-  dividerTickColor: string;
-  centerReadoutBg: string;
-  centerReadoutBorderColor: string;
-  centerReadoutTextColor: string;
   instantBackingBg: string;
   reducedTransparencyBg: string;
 }>;
@@ -65,16 +56,16 @@ export type IosRadialGlassMode =
   | 'none'
   | 'instant-backing'
   | 'reduced-transparency'
-  | 'native-liquid-glass'
-  | 'blur-fallback';
+  | 'masked-blur-ring'
+  | 'hollow-ring-fallback';
 
 export type IosRadialTouchZone = 'outside' | 'center' | 'ring';
 
 /**
- * Exact crystal-clear Apple iOS 26 Liquid Glass tokens copied directly from
- * `IosLiquidGlassTabBar.tsx` (`resolveGlassPalette`): pure neutral monochrome
- * glass with ZERO dark shadow smudge, ZERO white inner-border glow bands, ZERO
- * BlurView fog inside the lifted droplet, and identical Dark/Light clarity.
+ * Exact crystal-clear Apple glass tokens copied 1:1 from `IosLiquidGlassTabBar.tsx`
+ * (`resolveGlassPalette`) — applied strictly to a perfectly smooth, normal
+ * circular hollow 36pt ring (zero middle layer, zero wavy/scalloped edges,
+ * zero circumference outline lines, zero vertical divider ticks).
  */
 export function buildIosRadialGlassPalette(isDark: boolean): IosRadialGlassPalette {
   if (isDark) {
@@ -82,15 +73,10 @@ export function buildIosRadialGlassPalette(isDark: boolean): IosRadialGlassPalet
       blurTint: 'systemThinMaterialDark',
       blurIntensity: 48,
       bodyGradient: ['rgba(255, 255, 255, 0.03)', 'rgba(14, 17, 23, 0.16)'],
-      outerBorderColor: 'rgba(255, 255, 255, 0.16)',
-      innerRingBorderColor: 'rgba(255, 255, 255, 0.12)',
+      ringFallbackGradient: ['rgba(36, 40, 48, 0.82)', 'rgba(20, 23, 29, 0.86)'],
       activePillBg: 'rgba(255, 255, 255, 0.16)',
       lensEdgeBorder: 'rgba(255, 255, 255, 0.34)',
-      dividerTickColor: 'rgba(255, 255, 255, 0.22)',
-      centerReadoutBg: 'rgba(255, 255, 255, 0.12)',
-      centerReadoutBorderColor: 'rgba(255, 255, 255, 0.20)',
-      centerReadoutTextColor: '#FFFFFF',
-      instantBackingBg: 'rgba(22, 24, 29, 0.36)',
+      instantBackingBg: 'rgba(22, 24, 29, 0.28)',
       reducedTransparencyBg: 'rgba(22, 24, 29, 0.94)',
     };
   }
@@ -99,33 +85,27 @@ export function buildIosRadialGlassPalette(isDark: boolean): IosRadialGlassPalet
     blurTint: 'systemThinMaterialLight',
     blurIntensity: 56,
     bodyGradient: ['rgba(255, 255, 255, 0.24)', 'rgba(248, 250, 252, 0.18)'],
-    outerBorderColor: 'rgba(15, 23, 42, 0.08)',
-    innerRingBorderColor: 'rgba(15, 23, 42, 0.08)',
+    ringFallbackGradient: ['rgba(255, 255, 255, 0.88)', 'rgba(241, 245, 249, 0.84)'],
     activePillBg: 'rgba(15, 23, 42, 0.065)',
     lensEdgeBorder: 'rgba(15, 23, 42, 0.14)',
-    dividerTickColor: 'rgba(15, 23, 42, 0.16)',
-    centerReadoutBg: 'rgba(255, 255, 255, 0.56)',
-    centerReadoutBorderColor: 'rgba(15, 23, 42, 0.10)',
-    centerReadoutTextColor: '#0F172A',
-    instantBackingBg: 'rgba(248, 250, 252, 0.44)',
+    instantBackingBg: 'rgba(248, 250, 252, 0.34)',
     reducedTransparencyBg: 'rgba(248, 250, 252, 0.96)',
   };
 }
 
 /**
- * Resolves which iOS rendering tier to display for the radial glass dial.
+ * Resolves which iOS rendering tier to display for the smooth circular hollow radial ring:
  * - Non-iOS (Android, Web): strictly `'none'`.
- * - Hidden (`!visible`): `'instant-backing'` (unmounts live blur & GlassView).
- * - Reduce Transparency: `'reduced-transparency'`.
- * - iOS 26+ after ancestor `opacity: 1` & 1:1 geometry settle (`nativeGlassReady`):
- *   `'native-liquid-glass'`.
- * - During the 165ms entrance spin-in or on iOS 16–18: `'blur-fallback'`.
+ * - Reduce Transparency: `'reduced-transparency'` (solid smooth hollow ring).
+ * - Hidden (`!visible`): `'instant-backing'` (unmounts live blur for zero idle GPU cost).
+ * - Standard iOS (16–26) when `RNCMaskedView` is available: `'masked-blur-ring'`
+ *   using the exact menubar `<BlurView>` + `<LinearGradient>` clipped to a smooth circular 36pt ring.
+ * - Safe fallback if `RNCMaskedView` is unavailable: `'hollow-ring-fallback'`.
  */
 export function resolveIosRadialGlassMode(params: Readonly<{
   platform: string;
   visible: boolean;
-  hasNativeGlass: boolean;
-  nativeGlassReady: boolean;
+  hasMaskedView: boolean;
   reduceTransparency: boolean;
 }>): IosRadialGlassMode {
   if (params.platform !== 'ios') {
@@ -137,10 +117,10 @@ export function resolveIosRadialGlassMode(params: Readonly<{
   if (!params.visible) {
     return 'instant-backing';
   }
-  if (params.hasNativeGlass && params.nativeGlassReady) {
-    return 'native-liquid-glass';
+  if (params.hasMaskedView) {
+    return 'masked-blur-ring';
   }
-  return 'blur-fallback';
+  return 'hollow-ring-fallback';
 }
 
 /**
@@ -204,20 +184,25 @@ export function resolveRadialSlotIndex(
 
 /**
  * Classifies a touch point distance `radius` from the radial menu center.
- * - `'outside'`: outside the circular glass dial -> dismisses the radial menu.
- * - `'center'`: inside the inner deadzone -> keeps menu open without spurious angle jitter.
- * - `'ring'`: on the interactive radial track -> engages/glides the Liquid Glass droplet.
+ * - `'outside'`: outside the circular ring -> dismisses the radial menu.
+ * - `'center'`: inside the hollow center aperture -> dismisses on tap, or pauses angle jitter during active scrubs.
+ * - `'ring'`: on the interactive 36pt radial track -> engages/glides the Liquid Glass droplet.
  */
 export function resolveRadialTouchZone(
   radius: number,
   menuSize: number,
   isScrubbing: boolean = false,
+  ringWidth: number = IOS_RADIAL_DEFAULT_RING_WIDTH,
 ): IosRadialTouchZone {
   if (!Number.isFinite(radius)) return 'center';
   const outerHitRadius = menuSize / 2 + IOS_RADIAL_OUTER_HIT_SLOP_PX;
+  const hollowInnerRadius = Math.max(
+    IOS_RADIAL_CENTER_DEADZONE_RADIUS,
+    menuSize / 2 - ringWidth - IOS_RADIAL_INNER_HIT_SLOP_PX,
+  );
   const innerDeadzone = isScrubbing
     ? IOS_RADIAL_SCRUB_DEADZONE_RADIUS
-    : IOS_RADIAL_CENTER_DEADZONE_RADIUS;
+    : hollowInnerRadius;
 
   if (!isScrubbing && radius > outerHitRadius) {
     return 'outside';

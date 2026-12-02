@@ -13,7 +13,7 @@
 // fast button and the price formatter.
 import { useTranslation } from '../../../i18n/useTranslation';
 import { GDark, GLight } from '../../../ui/theme/glass';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 

@@ -18,7 +18,7 @@
 // Imports: buttons, icons, React Native views and text input, session and preferences, Order
 // Ticket preloading, lot and price helpers, styles, the trade handler and price checks.
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import {
   InputAccessoryView,

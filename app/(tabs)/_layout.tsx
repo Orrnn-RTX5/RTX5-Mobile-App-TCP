@@ -29,7 +29,8 @@
 // =============================================================================
 
 // Import vector icon sets used to draw the bottom tab icons (Ionicons for most tabs, MaterialIcons for the candlestick chart icon).
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 
 // Import the TypeScript prop type for a custom bottom-tab-bar button from React Navigation.
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';

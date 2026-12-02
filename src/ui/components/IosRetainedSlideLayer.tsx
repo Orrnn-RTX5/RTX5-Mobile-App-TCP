@@ -13,7 +13,7 @@
 // `setNativeProps` latency path remains 100% untouched.
 // =============================================================================
 
-import React, { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Dimensions, Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -24,6 +24,8 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
 export interface IosRetainedSlideLayerProps {
   /** Whether this retained destination is currently revealed. */
@@ -55,13 +57,43 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   const translateX = useSharedValue(active ? 0 : resolveSlideStartOffset());
   const opacity = useSharedValue(active ? 1 : 0.94);
   const wasActiveRef = useRef(active);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const swipeBackSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStartValid = useSharedValue(false);
+
+  const clearSwipeBackSettleTimer = useCallback(() => {
+    if (swipeBackSettleTimerRef.current !== null) {
+      clearTimeout(swipeBackSettleTimerRef.current);
+      swipeBackSettleTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearSwipeBackSettleTimer, [clearSwipeBackSettleTimer]);
+
+  // Reset in-flight swipe animations on iOS inactive/background transitions so an
+  // interrupted edge drag can never strand the layer partially/fully off-screen.
+  useEffect(() => registerInteractionLifecycleHandler(() => {
+    clearSwipeBackSettleTimer();
+    swipeStartValid.value = false;
+    cancelAnimation(translateX);
+    cancelAnimation(opacity);
+    if (activeRef.current) {
+      translateX.value = 0;
+      opacity.value = 1;
+    } else {
+      translateX.value = resolveSlideStartOffset();
+      opacity.value = 0.94;
+    }
+  }), [clearSwipeBackSettleTimer, opacity, swipeStartValid, translateX]);
 
   useLayoutEffect(() => {
     const prevActive = wasActiveRef.current;
     wasActiveRef.current = active;
 
     if (active && !prevActive) {
+      clearSwipeBackSettleTimer();
+      swipeStartValid.value = false;
       const startOffset = resolveSlideStartOffset();
       cancelAnimation(translateX);
       cancelAnimation(opacity);
@@ -76,12 +108,39 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
         easing: Easing.out(Easing.cubic),
       });
     } else if (!active && prevActive) {
+      clearSwipeBackSettleTimer();
+      swipeStartValid.value = false;
       cancelAnimation(translateX);
       cancelAnimation(opacity);
       translateX.value = resolveSlideStartOffset();
       opacity.value = 0.94;
     }
-  }, [active, opacity, translateX]);
+  }, [active, clearSwipeBackSettleTimer, opacity, swipeStartValid, translateX]);
+
+  const triggerSwipeBackFromUI = useCallback(() => {
+    clearSwipeBackSettleTimer();
+    onSwipeBack?.();
+    // Safety recovery: if `onSwipeBack` did not deactivate this host (e.g. it popped
+    // an internal sub-page or presented an unsaved-changes confirmation dialog),
+    // `translateX` would otherwise remain parked at `screenWidth` (off-screen) while
+    // the parent host's `pointerEvents="auto"` invisibly blocks every tap and scroll
+    // on the visible screen beneath. Slide cleanly back to 0 if still active.
+    swipeBackSettleTimerRef.current = setTimeout(() => {
+      swipeBackSettleTimerRef.current = null;
+      if (activeRef.current) {
+        cancelAnimation(translateX);
+        cancelAnimation(opacity);
+        translateX.value = withTiming(0, {
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+        });
+        opacity.value = withTiming(1, {
+          duration: 140,
+          easing: Easing.out(Easing.cubic),
+        });
+      }
+    }, 80);
+  }, [clearSwipeBackSettleTimer, onSwipeBack, opacity, translateX]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,
@@ -97,6 +156,9 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
 
     return Gesture.Pan()
       .enabled(active)
+      // Restrict RNGH activation strictly to the left 28pt edge so horizontal drags
+      // or diagonal scrolls in child ScrollViews, WebViews, or sliders are never hijacked.
+      .hitSlop({ left: 0, width: IOS_SWIPE_BACK_EDGE_WIDTH_PX })
       .activeOffsetX(14)
       .failOffsetY([-14, 14])
       .onBegin((event) => {
@@ -123,7 +185,13 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
             (finished) => {
               'worklet';
               if (finished) {
-                runOnJS(onSwipeBack)();
+                runOnJS(triggerSwipeBackFromUI)();
+              } else {
+                // Recover cleanly if iOS interrupted the dismiss animation mid-flight.
+                translateX.value = withTiming(0, {
+                  duration: 160,
+                  easing: Easing.out(Easing.cubic),
+                });
               }
             },
           );
@@ -144,7 +212,7 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
           });
         }
       });
-  }, [active, onSwipeBack, swipeStartValid, translateX]);
+  }, [active, onSwipeBack, swipeStartValid, translateX, triggerSwipeBackFromUI]);
 
   const content = (
     <Animated.View collapsable={false} style={[styles.fill, animatedStyle]}>

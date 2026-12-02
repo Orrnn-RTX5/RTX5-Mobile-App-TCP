@@ -12,10 +12,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
 import {
   assertSourceContains,
+  assertSourceOmits,
   extractFunctionBody,
 } from '../support/chartSourceTestUtils';
 
@@ -280,4 +282,142 @@ test('right-axis live marker has its own watchdog and survives gesture deferral'
     /scheduleMarketPriceScaleDomOnly\(\)/,
     'gesture settlement through the full overlay scheduler must replay the latest market marker',
   );
+});
+
+// Checks that continuous horizontal scrolling keeps the right-side live price highlight badge,
+// axis extension line, and fallback price-scale labels frame-locked to moving candles even with
+// zero open trades and while horizontalScrollMotionActive stays true across repeated swipes.
+test('horizontal scroll keeps right-side live price highlight and axis labels frame-locked to moving candles', () => {
+  const repositionBody = extractFunctionBody(source, 'repositionTradeOverlayDomNodes');
+  const marketRepositionBody = extractFunctionBody(source, 'repositionMarketPriceScaleDomNodes');
+  const markHorizontalBody = extractFunctionBody(source, 'markHorizontalScrollGestureActive');
+
+  assertSourceContains(
+    repositionBody,
+    /if \(typeof repositionMarketPriceScaleDomNodes === 'function'\) \{\s*repositionMarketPriceScaleDomNodes\(historyLayer\);\s*\}[\s\S]*if \(lines\.length === 0\) return;/,
+    'frame-sync reposition pass must update the right-side live highlight before returning when there are zero open trades',
+  );
+
+  assertSourceOmits(
+    marketRepositionBody,
+    /removeChild|createElement|pruneOverlayDomNodes/,
+    'live highlight frame-sync pass must remain position-only and never recreate or delete DOM nodes',
+  );
+
+  assertSourceContains(
+    markHorizontalBody,
+    /!isManualVerticalPanRangeLocked\(\)\) \{\s*syntheticRightPriceScaleFallbackRange = null;/,
+    'starting a horizontal scroll must clear stale synthetic fallback ranges when vertical pan is not locked',
+  );
+
+  let currentY = 200;
+  let currentCoordRange = { from: 3640, to: 3670 };
+  let fallbackRenderCount = 0;
+
+  const countdownRow: any = {
+    style: { display: 'block' },
+    _rtx5Display: 'block',
+  };
+  const priceRow: any = {
+    textContent: '3653.84',
+    _rtx5Text: '3653.84',
+  };
+  const liveBadge: any = {
+    style: { top: '191px', left: '320px', width: '70px', background: '#2962FF', visibility: 'visible' },
+    _rtx5Top: '191px',
+    _rtx5Left: '320px',
+    _rtx5Width: '70px',
+    _rtx5Bg: '#2962FF',
+    _rtx5LastVis: 'visible',
+    _rtx5CountdownRow: countdownRow,
+    _rtx5PriceRow: priceRow,
+  };
+  const extensionNode: any = {
+    style: { top: '200px', left: '320px', width: '70px', background: '#2962FF', visibility: 'visible' },
+    _rtx5Top: '200px',
+    _rtx5Left: '320px',
+    _rtx5Width: '70px',
+    _rtx5Bg: '#2962FF',
+    _rtx5LastVis: 'visible',
+  };
+  const layer: any = {
+    _rtx5MarketExtensionNode: extensionNode,
+    _rtx5MarketBadgesByRole: {
+      'rtx5-market-price-scale-badge-live': liveBadge,
+    },
+  };
+  extensionNode.parentNode = layer;
+  liveBadge.parentNode = layer;
+
+  const sandbox: any = {
+    series: {
+      priceToCoordinate: () => currentY,
+    },
+    lastLivePrice: 3653.84,
+    marketLiveColor: '#ef5350',
+    MARKET_LIVE_PRICE_BADGE_PRICE_ROW_HEIGHT: 18,
+    MARKET_PRICE_SCALE_BADGE_HEIGHT: 22,
+    _lastSyncedRightScaleCoordRangeKey: '3640.000000:3670.000000',
+    syntheticRightPriceScaleFallbackRange: { from: 3640, to: 3670 },
+    verticalPricePanGestureActive: false,
+    isManualVerticalPanRangeLocked: () => false,
+    resolveRightPriceScaleCoordinateRange: () => currentCoordRange,
+    renderFallbackRightPriceScaleLabels: () => {
+      fallbackRenderCount += 1;
+      return true;
+    },
+    resolveTradeOverlayPaneBounds: () => ({ top: 0, bottom: 400 }),
+    isTradeOverlayYInsidePane: (y: number, bounds: { top: number; bottom: number } | null) =>
+      !bounds || (y >= bounds.top && y <= bounds.bottom),
+    resolveMarketPriceScaleAxisMetrics: () => ({ axisLeft: 316, axisWidth: 74 }),
+    formatMarketPriceScaleBadgeLabel: (price: number) => price.toFixed(2),
+  };
+
+  const fn = runInNewContext(
+    `(function repositionMarketPriceScaleDomNodes(layer) {${marketRepositionBody}})`,
+    sandbox,
+  ) as (targetLayer: unknown) => void;
+
+  // Frame 1: pure horizontal scroll where Y range did not change, live price ticks slightly
+  currentY = 212;
+  sandbox.lastLivePrice = 3654.12;
+  fn(layer);
+  assert.equal(fallbackRenderCount, 0, 'unchanged Y range must skip fallback axis label redraws');
+  assert.equal(extensionNode.style.top, '212px');
+  assert.equal(liveBadge.style.top, '203px', 'badge top must stay centered on the 18px price row (212 - 9)');
+  assert.equal(liveBadge.style.background, '#ef5350');
+  assert.equal(liveBadge.style.visibility, 'visible');
+  assert.equal(priceRow.textContent, '3654.12');
+
+  // Frame 2: continued horizontal scrolling auto-scales candles into a higher historical band
+  currentCoordRange = { from: 3660, to: 3710 };
+  currentY = 340;
+  fn(layer);
+  assert.equal(fallbackRenderCount, 1, 'shifted Y coordinate range must refresh right-axis tick labels');
+  assert.equal(sandbox.syntheticRightPriceScaleFallbackRange, null, 'stale synthetic range must clear on Y shift');
+  assert.equal(extensionNode.style.top, '340px');
+  assert.equal(liveBadge.style.top, '331px');
+  assert.equal(liveBadge.style.left, '316px');
+  assert.equal(liveBadge.style.width, '74px');
+  assert.equal(extensionNode.style.left, '316px');
+  assert.equal(extensionNode.style.width, '74px');
+  assert.equal(liveBadge.style.visibility, 'visible');
+
+  // Frame 3: scrolling further left pushes live price below the visible pane — hide cleanly
+  currentCoordRange = { from: 3700, to: 3760 };
+  currentY = 448;
+  fn(layer);
+  assert.equal(fallbackRenderCount, 2);
+  assert.equal(extensionNode.style.visibility, 'hidden');
+  assert.equal(liveBadge.style.visibility, 'hidden');
+
+  // Frame 4: scrolling back rightward brings live price back on screen — reappear at exact Y
+  currentCoordRange = { from: 3645, to: 3675 };
+  currentY = 180;
+  fn(layer);
+  assert.equal(fallbackRenderCount, 3);
+  assert.equal(extensionNode.style.top, '180px');
+  assert.equal(liveBadge.style.top, '171px');
+  assert.equal(extensionNode.style.visibility, 'visible');
+  assert.equal(liveBadge.style.visibility, 'visible');
 });

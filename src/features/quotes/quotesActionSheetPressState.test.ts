@@ -232,36 +232,39 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     /const runQuoteSheetOption = useCallback\(\(action: \(\) => void, options\?: QuoteSheetOptionOptions\) => \{[\s\S]*options\?\.routeChange === true[\s\S]*pauseQuoteSheetFeed\(routeChange \? QUOTE_SHEET_ROUTE_FEED_PAUSE_MS : QUOTE_SHEET_OPTION_FEED_PAUSE_MS\);[\s\S]*quoteSheetOptionCloseExpectedRef\.current = true;[\s\S]*try \{[\s\S]*action\(\);[\s\S]*finally \{[\s\S]*setTimeout\(\(\) => \{[\s\S]*quoteSheetOptionCloseExpectedRef\.current = false;/,
   );
 
-  // The menu choices react on press-in. The old "Depth of Market" choice is gone. Both view modes
-  // are listed and the current one is marked.
-  assert.match(tapConfigSource, /label: t\('New Order'\),[\s\S]*activateOnPressIn: true/);
+  // The menu choices react on press-in. The old "Depth of Market" choice is gone. All 3 quote info
+  // screens (Quote Details, Market Statistics, Properties) and both view modes are listed.
+  assert.match(tapConfigSource, /label: t\('Order'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*activateOnPressIn: true/);
+  assert.match(tapConfigSource, /label: t\('Quote Details'\),[\s\S]*activateOnPressIn: true/);
+  assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Properties'\),[\s\S]*activateOnPressIn: true/);
 
   // Depth of Market was a disabled, dead option backed by hardcoded data — removed.
   assert.doesNotMatch(tapConfigSource, /Depth Of Market/);
-  assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*activateOnPressIn: true/);
 
   // Both view modes are listed; the active one is marked `selected` so the
   // dedicated Quotes sheet renders it disabled. viewMode === 'table' is the simple view.
   assert.match(tapConfigSource, /label: t\('Simple view mode'\),[\s\S]*selected: quoteViewMode === 'table'[\s\S]*label: t\('Advanced view mode'\),[\s\S]*selected: quoteViewMode === 'list'/);
 
-  // The long-press menu has Properties and a red "Hide" choice; the tap menu choices open the
-  // right screens for the symbol.
-  assert.match(longPressConfigSource, /label: t\('Properties'\), activateOnPressIn: true, onPress: \(\) => goDetail\(sym\)/);
+  // The long-press menu has Properties (dedicated contract specification) and a red "Hide" choice;
+  // the tap menu choices open the right screens for the symbol.
+  assert.match(longPressConfigSource, /label: t\('Properties'\), activateOnPressIn: true, onPress: \(\) => openPropertiesForSymbol\(sym\)/);
   assert.match(longPressConfigSource, /label: t\('Hide'\),[\s\S]*danger: true/);
-  assert.match(tapConfigSource, /label: t\('New Order'\),[\s\S]*onPress: \(\) => openOrderTicketForSymbol\(sym\)/);
+  assert.match(tapConfigSource, /label: t\('Order'\),[\s\S]*onPress: \(\) => openOrderTicketForSymbol\(sym\)/);
 
   // The Chart option still uses the retained fast-tab path, but it must commit
   // the target symbol before revealing that retained scene.
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*onPress: \(\) => openChartTabForSymbol\(sym\)/);
+  assert.match(tapConfigSource, /label: t\('Quote Details'\),[\s\S]*onPress: \(\) => goDetail\(sym\)/);
   assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
+  assert.match(tapConfigSource, /label: t\('Properties'\),[\s\S]*onPress: \(\) => openPropertiesForSymbol\(sym\)/);
 
-  // Properties and Market Statistics: prepare the shell, show it, then move to the real page after
-  // a frame (and hide the shell if moving fails).
+  // Quote Details, Properties, and Market Statistics: prepare the shell, show it, then move to the
+  // real page after a frame (and hide the shell if moving fails).
   assert.match(
     source,
-    /const openQuoteInfoForSymbol = useCallback\([\s\S]*prepareQuoteInfoLaunch\(sym\);[\s\S]*showQuoteInfoLaunch\(destination, sym\);[\s\S]*scheduleQuoteInfoLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*pathname: '\/quotes\/details'[\s\S]*pathname: '\/quotes\/market-statistics'[\s\S]*hideQuoteInfoLaunch\(launchRevision\)[\s\S]*\}, \{ routeChange: true \}\);/,
+    /const openQuoteInfoForSymbol = useCallback\([\s\S]*prepareQuoteInfoLaunch\(sym\);[\s\S]*showQuoteInfoLaunch\(destination, sym\);[\s\S]*scheduleQuoteInfoLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*pathname: '\/quotes\/details'[\s\S]*pathname: '\/quotes\/properties'[\s\S]*pathname: '\/quotes\/market-statistics'[\s\S]*hideQuoteInfoLaunch\(launchRevision\)[\s\S]*\}, \{ routeChange: true \}\);/,
   );
 
   // New Order: show the order ticket shell first, then open the order ticket page for the symbol.
@@ -450,10 +453,10 @@ test('quote details paints an exact shell before mounting its focused heavy body
   const backControlEnd = source.indexOf('</Pressable>', backControlStart);
   const backControlSource = source.slice(backControlStart, backControlEnd);
 
-  assert.match(source, /export function SymbolDetailsScreen\(\) \{[\s\S]*launchCovers[\s\S]*useDeferredRouteContentReady\(0, isScreenFocused\)[\s\S]*bodyMountedRef[\s\S]*if \(!contentReady\) \{[\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="properties"[\s\S]*return <SymbolDetailsInteractiveContent onBack=\{handleBack\} \/>/);
-  assert.match(source, /markQuoteInfoLaunchCovered\('properties'\)/);
-  assert.match(source, /completeQuoteInfoLaunch\('properties'\)/);
-  assert.match(source, /backNavigationStartedRef\.current = true;[\s\S]*beginQuoteInfoBackCover\('properties', symbol\);[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/quotes'\);[\s\S]*scheduleQuoteInfoBackCoverRemoval\(coverRevision\)/);
+  assert.match(source, /export function SymbolDetailsScreen\(\) \{[\s\S]*launchCovers[\s\S]*useDeferredRouteContentReady\(0, isScreenFocused\)[\s\S]*bodyMountedRef[\s\S]*if \(!contentReady\) \{[\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="details"[\s\S]*return <SymbolDetailsInteractiveContent onBack=\{handleBack\} \/>/);
+  assert.match(source, /markQuoteInfoLaunchCovered\('details'\)/);
+  assert.match(source, /completeQuoteInfoLaunch\('details'\)/);
+  assert.match(source, /backNavigationStartedRef\.current = true;[\s\S]*beginQuoteInfoBackCover\('details', symbol\);[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/quotes'\);[\s\S]*scheduleQuoteInfoBackCoverRemoval\(coverRevision\)/);
   assert.notEqual(backControlStart, -1);
   assert.notEqual(backControlEnd, -1);
   assert.match(backControlSource, /onPress=\{onBack\}[\s\S]*activateOnPressIn[\s\S]*latencyLabel="quoteInfo\.properties\.back"[\s\S]*latencyBudgetMs=\{50\}/);

@@ -153,9 +153,10 @@ export type LoginRequest = LoginRequestBase & (
   | { login: number | string; username?: never }
 );
 
-// Options for `loginAPI` specifying the broker's server URL and an optional AbortSignal
+// Options for `loginAPI` specifying the broker's server URL, optional TCP address, and AbortSignal
 export type LoginRequestOptions = {
   serverUrl?: string;
+  tcpAddr?: string;
   signal?: AbortSignal;
 };
 
@@ -281,7 +282,10 @@ export const loginAPI = async (
     apiHostFingerprint = fingerprintMarketDataHost(apiBaseUrl);
 
     // Point the local TCP bridge at the selected broker before authenticating
-    await switchTcpBroker({ brokerId: credentials.broker_id }, controller.signal);
+    await switchTcpBroker(
+      { brokerId: credentials.broker_id, ...(options.tcpAddr ? { tcpAddr: options.tcpAddr } : {}) },
+      controller.signal,
+    );
 
     // Execute the POST /auth/login request (preserving exact 64-bit integer login digits)
     response = await timedFetch(`${apiBaseUrl}/auth/login`, {

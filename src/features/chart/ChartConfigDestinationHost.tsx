@@ -32,6 +32,7 @@ import {
 } from './chartConfigDestinationController';
 import { ChartPropertiesScreen } from '../settings/ChartPropertiesScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 
 // The four pages that have a layer, in drawing order.
 const DESTINATION_ORDER: ChartConfigDestination[] = [
@@ -82,6 +83,15 @@ export const ChartConfigDestinationHost = memo(function ChartConfigDestinationHo
     () => chartConfigDestinationController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
+
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave a closed config layer blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      const current = chartConfigDestinationController.getSnapshot();
+      writeVisibilityNow(current.visible && current.ready ? current.destination : null);
+    }
+  }), [writeVisibilityNow]);
 
   // Closes the open page (used by each page's back arrow and by the Android back button).
   const closeHost = useCallback(() => {

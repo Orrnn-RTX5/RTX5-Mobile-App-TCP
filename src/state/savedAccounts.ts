@@ -60,6 +60,9 @@ import { recordAccountJournalEvent } from './terminalJournalState';
 // Import the per-account FIFO credential queue so password reads/writes/deletes never race.
 import { createSavedAccountCredentialQueue } from './savedAccountCredentialQueue';
 
+// Import remembered-login SecureStore reader for cross-store password fallback & autofill resolution.
+import { readSavedLoginCredentials } from './savedLoginCredentials';
+
 // Alias for the resolved account environment (`'demo' | 'real' | 'contest' | 'unknown'`).
 export type SavedAccountType = AccountEnvironment;
 
@@ -333,13 +336,14 @@ export const useSavedAccounts = create<SavedAccountsState>()(
 
       // UI: Removes the saved account matching `(login, brokerId)` from the Accounts screen list.
       removeAccount: (login, brokerId) => {
+        const accountKey = buildAccountEnvironmentKey(brokerId, login);
         const existed = get().accounts.some(
-          (a) => a.login === login && a.brokerId === brokerId,
+          (a) => buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey,
         );
 
         set((state) => ({
           accounts: state.accounts.filter(
-            (a) => !(a.login === login && a.brokerId === brokerId),
+            (a) => buildAccountEnvironmentKey(a.brokerId, a.login) !== accountKey,
           ),
         }));
 
@@ -353,13 +357,14 @@ export const useSavedAccounts = create<SavedAccountsState>()(
 
       // Updates `lastUsedAt` for `(login, brokerId)` when the user selects or switches to that account.
       touchLastUsed: (login, brokerId) => {
+        const accountKey = buildAccountEnvironmentKey(brokerId, login);
         const existed = get().accounts.some(
-          (a) => a.login === login && a.brokerId === brokerId,
+          (a) => buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey,
         );
 
         set((state) => ({
           accounts: state.accounts.map((a) =>
-            a.login === login && a.brokerId === brokerId
+            buildAccountEnvironmentKey(a.brokerId, a.login) === accountKey
               ? { ...a, lastUsedAt: Date.now() }
               : a,
           ),
@@ -437,6 +442,11 @@ const encodeCredentialKeyPart = (value: string) =>
 export const makeSavedAccountCredentialKey = (brokerId: string, login: string) =>
   `rtx5_saved_account_pass.${encodeCredentialKeyPart(brokerId)}.${encodeCredentialKeyPart(login)}`;
 
+// Normalized case-insensitive, trimmed SecureStore key so broker-ID case differences
+// (e.g. "YoForex" vs "yoforex") or trailing whitespace never orphan saved passwords.
+export const makeNormalizedSavedAccountCredentialKey = (brokerId: string, login: string) =>
+  makeSavedAccountCredentialKey(brokerId.trim().toLowerCase(), login.trim());
+
 // Shared per-account FIFO queue for serializing password saves, reads, and removals.
 const enqueueCredentialOperation = createSavedAccountCredentialQueue();
 
@@ -449,9 +459,16 @@ export async function setSavedAccountPassword(
   login: string,
   password: string,
 ): Promise<void> {
-  await enqueueCredentialOperation(makeSavedAccountCredentialKey(brokerId, login), async () => {
+  const accountKey = buildAccountEnvironmentKey(brokerId, login);
+  await enqueueCredentialOperation(accountKey, async () => {
+    const exactKey = makeSavedAccountCredentialKey(brokerId, login);
     await setSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login), password);
-    const accountKey = buildAccountEnvironmentKey(brokerId, login);
+    if (typeof makeNormalizedSavedAccountCredentialKey === 'function') {
+      const normalizedKey = makeNormalizedSavedAccountCredentialKey(brokerId, login);
+      if (normalizedKey !== exactKey) {
+        await setSecureItemAsync(normalizedKey, password).catch(() => undefined);
+      }
+    }
     savedCredentialKeys.add(accountKey);
     useSavedAccounts.setState((state) => ({
       accounts: state.accounts.map((account) =>
@@ -462,12 +479,55 @@ export async function setSavedAccountPassword(
 }
 
 // Reads the saved master password for `(brokerId, login)` from SecureStore, ordered behind any pending write.
+// Falls back to the normalized (case-insensitive broker / trimmed login) key and finally the
+// remembered `rtx5_saved_login` entry when matching, self-healing the primary per-account key on hit.
 export async function getSavedAccountPassword(
   brokerId: string,
   login: string,
 ): Promise<string | null> {
-  return enqueueCredentialOperation(makeSavedAccountCredentialKey(brokerId, login), () =>
-    getSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login)));
+  const accountKey = buildAccountEnvironmentKey(brokerId, login);
+  return enqueueCredentialOperation(accountKey, async () => {
+    const exactKey = makeSavedAccountCredentialKey(brokerId, login);
+    const exactValue = await getSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login));
+    if (exactValue) {
+      return exactValue;
+    }
+
+    if (typeof makeNormalizedSavedAccountCredentialKey === 'function') {
+      const normalizedKey = makeNormalizedSavedAccountCredentialKey(brokerId, login);
+      if (normalizedKey !== exactKey) {
+        const normalizedValue = await getSecureItemAsync(normalizedKey);
+        if (normalizedValue) {
+          void setSecureItemAsync(exactKey, normalizedValue).catch(() => undefined);
+          return normalizedValue;
+        }
+      }
+    }
+
+    // Cross-store fallback: if `rtx5_saved_login` holds a remembered password for the
+    // exact same `(broker, login)` (case-insensitive broker, trimmed login), reuse and
+    // self-heal the per-account key so one-tap switching and autofill never lose it.
+    if (typeof readSavedLoginCredentials === 'function') {
+      const remembered = await readSavedLoginCredentials({
+        getItem: (key) => getSecureItemAsync(key),
+      }).catch(() => null);
+      if (
+        remembered?.pass
+        && buildAccountEnvironmentKey(remembered.broker, remembered.login) === accountKey
+      ) {
+        void setSecureItemAsync(exactKey, remembered.pass).catch(() => undefined);
+        if (typeof makeNormalizedSavedAccountCredentialKey === 'function') {
+          const normalizedKey = makeNormalizedSavedAccountCredentialKey(brokerId, login);
+          if (normalizedKey !== exactKey) {
+            void setSecureItemAsync(normalizedKey, remembered.pass).catch(() => undefined);
+          }
+        }
+        return remembered.pass;
+      }
+    }
+
+    return null;
+  });
 }
 
 // Deletes the saved master password for `(brokerId, login)` from SecureStore and marks `hasCredentials: false`.
@@ -475,9 +535,16 @@ export async function removeSavedAccountPassword(
   brokerId: string,
   login: string,
 ): Promise<void> {
-  await enqueueCredentialOperation(makeSavedAccountCredentialKey(brokerId, login), async () => {
+  const accountKey = buildAccountEnvironmentKey(brokerId, login);
+  await enqueueCredentialOperation(accountKey, async () => {
+    const exactKey = makeSavedAccountCredentialKey(brokerId, login);
     await removeSecureItemAsync(makeSavedAccountCredentialKey(brokerId, login));
-    const accountKey = buildAccountEnvironmentKey(brokerId, login);
+    if (typeof makeNormalizedSavedAccountCredentialKey === 'function') {
+      const normalizedKey = makeNormalizedSavedAccountCredentialKey(brokerId, login);
+      if (normalizedKey !== exactKey) {
+        await removeSecureItemAsync(normalizedKey).catch(() => undefined);
+      }
+    }
     if (typeof savedCredentialKeys !== 'undefined') {
       savedCredentialKeys.delete(accountKey);
     }
@@ -488,4 +555,81 @@ export async function removeSavedAccountPassword(
           ? { ...account, hasCredentials: false } : account),
     }));
   });
+}
+
+export type ResolvedSavedBrokerCredentials = {
+  brokerId: string;
+  login: string;
+  password: string;
+  serverUrl?: string;
+  logoUrl?: string;
+};
+
+/**
+ * Resolves the most relevant saved `(login, password)` pair for a given broker
+ * (or across all brokers when `brokerId` is omitted). Checks `rtx5_saved_login`
+ * first, then falls back to the most recently used `useSavedAccounts` entry
+ * whose password exists in SecureStore.
+ */
+export async function resolveSavedCredentialsForBroker(
+  brokerId?: string | null,
+): Promise<ResolvedSavedBrokerCredentials | null> {
+  const targetBroker = String(brokerId ?? '').trim().toLowerCase();
+
+  // 1) Check the primary remembered-login SecureStore entry first.
+  const remembered = await readSavedLoginCredentials({
+    getItem: (key) => getSecureItemAsync(key),
+  }).catch(() => null);
+
+  if (
+    remembered?.login
+    && remembered?.pass
+    && (!targetBroker || remembered.broker.trim().toLowerCase() === targetBroker)
+  ) {
+    return {
+      brokerId: remembered.broker || String(brokerId ?? '').trim(),
+      login: remembered.login,
+      password: remembered.pass,
+      ...(remembered.server_url ? { serverUrl: remembered.server_url } : {}),
+      ...(remembered.logo_url ? { logoUrl: remembered.logo_url } : {}),
+    };
+  }
+
+  // 2) Fall back to the per-account SecureStore credentials in `useSavedAccounts`,
+  //    preferring accounts marked `hasCredentials: true` and most recently used.
+  const accounts = useSavedAccounts.getState().accounts;
+  const candidates = accounts
+    .filter((account) => !targetBroker || account.brokerId.trim().toLowerCase() === targetBroker)
+    .slice()
+    .sort((left, right) => (
+      Number(right.hasCredentials) - Number(left.hasCredentials)
+      || (right.lastUsedAt || 0) - (left.lastUsedAt || 0)
+    ));
+
+  for (const candidate of candidates) {
+    const password = await getSavedAccountPassword(candidate.brokerId, candidate.login).catch(() => null);
+    if (!password) continue;
+
+    // Self-heal stale `hasCredentials: false` metadata when SecureStore holds a valid password.
+    if (!candidate.hasCredentials) {
+      const candidateKey = buildAccountEnvironmentKey(candidate.brokerId, candidate.login);
+      savedCredentialKeys.add(candidateKey);
+      useSavedAccounts.setState((state) => ({
+        accounts: state.accounts.map((account) =>
+          buildAccountEnvironmentKey(account.brokerId, account.login) === candidateKey
+            ? { ...account, hasCredentials: true }
+            : account),
+      }));
+    }
+
+    return {
+      brokerId: candidate.brokerId,
+      login: candidate.login,
+      password,
+      ...(candidate.serverUrl ? { serverUrl: candidate.serverUrl } : {}),
+      ...(candidate.logoUrl ? { logoUrl: candidate.logoUrl } : {}),
+    };
+  }
+
+  return null;
 }

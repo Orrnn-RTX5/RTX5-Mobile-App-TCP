@@ -21,7 +21,7 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Animated, Easing, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
 import {
   TvRadialIndicators,
   TvFx,
@@ -29,8 +29,10 @@ import {
   TvRadialPencil,
   TvTileWindows,
 } from './ChartToolbarIcons';
+import { IosLiquidGlassRadialMenu } from './IosLiquidGlassRadialMenu';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 
 /**
  * The tap point on the chart (x, y in screen points) and, when known, the price at that point.
@@ -462,6 +464,7 @@ function ChartTapRadialMenuComponent({
   const { t } = useTranslation();
 
   // Pick the dark or light styles and read the chart area size.
+  const isIOS = Platform.OS === 'ios';
   const styles = isDark ? DARK_RADIAL_STYLES : LIGHT_RADIAL_STYLES;
   const containerWidth = bounds.width;
   const containerHeight = bounds.height;
@@ -835,6 +838,36 @@ function ChartTapRadialMenuComponent({
     });
   }, [anchor, nativeHiddenAnchor, styles, visible]);
 
+  // Recover on iOS inactive/background transitions so an imperatively revealed radial
+  // menu (`showLayerNow`) can never leave its full-screen backdrop intercepting touches.
+  React.useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      const hadOpen = parentOpenAnchorRef.current !== null || nativeOpenedAnchorRef.current !== null;
+      nativeOpenedAnchorRef.current = null;
+      nativeLayerHiddenRef.current = false;
+      cancelHiddenResetFrame();
+      layerRef.current?.setNativeProps({
+        style: [styles.layer, styles.layerHidden],
+        pointerEvents: 'none',
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+      });
+      if (hadOpen) {
+        onDismiss();
+      }
+      return;
+    }
+
+    if (parentOpenAnchorRef.current === null && nativeOpenedAnchorRef.current === null) {
+      layerRef.current?.setNativeProps({
+        style: [styles.layer, styles.layerHidden],
+        pointerEvents: 'none',
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+      });
+    }
+  }), [cancelHiddenResetFrame, onDismiss, styles]);
+
   // Touch handler for dragging the menu by its ring. PanResponder = React Native's tool for
   // following a finger as it moves.
   const panResponder = React.useMemo(
@@ -910,6 +943,12 @@ function ChartTapRadialMenuComponent({
     event.stopPropagation?.();
 
     // The ring disappears in this same touch; the option's own work follows.
+    hideLayerNow();
+    onPress();
+  }, [hideLayerNow]);
+
+  // iOS Liquid Glass radial menu callback for chart tool actions (navigates/opens a sheet).
+  const handleIosActionSelect = React.useCallback((onPress: () => void) => {
     hideLayerNow();
     onPress();
   }, [hideLayerNow]);
@@ -1019,7 +1058,7 @@ function ChartTapRadialMenuComponent({
         unstable_pressDelay={0}
       />
 
-      {/* The menu box at the tap point. The drag handler is attached here. */}
+      {/* The menu box at the tap point. Android attaches menu drag here; iOS uses radial glass scrubbing inside. */}
       <View
         ref={menuViewRef}
         collapsable={false}
@@ -1031,7 +1070,7 @@ function ChartTapRadialMenuComponent({
           },
           splitPaneScale < 1 && { transform: [{ scale: splitPaneScale }] },
         ]}
-        {...panResponder.panHandlers}
+        {...(isIOS ? undefined : panResponder.panHandlers)}
       >
         {/* The part that grows and turns during the opening. */}
         {/* Animate the complete ring and its icons as one Android hardware
@@ -1050,100 +1089,123 @@ function ChartTapRadialMenuComponent({
             },
           ]}
         >
-          {/* The colored ring in the application theme color, framed by crisp hairlines. */}
-          <View style={[styles.ring, { borderColor: accentColor }]} />
-          <View pointerEvents="none" style={styles.ringOuterBorder} />
-          <View pointerEvents="none" style={styles.ringInnerBorder} />
+          {/* iOS renders an interactive Apple Liquid Glass radial dial with 360° gliding droplet;
+              Android keeps the original flat theme ring and press/drag interaction untouched. */}
+          {isIOS ? (
+            <IosLiquidGlassRadialMenu
+              size={CHART_TAP_MENU_SIZE}
+              ringWidth={CHART_TAP_RING_WIDTH}
+              visible={visible}
+              anchorKey={anchorKey}
+              splitPaneScale={splitPaneScale}
+              activeTimeframe={activeTimeframe}
+              mutedColor={mutedColor}
+              isDark={isDark}
+              timeframeItems={TIMEFRAME_ITEMS}
+              actionItems={actionItems}
+              timeframeMenuLabel={timeframeMenuLabel}
+              onSelectTimeframe={onSelectTimeframe}
+              onSelectAction={handleIosActionSelect}
+              onOutsideTap={handleBackdropPress}
+            />
+          ) : (
+            <>
+              {/* The colored ring in the application theme color, framed by crisp hairlines. */}
+              <View style={[styles.ring, { borderColor: accentColor }]} />
+              <View pointerEvents="none" style={styles.ringOuterBorder} />
+              <View pointerEvents="none" style={styles.ringInnerBorder} />
 
-          {/* The empty middle of the ring. */}
-          {/* Tapping inside the empty inner circle dismisses the menu. Without
-              this, the ring's containing View absorbs the touch but the
-              panResponder only claims drags — so taps in the centre fall into
-              a dead zone instead of reaching the backdrop Pressable behind. */}
-          <Pressable
-            style={styles.innerDismissArea}
-            onPressIn={handleBackdropPress}
-            unstable_pressDelay={0}
-          />
-
-          {/* One button per timeframe, placed on the ring and turned to follow it. */}
-          {TIMEFRAME_ITEMS.map((item) => {
-            const position = getRadialItemPosition(
-              item.angle,
-              CHART_TAP_OUTER_ITEM_RADIUS,
-              item.width,
-              CHART_TAP_TIMEFRAME_HEIGHT,
-            );
-
-            // Mark the timeframe the chart uses now.
-            const isActive = String(activeTimeframe ?? '').toUpperCase() === item.key;
-
-            return (
+              {/* The empty middle of the ring. */}
+              {/* Tapping inside the empty inner circle dismisses the menu. Without
+                  this, the ring's containing View absorbs the touch but the
+                  panResponder only claims drags — so taps in the centre fall into
+                  a dead zone instead of reaching the backdrop Pressable behind. */}
               <Pressable
-                key={item.key}
-                accessibilityRole="button"
-                accessibilityLabel={`${timeframeMenuLabel} ${item.key}`}
-                accessibilityState={{ selected: isActive }}
-
-                // Same fast-press path as action icons — plain onPress alone
-                // dropped many Android taps over the WebView chart surface.
-                onPress={(event) => handleActionItemPress(event, () => onSelectTimeframe(item.key))}
-                activateOnPressIn
-                activateOnTouchStart
-
-                // Bigger touch area than the label, and no press delay.
-                hitSlop={CHART_TAP_TIMEFRAME_HIT_SLOP}
+                style={styles.innerDismissArea}
+                onPressIn={handleBackdropPress}
                 unstable_pressDelay={0}
-                style={[
-                  styles.timeframeItem,
-                  position,
-                  {
-                    width: item.width,
-                    transform: [{ rotate: getRadialTextRotation(item.angle) }],
-                  },
-                ]}
-              >
-                {/* The timeframe name. */}
-                <Text
-                  style={[
-                    styles.timeframeText,
-                    { color: mutedColor },
-                    isActive && styles.timeframeTextActive,
-                  ]}
-                >
-                  {item.key}
-                </Text>
-              </Pressable>
-            );
-          })}
+              />
 
-          {/* One button per icon on the left part of the ring. */}
-          {actionItems.map((item) => {
-            // Icon box size (30 points when the item does not set one) and its place on the ring.
-            const itemBoxSize = item.boxSize ?? 30;
-            const position = getRadialItemPosition(
-              item.angle,
-              CHART_TAP_ACTION_RADIUS,
-              itemBoxSize,
-            );
+              {/* One button per timeframe, placed on the ring and turned to follow it. */}
+              {TIMEFRAME_ITEMS.map((item) => {
+                const position = getRadialItemPosition(
+                  item.angle,
+                  CHART_TAP_OUTER_ITEM_RADIUS,
+                  item.width,
+                  CHART_TAP_TIMEFRAME_HEIGHT,
+                );
 
-            return (
-              <Pressable
-                key={item.key}
-                accessibilityRole="button"
-                accessibilityLabel={item.accessibilityLabel}
-                onPress={(event) => handleActionItemPress(event, item.onPress)}
-                activateOnPressIn
-                activateOnTouchStart
-                hitSlop={CHART_TAP_ACTION_HIT_SLOP}
-                unstable_pressDelay={0}
-                style={[styles.actionItem, position, { width: itemBoxSize, height: itemBoxSize }]}
-              >
-                {/* Draw the icon in the muted color. */}
-                {item.render(mutedColor)}
-              </Pressable>
-            );
-          })}
+                // Mark the timeframe the chart uses now.
+                const isActive = String(activeTimeframe ?? '').toUpperCase() === item.key;
+
+                return (
+                  <Pressable
+                    key={item.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${timeframeMenuLabel} ${item.key}`}
+                    accessibilityState={{ selected: isActive }}
+
+                    // Same fast-press path as action icons — plain onPress alone
+                    // dropped many Android taps over the WebView chart surface.
+                    onPress={(event) => handleActionItemPress(event, () => onSelectTimeframe(item.key))}
+                    activateOnPressIn
+                    activateOnTouchStart
+
+                    // Bigger touch area than the label, and no press delay.
+                    hitSlop={CHART_TAP_TIMEFRAME_HIT_SLOP}
+                    unstable_pressDelay={0}
+                    style={[
+                      styles.timeframeItem,
+                      position,
+                      {
+                        width: item.width,
+                        transform: [{ rotate: getRadialTextRotation(item.angle) }],
+                      },
+                    ]}
+                  >
+                    {/* The timeframe name. */}
+                    <Text
+                      style={[
+                        styles.timeframeText,
+                        { color: mutedColor },
+                        isActive && styles.timeframeTextActive,
+                      ]}
+                    >
+                      {item.key}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+
+              {/* One button per icon on the left part of the ring. */}
+              {actionItems.map((item) => {
+                // Icon box size (30 points when the item does not set one) and its place on the ring.
+                const itemBoxSize = item.boxSize ?? 30;
+                const position = getRadialItemPosition(
+                  item.angle,
+                  CHART_TAP_ACTION_RADIUS,
+                  itemBoxSize,
+                );
+
+                return (
+                  <Pressable
+                    key={item.key}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.accessibilityLabel}
+                    onPress={(event) => handleActionItemPress(event, item.onPress)}
+                    activateOnPressIn
+                    activateOnTouchStart
+                    hitSlop={CHART_TAP_ACTION_HIT_SLOP}
+                    unstable_pressDelay={0}
+                    style={[styles.actionItem, position, { width: itemBoxSize, height: itemBoxSize }]}
+                  >
+                    {/* Draw the icon in the muted color. */}
+                    {item.render(mutedColor)}
+                  </Pressable>
+                );
+              })}
+            </>
+          )}
         </Animated.View>
       </View>
     </View>

@@ -77,14 +77,14 @@ export default function DetailsRoute() {
 
         // Provide the temporary preview UI to show immediately if the real screen module is not loaded yet.
         fallback={(
-          // Render the fast Properties preview shell with live price updates and working Back navigation.
+          // Render the fast Quote Details preview shell with live price updates and working Back navigation.
           <QuoteInfoLaunchShell
 
             // Enable live bid/ask tick updates while this preview shell is visible on screen.
             active
 
-            // Configure the shell to look like the "Properties" screen (shows SELL/BUY and Contract Specification).
-            destination="properties"
+            // Configure the shell to look like the "Quote Details" screen (shows live SELL/BUY prices).
+            destination="details"
 
             // Pass the resolved trading symbol (such as "EURUSD") so the shell displays the right instrument and prices.
             symbol={resolvedSymbol}
@@ -95,7 +95,7 @@ export default function DetailsRoute() {
             // Define what happens if the user taps the Back arrow before the heavy screen has finished loading.
             onBack={() => {
               // Immediately place the retained cover shell over the stack so going back looks smooth, and store its revision number.
-              const coverRevision = beginQuoteInfoBackCover('properties', resolvedSymbol);
+              const coverRevision = beginQuoteInfoBackCover('details', resolvedSymbol);
 
               // Let one visual frame paint the button press first, then run the actual back navigation on the next frame.
               scheduleBackNavigationAfterVisualFrame(() => {

@@ -31,8 +31,10 @@ import {
 import {
   MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY,
   SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY,
+  SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
   loadMarketStatisticsScreenRoute,
   loadSymbolDetailsScreenRoute,
+  loadSymbolPropertiesScreenRoute,
 } from '../features/quotes/quotesRoutePreloads';
 import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
@@ -48,8 +50,17 @@ import { createStartupWorkQueue } from './startupWorkQueue';
 const ACTION_DEFERRED_MODULE_WARMUP_DELAY_MS = 180;
 
 // Ordered list of heavy action-destination route modules to pre-evaluate during idle turns.
+// Quotes is the landing tab, so warm Order Ticket and the three quote info routes first.
 const ACTION_DEFERRED_MODULE_WARMUPS = [
   { cacheKey: ORDER_TICKET_ROUTE_MODULE_CACHE_KEY, load: loadOrderTicketScreenRoute },
+
+  // Quotes symbol action-sheet destinations hide their heavy screens behind
+  // DeferredRouteModule so the sheet tap commits only a light launch preview;
+  // warm their modules early so the preview hands off in a single frame.
+  { cacheKey: SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY, load: loadSymbolPropertiesScreenRoute },
+  { cacheKey: SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY, load: loadSymbolDetailsScreenRoute },
+  { cacheKey: MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY, load: loadMarketStatisticsScreenRoute },
+
   { cacheKey: JOURNAL_ROUTE_CACHE_KEY, load: loadJournalScreenRoute },
 
   // /settings/accounts hides its heavy screen behind DeferredRouteModule. Warm
@@ -64,13 +75,6 @@ const ACTION_DEFERRED_MODULE_WARMUPS = [
   // A broker row shows a live-data shell immediately; warm the full account
   // form so the shell is replaced by interactive controls within a few frames.
   { cacheKey: BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY, load: loadBrokerDetailScreenRoute },
-
-  // Quotes symbol action-sheet destinations hide their heavy screens behind
-  // DeferredRouteModule so the sheet tap commits only a light launch preview;
-  // warm their modules so the preview lasts about one frame instead of a
-  // first-visit module evaluation.
-  { cacheKey: SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY, load: loadSymbolDetailsScreenRoute },
-  { cacheKey: MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY, load: loadMarketStatisticsScreenRoute },
 ] as const;
 
 // Tracks whether the one-time broker directory network prefetch has been triggered.

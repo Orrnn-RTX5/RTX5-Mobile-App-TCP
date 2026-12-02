@@ -42,7 +42,10 @@ import { ThemeColors } from '../../ui/theme/glass';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useMemo, useRef, useState } from 'react';
 import { changePasswordAPI } from '../../api/auth';
-import { setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
+import { getSavedAccountPassword, setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
+import { updateSavedLoginPasswordIfMatching } from '../../state/savedLoginCredentials';
+import { getSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
+import { buildAccountEnvironmentKey } from '../../domain/accountType';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useAutofillHighlightReset } from '../auth/autofillHighlightReset';
 
@@ -134,15 +137,33 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         new_password: data.newPassword,
       });
 
-      // Keep quick-switch saved credentials in sync if this account stores its Master password locally.
+      // Keep both quick-switch and remembered-login credentials in sync when Master password rotates.
       if (type === 'master' && loginId) {
         const activeBrokerId = useUserPreferences.getState().brokerId;
-        const savedAccount = useSavedAccounts.getState().accounts.find(
-          (acc) => acc.login === String(loginId) && (!activeBrokerId || acc.brokerId === activeBrokerId),
-        );
+        const normalizedLogin = String(loginId).trim();
+        const expectedKey = activeBrokerId
+          ? buildAccountEnvironmentKey(activeBrokerId, normalizedLogin)
+          : '';
+        const savedAccount = useSavedAccounts.getState().accounts.find((acc) => (
+          expectedKey
+            ? buildAccountEnvironmentKey(acc.brokerId, acc.login) === expectedKey
+            : acc.login.trim() === normalizedLogin
+        ));
+        const targetBrokerId = savedAccount?.brokerId || activeBrokerId;
+        const targetLogin = savedAccount?.login || normalizedLogin;
 
-        if (savedAccount?.hasCredentials) {
-          await setSavedAccountPassword(savedAccount.brokerId, savedAccount.login, data.newPassword).catch(() => undefined);
+        if (targetBrokerId && targetLogin) {
+          const hadStoredPassword = Boolean(
+            savedAccount?.hasCredentials
+            || await getSavedAccountPassword(targetBrokerId, targetLogin).catch(() => null),
+          );
+          if (hadStoredPassword) {
+            await setSavedAccountPassword(targetBrokerId, targetLogin, data.newPassword).catch(() => undefined);
+          }
+          await updateSavedLoginPasswordIfMatching(targetBrokerId, targetLogin, data.newPassword, {
+            getItem: (key) => getSecureItemAsync(key),
+            setItem: setSecureItemAsync,
+          }).catch(() => undefined);
         }
       }
 

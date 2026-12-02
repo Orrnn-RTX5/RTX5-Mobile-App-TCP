@@ -2172,26 +2172,23 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: FONT_WEIGHT.regular,
     },
 
-    // Comment editor inside the panel: the row, the bordered text box, the text field, and the
-    // square confirm button.
+    // Comment editor inside the panel: sits directly inside the outer Comment card with no
+    // duplicate inner box/border layer, matching the 42px row height of Expiration / SL / TP.
     chartTradeCommentEditorInlineRow: {
-      minHeight: 40,
+      minHeight: 42,
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      marginTop: 2,
+      gap: 8,
     },
 
-    // Bordered box around the text field.
+    // Transparent wrapper so the TextInput shares the outer Comment card's single background/border.
     chartTradeCommentEditorInlineInputWrap: {
       flex: 1,
-      minHeight: 40,
-      borderRadius: 7,
-      borderWidth: 1,
-      borderColor: TRADE_SHEET_BORDER,
-      backgroundColor: TRADE_SHEET_PANEL_SOFT,
+      minHeight: 42,
+      borderWidth: 0,
+      backgroundColor: 'transparent',
       justifyContent: 'center',
-      paddingHorizontal: 10,
+      paddingHorizontal: 0,
     },
 
     // The text field.
@@ -2201,18 +2198,26 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.md,
       fontWeight: FONT_WEIGHT.regular,
       paddingVertical: 0,
+      backgroundColor: 'transparent',
     },
 
-    // Square light blue confirm button.
+    // Compact confirm button neatly centered inside the 42px Comment card.
     chartTradeCommentEditorInlineSubmit: {
-      width: 40,
-      minHeight: 40,
+      width: 30,
+      height: 30,
       borderRadius: 7,
       backgroundColor: TRADE_SHEET_PANEL_ACTIVE,
       borderWidth: 1,
       borderColor: isDark ? 'rgba(96,165,250,0.32)' : '#DBEAFE',
       alignItems: 'center',
       justifyContent: 'center',
+    },
+
+    // Borderless transparent state when empty so no duplicate inner box appears inside the card.
+    chartTradeCommentEditorInlineSubmitDisabled: {
+      backgroundColor: 'transparent',
+      borderWidth: 0,
+      borderColor: 'transparent',
     },
 
     // Comment editor docked above the keyboard: the row, the text box, the text field, and the

@@ -243,7 +243,7 @@ export function ChartStepperModal({
     <Modal
       transparent
       visible
-      animationType='fade'
+      animationType={isIos ? 'none' : 'fade'}
       {...OVERLAY_MODAL_PROPS}
       onRequestClose={onClose}
     >

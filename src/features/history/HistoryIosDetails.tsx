@@ -4,9 +4,9 @@
 // The iPhone look of the History screen's account details. Android does not use this file.
 //
 // On Android the details (Account ID, Deposit, Closed P/L, Commission, Range) are a
-// two-column grid inside a card. On iOS they are a plain list, one item per line: the name on the
-// left and the value on the right, the same way the Trade screen lists Balance, Equity and Margin.
-// There is no card and there are no lines between the items.
+// two-column grid inside a card. On iOS they are a plain list (Account ID, Deposit, Commission),
+// one item per line: the name on the left and the value on the right, the same way the Trade
+// screen lists Balance, Equity and Margin. There is no card and there are no lines between the items.
 //
 // Range is not in this list. The summary lines under it already show the period chosen from the
 // clock in the title bar. Android's Range cell still opens the date filter.
@@ -51,28 +51,18 @@ export const HistoryIosDetailsList = memo(function HistoryIosDetailsList({
   t,
   accountLogin,
   deposit,
-  closedPnl,
   closedCommission,
 }: {
   T: ThemeColors;
   t: (key: string) => string;
   accountLogin: string;
   deposit: number;
-  closedPnl: number;
   closedCommission: number;
 }) {
   return (
     <View style={styles.list}>
       <DetailLine label={t('Account ID')} value={accountLogin} labelColor={T.text} valueColor={T.text} />
       <DetailLine label={t('Deposit')} value={fmt.int(deposit)} labelColor={T.text} valueColor={T.text} />
-
-      {/* Closed profit/loss: blue when zero or more, red when negative. */}
-      <DetailLine
-        label={t('Closed P/L')}
-        value={fmt.pnl(closedPnl)}
-        labelColor={T.text}
-        valueColor={closedPnl >= 0 ? T.up : T.down}
-      />
       <DetailLine label={t('Commission')} value={fmt.pnl(closedCommission)} labelColor={T.text} valueColor={T.text} />
     </View>
   );
@@ -82,7 +72,7 @@ const styles = StyleSheet.create({
   // The list. Its side padding lines the text up with the Balance row above it.
   list: {
     paddingHorizontal: spacing.md + 12,
-    paddingTop: 2,
+    paddingTop: 0,
     paddingBottom: 0,
     gap: 5,
   },

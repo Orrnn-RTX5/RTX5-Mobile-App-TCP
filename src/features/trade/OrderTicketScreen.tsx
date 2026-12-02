@@ -35,8 +35,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import {
+  createContext,
   forwardRef,
   memo,
+  useContext,
   useState,
   useMemo,
   useRef,
@@ -335,10 +337,35 @@ const OrderTicketSymbolPickerSheetHost = memo(forwardRef<
   );
 }));
 
+type OrderTicketEmbeddedHostConfig = Readonly<{
+  symbol: string;
+  initialOrderType: ChartOrderType;
+  active: boolean;
+  modifyPositionLabel?: string;
+  onSelectModifyPosition?: () => void;
+  onBack: () => void;
+}>;
+
+const OrderTicketEmbeddedContext = createContext<OrderTicketEmbeddedHostConfig | null>(null);
+
+/**
+ * Embedded New Order host used when switching from iOS Modify Position into
+ * Market Execution or any of the 6 Pending Order types right in place.
+ */
+export function EmbeddedOrderTicketScreen(config: OrderTicketEmbeddedHostConfig) {
+  return (
+    <OrderTicketEmbeddedContext.Provider value={config}>
+      <OrderTicketInteractiveContent />
+    </OrderTicketEmbeddedContext.Provider>
+  );
+}
+
 /**
  * The fully loaded, interactive portion of the Order Ticket containing the trade forms and order type tabs.
  */
 function OrderTicketInteractiveContent() {
+  const embeddedHost = useContext(OrderTicketEmbeddedContext);
+
   // Route params let chart and quote screens open the ticket with a specific
   // symbol, initial trade side, or order comment.
   const {
@@ -361,7 +388,7 @@ function OrderTicketInteractiveContent() {
 
   const resolvedOrigin = resolveOrderTicketOrigin(origin);
   const originHref = getOrderTicketOriginHref(resolvedOrigin);
-  const routeInitialSymbol = String(routeSymbol || 'EURUSD').trim() || 'EURUSD';
+  const routeInitialSymbol = String(embeddedHost?.symbol || routeSymbol || 'EURUSD').trim() || 'EURUSD';
   const routeProtectionDraftId =
     typeof routeProtectionDraftIdParam === 'string'
       ? routeProtectionDraftIdParam.trim()
@@ -387,7 +414,8 @@ function OrderTicketInteractiveContent() {
 
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const isScreenFocused = useIsFocused();
+  const routeFocused = useIsFocused();
+  const isScreenFocused = embeddedHost ? embeddedHost.active : routeFocused;
   const appForeground = useAppForeground();
   const backNavigationStartedRef = useRef(false);
   const symbolPickerSheetRef = useRef<OrderTicketSymbolPickerSheetHostHandle>(null);
@@ -422,6 +450,11 @@ function OrderTicketInteractiveContent() {
 
   // Pops back to the originating tab (Chart, Quotes, or Trade) after the press frame paints smoothly.
   const handleOrderTicketBack = useCallback(() => {
+    if (embeddedHost?.onBack) {
+      embeddedHost.onBack();
+      return;
+    }
+
     if (backNavigationStartedRef.current) {
       return;
     }
@@ -434,7 +467,7 @@ function OrderTicketInteractiveContent() {
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, originHref);
     });
-  }, [originHref, router]);
+  }, [embeddedHost, originHref, router]);
 
   // Update the active ticket symbol if a new navigation call passes a different route symbol param.
   useEffect(() => {
@@ -452,6 +485,15 @@ function OrderTicketInteractiveContent() {
   // The order type decides whether this ticket submits immediately or prepares
   // a pending order with an editable trigger price.
   const [orderType, setOrderType] = useState<ChartOrderType>('Market Execution');
+  const embeddedInitialOrderTypeRef = useRef<ChartOrderType | null>(null);
+  useEffect(() => {
+    const nextOrderType = embeddedHost?.initialOrderType;
+    if (!nextOrderType || embeddedInitialOrderTypeRef.current === nextOrderType) {
+      return;
+    }
+    embeddedInitialOrderTypeRef.current = nextOrderType;
+    setOrderType(nextOrderType);
+  }, [embeddedHost?.initialOrderType]);
   const { data: instrumentMeta } = useInstrumentMeta(symbol, routeQueriesActive);
 
   // Broker metadata defines the valid lot range and step size for the symbol.
@@ -892,7 +934,7 @@ function OrderTicketInteractiveContent() {
     }
 
     const shouldResetPendingDefaults =
-      lastConfiguredPendingOrderTypeRef.current !== orderType || pendingEntryPrice <= 0;
+      lastConfiguredPendingOrderTypeRef.current !== orderType;
 
     if (!shouldResetPendingDefaults) {
       return;
@@ -909,27 +951,36 @@ function OrderTicketInteractiveContent() {
   }, [
     isPendingOrderType,
     orderType,
-    pendingEntryPrice,
     resolveDefaultPendingPrice,
     roundPendingPrice,
     stopLimitOffset,
   ]);
 
-  // Stepper changes always round to the valid tick size and keep the stop-limit
-  // price aligned with the current trigger.
+  // Stepper and manual edits round to valid tick precision while allowing the
+  // user to clear the field cleanly and keep custom stop-limit prices intact.
   const handlePendingEntryPriceChange = useCallback(
     (nextPrice: number) => {
+      if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+        setPendingEntryPrice(0);
+        return;
+      }
+
       const roundedEntry = roundPendingPrice(nextPrice);
       if (!Number.isFinite(roundedEntry) || roundedEntry <= 0) {
+        setPendingEntryPrice(0);
         return;
       }
 
       setPendingEntryPrice(roundedEntry);
-      setPendingStopLimitPrice(
-        resolveDefaultStopLimitPrice(orderType, roundedEntry, stopLimitOffset, roundPendingPrice),
-      );
+      if (isStopLimitOrderType) {
+        setPendingStopLimitPrice((current) => (
+          current > 0
+            ? current
+            : resolveDefaultStopLimitPrice(orderType, roundedEntry, stopLimitOffset, roundPendingPrice)
+        ));
+      }
     },
-    [orderType, roundPendingPrice, stopLimitOffset],
+    [isStopLimitOrderType, orderType, roundPendingPrice, stopLimitOffset],
   );
 
   // Helper text explains which pending-order line can be moved in the preview.
@@ -1370,12 +1421,15 @@ function OrderTicketInteractiveContent() {
         return;
       }
 
-      const nextPrice = roundPendingPrice(seed + direction * pricePointSize * 10);
+      const initialStep = isPendingOrderType && (!slEnabled || slPrice <= 0)
+        ? (getChartOrderSide(orderType) === 'buy' ? -1 : 1) * Math.max(pendingOffset, pricePointSize * 10)
+        : direction * pricePointSize * 10;
+      const nextPrice = roundPendingPrice(seed + initialStep);
       if (nextPrice <= 0) return;
       setSlEnabled(true);
       setSlPrice(nextPrice);
     },
-    [pricePointSize, resolveProtectionPriceSeed, roundPendingPrice, slEnabled, slPrice, showModal, t],
+    [isPendingOrderType, orderType, pendingOffset, pricePointSize, resolveProtectionPriceSeed, roundPendingPrice, slEnabled, slPrice, showModal, t],
   );
 
   // Steps the Take Profit price up or down by 10 price points and enables TP protection.
@@ -1393,12 +1447,15 @@ function OrderTicketInteractiveContent() {
         return;
       }
 
-      const nextPrice = roundPendingPrice(seed + direction * pricePointSize * 10);
+      const initialStep = isPendingOrderType && (!tpEnabled || tpPrice <= 0)
+        ? (getChartOrderSide(orderType) === 'buy' ? 1 : -1) * Math.max(pendingOffset, pricePointSize * 10)
+        : direction * pricePointSize * 10;
+      const nextPrice = roundPendingPrice(seed + initialStep);
       if (nextPrice <= 0) return;
       setTpEnabled(true);
       setTpPrice(nextPrice);
     },
-    [pricePointSize, resolveProtectionPriceSeed, roundPendingPrice, tpEnabled, tpPrice, showModal, t],
+    [isPendingOrderType, orderType, pendingOffset, pricePointSize, resolveProtectionPriceSeed, roundPendingPrice, tpEnabled, tpPrice, showModal, t],
   );
 
   // Routes SL/TP stepper taps through the backend capability check before adjusting either protection level.
@@ -1645,12 +1702,59 @@ function OrderTicketInteractiveContent() {
 
   const spread = Math.max(0, rawSpreadPoints);
 
+  // Live pending-order criteria validation shared across Android and iOS so the Place button
+  // highlights Blue (Buy pending) or Red (Sell pending) only when criteria match.
+  const androidPendingValidationError = useMemo(() => {
+    if (isMarketExecution) return null;
+    try {
+      const normalizedType = normalizePendingOrderType(orderType);
+      if (!normalizedType) return 'Invalid pending order type.';
+      return validatePendingOrder({
+        type: normalizedType,
+        price: pendingEntryPrice,
+        priceLimit: pendingStopLimitPrice,
+        sl: slEnabled && slPrice > 0 ? slPrice : null,
+        tp: tpEnabled && tpPrice > 0 ? tpPrice : null,
+        bid: BID,
+        ask: ASK,
+        digits: priceDecimals,
+        tickSize: priceTickSize,
+        stopsLevel: instrumentMeta?.stopsLevel,
+      });
+    } catch {
+      return 'Invalid pending order type.';
+    }
+  }, [
+    isMarketExecution,
+    orderType,
+    pendingEntryPrice,
+    pendingStopLimitPrice,
+    slEnabled,
+    slPrice,
+    tpEnabled,
+    tpPrice,
+    BID,
+    ASK,
+    priceDecimals,
+    priceTickSize,
+    instrumentMeta?.stopsLevel,
+  ]);
+  const androidPendingCriteriaMatched =
+    !isMarketExecution &&
+    !pendingOrderPlacementBackendLocked &&
+    !tradeActionDisabled &&
+    pendingEntryPrice > 0 &&
+    androidPendingValidationError === null;
+  const slValueColor = isDark ? '#EF4444' : '#DC2626';
+  const tpValueColor = isDark ? '#22C55E' : '#16A34A';
+  const mutedPlaceBg = isDark ? '#3A3A3C' : '#9CA3AF';
+
   return (
     <View
       style={[styles.root, { paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}
       onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ rootHeight: nativeEvent.layout.height })}
     >
-      <Stack.Screen options={{ headerShown: false }} />
+      {embeddedHost ? null : <Stack.Screen options={{ headerShown: false }} />}
 
       {/* iPhone look: the top bar, the form, the prices and the buttons are drawn by
           OrderTicketIosLayout.tsx. Every value and every action still comes from this component,
@@ -1666,6 +1770,8 @@ function OrderTicketInteractiveContent() {
           onOpenSymbolPicker={handleOpenSymbolPicker}
           orderType={orderType}
           onSelectOrderType={setOrderType}
+          modifyPositionLabel={embeddedHost?.modifyPositionLabel}
+          onSelectModifyPosition={embeddedHost?.onSelectModifyPosition}
           volumeInput={volumeInput}
           volumePlaceholder={formatTradeVolume(volume, volumeBounds)}
           onVolumeInputChange={(text) => setVolumeInput(sanitizeTradeVolumeDraft(text))}
@@ -1682,6 +1788,7 @@ function OrderTicketInteractiveContent() {
           onPendingPriceChange={handlePendingEntryPriceChange}
           onPendingStopLimitPriceChange={setPendingStopLimitPrice}
           priceStep={priceTickSize}
+          stopsLevel={instrumentMeta?.stopsLevel}
           roundPrice={roundPendingPrice}
           timeInForce={pendingTimeInForce}
           expirySeconds={pendingExpirySeconds}
@@ -1785,6 +1892,18 @@ function OrderTicketInteractiveContent() {
           style={styles.orderTypeTabsScroll}
           contentContainerStyle={styles.orderTypeTabs}
         >
+          {embeddedHost?.modifyPositionLabel && embeddedHost?.onSelectModifyPosition ? (
+            <FastPressable
+              hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
+              style={styles.orderTypeTab}
+              accessibilityRole="button"
+              accessibilityLabel={embeddedHost.modifyPositionLabel}
+              onPress={embeddedHost.onSelectModifyPosition}
+              latencyLabel="orderTicket.orderType.modifyPosition"
+            >
+              <Text style={styles.orderTypeTabText}>{embeddedHost.modifyPositionLabel}</Text>
+            </FastPressable>
+          ) : null}
           {CHART_ORDER_TYPES.map((option) => {
             const active = option === orderType;
             const isSell = option.toLowerCase().startsWith('sell');
@@ -1898,7 +2017,7 @@ function OrderTicketInteractiveContent() {
               accessibilityRole="button"
               accessibilityLabel={slEnabled ? t('Clear Stop Loss') : t('Stop Loss')}
             >
-              <Text style={[styles.sltpLabel, slEnabled && styles.sltpValue]} numberOfLines={1}>
+              <Text style={[styles.sltpLabel, slEnabled && styles.sltpValue, slEnabled && slPrice > 0 && { color: slValueColor }]} numberOfLines={1}>
                 {slEnabled && slPrice > 0 ? formatBackendPrice(slPrice) : 'SL'}
               </Text>
             </FastPressable>
@@ -1940,7 +2059,7 @@ function OrderTicketInteractiveContent() {
               accessibilityRole="button"
               accessibilityLabel={tpEnabled ? t('Clear Take Profit') : t('Take Profit')}
             >
-              <Text style={[styles.sltpLabel, tpEnabled && styles.sltpValue]} numberOfLines={1}>
+              <Text style={[styles.sltpLabel, tpEnabled && styles.sltpValue, tpEnabled && tpPrice > 0 && { color: tpValueColor }]} numberOfLines={1}>
                 {tpEnabled && tpPrice > 0 ? formatBackendPrice(tpPrice) : 'TP'}
               </Text>
             </FastPressable>
@@ -1979,6 +2098,9 @@ function OrderTicketInteractiveContent() {
                 priceDecimals={priceDecimals}
                 bidColor="#2563EB"
                 askColor="#EF4444"
+                stopLoss={slEnabled && slPrice > 0 ? slPrice : null}
+                takeProfit={tpEnabled && tpPrice > 0 ? tpPrice : null}
+                entryPrice={!isMarketExecution && pendingEntryPrice > 0 ? pendingEntryPrice : null}
                 height={executionGraphHeight}
                 isDark={isDark}
                 backgroundColor={T.bg}
@@ -2063,7 +2185,14 @@ function OrderTicketInteractiveContent() {
               <Text style={styles.pendingSubmitText}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
             ) : null}
 
-            {/* Placement stays disabled while pending orders are preview-only. */}
+            {!quoteIsUnavailable && androidPendingValidationError ? (
+              <View style={[styles.marketDataGuard, { marginTop: 8 }]} accessibilityRole="alert">
+                <Ionicons name="warning-outline" size={18} color={T.trading.sell.primary} />
+                <Text style={styles.marketDataGuardText}>{t(androidPendingValidationError)}</Text>
+              </View>
+            ) : null}
+
+            {/* Highlight Blue (Buy pending) or Red (Sell pending) only when live pending criteria match. */}
             <View
               style={[styles.execRow, { marginTop: 8 }]}
               onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ actionsTop: nativeEvent.layout.y })}
@@ -2071,17 +2200,19 @@ function OrderTicketInteractiveContent() {
               <FastPressable
                 style={({ pressed }) => [
                   styles.execBtn,
-                  orderType.toLowerCase().startsWith('sell') ? styles.execSell : styles.execBuy,
-                  (pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0) && styles.execBtnDisabled,
-                  pressed && { opacity: 0.88 },
+                  androidPendingCriteriaMatched
+                    ? (orderType.toLowerCase().startsWith('sell') ? styles.execSell : styles.execBuy)
+                    : { backgroundColor: mutedPlaceBg },
+                  !androidPendingCriteriaMatched && styles.execBtnDisabled,
+                  pressed && androidPendingCriteriaMatched && { opacity: 0.88 },
                 ]}
-                onPress={pendingOrderPlacementBackendLocked ? undefined : () => { void handlePlacePendingOrder(); }}
+                onPress={pendingOrderPlacementBackendLocked || !androidPendingCriteriaMatched ? undefined : () => { void handlePlacePendingOrder(); }}
                 latencyLabel="orderTicket.pending.submit"
                 unstable_pressDelay={0}
                 disabled={pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0}
                 accessibilityRole="button"
                 accessibilityLabel={`Place ${orderType}`}
-                accessibilityState={{ disabled: pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0 }}
+                accessibilityState={{ disabled: !androidPendingCriteriaMatched }}
                 testID="order-ticket-pending-submit"
               >
                 {pendingSide !== null ? (

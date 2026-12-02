@@ -8,7 +8,7 @@
 // =============================================================================
 
 import React, { memo, useEffect } from 'react';
-import { BackHandler, Modal, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
@@ -123,7 +123,7 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
       {...OVERLAY_MODAL_PROPS}
       visible
       transparent
-      animationType="fade"
+      animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
       onRequestClose={onCancel}
     >
       <View

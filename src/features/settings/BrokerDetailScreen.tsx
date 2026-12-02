@@ -69,7 +69,17 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useUIState } from '../../state/uiState';
 import { useTranslation } from '../../i18n/useTranslation';
-import { useSavedAccounts, setSavedAccountPassword } from '../../state/savedAccounts';
+import {
+  useSavedAccounts,
+  setSavedAccountPassword,
+  getSavedAccountPassword,
+  removeSavedAccountPassword,
+  resolveSavedCredentialsForBroker,
+} from '../../state/savedAccounts';
+import {
+  clearSavedLoginPassword,
+  saveSavedLoginCredentials,
+} from '../../state/savedLoginCredentials';
 import { isLoginRequestAbortedError, loginAPI } from '../../api/auth';
 
 import { getBrokerConfig, switchTcpBroker, type BrokerServer } from '../../api/broker';
@@ -721,26 +731,52 @@ function BrokerDetailInteractiveContent({
     void clearLegacyAuthSessionCredentials().catch(() => undefined);
   }, []);
 
-  // Lazy-load any previously saved login on first focus so returning users
-  // see their credentials pre-filled (mirrors the standalone /login screen).
+  // Tracks manual user edits so saved-credential prefill never overwrites live typing.
+  const userEditedLoginRef = useRef(false);
+  const userEditedPasswordRef = useRef(false);
+  const loginValueRef = useRef(loginValue);
+  const passwordValueRef = useRef(passwordValue);
+  loginValueRef.current = loginValue;
+  passwordValueRef.current = passwordValue;
+
+  // Lazy-load saved credentials matching the currently selected broker whenever this
+  // screen focuses or switches brokers (never pasting a different broker's credentials).
+  const activeSelectedBrokerId = selectedServer.brokerId.trim();
   useEffect(() => {
+    if (!isScreenFocused || !activeSelectedBrokerId) return;
     let cancelled = false;
-    getSecureItemAsync(SAVED_LOGIN_KEY).then((val) => {
-      if (cancelled || !val) return;
-      try {
-        const parsed = JSON.parse(val);
-        if (parsed.login) setLoginValue(String(parsed.login));
-        if (parsed.pass) setPasswordValue(String(parsed.pass));
-        setSavePassword(true);
-      } catch {
-        // ignore corrupt cache
-      }
-    });
+    void resolveSavedCredentialsForBroker(activeSelectedBrokerId).then((saved) => {
+      if (cancelled || !saved) return;
+      if (userEditedLoginRef.current || userEditedPasswordRef.current) return;
+      setLoginValue(saved.login);
+      setPasswordValue(saved.password);
+      setSavePassword(true);
+    }).catch(() => undefined);
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isScreenFocused, activeSelectedBrokerId]);
+
+  // When the user types a saved Login ID on the selected broker, auto-fill its saved
+  // password unless they have already manually typed a password for this login.
+  useEffect(() => {
+    if (!isScreenFocused || !activeSelectedBrokerId) return;
+    const trimmedLogin = loginValue.trim();
+    if (!trimmedLogin || userEditedPasswordRef.current) return;
+    let cancelled = false;
+    void getSavedAccountPassword(activeSelectedBrokerId, trimmedLogin).then((savedPass) => {
+      if (cancelled || !savedPass || userEditedPasswordRef.current) return;
+      if (loginValueRef.current.trim() !== trimmedLogin) return;
+      if (passwordValueRef.current === savedPass) return;
+      setPasswordValue(savedPass);
+      setSavePassword(true);
+    }).catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isScreenFocused, activeSelectedBrokerId, loginValue]);
 
   // When the user retargets the login form via the Server dropdown, demo/real
   // registration must follow the newly selected broker — not the route params
@@ -809,7 +845,15 @@ function BrokerDetailInteractiveContent({
           label: formatBrokerOptionName(opt.brokerSymbol, opt.brokerName),
           subtitle: opt.label,
           selected: normalizeOptionKey(opt) === normalizeOptionKey(selectedServer),
-          onPress: () => setSelectedServer(opt),
+          onPress: () => {
+            if (opt.brokerId.trim().toLowerCase() !== selectedServer.brokerId.trim().toLowerCase()) {
+              userEditedLoginRef.current = false;
+              userEditedPasswordRef.current = false;
+              setLoginValue('');
+              setPasswordValue('');
+            }
+            setSelectedServer(opt);
+          },
         })),
       }),
     );
@@ -1047,7 +1091,7 @@ function BrokerDetailInteractiveContent({
           accountEnvironmentSource,
           ...(responseAccountGroup ? { rawGroup: responseAccountGroup } : {}),
           lastUsedAt: Date.now(),
-          hasCredentials: true,
+          hasCredentials: savePassword,
         });
 
         // Seed persistence before the refresh starts so even a synchronous
@@ -1061,29 +1105,31 @@ function BrokerDetailInteractiveContent({
           accountLogin: savedLogin,
         }).catch(() => undefined);
 
-        setSavedAccountPassword(canonicalBrokerId, savedLogin, trimmedPassword).catch(() => undefined);
+        if (savePassword) {
+          setSavedAccountPassword(canonicalBrokerId, savedLogin, trimmedPassword).catch(() => undefined);
+          void saveSavedLoginCredentials(
+            {
+              broker: canonicalBrokerId,
+              server_url: effectiveServerUrl,
+              logo_url: effectiveLogoUrl,
+              login: savedLogin,
+              pass: trimmedPassword,
+            },
+            { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
+          ).catch(() => undefined);
+        } else {
+          removeSavedAccountPassword(canonicalBrokerId, savedLogin).catch(() => undefined);
+          void clearSavedLoginPassword(canonicalBrokerId, savedLogin, {
+            getItem: (key) => getSecureItemAsync(key),
+            setItem: setSecureItemAsync,
+          }).catch(() => undefined);
+        }
 
         void invalidateSessionQueryRoots(
           queryClient,
           committedSession.session.cacheNamespace,
           ['accountDetail', 'brokerConfig'],
         );
-
-        // Persist or clear pre-filled credentials according to the "Save password" checkbox.
-        if (savePassword) {
-          void setSecureItemAsync(
-            SAVED_LOGIN_KEY,
-            JSON.stringify({
-              broker: canonicalBrokerId,
-              server_url: effectiveServerUrl,
-              logo_url: effectiveLogoUrl,
-              login: trimmedLogin,
-              pass: trimmedPassword,
-            }),
-          );
-        } else {
-          void removeSecureItemAsync(SAVED_LOGIN_KEY);
-        }
 
         // Best-effort: refresh broker config so AccountsScreen shows the
         // correct broker name/server immediately after login.
@@ -1323,6 +1369,10 @@ function BrokerDetailInteractiveContent({
                         style={[styles.input, autofillReset.getFieldShieldStyle('login')]}
                         value={loginValue}
                         onChangeText={(next) => {
+                          userEditedLoginRef.current = true;
+                          if (next.trim() !== loginValueRef.current.trim()) {
+                            userEditedPasswordRef.current = false;
+                          }
                           setLoginValue(next);
                           autofillReset.handleFieldChange('login', next);
                         }}
@@ -1367,6 +1417,7 @@ function BrokerDetailInteractiveContent({
                         style={[styles.input, autofillReset.getFieldShieldStyle('password')]}
                         value={passwordValue}
                         onChangeText={(next) => {
+                          userEditedPasswordRef.current = next.length > 0;
                           setPasswordValue(next);
                           autofillReset.handleFieldChange('password', next);
                         }}

@@ -8,7 +8,7 @@
 // Having a saved account on the phone is NOT enough. A real login gives us two
 // things: an account id and an access token. Both must be present.
 //
-// USED BY: SettingsScreen.tsx and AccountsScreen.tsx.
+// USED BY: SettingsScreen.tsx.
 // ============================================================================
 //
 // Import only the TYPE (the shape) of the user preferences store. No code is loaded.

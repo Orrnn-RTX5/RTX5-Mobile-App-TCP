@@ -222,7 +222,8 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
         <Modal
           visible
           transparent
-          animationType="fade"
+          animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
+          presentationStyle="overFullScreen"
           onRequestClose={handleCloseSheet}
           supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
         >

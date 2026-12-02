@@ -91,10 +91,33 @@ const findExactSymbolRow = (
   return match ? withSpecificationSymbol(match, normalizedSymbol) : null;
 };
 
+// Remember which specification endpoint tier responded on a given account so
+// brokers that only expose Tier 2/3 never waste 1-2 extra 404 round-trips per symbol.
+type SpecificationEndpointTier = 'v2-direct' | 'v2-query' | 'v1-query';
+const TIER_MEMORY_TTL_MS = 10 * 60_000;
+const workingTierByAccount = new Map<string, { tier: SpecificationEndpointTier; expiresAt: number }>();
+
+const getRememberedSpecificationTier = (key: string): SpecificationEndpointTier | null => {
+  const entry = workingTierByAccount.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    workingTierByAccount.delete(key);
+    return null;
+  }
+  return entry.tier;
+};
+
+const rememberSpecificationTier = (key: string, tier: SpecificationEndpointTier) => {
+  if (workingTierByAccount.size > 32) {
+    workingTierByAccount.clear();
+  }
+  workingTierByAccount.set(key, { tier, expiresAt: Date.now() + TIER_MEMORY_TTL_MS });
+};
+
 /**
  * Fetches the contract specification record for `symbol` to display on the Specification Screen.
  * Tries the dedicated v2 specification endpoint first, then falls back to v2/v1 `/instruments` query routes
- * when the backend returns 404 or 405.
+ * when the backend returns 404 or 405. Remembers the working tier per account to avoid repeating 404 round-trips.
  */
 export const getInstrumentSpecification = async (
   symbol: string,
@@ -111,66 +134,83 @@ export const getInstrumentSpecification = async (
       ? String(accountLogin).trim()
       : undefined;
 
+  const tierKey = loginParam ?? '__default__';
+  const rememberedTier = getRememberedSpecificationTier(tierKey);
+
   const directQuery = loginParam
     ? `?account_login=${encodeURIComponent(loginParam)}`
     : '';
 
-  try {
-    // Tier 1: Query `/api/v2/instruments/{symbol}/specification`.
-    const response = await apiClient(
-      `/instruments/${encodeURIComponent(normalizedSymbol)}/specification${directQuery}`,
-      {
-        method: 'GET',
-        apiVersion: 'v2',
-        cache: 'no-store',
-        signal,
-      },
-    );
-
-    if (response.ok) {
-      const payload: unknown = await response.json();
-      const directRecord = unwrapInstrumentSpecification(payload);
-      if (directRecord) {
-        return withSpecificationSymbol(directRecord, normalizedSymbol);
-      }
-
-      return null;
-    }
-
-    // Only fall back to `/instruments` list routes on HTTP 404 (Not Found) or 405 (Method Not Allowed).
-    if (response.status !== 404 && response.status !== 405) {
-      throw Object.assign(new Error(`HTTP Error: ${response.status}`), {
-        status: response.status,
-      });
-    }
-  } catch (error: unknown) {
-    if (signal?.aborted) throw error;
-    const status = (error as { status?: number })?.status;
-    if (status !== 404 && status !== 405) throw error;
-  }
-
-  // Build query parameters for the `/instruments?symbol=...&include=specification` fallback.
   const fallbackParams = [
     `symbol=${encodeURIComponent(normalizedSymbol)}`,
     'include=specification',
     ...(loginParam ? [`account_login=${encodeURIComponent(loginParam)}`] : []),
   ].join('&');
 
-  // Tier 2: Query `/api/v2/instruments?symbol=...&include=specification`.
-  const fallbackResponse = await apiClient(`/instruments?${fallbackParams}`, {
-    method: 'GET',
-    apiVersion: 'v2',
-    cache: 'no-store',
-    signal,
-  });
+  const queryDirectV2 = async (): Promise<{ status: number; record: Record<string, unknown> | null } | null> => {
+    try {
+      const response = await apiClient(
+        `/instruments/${encodeURIComponent(normalizedSymbol)}/specification${directQuery}`,
+        {
+          method: 'GET',
+          apiVersion: 'v2',
+          cache: 'no-store',
+          signal,
+        },
+      );
 
-  if (fallbackResponse.ok) {
-    const fallbackPayload: unknown = await fallbackResponse.json();
-    return findExactSymbolRow(fallbackPayload, normalizedSymbol);
-  }
+      if (response.ok) {
+        const payload: unknown = await response.json();
+        const directRecord = unwrapInstrumentSpecification(payload);
+        rememberSpecificationTier(tierKey, 'v2-direct');
+        return {
+          status: response.status,
+          record: directRecord ? withSpecificationSymbol(directRecord, normalizedSymbol) : null,
+        };
+      }
 
-  // Tier 3: Fall back to default (v1) `/instruments` route if v2 also returned 404 or 405.
-  if (fallbackResponse.status === 404 || fallbackResponse.status === 405) {
+      if (response.status !== 404 && response.status !== 405) {
+        throw Object.assign(new Error(`HTTP Error: ${response.status}`), {
+          status: response.status,
+        });
+      }
+
+      return null;
+    } catch (error: unknown) {
+      if (signal?.aborted) throw error;
+      const status = (error as { status?: number })?.status;
+      if (status !== 404 && status !== 405) throw error;
+      return null;
+    }
+  };
+
+  const queryFallbackV2 = async (): Promise<{ status: number; record: Record<string, unknown> | null } | null> => {
+    const fallbackResponse = await apiClient(`/instruments?${fallbackParams}`, {
+      method: 'GET',
+      apiVersion: 'v2',
+      cache: 'no-store',
+      signal,
+    });
+
+    if (fallbackResponse.ok) {
+      const fallbackPayload: unknown = await fallbackResponse.json();
+      rememberSpecificationTier(tierKey, 'v2-query');
+      return {
+        status: fallbackResponse.status,
+        record: findExactSymbolRow(fallbackPayload, normalizedSymbol),
+      };
+    }
+
+    if (fallbackResponse.status === 404 || fallbackResponse.status === 405) {
+      return null;
+    }
+
+    throw Object.assign(new Error(`HTTP Error: ${fallbackResponse.status}`), {
+      status: fallbackResponse.status,
+    });
+  };
+
+  const queryFallbackV1 = async (): Promise<Record<string, unknown> | null> => {
     const v1FallbackResponse = await apiClient(`/instruments?${fallbackParams}`, {
       method: 'GET',
       cache: 'no-store',
@@ -184,11 +224,32 @@ export const getInstrumentSpecification = async (
     }
 
     const v1Payload: unknown = await v1FallbackResponse.json();
-
+    rememberSpecificationTier(tierKey, 'v1-query');
     return findExactSymbolRow(v1Payload, normalizedSymbol);
+  };
+
+  // Fast path: jump straight to the tier already proven to work for this account.
+  if (rememberedTier === 'v2-query') {
+    const hit = await queryFallbackV2();
+    if (hit) return hit.record;
+    workingTierByAccount.delete(tierKey);
+  } else if (rememberedTier === 'v1-query') {
+    try {
+      return await queryFallbackV1();
+    } catch (error: unknown) {
+      if (signal?.aborted) throw error;
+      workingTierByAccount.delete(tierKey);
+    }
   }
 
-  throw Object.assign(new Error(`HTTP Error: ${fallbackResponse.status}`), {
-    status: fallbackResponse.status,
-  });
+  // Tier 1: Query `/api/v2/instruments/{symbol}/specification`.
+  const tier1 = await queryDirectV2();
+  if (tier1) return tier1.record;
+
+  // Tier 2: Query `/api/v2/instruments?symbol=...&include=specification`.
+  const tier2 = await queryFallbackV2();
+  if (tier2) return tier2.record;
+
+  // Tier 3: Fall back to default (v1) `/instruments` route.
+  return queryFallbackV1();
 };

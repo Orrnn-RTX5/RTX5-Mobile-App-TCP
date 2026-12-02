@@ -3,9 +3,10 @@
 //
 // It checks two things:
 // 1. hasAuthenticatedAccountSession gives the right true/false answer.
-// 2. The Settings and Accounts screens really use that function to show or
-// hide the "Connected" badge. This second test reads the SOURCE CODE of
-// the screens as plain text and searches it for the expected lines.
+// 2. The Settings screen gates its connected account UI behind that function,
+// and neither Settings nor Accounts renders a connected dot or "Connected" label.
+// This second test reads the SOURCE CODE of the screens as plain text and
+// searches it for the expected lines.
 // ============================================================================
 //
 // Node's checking tool.
@@ -84,9 +85,8 @@ test('settings screens gate connected account UI behind authenticated session st
   // Read the source text of the Accounts screen.
   const accountsSource = readSource('src/features/settings/AccountsScreen.tsx');
 
-  // Both files must call the function with these exact two inputs.
+  // Settings must call the function with these exact two inputs.
   assert.match(settingsSource, /hasAuthenticatedAccountSession\(isLoggedIn, accountDetails\)/);
-  assert.match(accountsSource, /hasAuthenticatedAccountSession\(isLoggedIn, accountDetails\)/);
 
   // Cut out the part of the Settings screen that draws the account profile header:
   // from "{isAccountConnected ? (" up to the divider below it inside Card 1.
@@ -116,21 +116,27 @@ test('settings screens gate connected account UI behind authenticated session st
   // The block must end with ") : null}", which means: draw nothing when not connected.
   assert.match(settingsCardBlock, /\) : null\}/);
 
-  // Cut out the "Connected" badge part of the Accounts screen:
-  // from "{hasConnectedAccount ? (" to the first closing </View>.
-  const accountsBadgeStart = accountsSource.indexOf('{hasConnectedAccount ? (');
-  const accountsBadgeEnd = accountsSource.indexOf('</View>', accountsBadgeStart);
-  const accountsBadgeBlock = accountsSource.slice(accountsBadgeStart, accountsBadgeEnd + '</View>'.length);
+  // Cut out the active card top row of the Accounts screen:
+  // from "<View style={styles.activeTopRow}>" to "{/* Balance".
+  const accountsTopStart = accountsSource.indexOf('<View style={styles.activeTopRow}>');
+  const accountsTopEnd = accountsSource.indexOf('{/* Balance', accountsTopStart);
+  const accountsTopBlock = accountsSource.slice(accountsTopStart, accountsTopEnd);
 
-  // That starting text must exist.
-  assert.notEqual(accountsBadgeStart, -1);
+  // Both boundary markers must exist.
+  assert.notEqual(accountsTopStart, -1);
+  assert.notEqual(accountsTopEnd, -1);
 
-  // The badge must use the connectedBadge style,
-  assert.match(accountsBadgeBlock, /styles\.connectedBadge/);
+  // The active card header must still show the account name and broker name,
+  assert.match(accountsTopBlock, /\{displayName\}/);
+  assert.match(accountsTopBlock, /\{displayBrokerName\}/);
 
-  // the small dot style,
-  assert.match(accountsBadgeBlock, /styles\.connectedDot/);
-
-  // and must not show the word "Connected" as text.
-  assert.doesNotMatch(accountsBadgeBlock, /styles\.connectedLabel|t\('Connected'\)/);
+  // and must not show the connected badge, green dot, or "Connected" text.
+  assert.doesNotMatch(
+    accountsTopBlock,
+    /styles\.connectedBadge|styles\.connectedDot|styles\.connectedLabel|styles\.badgesRow|t\('Connected'\)/,
+  );
+  assert.doesNotMatch(
+    accountsSource,
+    /styles\.connectedBadge|styles\.connectedDot|styles\.connectedLabel|t\('Connected'\)/,
+  );
 });

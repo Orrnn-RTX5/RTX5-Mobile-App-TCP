@@ -211,38 +211,55 @@ async function launch() {
   });
 
   // Pre-fetches the JS bundles locally from Metro so the first phone scan loads fast instead of timing out over tunnel.
-  const prepareAndroidBundle = async (manifest, quiet = false) => {
+  const prepareBundles = async (manifest, quiet = false) => {
     if (!manifest.launchAsset?.url) return;
+    const baseBundleUrl = new URL(manifest.launchAsset.url, `http://127.0.0.1:${startOptions.port}`);
+    baseBundleUrl.protocol = 'http:';
+    baseBundleUrl.host = `127.0.0.1:${startOptions.port}`;
+
+    const warmPlatform = async (platform) => {
+      const targetUrl = new URL(baseBundleUrl.toString());
+      targetUrl.searchParams.set('platform', platform);
+      const response = await fetch(targetUrl, { signal: AbortSignal.timeout(180000) });
+      if (!response.ok) throw new Error(`${platform} bundle failed (${response.status}).`);
+      if (response.body) {
+        for await (const chunk of response.body) { /* drain without retaining the bundle */ }
+      }
+
+      // If lazy bundling is enabled, also warm Expo Router's main entry chunk so navigation loads right away.
+      if (targetUrl.searchParams.get('lazy') === 'true') {
+        const qualifiedUrl = new URL(targetUrl.toString());
+        qualifiedUrl.pathname = '/node_modules/expo-router/build/qualified-entry.bundle';
+        qualifiedUrl.searchParams.set('modulesOnly', 'true');
+        qualifiedUrl.searchParams.set('runModule', 'false');
+        const qualifiedRes = await fetch(qualifiedUrl, { signal: AbortSignal.timeout(180000) }).catch(() => null);
+        if (qualifiedRes?.ok && qualifiedRes.body) {
+          for await (const chunk of qualifiedRes.body) { /* drain lazy chunk */ }
+        }
+      }
+    };
+
+    const warmBothPlatforms = connection.hostType === 'tunnel' || connection.hostType === 'lan';
+    // When running in tunnel/LAN without a USB Android device attached, warm iOS first so
+    // an iPhone scanning the QR does not stall behind a cold Android compile; shared modules
+    // stay cached in Metro so the second platform finishes in a few seconds right afterward.
+    const platforms = warmBothPlatforms
+      ? (usbDeviceAvailable ? ['android', 'ios'] : ['ios', 'android'])
+      : ['android'];
+
     if (!quiet) {
-      console.log('\nPreparing the Android app before showing the QR...');
-    }
-    const bundleUrl = new URL(manifest.launchAsset.url, `http://127.0.0.1:${startOptions.port}`);
-    bundleUrl.protocol = 'http:';
-    bundleUrl.host = `127.0.0.1:${startOptions.port}`;
-    const response = await fetch(bundleUrl, { signal: AbortSignal.timeout(180000) });
-    if (!response.ok) throw new Error(`Android bundle failed (${response.status}).`);
-    for await (const chunk of response.body) { /* drain without retaining the bundle */ }
-
-    // If lazy bundling is enabled, also warm Expo Router's main entry chunk so navigation loads right away.
-    if (bundleUrl.searchParams.get('lazy') === 'true') {
-      const qualifiedUrl = new URL(bundleUrl.toString());
-      qualifiedUrl.pathname = '/node_modules/expo-router/build/qualified-entry.bundle';
-      qualifiedUrl.searchParams.set('modulesOnly', 'true');
-      qualifiedUrl.searchParams.set('runModule', 'false');
-      const qualifiedRes = await fetch(qualifiedUrl, { signal: AbortSignal.timeout(180000) }).catch(() => null);
-      if (qualifiedRes?.ok && qualifiedRes.body) {
-        for await (const chunk of qualifiedRes.body) { /* drain lazy chunk */ }
-      }
+      console.log(`\nPreparing the ${platforms.join(' & ')} bundle cache before showing the QR...`);
+    } else if (warmBothPlatforms) {
+      console.log(`\n[expo:start] Warming Metro bundle cache (${platforms.join(' -> ')})...`);
     }
 
-    // In LAN/tunnel modes an iPhone may scan the QR too, so pre-warm the iOS bundle in the background as well.
-    if (connection.hostType === 'tunnel' || connection.hostType === 'lan') {
-      const iosBundleUrl = new URL(bundleUrl.toString());
-      iosBundleUrl.searchParams.set('platform', 'ios');
-      const iosRes = await fetch(iosBundleUrl, { signal: AbortSignal.timeout(180000) }).catch(() => null);
-      if (iosRes?.ok && iosRes.body) {
-        for await (const chunk of iosRes.body) { /* drain prewarmed iOS bundle */ }
-      }
+    await warmPlatform(platforms[0]);
+    for (let index = 1; index < platforms.length; index += 1) {
+      await warmPlatform(platforms[index]).catch(() => null);
+    }
+
+    if (quiet && warmBothPlatforms) {
+      console.log('[expo:start] Metro bundles are cached and ready for iOS & Android.');
     }
   };
 
@@ -265,11 +282,11 @@ async function launch() {
         projectRoot,
         sdkVersion: `exposdk:${sdkVersion}`,
         readManifest: readMetroManifest,
-        prepare: shouldPrewarmBundleOnHost ? (manifest) => prepareAndroidBundle(manifest, false) : undefined,
+        prepare: shouldPrewarmBundleOnHost ? (manifest) => prepareBundles(manifest, false) : undefined,
       });
     });
   } else {
-    // In interactive terminals Expo prints its own QR, so we still pre-warm silently without printing a duplicate QR.
+    // In interactive terminals Expo prints its own QR, so we still pre-warm without printing a duplicate QR.
     stopQrWatcher = watchStartupQr({
       port: startOptions.port,
       hostType: connection.hostType,
@@ -277,7 +294,7 @@ async function launch() {
       projectRoot,
       sdkVersion: `exposdk:${sdkVersion}`,
       readManifest: readMetroManifest,
-      prepare: shouldPrewarmBundleOnHost ? (manifest) => prepareAndroidBundle(manifest, true) : undefined,
+      prepare: shouldPrewarmBundleOnHost ? (manifest) => prepareBundles(manifest, true) : undefined,
       print: () => {},
     });
   }

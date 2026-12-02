@@ -498,6 +498,11 @@ function bindPreviewVisibleLogicalRangeClamp() {
       if (!clampPreviewVisibleLogicalRangeToLiveEdge(range)) {
         publishPreviewVisibleCandleCount(range);
       }
+      if (typeof refreshPreviewPriceScaleBadge === 'function') {
+        refreshPreviewPriceScaleBadge();
+      } else if (typeof renderPreviewLivePriceBadge === 'function') {
+        renderPreviewLivePriceBadge();
+      }
     });
   } catch (_error) {}
 }

@@ -81,3 +81,108 @@ export const resolveFallbackTickSize = (ticks: TickPoint[], priceDecimals: numbe
 
   return Number.isFinite(minDiff) ? Math.max(fallbackPoint, minDiff) : fallbackPoint;
 };
+
+// Standard MT5 / TradingView price-scale step multipliers (1, 2, 2.5, 5 × 10^n).
+const NICE_STEP_MULTIPLIERS = [1, 2, 2.5, 5, 10] as const;
+
+// Rounds a raw price interval up to the next clean decimal scale step (1 / 2 / 2.5 / 5 × 10^n).
+export const resolveNicePriceStep = (rawStep: number, minStep: number): number => {
+  const safeMin = Number.isFinite(minStep) && minStep > 0 ? minStep : 0.00001;
+  const target = Math.max(Number.isFinite(rawStep) ? rawStep : 0, safeMin);
+  const exponent = Math.floor(Math.log10(target));
+  const magnitude = Math.pow(10, exponent);
+  const normalized = target / magnitude;
+
+  for (let i = 0; i < NICE_STEP_MULTIPLIERS.length; i += 1) {
+    if (normalized <= NICE_STEP_MULTIPLIERS[i] + 1e-9) {
+      return Math.max(safeMin, NICE_STEP_MULTIPLIERS[i] * magnitude);
+    }
+  }
+
+  return Math.max(safeMin, 10 * magnitude);
+};
+
+// Computes clean, vertically centered Y-axis bounds across the full visual grid
+// (`bottomGuidePriceLevel` up to `chartMax`) so the live trace fills the canvas
+// cleanly without leaving dead empty bands at the bottom.
+export const resolveTickPriceBounds = (
+  ticks: TickPoint[],
+  priceDecimals: number,
+  labelCount: number,
+  fallbackTickSize: number,
+): { chartMin: number; chartMax: number } => {
+  const safeDecimals = Number.isInteger(priceDecimals) && priceDecimals >= 0 && priceDecimals <= 10
+    ? priceDecimals
+    : 5;
+  const priceIntervals = Math.max(labelCount - 1, 1);
+  const totalVisualIntervals = Math.max(labelCount, 1);
+  const pointSize = Math.pow(10, -safeDecimals);
+
+  if (ticks.length === 0) {
+    return {
+      chartMin: 0,
+      chartMax: roundToDecimals(fallbackTickSize * priceIntervals, safeDecimals),
+    };
+  }
+
+  let minPrice = Number.POSITIVE_INFINITY;
+  let maxPrice = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < ticks.length; i += 1) {
+    const tick = ticks[i];
+    if (tick.bid < minPrice) minPrice = tick.bid;
+    if (tick.ask > maxPrice) maxPrice = tick.ask;
+  }
+
+  const rawSpan = Math.max(0, maxPrice - minPrice);
+  const pricePadding = Math.max(rawSpan * 0.12, fallbackTickSize * 1.2);
+  const paddedSpan = rawSpan + pricePadding * 2;
+  const midPrice = (minPrice + maxPrice) / 2;
+
+  const tryCenteredBounds = (step: number): { chartMin: number; chartMax: number } | null => {
+    const visualSpan = step * totalVisualIntervals;
+    const edgeMargin = step * 0.16;
+    const desiredBottom = midPrice - visualSpan / 2;
+    const candidates = [
+      roundToDecimals(Math.round(desiredBottom / step) * step, safeDecimals),
+      roundToDecimals(Math.floor(desiredBottom / step) * step, safeDecimals),
+      roundToDecimals(Math.ceil(desiredBottom / step) * step, safeDecimals),
+    ].sort((a, b) => Math.abs(a - desiredBottom) - Math.abs(b - desiredBottom));
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const bottom = candidates[i];
+      const top = roundToDecimals(bottom + visualSpan, safeDecimals);
+      if (bottom <= minPrice - edgeMargin + 1e-9 && top >= maxPrice + edgeMargin - 1e-9) {
+        const chartMin = roundToDecimals(bottom + step, safeDecimals);
+        const chartMax = roundToDecimals(chartMin + step * priceIntervals, safeDecimals);
+        if (chartMax > chartMin) {
+          return { chartMin, chartMax };
+        }
+      }
+    }
+
+    return null;
+  };
+
+  let step = resolveNicePriceStep(paddedSpan / totalVisualIntervals, pointSize);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const bounds = tryCenteredBounds(step);
+    if (bounds) {
+      return bounds;
+    }
+    step = resolveNicePriceStep(step * 1.05, pointSize);
+  }
+
+  const fallbackBottom = roundToDecimals(
+    Math.floor((minPrice - step * 0.25) / step) * step,
+    safeDecimals,
+  );
+  const fallbackMin = roundToDecimals(fallbackBottom + step, safeDecimals);
+  const fallbackMax = roundToDecimals(fallbackMin + step * priceIntervals, safeDecimals);
+
+  return {
+    chartMin: fallbackMin,
+    chartMax: fallbackMax > fallbackMin
+      ? fallbackMax
+      : roundToDecimals(fallbackMin + Math.max(pointSize, fallbackTickSize) * priceIntervals, safeDecimals),
+  };
+};

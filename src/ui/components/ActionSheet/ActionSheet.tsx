@@ -926,6 +926,29 @@ export function ActionSheet({
   // Mirrors the latest `activeVisualKey` in a ref for synchronous checks inside controller callbacks.
   const activeVisualKeyRef = useRef(activeVisualKey);
 
+  // Bounded failsafe timer ensuring a standard (non-MT5) exit animation always
+  // clears `closeAnimationRunningRef` and native `pointerEvents` even if iOS drops
+  // or cancels the UIKit completion callback.
+  const standardExitFailsafeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Bounded failsafe watchdog ensuring an imperatively revealed retained host
+  // that React never adopts cannot remain invisibly blocking touches.
+  const retainedAdoptionWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearStandardExitFailsafeTimer = useCallback(() => {
+    if (standardExitFailsafeTimerRef.current !== null) {
+      clearTimeout(standardExitFailsafeTimerRef.current);
+      standardExitFailsafeTimerRef.current = null;
+    }
+  }, []);
+
+  const clearRetainedAdoptionWatchdog = useCallback(() => {
+    if (retainedAdoptionWatchdogRef.current !== null) {
+      clearTimeout(retainedAdoptionWatchdogRef.current);
+      retainedAdoptionWatchdogRef.current = null;
+    }
+  }, []);
+
   // True when `retainedActionSheetVisualController` has already started the MT5 slide animation for the current `activeVisualKey`.
   const retainedMt5RevealInFlight =
     activeEntryMotion === 'mt5Slide' &&
@@ -1049,6 +1072,8 @@ export function ActionSheet({
     mt5DismissCompletedRef.current = false;
     closeAnimationRunningRef.current = !visible && !mt5DismissAlreadyCompleted;
     if (visible) {
+      clearStandardExitFailsafeTimer();
+      clearRetainedAdoptionWatchdog();
       if (shouldPrepareParkedMt5Open) {
         // A preceding close hid the whole native host. Keep that parent parked
         // while the child receives its hidden entry pose, then reuse the
@@ -1254,6 +1279,17 @@ export function ActionSheet({
       // retained host can keep the outgoing Drawing/More visual key, forcing
       // the next symbol press through the slower React fallback.
       refreshHiddenConfig((revision) => revision + 1);
+    } else {
+      // Standard (non-MT5) close: release native touch interception immediately so
+      // underlying screens and ScrollViews stay interactive during exit fade/slide
+      // and can never wedge behind a stale Fabric `nativeProps_DEPRECATED` entry.
+      overlayLayerRef.current?.setNativeProps({
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+        pointerEvents: 'none',
+      });
+      sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
+      hostHiddenImperativelyRef.current = true;
     }
 
     prevVisibleRef.current = visible;
@@ -1263,6 +1299,8 @@ export function ActionSheet({
     activeMt5SlideMotionProfile,
     activeImmediateHostHideOnClose,
     activeVisualKey,
+    clearRetainedAdoptionWatchdog,
+    clearStandardExitFailsafeTimer,
     overlayOpacity,
     refreshHiddenConfig,
     resolveMt5EntryTranslateY,
@@ -1447,6 +1485,44 @@ export function ActionSheet({
     // Tools. Leaving a previous close flag set lets the next React render hide
     // the accepted menu again before its visibility is adopted.
     hostHiddenImperativelyRef.current = !interactive;
+    clearStandardExitFailsafeTimer();
+    clearRetainedAdoptionWatchdog();
+    if (interactive && retainedSnapshot.mode === 'committed' && !reactVisibleRef.current) {
+      // Failsafe: if an imperative retained reveal is never adopted by React
+      // (e.g. navigation or interrupted gesture dropped the store update), auto-hide
+      // the full-screen overlay so it cannot permanently block iOS touches/scrolling.
+      const revealedRevision = retainedSnapshot.revision;
+      retainedAdoptionWatchdogRef.current = setTimeout(() => {
+        retainedAdoptionWatchdogRef.current = null;
+        if (
+          !reactVisibleRef.current
+          && retainedVisualOwnerRef.current?.revision === revealedRevision
+        ) {
+          retainedVisualOwnerRef.current = null;
+          cancelRetainedActionSheetPreview();
+          overlayOpacity.stopAnimation();
+          sheetTranslateY.stopAnimation();
+          overlayOpacity.setValue(0);
+          sheetTranslateY.setValue(resolveMt5EntryTranslateY());
+          writeMt5ActionSheetValuesOnUI(
+            mt5HostOpacity,
+            mt5OverlayOpacity,
+            mt5SheetTranslateY,
+            0,
+            resolveMt5EntryTranslateY(),
+          );
+          overlayLayerRef.current?.setNativeProps({
+            style: { opacity: 0 },
+            accessibilityElementsHidden: true,
+            importantForAccessibility: 'no-hide-descendants',
+            pointerEvents: 'none',
+          });
+          setVisibilityBarrierNow(false);
+          sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
+          hostHiddenImperativelyRef.current = true;
+        }
+      }, 1200);
+    }
     if (wantsVisible && activeEntryMotion === 'mt5Slide') {
       // The parent is now ready while the child is still guarded. Release the
       // guard and start both animations atomically on the UI runtime.
@@ -1466,6 +1542,8 @@ export function ActionSheet({
   }, [
     activeEntryMotion,
     activeMt5SlideMotionProfile,
+    clearRetainedAdoptionWatchdog,
+    clearStandardExitFailsafeTimer,
     mt5HostOpacity,
     mt5OverlayOpacity,
     mt5SheetTranslateY,
@@ -1486,6 +1564,7 @@ export function ActionSheet({
     reactVisibleRef.current = visible;
     activeVisualKeyRef.current = activeVisualKey;
     if (visible && activeVisualKey) {
+      clearRetainedAdoptionWatchdog();
       if (acknowledgeRetainedActionSheetVisible(activeVisualKey)) {
         // React now owns the visible state; a later unrelated controller hide
         // must not make this already-open sheet non-interactive.
@@ -2090,7 +2169,43 @@ export function ActionSheet({
     if (shouldClose) onClose();
   }, [mt5HostOpacity, mt5OverlayOpacity, mt5SheetTranslateY, onClose, overlayOpacity, resolveMt5EntryTranslateY, setVisibilityBarrierNow, sheetTranslateY]);
 
-  useEffect(() => registerInteractionLifecycleHandler(resetActionSheetForLifecycle), [resetActionSheetForLifecycle]);
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    clearStandardExitFailsafeTimer();
+    clearRetainedAdoptionWatchdog();
+    if (phase === 'suspend') {
+      resetActionSheetForLifecycle(phase);
+      return;
+    }
+
+    // On foreground resume, if no sheet is logically open or exiting, re-assert
+    // hidden native `pointerEvents` so stale Fabric `nativeProps_DEPRECATED` can
+    // never leave an invisible zIndex: 9999 touch blocker over the screen.
+    if (
+      !reactVisibleRef.current
+      && retainedVisualOwnerRef.current === null
+      && !closeAnimationRunningRef.current
+    ) {
+      overlayLayerRef.current?.setNativeProps({
+        style: { opacity: 0 },
+        accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants',
+        pointerEvents: 'none',
+      });
+      setVisibilityBarrierNow(false);
+      sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
+      hostHiddenImperativelyRef.current = true;
+    }
+  }), [
+    clearRetainedAdoptionWatchdog,
+    clearStandardExitFailsafeTimer,
+    resetActionSheetForLifecycle,
+    setVisibilityBarrierNow,
+  ]);
+
+  useEffect(() => () => {
+    clearStandardExitFailsafeTimer();
+    clearRetainedAdoptionWatchdog();
+  }, [clearRetainedAdoptionWatchdog, clearStandardExitFailsafeTimer]);
 
   // Updates `currentOverlayHeight` and ratchets `measuredHeight` upward when the outer overlay View measures its layout.
   const handleOverlayLayout = useCallback((event: { nativeEvent: { layout: { height: number } } }) => {
@@ -2302,32 +2417,70 @@ export function ActionSheet({
       }
 
       if (!closeAnimationRunningRef.current) {
+        clearStandardExitFailsafeTimer();
         overlayOpacity.stopAnimation();
         sheetTranslateY.stopAnimation();
         overlayOpacity.setValue(0);
         sheetTranslateY.setValue(80);
+        overlayLayerRef.current?.setNativeProps({
+          style: { opacity: 0 },
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants',
+          pointerEvents: 'none',
+        });
+        sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
         setVisibilityBarrierNow(false);
+        hostHiddenImperativelyRef.current = true;
 
         return;
       }
 
       // Non-MT5 sheets keep their existing compact close animation. Quotes and
       // other MT5-style sheets returned through the direct-hide branch above.
+      let finalized = false;
+      const finalizeStandardExit = () => {
+        if (finalized) {
+          return;
+        }
+        finalized = true;
+        clearStandardExitFailsafeTimer();
+        if (prevVisibleRef.current || reactVisibleRef.current) {
+          return;
+        }
+        closeAnimationRunningRef.current = false;
+        overlayOpacity.stopAnimation();
+        sheetTranslateY.stopAnimation();
+        overlayOpacity.setValue(0);
+        sheetTranslateY.setValue(80);
+        overlayLayerRef.current?.setNativeProps({
+          style: { opacity: 0 },
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants',
+          pointerEvents: 'none',
+        });
+        sheetBodyRef.current?.setNativeProps({ pointerEvents: 'none' });
+        setVisibilityBarrierNow(false);
+        hostHiddenImperativelyRef.current = true;
+        setMounted(ACTION_SHEET_KEEP_HOST_MOUNTED);
+        setKeyboardHeight(0);
+
+        // Render the latest hidden preload only after the outgoing sheet is
+        // fully transparent, ready for the next press without a close flash.
+        refreshHiddenConfig((revision) => revision + 1);
+      };
+
+      clearStandardExitFailsafeTimer();
+      standardExitFailsafeTimerRef.current = setTimeout(finalizeStandardExit, 360);
+
       startActionSheetExitAnimation({
         instantOpen: activeInstantOpen,
         overlayOpacity,
         sheetTranslateY,
-        onComplete: ({ finished }) => {
-        if (finished && !prevVisibleRef.current) {
-          closeAnimationRunningRef.current = false;
-          setVisibilityBarrierNow(false);
-          setMounted(ACTION_SHEET_KEEP_HOST_MOUNTED);
-          setKeyboardHeight(0);
-
-          // Render the latest hidden preload only after the outgoing sheet is
-          // fully transparent, ready for the next press without a close flash.
-          refreshHiddenConfig((revision) => revision + 1);
-        }
+        onComplete: () => {
+          // Always finalize when still closed — even if iOS cancelled or interrupted
+          // the native exit animation (`finished === false`) — so the `zIndex: 9999`
+          // overlay can never stay stuck capturing touches invisibly.
+          finalizeStandardExit();
         },
       });
 
@@ -2377,6 +2530,7 @@ export function ActionSheet({
     activeInstantOpen,
     activeVisualKey,
     applyRetainedVisualSnapshot,
+    clearStandardExitFailsafeTimer,
     hideMt5ActionSheetNow,
     mounted,
     openRevision,

@@ -6,7 +6,8 @@
 //
 // What the user sees and can do (top to bottom):
 // - "Account Summary" with the balance. Tapping it opens or closes a details grid: account id,
-//   deposit, closed P/L and commission. On iPhone the chosen date range is the summary line
+//   deposit, closed P/L and commission on Android (iPhone omits closed P/L and lists account id,
+//   deposit and commission). On iPhone the chosen date range is the summary line
 //   under those details. On Android the grid still includes Range, and tapping it opens the filter.
 // - A controls card: a Sort button, four tabs (Orders, Positions, Deals, Deals & Orders) and a
 //   clock button that opens the date filter. Under them, small pills: Range, Win Rate (or Filled
@@ -83,7 +84,7 @@ import {
   resolveClosedPositionNetProfit,
   resolveDealBalanceOperation,
 } from './historyMoney';
-import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS } from '../../ui/theme/index';
+import { spacing, FONT_SIZE, FONT_WEIGHT, LETTER_SPACING, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS, TYPE } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { GDark, GLight, ThemeColors } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
@@ -145,7 +146,7 @@ const TABS: Tab[] = ['Orders', 'Positions', 'Deals', 'Deals & Orders'];
 // The iPhone look of this screen. Three things change, and Android keeps everything as it is:
 // - No card surfaces: the balance card, the controls card and the rows are drawn straight on the
 //   app background, with no lines between the rows.
-// - The account details (Account ID, Deposit, Closed P/L, Commission) are a plain vertical list, one item
+// - The account details (Account ID, Deposit, Commission — without Closed P/L) are a plain vertical list, one item
 //   per line like the account rows of the Trade screen, instead of a two-column grid.
 // - One icon sits on the right of the "History" title: the History filter. Sort By is the "..."
 //   on the list band. That sheet also offers Orders, Positions and Deals, and choosing one shows
@@ -206,9 +207,9 @@ const SUMMARY_DETAILS_OVERSCROLL_BLEED = 96;
 
 // Frame-0 height estimate for the iOS sticky Account Summary + Balance overlay
 // (iPhone: the Account Summary title is hidden, and the balance row starts 4px under the
-// header, the same as Trade. `summaryBlock` marginTop 4 + balance line 42 + paddingBottom 10 = 56.)
+// header, the same as Trade. `summaryBlock` marginTop 4 + minHeight 22 + paddingBottom 5 = 31.)
 // Refined immediately by `onLayout`.
-const HISTORY_IOS_STICKY_HERO_DEFAULT_HEIGHT = 56;
+const HISTORY_IOS_STICKY_HERO_DEFAULT_HEIGHT = 31;
 
 // A small memory of times already turned into text, so long lists do not format the same time
 // again and again. It is emptied when it reaches this size so it cannot grow forever.
@@ -753,10 +754,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     actions: [
       ...(HISTORY_IOS_PLAIN
         ? HISTORY_IOS_TABS.map((option) => ({
-            label: t(option),
-            selected: option === tab,
-            onPress: () => startTransition(() => setTab(option)),
-          }))
+          label: t(option),
+          selected: option === tab,
+          onPress: () => startTransition(() => setTab(option)),
+        }))
         : []),
       ...SORT_OPTIONS.map((option) => ({
         label: t(option),
@@ -943,9 +944,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     useShallow((s): RetainedRecentlyClosedState => (
       isScreenFocused
         ? {
-            recentlyClosedPositions: s.recentlyClosedPositions,
-            recentlyClosedDeals: s.recentlyClosedDeals,
-          }
+          recentlyClosedPositions: s.recentlyClosedPositions,
+          recentlyClosedDeals: s.recentlyClosedDeals,
+        }
         : retainedRecentlyClosedRef.current as RetainedRecentlyClosedState
     )),
   );
@@ -1244,8 +1245,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             accessibilityState={{ expanded: historySummaryDetailsVisible }}
             style={styles.summaryTop}
           >
-            {/* "Balance" label on the left. */}
-            <Text style={[styles.summaryLabel, { color: HISTORY_IOS_PLAIN ? listT.text : listT.textMuted }]}>{t('Balance')}</Text>
+            {/* "Balance" label on the left (with trailing colon on iOS to match TradeIosLayout). */}
+            <Text style={[styles.summaryLabel, { color: HISTORY_IOS_PLAIN ? listT.text : listT.textMuted }]}>
+              {HISTORY_IOS_PLAIN ? `${t('Balance')}:` : t('Balance')}
+            </Text>
 
             {/* Balance amount and currency on the right. The amount shrinks to fit; "--" when
                 unknown. */}
@@ -1351,12 +1354,12 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           canCancelContentTouches={Platform.OS === 'ios'}
           {...(Platform.OS === 'ios'
             ? {
-                bounces: true,
-                alwaysBounceVertical: true,
-                automaticallyAdjustContentInsets: false,
-                contentInsetAdjustmentBehavior: 'never' as const,
-                automaticallyAdjustsScrollIndicatorInsets: false,
-              }
+              bounces: true,
+              alwaysBounceVertical: true,
+              automaticallyAdjustContentInsets: false,
+              contentInsetAdjustmentBehavior: 'never' as const,
+              automaticallyAdjustsScrollIndicatorInsets: false,
+            }
             : undefined)}
           style={styles.list}
           key={tab}
@@ -1535,7 +1538,6 @@ const HistoryListHeader = memo(function HistoryListHeader({
           t={t}
           accountLogin={accountLoginStr}
           deposit={deposit}
-          closedPnl={totalClosedPnl}
           closedCommission={closedCommission}
         />
       ) : null}
@@ -1606,52 +1608,52 @@ const HistoryListHeader = memo(function HistoryListHeader({
             the date filter is the clock on the right of the "History" title
             (HistoryIosHeaderActions.tsx), and Sort By is the "..." on the list band. */}
         {HISTORY_IOS_PLAIN ? null : (
-        <View style={styles.topControlsRow}>
-          {/* Sort button (up/down arrows). On iOS fire on release so vertical drags never misfire. */}
-          <FastPressable
-            style={styles.iconButton}
-            onPress={openHistorySortSheet}
-            accessibilityRole="button"
-            accessibilityLabel={t('Sort By')}
-            latencyLabel="history.sort.open"
-            activateOnPressIn={Platform.OS !== 'ios'}
-            unstable_pressDelay={0}
-          >
-            <Ionicons name='swap-vertical-outline' size={20} color={listT.text} />
-          </FastPressable>
+          <View style={styles.topControlsRow}>
+            {/* Sort button (up/down arrows). On iOS fire on release so vertical drags never misfire. */}
+            <FastPressable
+              style={styles.iconButton}
+              onPress={openHistorySortSheet}
+              accessibilityRole="button"
+              accessibilityLabel={t('Sort By')}
+              latencyLabel="history.sort.open"
+              activateOnPressIn={Platform.OS !== 'ios'}
+              unstable_pressDelay={0}
+            >
+              <Ionicons name='swap-vertical-outline' size={20} color={listT.text} />
+            </FastPressable>
 
-          {/* The tab switch. "Deals & Orders" is a bit wider for its longer name. Switching
+            {/* The tab switch. "Deals & Orders" is a bit wider for its longer name. Switching
               tabs is a low-priority update so the tap stays smooth. */}
-          <View style={styles.segment}>
-            {TABS.map((item) => (
-              <FastPressable
-                key={item}
-                style={[
-                  styles.segmentButton,
-                  item === 'Deals & Orders' && styles.segmentButtonWide,
-                  tab === item && styles.segmentButtonActive,
-                ]}
-                onPress={() => onSelectTab(item)}
-                latencyLabel={`history.tab.${item}`}
-              >
-                {/* Tab name; it shrinks a little to fit on one line. */}
-                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[styles.segmentText, { color: tab === item ? listT.text : listT.textMuted }]}>{t(item)}</Text>
-              </FastPressable>
-            ))}
-          </View>
+            <View style={styles.segment}>
+              {TABS.map((item) => (
+                <FastPressable
+                  key={item}
+                  style={[
+                    styles.segmentButton,
+                    item === 'Deals & Orders' && styles.segmentButtonWide,
+                    tab === item && styles.segmentButtonActive,
+                  ]}
+                  onPress={() => onSelectTab(item)}
+                  latencyLabel={`history.tab.${item}`}
+                >
+                  {/* Tab name; it shrinks a little to fit on one line. */}
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[styles.segmentText, { color: tab === item ? listT.text : listT.textMuted }]}>{t(item)}</Text>
+                </FastPressable>
+              ))}
+            </View>
 
-          {/* Clock button that opens the date filter. Gated on iOS so vertical list scrolling never misfires. */}
-          <FastPressable
-            style={styles.iconButton}
-            onPress={openHistoryFilter}
-            activateOnPressIn={Platform.OS !== 'ios'}
-            activateOnTouchStart={Platform.OS !== 'ios'}
-            unstable_pressDelay={0}
-            latencyLabel="history.range.open"
-          >
-            <Ionicons name='time-outline' size={20} color={listT.text} />
-          </FastPressable>
-        </View>
+            {/* Clock button that opens the date filter. Gated on iOS so vertical list scrolling never misfires. */}
+            <FastPressable
+              style={styles.iconButton}
+              onPress={openHistoryFilter}
+              activateOnPressIn={Platform.OS !== 'ios'}
+              activateOnTouchStart={Platform.OS !== 'ios'}
+              unstable_pressDelay={0}
+              latencyLabel="history.range.open"
+            >
+              <Ionicons name='time-outline' size={20} color={listT.text} />
+            </FastPressable>
+          </View>
         )}
 
         {/* Summary lines, name on the left and value on the right, like the Trade account rows.
@@ -1718,12 +1720,12 @@ const HistoryListHeader = memo(function HistoryListHeader({
           </FastPressable>
         </View>
       ) : (
-      <View style={[styles.sectionHeader, { borderBottomColor: listT.border }]}>
-        <View>
-          <Text style={[styles.sectionTitle, { color: listT.text }]}>{t('Trade Records')}</Text>
-          <Text style={[styles.sectionMeta, { color: listT.textMuted }]}>{dataLength} {t('records')}</Text>
+        <View style={[styles.sectionHeader, { borderBottomColor: listT.border }]}>
+          <View>
+            <Text style={[styles.sectionTitle, { color: listT.text }]}>{t('Trade Records')}</Text>
+            <Text style={[styles.sectionMeta, { color: listT.textMuted }]}>{dataLength} {t('records')}</Text>
+          </View>
         </View>
-      </View>
       )}
     </>
   );
@@ -2351,12 +2353,12 @@ const rStyles = StyleSheet.create({
   cardShadowDark: Platform.OS === 'ios'
     ? {}
     : {
-        shadowColor: '#000000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.08,
-        shadowRadius: 16,
-        elevation: 4,
-      },
+      shadowColor: '#000000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.08,
+      shadowRadius: 16,
+      elevation: 4,
+    },
 
   cornerId: { position: 'absolute', top: 4, left: 8, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], letterSpacing: 0 },
   rowBody: { width: '100%' },
@@ -2615,9 +2617,9 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
 
-    // Inside the balance card: label on the left, amount and currency on the right.
-    summaryTop: { minHeight: 64, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'transparent', gap: 12 },
-    summaryLabel: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0, textTransform: 'uppercase', marginTop: 1 },
+    // Inside the balance card: label on the left, amount and currency on the right (matches TradeScreen hero KPI scale).
+    summaryTop: { minHeight: 56, paddingHorizontal: 12, paddingVertical: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'transparent', gap: 12 },
+    summaryLabel: { ...TYPE.overline, marginTop: 1 },
     summaryBalanceInline: {
       flex: 1,
       minWidth: 0,
@@ -2627,8 +2629,8 @@ function createHistoryStyles(T: ThemeColors, isDark: boolean) {
       gap: 4,
     },
 
-    summaryBalanceValue: { minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE.displayLg, fontWeight: FONT_WEIGHT.bold, letterSpacing: -0.6, lineHeight: 42, fontVariant: ['tabular-nums'] },
-    balanceQuickCurrency: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium, flexShrink: 0 },
+    summaryBalanceValue: { minWidth: 0, flexShrink: 1, ...TYPE.kpi, textAlign: 'right' },
+    balanceQuickCurrency: { fontSize: FONT_SIZE.md, lineHeight: LINE_HEIGHT.md, fontWeight: FONT_WEIGHT.medium, ...TEXT_METRICS, flexShrink: 0 },
 
     /** Applied to the pinned balance card only while the details grid is expanded.
      *  It squares off the bottom edge and recolors it to the old in-card divider, so
@@ -2735,45 +2737,43 @@ function withHistoryIosPlainSurfaces(styles: ReturnType<typeof createHistoryStyl
   const noSurface = { backgroundColor: 'transparent', borderRadius: 0, borderWidth: 0 } as const;
   const plain = {
     ...styles,
-    // Same 4px start as the Trade account rows. The shared card keeps its own top margin.
+    // Same 4px start and 22px row height + 5px gap as TradeIosLayout's Balance row.
     summaryBlock: { ...StyleSheet.flatten(styles.summaryBlock), ...noSurface, marginTop: 4 },
     summaryTop: {
       ...StyleSheet.flatten(styles.summaryTop),
-      minHeight: 0,
-      paddingTop: 6,
-      paddingBottom: 8,
+      minHeight: 22,
+      paddingVertical: 0,
+      paddingTop: 0,
+      paddingBottom: 5,
     },
 
-    // Institutional iOS Balance header: crisp title-case SF Pro label paired with a refined
-    // 20pt Semibold tabular balance figure and subordinate currency code (replaces Android's
-    // 11pt uppercase card eyebrow + 36pt bold hero).
+    // Exact parity with TradeIosLayout's Balance row (15pt Regular label + 15pt Regular tabular
+    // value, matching Account ID / Deposit / Commission / Range / Trades / Net P/L directly below).
     summaryLabel: {
       ...StyleSheet.flatten(styles.summaryLabel),
       fontSize: FONT_SIZE.lg,
       lineHeight: LINE_HEIGHT.lg,
-      fontWeight: FONT_WEIGHT.semibold,
-      letterSpacing: LETTER_SPACING.title,
+      fontWeight: FONT_WEIGHT.regular,
+      letterSpacing: LETTER_SPACING.normal,
       textTransform: 'none',
       marginTop: 0,
     },
     summaryBalanceInline: {
       ...StyleSheet.flatten(styles.summaryBalanceInline),
-      gap: 5,
+      alignItems: 'center',
+      gap: 4,
     },
     summaryBalanceValue: {
       ...StyleSheet.flatten(styles.summaryBalanceValue),
-      fontSize: FONT_SIZE.heading,
-      lineHeight: LINE_HEIGHT.heading,
-      fontWeight: FONT_WEIGHT.semibold,
-      letterSpacing: LETTER_SPACING.heading,
+      fontSize: FONT_SIZE.lg,
+      lineHeight: LINE_HEIGHT.lg,
+      fontWeight: FONT_WEIGHT.regular,
+      letterSpacing: LETTER_SPACING.normal,
       fontVariant: TABULAR_NUMS,
     },
     balanceQuickCurrency: {
       ...StyleSheet.flatten(styles.balanceQuickCurrency),
-      fontSize: FONT_SIZE.md,
-      lineHeight: LINE_HEIGHT.md,
-      fontWeight: FONT_WEIGHT.medium,
-      letterSpacing: LETTER_SPACING.badge,
+      display: 'none',
     },
 
     // The "Account Summary" title above the Balance row is not shown. It is hidden through its

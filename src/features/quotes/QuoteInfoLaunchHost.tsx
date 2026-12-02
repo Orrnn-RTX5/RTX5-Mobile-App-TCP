@@ -68,13 +68,14 @@ const quoteInfoLaunchTranslateX =
 hostGlobal.__rtx5QuoteInfoLaunchDestination = quoteInfoLaunchDestination;
 hostGlobal.__rtx5QuoteInfoLaunchTranslateX = quoteInfoLaunchTranslateX;
 
-// Turns a destination into the number stored in the shared value: Properties = 1, Market
-// Statistics = 2, none = 0.
+// Turns a destination into the number stored in the shared value:
+// Properties = 1, Market Statistics = 2, Quote Details = 3, none = 0.
 const destinationToIndex = (
   destination: QuoteInfoLaunchDestination | null,
 ) => {
   if (destination === 'properties') return 1;
   if (destination === 'market-statistics') return 2;
+  if (destination === 'details') return 3;
   return 0;
 };
 
@@ -188,6 +189,16 @@ export function QuoteInfoLaunchHost() {
 
   const statisticsAnimatedProps = useAnimatedProps<ViewProps>(() => ({
     pointerEvents: quoteInfoLaunchDestination.value === 2 ? 'auto' : 'none',
+  }));
+
+  // The Quote Details layer is visible, on top and touchable only when the value is 3.
+  const detailsAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: quoteInfoLaunchDestination.value === 3 ? 1 : 0,
+    zIndex: quoteInfoLaunchDestination.value === 3 ? 1 : 0,
+  }));
+
+  const detailsAnimatedProps = useAnimatedProps<ViewProps>(() => ({
+    pointerEvents: quoteInfoLaunchDestination.value === 3 ? 'auto' : 'none',
   }));
 
   // Goes back from the real screen to the Quotes screen. If the navigation stack is not ready yet
@@ -309,6 +320,7 @@ export function QuoteInfoLaunchHost() {
   // live ticks and the larger preview body, which is removed again on hide.
   const propertiesActive = snapshot.visible && snapshot.destination === 'properties';
   const statisticsActive = snapshot.visible && snapshot.destination === 'market-statistics';
+  const detailsActive = snapshot.visible && snapshot.destination === 'details';
 
   // The outer layer covering the whole app. Touch and screen-reader access follow the "visible"
   // flag, and the animated values give the instant UI-thread show/hide.
@@ -330,7 +342,7 @@ export function QuoteInfoLaunchHost() {
       ]}
       testID="quote-info-launch-host"
     >
-      {/* Properties layer with its shell. */}
+      {/* Properties (Contract Specification) layer with its shell. */}
       <Animated.View
         animatedProps={propertiesAnimatedProps}
         pointerEvents={propertiesActive ? 'auto' : 'none'}
@@ -339,8 +351,6 @@ export function QuoteInfoLaunchHost() {
         style={[styles.layer, propertiesAnimatedStyle]}
         testID="quote-info-launch-animated-host"
       >
-        {/* The Properties shell: the prepared symbol, Back closes the launch. The label names the
-            Back tap in the speed measurements. */}
         <QuoteInfoLaunchShell
           active={propertiesActive}
           destination="properties"
@@ -358,13 +368,29 @@ export function QuoteInfoLaunchHost() {
         importantForAccessibility={statisticsActive ? 'auto' : 'no-hide-descendants'}
         style={[styles.layer, statisticsAnimatedStyle]}
       >
-        {/* The Market Statistics shell. */}
         <QuoteInfoLaunchShell
           active={statisticsActive}
           destination="market-statistics"
           symbol={snapshot.symbol}
           onBack={closeLaunch}
           backLatencyLabel="quoteInfo.launch.marketStatistics.back"
+        />
+      </Animated.View>
+
+      {/* Quote Details (Live Quote & Quick Execution Hub) layer with its shell. */}
+      <Animated.View
+        animatedProps={detailsAnimatedProps}
+        pointerEvents={detailsActive ? 'auto' : 'none'}
+        accessibilityElementsHidden={!detailsActive}
+        importantForAccessibility={detailsActive ? 'auto' : 'no-hide-descendants'}
+        style={[styles.layer, detailsAnimatedStyle]}
+      >
+        <QuoteInfoLaunchShell
+          active={detailsActive}
+          destination="details"
+          symbol={snapshot.symbol}
+          onBack={closeLaunch}
+          backLatencyLabel="quoteInfo.launch.details.back"
         />
       </Animated.View>
     </Animated.View>

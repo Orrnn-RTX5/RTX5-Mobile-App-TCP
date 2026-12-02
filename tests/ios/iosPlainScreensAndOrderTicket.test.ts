@@ -168,20 +168,18 @@ test('History screen: iPhone lists the account details vertically; Android keeps
   for (const prop of [
     'accountLogin={accountLoginStr}',
     'deposit={deposit}',
-    'closedPnl={totalClosedPnl}',
     'closedCommission={closedCommission}',
   ]) {
     assert.ok(usage.includes(prop), `missing ${prop}`);
   }
-  assert.doesNotMatch(usage, /onOpenFilter|rangeLabel/);
+  assert.doesNotMatch(usage, /onOpenFilter|rangeLabel|closedPnl/);
 
-  // Every detail has its own line. Range is only the summary line under this list.
-  for (const label of ['Account ID', 'Deposit', 'Closed P/L', 'Commission']) {
+  // Every detail has its own line. Range is only the summary line under this list; Closed P/L is omitted.
+  for (const label of ['Account ID', 'Deposit', 'Commission']) {
     assert.ok(details.includes(`t('${label}')`), `${label} line missing`);
   }
-  assert.doesNotMatch(details, /t\('Symbol'\)|t\('Swap'\)|t\('Range'\)/);
+  assert.doesNotMatch(details, /t\('Symbol'\)|t\('Swap'\)|t\('Range'\)|t\('Closed P\/L'\)/);
   assert.match(details, /value=\{fmt\.int\(deposit\)\}/);
-  assert.match(details, /value=\{fmt\.pnl\(closedPnl\)\}[\s\S]*valueColor=\{closedPnl >= 0 \? T\.up : T\.down\}/);
   assert.doesNotMatch(details, /onPress|FastPressable|onOpenFilter/);
 
   // A plain list: no card and no dividing lines.
@@ -335,21 +333,201 @@ test('Trade & History rows: iPhone uses unified premium SF Pro row typography wi
   assert.match(pending, /PENDING_IOS_TYPOGRAPHY && styles\.orderPriceTextIos/);
 });
 
-test('History screen: iPhone Balance word and amount use refined SF Pro typography; Android keeps its card hero', () => {
+test('History screen: Balance typography matches Trade screen on both iOS and Android', () => {
   const history = readSource('src/features/history/HistoryScreen.tsx');
+  const details = readSource('src/features/history/HistoryIosDetails.tsx');
 
-  // iOS-only surface helper refines Balance label (title-case 15pt Semibold) and figure (20pt Semibold tabular + 13pt currency).
+  // iOS-only surface helper matches TradeIosLayout's Balance row exactly (15pt Regular label + 15pt Regular tabular figure,
+  // trailing colon, hidden separate currency suffix, 22px minHeight and 5px gap into Account ID directly beneath).
   const iosPlainFn = history.slice(history.indexOf('function withHistoryIosPlainSurfaces'));
   assert.match(iosPlainFn, /if \(!HISTORY_IOS_PLAIN\) return styles;/);
-  assert.match(iosPlainFn, /summaryLabel:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*textTransform:\s*'none',/);
-  assert.match(iosPlainFn, /summaryBalanceValue:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.heading,[\s\S]*fontWeight:\s*FONT_WEIGHT\.semibold,[\s\S]*letterSpacing:\s*LETTER_SPACING\.heading,[\s\S]*fontVariant:\s*TABULAR_NUMS,/);
-  assert.match(iosPlainFn, /balanceQuickCurrency:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.md,[\s\S]*fontWeight:\s*FONT_WEIGHT\.medium,/);
+  assert.match(iosPlainFn, /summaryTop:\s*\{[\s\S]*minHeight:\s*22,[\s\S]*paddingVertical:\s*0,[\s\S]*paddingTop:\s*0,[\s\S]*paddingBottom:\s*5,/);
+  assert.match(iosPlainFn, /summaryLabel:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.regular,[\s\S]*textTransform:\s*'none',/);
+  assert.match(iosPlainFn, /summaryBalanceValue:\s*\{[\s\S]*fontSize:\s*FONT_SIZE\.lg,[\s\S]*lineHeight:\s*LINE_HEIGHT\.lg,[\s\S]*fontWeight:\s*FONT_WEIGHT\.regular,[\s\S]*fontVariant:\s*TABULAR_NUMS,/);
+  assert.match(iosPlainFn, /balanceQuickCurrency:\s*\{[\s\S]*display:\s*'none',/);
+  assert.match(details, /list:\s*\{[\s\S]*paddingTop:\s*0,/);
 
-  // Label color is promoted to primary text on iOS only; Android retains muted card eyebrow color.
-  assert.match(history, /style=\{\[styles\.summaryLabel, \{ color: HISTORY_IOS_PLAIN \? listT\.text : listT\.textMuted \}\]\}>\{t\('Balance'\)\}/);
+  // Label uses primary text + trailing colon on iOS to match TradeIosLayout; Android retains muted card overline.
+  assert.match(history, /style=\{\[styles\.summaryLabel, \{ color: HISTORY_IOS_PLAIN \? listT\.text : listT\.textMuted \}\]\}>\s*\{HISTORY_IOS_PLAIN \? `\$\{t\('Balance'\)\}:` : t\('Balance'\)\}\s*<\/Text>/);
 
-  // Android base stylesheet keeps its original uppercase eyebrow and displayLg hero intact.
+  // Android base stylesheet matches TradeScreen's pinned hero card (`TYPE.overline` + `TYPE.kpi`).
   const baseStyles = history.slice(history.indexOf('function createHistoryStyles'), history.indexOf('const DARK_HISTORY_STYLES'));
-  assert.match(baseStyles, /summaryLabel: \{ fontSize: FONT_SIZE\.xs, fontWeight: FONT_WEIGHT\.medium, letterSpacing: 0, textTransform: 'uppercase'/);
-  assert.match(baseStyles, /summaryBalanceValue: \{ minWidth: 0, flexShrink: 1, fontSize: FONT_SIZE\.displayLg, fontWeight: FONT_WEIGHT\.bold/);
+  assert.match(baseStyles, /summaryTop:\s*\{ minHeight: 56,/);
+  assert.match(baseStyles, /summaryLabel:\s*\{ \.\.\.TYPE\.overline,/);
+  assert.match(baseStyles, /summaryBalanceValue:\s*\{ minWidth: 0, flexShrink: 1, \.\.\.TYPE\.kpi, textAlign: 'right' \}/);
+});
+
+test('3-Screen Quote Info Architecture: Quote Details hub, deduplicated Market Statistics, and dedicated Properties screen', () => {
+  const detailsScreen = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
+  const detailsStyles = readSource('src/features/quotes/SymbolDetailsScreen/styles.ts');
+  const statsScreen = readSource('src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx');
+  const statsStyles = readSource('src/features/quotes/MarketStatisticsScreen/styles.ts');
+  const propertiesScreen = readSource('src/features/quotes/SymbolPropertiesScreen/SymbolPropertiesScreen.tsx');
+  const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
+  const layout = readSource('app/_layout.tsx');
+
+  // 1) Quote Details (/quotes/details): focused Live Quote & Quick Execution Hub — zero duplicated session stats or contract spec table.
+  assert.match(detailsScreen, /const QUOTE_DETAILS_IOS_PREMIUM = Platform\.OS === 'ios';/);
+  const iosBranch = detailsScreen.slice(
+    detailsScreen.indexOf('{QUOTE_DETAILS_IOS_PREMIUM ? ('),
+    detailsScreen.indexOf('/* The big "glass" card (Android layout,'),
+  );
+  assert.ok(iosBranch.length > 0, 'iOS Quote Details branch missing');
+  assert.match(detailsScreen, /IosGlassSurface/);
+  assert.match(detailsScreen, /splitIosTicketPrice/);
+  assert.match(iosBranch, /s\.ios\.masthead/);
+  assert.match(iosBranch, /s\.ios\.mastheadSpotPrice/);
+  assert.match(iosBranch, /s\.ios\.execDeck/);
+  assert.match(iosBranch, /s\.ios\.quoteRow/);
+  assert.match(iosBranch, /s\.ios\.quotePriceBig/);
+  assert.match(iosBranch, /s\.ios\.spreadBridgePill/);
+  assert.match(iosBranch, /s\.ios\.actionsRow/);
+  assert.doesNotMatch(iosBranch, /BlurView|LinearGradient|glassHero/);
+
+  // Zero duplication on Quote Details: no Day Range, no Market Sentiment, no inline SymbolSpecificationSurface.
+  assert.doesNotMatch(detailsScreen, /SymbolSpecificationSurface|calculateMarketSentiment|<MetricPill|<RangeBar|<MomentumBar/);
+  assert.match(detailsScreen, /handleOpenMarketStatistics[\s\S]*pathname: '\/quotes\/market-statistics'/);
+  assert.match(detailsScreen, /handleOpenProperties[\s\S]*pathname: '\/quotes\/properties'/);
+  assert.match(detailsScreen, /onPress=\{handleOpenMarketStatistics\}/);
+  assert.match(detailsScreen, /onPress=\{handleOpenProperties\}/);
+  assert.match(detailsStyles, /ios: StyleSheet\.create\(\{/);
+  assert.match(detailsStyles, /linkRow:/);
+
+  // 2) Market Statistics (/quotes/market-statistics): pure real-time session analytics with zero duplicate overview grid, static Digits, or synthetic Market Sentiment.
+  assert.match(statsScreen, /IosGlassSurface/);
+  assert.match(statsScreen, /splitIosTicketPrice/);
+  assert.match(statsScreen, /t\('Session Prices'\)/);
+  assert.match(statsScreen, /t\('Day Range'\)/);
+  assert.doesNotMatch(statsScreen, /Market Overview|label: 'Digits'|overviewTiles|Market Sentiment|Derived from session range/);
+  assert.match(statsStyles, /perfStrip:/);
+  assert.match(statsStyles, /analyticsCard:/);
+
+  // 3) Properties (/quotes/properties): dedicated pure Contract Specification & Trading Hours screen.
+  assert.match(propertiesScreen, /export function SymbolPropertiesScreen/);
+  assert.match(propertiesScreen, /<SymbolSpecificationSurface/);
+  assert.match(propertiesScreen, /IosGlassSurface/);
+  assert.doesNotMatch(propertiesScreen, /handleTrade|OrderTicket|calculateMarketSentiment/);
+  assert.match(layout, /name='quotes\/properties'/);
+
+  // 4) Quotes action sheet cleanly exposes all 3 dedicated destinations.
+  assert.match(quotesScreen, /label: t\('Quote Details'\)[\s\S]*onPress: \(\) => goDetail\(sym\)/);
+  assert.match(quotesScreen, /label: t\('Market Statistics'\)[\s\S]*onPress: \(\) => openMarketStatisticsForSymbol\(sym\)/);
+  assert.match(quotesScreen, /label: t\('Properties'\)[\s\S]*onPress: \(\) => openPropertiesForSymbol\(sym\)/);
+});
+
+test('Modify Position screen: iPhone uses New Order layout fed by the same SL/TP coordinator handlers as Android', () => {
+  const screen = readSource('src/features/trade/ModifyPositionScreen.tsx');
+  const iosLayout = readSource('src/features/trade/ModifyPositionIosLayout.tsx');
+
+  // Strictly gated to iOS so Android keeps its card layout and test contracts intact.
+  assert.match(screen, /const MODIFY_POSITION_IOS_LAYOUT = Platform\.OS === 'ios';/);
+  assert.match(screen, /\{MODIFY_POSITION_IOS_LAYOUT \? \(\s*iosOrderMode === 'modify' \? \(\s*<ModifyPositionIosLayout/);
+  assert.match(screen, /<EmbeddedOrderTicketScreen[\s\S]*initialOrderType=\{iosOrderMode\}[\s\S]*onSelectModifyPosition=\{\(\) => setIosOrderMode\('modify'\)\}/);
+
+  // iOS Modify Position includes the full New Order dropdown (Modify Position + Market + all 6 Pending types) and volume row.
+  assert.match(iosLayout, /<IosOptionSelector[\s\S]*testID="modify-position-ios-order-type"/);
+  assert.match(iosLayout, /CHART_ORDER_TYPES\.map/);
+  assert.match(iosLayout, /VOLUME_STEPS_DOWN/);
+
+  // iOS layout receives the exact same validation, stepper, input, picker, and coordinator submit handlers.
+  const iosProps = screen.slice(
+    screen.indexOf('<ModifyPositionIosLayout'),
+    screen.indexOf('{/* Header */}'),
+  );
+  assert.match(iosProps, /onBack=\{handleBack\}/);
+  assert.match(iosProps, /onOpenPositionPicker=\{handleOpenPositionPicker\}/);
+  assert.match(iosProps, /onStepSlDown=\{\(\) => handleStepSl\(-pipSize \* 10\)\}/);
+  assert.match(iosProps, /onStepSlUp=\{\(\) => handleStepSl\(pipSize \* 10\)\}/);
+  assert.match(iosProps, /onStepTpDown=\{\(\) => handleStepTp\(-pipSize \* 10\)\}/);
+  assert.match(iosProps, /onStepTpUp=\{\(\) => handleStepTp\(pipSize \* 10\)\}/);
+  assert.match(iosProps, /onSlChange=\{handleSlChange\}/);
+  assert.match(iosProps, /onTpChange=\{handleTpChange\}/);
+  assert.match(iosProps, /onSlBlur=\{handleSlBlur\}/);
+  assert.match(iosProps, /onTpBlur=\{handleTpBlur\}/);
+  assert.match(iosProps, /onModify=\{handleModify\}/);
+  assert.match(iosProps, /canModify=\{canModifyPosition\}/);
+
+  // Pure presentational iOS layout matching New Order screen (glass back, split MT5 prices, edge-to-edge Modify button, LiveOrderTickExecutionGraph).
+  assert.doesNotMatch(iosLayout, /positionsApi|submitModifyPosition/);
+  assert.doesNotMatch(iosLayout, /#12151C|#10B981/);
+  assert.match(iosLayout, /IosGlassSurface/);
+  assert.match(iosLayout, /splitIosTicketPrice/);
+  assert.match(iosLayout, /<LiveOrderTickExecutionGraph/);
+  assert.match(iosLayout, /testID="modify-position-submit"/);
+  assert.match(iosLayout, /latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
+
+  // Broker tickSize is resolved from normalized InstrumentMetaDTO (`instrumentMeta?.tickSize`).
+  assert.match(screen, /const candidates = \[instrumentMeta\?\.tickSize, rawTickSize, executableQuote\?\.tickSize\];/);
+
+  // SL displays in red and TP displays in green on iOS Modify Position.
+  assert.match(iosLayout, /sl: isDark \? '#EF4444' : '#DC2626'/);
+  assert.match(iosLayout, /tp: isDark \? '#22C55E' : '#16A34A'/);
+  assert.match(iosLayout, /kind="sl"[\s\S]*valueColor=\{colors\.sl\}/);
+  assert.match(iosLayout, /kind="tp"[\s\S]*valueColor=\{colors\.tp\}/);
+});
+
+test('New Order pending orders: criteria-driven blue/red Place button and white Price / red SL / green TP colors', () => {
+  const iosOrder = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const orderScreen = readSource('src/features/trade/OrderTicketScreen.tsx');
+  const tickGraph = readSource('src/features/trade/OrderTickExecutionGraph/OrderTickExecutionGraph.tsx');
+
+  // Pending order defaults only reset when switching order type (not when user clears Price to retype).
+  assert.match(orderScreen, /const shouldResetPendingDefaults =\s*lastConfiguredPendingOrderTypeRef\.current !== orderType;/);
+  assert.match(orderScreen, /if \(!Number\.isFinite\(nextPrice\) \|\| nextPrice <= 0\) \{\s*setPendingEntryPrice\(0\);\s*return;\s*\}/);
+
+  // Live criteria validation drives Place button highlight: blue for Buy pending, red for Sell pending, muted otherwise.
+  assert.match(iosOrder, /validatePendingOrder\(\{/);
+  assert.match(iosOrder, /const isBuyPending = orderType\.startsWith\('Buy'\);/);
+  assert.match(iosOrder, /const placeButtonColor = pendingCriteriaMatched\s*\? \(isBuyPending \? colors\.buy : colors\.sell\)\s*: colors\.placeButton;/);
+  assert.match(iosOrder, /disabled=\{placeButtonDisabled\}/);
+
+  // Value colors: Price = white, Stop Loss = red, Take Profit = green in both form rows and tick execution graph.
+  assert.match(iosOrder, /priceValue: isDark \? '#FFFFFF' : T\.text/);
+  assert.match(iosOrder, /sl: isDark \? '#EF4444' : '#DC2626'/);
+  assert.match(iosOrder, /tp: isDark \? '#22C55E' : '#16A34A'/);
+  assert.match(iosOrder, /label=\{t\('Price'\)\}[\s\S]*valueColor=\{colors\.priceValue\}/);
+  assert.match(iosOrder, /label=\{t\('Stop Loss'\)\}[\s\S]*valueColor=\{colors\.sl\}/);
+  assert.match(iosOrder, /label=\{t\('Take Profit'\)\}[\s\S]*valueColor=\{colors\.tp\}/);
+
+  // Tick execution graph mirrors white Price, red SL, green TP (including off-scale pinned edge pills).
+  assert.match(tickGraph, /id: 'tp'[\s\S]*lineColor: isDark \? '#22C55E' : '#16A34A'/);
+  assert.match(tickGraph, /id: 'entry'[\s\S]*lineColor: isDark \? '#FFFFFF' : '#111827'/);
+  assert.match(tickGraph, /id: 'sl'[\s\S]*lineColor: isDark \? '#EF4444' : '#DC2626'/);
+  assert.match(tickGraph, /offScaleLevelTags\.map/);
+});
+
+test('Pending expiration offers all 4 types (GTC, Today, Specified, Specified day) and Quotes option is named Order', () => {
+  const pendingFields = readSource('src/features/trade/PendingOrderFields.tsx');
+  const iosOrder = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const modifyScreen = readSource('src/features/trade/ModifyPositionScreen.tsx');
+  const quotesScreen = readSource('src/features/quotes/QuotesScreen.tsx');
+  const tradeIos = readSource('src/features/trade/TradeScreen/TradeIosLayout.tsx');
+
+  // All 4 expiration types are available in PendingExpirationPicker (used by Order, Modify Position pending modes, and Edit Pending Order).
+  assert.match(pendingFields, /\{\s*key:\s*'GTC',\s*label:\s*'GTC'/);
+  assert.match(pendingFields, /\{\s*key:\s*'DAY',\s*label:\s*'Today'/);
+  assert.match(pendingFields, /\{\s*key:\s*'SPECIFIED',\s*label:\s*'Specified'/);
+  assert.match(pendingFields, /\{\s*key:\s*'SPECIFIED_DAY',\s*label:\s*'Specified day'/);
+  assert.match(pendingFields, /specifiedMode === 'datetime' \? \(/);
+
+  // OrderTicketIosLayout uses PendingExpirationPicker and renders distinct labels for Specified day vs Specified;
+  // ModifyPositionScreen embeds OrderTicketScreen so both screens share all 4 expiration types.
+  assert.match(iosOrder, /<PendingExpirationPicker/);
+  assert.match(iosOrder, /isEndOfLocalDayTimestamp\(expirySeconds\)/);
+  assert.match(modifyScreen, /<EmbeddedOrderTicketScreen/);
+
+  // Action option shows "Order" rather than "New Order".
+  assert.match(quotesScreen, /label:\s*t\('Order'\),[\s\S]*onPress:\s*\(\)\s*=>\s*openOrderTicketForSymbol\(sym\)/);
+  assert.doesNotMatch(quotesScreen, /t\('New Order'\)/);
+  assert.match(tradeIos, /accessibilityLabel=\{t\('Order'\)\}/);
+  assert.doesNotMatch(tradeIos, /t\('New Order'\)/);
+
+  // Android parity & Fabric safety: PendingExpirationPicker gates adjustsFontSizeToFit to iOS only
+  // (preventing Android Fabric TextLayoutManager 0px collapse), OrderTicketScreen validates pending
+  // criteria for Blue/Red Place button on Android too, and ModifyPositionScreen supports order-type switching on Android.
+  assert.match(pendingFields, /adjustsFontSizeToFit=\{Platform\.OS === 'ios'\}/);
+  const orderScreen = readSource('src/features/trade/OrderTicketScreen.tsx');
+  assert.match(orderScreen, /androidPendingCriteriaMatched/);
+  assert.match(orderScreen, /embeddedHost\?\.modifyPositionLabel && embeddedHost\?\.onSelectModifyPosition/);
+  assert.match(modifyScreen, /\) : iosOrderMode !== 'modify' \? \(\s*<EmbeddedOrderTicketScreen/);
 });

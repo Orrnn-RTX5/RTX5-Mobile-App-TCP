@@ -130,8 +130,10 @@ import { TradeTabFloatingPnl, TradeTabFloatingPnlProvider } from '../../src/feat
 import { BlurTargetView } from 'expo-blur';
 import {
   QuotesSymbolActionSheetHost,
+  hideQuotesSymbolActionSheet,
   quotesSymbolActionSheetBlurTargetRef,
 } from '../../src/features/quotes/QuotesSymbolActionSheet';
+import { hideQuotesAddSymbolHost } from '../../src/features/quotes/quotesAddSymbolHostController';
 
 // Import the dedicated retained host for the Chart tab's symbol picker bottom sheet.
 import { ChartSymbolPickerSheetHost } from '../../src/features/chart/components/ChartSymbolPickerSheet';
@@ -1081,6 +1083,11 @@ export default function TabsLayout() {
 
       // Close the retained Trade position action overlay (Close / Modify Position) if open.
       hideTradePositionActionHost();
+
+      // Close Quotes retained overlays (floating symbol sheet + add-symbol modal host) on navigation
+      // so neither can linger invisibly over another tab on iOS.
+      hideQuotesSymbolActionSheet();
+      hideQuotesAddSymbolHost();
 
       // Read a synchronous snapshot of the global UI state to check if any ActionSheet is open.
       const uiState = useUIState.getState();

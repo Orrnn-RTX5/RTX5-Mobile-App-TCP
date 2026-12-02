@@ -54,6 +54,7 @@ import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCu
 import { useInstrumentMeta } from '../../query/instruments';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { cancelPendingOrder, modifyPendingOrder } from '../../api/orders/pendingOrders';
 import { pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { PendingOrderFields } from './PendingOrderFields';
@@ -220,6 +221,32 @@ export function PendingOrderScreen() {
   const sliderRafRef = useRef<number | null>(null);
   const pendingRatioRef = useRef<number | null>(null);
   const lastSteppedVolRef = useRef<number>(0.01);
+
+  const resetSliderDrag = useCallback(() => {
+    if (sliderRafRef.current !== null) {
+      cancelAnimationFrame(sliderRafRef.current);
+      sliderRafRef.current = null;
+    }
+
+    pendingRatioRef.current = null;
+    setSliderDragging(false);
+    setSliderDragRatio(null);
+  }, []);
+
+  // Ensure an OS interruption (iOS inactive/background) or screen blur mid-slider-drag
+  // never leaves `scrollEnabled={!sliderDragging}` permanently locked to false.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      resetSliderDrag();
+    }
+  }), [resetSliderDrag]);
+
+  useEffect(() => {
+    if (!focused) {
+      resetSliderDrag();
+    }
+    return resetSliderDrag;
+  }, [focused, resetSliderDrag]);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [timeInForce, setTimeInForce] = useState<PendingTimeInForce>('GTC');
@@ -649,26 +676,9 @@ export function PendingOrderScreen() {
             onResponderMove={event => {
               updateVolumeFromSliderX(event.nativeEvent.locationX, false);
             }}
-            onResponderRelease={() => {
-              if (sliderRafRef.current !== null) {
-                cancelAnimationFrame(sliderRafRef.current);
-                sliderRafRef.current = null;
-              }
-
-              pendingRatioRef.current = null;
-              setSliderDragging(false);
-              setSliderDragRatio(null);
-            }}
-            onResponderTerminate={() => {
-              if (sliderRafRef.current !== null) {
-                cancelAnimationFrame(sliderRafRef.current);
-                sliderRafRef.current = null;
-              }
-
-              pendingRatioRef.current = null;
-              setSliderDragging(false);
-              setSliderDragRatio(null);
-            }}
+            onResponderRelease={resetSliderDrag}
+            onResponderTerminate={resetSliderDrag}
+            onResponderReject={resetSliderDrag}
           >
             {/* Visual filled progress bar and draggable circular thumb for the volume slider. */}
             <View pointerEvents="none" style={styles.sliderTrack}>

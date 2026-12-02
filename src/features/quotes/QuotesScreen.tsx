@@ -124,6 +124,12 @@ import {
   showQuoteInfoLaunch,
   type QuoteInfoLaunchDestination,
 } from './quoteInfoLaunchController';
+import {
+  SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+  loadSymbolPropertiesScreenRoute,
+} from './quotesRoutePreloads';
+import { preloadDeferredRouteModule } from '../../ui/components/DeferredRouteMount';
+import { prefetchSymbolSpecification } from '../specification/useSymbolSpecification';
 import { navigateMountedSidebarTab } from '../../ui/components/sidebarDrawerController';
 import {
   showFastTabVisual,
@@ -217,6 +223,7 @@ import {
 
 // Runs a job later, when the app is not busy.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -3183,6 +3190,14 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     [writeVisibilityNow],
   );
 
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      writeVisibilityNow(quotesAddSymbolHostController.getSnapshot().visible);
+    }
+  }), [writeVisibilityNow]);
+
   // Close: hide the keyboard and the layer.
   const handleClose = useCallback(() => {
     Keyboard.dismiss();
@@ -4080,9 +4095,10 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       // After the placeholder has painted, open the real screen behind it.
       scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
         try {
-          // Properties goes to the symbol details screen; otherwise the Market Statistics screen.
-          if (destination === 'properties') {
+          if (destination === 'details') {
             router.push({ pathname: '/quotes/details', params: { symbol: sym } });
+          } else if (destination === 'properties') {
+            router.push({ pathname: '/quotes/properties', params: { symbol: sym } });
           } else {
             router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
           }
@@ -4095,8 +4111,19 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }, { routeChange: true });
   }, [quoteFeedSymbolByDisplay, router, runQuoteSheetOption]);
 
-  // Short helpers for the Properties and the Market Statistics options.
+  // Short helpers for Quote Details, Market Statistics, and Properties.
   const goDetail = useCallback((sym: string) => {
+    openQuoteInfoForSymbol('details', sym);
+  }, [openQuoteInfoForSymbol]);
+
+  const openPropertiesForSymbol = useCallback((sym: string) => {
+    // Ensure both the Properties screen module and contract specification start warming
+    // on the exact press turn in parallel with the instant launch shell.
+    void preloadDeferredRouteModule(
+      SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+      loadSymbolPropertiesScreenRoute,
+    );
+    prefetchSymbolSpecification(sym);
     openQuoteInfoForSymbol('properties', sym);
   }, [openQuoteInfoForSymbol]);
 
@@ -4208,10 +4235,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           sym,
           quoteViewMode,
           describeMarketSymbol(sym),
-          isLoggedIn ? t('New Order') : `${t('Create Demo Account')}|${t('Login')}`,
+          isLoggedIn ? t('Order') : `${t('Create Demo Account')}|${t('Login')}`,
           t('Chart'),
-          t('Properties'),
+          t('Quote Details'),
           t('Market Statistics'),
+          t('Properties'),
           t('Simple view mode'),
           t('Advanced view mode'),
         ].join('|'),
@@ -4221,12 +4249,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
         // The option rows. Each one reacts as soon as the finger touches it.
         actions: [
-          // Logged in: New Order. Guests: Create Demo Account and Login instead.
+          // Logged in: Order. Guests: Create Demo Account and Login instead.
           ...(isLoggedIn
             ? [
-              // Opens a new trade ticket for this symbol.
+              // Opens the order ticket for this symbol.
               {
-                label: t('New Order'),
+                label: t('Order'),
                 icon: 'add-circle-outline' as const,
                 activateOnPressIn: true,
                 onPress: () => openOrderTicketForSymbol(sym),
@@ -4255,20 +4283,28 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onPress: () => openChartTabForSymbol(sym),
           },
 
-          // Opens this symbol's price details and contract settings.
+          // Opens live quote & quick execution hub (Bid/Ask, Trade Now, Full Chart, alerts & links).
           {
-            label: t('Properties'),
-            icon: 'document-text-outline' as const,
+            label: t('Quote Details'),
+            icon: 'flash-outline' as const,
             activateOnPressIn: true,
             onPress: () => goDetail(sym),
           },
 
-          // Opens live spread, price-change, high/low, and session statistics.
+          // Opens live spread, price-change, high/low, day range, and market sentiment statistics.
           {
             label: t('Market Statistics'),
             icon: 'pulse-outline' as const,
             activateOnPressIn: true,
             onPress: () => openMarketStatisticsForSymbol(sym),
+          },
+
+          // Opens broker contract specification (contract size, swaps, margin rates & trading hours).
+          {
+            label: t('Properties'),
+            icon: 'document-text-outline' as const,
+            activateOnPressIn: true,
+            onPress: () => openPropertiesForSymbol(sym),
           },
 
           // Both view modes are listed; the currently-active one is shown
@@ -4308,7 +4344,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     return configs;
 
     // Rebuilt only when the watchlist, the view mode, the login or the language changes.
-  }, [goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
+  }, [goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
 
   // The shorter menu for a long press on a row: Chart, Properties and Hide.
   const quoteLongPressActionSheetConfigs = useMemo(() => {
@@ -4338,8 +4374,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onPress: () => openChartTabForSymbol(sym),
           },
 
-          // Properties: the symbol details screen.
-          { label: t('Properties'), activateOnPressIn: true, onPress: () => goDetail(sym), icon: 'document-text-outline' as const },
+          // Properties: dedicated contract specification screen.
+          { label: t('Properties'), activateOnPressIn: true, onPress: () => openPropertiesForSymbol(sym), icon: 'document-text-outline' as const },
 
           // Hide (shown in red): removes the symbol from the watchlist, here and on the server.
           {
@@ -4359,7 +4395,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     });
 
     return configs;
-  }, [goDetail, handleQuotesSymbolSheetClosed, openChartTabForSymbol, quoteSymbols, removeQuoteSymbol, runQuoteSheetOption, syncServerRemove, t]);
+  }, [handleQuotesSymbolSheetClosed, openChartTabForSymbol, openPropertiesForSymbol, quoteSymbols, removeQuoteSymbol, runQuoteSheetOption, syncServerRemove, t]);
 
   // After the sheet has opened and settled (one frame plus 300 ms), quietly prepare the screens
   // its options can open for this symbol: the order ticket and the Properties / Market Statistics
@@ -4392,9 +4428,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
       }
 
-      // Get the order ticket and the info placeholders ready for this symbol.
+      // Get the order ticket, quote info placeholders, and Properties module/spec ready for this symbol.
       prepareOrderTicketLaunch(sym, 'quotes');
       prepareQuoteInfoLaunch(sym);
+      void preloadDeferredRouteModule(
+        SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
+        loadSymbolPropertiesScreenRoute,
+      );
+      prefetchSymbolSpecification(sym);
     };
 
     // Runs after the next frame: start the 300 ms wait, unless the work was cancelled.

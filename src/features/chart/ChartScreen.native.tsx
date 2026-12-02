@@ -176,7 +176,6 @@ import {
 
 // Screen frame, the broker feed warning banner, action sheet preview helpers, the side drawer and
 // translations.
-import { LiveOrderTickExecutionGraph } from '../trade/OrderTickExecutionGraph';
 import { Screen } from '../../ui/components/Screen';
 import {
   isAndroidAnimatedKeyboardInsetActive,
@@ -3265,6 +3264,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // True while the user presses the comment's submit button, so the "lost focus" event that
   // follows is ignored.
   const chartTradeCommentSubmitIntentRef = useRef(false);
+  const chartTradeCommentSubmitResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chartTradeCommentFocusedRef = useRef(false);
+  chartTradeCommentFocusedRef.current = chartTradeCommentFocused;
+  const chartTradeCommentValueRef = useRef(chartTradeComment);
+  chartTradeCommentValueRef.current = chartTradeComment;
 
   // Last scroll position of the sheet, the last keyboard size and top edge, and the measured
   // bottom edges of the trade area and the footer row (used for the keyboard dock math).
@@ -5152,7 +5156,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   useEffect(() => {
     closeChartTapMenu();
-  }, [chartSymbol, chartTimeframe, chartVisualType, isChartExpanded, closeChartTapMenu]);
+  }, [chartSymbol, chartVisualType, isChartExpanded, closeChartTapMenu]);
+
+  // On iOS, keep the Liquid Glass radial menu visible across timeframe switches
+  // until the user taps outside it; Android keeps closing immediately on change.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') {
+      closeChartTapMenu();
+    }
+  }, [chartTimeframe, closeChartTapMenu]);
 
   // Chooses a chart tool ("none", "crosshair" or a drawing tool) and tells the chart page.
   const handleSetTool = useCallback((
@@ -7473,61 +7485,95 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [chartTradeExpirationActions, showChartActionSheet]);
 
+  // Scrolls the expanded trade sheet so the Comment editor (and action buttons below it) sit
+  // clearly above the mobile keyboard across all Android and iOS screen sizes.
+  const scrollChartTradeCommentIntoView = useCallback((animated = true) => {
+    chartTradeSheetScrollRef.current?.scrollToEnd({ animated });
+  }, []);
+
   // The user tapped the comment box: open the sheet fully so the box is visible, then focus it.
   const handleFocusChartTradeComment = useCallback(() => {
     runImmediateAction('chart.tradeSheet.comment.focus', () => {
+      if (chartTradeCommentSubmitResetTimerRef.current !== null) {
+        clearTimeout(chartTradeCommentSubmitResetTimerRef.current);
+        chartTradeCommentSubmitResetTimerRef.current = null;
+      }
+      chartTradeCommentSubmitIntentRef.current = false;
+      androidFooterLotTranslateModeShared.value = 0;
       if (chartTradeSheetMode !== 'expanded') {
         snapTradeSheet('expanded');
       }
 
+      chartTradeCommentFocusedRef.current = true;
       setChartTradeCommentFocused(true);
+      requestAnimationFrame(() => {
+        scrollChartTradeCommentIntoView(true);
+      });
     });
-  }, [chartTradeSheetMode, snapTradeSheet]);
+  }, [androidFooterLotTranslateModeShared, chartTradeSheetMode, scrollChartTradeCommentIntoView, snapTradeSheet]);
 
   // The comment box lost focus.
   const handleBlurChartTradeComment = useCallback(() => {
-    // The user pressed "done" on the keyboard; the submit handler takes care of it.
+    // The user pressed "done" or the right-side checkmark; the submit handler takes care of it.
     if (chartTradeCommentSubmitIntentRef.current) {
-      chartTradeCommentSubmitIntentRef.current = false;
       return;
     }
 
-    // Android can drop focus by itself when the sheet moves. While the sheet is open we put the
-    // focus back on the next frame, so the keyboard does not close by surprise.
-    if (Platform.OS === 'android' && showChartTradeSheet) {
+    // Android can drop focus by itself when the sheet moves. While the sheet is open and the
+    // comment editor is still active, put the focus back on the next frame so the keyboard does
+    // not close by surprise.
+    if (Platform.OS === 'android' && showChartTradeSheet && chartTradeCommentFocusedRef.current) {
       requestAnimationFrame(() => {
-        chartTradeCommentInputRef.current?.focus();
+        if (chartTradeCommentFocusedRef.current && !chartTradeCommentSubmitIntentRef.current) {
+          chartTradeCommentInputRef.current?.focus();
+        }
       });
 
       return;
     }
 
     // Normal case: the comment box is no longer active.
+    chartTradeCommentFocusedRef.current = false;
     setChartTradeCommentFocused(false);
   }, [showChartTradeSheet]);
 
-  // The user pressed "done" in the order comment box: remove extra spaces, leave the box and hide
-  // the keyboard.
+  // The user pressed the right-side checkmark or keyboard "done" in the order comment box:
+  // apply the trimmed comment, leave edit mode, and dismiss the keyboard cleanly.
   const handleSubmitChartTradeComment = useCallback(() => {
-    chartTradeCommentSubmitIntentRef.current = false;
-    const nextComment = chartTradeComment.trim();
+    // Keep submit intent raised across Keyboard.dismiss() so Android's resulting onBlur never
+    // refocuses the input and pops the keyboard back open.
+    chartTradeCommentSubmitIntentRef.current = true;
+    if (chartTradeCommentSubmitResetTimerRef.current !== null) {
+      clearTimeout(chartTradeCommentSubmitResetTimerRef.current);
+    }
+    chartTradeCommentSubmitResetTimerRef.current = setTimeout(() => {
+      chartTradeCommentSubmitResetTimerRef.current = null;
+      chartTradeCommentSubmitIntentRef.current = false;
+    }, 250);
+
+    const latestComment = chartTradeCommentValueRef.current;
+    const nextComment = latestComment.trim();
+    chartTradeCommentValueRef.current = nextComment;
     if (nextComment !== chartTradeComment) {
       setChartTradeComment(nextComment);
     }
 
+    chartTradeCommentFocusedRef.current = false;
     setChartTradeCommentFocused(false);
     Keyboard.dismiss();
   }, [chartTradeComment]);
 
-  // Called just before the keyboard "done" is handled, so the blur handler knows the focus loss
-  // was on purpose and does not grab the focus back.
+  // Called just before the checkmark or keyboard "done" is handled, so the blur handler knows
+  // the focus loss was on purpose and does not grab the focus back.
   const handlePrepareChartTradeCommentSubmit = useCallback(() => {
     chartTradeCommentSubmitIntentRef.current = true;
   }, []);
 
   // Saves what the user types in the comment box. The server allows at most 50 characters.
   const handleChangeChartTradeComment = useCallback((text: string) => {
-    setChartTradeComment(text.slice(0, 50));
+    const next = text.slice(0, 50);
+    chartTradeCommentValueRef.current = next;
+    setChartTradeComment(next);
   }, []);
 
   // Remembers how far the trade sheet content is scrolled (used by the sheet drag gesture).
@@ -8039,6 +8085,23 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         })
         : null;
 
+    // On iOS, also track dynamic keyboard frame height changes (QuickType predictive bar, emoji
+    // keyboard, iPad split/undocked keyboard) while the comment editor is active so the Comment
+    // field stays lifted right above the keyboard on every iOS device.
+    const changeFrameSub = Platform.OS === 'ios'
+      ? Keyboard.addListener('keyboardWillChangeFrame', (event) => {
+        if (!chartTradeCommentFocusedRef.current) return;
+        const nextHeight = Math.max(0, event.endCoordinates.height);
+        if (nextHeight <= 0) return;
+        scheduleKeyboardLayoutAnimation?.(event);
+        keyboardFrameRef.current = {
+          height: nextHeight,
+          screenY: typeof event.endCoordinates.screenY === 'number' ? event.endCoordinates.screenY : null,
+        };
+        setKeyboardVisibleHeight((prev) => (Math.abs(prev - nextHeight) < 2 ? prev : nextHeight));
+      })
+      : null;
+
     // Remove listeners when the screen goes away.
     return () => {
       if (pendingAndroidHideCommitTimerRef.current !== null) {
@@ -8053,28 +8116,49 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         clearTimeout(pendingAndroidCloseCommitTimerRef.current);
         pendingAndroidCloseCommitTimerRef.current = null;
       }
+      if (chartTradeCommentSubmitResetTimerRef.current !== null) {
+        clearTimeout(chartTradeCommentSubmitResetTimerRef.current);
+        chartTradeCommentSubmitResetTimerRef.current = null;
+      }
       unsubscribeAndroidSettled?.();
+      changeFrameSub?.remove();
       showSub.remove();
       hideSub.remove();
     };
   }, [androidFooterLotTranslateModeShared, measureKeyboardDockAnchors, recomputeKeyboardDockOffset]);
 
-  // When the comment box should have focus and the trade sheet is open, focus it. It waits two
-  // frames so the sheet has finished its layout first.
+  // When the comment box should have focus and the trade sheet is open, focus it and scroll
+  // the trade sheet so the Comment editor (with checkmark) and action buttons sit cleanly above
+  // the mobile keyboard across all Android and iOS devices and keyboard heights.
   useEffect(() => {
     // Comment box not active or sheet closed: nothing to do.
     if (!chartTradeCommentFocused || !showChartTradeSheet) {
       return;
     }
 
+    let innerFrame: number | null = null;
     const frame = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        chartTradeCommentInputRef.current?.focus();
+      innerFrame = requestAnimationFrame(() => {
+        if (!chartTradeCommentInputRef.current?.isFocused?.()) {
+          chartTradeCommentInputRef.current?.focus();
+        }
+        scrollChartTradeCommentIntoView(true);
       });
     });
 
-    return () => cancelAnimationFrame(frame);
-  }, [chartTradeCommentFocused, showChartTradeSheet]);
+    // Follow-up scroll catches slower OEM IME animations (Samsung Keyboard / Gboard / iOS spring).
+    const settleTimer = setTimeout(() => {
+      scrollChartTradeCommentIntoView(true);
+    }, Platform.OS === 'ios' ? 90 : 150);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      if (innerFrame !== null) {
+        cancelAnimationFrame(innerFrame);
+      }
+      clearTimeout(settleTimer);
+    };
+  }, [chartTradeCommentFocused, showChartTradeSheet, keyboardVisibleHeight, scrollChartTradeCommentIntoView]);
 
   // Puts the keyboard focus into the footer lot box (the lot field between Sell and Buy at the
   // bottom of the chart) when the user starts editing it. Android sometimes ignores the first
@@ -10699,26 +10783,30 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
           (pane) => pane.id === chartWindows.toolbarTargetPaneId,
         );
 
-      // Same timeframe as now: just close the menus.
+      // Same timeframe as now: close the menus on non-iOS; keep iOS Liquid Glass radial open until outside tap.
       if (targetPanes.every((pane) => pane.timeframe === nextTimeframe)) {
-        closeChartTapMenu();
+        if (Platform.OS !== 'ios') {
+          closeChartTapMenu();
+        }
         hideActionSheet();
         return;
       }
 
       // Close menus, go back to the normal "auto" time range, and change the timeframe. The ring
-      // disappears on the native side at once. Its state closes here too, except when the WebView
-      // is about to swap in a chart it already holds for this timeframe: then it closes together
-      // with that swap's own update (settleChartContextActivation). So the screen redraws once,
-      // and the WebView's answer does not wait behind a separate redraw for the closing ring.
+      // disappears on the native side at once on Android. On iOS, the Liquid Glass radial menu
+      // stays open on the chart so the user can keep gliding radially until tapping outside it.
       const tapMenuAnchorAtSelect = chartTapMenuAnchorRef.current;
-      chartTapRadialMenuRef.current?.hideNow();
+      if (Platform.OS !== 'ios') {
+        chartTapRadialMenuRef.current?.hideNow();
+      }
       hideActionSheet();
       setActiveDateRange('auto');
       setCustomDateValue(null);
       chartWindows.updateToolbarTargetContext({ timeframe: nextTimeframe });
       const cachedSwitch = pendingChartContextActivationRef.current;
-      if (
+      if (Platform.OS === 'ios') {
+        // Stay visible on iOS until the user taps outside the radial menu.
+      } else if (
         tapMenuAnchorAtSelect !== null
         && cachedSwitch !== null
         && cachedSwitch.timeframe === normalizeTimeframe(nextTimeframe)
@@ -17533,6 +17621,7 @@ const chartTradeOverlayLayer = (
       onSubmitComment: handleSubmitChartTradeComment,
       onPrepareCommentSubmit: handlePrepareChartTradeCommentSubmit,
       onFocusComment: handleFocusChartTradeComment,
+      onCommentContentSizeChange: scrollChartTradeCommentIntoView,
       onSubmitPendingTrade: handleSubmitPendingTradeFromSheet,
       onEditLot: handleFocusFooterLotEditor,
       onOpenLotEditor: handleOpenFooterLotPicker,
@@ -20063,6 +20152,7 @@ return (
                                   maxLength={31}
                                   multiline={false}
                                   returnKeyType='done'
+                                  underlineColorAndroid='transparent'
                                   onSubmitEditing={handleSubmitChartTradeComment}
                                 />
                               </View>
@@ -20080,9 +20170,12 @@ return (
                                 }}
                                 style={[
                                   styles.chartTradeCommentEditorInlineSubmit,
-                                  !chartTradeComment.trim() && styles.chartTradeCommentEditorSubmitDisabled,
+                                  !chartTradeComment.trim() && styles.chartTradeCommentEditorInlineSubmitDisabled,
                                 ]}
-                                disabled={!chartTradeComment.trim()}
+                                hitSlop={10}
+                                unstable_pressDelay={0}
+                                accessibilityRole='button'
+                                accessibilityLabel={t('Apply comment')}
                                 onPress={handleSubmitChartTradeComment}
                               >
                                 <Ionicons
@@ -20213,21 +20306,6 @@ return (
                           </Pressable>
                         </>
                       )}
-
-                      {/* Small live graph of the Bid (blue) and Ask (red) ticks while the sheet
-                            is open. */}
-                      <LiveOrderTickExecutionGraph
-                        symbol={chartSymbol}
-                        bid={chartBid}
-                        ask={chartAsk}
-                        timestamp={chartTradeTickTimestamp}
-                        enabled={showChartTradeSheet}
-                        priceDecimals={displayDecimals}
-                        bidColor="#2563EB"
-                        askColor="#EF4444"
-                        height={286}
-                        isDark={isDark}
-                      />
                     </View>
                   </ScrollView>
                 </View>

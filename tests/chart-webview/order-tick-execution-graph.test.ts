@@ -66,9 +66,11 @@ test('order execution graph renders a price label for the lowest dotted guide', 
     /const bottomGuidePriceLevel =\s*chartMin - chartSpan \/ Math\.max\(GRAPH_LABEL_COUNT - 1, 1\);/,
   );
 
+  // The lowest label uses the symbol's price decimals, like every other label on the scale
+  // (without them 4126.00 was printed as "4126" under "4126.50").
   assert.match(
     source,
-    /y=\{graphBottomGuideY \+ 4\}[\s\S]*\{formatBackendPrice\(bottomGuidePriceLevel\)\}/,
+    /y=\{graphBottomGuideY \+ 4\}[\s\S]*\{formatBackendPrice\(bottomGuidePriceLevel, '--', safePriceDecimals\)\}/,
   );
 });
 
@@ -84,4 +86,20 @@ test('order execution graph renders generated traces with a pencil-style rounded
   assert.match(source, /strokeOpacity=\{GRAPH_TRACE_SOFT_OPACITY\}/);
   assert.match(source, /strokeLinejoin="round"/);
   assert.match(source, /strokeLinecap="round"/);
+});
+
+test('order execution graph and iOS order ticket match the app theme palette cleanly', () => {
+  const graphSource = readGraphSource();
+  const iosLayoutSource = readFileSync(
+    resolve(process.cwd(), 'src/features/trade/OrderTicketIosLayout.tsx'),
+    'utf8',
+  );
+
+  // Neither the SVG graph nor the iOS Order Ticket section uses mismatched blue-slate card backgrounds or LIVE badges.
+  assert.doesNotMatch(graphSource, /#12151C|#8B97AD|#6B778C/);
+  assert.doesNotMatch(iosLayoutSource, /#12151C|#10B981|graphStatusDot|graphTelemetrySep/);
+
+  // Theme tokens drive the graph canvas and iOS section renders edge-to-edge on the app theme surface.
+  assert.match(graphSource, /from '\.\.\/\.\.\/\.\.\/ui\/theme\/glass'/);
+  assert.match(iosLayoutSource, /const graphSurface = isDark \? T\.bg : T\.chart\.background;/);
 });

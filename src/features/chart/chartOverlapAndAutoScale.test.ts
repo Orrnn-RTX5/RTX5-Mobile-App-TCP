@@ -6,8 +6,8 @@
 //   1. Dense overlapping open trades on the chart collapse into clean, crisp
 //      clusters using the ACTUAL compiled `CH_HTML` WebView string (not raw
 //      template-literal TS source!), preserving exact traded lot sizes
-//      (standard + micro-lots, never 0 / 0.00), live combined P/L, deduped
-//      <2px dashed lines, and non-overlapping right-axis boxes, and
+//      (standard + micro-lots, never 0 / 0.00), live combined P/L, a single
+//      dashed line per cluster, and non-overlapping right-axis boxes, and
 //      automatically unclustering when zoomed apart.
 //   2. `buildChartOverlayPayload` attaches structured `positionSide` and
 //      `positionVolume` onto every open-position price line and preserves
@@ -114,9 +114,21 @@ test('compiled CH_HTML clusters overlapping live trades with exact traded lot si
     assert.equal(clusters[i]?.occludedLabel, true, `member ${i} label must be hidden`);
   }
 
-  // Exact pixel-duplicate (<2px) dashed lines are deduped cleanly.
-  const occludedLineCount = clusters.slice(1).filter((entry) => entry?.occludedLine === true).length;
-  assert.ok(occludedLineCount > 0, 'pixel-duplicate overlapping dashed lines must be hidden');
+  // A cluster draws ONE dashed line (the leader's). Every other member hides its
+  // line too, so no faded "shadow" lines show under the (×N) label.
+  for (let i = 1; i < crowdedItems.length; i += 1) {
+    assert.equal(clusters[i]?.occludedLine, true, `member ${i} line must be hidden`);
+  }
+  const spreadItems = [
+    { id: 'open-5001', paneVisible: true, y: 400, labelSideText: 'BUY 0.01', labelValueText: '+1.00 USD' },
+    { id: 'open-5002', paneVisible: true, y: 406, labelSideText: 'BUY 0.01', labelValueText: '+1.00 USD' },
+    { id: 'open-5003', paneVisible: true, y: 412, labelSideText: 'BUY 0.01', labelValueText: '+1.00 USD' },
+  ];
+  const spreadClusters = resolveClusters(spreadItems, spreadItems.map((item) => Math.round(item.y - 16)));
+  assert.equal(spreadClusters[0]?.clusterSideText, 'BUY 0.03 (×3)');
+  assert.equal(spreadClusters[0]?.occludedLine, false);
+  assert.equal(spreadClusters[1]?.occludedLine, true, 'member 6px below the leader must not draw a shadow line');
+  assert.equal(spreadClusters[2]?.occludedLine, true, 'member 12px below the leader must not draw a shadow line');
 
   // 2. Overlapping SELL 0.50 trades + micro-lot BUY 0.0001 trades preserve exact traded lots.
   const sellItems = [

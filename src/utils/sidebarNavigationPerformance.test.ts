@@ -784,7 +784,7 @@ test('sidebar detail screens prewarm complete retained content before their firs
   assert.doesNotMatch(accountsSource, /focusedBodyReady|accountsBodyVisible|accountsBodyReady|SidebarHostedAccountsScreenInner/);
   assert.doesNotMatch(accountsSource, /const focusedBodyReady = isScreenFocused && hostBodyReady/);
   assert.match(accountsSource, /\{isScreenFocused && passwordSheetVisible && \(/);
-  assert.match(accountsSource, /\{isScreenFocused && tradeNotificationsSheetVisible && \(/);
+  assert.doesNotMatch(accountsSource, /tradeNotificationsSheetVisible|useTradeNotifications|Trade notifications/);
   assert.match(accountsSource, /\{isScreenFocused && deleteTarget && \(/);
   assert.match(accountsSource, /\{isScreenFocused \? <AccountsActionSheetHost \/> : null\}/);
 

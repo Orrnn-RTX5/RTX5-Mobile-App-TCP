@@ -119,12 +119,17 @@ import {
 import {
   getActiveSltpUnavailableMessage,
   isExistingPositionModifyBackendLocked,
+  isPendingOrderTypeBackendLocked,
   SLTP_COMING_SOON_TITLE,
 } from './tradeBackendCapabilities';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { blockInvestorTradeAction, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { CHART_ORDER_TYPES, type ChartOrderType } from '../chart/chartTradeOrderUtils';
+import { ModifyPositionIosLayout, ModifyPositionIosLoadingView } from './ModifyPositionIosLayout';
+import { EmbeddedOrderTicketScreen } from './OrderTicketScreen';
 
+const MODIFY_POSITION_IOS_LAYOUT = Platform.OS === 'ios';
 const SETTINGS_DARK_BACKGROUND = '#121212';
 const SETTINGS_DARK_CARD_BACKGROUND = '#1E1E1E';
 const MODIFY_POSITION_QUOTE_COMMIT_INTERVAL_MS = 50;
@@ -622,6 +627,9 @@ export function ModifyPositionScreen({
   // position reloads all clear the raw text so display follows the number.
   const [slInputText, setSlInputText] = useState<string | null>(null);
   const [tpInputText, setTpInputText] = useState<string | null>(null);
+  // iOS Modify Position shares the New Order dropdown so traders can also switch directly into
+  // Market Execution or any of the 6 Pending Order types on the same screen.
+  const [iosOrderMode, setIosOrderMode] = useState<'modify' | ChartOrderType>('modify');
   const modifySubmittingRef = useRef(false);
   const [submitMessage, setSubmitMessage] = useState<string | null>(null);
   const positionPickerSheetRef = useRef<ModifyPositionPickerSheetHostHandle>(null);
@@ -654,9 +662,16 @@ export function ModifyPositionScreen({
   }, [hosted, isScreenFocused, symbolsMatch, hostedProtectionLevel, hostedPositionId, position?.id]);
 
   useEffect(() => {
-    // Switching the modified position re-anchors the view to its symbol.
+    // Switching the modified position re-anchors the view to its symbol and resets iOS dropdown to Modify.
     setViewSymbolOverride(null);
-  }, [positionSymbol]);
+    setIosOrderMode('modify');
+  }, [positionSymbol, position?.id]);
+
+  useEffect(() => {
+    if (!isScreenFocused) {
+      setIosOrderMode('modify');
+    }
+  }, [isScreenFocused]);
 
   const resolvedLogin = resolveTradingLoginString();
   const existingPositionModifyLocked = isExistingPositionModifyBackendLocked();
@@ -714,7 +729,7 @@ export function ModifyPositionScreen({
       instrumentMeta as (Record<string, unknown> & { tick_size?: unknown }) | undefined
     )?.tick_size;
 
-    const candidates = [rawTickSize, executableQuote?.tickSize];
+    const candidates = [instrumentMeta?.tickSize, rawTickSize, executableQuote?.tickSize];
     for (const candidate of candidates) {
       if (
         (typeof candidate === 'number' || typeof candidate === 'string') &&
@@ -1434,6 +1449,18 @@ export function ModifyPositionScreen({
 
   // Fallback loading view while a deep-linked position finishes loading from the positions store.
   if (!position) {
+    if (MODIFY_POSITION_IOS_LAYOUT) {
+      return (
+        <ModifyPositionIosLoadingView
+          T={T}
+          isDark={isDark}
+          t={t}
+          topInset={insets.top}
+          onBack={handleBack}
+        />
+      );
+    }
+
     return (
       <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
         <View style={{ height: insets.top, backgroundColor: screenBg }} />
@@ -1474,8 +1501,109 @@ export function ModifyPositionScreen({
   const bidFmt = formatModifyPrice(BID, decimals);
   const askFmt = formatModifyPrice(ASK, decimals);
 
+  const tickTimestamp =
+    executableQuote?.feedTickAt
+    ?? executableQuote?.lastTickAt
+    ?? executableQuote?.lastReceivedAt
+    ?? null;
+
+  const iosRequestedSl = snapStopTarget(stopLoss ?? 0);
+  const iosRequestedTp = snapStopTarget(takeProfit ?? 0);
+  const iosPreviousSl = Number(position.sl) > 0 ? Number(position.sl) : 0;
+  const iosPreviousTp = Number(position.tp) > 0 ? Number(position.tp) : 0;
+  const iosHasStopChanges = iosRequestedSl !== iosPreviousSl || iosRequestedTp !== iosPreviousTp;
+  const iosWarningMessage = existingPositionModifyLocked
+    ? t(getActiveSltpUnavailableMessage())
+    : submitMessage
+      ? submitMessage
+      : stopValidationError
+        ? stopValidationError
+        : !hasUsableMarketPrice
+          ? t(
+              quoteActionBlockMessage(quoteAvailability)
+              || 'Wait for a live bid/ask before modifying Stop Loss or Take Profit.',
+            )
+          : (coordinatorBusy || coordinatorRateLimited)
+            ? (
+                coordinatorRateLimited
+                  ? t('Wait for the broker retry period before submitting again.')
+                  : t('The previous modification is still being applied to this position.')
+              )
+            : null;
+
   return (
-    <View style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]}>
+    <View style={[styles.screen, (MODIFY_POSITION_IOS_LAYOUT || iosOrderMode !== 'modify') ? undefined : { paddingLeft: insets.left, paddingRight: insets.right }]}>
+      {MODIFY_POSITION_IOS_LAYOUT ? (
+        iosOrderMode === 'modify' ? (
+          <ModifyPositionIosLayout
+            T={T}
+            isDark={isDark}
+            t={t}
+            topInset={insets.top}
+            bottomInset={insets.bottom}
+            leftInset={insets.left}
+            rightInset={insets.right}
+            active={isScreenFocused && appForeground}
+            positionId={String(position.id)}
+            positionSide={position.side}
+            positionVolume={position.volume}
+            positionOpenPrice={position.openPrice}
+            viewSymbol={viewSymbol}
+            symbolsMatch={symbolsMatch}
+            decimals={decimals}
+            onBack={handleBack}
+            onOpenPositionPicker={handleOpenPositionPicker}
+            onSelectOrderType={(nextType) => setIosOrderMode(nextType)}
+            stopLoss={stopLoss}
+            takeProfit={takeProfit}
+            slInputText={slInputText}
+            tpInputText={tpInputText}
+            slInputRef={slInputRef}
+            tpInputRef={tpInputRef}
+            fieldsDisabled={existingPositionModifyLocked}
+            onStepSlDown={() => handleStepSl(-pipSize * 10)}
+            onStepSlUp={() => handleStepSl(pipSize * 10)}
+            onStepTpDown={() => handleStepTp(-pipSize * 10)}
+            onStepTpUp={() => handleStepTp(pipSize * 10)}
+            onSlChange={handleSlChange}
+            onTpChange={handleTpChange}
+            onSlBlur={handleSlBlur}
+            onTpBlur={handleTpBlur}
+            onClearSl={() => { setSlInputText(null); setStopLoss(null); }}
+            onClearTp={() => { setTpInputText(null); setTakeProfit(null); }}
+            bid={BID}
+            ask={ASK}
+            tickTimestamp={tickTimestamp}
+            graphReady={isScreenFocused}
+            warningMessage={iosWarningMessage}
+            hasValidationError={Boolean(stopValidationError)}
+            hasChanges={iosHasStopChanges}
+            canModify={canModifyPosition}
+            coordinatorSaving={coordinatorSaving}
+            coordinatorReconciling={coordinatorReconciling}
+            onModify={handleModify}
+          />
+        ) : (
+          <EmbeddedOrderTicketScreen
+            symbol={viewSymbol}
+            initialOrderType={iosOrderMode}
+            active={isScreenFocused}
+            modifyPositionLabel={t('Modify position')}
+            onSelectModifyPosition={() => setIosOrderMode('modify')}
+            onBack={handleBack}
+          />
+        )
+      ) : iosOrderMode !== 'modify' ? (
+        <EmbeddedOrderTicketScreen
+          symbol={viewSymbol}
+          initialOrderType={iosOrderMode}
+          active={isScreenFocused}
+          modifyPositionLabel={t('Modify position')}
+          onSelectModifyPosition={() => setIosOrderMode('modify')}
+          onBack={handleBack}
+        />
+      ) : (
+        <>
       <View style={{ height: insets.top, backgroundColor: screenBg }} />
 
       {/* Header */}
@@ -1558,6 +1686,48 @@ export function ModifyPositionScreen({
             </Text>
           </View>
         )}
+
+        {/* Order-type switcher on Android mirrors Order screen (Modify position, Market Execution, and all 6 Pending Order types). */}
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="always"
+          style={styles.orderTypeTabsScroll}
+          contentContainerStyle={styles.orderTypeTabs}
+        >
+          <Pressable
+            style={[styles.orderTypeTab, styles.orderTypeTabActive, { borderColor: T.trading.buy.primary }]}
+            accessibilityRole="button"
+            accessibilityLabel={t('Modify position')}
+            accessibilityState={{ selected: true }}
+            onPress={() => setIosOrderMode('modify')}
+            latencyLabel="modifyPosition.orderType.modify"
+          >
+            <Text style={[styles.orderTypeTabText, styles.orderTypeTabTextActive]}>{t('Modify position')}</Text>
+          </Pressable>
+          {CHART_ORDER_TYPES.map((option) => {
+            const isBackendLocked = isPendingOrderTypeBackendLocked(option);
+            return (
+              <Pressable
+                key={option}
+                style={[styles.orderTypeTab, isBackendLocked && styles.orderTypeTabLocked]}
+                disabled={isBackendLocked}
+                accessibilityRole="button"
+                accessibilityLabel={isBackendLocked ? `${option}. Locked` : option}
+                accessibilityState={{ selected: false, disabled: isBackendLocked }}
+                onPress={() => {
+                  if (isBackendLocked) return;
+                  setIosOrderMode(option);
+                }}
+                latencyLabel={`modifyPosition.orderType.${option}`}
+              >
+                <Text style={styles.orderTypeTabText}>{option}</Text>
+                {isBackendLocked ? <Ionicons name="lock-closed" size={12} color={T.textMuted} /> : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
         {/* Big Prices */}
         <View style={styles.priceHero}>
@@ -1712,7 +1882,7 @@ export function ModifyPositionScreen({
 
                 <View style={styles.stepperPriceWrap}>
                   {rawValue !== null ? (
-                    <Text style={styles.stepperPriceMain} numberOfLines={1} adjustsFontSizeToFit>
+                    <Text style={[styles.stepperPriceMain, { color }]} numberOfLines={1} adjustsFontSizeToFit={Platform.OS === 'ios'}>
                       {parts.main}
                       <Text style={[styles.stepperPriceHuge, { color }]}>{parts.huge}</Text>
                     </Text>
@@ -1883,6 +2053,7 @@ export function ModifyPositionScreen({
             testID="modify-position-submit"
             style={({ pressed }) => [
               styles.modifyBtn,
+              canModifyPosition && { backgroundColor: position.side === 'buy' ? T.trading.buy.primary : T.trading.sell.primary },
               pressed && canModifyPosition && { opacity: 0.8 },
               !canModifyPosition && styles.modifyBtnDisabled,
             ]}
@@ -1914,6 +2085,8 @@ export function ModifyPositionScreen({
           </Pressable>
         </View>
       ) : null}
+        </>
+      )}
 
       {/* Isolated searchable symbol & open-position picker sheet triggered by the top-right "$" button. */}
       <ModifyPositionPickerSheetHost
@@ -1988,6 +2161,49 @@ const makeStyles = (T: ThemeColors, isDark: boolean) => {
 
   scrollContent: {
     flexGrow: 1,
+  },
+
+  orderTypeTabsScroll: {
+    flexGrow: 0,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+
+  orderTypeTabs: {
+    paddingHorizontal: 16,
+    gap: 8,
+    alignItems: 'center',
+  },
+
+  orderTypeTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: T.border,
+    backgroundColor: cardBg,
+  },
+
+  orderTypeTabActive: {
+    backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)',
+  },
+
+  orderTypeTabLocked: {
+    opacity: 0.5,
+  },
+
+  orderTypeTabText: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    color: T.textSub,
+  },
+
+  orderTypeTabTextActive: {
+    color: T.text,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 
   // Top header bar (back button, title, ticket number, and position summary row).

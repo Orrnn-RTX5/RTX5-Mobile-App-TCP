@@ -30,6 +30,10 @@ export type OrderTickExecutionGraphProps = {
   priceDecimals?: number;
   isDark?: boolean;
   backgroundColor?: string;
+  borderRadius?: number;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+  entryPrice?: number | null;
 };
 
 // Props for the live wrapper that feeds real-time Bid/Ask quotes into the tick history hook.
@@ -46,22 +50,28 @@ export type LiveOrderTickExecutionGraphProps = {
   priceDecimals?: number;
   isDark?: boolean;
   backgroundColor?: string;
+  borderRadius?: number;
+  stopLoss?: number | null;
+  takeProfit?: number | null;
+  entryPrice?: number | null;
 };
 
 // Default dimensions, padding, right-axis badge geometry, and stroke weights for the SVG graph.
+// The price scale on the right is one column: the scale labels and the live Ask/Bid badges
+// share the same right text edge, so their digits line up under each other.
 export const DEFAULT_GRAPH_HEIGHT = 296;
 export const DEFAULT_MAX_TICKS = 100;
 export const GRAPH_LEFT_PADDING = 10;
-export const GRAPH_TOP_PADDING = 16;
-export const GRAPH_BOTTOM_PADDING = 16;
+export const GRAPH_TOP_PADDING = 14;
+export const GRAPH_BOTTOM_PADDING = 24;
 export const GRAPH_LABEL_COUNT = 7;
-export const GRAPH_AXIS_LABEL_RIGHT_PADDING = 4;
-export const GRAPH_BADGE_WIDTH = 62;
-export const GRAPH_BADGE_HEIGHT = 20;
-export const GRAPH_BADGE_GAP = 2;
+export const GRAPH_AXIS_LABEL_RIGHT_PADDING = 6;
+export const GRAPH_BADGE_WIDTH = 54;
+export const GRAPH_BADGE_HEIGHT = 17;
+export const GRAPH_BADGE_GAP = 1;
 export const GRAPH_RIGHT_AXIS_WIDTH = GRAPH_BADGE_WIDTH + GRAPH_BADGE_GAP;
 export const GRAPH_AXIS_LABEL_OFFSET = 48;
-export const GRAPH_MIN_LINE_GAP = GRAPH_BADGE_HEIGHT + 3;
+export const GRAPH_MIN_LINE_GAP = GRAPH_BADGE_HEIGHT + 2;
 export const GRAPH_TRACE_SOFT_STROKE_WIDTH = 2.2;
 export const GRAPH_TRACE_MAIN_STROKE_WIDTH = 1.05;
 export const GRAPH_TRACE_SOFT_OPACITY = 0.18;

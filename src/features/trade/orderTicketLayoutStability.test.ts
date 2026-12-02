@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackPresentation';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 const source = ts.createSourceFile('OrderTicketScreen.tsx', readFileSync(
   'src/features/trade/OrderTicketScreen.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -15,7 +16,10 @@ function findNode(predicate: (node: ts.Node) => boolean): ts.Node {
     if (!found) ts.forEachChild(node, visit);
   };
 
-  visit(source); assert.ok(found); return found;
+  visit(source);
+  assert.ok(found);
+  if (!found) throw new Error('Expected matching AST node');
+  return found;
 }
 
 function view(style: string): string {
@@ -42,10 +46,15 @@ function render(markup: string, receipt: unknown, pending: string | null, isDark
     View: 'View', Text: 'Text', FastPressable: 'FastPressable', ActivityIndicator: 'ActivityIndicator', InfoRow: 'InfoRow',
     ChartTradeReceiptStack: 'ChartTradeReceiptStack', OrderTicketAnchoredReceipts: 'OrderTicketAnchoredReceipts', LiveOrderTickExecutionGraph: 'LiveOrderTickExecutionGraph',
     heavyContentReady: true, symbol: 'BTCUSD', BID: 1, ASK: 2, tickTimestamp: 123, priceDecimals: 2,
-    orderTicketReceiptAnchor: {}, insets: { top: 0, bottom: 0 }, orderTicketReceiptController: controller, Ionicons: 'Ionicons', StyleSheet: { create: (styles: any) => styles, absoluteFillObject: {
+    orderTicketReceiptAnchor: {}, insets: { top: 0, bottom: 0 }, orderTicketReceiptController: controller, Ionicons: 'Ionicons',
+    Platform: { OS: 'android' },
+    StyleSheet: { create: (styles: any) => styles, hairlineWidth: 1, absoluteFillObject: {
       position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
     } },
     theme: { trading: { buy: { primary: 'blue' }, sell: { primary: 'red' } } }, isDark,
+    FONT_SIZE, FONT_WEIGHT,
+    slEnabled: false, slPrice: 0, tpEnabled: false, tpPrice: 0, executionGraphHeight: 280,
+    investorReadOnly: false,
     confirmedTradeReceipt: receipt, quoteIsUnavailable: false,
     spread: 500, marginDisplay: '-$8.16', marginError: null, accountSummaryError: null,
     leverageDisplay: '1:100', backendLeverage: 100, t: (value: string) => value,
@@ -96,6 +105,7 @@ test('confirmed receipt appears and dismisses without changing the ticket conten
     assert.equal(overlay.props.pointerEvents, 'box-none');
     const stack = elements(overlay).find(node => node.type === 'OrderTicketAnchoredReceipts');
     assert.ok(stack);
+    if (!stack) throw new Error('Expected OrderTicketAnchoredReceipts');
     assert.ok(stack.props.anchor);
     assert.equal(stack.props.bottomOffset, undefined, 'placement must use the button row rather than a fixed bottom offset');
     assert.equal(stack.props.controller, receiptOverlay.controller);
@@ -119,11 +129,13 @@ test('Buy/Sell labels remain visible without spinners and preserve layout throug
         assert.equal(elements(button).some(node => node.type === 'ActivityIndicator'), false);
         const label = elements(button).find(node => node.type === 'Text');
         assert.ok(label);
+        if (!label) throw new Error('Expected button Text label');
         assert.notEqual(style(label).opacity, 0);
         const content = button.children.find((node: any) => node?.type === 'View');
         assert.notEqual(style(content).opacity, 0);
         assert.equal(button.props.unstable_pressDelay, 0);
-        assert.equal(button.props.activateOnTouchStart, true);
+        assert.equal(typeof button.props.onPress, 'function');
+        assert.equal(button.props.activateOnTouchStart, undefined);
       }
 
       assert.deepEqual(flow(render(actions, null, null, isDark).tree), flow(idle));

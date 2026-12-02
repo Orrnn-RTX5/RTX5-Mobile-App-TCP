@@ -46,7 +46,11 @@ test('trade position long-press action sheet uses the MT5 plain icon action cont
   assert.match(source, /const positionCloseActionColor = isDark \? TRADE_POSITION_CLOSE_ACTION_DARK : TRADE_POSITION_CLOSE_ACTION_LIGHT/);
   assert.match(positionSheetSource, /name="close-circle-outline"[\s\S]*color=\{positionCloseActionColor\}[\s\S]*label: t\('Close position'\)[\s\S]*textColor: positionCloseActionColor[\s\S]*textFontWeight: TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT/);
   assert.doesNotMatch(positionSheetSource, /label: t\('Close position'\)[\s\S]*danger: true/);
-  assert.doesNotMatch(positionSheetSource, /label: t\('Close By'\)|showTradePositionAction\('close-by'/);
+  assert.match(
+    positionSheetSource,
+    /positionPairCandidates\(renderablePositions, item\)\.length > 0[\s\S]*name="git-compare-outline"[\s\S]*label: t\('Close By'\)[\s\S]*activateOnPressIn:\s*true[\s\S]*requestOrrnnDemoTradeAuth\([\s\S]*blockInvestorTradeAction\(t\)[\s\S]*primePositionSnapshot\(item\)[\s\S]*showTradePositionAction\('close-by', item\.id\)/,
+  );
+  assert.match(positionSheetSource, /\[accountLoginString,[^\]]*\brenderablePositions\b[^\]]*\]/);
   assert.doesNotMatch(positionSheetSource, /color=\{T\.trading\.sell\.primary\}/);
   assert.match(positionSheetSource, /name="create-outline"[\s\S]*label: t\('Modify position'\)[\s\S]*activateOnPressIn:\s*true/);
   assert.match(
@@ -80,7 +84,7 @@ test('trade position swipe drawer stays visible on iOS', () => {
   const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
 
-  assert.match(tradeScreenSource, /import \{ Alert, Text, View, FlatList, Platform \} from 'react-native'/);
+  assert.match(tradeScreenSource, /import \{ Alert, Animated, Text, View, FlatList, Platform \} from 'react-native'/);
   assert.match(tradeScreenSource, /removeClippedSubviews=\{Platform\.OS === 'android'\}/);
   assert.match(rowSource, /const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: \[number, number\] = Platform\.OS === 'ios' \? \[-10, 10\] : \[-18, 18\]/);
   assert.match(rowSource, /const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: \[number, number\] = Platform\.OS === 'ios' \? \[-28, 28\] : \[-10, 10\]/);
@@ -110,7 +114,11 @@ test('trade position swipe actions have separated visual and touch targets', () 
   assert.match(stylesSource, /actionBtnPressable: \{[\s\S]*borderRadius: 24/);
   assert.match(stylesSource, /actionBtn: \{[\s\S]*width: 38,[\s\S]*height: 38/);
   assert.match(overlaySource, /accessibilityLabel=\{t\('Close Sell Positions'\)\}[\s\S]*name="arrow-down-circle-outline"/);
-  assert.match(rowSource, /onCloseSell=\{onCloseSellPress \? \(\) => runOverlayAction\(onCloseSellPress\) : undefined\}/);
+  assert.match(
+    rowSource,
+    /const handleOverlayCloseSell = useCallback\(\(\) => \{[\s\S]*overlayActionCtxRef\.current[\s\S]*ctx\.runOverlayAction\(ctx\.onCloseSellPress\)/,
+  );
+  assert.match(rowSource, /onCloseSell=\{onCloseSellPress \? handleOverlayCloseSell : undefined\}/);
   assert.match(tradeScreenSource, /const showCloseSellPositions = useCallback\(\(\) => \{[\s\S]*navigateToBulkMode\('sell'\)/);
 });
 
@@ -163,4 +171,31 @@ test('trade expanded position row shows Limits, OPEN, Swap, and Ticket without P
   const expandedPressHandlers = expandedSource.match(/onPress(?:In)?=\{[^}]+\}/g) ?? [];
   assert.deepEqual(expandedPressHandlers, ['onPress={navigateToModifyPosition}']);
   assert.doesNotMatch(expandedSource, /ActionSheet|Select/);
+});
+
+test('showPositionSheet useCallback dependency array includes renderablePositions for Close By freshness', () => {
+  const tradeScreenSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
+  const positionSheetStart = tradeScreenSource.indexOf('const showPositionSheet = useCallback');
+  const positionSheetEnd = tradeScreenSource.indexOf('const renderPositionRow = useCallback', positionSheetStart);
+  assert.notEqual(positionSheetStart, -1);
+  assert.notEqual(positionSheetEnd, -1);
+
+  const positionSheetSource = tradeScreenSource.slice(positionSheetStart, positionSheetEnd);
+  assert.match(positionSheetSource, /positionPairCandidates\(renderablePositions, item\)/);
+
+  const depMatch = positionSheetSource.match(/\},\s*\[([^\]]+)\],\s*\);/);
+  assert.ok(depMatch, 'showPositionSheet must declare an explicit useCallback dependency array');
+  const deps = depMatch[1]
+    .split(',')
+    .map((dep: string) => dep.trim())
+    .filter(Boolean);
+
+  assert.ok(
+    deps.includes('renderablePositions'),
+    `showPositionSheet useCallback deps must include renderablePositions, got: [${deps.join(', ')}]`,
+  );
+  assert.ok(
+    !deps.includes('investorReadOnly'),
+    'showPositionSheet does not read investorReadOnly directly (uses blockInvestorTradeAction inside callbacks)',
+  );
 });

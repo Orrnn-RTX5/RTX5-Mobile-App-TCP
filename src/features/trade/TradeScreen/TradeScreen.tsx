@@ -944,7 +944,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
       });
     },
-    [accountLoginString, investorReadOnly, primePositionSnapshot, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
+    [accountLoginString, primePositionSnapshot, renderablePositions, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
 
   // Renders a single open-position row or virtualized pending-order row.

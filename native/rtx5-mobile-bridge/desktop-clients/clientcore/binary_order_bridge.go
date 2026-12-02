@@ -252,9 +252,9 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 	if r.Body != nil {
 		defer r.Body.Close()
 		var err error
-		rawReq, err = io.ReadAll(io.LimitReader(r.Body, 64*1024))
+		rawReq, err = io.ReadAll(io.LimitReader(r.Body, int64(rtx5tcp.RTOMaxPayloadBytes)+1))
 		if err != nil {
-			writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
+			writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
 				Status:    rtx5tcp.BinaryOrderStatusBadRequest,
 				ErrorCode: "READ_BODY_ERROR",
 				Message:   err.Error(),
@@ -262,21 +262,26 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	if len(rawReq) > rtx5tcp.RTOMaxPayloadBytes {
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
+			Status:    rtx5tcp.BinaryOrderStatusBadRequest,
+			ErrorCode: "INVALID_BINARY_ORDER",
+			Message:   "binary order frame exceeds maximum RTO payload size",
+		})
+		return
+	}
 
 	req, err := rtx5tcp.DecodeBinaryOrderFastReq(rawReq)
 	if err != nil {
-		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
 			Status:    rtx5tcp.BinaryOrderStatusBadRequest,
 			ErrorCode: "INVALID_BINARY_ORDER",
 			Message:   err.Error(),
 		})
 		return
 	}
-	if len(req.AuthToken) > 0 {
-		c.setCachedOrderAuthToken(req.AuthToken)
-	}
 	if err := req.Validate(); err != nil {
-		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
 			Action:         req.Action,
 			Status:         rtx5tcp.BinaryOrderStatusBadRequest,
 			OrderTicket:    req.Ticket,
@@ -287,6 +292,26 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 			Message:        err.Error(),
 		})
 		return
+	}
+
+	canonicalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)
+	payloadEnd, extrasOK := resolveBinaryOrderPayloadEnd(rawReq, canonicalLen, req.Flags)
+	if !extrasOK || payloadEnd > rtx5tcp.RTOMaxPayloadBytes {
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
+			Action:         req.Action,
+			Status:         rtx5tcp.BinaryOrderStatusBadRequest,
+			OrderTicket:    req.Ticket,
+			PositionTicket: req.Ticket,
+			Symbol:         req.Symbol,
+			ClientOrderID:  req.ClientOrderID,
+			ErrorCode:      "INVALID_BINARY_ORDER",
+			Message:        "invalid or truncated binary order extras trailer",
+		})
+		return
+	}
+
+	if len(req.AuthToken) > 0 {
+		c.setCachedOrderAuthToken(req.AuthToken)
 	}
 
 	sess, err := c.getOrDialOrderSession()
@@ -304,21 +329,6 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	canonicalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)
-	payloadEnd, extrasOK := resolveBinaryOrderPayloadEnd(rawReq, canonicalLen, req.Flags)
-	if !extrasOK || payloadEnd > rtx5tcp.RTOMaxPayloadBytes {
-		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
-			Action:         req.Action,
-			Status:         rtx5tcp.BinaryOrderStatusBadRequest,
-			OrderTicket:    req.Ticket,
-			PositionTicket: req.Ticket,
-			Symbol:         req.Symbol,
-			ClientOrderID:  req.ClientOrderID,
-			ErrorCode:      "INVALID_BINARY_ORDER",
-			Message:        "invalid or truncated binary order extras trailer",
-		})
-		return
-	}
 	payload := rawReq[:payloadEnd]
 	normalizeBinaryOrderHeaderInPlace(payload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)
 
@@ -341,16 +351,24 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 }
 
 func writeBinaryOrderFastResp(w http.ResponseWriter, resp rtx5tcp.BinaryOrderFastResp) {
-	writeBinaryOrderFastRespBytes(w, rtx5tcp.EncodeBinaryOrderFastResp(resp))
+	writeBinaryOrderFastRespWithStatus(w, http.StatusOK, resp)
+}
+
+func writeBinaryOrderFastRespWithStatus(w http.ResponseWriter, httpStatus int, resp rtx5tcp.BinaryOrderFastResp) {
+	writeBinaryOrderFastRespBytesWithStatus(w, httpStatus, rtx5tcp.EncodeBinaryOrderFastResp(resp))
 }
 
 func writeBinaryOrderFastRespBytes(w http.ResponseWriter, encoded []byte) {
+	writeBinaryOrderFastRespBytesWithStatus(w, http.StatusOK, encoded)
+}
+
+func writeBinaryOrderFastRespBytesWithStatus(w http.ResponseWriter, httpStatus int, encoded []byte) {
 	setBinaryOrderCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(encoded)))
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(httpStatus)
 	_, _ = w.Write(encoded)
 }
 

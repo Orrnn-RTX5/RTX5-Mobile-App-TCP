@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -513,5 +514,158 @@ func TestSuspendMobileBridgeAndIdleLoopbackConns(t *testing.T) {
 	case <-fastLoopDone:
 	case <-time.After(2 * time.Second):
 		t.Fatalf("fast serveLoopMobileListener did not exit on Close")
+	}
+}
+
+func TestServeLocalBinaryOrderRejectsMalformedRequestsBeforeCachingToken(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen failed: %v", err)
+	}
+	var dialCount atomic.Int32
+	acceptDone := make(chan struct{})
+	go func() {
+		defer close(acceptDone)
+		for {
+			conn, aerr := ln.Accept()
+			if aerr != nil {
+				return
+			}
+			dialCount.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	defer func() {
+		_ = ln.Close()
+		<-acceptDone
+	}()
+
+	dc := &DesktopClient{
+		cfg:           AppConfig{Kind: KindTerminal},
+		targetTCPAddr: ln.Addr().String(),
+	}
+	srv := httptest.NewServer(http.HandlerFunc(dc.serveLocalBinaryOrder))
+	defer srv.Close()
+
+	validReq := rtx5tcp.BinaryOrderFastReq{
+		Action:       rtx5tcp.BinaryOrderActionPlaceMarket,
+		Side:         rtx5tcp.BinaryOrderSideBuy,
+		AccountLogin: 9003,
+		Volume:       0.10,
+		Symbol:       rtx5tcp.PackBinarySymbol("EURUSD"),
+	}
+
+	postBinaryOrder := func(payload []byte) (int, rtx5tcp.BinaryOrderFastResp) {
+		t.Helper()
+		httpResp, perr := http.Post(srv.URL+"/__rtx5_binary_order", "application/octet-stream", bytes.NewReader(payload))
+		if perr != nil {
+			t.Fatalf("POST /__rtx5_binary_order failed: %v", perr)
+		}
+		defer httpResp.Body.Close()
+		body, rerr := io.ReadAll(httpResp.Body)
+		if rerr != nil {
+			t.Fatalf("read response body failed: %v", rerr)
+		}
+		decoded, derr := rtx5tcp.DecodeBinaryOrderFastResp(body)
+		if derr != nil {
+			t.Fatalf("DecodeBinaryOrderFastResp failed: %v (httpStatus=%d bodyLen=%d)", derr, httpResp.StatusCode, len(body))
+		}
+		return httpResp.StatusCode, decoded
+	}
+
+	// Build malformed payloads all carrying "new-bad-token" (where a token is present).
+	badValidateReq := validReq
+	badValidateReq.Volume = 0 // fails req.Validate()
+	badValidateReq.AuthToken = "new-bad-token"
+
+	badNonBinary := []byte("not-valid-base64-or-binary-frame!!!--new-bad-token")
+
+	truncReq := validReq
+	truncReq.AuthToken = "new-bad-token"
+	truncFrame := rtx5tcp.EncodeBinaryOrderFastReq(truncReq)
+	truncFrame = truncFrame[:len(truncFrame)-3]
+
+	badExtrasTruncReq := validReq
+	badExtrasTruncReq.Flags = binaryOrderFlagHasExtras
+	badExtrasTruncReq.AuthToken = "new-bad-token"
+	badExtrasTruncFrame := append(rtx5tcp.EncodeBinaryOrderFastReq(badExtrasTruncReq), 0x04, 0x00, 0x18, 0x05)
+
+	badExtrasTailFrame := append(rtx5tcp.EncodeBinaryOrderFastReq(badExtrasTruncReq), 0x03, 0x00, 0x18, 0x01, 0x02, 0x99)
+
+	oversizedTokenNeed := rtx5tcp.RTOMaxPayloadBytes - rtx5tcp.BinaryOrderFastReqHeaderSize - 2 + 1
+	oversizedToken := "new-bad-token" + strings.Repeat("x", oversizedTokenNeed-len("new-bad-token"))
+	oversizedFrame := make([]byte, rtx5tcp.BinaryOrderFastReqHeaderSize+2+len(oversizedToken))
+	copy(oversizedFrame[:rtx5tcp.BinaryOrderFastReqHeaderSize], rtx5tcp.EncodeBinaryOrderFastReq(validReq)[:rtx5tcp.BinaryOrderFastReqHeaderSize])
+	binary.LittleEndian.PutUint16(oversizedFrame[128:130], uint16(len(oversizedToken)))
+	copy(oversizedFrame[130:], oversizedToken)
+
+	oversizedExtrasReq := validReq
+	oversizedExtrasReq.Flags = binaryOrderFlagHasExtras
+	oversizedExtrasReq.AuthToken = "new-bad-token"
+	oversizedExtrasBase := rtx5tcp.EncodeBinaryOrderFastReq(oversizedExtrasReq)
+	oversizedExtrasLen := rtx5tcp.RTOMaxPayloadBytes - len(oversizedExtrasBase) + 1
+	oversizedExtrasFrame := make([]byte, len(oversizedExtrasBase)+oversizedExtrasLen)
+	copy(oversizedExtrasFrame, oversizedExtrasBase)
+
+	cases := []struct {
+		name     string
+		payload  []byte
+		wantCode string
+	}{
+		{name: "invalid_validate", payload: rtx5tcp.EncodeBinaryOrderFastReq(badValidateReq), wantCode: "INVALID_ORDER_PARAMS"},
+		{name: "invalid_corrupt_payload", payload: badNonBinary, wantCode: "INVALID_BINARY_ORDER"},
+		{name: "truncated_frame", payload: truncFrame, wantCode: "INVALID_BINARY_ORDER"},
+		{name: "malformed_extras_truncated", payload: badExtrasTruncFrame, wantCode: "INVALID_BINARY_ORDER"},
+		{name: "malformed_extras_trailing_bytes", payload: badExtrasTailFrame, wantCode: "INVALID_BINARY_ORDER"},
+		{name: "oversized_token_payload", payload: oversizedFrame, wantCode: "INVALID_BINARY_ORDER"},
+		{name: "oversized_extras_payload", payload: oversizedExtrasFrame, wantCode: "INVALID_BINARY_ORDER"},
+	}
+
+	// 1) With unseeded empty token, malformed requests must return HTTP 400 and leave token empty.
+	for _, tc := range cases {
+		httpStatus, resp := postBinaryOrder(tc.payload)
+		if httpStatus != http.StatusBadRequest {
+			t.Fatalf("%s (unseeded): expected HTTP 400, got %d", tc.name, httpStatus)
+		}
+		if resp.Status != rtx5tcp.BinaryOrderStatusBadRequest || resp.ErrorCode != tc.wantCode {
+			t.Fatalf("%s (unseeded): expected resp status=400 code=%s, got status=%d code=%s", tc.name, tc.wantCode, resp.Status, resp.ErrorCode)
+		}
+		if got := dc.getCachedOrderAuthToken(); got != "" {
+			t.Fatalf("%s (unseeded): cachedOrderAuthToken mutated to %q", tc.name, got)
+		}
+	}
+
+	// 2) Pre-seed a valid cachedOrderAuthToken and verify malformed requests NEVER overwrite it or dial upstream.
+	dc.setCachedOrderAuthToken("good-token")
+	for _, tc := range cases {
+		httpStatus, resp := postBinaryOrder(tc.payload)
+		if httpStatus != http.StatusBadRequest {
+			t.Fatalf("%s (pre-seeded): expected HTTP 400, got %d", tc.name, httpStatus)
+		}
+		if resp.Status != rtx5tcp.BinaryOrderStatusBadRequest || resp.ErrorCode != tc.wantCode {
+			t.Fatalf("%s (pre-seeded): expected resp status=400 code=%s, got status=%d code=%s", tc.name, tc.wantCode, resp.Status, resp.ErrorCode)
+		}
+		if got := dc.getCachedOrderAuthToken(); got != "good-token" {
+			t.Fatalf("%s (pre-seeded): cachedOrderAuthToken overwritten: got %q, want %q", tc.name, got, "good-token")
+		}
+	}
+	if dialed := dialCount.Load(); dialed != 0 {
+		t.Fatalf("expected 0 upstream dial attempts for malformed requests, got %d", dialed)
+	}
+
+	// 3) Valid request with valid TLV extras passes validation, caches token, and reaches dispatch (503).
+	dc.mu.Lock()
+	dc.targetTCPAddr = ""
+	dc.mu.Unlock()
+	goodReq := validReq
+	goodReq.Flags = binaryOrderFlagHasExtras
+	goodReq.AuthToken = "valid-updated-token"
+	goodFrame := append(rtx5tcp.EncodeBinaryOrderFastReq(goodReq), 0x03, 0x00, 0x18, 0x01, 0x02)
+	httpStatus, resp := postBinaryOrder(goodFrame)
+	if httpStatus != http.StatusOK || resp.Status != 503 || resp.ErrorCode != "TCP_TUNNEL_DISCONNECTED" {
+		t.Fatalf("expected valid request to reach dispatch (HTTP 200, resp 503 TCP_TUNNEL_DISCONNECTED), got HTTP %d resp status=%d code=%s", httpStatus, resp.Status, resp.ErrorCode)
+	}
+	if got := dc.getCachedOrderAuthToken(); got != "valid-updated-token" {
+		t.Fatalf("expected cachedOrderAuthToken=%q after valid request, got %q", "valid-updated-token", got)
 	}
 }

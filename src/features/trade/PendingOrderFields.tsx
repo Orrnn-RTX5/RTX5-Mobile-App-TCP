@@ -29,7 +29,7 @@ import { Platform, Text, TextInput, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme } from '../../ui/theme/useTheme';
-import { isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
+import { endOfUtcDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
 import {
   defaultSpecifiedDateTimeExpirySeconds,
   defaultSpecifiedDayExpirySeconds,
@@ -241,6 +241,52 @@ export const PendingPriceField = memo(function PendingPriceField({
   </View>;
 });
 
+export type PendingExpirationOptionKey = 'GTC' | 'DAY' | 'SPECIFIED' | 'SPECIFIED_DAY';
+
+export type PendingExpirationSelection = {
+  timeInForce: PendingTimeInForce;
+  expiry: number | null;
+  specifiedMode?: 'datetime' | 'day';
+};
+
+// Resolves the target time-in-force and Unix-seconds expiry when selecting a segmented expiration option.
+export function resolvePendingExpirationOptionSelection(
+  key: PendingExpirationOptionKey,
+  currentExpiry: number | null,
+  nowMs = Date.now(),
+): PendingExpirationSelection {
+  if (key === 'GTC') {
+    return { timeInForce: 'GTC', expiry: null };
+  }
+  if (key === 'DAY') {
+    return { timeInForce: 'DAY', expiry: null };
+  }
+
+  const nowDate = new Date(nowMs);
+  const nowSec = Math.floor(nowMs / 1000);
+
+  if (key === 'SPECIFIED') {
+    let nextTs = defaultSpecifiedDateTimeExpirySeconds(nowDate);
+    if (currentExpiry && currentExpiry > nowSec) {
+      const current = new Date(currentExpiry * 1000);
+      current.setSeconds(0, 0);
+      const candidate = Math.floor(current.getTime() / 1000);
+      if (candidate > nowSec) {
+        nextTs = candidate;
+      }
+    }
+    return { timeInForce: 'GTD', expiry: nextTs, specifiedMode: 'datetime' };
+  }
+
+  // SPECIFIED_DAY: date-only expiration anchored to 23:59:59 UTC of the chosen UTC calendar day.
+  const safeNowSec = Math.max(1, nowSec);
+  const todayUtcEnd = endOfUtcDaySeconds(safeNowSec);
+  const defaultUtcEnd = todayUtcEnd > nowSec + 60 ? todayUtcEnd : endOfUtcDaySeconds(safeNowSec + 86400);
+  const candidate = currentExpiry && currentExpiry > nowSec ? endOfUtcDaySeconds(currentExpiry) : 0;
+  const nextTs = candidate > nowSec ? candidate : defaultUtcEnd;
+  return { timeInForce: 'SPECIFIED_DAY', expiry: nextTs, specifiedMode: 'day' };
+}
+
 // Segmented GTC / Today / Specified / Specified day expiration selector with calendar and optional HH:mm time input.
 export const PendingExpirationPicker = memo(function PendingExpirationPicker({ value, expiry, onChange, disabled = false }: {
   value: PendingTimeInForce; expiry: number | null; onChange: (value: PendingTimeInForce, expiry: number | null) => void; disabled?: boolean;
@@ -267,9 +313,12 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
     }
   }, [value, expiry]);
 
-  const fallbackExpiry = specifiedMode === 'day'
-    ? defaultSpecifiedDayExpirySeconds()
-    : defaultSpecifiedDateTimeExpirySeconds();
+  const fallbackExpiry =
+    value === 'SPECIFIED_DAY'
+      ? resolvePendingExpirationOptionSelection('SPECIFIED_DAY', null).expiry ?? defaultSpecifiedDayExpirySeconds()
+      : specifiedMode === 'day'
+        ? defaultSpecifiedDayExpirySeconds()
+        : defaultSpecifiedDateTimeExpirySeconds();
   const activeExpiry = expiry && expiry > 0 ? expiry : fallbackExpiry;
   const selectedDate = new Date(activeExpiry * 1000);
   const selectedDay =
@@ -281,8 +330,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
   // Keep the clock input synced whenever `activeExpiry` changes via calendar or parent reset.
   useEffect(() => { setTimeDraft(formatPendingExpiryTime(new Date(activeExpiry * 1000))); }, [activeExpiry]);
 
-  type ExpirationOptionKey = 'GTC' | 'DAY' | 'SPECIFIED' | 'SPECIFIED_DAY';
-  const activeKey: ExpirationOptionKey =
+  const activeKey: PendingExpirationOptionKey =
     value === 'GTC'
       ? 'GTC'
       : value === 'DAY'
@@ -293,46 +341,20 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
 
   const showsCalendar = value === 'GTD' || value === 'SPECIFIED_DAY';
 
-  const options: ReadonlyArray<{ key: ExpirationOptionKey; label: string; flex: number }> = [
+  const options: ReadonlyArray<{ key: PendingExpirationOptionKey; label: string; flex: number }> = [
     { key: 'GTC', label: 'GTC', flex: 0.68 },
     { key: 'DAY', label: 'Today', flex: 0.88 },
     { key: 'SPECIFIED', label: 'Specified', flex: 1.16 },
     { key: 'SPECIFIED_DAY', label: 'Specified day', flex: 1.56 },
   ];
 
-  const handleSelectOption = (key: ExpirationOptionKey) => {
+  const handleSelectOption = (key: PendingExpirationOptionKey) => {
     if (disabled) return;
-    if (key === 'GTC') {
-      onChange('GTC', null);
-      return;
+    const selection = resolvePendingExpirationOptionSelection(key, expiry);
+    if (selection.specifiedMode) {
+      setSpecifiedMode(selection.specifiedMode);
     }
-    if (key === 'DAY') {
-      onChange('DAY', null);
-      return;
-    }
-    if (key === 'SPECIFIED') {
-      setSpecifiedMode('datetime');
-      const nowSec = Math.floor(Date.now() / 1000);
-      let nextTs = defaultSpecifiedDateTimeExpirySeconds();
-      if (expiry && expiry > nowSec) {
-        const current = new Date(expiry * 1000);
-        current.setSeconds(0, 0);
-        const candidate = Math.floor(current.getTime() / 1000);
-        if (candidate > nowSec) {
-          nextTs = candidate;
-        }
-      }
-      onChange('GTD', nextTs);
-      return;
-    }
-
-    // Specified day: date-only expiration anchored to end of the chosen local calendar day (23:59:59).
-    setSpecifiedMode('day');
-    const nowSec = Math.floor(Date.now() / 1000);
-    const sameDayEnd = pendingExpiryEndOfLocalDate(selectedDay);
-    const sameDaySec = sameDayEnd ? Math.floor(sameDayEnd.getTime() / 1000) : 0;
-    const nextTs = sameDaySec > nowSec ? sameDaySec : defaultSpecifiedDayExpirySeconds();
-    onChange('GTD', nextTs);
+    onChange(selection.timeInForce, selection.expiry);
   };
 
   // Render the 4-way expiration bar (GTC, Today, Specified, Specified day), plus calendar (and HH:mm clock for Specified).
@@ -453,7 +475,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
           arrowColor: accentColor,
         }}
       />
-      {specifiedMode === 'datetime' ? (
+      {value !== 'SPECIFIED_DAY' && specifiedMode === 'datetime' ? (
         <TextInput
           value={timeDraft}
           editable={!disabled}

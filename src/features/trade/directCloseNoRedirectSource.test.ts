@@ -38,8 +38,24 @@ test('TradeScreen closes single and bulk positions directly in-place without red
   );
   assert.doesNotMatch(tradeScreen, /showTradePositionAction\('close'/);
 
-  // 3. Swipe drawer close action continues closing directly without screen redirect.
-  assert.match(rowSource, /onClose=\{\(\) => runOverlayAction\(\(\) => closePositionImmediately\(item,/);
+  // 3. Swipe drawer close action continues closing directly via memoized ref callback without screen redirect.
+  const handleOverlayCloseStart = rowSource.indexOf('const handleOverlayClose = useCallback');
+  const handleOverlayModifyStart = rowSource.indexOf('const handleOverlayModify = useCallback', handleOverlayCloseStart);
+  assert.notEqual(handleOverlayCloseStart, -1);
+  assert.notEqual(handleOverlayModifyStart, -1);
+  const handleOverlayCloseSource = rowSource.slice(handleOverlayCloseStart, handleOverlayModifyStart);
+
+  assert.match(
+    rowSource,
+    /const overlayActionCtxRef = useRef\(\{[\s\S]*runOverlayAction,[\s\S]*item,[\s\S]*liveQuote,[\s\S]*tradingLogin,/,
+  );
+  assert.match(
+    handleOverlayCloseSource,
+    /const ctx = overlayActionCtxRef\.current;[\s\S]*ctx\.runOverlayAction\(\(\) => closePositionImmediately\(ctx\.item, \{[\s\S]*quote: ctx\.liveQuote,[\s\S]*resolvedLogin: ctx\.tradingLogin,/,
+  );
+  assert.doesNotMatch(handleOverlayCloseSource, /router\.(?:navigate|push)|navigateToOrderTicket|showTradePositionAction/);
+  assert.match(rowSource, /<OverlayActions[\s\S]*onClose=\{handleOverlayClose\}/);
+  assert.doesNotMatch(rowSource, /showTradePositionAction\('close'/);
 });
 
 test('closeBulkPositionsImmediately enforces auth, investor, live-quote, and session fencing before closing', () => {

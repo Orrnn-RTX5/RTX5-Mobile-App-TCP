@@ -3,12 +3,12 @@
 //
 // WHAT THIS FILE DOES (in simple words):
 // Displays the "Report a Bug" screen where signed-in users can describe a
-// problem, pick a category and severity, attach screenshots or text logs, review
+// problem, pick a category, attach screenshots or text logs, review
 // each attachment for sensitive info before sending, and submit the report to
 // the broker backend.
 //
 // HOW IT WORKS:
-// - Loads broker-specific categories, severities, and attachment limits from
+// - Loads broker-specific categories, default severity, and attachment limits from
 //   loadBugReportOptions.
 // - Automatically saves in-progress drafts per active broker/account session
 //   (`sessionScope`) so switching accounts never leaks one account's draft into
@@ -64,6 +64,10 @@ const subscribeSession = (notify: () => void) => subscribeActiveBrokerSession(()
 // Creates a blank bug-report draft used on first load or after a successful submission.
 const emptyDraft = (): BugReportDraft => ({ title: '', description: '', category: '', severity: '', attachments: [] });
 
+// Picks the backend-required default severity (Severity is hidden from the UI).
+const defaultSeverity = (severities: readonly BugReportOption[]) =>
+  severities.find((v) => v.value === 'medium')?.value ?? severities[0]?.value ?? '';
+
 // Strips deprecated legacy fields from older saved drafts before editing or submitting.
 const visibleDraft = (draft: BugReportDraft): BugReportDraft => ({
   ...draft,
@@ -72,7 +76,7 @@ const visibleDraft = (draft: BugReportDraft): BugReportDraft => ({
   stepsToReproduce: undefined, expectedBehavior: undefined, actualBehavior: undefined, occurredAt: undefined,
 });
 
-// Returns true if the user has entered text, added files, or explicitly changed Category/Severity.
+// Returns true if the user has entered text, added files, or explicitly changed Category.
 const hasContent = (draft: BugReportDraft) => !!(draft.title || draft.description || draft.attachments?.length || draft.classificationEdited);
 
 // Main Report a Bug screen component supporting draft persistence, attachment
@@ -137,7 +141,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
     setPreview(undefined);
   }, [sessionScope, pathname]);
 
-  // Fetch broker-specific categories, severities, and attachment limits whenever the screen activates or retries.
+  // Fetch broker-specific categories, default severity, and attachment limits whenever the screen activates or retries.
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController(); const requestScope = sessionScope;
@@ -146,7 +150,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       if (controller.signal.aborted || requestScope !== bugReportDraftScope()) return;
       setOptions(loaded);
       const chooseDefault = (values: readonly BugReportOption[], preferred: string, current: string) => values.some((v) => v.value === current) ? current : values.find((v) => v.value === preferred)?.value ?? values[0]?.value ?? '';
-      updateDraft({ category: chooseDefault(loaded.categories, 'other', latestDraftRef.current.category), severity: chooseDefault(loaded.severities, 'medium', latestDraftRef.current.severity) });
+      updateDraft({ category: chooseDefault(loaded.categories, 'other', latestDraftRef.current.category), severity: defaultSeverity(loaded.severities) });
     }).catch((error) => {
       if (!controller.signal.aborted) setOptionsFailure(error instanceof BugReportError ? error : new BugReportError('server', 'The report options could not be loaded. Please retry.'));
     }).finally(() => { if (!controller.signal.aborted) setOptionsLoading(false); });
@@ -242,7 +246,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   // Validates the draft, checks network connectivity, uploads the report + attachments, and displays the receipt.
   const submit = async () => {
     if (busyRef.current.isBusy() || pickingRef.current || blocked || !options) return;
-    const snapshot = visibleDraft(latestDraftRef.current); const requestScope = scopeRef.current;
+    const snapshot = visibleDraft({ ...latestDraftRef.current, severity: defaultSeverity(options.severities) }); const requestScope = scopeRef.current;
     const nextErrors = validateBugReport(snapshot, options); setErrors(nextErrors);
     if (Object.keys(nextErrors).length) { Keyboard.dismiss(); scrollRef.current?.scrollTo({ y: 0, animated: true }); return; }
 
@@ -324,23 +328,18 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
       <View style={[styles.footer, { paddingBottom: Math.max(insetsBottom, 12) }]}><FastPressable onPress={() => requestClose()} style={styles.send}><Text style={styles.sendText}>{t('Done')}</Text></FastPressable></View>
     </> : <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode="on-drag">
-        {/* Intro message plus loading, error, disabled-feature, or read-only investor banners */}
-        <View style={styles.intro}>
-          <Text style={styles.introHelp}>{t('Tell us what went wrong so we can help.')}</Text>
-        </View>
+        {/* Loading, error, disabled-feature, or read-only investor banners */}
         {optionsLoading ? <View style={styles.loading} accessibilityLiveRegion="polite"><ActivityIndicator color={styles.accent.color} /><Text style={[styles.help, styles.flex]}>{t('Loading report options...')}</Text></View> : null}
         {optionsFailure ? <View style={styles.errorPanel}><Text style={styles.error}>{t(optionsFailure.message)}</Text><FastPressable onPress={() => setOptionsAttempt((n) => n + 1)} style={styles.attach}><Text style={styles.attachTitle}>{t('Retry options')}</Text></FastPressable>{optionsFailure.kind === 'unauthorized' ? <FastPressable onPress={signIn} style={styles.attach}><Text style={styles.attachTitle}>{t('Sign in')}</Text></FastPressable> : null}</View> : null}
         {options && !options.enabled ? <Text style={styles.error}>{t('Bug reporting is unavailable for this broker.')}</Text> : null}
         {investor || serverReadOnly ? <Text style={styles.error}>{t('Investor sessions are read-only and cannot submit reports.')}</Text> : null}
 
-        {/* Core bug details card: Title, Description, Category, and Severity */}
+        {/* Core bug details card: Title, Description, and Category */}
         <View style={styles.card}>
           {textField('title', 'Title, required', 'Briefly describe the issue', 200)}
           {textField('description', 'Description, required', 'What happened?', 8000, true)}
           <View style={styles.selectorGroup}>
             <Options label={t('Category')} items={(options?.categories ?? []).map((item) => ({ ...item, label: t(item.label) }))} value={draft.category} onChange={(category) => updateDraft({ category, classificationEdited: true })} error={errors.category && t(errors.category)} disabled={submitting || !options?.enabled} active={active} styles={styles} />
-            <View style={styles.selectorDivider} />
-            <Options label={t('Severity')} items={(options?.severities ?? []).map((item) => ({ ...item, label: t(item.label) }))} value={draft.severity} onChange={(severity) => updateDraft({ severity, classificationEdited: true })} error={errors.severity && t(errors.severity)} disabled={submitting || !options?.enabled} active={active} styles={styles} />
           </View>
         </View>
 
@@ -401,7 +400,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
   </Screen>;
 }
 
-// Reusable selector row + bottom-sheet modal used for picking Category and Severity.
+// Reusable selector row + bottom-sheet modal used for picking Category.
 function Options({ label, items, value, onChange, error, disabled, active, styles }: {
   label: string; items: readonly BugReportOption[]; value: string; onChange: (value: string) => void;
   error?: string; disabled: boolean; active: boolean; styles: Styles;

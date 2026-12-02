@@ -29,6 +29,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 import { DeveloperContactRequestScreen } from './AboutScreen';
 import { LegalDocumentScreen } from './LegalDocumentScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { requestBugReportClose } from './bugReportRuntime';
 import {
   ABOUT_DETAIL_DESTINATIONS,
@@ -71,6 +72,15 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
     () => aboutDetailDestinationController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
+
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave a closed About detail layer blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      const current = aboutDetailDestinationController.getSnapshot();
+      writeVisibilityNow(current.visible ? current.destination : null);
+    }
+  }), [writeVisibilityNow]);
 
   // Closes whichever About detail overlay is currently open.
   const closeHost = useCallback(() => {

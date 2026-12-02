@@ -26,6 +26,7 @@ import { CloseByScreen } from './CloseByScreen';
 import { ClosePositionScreen } from './ClosePositionScreen';
 import { ModifyPositionScreen } from './ModifyPositionScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import {
   hideTradePositionActionHost,
   tradePositionActionHostController,
@@ -63,6 +64,14 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
     () => tradePositionActionHostController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
+
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      writeVisibilityNow(tradePositionActionHostController.isVisible());
+    }
+  }), [writeVisibilityNow]);
 
   // Stable dismissal callback passed into hosted child screens' Back buttons.
   const closeHost = useCallback(() => {

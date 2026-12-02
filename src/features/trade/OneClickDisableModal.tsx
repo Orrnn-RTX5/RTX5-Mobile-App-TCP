@@ -98,7 +98,7 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
       {...OVERLAY_MODAL_PROPS}
       visible
       transparent
-      animationType="fade"
+      animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
       onRequestClose={handleCancel}
     >
       <View

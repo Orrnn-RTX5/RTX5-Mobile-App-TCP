@@ -25,6 +25,7 @@ import {
 } from '../chartTimeframePickerController';
 import { normalizeTimeframeStrict } from '../../../domain/candles/core/timeframeUtils';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 
 // One group of timeframes with its title.
 type TimeframePickerGroup = {
@@ -195,6 +196,18 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
     () => controller.registerApplier(applyVisibilityNow),
     [applyVisibilityNow, controller],
   );
+
+  // Dismiss on iOS suspend and re-sync native pointerEvents on resume so the
+  // full-screen backdrop can never wedge over the chart after an OS interruption.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      if (controller.getSnapshot().visible) {
+        controller.hide();
+      }
+      return;
+    }
+    applyVisibilityNow(controller.getSnapshot().visible);
+  }), [applyVisibilityNow, controller]);
 
   // While the picker is open, the Android back button closes it instead of leaving the screen.
   // useEffect = runs after the screen is drawn and again when the listed values change; the

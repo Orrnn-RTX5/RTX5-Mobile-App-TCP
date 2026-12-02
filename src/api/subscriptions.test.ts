@@ -85,7 +85,7 @@ test('normalizeActiveSubscriptionsResponse supports both PascalCase Go DTO and s
 test('fetchActiveSubscriptions calls /subscriptions/active and handles empty 404 gracefully', async () => {
   let calledUrl = '';
   const result = await fetchActiveSubscriptions(
-    { login: '9003', brokerId: 'buldak' },
+    { login: '9003', brokerId: 'demo-broker' },
     {
       requestFn: async (endpoint, init) => {
         calledUrl = endpoint;
@@ -109,7 +109,7 @@ test('fetchActiveSubscriptions calls /subscriptions/active and handles empty 404
     },
   );
 
-  assert.equal(calledUrl, '/subscriptions/active?login=9003&broker_id=buldak');
+  assert.equal(calledUrl, '/subscriptions/active?login=9003&broker_id=demo-broker');
   assert.equal(result.subscriptions.length, 1);
   assert.equal(result.subscriptions[0].productId, 'RTX5-Data');
 

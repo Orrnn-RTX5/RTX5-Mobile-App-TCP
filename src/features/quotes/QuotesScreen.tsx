@@ -223,6 +223,7 @@ import {
 
 // Runs a job later, when the app is not busy.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -3189,6 +3190,14 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     [writeVisibilityNow],
   );
 
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      writeVisibilityNow(quotesAddSymbolHostController.getSnapshot().visible);
+    }
+  }), [writeVisibilityNow]);
+
   // Close: hide the keyboard and the layer.
   const handleClose = useCallback(() => {
     Keyboard.dismiss();
@@ -4226,7 +4235,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           sym,
           quoteViewMode,
           describeMarketSymbol(sym),
-          isLoggedIn ? t('New Order') : `${t('Create Demo Account')}|${t('Login')}`,
+          isLoggedIn ? t('Order') : `${t('Create Demo Account')}|${t('Login')}`,
           t('Chart'),
           t('Quote Details'),
           t('Market Statistics'),
@@ -4240,12 +4249,12 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
         // The option rows. Each one reacts as soon as the finger touches it.
         actions: [
-          // Logged in: New Order. Guests: Create Demo Account and Login instead.
+          // Logged in: Order. Guests: Create Demo Account and Login instead.
           ...(isLoggedIn
             ? [
-              // Opens a new trade ticket for this symbol.
+              // Opens the order ticket for this symbol.
               {
-                label: t('New Order'),
+                label: t('Order'),
                 icon: 'add-circle-outline' as const,
                 activateOnPressIn: true,
                 onPress: () => openOrderTicketForSymbol(sym),

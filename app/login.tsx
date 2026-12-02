@@ -55,8 +55,18 @@ import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-conte
 // Import hook returning the active theme mode ('dark' or 'light').
 import { useThemeMode } from '../src/state/themeMode';
 
-// Import saved-accounts store hook and secure password saver so signed-in accounts appear in the Accounts switcher.
-import { useSavedAccounts, setSavedAccountPassword } from '../src/state/savedAccounts';
+// Import saved-accounts store hook and secure password helpers so signed-in accounts appear in the Accounts switcher and autofill reliably.
+import {
+  useSavedAccounts,
+  setSavedAccountPassword,
+  getSavedAccountPassword,
+  removeSavedAccountPassword,
+  resolveSavedCredentialsForBroker,
+} from '../src/state/savedAccounts';
+import {
+  clearSavedLoginPassword,
+  saveSavedLoginCredentials,
+} from '../src/state/savedLoginCredentials';
 
 // Import login HTTP API caller and helper that checks whether a failed login was intentionally aborted.
 import { isLoginRequestAbortedError, loginAPI } from '../src/api/auth';
@@ -626,8 +636,14 @@ export function AccountLoginScreen() {
   // Tracks which broker server URL has already been pre-warmed by the mount/selection effect.
   const warmedBrokerServerUrlRef = useRef('');
 
-  // Remembers whether saved credentials were found in SecureStore so dev defaults don't overwrite them.
+  // Remembers whether saved credentials were found in SecureStore so dev/guest defaults don't overwrite them.
   const hasSavedCredentialsRef = useRef(false);
+
+  // Tracks whether the user manually typed a password for the current login ID so autofill won't clobber it.
+  const userEditedPasswordRef = useRef(false);
+
+  // Tracks the last broker key for which saved credentials were resolved so picker switches autofill cleanly.
+  const lastAutofilledBrokerKeyRef = useRef('');
 
   // Ensures __DEV__ test login prefill only runs at most once per screen mount.
   const hasAppliedDevDefaultsRef = useRef(false);
@@ -645,66 +661,95 @@ export function AccountLoginScreen() {
     refetch: refetchBrokerServers,
   } = useBrokerServers(true);
 
-  // On initial mount, check SecureStore for previously saved "Remember me" credentials and fill them in.
+  // On initial mount, check SecureStore (`rtx5_saved_login`, then per-account saved credentials)
+  // and fill in remembered credentials without overwriting anything the user already typed.
   useEffect(() => {
-    // Auto-populate saved credentials if they exist
-    getSecureItemAsync(screenCopy.savedLoginKey).then((val) => {
-      if (val) {
-        // Record that SecureStore had saved credentials.
-        hasSavedCredentialsRef.current = true;
-        try {
-          // Parse the stored JSON blob containing broker ID, server URL, logo URL, login ID, and password.
-          const {
-            broker,
-            server_url: savedServerUrl,
-            logo_url: savedLogoUrl,
-            login: savedAccountId,
-            pass,
-          } = JSON.parse(val);
+    let cancelled = false;
+    (async () => {
+      try {
+        const val = await getSecureItemAsync(screenCopy.savedLoginKey);
+        if (cancelled) return;
 
-          // Restore saved Broker ID into both the synchronous ref and React state.
-          if (broker) {
-            brokerIdValueRef.current = broker;
-            setBrokerId(broker);
+        let parsedBroker = '';
+        let parsedServerUrl = '';
+        let parsedLogoUrl = '';
+        let parsedLogin = '';
+        let parsedPass = '';
+
+        if (val) {
+          try {
+            const parsed = JSON.parse(val);
+            parsedBroker = typeof parsed?.broker === 'string' ? parsed.broker.trim() : '';
+            parsedServerUrl = typeof parsed?.server_url === 'string' ? parsed.server_url.trim() : '';
+            parsedLogoUrl = typeof parsed?.logo_url === 'string' ? parsed.logo_url.trim() : '';
+            parsedLogin = parsed?.login != null ? String(parsed.login).trim() : '';
+            parsedPass = typeof parsed?.pass === 'string' ? parsed.pass : '';
+          } catch {
+            // ignore malformed JSON
           }
+        }
 
-          // Normalize and restore saved Broker Server URL if valid.
-          if (savedServerUrl) {
-            const normalizedServerUrl = normalizeBrokerServerUrl(savedServerUrl);
+        // If `rtx5_saved_login` had login+broker without password (or was absent), resolve
+        // from per-account SecureStore credentials so returning users still get autofill.
+        if (!parsedPass) {
+          if (parsedBroker && parsedLogin) {
+            const accountPass = await getSavedAccountPassword(parsedBroker, parsedLogin).catch(() => null);
+            if (cancelled) return;
+            if (accountPass) {
+              parsedPass = accountPass;
+            }
+          }
+          if (!parsedPass) {
+            const fallback = await resolveSavedCredentialsForBroker(parsedBroker || undefined).catch(() => null);
+            if (cancelled) return;
+            if (fallback) {
+              parsedBroker = fallback.brokerId;
+              parsedServerUrl = fallback.serverUrl || parsedServerUrl;
+              parsedLogoUrl = fallback.logoUrl || parsedLogoUrl;
+              parsedLogin = fallback.login;
+              parsedPass = fallback.password;
+            }
+          }
+        }
+
+        if (parsedBroker || parsedLogin || parsedPass) {
+          hasSavedCredentialsRef.current = true;
+          if (parsedBroker && !brokerIdValueRef.current) {
+            lastAutofilledBrokerKeyRef.current = normalizeBrokerKey(parsedBroker);
+            brokerIdValueRef.current = parsedBroker;
+            setBrokerId(parsedBroker);
+          }
+          if (parsedServerUrl && !brokerServerUrlValueRef.current) {
+            const normalizedServerUrl = normalizeBrokerServerUrl(parsedServerUrl);
             brokerServerUrlValueRef.current = normalizedServerUrl || null;
             if (normalizedServerUrl) {
               setBrokerServerUrl(normalizedServerUrl);
             }
           }
-
-          // Restore saved Broker Logo URL if present.
-          if (savedLogoUrl) {
-            brokerLogoUrlValueRef.current = savedLogoUrl;
-            setBrokerLogoUrl(savedLogoUrl);
+          if (parsedLogoUrl && !brokerLogoUrlValueRef.current) {
+            brokerLogoUrlValueRef.current = parsedLogoUrl;
+            setBrokerLogoUrl(parsedLogoUrl);
           }
-
-          // Restore saved Login ID into both ref and state.
-          if (savedAccountId) {
-            accountIdValueRef.current = savedAccountId;
-            setAccountId(savedAccountId);
+          if (parsedLogin && !accountIdValueRef.current) {
+            accountIdValueRef.current = parsedLogin;
+            setAccountId(parsedLogin);
           }
-
-          // Restore saved Password into both ref and state.
-          if (pass) {
-            passwordValueRef.current = pass;
-            setPassword(pass);
+          if (parsedPass && !passwordValueRef.current && !userEditedPasswordRef.current) {
+            passwordValueRef.current = parsedPass;
+            setPassword(parsedPass);
           }
-
-          // Keep the "Remember me" checkbox checked since credentials came from saved storage.
           setSavePassword(true);
-        } catch (e) {
-          // ignore parsing error
+        }
+      } finally {
+        if (!cancelled) {
+          setSavedCredentialsChecked(true);
         }
       }
-    }).finally(() => {
-      // Mark SecureStore lookup complete so pre-warming and fallback defaults know they can proceed.
-      setSavedCredentialsChecked(true);
-    });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [screenCopy.savedLoginKey]);
 
   // Track mount status and clean up in-flight requests, commit tickets, and timers if the user leaves the screen.
@@ -944,14 +989,34 @@ export function AccountLoginScreen() {
     void probeBrokerHealth(option.serverUrl);
   }, [clearBrokerHealthReprobe, clearBrokerHealthVerification, probeBrokerHealth]);
 
-  // Wrapper called when the user picks a broker row from the dropdown sheet (also locks out initial guest defaults).
+  // Wrapper called when the user picks a broker row from the dropdown sheet (also locks out initial guest defaults
+  // and pre-fills saved credentials for that broker when available).
   const selectBrokerOptionFromPicker = useCallback((option: LoginBrokerOption) => {
     hasResolvedLoggedOutBrokerDefaultRef.current = true;
     selectBrokerOption(option);
+    const nextBrokerKey = normalizeBrokerKey(option.brokerId);
+    if (lastAutofilledBrokerKeyRef.current !== nextBrokerKey) {
+      lastAutofilledBrokerKeyRef.current = nextBrokerKey;
+      userEditedPasswordRef.current = false;
+      void resolveSavedCredentialsForBroker(option.brokerId).then((saved) => {
+        if (!loginMountedRef.current) return;
+        if (normalizeBrokerKey(brokerIdValueRef.current ?? '') !== nextBrokerKey) return;
+        if (saved) {
+          accountIdValueRef.current = saved.login;
+          passwordValueRef.current = saved.password;
+          setAccountId(saved.login);
+          setPassword(saved.password);
+          setSavePassword(true);
+        }
+      }).catch(() => undefined);
+    }
   }, [selectBrokerOption]);
 
   // Updates both the synchronous ref and React state whenever the Login ID TextInput changes.
   const updateAccountId = (value: string) => {
+    if (value.trim() !== (accountIdValueRef.current ?? accountId).trim()) {
+      userEditedPasswordRef.current = false;
+    }
     accountIdValueRef.current = value;
     setAccountId(value);
     autofillReset.handleFieldChange('accountId', value);
@@ -959,10 +1024,35 @@ export function AccountLoginScreen() {
 
   // Updates both the synchronous ref and React state whenever the Password TextInput changes.
   const updatePassword = (value: string) => {
+    userEditedPasswordRef.current = value.length > 0;
     passwordValueRef.current = value;
     setPassword(value);
     autofillReset.handleFieldChange('password', value);
   };
+
+  // Automatically fill the saved password when the user enters a previously saved Login ID
+  // for the currently selected broker (unless they have already edited the password manually).
+  useEffect(() => {
+    const trimmedBroker = brokerId.trim();
+    const trimmedLogin = accountId.trim();
+    if (!savedCredentialsChecked || !trimmedBroker || !trimmedLogin || userEditedPasswordRef.current) {
+      return;
+    }
+    let cancelled = false;
+    void getSavedAccountPassword(trimmedBroker, trimmedLogin).then((savedPass) => {
+      if (cancelled || !savedPass || userEditedPasswordRef.current) return;
+      if ((accountIdValueRef.current ?? accountId).trim() !== trimmedLogin) return;
+      if ((brokerIdValueRef.current ?? brokerId).trim().toLowerCase() !== trimmedBroker.toLowerCase()) return;
+      if (passwordValueRef.current === savedPass) return;
+      passwordValueRef.current = savedPass;
+      setPassword(savedPass);
+      setSavePassword(true);
+    }).catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [savedCredentialsChecked, brokerId, accountId]);
 
   // Captures any final native IME/keyboard text committed when the Broker Server TextInput loses focus.
   const updateBrokerIdFromEndEditing = (
@@ -1055,9 +1145,11 @@ export function AccountLoginScreen() {
     return brokerOptions.find((option) => option.key === selectedKey);
   }, [brokerId, brokerOptions]);
 
-  // One-time initial default: if the user opened Login from the public Orrnn Demo guest feed, preselect Orrnn V2.
+  // One-time initial default: if the user opened Login from the public Orrnn Demo guest feed
+  // and has no saved credentials, preselect Orrnn V2. Never overwrite loaded saved credentials.
   useEffect(() => {
     if (
+      hasSavedCredentialsRef.current ||
       hasResolvedLoggedOutBrokerDefaultRef.current ||
       !savedCredentialsChecked ||
       requestedLoggedOutBrokerId !== ORRNN_DEMO_PUBLIC_BROKER_ID
@@ -1767,7 +1859,7 @@ export function AccountLoginScreen() {
           accountEnvironmentSource,
           ...(responseAccountGroup ? { rawGroup: responseAccountGroup } : {}),
           lastUsedAt: Date.now(),
-          hasCredentials: true,
+          hasCredentials: savePassword,
         });
 
         // The saved row must exist before bootstrap can return classification
@@ -1791,11 +1883,6 @@ export function AccountLoginScreen() {
           accountDetail: bootstrapPromise.then((result) => result?.accounts ?? undefined),
         }).catch(() => undefined);
 
-        // Save the account password in SecureStore for one-tap switching from the Accounts screen.
-        setSavedAccountPassword(canonicalBrokerId, savedLogin, currentPassword).catch((err) => {
-          console.error('[Login] Failed to persist saved-account credential', redactAuthPayload(err));
-        });
-
         // Refresh session-scoped caches after navigation has started.
         void invalidateSessionQueryRoots(
           queryClient,
@@ -1803,22 +1890,30 @@ export function AccountLoginScreen() {
           ['accountDetail', 'brokerConfig'],
         );
 
-        // Keep remembered-login storage off the critical route change.
+        // Persist or clear saved credentials in both per-account and remembered-login SecureStore
+        // according to the "Save password" toggle.
         if (savePassword) {
-          // Persist Broker + Login + Password in SecureStore when "Remember me" is checked.
-          setSecureItemAsync(
-            screenCopy.savedLoginKey,
-            JSON.stringify({
+          setSavedAccountPassword(canonicalBrokerId, savedLogin, currentPassword).catch((err) => {
+            console.error('[Login] Failed to persist saved-account credential', redactAuthPayload(err));
+          });
+          void saveSavedLoginCredentials(
+            {
               broker: canonicalBrokerId,
               server_url: normalizedServerUrl,
               logo_url: selectedLogoUrl,
-              login: normalizedAccountId,
+              login: savedLogin,
               pass: currentPassword,
-            })
-          );
+            },
+            { getItem: getSecureItemAsync, setItem: setSecureItemAsync },
+          ).catch((err) => {
+            console.error('[Login] Failed to persist remembered login credential', redactAuthPayload(err));
+          });
         } else {
-          // Delete any previously remembered credentials when "Remember me" is unchecked.
-          removeSecureItemAsync(screenCopy.savedLoginKey);
+          removeSavedAccountPassword(canonicalBrokerId, savedLogin).catch(() => undefined);
+          void clearSavedLoginPassword(canonicalBrokerId, savedLogin, {
+            getItem: (key) => getSecureItemAsync(key),
+            setItem: setSecureItemAsync,
+          }).catch(() => undefined);
         }
 
       });

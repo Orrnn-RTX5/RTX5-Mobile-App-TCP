@@ -395,7 +395,7 @@ test('accounts screen uses broker branding and opens long-press delete for other
   assert.match(source, /source=\{\{ uri: logoUri \}\}/);
 
   // Cut out the top part of the active card (between two marker comments).
-  const activeCardStart = source.indexOf('{/* Top: Avatar + Name + Connected badge */}');
+  const activeCardStart = source.indexOf('{/* Top: Avatar + Name */}');
   const activeCardEnd = source.indexOf('{/* Balance', activeCardStart);
   const activeCard = source.slice(activeCardStart, activeCardEnd);
 

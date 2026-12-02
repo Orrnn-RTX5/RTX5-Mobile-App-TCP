@@ -154,7 +154,7 @@ export const TradeIosTopBar = memo(function TradeIosTopBar({
           unstable_pressDelay={0}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel={t('New Order')}
+          accessibilityLabel={t('Order')}
           testID="trade-ios-new-order-button"
           style={styles.newOrderButton}
         >

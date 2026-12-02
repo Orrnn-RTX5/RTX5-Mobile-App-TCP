@@ -19,11 +19,15 @@ test('iOS uses native UIKit push transitions, smooth ActionSheet spring, and UI-
   const orderHost = readSource('src/features/trade/OrderTicketLaunchHost.tsx');
   const quoteInfoHost = readSource('src/features/quotes/QuoteInfoLaunchHost.tsx');
 
-  // 1. Root Stack enables Apple's built-in UIKit push slide & interactive swipe-back on iOS while keeping Android instant.
+  // 1. Root Stack enables Apple's built-in UIKit push slide & native left-edge interactive swipe-back
+  // on iOS while disabling fullScreenGestureEnabled (avoiding RNSScreenStack's RNSPanGestureRecognizer
+  // cancel leak) and keeping Android instant.
   assert.match(rootLayout, /const isIosNativeStack = Platform\.OS === 'ios';/);
   assert.match(rootLayout, /animation: isIosNativeStack \? \('ios_from_right' as const\) : \('none' as const\)/);
   assert.match(rootLayout, /presentation: isIosNativeStack \? \('card' as const\) : \('containedTransparentModal' as const\)/);
-  assert.match(rootLayout, /fullScreenGestureEnabled: isIosNativeStack/);
+  assert.match(rootLayout, /gestureEnabled: isIosNativeStack/);
+  assert.match(rootLayout, /fullScreenGestureEnabled: false/);
+  assert.doesNotMatch(rootLayout, /fullScreenGestureEnabled:\s*(?:true|isIosNativeStack)/);
 
   // 2. Shared iOS UI-thread slide layer is strictly iOS-only (zero-overhead pass-through on Android) and supports left-edge swipe-back.
   assert.match(slideLayer, /if \(Platform\.OS !== 'ios'\) \{\s*return <>\{props\.children\}<\/>;\s*\}/);

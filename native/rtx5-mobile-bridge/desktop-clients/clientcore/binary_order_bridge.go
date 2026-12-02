@@ -730,16 +730,6 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 				continue
 			}
 
-			tokBytes := msg[134 : 134+tokenLen]
-			curConnTok, _ := connToken.Load().(string)
-			if len(curConnTok) != tokenLen || string(tokBytes) != curConnTok {
-				tok := string(tokBytes)
-				connToken.Store(tok)
-				c.setCachedOrderAuthToken(tok)
-			} else if c.getCachedOrderAuthToken() != curConnTok {
-				c.setCachedOrderAuthToken(curConnTok)
-			}
-
 			basePayloadLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + tokenLen
 			hdrFlags := binary.LittleEndian.Uint16(msg[8:10])
 			payloadEnd, extrasOK := resolveBinaryOrderPayloadEnd(msg[4:], basePayloadLen, hdrFlags)
@@ -792,6 +782,16 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 					})
 				}
 				continue
+			}
+
+			tokBytes := msg[134 : 134+tokenLen]
+			curConnTok, _ := connToken.Load().(string)
+			if len(curConnTok) != tokenLen || string(tokBytes) != curConnTok {
+				tok := string(tokBytes)
+				connToken.Store(tok)
+				c.setCachedOrderAuthToken(tok)
+			} else if c.getCachedOrderAuthToken() != curConnTok {
+				c.setCachedOrderAuthToken(curConnTok)
 			}
 
 			normalizeBinaryOrderHeaderInPlace(rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)

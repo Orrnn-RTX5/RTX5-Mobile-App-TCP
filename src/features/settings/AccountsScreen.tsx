@@ -53,7 +53,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 // React itself (the library used to build the screen).
 import React from 'react';
 
-// Ionicons = the icon set (arrows, plus, bell and so on).
+// Ionicons = the icon set (arrows, plus and so on).
 import { Ionicons } from '@expo/vector-icons';
 
 // useIsFocused = tells if this screen is the one the user is looking at now.
@@ -103,6 +103,9 @@ import {
   // delete the saved password of an account,
   removeSavedAccountPassword,
 
+  // save/self-heal the saved password of an account,
+  setSavedAccountPassword,
+
   // the saved accounts store itself,
   useSavedAccounts,
 
@@ -115,15 +118,6 @@ import {
 
 // Writes a line into the app's Journal (the log page).
 import { recordAccountJournalEvent } from '../../state/terminalJournalState';
-
-// Trade notifications (the bell button on the active card):
-import {
-  // builds the key "broker:login" of one account,
-  buildTradeNotificationKey,
-
-  // the store that remembers for which accounts notifications are on.
-  useTradeNotifications,
-} from '../../state/tradeNotifications';
 
 // Logs in with a login id and a password.
 import { signInWithCredentials } from '../../api/authSession';
@@ -143,8 +137,8 @@ import { redactAuthPayload, redactSensitiveString } from '../../api/authRedactio
 // Read, delete and write values in the phone's secure (encrypted) storage.
 import { getSecureItemAsync, removeSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
 
-// Removes the remembered password from the Login screen's auto-fill.
-import { clearSavedLoginPassword } from '../../state/savedLoginCredentials';
+// Updates or removes the remembered password in the Login screen's auto-fill.
+import { clearSavedLoginPassword, saveSavedLoginCredentials } from '../../state/savedLoginCredentials';
 
 // fmt = number formatting helpers (for example a price with 2 decimals).
 import { fmt } from '../../utils/format';
@@ -238,8 +232,9 @@ import {
 import type { TradingAccount } from '../../api/accounts';
 
 // checkBrokerServerHealth = asks a broker server if it is alive.
+// getBrokerDirectory = fetches the approved broker server directory on cold-cache fallback.
 // BrokerServer = one row of the broker list (a type).
-import { checkBrokerServerHealth, type BrokerServer } from '../../api/broker';
+import { checkBrokerServerHealth, getBrokerDirectory, type BrokerServer } from '../../api/broker';
 
 // Helpers that work with broker server addresses:
 import {
@@ -258,9 +253,6 @@ import {
 
 // The health-check memory (see savedAccountSwitchHealthCache.ts).
 import { createSavedAccountSwitchHealthCache } from './savedAccountSwitchHealthCache';
-
-// Tells if the user is really logged in (for the green "Connected" badge).
-import { hasAuthenticatedAccountSession } from './accountConnectionStatus';
 
 // Navigation helpers:
 import {
@@ -1066,9 +1058,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // The translated badge text.
   const activeRibbonLabel = t(activeEnvironmentBadge.label);
 
-  // True only when the user is really logged in (shows the green "Connected" badge).
-  const hasConnectedAccount = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
-
   // The broker id of the active account.
   // Build the "Other Connected Accounts" list from the persistent
   // saved-accounts directory — accounts the user logged into in prior
@@ -1198,9 +1187,9 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // Only when the broker id and the login id are known.
     if (!activeBrokerId || !activeLoginStr) return;
 
-    // Find the saved entry of this account, when one exists.
+    // Find the saved entry of this account (case-insensitive broker match), when one exists.
     const existing = savedAccounts.find(
-      (sa) => sa.brokerId === activeBrokerId && sa.login === activeLoginStr,
+      (sa) => buildAccountEnvironmentKey(sa.brokerId, sa.login) === activeKey,
     );
 
     // Read the open positions store right now (without subscribing to it).
@@ -1513,9 +1502,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   // Which account the delete popup is about. null = the popup is closed.
   const [deleteTarget, setDeleteTarget] = React.useState<DeleteAccountTarget | null>(null);
 
-  // True while the trade notifications popup is open.
-  const [tradeNotificationsSheetVisible, setTradeNotificationsSheetVisible] = React.useState(false);
-
   // Logo addresses that failed to load (letters are shown instead).
   const [brokerLogoFailed, setBrokerLogoFailed] = React.useState<Record<string, boolean>>({});
 
@@ -1526,9 +1512,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
   const dismissAccountsPopup = React.useCallback(() => {
     // The password sheet is open: close it.
     if (passwordSheetVisible) { setPasswordSheetVisible(false); return true; }
-
-    // The notifications popup is open: close it.
-    if (tradeNotificationsSheetVisible) { setTradeNotificationsSheetVisible(false); return true; }
 
     // The delete popup is open: close it.
     if (deleteTarget) { setDeleteTarget(null); return true; }
@@ -1541,7 +1524,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
 
     // Nothing was open.
     return false;
-  }, [deleteTarget, passwordSheetVisible, tradeNotificationsSheetVisible]);
+  }, [deleteTarget, passwordSheetVisible]);
 
   // Register this screen's Back handler with the side-menu layer:
   React.useEffect(
@@ -1627,9 +1610,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     // Close the password sheet,
     setPasswordSheetVisible(false);
 
-    // the notifications popup,
-    setTradeNotificationsSheetVisible(false);
-
     // the delete popup,
     setDeleteTarget(null);
 
@@ -1651,18 +1631,36 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     ));
   }, []);
 
-  // The trade notifications key "broker:login" of the active account (empty when unknown).
-  const tradeNotificationKey = brokerId && displayLogin !== '---'
-    ? buildTradeNotificationKey(brokerId, displayLogin)
-    : '';
+  // Self-heal saved accounts whose `hasCredentials` flag is false even though
+  // SecureStore already holds their password (e.g. from prior versions, case-mismatched
+  // broker IDs, or `rtx5_saved_login`). Copies the password to the per-account key
+  // so one-tap switching continues working even after logging into other accounts.
+  const checkedCredentialHealKeysRef = React.useRef<Set<string>>(new Set());
+  React.useEffect(() => {
+    if (!isScreenFocused) return;
+    let cancelled = false;
+    const candidates = savedAccounts.filter((sa) => {
+      if (sa.hasCredentials) return false;
+      const accountKey = buildAccountEnvironmentKey(sa.brokerId, sa.login);
+      return !checkedCredentialHealKeysRef.current.has(accountKey);
+    });
+    if (!candidates.length) return;
 
-  // True when trade notifications are on for this account.
-  const tradeNotificationsEnabled = useTradeNotifications(
-    (s) => (tradeNotificationKey ? !!s.enabledKeys[tradeNotificationKey] : false),
-  );
+    void (async () => {
+      for (const candidate of candidates) {
+        if (cancelled) return;
+        const accountKey = buildAccountEnvironmentKey(candidate.brokerId, candidate.login);
+        checkedCredentialHealKeysRef.current.add(accountKey);
+        const existingPassword = await getSavedAccountPassword(candidate.brokerId, candidate.login).catch(() => null);
+        if (cancelled || !existingPassword) continue;
+        await setSavedAccountPassword(candidate.brokerId, candidate.login, existingPassword).catch(() => undefined);
+      }
+    })();
 
-  // The function that switches trade notifications on or off.
-  const setTradeNotificationsEnabled = useTradeNotifications((s) => s.setEnabled);
+    return () => {
+      cancelled = true;
+    };
+  }, [isScreenFocused, savedAccounts]);
 
   // ensureSavedAccountBrokerHealth: asks the health-check memory to check one server.
   const ensureSavedAccountBrokerHealth = React.useCallback((serverUrl: string) => (
@@ -1760,28 +1758,32 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     });
 
     try {
-      // STEP 2: no password is saved for this account:
+      // STEP 2: when metadata says no password is saved, verify SecureStore once before
+      // blocking (self-heals accounts saved via guest login, normalized key, or rtx5_saved_login).
       if (!row.hasSavedCredentials) {
-        // write the reason into the Journal,
-        recordAccountJournalEvent('account switch blocked: password not saved', {
-          level: 'error',
-          accountLogin: row.login,
-        });
+        const recoveredPassword = await getSavedAccountPassword(row.brokerId, row.login).catch(() => null);
+        if (!recoveredPassword) {
+          // write the reason into the Journal,
+          recordAccountJournalEvent('account switch blocked: password not saved', {
+            level: 'error',
+            accountLogin: row.login,
+          });
 
-        // tell the user,
-        Alert.alert(
-          t('Password not saved'),
-          t('Sign in to this account once so it can be reconnected with one tap next time.'),
-        );
+          // tell the user,
+          Alert.alert(
+            t('Password not saved'),
+            t('Sign in to this account once so it can be reconnected with one tap next time.'),
+          );
 
-        // hide this screen,
-        hideSidebarDestination();
+          // hide this screen,
+          hideSidebarDestination();
 
-        // open the Login page,
-        router.push('/login');
+          // open the Login page,
+          router.push('/login');
 
-        // and stop.
-        return;
+          // and stop.
+          return;
+        }
       }
 
       // handleMissingSavedPassword: used when the saved password cannot be found any more.
@@ -1838,8 +1840,23 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // Use only that exact server (never "the only server of the broker" as a guess).
       const approvedRoute = exactSavedRoute;
 
+      // If the broker directory query has not finished populating yet on cold open,
+      // fetch the approved directory once before rejecting the saved server route.
+      let resolvedRoute = approvedRoute;
+      if (!resolvedRoute?.resolution.ok && !(brokerServers && brokerServers.length)) {
+        const freshDirectory = await getBrokerDirectory().catch(() => null);
+        const freshRoutes = (freshDirectory?.selectableServers ?? [])
+          .filter((broker) => broker.broker_id.trim().toLowerCase() === row.brokerId.trim().toLowerCase())
+          .map((broker) => ({ broker, resolution: resolveBrokerEndpointSet(broker) }))
+          .filter((candidate) => candidate.resolution.ok);
+        resolvedRoute = freshRoutes.find((candidate) => (
+          candidate.resolution.ok
+          && isBrokerServerUrlForApiBase(savedServerUrl, candidate.resolution.endpoints.apiBase)
+        ));
+      }
+
       // No exact server was found:
-      if (!approvedRoute?.resolution.ok) {
+      if (!resolvedRoute?.resolution.ok) {
         // when the password is also missing, handle that first,
         if (!await passwordPromise) {
           handleMissingSavedPassword();
@@ -1851,10 +1868,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       }
 
       // The checked addresses of the approved server.
-      const endpoints = approvedRoute.resolution.endpoints;
+      const endpoints = resolvedRoute.resolution.endpoints;
 
       // The logo: from the broker list, or the saved one.
-      const approvedLogoUrl = approvedRoute.broker.logo_url?.trim() || row.logoUrl;
+      const approvedLogoUrl = resolvedRoute.broker.logo_url?.trim() || row.logoUrl;
 
       // The main (root) address of the server, used for the health check and the login.
       const exactServerUrl = toBrokerServiceRoot(endpoints.apiBase) || savedServerUrl;
@@ -1898,10 +1915,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         brokerId: endpoints.brokerId,
 
         // Directory broker_name: the server label until /broker/config answers.
-        brokerName: approvedRoute.broker.broker_name?.trim() || undefined,
+        brokerName: resolvedRoute.broker.broker_name?.trim() || undefined,
 
         // the exact server address,
         serverUrl: exactServerUrl,
+
+        // optional direct Binary TCP address for cross-broker TCP bridge switches,
+        ...(endpoints.tcpAddr ? { tcpAddr: endpoints.tcpAddr } : {}),
 
         // the logo,
         logoUrl: approvedLogoUrl,
@@ -2012,6 +2032,26 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           lastUsedAt: Date.now(),
           hasCredentials: true,
         });
+
+        // Keep canonical per-account SecureStore key and Login screen's remembered
+        // credentials (`rtx5_saved_login`) synchronized with the switched account.
+        if (
+          !row.hasSavedCredentials
+          || result.brokerId !== row.brokerId
+          || result.accountLogin !== row.login
+        ) {
+          void setSavedAccountPassword(result.brokerId, result.accountLogin, password).catch(() => undefined);
+        }
+        void saveSavedLoginCredentials({
+          broker: result.brokerId,
+          server_url: exactServerUrl,
+          logo_url: approvedLogoUrl,
+          login: result.accountLogin,
+          pass: password,
+        }, {
+          getItem: getSecureItemAsync,
+          setItem: setSecureItemAsync,
+        }).catch(() => undefined);
 
         // Load all data of the new account (positions, history and so on),
         const bootstrapPromise = bootstrapApp({
@@ -2176,6 +2216,10 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     if (target?.type === 'saved') {
       removeSavedAccount(target.row.login, target.row.brokerId);
       removeSavedAccountPassword(target.row.brokerId, target.row.login).catch(() => undefined);
+      clearSavedLoginPassword(target.row.brokerId, target.row.login, {
+        getItem: (key) => getSecureItemAsync(key),
+        setItem: setSecureItemAsync,
+      }).catch(() => undefined);
       return;
     }
 
@@ -2376,7 +2420,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           <Text style={[styles.ribbonRightText, { color: activeEnvironmentBadge.color }]}>{activeRibbonLabel}</Text>
         </View>
 
-        {/* Top: Avatar + Name + Connected badge */}
+        {/* Top: Avatar + Name */}
         <View style={styles.activeTopRow}>
           <View style={[styles.avatarWrap, activeBrokerLogoUrl && !brokerLogoFailed[activeBrokerLogoUrl] ? { backgroundColor: 'transparent', borderRadius: 12, borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : null]}>
             <BrokerLogoAvatar
@@ -2392,14 +2436,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           <View style={styles.activeInfoCol}>
             <View style={styles.nameAndBadges}>
               <Text style={styles.activeName} numberOfLines={1}>{displayName}</Text>
-
-              <View style={styles.badgesRow}>
-                {hasConnectedAccount ? (
-                  <View style={styles.connectedBadge}>
-                    <View style={styles.connectedDot} />
-                  </View>
-                ) : null}
-              </View>
             </View>
 
             <Text style={styles.activeCompany} numberOfLines={2}>{displayBrokerName}</Text>
@@ -2423,26 +2459,12 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
         {/* Divider */}
         <View style={styles.activeDivider} />
 
-        {/* Status + Actions row */}
+        {/* Status row */}
         <View style={styles.activeFooter}>
           <View style={styles.statusRow}>
             {/* The /api/mt5/status indicator was removed: that API does not exist (contract v3). */}
             <View style={[styles.statusDot, { backgroundColor: isGatewayHealthy ? T.trading.profit : '#94A3B8' }]} />
             <Text style={styles.statusText}>{t('Gateway')}</Text>
-          </View>
-
-          <View style={styles.activeActions}>
-            <Pressable
-              style={styles.actionIcon}
-              onPress={() => setTradeNotificationsSheetVisible(true)}
-              hitSlop={12}
-            >
-              <Ionicons
-                name={tradeNotificationsEnabled ? 'notifications' : 'notifications-outline'}
-                size={16}
-                color={tradeNotificationsEnabled ? T.accent : T.textMuted}
-              />
-            </Pressable>
           </View>
         </View>
       </View>
@@ -2471,7 +2493,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     displayName,
     displayServerName,
     handleBrokerLogoError,
-    hasConnectedAccount,
     isDark,
     isGatewayHealthy,
     isScreenFocused,
@@ -2479,7 +2500,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     screenDataActive,
     styles,
     t,
-    tradeNotificationsEnabled,
   ]);
 
   const accountsListEmpty = React.useMemo(() => (
@@ -2721,76 +2741,6 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
           onClose={() => setCertificationVisible(false)}
         />
       ) : null}
-
-      {/* Trade notifications popup (bell button): explains the feature and offers Enable or */}
-      {/* Disable. */}
-      {/* Trade Notifications Modal */}
-      {isScreenFocused && tradeNotificationsSheetVisible && (
-        // A dark layer that centres the popup.
-        <View
-          style={[
-            styles.modalOverlay,
-            {
-              justifyContent: 'center',
-              alignItems: 'center',
-              paddingTop: Math.max(24, insets.top + 12),
-              paddingBottom: Math.max(24, insets.bottom + 12),
-              paddingLeft: Math.max(24, insets.left + 16),
-              paddingRight: Math.max(24, insets.right + 16),
-            },
-          ]}
-          pointerEvents="box-none"
-        >
-          {/* Tapping the dark area closes it. */}
-          <Pressable style={StyleSheet.absoluteFillObject} onPress={() => setTradeNotificationsSheetVisible(false)} />
-          <View style={[styles.tradeNotifModal, { maxHeight: '100%' }]}>
-            <ScrollView
-              bounces={false}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              canCancelContentTouches={Platform.OS === 'ios'}
-            >
-              {/* The title. */}
-              <Text style={styles.tradeNotifTitle}>{t('Trade notifications')}</Text>
-
-              {/* The explanation. */}
-              <Text style={styles.tradeNotifMessage}>
-                {t('Receive notifications about trading operations performed on this account. These may include information about orders, deals, deposits and withdrawals, depending on your broker\'s settings.')}
-              </Text>
-
-              {/* The buttons: */}
-              <View style={styles.tradeNotifActions}>
-                {/* "Cancel" closes the popup. */}
-                <Pressable
-                  style={styles.tradeNotifTextBtn}
-                  onPress={() => setTradeNotificationsSheetVisible(false)}
-                  hitSlop={8}
-                >
-                  <Text style={styles.tradeNotifTextBtnLabel}>{t('Cancel')}</Text>
-                </Pressable>
-
-                {/* "Enable" / "Disable" switches notifications on or off for this account, then */}
-                {/* closes the popup. */}
-                <Pressable
-                  style={styles.tradeNotifTextBtn}
-                  onPress={() => {
-                    if (tradeNotificationKey) {
-                      setTradeNotificationsEnabled(tradeNotificationKey, !tradeNotificationsEnabled);
-                    }
-
-                    setTradeNotificationsSheetVisible(false);
-                  }}
-                  hitSlop={8}
-                >
-                  <Text style={styles.tradeNotifTextBtnLabel}>
-                    {tradeNotificationsEnabled ? t('Disable') : t('Enable')}
-                  </Text>
-                </Pressable>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      )}
 
       {/* Delete popup: asks the user to confirm deleting the current account or a saved one. */}
       {/* Delete Account Confirmation Modal */}
@@ -3742,65 +3692,6 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     fontWeight: FONT_WEIGHT.medium,
   },
 
-  // TRADE NOTIFICATIONS POPUP: the box,
-  tradeNotifModal: {
-    width: '85%',
-    maxWidth: 360,
-    backgroundColor: cardBg,
-    borderRadius: 16,
-    paddingTop: 22,
-    paddingHorizontal: 22,
-    paddingBottom: 8,
-    borderWidth: 1,
-    borderColor: T.borderMedium,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
-    shadowRadius: 24,
-    elevation: 12,
-  },
-
-  // the title,
-  tradeNotifTitle: {
-    color: T.text,
-    fontSize: FONT_SIZE.title,
-    fontWeight: FONT_WEIGHT.uiSemibold,
-    marginBottom: 12,
-  },
-
-  // the message,
-  tradeNotifMessage: {
-    color: T.textSub,
-    fontSize: FONT_SIZE.base,
-    lineHeight: 20,
-    marginBottom: 8,
-  },
-
-  // the buttons row,
-  tradeNotifActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
-  },
-
-  // one text button,
-  tradeNotifTextBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-  },
-
-  // and its text.
-  tradeNotifTextBtnLabel: {
-    color: T.accent,
-    fontSize: FONT_SIZE.base,
-    fontWeight: FONT_WEIGHT.uiSemibold,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-
   // HEADER: the top bar (it starts below the notch),
   header: {
     flexDirection: 'row',
@@ -3954,38 +3845,12 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     marginTop: 2,
   },
 
-  // the green connected status badge,
-  connectedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: T.upGlow,
-    paddingHorizontal: 5,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-
-  // its dot,
-  connectedDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: T.trading.profit,
-  },
-
   // the row with the name and the badges,
   nameAndBadges: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     flexWrap: 'wrap',
-  },
-
-  // the badges row.
-  badgesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
   },
 
   // NOT USED right now: an old "demo" badge and its text.
@@ -4143,22 +4008,6 @@ const buildAccountsStyles = (T: ThemeColors, isDark: boolean, safeTop: number) =
     height: 10,
     backgroundColor: isDark ? divider : 'rgba(0,0,0,0.08)',
     marginHorizontal: 4,
-  },
-
-  // The group of action buttons,
-  activeActions: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-
-  // one small square button (the bell).
-  actionIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: isDark ? raisedBg : 'rgba(0,0,0,0.03)',
-    justifyContent: 'center',
-    alignItems: 'center',
   },
 
   // The "Other Accounts" title row,

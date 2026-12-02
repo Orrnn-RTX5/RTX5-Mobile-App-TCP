@@ -135,6 +135,15 @@ type LevelStyle = {
 // An order level with the pixel position of its line and of its tag.
 type PlacedLevelTag = LevelStyle & { lineY: number; tagX: number; tagY: number; tagWidth: number };
 
+// Compact pinned indicator for a set Price / SL / TP level that lies above or below the zoomed tick window.
+type OffScaleLevelTag = LevelStyle & {
+  edge: 'top' | 'bottom';
+  text: string;
+  tagX: number;
+  tagY: number;
+  tagWidth: number;
+};
+
 type TimeAxisColumn = {
   x: number;
   label: string;
@@ -423,42 +432,64 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     plotHeight,
   ]);
 
-  // Stop Loss, Take Profit and pending entry lines across the full visible vertical price span.
-  const levelTags = useMemo<PlacedLevelTag[]>(() => {
+  // Stop Loss (red), Take Profit (green), and Price/Entry (white) lines across the visible price span,
+  // plus compact pinned top/bottom edge tags when a set level sits outside the zoomed tick window.
+  const { levelTags, offScaleLevelTags } = useMemo<{
+    levelTags: PlacedLevelTag[];
+    offScaleLevelTags: OffScaleLevelTag[];
+  }>(() => {
     const candidates: Array<LevelStyle & { value: number | null | undefined }> = [
       {
         id: 'tp',
         label: 'TP',
         value: takeProfit,
-        lineColor: isDark ? GDark.up : GLight.trading.profit,
-        textColor: isDark ? GDark.up : GLight.trading.profit,
+        lineColor: isDark ? '#22C55E' : '#16A34A',
+        textColor: isDark ? '#4ADE80' : '#15803D',
       },
       {
         id: 'entry',
-        label: 'ENTRY',
+        label: 'PRICE',
         value: entryPrice,
-        lineColor: '#F59E0B',
-        textColor: isDark ? '#FBBF24' : '#B45309',
+        lineColor: isDark ? '#FFFFFF' : '#111827',
+        textColor: isDark ? '#FFFFFF' : '#111827',
       },
       {
         id: 'sl',
         label: 'SL',
         value: stopLoss,
-        lineColor: isDark ? GDark.down : GLight.trading.loss,
-        textColor: isDark ? GDark.down : GLight.trading.loss,
+        lineColor: isDark ? '#EF4444' : '#DC2626',
+        textColor: isDark ? '#F87171' : '#B91C1C',
       },
     ];
 
     const placed: PlacedLevelTag[] = [];
+    const offScale: OffScaleLevelTag[] = [];
+    let nextTopX = plotLeft;
+    let nextBottomX = plotLeft;
+
     for (let i = 0; i < candidates.length; i += 1) {
       const { value, ...level } = candidates[i];
-      if (
-        typeof value !== 'number' ||
-        !Number.isFinite(value) ||
-        value <= 0 ||
-        value < bottomGuidePriceLevel ||
-        value > chartMax
-      ) {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+        continue;
+      }
+
+      if (value > chartMax || value < bottomGuidePriceLevel) {
+        const edge: 'top' | 'bottom' = value > chartMax ? 'top' : 'bottom';
+        const arrow = edge === 'top' ? '▲' : '▼';
+        const priceStr = formatBackendPrice(value, '--', safePriceDecimals);
+        const text = `${arrow} ${level.label} ${priceStr}`;
+        const tagWidth = Math.round(text.length * LEVEL_TAG_FONT_SIZE * 0.62 + 10);
+        const tagX = edge === 'top' ? nextTopX : nextBottomX;
+        const tagY = edge === 'top' ? 3 : Math.max(3, graphBottomGuideY - LEVEL_TAG_HEIGHT - 3);
+
+        if (tagX + tagWidth <= plotRight - 4) {
+          offScale.push({ ...level, edge, text, tagX, tagY, tagWidth });
+          if (edge === 'top') {
+            nextTopX = tagX + tagWidth + 4;
+          } else {
+            nextBottomX = tagX + tagWidth + 4;
+          }
+        }
         continue;
       }
 
@@ -481,7 +512,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
       placed.push({ ...level, lineY, tagX, tagY, tagWidth });
     }
 
-    return placed;
+    return { levelTags: placed, offScaleLevelTags: offScale };
   }, [
     bottomGuidePriceLevel,
     chartMax,
@@ -492,6 +523,8 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
     isDark,
     plotHeight,
     plotLeft,
+    plotRight,
+    safePriceDecimals,
     stopLoss,
     takeProfit,
   ]);
@@ -865,7 +898,7 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
                 fill={level.lineColor}
                 fillOpacity={isDark ? 0.18 : 0.12}
                 stroke={level.lineColor}
-                strokeOpacity={0.6}
+                strokeOpacity={0.65}
                 strokeWidth="0.75"
               />
               <SvgText
@@ -877,6 +910,33 @@ export const OrderTickExecutionGraph = React.memo(function OrderTickExecutionGra
                 textAnchor="middle"
               >
                 {level.label}
+              </SvgText>
+            </G>
+          ))}
+
+          {/* Pinned top/bottom edge pills for Price (white), SL (red), and TP (green) outside the zoomed window */}
+          {offScaleLevelTags.map((level) => (
+            <G key={`offscale-tag-${level.id}`} x={level.tagX} y={level.tagY}>
+              <Rect width={level.tagWidth} height={LEVEL_TAG_HEIGHT} rx={3} fill={surfaceColor} />
+              <Rect
+                width={level.tagWidth}
+                height={LEVEL_TAG_HEIGHT}
+                rx={3}
+                fill={level.lineColor}
+                fillOpacity={isDark ? 0.16 : 0.11}
+                stroke={level.lineColor}
+                strokeOpacity={0.65}
+                strokeWidth="0.75"
+              />
+              <SvgText
+                x={level.tagWidth / 2}
+                y={LEVEL_TAG_HEIGHT / 2 + LEVEL_TAG_FONT_SIZE * 0.36}
+                fill={level.textColor}
+                fontSize={LEVEL_TAG_FONT_SIZE}
+                fontWeight="700"
+                textAnchor="middle"
+              >
+                {level.text}
               </SvgText>
             </G>
           ))}

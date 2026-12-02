@@ -234,7 +234,7 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
 
   // The menu choices react on press-in. The old "Depth of Market" choice is gone. All 3 quote info
   // screens (Quote Details, Market Statistics, Properties) and both view modes are listed.
-  assert.match(tapConfigSource, /label: t\('New Order'\),[\s\S]*activateOnPressIn: true/);
+  assert.match(tapConfigSource, /label: t\('Order'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Chart'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Quote Details'\),[\s\S]*activateOnPressIn: true/);
   assert.match(tapConfigSource, /label: t\('Market Statistics'\),[\s\S]*activateOnPressIn: true/);
@@ -251,7 +251,7 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   // the tap menu choices open the right screens for the symbol.
   assert.match(longPressConfigSource, /label: t\('Properties'\), activateOnPressIn: true, onPress: \(\) => openPropertiesForSymbol\(sym\)/);
   assert.match(longPressConfigSource, /label: t\('Hide'\),[\s\S]*danger: true/);
-  assert.match(tapConfigSource, /label: t\('New Order'\),[\s\S]*onPress: \(\) => openOrderTicketForSymbol\(sym\)/);
+  assert.match(tapConfigSource, /label: t\('Order'\),[\s\S]*onPress: \(\) => openOrderTicketForSymbol\(sym\)/);
 
   // The Chart option still uses the retained fast-tab path, but it must commit
   // the target symbol before revealing that retained scene.

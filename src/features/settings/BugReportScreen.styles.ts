@@ -3,8 +3,8 @@
 //
 // WHAT THIS FILE DOES (in simple words):
 // Builds the light-mode and dark-mode StyleSheet (`makeBugReportStyles`) for
-// BugReportScreen, covering the report form inputs, category/severity picker
-// bottom sheets, attachment rows, upload progress bar, and submission receipt.
+// BugReportScreen, covering the report form inputs, category picker
+// bottom sheet, attachment rows, upload progress bar, and submission receipt.
 // =============================================================================
 
 import { StyleSheet } from 'react-native';
@@ -30,7 +30,7 @@ export const makeBugReportStyles = (dark: boolean) => {
   };
 
   return StyleSheet.create({
-    // ── Screen container, header bar, intro copy, and card wrappers ──────────
+    // ── Screen container, header bar, and card wrappers ──────────────────────
     flex: { flex: 1, minWidth: 0 },
     screen: { flex: 1, backgroundColor: c.bg },
     accent: { color: c.accent },
@@ -40,8 +40,6 @@ export const makeBugReportStyles = (dark: boolean) => {
     headerTitle: { flex: 1, minWidth: 0, color: c.text, fontSize: FONT_SIZE.title, lineHeight: 24, fontWeight: FONT_WEIGHT.uiSemibold, textAlign: 'center' },
     headerSpacer: { width: 44 },
     content: { width: '100%', maxWidth: 600, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24, gap: 16 },
-    intro: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
-    introHelp: { flex: 1, color: c.soft, fontSize: FONT_SIZE.base, lineHeight: 21, textAlign: 'center' },
     card: { padding: 16, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface },
     sectionDivider: { padding: 16, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface },
     sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 18 },
@@ -50,7 +48,7 @@ export const makeBugReportStyles = (dark: boolean) => {
     help: { color: c.muted, fontSize: FONT_SIZE.sm, lineHeight: 18 },
     fieldHelp: { color: c.muted, fontSize: FONT_SIZE.xs, lineHeight: 17, marginTop: 6, textAlign: 'right', fontVariant: ['tabular-nums'] },
 
-    // ── Loading/error banners, form inputs, and category/severity rows ───────
+    // ── Loading/error banners, form inputs, and category selector row ────────
     loading: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 10, backgroundColor: c.surface },
     errorPanel: { padding: 14, borderRadius: 10, borderWidth: 1, borderColor: `${c.error}66`, backgroundColor: dark ? '#2C1C1C' : '#FFF5F4' },
     errorTitle: { color: c.error, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, lineHeight: 19 },
@@ -63,7 +61,6 @@ export const makeBugReportStyles = (dark: boolean) => {
     multiline: { minHeight: 112 },
     large: { minHeight: 112 },
     selectorGroup: { backgroundColor: c.input, borderRadius: 10, borderWidth: 1, borderColor: c.border, overflow: 'hidden' },
-    selectorDivider: { height: StyleSheet.hairlineWidth, backgroundColor: c.border, marginHorizontal: 14 },
     selectorRow: { minHeight: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 14, gap: 10 },
     selectorLabel: { color: c.soft, fontSize: FONT_SIZE.base, lineHeight: 21, fontWeight: FONT_WEIGHT.medium, flexShrink: 1, flexBasis: '35%', minWidth: 0 },
     selectorValue: { color: c.accent, fontSize: FONT_SIZE.base, lineHeight: 21, fontWeight: FONT_WEIGHT.regular, flexShrink: 1, textAlign: 'right', textTransform: 'capitalize' },

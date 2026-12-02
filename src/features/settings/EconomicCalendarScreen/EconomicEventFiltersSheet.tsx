@@ -51,6 +51,7 @@ import { useTranslation } from '../../../i18n/useTranslation';
 import { useActiveOrDeferredThemeMode } from '../../../state/themeMode';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import { GDark, GLight } from '../../../ui/theme/glass';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import { IMPACT_CONFIG, IMPACT_FILTERS } from './eventHelpers';
 import { makeEconomicCalendarStyles } from './styles';
 
@@ -200,8 +201,10 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
     const generation = ++motionGenerationRef.current;
     motionRef.current?.stop();
 
-    // Consume touches during exit; none of the outgoing controls can submit twice.
-    hostRef.current?.setNativeProps({ pointerEvents: 'box-only', accessibilityElementsHidden: true });
+    // Release touch interception immediately on exit (`pointerEvents: 'none'`): outgoing
+    // controls still cannot submit twice, and if iOS drops the exit animation callback,
+    // the zIndex: 10000 overlay can never remain blocking taps or scrolling underneath.
+    hostRef.current?.setNativeProps({ pointerEvents: 'none', accessibilityElementsHidden: true });
     if (reduceMotionRef.current) {
       hideNow();
       return true;
@@ -227,6 +230,23 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
 
     return true;
   }, [backdropOpacity, hideNow, translateY]);
+
+  // Clear any mid-dismiss state on iOS inactive/background transitions and re-assert
+  // `pointerEvents: 'none'` on foreground resume when closed.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      if (visibleRef.current || closingRef.current) {
+        hideNow();
+      }
+      return;
+    }
+    if (!visibleRef.current && !closingRef.current) {
+      hostRef.current?.setNativeProps({
+        pointerEvents: 'none', accessibilityElementsHidden: true,
+        importantForAccessibility: 'no-hide-descendants', style: { opacity: 0 },
+      });
+    }
+  }), [hideNow]);
 
   // Records the measured sheet card height so closed offscreen translation matches the exact card size.
   const handleCardLayout = useCallback((event: LayoutChangeEvent) => {

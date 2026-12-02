@@ -126,6 +126,8 @@ type DesktopClient struct {
 	fastListener    net.Listener
 	mainSrv         *http.Server
 	fastSrv         *http.Server
+	loopbackConnsMu sync.Mutex
+	loopbackConns   map[net.Conn]http.ConnState
 	suspended       atomic.Bool
 	suspendMu       sync.Mutex
 	resumeCh        chan struct{}
@@ -254,6 +256,53 @@ func kickMobileListener(mu *sync.Mutex, lnSlot *net.Listener) {
 	}
 }
 
+func (c *DesktopClient) trackLoopbackConnState(conn net.Conn, st http.ConnState) {
+	if c == nil || conn == nil {
+		return
+	}
+	c.loopbackConnsMu.Lock()
+	if st == http.StateClosed || st == http.StateHijacked {
+		if c.loopbackConns != nil {
+			delete(c.loopbackConns, conn)
+		}
+	} else {
+		if c.loopbackConns == nil {
+			c.loopbackConns = make(map[net.Conn]http.ConnState)
+		}
+		c.loopbackConns[conn] = st
+	}
+	c.loopbackConnsMu.Unlock()
+}
+
+func (c *DesktopClient) closeIdleLoopbackConns() {
+	if c == nil {
+		return
+	}
+	c.suspendMu.Lock()
+	mainSrv := c.mainSrv
+	fastSrv := c.fastSrv
+	c.suspendMu.Unlock()
+	if mainSrv != nil {
+		mainSrv.SetKeepAlivesEnabled(false)
+	}
+	if fastSrv != nil {
+		fastSrv.SetKeepAlivesEnabled(false)
+	}
+
+	c.loopbackConnsMu.Lock()
+	var idleConns []net.Conn
+	for conn, st := range c.loopbackConns {
+		if st == http.StateIdle {
+			idleConns = append(idleConns, conn)
+		}
+	}
+	c.loopbackConnsMu.Unlock()
+
+	for _, conn := range idleConns {
+		_ = conn.Close()
+	}
+}
+
 // SuspendMobileBridge cleanly quiesces background goroutines, upstream TCP tunnels,
 // and loopback listeners when iOS/Android moves the app to the background so the OS
 // never terminates the suspended app for active sockets, CPU wakeups, or Jetsam RAM.
@@ -286,11 +335,12 @@ func SuspendMobileBridge() {
 	kickMobileListener(&c.mainListenerMu, &c.mainListener)
 	kickMobileListener(&c.fastListenerMu, &c.fastListener)
 	if mainSrv != nil {
-		mainSrv.CloseIdleConnections()
+		mainSrv.SetKeepAlivesEnabled(false)
 	}
 	if fastSrv != nil {
-		fastSrv.CloseIdleConnections()
+		fastSrv.SetKeepAlivesEnabled(false)
 	}
+	c.closeIdleLoopbackConns()
 	if c.binHub != nil {
 		c.binHub.closeAllSubscribers()
 		c.binHub.clearCache()
@@ -320,11 +370,19 @@ func EnsureMobileBridgeActive() bool {
 	}
 	c.suspendMu.Lock()
 	wasSuspended := c.suspended.Swap(false)
+	mainSrv := c.mainSrv
+	fastSrv := c.fastSrv
 	if c.resumeCh != nil {
 		close(c.resumeCh)
 		c.resumeCh = nil
 	}
 	c.suspendMu.Unlock()
+	if mainSrv != nil {
+		mainSrv.SetKeepAlivesEnabled(true)
+	}
+	if fastSrv != nil {
+		fastSrv.SetKeepAlivesEnabled(true)
+	}
 
 	c.wakeMu.Lock()
 	if !wasSuspended && time.Since(c.lastWakeAt) < 400*time.Millisecond {
@@ -666,6 +724,7 @@ func Run(cfg AppConfig) {
 		Handler:           http.HandlerFunc(dc.serveHTTP),
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       loopbackIdleTimeout,
+		ConnState:         dc.trackLoopbackConnState,
 	}
 	dc.suspendMu.Lock()
 	dc.mainSrv = httpSrv
@@ -685,6 +744,7 @@ func Run(cfg AppConfig) {
 			Handler:           http.HandlerFunc(dc.serveFastOrderHTTP),
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       loopbackIdleTimeout,
+			ConnState:         dc.trackLoopbackConnState,
 		}
 		dc.suspendMu.Lock()
 		dc.fastSrv = fastOrderSrv

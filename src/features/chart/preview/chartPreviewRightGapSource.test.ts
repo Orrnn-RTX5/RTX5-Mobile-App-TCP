@@ -82,3 +82,47 @@ test('preview right-gap tuning does not alter the main Chart viewport', () => {
     );
   }
 });
+
+// Guards Chart Schema & Colors live preview layout:
+// 1. Price formatter uses exact instrument decimals (never raw `formatValueBasedPrice` without digits,
+//    which expanded floating-point probes to 12 digits and bloated the right price scale inward).
+// 2. Native host `onLayout` syncs exact width/height into the WebView so the price scale stays flush right.
+// 3. The 3 footer pills (Scheme, Source, Candles) stay on a single horizontal row (`flexWrap: 'nowrap'`).
+test('Chart Schema & Colors preview pins right price scale flush and keeps all 3 footer pills on one line', () => {
+  const nativeSource = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const propertiesSource = readSource('src/features/settings/ChartPropertiesScreen.tsx');
+
+  assert.doesNotMatch(nativeSource, /formatter:\s*formatValueBasedPrice/);
+  assert.match(nativeSource, /numeric\.toFixed\(safeDecimals\)/);
+  assert.match(nativeSource, /window\.resizePreviewViewport = resizeChartToHost;/);
+  assert.match(nativeSource, /syncHostViewportToWebView\(nativeEvent\.layout\.width, nativeEvent\.layout\.height\)/);
+
+  assert.match(propertiesSource, /previewFooter:\s*\{[\s\S]*?flexDirection:\s*'row',[\s\S]*?flexWrap:\s*'nowrap'/);
+  assert.match(propertiesSource, /previewFooterBadgeFlexible:\s*\{[\s\S]*?flexShrink:\s*1,[\s\S]*?minWidth:\s*0/);
+  assert.match(propertiesSource, /previewFooterBadgeFixed:\s*\{[\s\S]*?flexShrink:\s*0/);
+  assert.match(propertiesSource, /numberOfLines=\{1\}[\s\S]*?ellipsizeMode="tail"[\s\S]*?style=\{styles\.previewFooterText\}/);
+});
+
+// Guards Chart Schema & Colors live preview crosshair contract:
+// The preview chart must hide Lightweight Charts' default crosshair lines, axis labels, and
+// Area/Line crosshair markers across native (Android/iOS) and web.
+test('Chart Schema & Colors live chart preview hides the crosshair by default', () => {
+  const nativeSource = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const webSource = readSource('src/features/chart/preview/LiveChartPreview.web.tsx');
+
+  assert.match(
+    nativeSource,
+    /crosshair:\s*\{\s*mode:\s*2,\s*vertLine:\s*\{\s*visible:\s*false,\s*labelVisible:\s*false,[\s\S]*?horzLine:\s*\{\s*visible:\s*false,\s*labelVisible:\s*false,/,
+  );
+  assert.doesNotMatch(nativeSource, /mode:\s*fullChartParity\s*\?\s*2\s*:\s*0/);
+  assert.doesNotMatch(nativeSource, /crosshairMarkerVisible:\s*true/);
+  assert.match(nativeSource, /crosshairMarkerVisible:\s*false/);
+
+  assert.match(
+    webSource,
+    /crosshair:\s*\{\s*mode:\s*CrosshairMode\.Hidden,\s*vertLine:\s*\{\s*visible:\s*false,\s*labelVisible:\s*false,[\s\S]*?horzLine:\s*\{\s*visible:\s*false,\s*labelVisible:\s*false,/,
+  );
+  assert.doesNotMatch(webSource, /CrosshairMode\.Normal/);
+  assert.doesNotMatch(webSource, /crosshairMarkerVisible:\s*true/);
+  assert.match(webSource, /crosshairMarkerVisible:\s*false/);
+});

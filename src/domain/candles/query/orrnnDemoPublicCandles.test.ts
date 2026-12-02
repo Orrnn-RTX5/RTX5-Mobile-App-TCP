@@ -65,7 +65,7 @@ test('public candle histories remain cached for the app session after their char
 });
 
 // Check that simultaneous navigation warm-up and chart mount share a single anonymous network request
-test('navigation prefetch and the chart query join one public REST request and reuse its cache', async (t) => {
+test('navigation prefetch and the chart query join one public REST request and reuse its cache', async (t: { after: (fn: () => void) => void }) => {
   setPublicBrokerContext(publicBrokerFixture());
   resetOrrnnDemoPublicMarketCatalogCache();
   const originalFetch = globalThis.fetch;

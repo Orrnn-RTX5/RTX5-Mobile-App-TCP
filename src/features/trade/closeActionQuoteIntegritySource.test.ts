@@ -48,7 +48,7 @@ test('bulk close subscribes every affected symbol and blocks if any live quote i
   assert.match(source, /const affectedSymbols = useMemo\(/);
   assert.match(
     source,
-    /useLiveSymbolQuotes\(\s*affectedSymbols,\s*isScreenFocused && affectedSymbols\.length > 0,\s*0,\s*\)/,
+    /useLiveSymbolQuotes\(\s*affectedSymbols,\s*isScreenFocused &&(?:\s*appForeground\s*&&)?\s*affectedSymbols\.length > 0,\s*0,\s*\)/,
   );
 
   assert.match(source, /for \(const position of affectedPositions\)/);
@@ -66,7 +66,18 @@ test('row quick-close passes its current quote and validates it again inside the
   assert.match(flow, /quote: ExecutableQuoteInput \| null \| undefined/);
   assert.match(flow, /resolveSessionQuoteActionAvailability\(options\.quote, Date\.now\(\)\)/);
   assert.match(flow, /quoteActionBlockMessage\(quoteAvailability\)/);
-  assert.match(row, /closePositionImmediately\(item, \{[\s\S]*quote: liveQuote,[\s\S]*resolvedLogin: tradingLogin/);
+  assert.match(
+    row,
+    /const overlayActionCtxRef\s*=\s*useRef\(\{[^}]*\bitem,[^}]*\bliveQuote,[^}]*\btradingLogin,[^}]*\}\)/,
+  );
+  assert.match(
+    row,
+    /overlayActionCtxRef\.current\s*=\s*\{[^}]*\bitem,[^}]*\bliveQuote,[^}]*\btradingLogin,[^}]*\}/,
+  );
+  assert.match(
+    row,
+    /const handleOverlayClose\s*=\s*useCallback\(\(\)\s*=>\s*\{\s*const ctx\s*=\s*overlayActionCtxRef\.current;[^}]*closePositionImmediately\(ctx\.item,\s*\{[^}]*quote:\s*ctx\.liveQuote,[^}]*resolvedLogin:\s*ctx\.tradingLogin,?[^}]*\}\)/,
+  );
 });
 
 // Verify a mounted ClosePositionScreen verifies session namespace and login match before calling the close API

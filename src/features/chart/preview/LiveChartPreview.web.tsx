@@ -314,20 +314,22 @@ export default function LiveChartPreviewWeb({
       horzLines: { color: display.showGrid ? colors.grid : 'transparent', style: LineStyle.SparseDotted },
     },
 
-    // Crosshair: thin dashed lines in the text color, with labels on the axes.
+    // Crosshair: hidden by default on preview charts so unsolicited lines and axis badges stay off.
     crosshair: {
-      mode: CrosshairMode.Normal,
+      mode: CrosshairMode.Hidden,
       vertLine: {
-        color: colors.foreground,
-        width: 1,
-        style: LineStyle.Dashed,
-        labelBackgroundColor: colors.foreground,
+        visible: false,
+        labelVisible: false,
+        color: 'transparent',
+        width: 0,
+        labelBackgroundColor: 'transparent',
       },
       horzLine: {
-        color: colors.foreground,
-        width: 1,
-        style: LineStyle.Dashed,
-        labelBackgroundColor: colors.foreground,
+        visible: false,
+        labelVisible: false,
+        color: 'transparent',
+        width: 0,
+        labelBackgroundColor: 'transparent',
       },
     },
 
@@ -452,7 +454,7 @@ export default function LiveChartPreviewWeb({
         bottomColor: withAlpha(areaLineColor, 0.04),
         lineWidth: CHART_AREA_LINE_WIDTH,
         lineType: LineType.Simple,
-        crosshairMarkerVisible: true,
+        crosshairMarkerVisible: false,
         lastValueVisible: true,
         priceLineVisible: showLastPriceLine,
         priceFormat: priceFormatInfo,
@@ -463,7 +465,7 @@ export default function LiveChartPreviewWeb({
       seriesRef.current = chart.addSeries(LineSeries, {
         color: colors.lineBody,
         lineWidth: 2,
-        crosshairMarkerVisible: true,
+        crosshairMarkerVisible: false,
         lastValueVisible: true,
         priceLineVisible: showLastPriceLine,
         priceFormat: priceFormatInfo,

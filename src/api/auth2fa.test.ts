@@ -12,7 +12,7 @@ import {
 
 test('enrollTraderTotp, verifyTraderTotp, and disableTraderTotp call /auth/2fa endpoints cleanly', async () => {
   const enrollResult = await enrollTraderTotp(
-    { broker_id: 'buldak', account_name: '9003' },
+    { broker_id: 'demo-broker', account_name: '9003' },
     {
       requestFn: async (endpoint, init) => {
         assert.equal(endpoint, '/auth/2fa/enroll');
@@ -42,7 +42,7 @@ test('enrollTraderTotp, verifyTraderTotp, and disableTraderTotp call /auth/2fa e
   );
 
   const verifyResult = await verifyTraderTotp(
-    { broker_id: 'buldak', code: '654-321' },
+    { broker_id: 'demo-broker', code: '654-321' },
     {
       requestFn: async (endpoint, init) => {
         assert.equal(endpoint, '/auth/2fa/verify');
@@ -59,7 +59,7 @@ test('enrollTraderTotp, verifyTraderTotp, and disableTraderTotp call /auth/2fa e
   assert.equal(verifyResult.enabled, true);
 
   const disableResult = await disableTraderTotp(
-    { broker_id: 'buldak', code: '654321' },
+    { broker_id: 'demo-broker', code: '654321' },
     {
       requestFn: async (endpoint) => {
         assert.equal(endpoint, '/auth/2fa/disable');

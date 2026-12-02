@@ -23,7 +23,7 @@
 // React tools, layout parts, saved settings, translation, theme, the launch scope and the shared
 // Objects view.
 import { memo, useMemo, useSyncExternalStore } from 'react';
-import { ScrollView } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/shallow';
 import { useTranslation } from '../../../i18n/useTranslation';
@@ -142,6 +142,8 @@ export const ObjectsLaunchPage = memo(function ObjectsLaunchPage({
       <ScrollView
         pointerEvents="none"
         scrollEnabled={false}
+        keyboardShouldPersistTaps="always"
+        canCancelContentTouches={Platform.OS === 'ios'}
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 20) + 24 }}
         showsVerticalScrollIndicator={false}
       >

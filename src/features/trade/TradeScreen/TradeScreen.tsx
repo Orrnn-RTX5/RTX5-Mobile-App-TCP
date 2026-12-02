@@ -50,6 +50,7 @@ import { closeBulkPositionsImmediately, closePositionImmediately } from '../clos
 import { filterPositionsForBulk, positionPairCandidates } from '../tradeFlow';
 import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes, LiveSymbolQuoteCommitIntervalProvider } from '../../../query/websocket';
 import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
 import { AccountExposurePanel } from './AccountExposurePanel';
@@ -554,7 +555,22 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
   const flatListRef = useRef<TradeFlatListHandle>(null);
   const activeSwipeRowIdRef = useRef<string | null>(null);
+  const rowSwipeUnlockWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [rowSwipeActive, setRowSwipeActive] = useState(false);
+
+  const clearRowSwipeUnlockWatchdog = useCallback(() => {
+    if (rowSwipeUnlockWatchdogRef.current !== null) {
+      clearTimeout(rowSwipeUnlockWatchdogRef.current);
+      rowSwipeUnlockWatchdogRef.current = null;
+    }
+  }, []);
+
+  const unlockRowSwipeScrollNow = useCallback(() => {
+    clearRowSwipeUnlockWatchdog();
+    activeSwipeRowIdRef.current = null;
+    flatListRef.current?.setNativeProps?.({ scrollEnabled: true });
+    setRowSwipeActive((current) => (current ? false : current));
+  }, [clearRowSwipeUnlockWatchdog]);
 
   // Lock vertical FlatList scrolling immediately when a row horizontal swipe begins so this row
   // and rows below it cannot shift vertically or cancel/shrink the swipe drawer on Android or iOS.
@@ -563,6 +579,13 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       activeSwipeRowIdRef.current = rowId ?? '__active__';
       flatListRef.current?.setNativeProps?.({ scrollEnabled: false });
       setRowSwipeActive((current) => (current ? current : true));
+      // Failsafe watchdog: if iOS drops a touch-end/terminate callback mid-swipe,
+      // automatically release `scrollEnabled: false` so TradeScreen can never lock permanently.
+      clearRowSwipeUnlockWatchdog();
+      rowSwipeUnlockWatchdogRef.current = setTimeout(() => {
+        rowSwipeUnlockWatchdogRef.current = null;
+        unlockRowSwipeScrollNow();
+      }, 2500);
       return;
     }
 
@@ -570,20 +593,32 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       return;
     }
 
-    activeSwipeRowIdRef.current = null;
-    flatListRef.current?.setNativeProps?.({ scrollEnabled: true });
-    setRowSwipeActive((current) => (current ? false : current));
-  }, []);
+    unlockRowSwipeScrollNow();
+  }, [clearRowSwipeUnlockWatchdog, unlockRowSwipeScrollNow]);
 
   // Ensure vertical list scrolling is never left locked when switching sections, tabs, or backgrounding.
   useEffect(() => {
     if (!isScreenFocused || !appForeground || activeSection !== 'positions') {
-      activeSwipeRowIdRef.current = null;
-      flatListRef.current?.setNativeProps?.({ scrollEnabled: true });
-      setRowSwipeActive(false);
+      unlockRowSwipeScrollNow();
       closeActiveTradeSwipeRow();
     }
-  }, [activeSection, appForeground, isScreenFocused]);
+  }, [activeSection, appForeground, isScreenFocused, unlockRowSwipeScrollNow]);
+
+  // Also release any native `scrollEnabled: false` lock immediately on iOS `'inactive'`/`'background'`
+  // transitions (Notification Center, Control Center, Face ID, system sheet) and re-assert scrollability
+  // on resume so Fabric `nativeProps_DEPRECATED` can never leave the list frozen.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      unlockRowSwipeScrollNow();
+      closeActiveTradeSwipeRow();
+      return;
+    }
+    if (activeSwipeRowIdRef.current === null) {
+      flatListRef.current?.setNativeProps?.({ scrollEnabled: true });
+    }
+  }), [unlockRowSwipeScrollNow]);
+
+  useEffect(() => clearRowSwipeUnlockWatchdog, [clearRowSwipeUnlockWatchdog]);
 
   // Pause live quote / store commits on iOS across drags and momentum deceleration while keeping
   // any user-opened trade swipe drawers open across vertical scrolling.

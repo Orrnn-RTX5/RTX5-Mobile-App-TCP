@@ -25,7 +25,7 @@ export function CertificationDialog({ visible, onClose }: {
   if (!visible) return null;
 
   return (
-    <Modal {...OVERLAY_MODAL_PROPS} visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal {...OVERLAY_MODAL_PROPS} visible transparent animationType={Platform.OS === 'ios' ? 'none' : 'fade'} onRequestClose={onClose}>
       <View style={[styles.overlay, {
         paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24,
         paddingLeft: insets.left + 24, paddingRight: insets.right + 24,

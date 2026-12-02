@@ -128,6 +128,7 @@ export const SubscriptionsScreen = memo(function SubscriptionsScreen({
       <ScrollView
         style={styles.flex}
         contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="always"
         canCancelContentTouches={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}
         refreshControl={

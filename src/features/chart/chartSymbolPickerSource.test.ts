@@ -95,7 +95,7 @@ test('symbol picker stays fixed when the search keyboard opens (no focus-time ju
 
   assert.match(
     actionSheetSource,
-    /keepFullHeightSheet\s*\n?\s*\?\s*\{ position: 'absolute' as const, top: 0, left: 0, right: 0, height: screenHeight \}/,
+    /keepFullHeightSheet\s*\?\s*\{\s*position:\s*'absolute'\s*as\s*const,\s*top:\s*0,\s*left:\s*0,\s*right:\s*0,\s*height:\s*(?:Platform\.OS === 'android'\s*\?\s*screenHeight\s*:\s*\(windowHeight \|\| currentOverlayHeight \|\| screenHeight\)|screenHeight),?\s*\}/,
   );
 
   // iOS: the keyboard-avoiding wrapper is used only for searchable sheets that need it.
@@ -492,8 +492,8 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.doesNotMatch(source, /visible=\{timeframePickerVisible\}|onClose=\{handleCloseTimeframePicker\}/);
 
   // The drawing tools sheet settings: searchable, compact, icons, twelve visible rows, large,
-  // instant, and kept full height with the keyboard.
-  assert.match(source, /drawingToolsActionSheetConfig = useMemo[\s\S]*title:\s*t\('Drawing Tools'\)[\s\S]*searchable:\s*true[\s\S]*searchPlaceholder:\s*t\('Search drawing tools\.\.\.'\)[\s\S]*compactText:\s*true[\s\S]*presentation:\s*'mt5Plain'[\s\S]*showActionIcons:\s*true[\s\S]*deferOffscreenActions:\s*true[\s\S]*maximumVisibleActionRows:\s*12[\s\S]*detent:\s*'large'[\s\S]*instantOpen:\s*true[\s\S]*entryMotion:\s*'instant'[\s\S]*immediateHostHideOnClose:\s*true[\s\S]*runActionAfterClose:\s*false[\s\S]*keepFullHeightOnKeyboard:\s*true[\s\S]*actions: drawingToolsActions/);
+  // slide-in motion, and kept full height with the keyboard.
+  assert.match(source, /drawingToolsActionSheetConfig = useMemo[\s\S]*title:\s*t\('Drawing Tools'\)[\s\S]*searchable:\s*true[\s\S]*searchPlaceholder:\s*t\('Search drawing tools\.\.\.'\)[\s\S]*compactText:\s*true[\s\S]*presentation:\s*'mt5Plain'[\s\S]*showActionIcons:\s*true[\s\S]*deferOffscreenActions:\s*true[\s\S]*maximumVisibleActionRows:\s*12[\s\S]*detent:\s*'large'[\s\S]*instantOpen:\s*true[\s\S]*entryMotion:\s*'mt5Slide'[\s\S]*immediateHostHideOnClose:\s*true[\s\S]*runActionAfterClose:\s*false[\s\S]*keepFullHeightOnKeyboard:\s*true[\s\S]*actions: drawingToolsActions/);
 
   // Old smooth-open helpers are gone.
   assert.doesNotMatch(source, /const openChartActionSheetSmoothly = useCallback|parkRetainedActionSheetHostForConfigSwap/);
@@ -586,8 +586,8 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(symbolPickerConfigSource, /entryMotion:\s*'mt5Slide'/);
   assert.doesNotMatch(symbolPickerConfigSource, /entryMotion:\s*'instant'/);
 
-  // Drawing tools config: title, search, compact text, twelve rows, large, instant, kept full
-  // height with the keyboard.
+  // Drawing tools config: title, search, compact text, twelve rows, large, slide-in motion, kept
+  // full height with the keyboard.
   const drawingToolsConfigStart = source.indexOf('const drawingToolsActionSheetConfig = useMemo');
   const drawingToolsConfigEnd = source.indexOf('const handleOpenDrawingTools', drawingToolsConfigStart);
   assert.notEqual(drawingToolsConfigStart, -1);
@@ -600,13 +600,13 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(drawingToolsConfigSource, /deferOffscreenActions:\s*true/);
   assert.match(drawingToolsConfigSource, /maximumVisibleActionRows:\s*12/);
   assert.match(drawingToolsConfigSource, /detent:\s*'large'/);
-  assert.match(drawingToolsConfigSource, /entryMotion:\s*'instant'/);
+  assert.match(drawingToolsConfigSource, /entryMotion:\s*'mt5Slide'/);
   assert.match(drawingToolsConfigSource, /keepFullHeightOnKeyboard:\s*true/);
-  assert.doesNotMatch(drawingToolsConfigSource, /entryMotion:\s*'mt5Slide'/);
+  assert.doesNotMatch(drawingToolsConfigSource, /entryMotion:\s*'instant'/);
 
   // The drawing tools component and the drawing tool definitions provide icons for each row.
   assert.match(source, /title:\s*t\('Drawing Tools'\)[\s\S]*presentation:\s*'mt5Plain'/);
-  assert.match(drawingSource, /title=\{t\('Drawing Tools'\)\}[\s\S]*searchable[\s\S]*searchPlaceholder=\{t\('Search drawing tools\.\.\.'\)\}[\s\S]*maximumVisibleActionRows=\{12\}[\s\S]*detent="large"[\s\S]*entryMotion="instant"[\s\S]*keepFullHeightOnKeyboard/);
+  assert.match(drawingSource, /title=\{t\('Drawing Tools'\)\}[\s\S]*searchable[\s\S]*searchPlaceholder=\{t\('Search drawing tools\.\.\.'\)\}[\s\S]*maximumVisibleActionRows=\{12\}[\s\S]*detent="large"[\s\S]*entryMotion="mt5Slide"[\s\S]*keepFullHeightOnKeyboard/);
   assert.match(drawingSource, /presentation="mt5Plain"[\s\S]*showActionIcons[\s\S]*actions=\{createDrawingToolsActionSheetActions/);
   assert.match(drawingTypesSource, /icon\?: ReactNode/);
   assert.match(drawingToolsSource, /DRAWING_SHEET_OPTIONS\.map\(\(definition\) => \(\{[\s\S]*icon: definition\.renderIcon\(iconColor\)/);
@@ -626,7 +626,7 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(source, /<ChartTapRadialMenu[\s\S]*onOpenScaleControls=\{handleRadialOpenChartScaleMenu\}/);
   assert.match(radialSource, /accessibilityLabel: `\$\{t\('Chart'\)\} \$\{t\('Options'\)\}`[\s\S]*onPress: onOpenScaleControls[\s\S]*<Ionicons name="options-outline"/);
   assert.match(radialSource, /const CHART_TAP_ACTION_HIT_SLOP = \{ top: 14, bottom: 14, left: 14, right: 14 \} as const/);
-  assert.match(radialSource, /const handleActionItemPress = React\.useCallback\(\(event: any, onPress: \(\) => void\) => \{[\s\S]*event\.stopPropagation\?\.\(\);[\s\S]*onPress\(\);[\s\S]*\}, \[\]\)/);
+  assert.match(radialSource, /const handleActionItemPress = React\.useCallback\(\(event: any, onPress: \(\) => void\) => \{[\s\S]*event\.stopPropagation\?\.\(\);[\s\S]*hideLayerNow\(\);[\s\S]*onPress\(\);[\s\S]*\}, \[hideLayerNow\]\)/);
   assert.match(radialSource, /onPress=\{\(event\) => handleActionItemPress\(event, item\.onPress\)\}[\s\S]*activateOnPressIn[\s\S]*hitSlop=\{CHART_TAP_ACTION_HIT_SLOP\}/);
 
   // Toggle handlers for the one-click panel and display items (with the linked show-on-chart key).
@@ -801,7 +801,7 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(readSource('src/ui/components/FastPressable.tsx'), /unstable_pressDelay=\{unstable_pressDelay \?\? 0\}/);
 
   // Any explicit delay must be zero, and they must not act on touch-down.
-  scrollableExpirationOpeners.forEach((opener) => {
+  scrollableExpirationOpeners.forEach((opener: string) => {
     if (opener.includes('unstable_pressDelay')) {
       assert.match(opener, /unstable_pressDelay=\{0\}/);
     }

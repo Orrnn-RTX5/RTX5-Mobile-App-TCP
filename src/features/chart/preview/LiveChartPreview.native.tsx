@@ -242,11 +242,36 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
 
       var lastChartHostWidth = 0;
       var lastChartHostHeight = 0;
+      var hostPreferredWidth = 0;
+      var hostPreferredHeight = 0;
 
-      function resizeChartToHost() {
+      function resolvePreviewHostDimensions(preferredWidth, preferredHeight) {
+        if (typeof preferredWidth === 'number' && isFinite(preferredWidth) && preferredWidth > 0) {
+          hostPreferredWidth = Math.round(preferredWidth);
+        }
+        if (typeof preferredHeight === 'number' && isFinite(preferredHeight) && preferredHeight > 0) {
+          hostPreferredHeight = Math.round(preferredHeight);
+        }
+        var clientW = chartHost ? Math.floor(chartHost.clientWidth || 0) : 0;
+        var clientH = chartHost ? Math.floor(chartHost.clientHeight || 0) : 0;
+        var winW = typeof window.innerWidth === 'number' && isFinite(window.innerWidth) ? Math.floor(window.innerWidth) : 0;
+        var winH = typeof window.innerHeight === 'number' && isFinite(window.innerHeight) ? Math.floor(window.innerHeight) : 0;
+        var rawWidth = clientW || winW || hostPreferredWidth || 0;
+        var rawHeight = clientH || winH || hostPreferredHeight || 0;
+        if (hostPreferredWidth > 0 && (rawWidth <= 0 || rawWidth < hostPreferredWidth * 0.92)) {
+          rawWidth = hostPreferredWidth;
+        }
+        if (hostPreferredHeight > 0 && (rawHeight <= 0 || rawHeight < hostPreferredHeight * 0.92)) {
+          rawHeight = hostPreferredHeight;
+        }
+        return { rawWidth: rawWidth, rawHeight: rawHeight };
+      }
+
+      function resizeChartToHost(preferredWidth, preferredHeight) {
+        var dims = resolvePreviewHostDimensions(preferredWidth, preferredHeight);
         if (!chart || !chartHost) return;
-        var rawWidth = Math.floor(chartHost.clientWidth || 0);
-        var rawHeight = Math.floor(chartHost.clientHeight || 0);
+        var rawWidth = dims.rawWidth;
+        var rawHeight = dims.rawHeight;
         var width = Math.max(1, rawWidth);
         var height = Math.max(1, rawHeight);
         var recoveredFromZeroLayout =
@@ -567,14 +592,38 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           opts.layout.background = { type: 'solid', color: opts.layout.background.color };
           opts.grid.vertLines.style = LightweightCharts.LineStyle.SparseDotted;
           opts.grid.horzLines.style = LightweightCharts.LineStyle.SparseDotted;
-          opts.crosshair.vertLine.style = LightweightCharts.LineStyle.Dashed;
-          opts.crosshair.horzLine.style = LightweightCharts.LineStyle.Dashed;
+          var hiddenCrosshairMode =
+            LightweightCharts.CrosshairMode &&
+            typeof LightweightCharts.CrosshairMode.Hidden === 'number'
+              ? LightweightCharts.CrosshairMode.Hidden
+              : 2;
+          opts.crosshair = {
+            mode: hiddenCrosshairMode,
+            vertLine: {
+              visible: false,
+              labelVisible: false,
+              color: 'transparent',
+              width: 0,
+              labelBackgroundColor: 'transparent',
+            },
+            horzLine: {
+              visible: false,
+              labelVisible: false,
+              color: 'transparent',
+              width: 0,
+              labelBackgroundColor: 'transparent',
+            },
+          };
           opts.timeScale = Object.assign({}, opts.timeScale || {}, {
             tickMarkFormatter: formatPreviewChartTickMark
           });
           opts.localization = Object.assign({}, opts.localization || {}, {
             timeFormatter: formatPreviewChartTime
           });
+
+          var initialDims = resolvePreviewHostDimensions();
+          if (initialDims.rawWidth > 0) opts.width = initialDims.rawWidth;
+          if (initialDims.rawHeight > 0) opts.height = initialDims.rawHeight;
 
           chart = LightweightCharts.createChart(chartHost, opts);
           resizeChartToHost();
@@ -595,11 +644,17 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             installPreviewPriceScaleInteractions();
           }
 
+          var safeDecimals = typeof displayDecimals === 'number' && isFinite(displayDecimals)
+            ? Math.max(0, Math.min(10, Math.round(displayDecimals)))
+            : 2;
           var priceFormatInfo = {
             type: 'custom',
-            formatter: formatValueBasedPrice,
-            precision: displayDecimals,
-            minMove: 1 / Math.pow(10, displayDecimals)
+            formatter: function(value) {
+              var numeric = Number(value);
+              return isFinite(numeric) ? numeric.toFixed(safeDecimals) : '--';
+            },
+            precision: safeDecimals,
+            minMove: 1 / Math.pow(10, safeDecimals)
           };
 
           // Add custom volume series BEFORE the main price series so volume bars
@@ -653,7 +708,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
               bottomColor: hexToRgba(lineColor, 0.04),
               lineWidth: ${CHART_AREA_LINE_WIDTH},
               lineType: LightweightCharts.LineType.Simple,
-              crosshairMarkerVisible: true,
+              crosshairMarkerVisible: false,
               lastValueVisible: showLastValueLabel,
               priceLineVisible: showLastPriceLine,
               priceFormat: priceFormatInfo,
@@ -662,7 +717,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             series = chart.addSeries(LightweightCharts.LineSeries, {
               color: lineColor,
               lineWidth: 2,
-              crosshairMarkerVisible: true,
+              crosshairMarkerVisible: false,
               lastValueVisible: showLastValueLabel,
               priceLineVisible: showLastPriceLine,
               priceFormat: priceFormatInfo,
@@ -699,6 +754,11 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           );
           if (typeof publishPreviewVisibleCandleCount === 'function') {
             publishPreviewVisibleCandleCount();
+          }
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(function() {
+              try { resizeChartToHost(); } catch (_resizeErr) {}
+            });
           }
 
           window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -1165,6 +1225,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
       }
 
       window.setPreviewCandleCountdown = setPreviewCandleCountdown;
+      window.resizePreviewViewport = resizeChartToHost;
 
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'READY' }));
     </script>
@@ -1468,23 +1529,23 @@ export default function LiveChartPreviewNative({
       horzLines: { color: display.showGrid ? colors.grid : 'transparent' },
     },
 
-    // Small previews show a normal crosshair. Full-chart windows hide the library's crosshair
-    // lines.
+    // Hide the library's default crosshair in all preview surfaces (Chart Schema & Colors and
+    // divided panes) so the preview chart does not show unsolicited crosshair lines or axis badges.
     crosshair: {
-      mode: fullChartParity ? 2 : 0,
+      mode: 2,
       vertLine: {
-        visible: !fullChartParity,
-        labelVisible: !fullChartParity,
-        color: colors.foreground,
-        width: fullChartParity ? 0 : 1,
-        labelBackgroundColor: colors.foreground,
+        visible: false,
+        labelVisible: false,
+        color: 'transparent',
+        width: 0,
+        labelBackgroundColor: 'transparent',
       },
       horzLine: {
-        visible: !fullChartParity,
-        labelVisible: !fullChartParity,
-        color: colors.foreground,
-        width: fullChartParity ? 0 : 1,
-        labelBackgroundColor: colors.foreground,
+        visible: false,
+        labelVisible: false,
+        color: 'transparent',
+        width: 0,
+        labelBackgroundColor: 'transparent',
       },
     },
 
@@ -2193,9 +2254,38 @@ export default function LiveChartPreviewNative({
     webViewReady,
   ]);
 
+  // Sync the React Native container's measured dimensions into the WebView so iOS WKWebView and
+  // Android WebView always span 100% width with the right price scale flush to the right edge.
+  const hostViewportSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const syncHostViewportToWebView = useCallback((width: number, height: number) => {
+    const nextWidth = Math.round(width);
+    const nextHeight = Math.round(height);
+    if (!Number.isFinite(nextWidth) || !Number.isFinite(nextHeight) || nextWidth <= 0 || nextHeight <= 0) {
+      return;
+    }
+    hostViewportSizeRef.current = { width: nextWidth, height: nextHeight };
+    if (!webViewReady || !runtimeActive || !webViewRef.current) return;
+    webViewRef.current.injectJavaScript(
+      `if (typeof window.resizePreviewViewport === 'function') { window.resizePreviewViewport(${nextWidth}, ${nextHeight}); } true;`,
+    );
+  }, [runtimeActive, webViewReady]);
+
+  useEffect(() => {
+    const measured = hostViewportSizeRef.current;
+    if (!measured || !webViewReady || !runtimeActive || !webViewRef.current) return;
+    webViewRef.current.injectJavaScript(
+      `if (typeof window.resizePreviewViewport === 'function') { window.resizePreviewViewport(${measured.width}, ${measured.height}); } true;`,
+    );
+  }, [runtimeActive, webViewReady]);
+
   // The preview: a view with the chart background holding the WebView.
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <View
+      style={{ flex: 1, backgroundColor: colors.background }}
+      onLayout={({ nativeEvent }) => {
+        syncHostViewportToWebView(nativeEvent.layout.width, nativeEvent.layout.height);
+      }}
+    >
       {/* The WebView that shows the chart page. Fragment key remounts cleanly only after OS process termination. */}
       <React.Fragment key={webViewGeneration}>
       <WebView

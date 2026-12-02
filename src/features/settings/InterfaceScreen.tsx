@@ -35,7 +35,7 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../ui/components/Screen';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
@@ -231,6 +231,7 @@ export const InterfaceScreenInner = memo(function InterfaceScreenInner({
           <ScrollView
             ref={languageListRef}
             keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >

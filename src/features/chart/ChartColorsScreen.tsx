@@ -207,11 +207,12 @@ export function ChartColorsScreen() {
     
       
       
-      {/* Colour panel: a see-through pop-up shown while a row is being edited, without animation.
+      {/* Colour panel: a see-through pop-up mounted only while a row is being edited, without animation.
           The Android back button closes it. */}
+      {activeKey ? (
       <Modal
         transparent
-        visible={!!activeKey}
+        visible
         animationType="none"
         {...OVERLAY_MODAL_PROPS}
 
@@ -255,6 +256,7 @@ export function ChartColorsScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+      ) : null}
 
     </Screen>
 

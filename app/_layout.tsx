@@ -264,10 +264,18 @@ const LIGHT_NAVIGATION_THEME = {
 // Reusable screen options object that simply hides the default navigation top header bar.
 const NO_HEADER_SCREEN_OPTIONS = { headerShown: false } as const;
 
-// Screen options for the main bottom "(tabs)" route: no stack header, and never freeze tabs when blurred.
-const TABS_SCREEN_OPTIONS = { headerShown: false, freezeOnBlur: false } as const;
+// Screen options for the main bottom "(tabs)" route: no stack header, never freeze tabs when blurred,
+// and explicitly disable stack pop gestures on iOS so root tabs never enter a swipe-pop transition.
+const TABS_SCREEN_OPTIONS = {
+  headerShown: false,
+  freezeOnBlur: false,
+  gestureEnabled: false,
+  fullScreenGestureEnabled: false,
+} as const;
 
-// Screen options that hide the top header. On iOS, use Apple's native UIKit push slide + swipe-back;
+// Screen options that hide the top header. On iOS, use Apple's native UIKit push slide + left-edge
+// interactivePopGestureRecognizer (`fullScreenGestureEnabled: false` avoids the react-native-screens
+// RNSPanGestureRecognizer cancel leak that can freeze UINavigationController transitions on iOS);
 // on Android, disable transition animations for instant opening.
 const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =
   Platform.OS === 'ios'
@@ -276,7 +284,7 @@ const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =
       animation: 'ios_from_right',
       presentation: 'card',
       gestureEnabled: true,
-      fullScreenGestureEnabled: true,
+      fullScreenGestureEnabled: false,
     } as const)
     : ({ headerShown: false, animation: 'none' } as const);
 
@@ -322,9 +330,10 @@ function ThemedNavigatorShell() {
     // Native card push on iOS; keep previous screen mounted underneath on Android.
     presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
 
-    // Enable native interactive swipe-back on iOS.
+    // Enable native UIKit left-edge interactive swipe-back on iOS; keep full-screen pan
+    // disabled so RNSScreenStack's RNSPanGestureRecognizer cancel leak cannot freeze navigation.
     gestureEnabled: isIosNativeStack,
-    fullScreenGestureEnabled: isIosNativeStack,
+    fullScreenGestureEnabled: false,
 
     // Do not freeze blurred screens in this flow so returning to the chart is immediate.
     freezeOnBlur: false,
@@ -360,7 +369,7 @@ function ThemedNavigatorShell() {
         animation: 'ios_from_right' as const,
         presentation: 'card' as const,
         gestureEnabled: true,
-        fullScreenGestureEnabled: true,
+        fullScreenGestureEnabled: false,
       }
       : {
         // Open and close immediately with no animation delay on Android.
@@ -377,7 +386,7 @@ function ThemedNavigatorShell() {
         animation: 'ios_from_right' as const,
         presentation: 'card' as const,
         gestureEnabled: true,
-        fullScreenGestureEnabled: true,
+        fullScreenGestureEnabled: false,
       }
       : {
         // Open and close immediately with no slide animation on Android.
@@ -472,9 +481,10 @@ function ThemedNavigatorShell() {
     // Native card presentation on iOS; keep underlying screens attached behind pushed routes on Android.
     presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
 
-    // Enable interactive edge swipe-back natively on iOS.
+    // Enable interactive left-edge swipe-back natively on iOS; disable full-screen pan
+    // to prevent react-native-screens RNSPanGestureRecognizer cancel leaks from freezing UIKit.
     gestureEnabled: isIosNativeStack,
-    fullScreenGestureEnabled: isIosNativeStack,
+    fullScreenGestureEnabled: false,
 
     // Use standard left-to-right horizontal direction when swipe gestures are enabled.
     gestureDirection: 'horizontal' as const,

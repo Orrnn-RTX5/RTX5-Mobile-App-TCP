@@ -18,6 +18,7 @@ import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'reac
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { ChartSettingsScreen } from './ChartSettingsScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import {
   chartSettingsHostController,
   hideChartSettingsHost,
@@ -63,6 +64,14 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
     () => chartSettingsHostController.registerVisualApplier(writeVisibilityNow),
     [writeVisibilityNow],
   );
+
+  // Re-assert native pointerEvents & opacity on foreground resume so stale iOS
+  // Fabric `nativeProps_DEPRECATED` can never leave this retained host blocking touches.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'resume') {
+      writeVisibilityNow(chartSettingsHostController.isVisible());
+    }
+  }), [writeVisibilityNow]);
 
   // Closes the panel (used by the back arrow inside the panel and by the Android back button).
   const closeHost = useCallback(() => {

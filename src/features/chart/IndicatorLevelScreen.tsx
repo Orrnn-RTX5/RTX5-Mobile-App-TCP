@@ -305,12 +305,13 @@ export function IndicatorLevelScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Pop-up box to type the value or the description. It is open while an edit is in progress.
+      {/* Pop-up box to type the value or the description. Mounted only while an edit is in progress.
           The Android back button closes it without saving. */}
+      {edit !== null ? (
       <Modal
-        visible={edit !== null}
+        visible
         transparent
-        animationType="fade"
+        animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
         {...OVERLAY_MODAL_PROPS}
         onRequestClose={() => setEdit(null)}
       >
@@ -355,6 +356,7 @@ export function IndicatorLevelScreen() {
           </Pressable>
         </Pressable>
       </Modal>
+      ) : null}
     </Screen>
   );
 }

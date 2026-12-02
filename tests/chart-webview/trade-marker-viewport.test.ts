@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 
 import {
   assertSourceContains,
@@ -316,4 +317,211 @@ test('trade lines never stretch the candle autoscale to keep old entries visible
     /isTradeOverlayScaleLine\(line\)/,
     'trade entry lines must stay out of the native price-line autoscale path',
   );
+});
+
+// Regression test for right-axis open-position price box blinking on clustered trades:
+// When multiple open positions round to the same integer boxTop with slightly different float y
+// coordinates (e.g. 3650.19 and 3650.18 in a clustered stack), refreshOverlayDomLabels() and
+// repositionTradeOverlayDomNodes() must elect the exact same visible box and keep _rtx5LastVis
+// synchronized so the price badge never flashes off on reposition frames.
+test('clustered open-position right-axis price boxes never blink between refresh and reposition passes', () => {
+  class FakeElement {
+    className = '';
+    textContent = '';
+    nodeName = 'DIV';
+    nodeType = 1;
+    style: Record<string, string> = {};
+    attrs: Record<string, string> = {};
+    childNodes: FakeElement[] = [];
+    parentNode: FakeElement | null = null;
+    clientWidth = 380;
+    constructor(tag = 'div') {
+      this.nodeName = tag.toUpperCase();
+    }
+    get firstChild() {
+      return this.childNodes[0] ?? null;
+    }
+    setAttribute(name: string, value: string) {
+      this.attrs[name] = value;
+    }
+    removeAttribute(name: string) {
+      delete this.attrs[name];
+    }
+    appendChild(child: FakeElement) {
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    removeChild(child: FakeElement) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+  }
+
+  const layer = new FakeElement('div');
+  const coordByPrice = new Map<number, number>([
+    [3650.19, 100.0], // rounds to top=91 (higher price, higher ticket id)
+    [3650.18, 100.3], // also rounds to top=91 (lower price, lower ticket id)
+    [3649.41, 120.0], // separate lower cluster -> top=111 (20px below top=91 >= 18px)
+  ]);
+
+  const context: Record<string, any> = {
+    document: { createElement: (tag: string) => new FakeElement(tag) },
+    series: {
+      priceToCoordinate: (price: number) => coordByPrice.get(price) ?? (200 - (price - 3646) * 25),
+    },
+    _overlayLabelLayer: layer,
+    _overlayDomNodesByKey: Object.create(null),
+    _overlayPriceLinesByDragKey: Object.create(null),
+    _overlayPayload: { priceLines: [] },
+    _appliedOverlayPayload: { priceLines: [] },
+    activeTradeLineDrag: null,
+    lastChartBackgroundColor: '#0E1014',
+    OVERLAY_LABEL_LINE_HEIGHT: 14,
+    OVERLAY_LABEL_LINE_GAP: 2,
+    OVERLAY_LABEL_HEIGHT: 18,
+    OVERLAY_LABEL_GAP: 4,
+    OVERLAY_POSITION_BOX_HEIGHT: 18,
+    OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX: 16,
+    OVERLAY_ANCHORED_LABEL_LEFT: 8,
+    OVERLAY_ANCHORED_LABEL_LANE_WIDTH: 164,
+    OVERLAY_ANCHORED_LABEL_RIGHT_PADDING: 16,
+    OVERLAY_OPEN_POSITION_LABEL_MAX_LEFT: 56,
+    OVERLAY_OPEN_POSITION_LABEL_LEFT_RATIO: 0.12,
+    resolvePrimaryPaneMetrics: () => ({ leftAxisWidth: 0, paneWidth: 320, paneHeight: 400 }),
+    resolveMarketPriceScaleAxisMetrics: () => ({ axisLeft: 320, axisWidth: 60 }),
+    resolvePositionBoxGap: () => 4,
+    ensureOverlayLabelLayer: () => layer,
+    renderFallbackRightPriceScaleLabels() {},
+    renderTradeHistorySegmentDom() {},
+    refreshMarketPriceScaleDom() {},
+    renderMoveDirectionOverlayBadge() {},
+    hasTradeHistoryArrowMarkers: () => false,
+    isOpenPositionOverlayLine: (line: { id?: string }) =>
+      Boolean(line && typeof line.id === 'string' && line.id.startsWith('open-')),
+    applyOpenPositionLabelBadgeChrome: () => {},
+    isChartCanvasDarkTheme: () => true,
+    formatChartBrokerPrice: (price: number) => price.toFixed(2),
+    postError: (_label: string, error: Error) => {
+      throw error;
+    },
+  };
+
+  const fnNames = [
+    'isTradeStopDragKey',
+    'isPendingOrderDraftLine',
+    'shouldRenderRightAxisTradePriceBox',
+    'configureTradeStopDragHandle',
+    'upsertOverlayDomNode',
+    'pruneOverlayDomNodes',
+    'resolveTradeOverlayPaneBounds',
+    'isTradeOverlayYInsidePane',
+    'resolveAnchoredOverlayLabelLane',
+    'applyAnchoredOverlayLabelLane',
+    'applyPendingOrderDraftLabelLayout',
+    'renderPendingOrderDraftAdornment',
+    'resolveAnchoredOverlayLabelTops',
+    'resolveAnchoredOverlayRowY',
+    'parseOverlayOpenPositionSideAndLot',
+    'parseOverlayOpenPositionPnl',
+    'formatOverlayClusterLots',
+    'formatOverlayClusterPnl',
+    'resolveOpenPositionOverlapClusters',
+    'applyOpenPositionBoxOverlapVisibility',
+    'resolveOverlayDomLineBorderStyle',
+    'renderAnchoredTradeLine',
+    'refreshOverlayDomLabels',
+    'repositionTradeOverlayDomNodes',
+  ];
+
+  vm.createContext(context);
+  for (const name of fnNames) {
+    const lookupKey = name === 'refreshOverlayDomLabels' ? 'refreshOverlayDomLabels(payload)' : name;
+    const body = extractFunctionBody(source, lookupKey);
+    const start = source.indexOf(`function ${name}(`);
+    const open = source.indexOf('{', start);
+    vm.runInContext(source.slice(start, open + 1) + body + '}', context);
+  }
+
+  const makePayload = (tickPnl: string) => ({
+    priceLines: [
+      {
+        id: 'open-100',
+        price: 3650.18,
+        color: '#EF5350',
+        title: `SELL 0.01, ${tickPnl}`,
+        labelPlacement: 'line',
+        labelSideText: 'SELL 0.01',
+        labelValueText: tickPnl,
+        labelSideColor: '#EF5350',
+        labelValueColor: '#EF5350',
+        positionSide: 'sell',
+        positionVolume: 0.01,
+        positionProfitColor: '#2962FF',
+        positionLossColor: '#EF5350',
+      },
+      {
+        id: 'open-200',
+        price: 3650.19,
+        color: '#2962FF',
+        title: 'BUY 0.10, -4.00 USD',
+        labelPlacement: 'line',
+        labelSideText: 'BUY 0.10',
+        labelValueText: '-4.00 USD',
+        labelSideColor: '#2962FF',
+        labelValueColor: '#EF5350',
+        positionSide: 'buy',
+        positionVolume: 0.1,
+        positionProfitColor: '#2962FF',
+        positionLossColor: '#EF5350',
+      },
+      {
+        id: 'open-300',
+        price: 3649.41,
+        color: '#EF5350',
+        title: 'SELL 0.02, +2.98 USD',
+        labelPlacement: 'line',
+        labelSideText: 'SELL 0.02',
+        labelValueText: '+2.98 USD',
+        labelSideColor: '#EF5350',
+        labelValueColor: '#2962FF',
+        positionSide: 'sell',
+        positionVolume: 0.02,
+        positionProfitColor: '#2962FF',
+        positionLossColor: '#EF5350',
+      },
+    ],
+  });
+
+  const nodes = context._overlayDomNodesByKey as Record<string, FakeElement & Record<string, any>>;
+
+  for (const pnl of ['-0.54 USD', '-0.32 USD', '-0.01 USD', '-0.45 USD']) {
+    const payload = makePayload(pnl);
+    context._overlayPayload = payload;
+    context._appliedOverlayPayload = payload;
+
+    // 1) Full DOM refresh (reacts to P/L tick update)
+    context.refreshOverlayDomLabels(payload);
+    assert.equal(nodes['box:open-200'].style.visibility, 'visible', `refresh(${pnl}): 3650.19 box must stay visible`);
+    assert.equal(nodes['box:open-100'].style.visibility, 'hidden', `refresh(${pnl}): occluded 3650.18 box must stay hidden`);
+    assert.equal(nodes['box:open-300'].style.visibility, 'visible', `refresh(${pnl}): 3649.41 box must stay visible`);
+    assert.equal(nodes['box:open-200']._rtx5LastVis, 'visible');
+    assert.equal(nodes['box:open-100']._rtx5LastVis, 'hidden');
+    assert.equal(nodes['box:open-300']._rtx5LastVis, 'visible');
+
+    // 2) Frame-sync reposition (runs on LWC draw frame)
+    context.repositionTradeOverlayDomNodes();
+    assert.equal(nodes['box:open-200'].style.visibility, 'visible', `reposition(${pnl}): 3650.19 box must NOT disappear`);
+    assert.equal(nodes['box:open-100'].style.visibility, 'hidden', `reposition(${pnl}): occluded 3650.18 box must stay hidden`);
+    assert.equal(nodes['box:open-300'].style.visibility, 'visible', `reposition(${pnl}): 3649.41 box must stay visible`);
+    assert.equal(nodes['box:open-200']._rtx5LastVis, 'visible');
+    assert.equal(nodes['box:open-100']._rtx5LastVis, 'hidden');
+    assert.equal(nodes['box:open-300']._rtx5LastVis, 'visible');
+
+    // Clustered loss P/L color stays loss-colored (red) while side tag stays blue on reposition.
+    assert.equal(nodes['label:anchored:open-200'].childNodes[0].style.color, '#2962FF');
+    assert.equal(nodes['label:anchored:open-200'].childNodes[2].style.color, '#EF5350');
+  }
 });

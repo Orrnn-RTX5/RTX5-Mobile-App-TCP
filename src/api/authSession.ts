@@ -73,6 +73,9 @@ export interface SignInRequest {
   // Broker service base URL from the directory
   serverUrl?: string;
 
+  // Optional direct Binary TCP target address (`IP:port`) for local clientcore bridge switches
+  tcpAddr?: string;
+
   // Optional broker logo URL for saved account cards
   logoUrl?: string;
 
@@ -234,6 +237,7 @@ export async function signInWithCredentials({
   brokerId,
   brokerName,
   serverUrl,
+  tcpAddr,
   logoUrl,
   signal,
 }: SignInRequest): Promise<SignInResult> {
@@ -244,7 +248,7 @@ export async function signInWithCredentials({
 
     // Exactly as the directory lists it (e.g. "Orrnn", "trivanta-markets").
     broker_id: brokerId,
-  }, { serverUrl, signal });
+  }, { serverUrl, tcpAddr, signal });
 
   // Extract access and refresh tokens
   const accessToken = response?.access_token ?? response?.token;

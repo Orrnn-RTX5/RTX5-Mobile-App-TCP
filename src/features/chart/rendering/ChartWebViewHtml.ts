@@ -9048,7 +9048,9 @@ export const CH_HTML = `
           scheduleMovingVerticalGridUpdate(false);
           scheduleChartAxisDividersUpdate();
           schedulePeriodSeparatorsUpdate();
-          refreshSyncedIndicatorBadgeTheme();
+          if (typeof refreshSyncedIndicatorBadgeTheme === 'function') {
+            refreshSyncedIndicatorBadgeTheme();
+          }
           return true;
         } catch (error) {
           postError('applyChartVisualTheme', error);

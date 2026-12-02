@@ -156,6 +156,7 @@ import { getApiLatencyNow } from '../../utils/apiLatency';
 
 // The loader for finished trades (closedHistory.ts).
 import { getPositionHistory } from './closedHistory';
+import { executeCloseBy, executeCloseByMultiple } from './closeBy';
 
 // Builders for the close request (closePayload.ts).
 import {
@@ -179,6 +180,12 @@ import {
 
 // The shapes of the data (types.ts).
 import type {
+  // Shape of paired close-by request/response.
+  CloseByMultiplePayload,
+  CloseByMultipleResponse,
+  CloseByPayload,
+  CloseByResponse,
+
   // Shape of the server's close-position response.
   ClosePositionResponse,
 
@@ -1200,6 +1207,22 @@ export const positionsApi = {
 
   // End of `modifyPosition`.
   },
+
+  /**
+   * Close two opposite positions on the same hedged symbol (`POST /positions/close-by`).
+   */
+  closeBy: async (
+    payload: CloseByPayload,
+    options?: { signal?: AbortSignal },
+  ): Promise<CloseByResponse> => executeCloseBy(payload, options),
+
+  /**
+   * Close all opposite position pairs on a symbol (`POST /positions/close-by-multiple`).
+   */
+  closeByMultiple: async (
+    payload: CloseByMultiplePayload,
+    options?: { signal?: AbortSignal },
+  ): Promise<CloseByMultipleResponse> => executeCloseByMultiple(payload, options),
 
 // End of `positionsApi`.
 };

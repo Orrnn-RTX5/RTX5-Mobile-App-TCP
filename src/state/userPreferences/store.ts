@@ -188,6 +188,7 @@ type PersistedUserPreferencesState = Omit<
   | 'setChartDisplaySetting'
   | 'setHasHydrated'
   | 'updateAccountDetails'
+  | 'setBiometricLockEnabled'
 >;
 
 // Buffer of latest un-flushed preference snapshots keyed by storage name (`'rtx5-user-preferences-v2'`).
@@ -735,6 +736,7 @@ export function normalizePersistedUserPreferencesState(
     chartColors: nextChartColors,
     chartDisplay: nextChartDisplay,
     language: normalizeLanguageCode(state.language),
+    biometricLockEnabled: asBoolean(state.biometricLockEnabled, false),
   };
 }
 
@@ -1009,6 +1011,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     chartColors: state.chartColors,
     chartDisplay: state.chartDisplay,
     language: state.language,
+    biometricLockEnabled: state.biometricLockEnabled,
   };
 }
 
@@ -1140,6 +1143,12 @@ export const useUserPreferences = create<UserPreferencesState>()(
 
       // UI: Default interface language (`'en'`).
       language: 'en' as LanguageCode,
+
+      // UI: Biometric lock is disabled until explicitly opted in.
+      biometricLockEnabled: false,
+
+      // UI Action: Toggles the local biometric lock preference.
+      setBiometricLockEnabled: (enabled) => set({ biometricLockEnabled: Boolean(enabled) }),
 
       // UI Action: Normalizes and updates the active interface language code.
       setLanguage: (lang) => set({ language: normalizeLanguageCode(lang) }),

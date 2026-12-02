@@ -20377,7 +20377,12 @@ return (
         onPress={() => setShowDatePicker(false)}
       >
         <View style={styles.calendarContainer}>
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+          >
             {/* Picking a day sets the custom range; future days cannot be picked. Colors follow the
                   app theme. */}
             <Calendar

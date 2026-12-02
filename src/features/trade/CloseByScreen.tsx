@@ -2,74 +2,61 @@
 // FILE: src/features/trade/CloseByScreen.tsx
 //
 // WHAT THIS FILE DOES (in simple words):
-// Displays the "Close By" screen for an open position, showing the selected
+// Displays the live "Close By" screen for an open position, showing the selected
 // source position alongside opposite-direction open positions on the same symbol
-// (for example, pairing a BUY EURUSD position with a SELL EURUSD position).
-//
-// WHY SUBMISSION IS DISABLED HERE:
-// True "Close By" requires an atomic broker API command that closes both
-// opposite tickets together so the trader only pays one spread. Because the
-// active strict backend API contract does not expose an atomic pair-close
-// endpoint, this screen works as a safe read-only fallback that explains Close
-// By is unavailable and keeps the submit button disabled so users close each
-// position individually instead.
-//
-// WORDS USED:
-// - Close By (Pair-close): Netting a BUY position and a SELL position on the
-//   same symbol against each other in one atomic broker transaction.
-// - Hosted vs Routed mode: This component can render either inside the instant
-//   `TradePositionActionHost` overlay (`hosted={true}`) or as a regular Expo
-//   Router screen (`hosted={false}`).
-// - Executable quote: Live Bid/Ask quote stream for the symbol used to show
-//   real-time closing prices and floating P/L.
+// and executing either paired Close By (`POST /api/v2/positions/close-by`) or
+// bulk Multiple Close By (`POST /api/v2/positions/close-by-multiple`).
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-
-/**
- * Trade Feature UI: CloseByScreen
- *
- * Safe fallback for the legacy Close By route. The active strict close API has
- * no documented atomic pair-close contract, so this screen never submits.
- */
 
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/shallow';
+import { positionsApi } from '../../api/positions';
+import {
+  classifyTradingError,
+  createFrontendTradingError,
+  type TradingErrorFeedback,
+} from '../../api/tradingErrors';
+import { useInvestorReadOnlySession, blockInvestorTradeAction } from '../../hooks/useInvestorReadOnlySession';
+import { useTranslation } from '../../i18n/useTranslation';
+import { quoteActionBlockMessage, recordBlockedPriceAction } from '../../market/quoteIntegrity';
+import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
+import {
+  captureActiveBrokerSessionProvenance,
+  isActiveBrokerSessionProvenanceCurrent,
+} from '../../state/activeBrokerSession';
 import { usePositionsState } from '../../state/positionsState';
+import { appQueryClient } from '../../state/providers/AppProviders';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
-import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
-import { useTheme } from '../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT, spacing } from '../../ui/theme/index';
 import { ThemeColors } from '../../ui/theme/glass';
-import { fmt } from '../../utils/format';
+import { useTheme } from '../../ui/theme/useTheme';
+import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency';
 import { formatBackendPrice } from '../../utils/backendPrice';
+import { fmt } from '../../utils/format';
 import { safeRouterBack } from '../../utils/navigation';
-import { useTranslation } from '../../i18n/useTranslation';
-import { findPositionById, positionPairCandidates } from './tradeFlow';
-import { resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
-import { hideTradePositionActionHost } from './tradePositionActionHostController';
 import { useExecutableQuote } from '../quotes/useExecutableQuote';
+import { resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
+import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
+import { findPositionById, positionPairCandidates } from './tradeFlow';
+import { hideTradePositionActionHost } from './tradePositionActionHostController';
 
-// Dark-mode palette constants and standard message shown while atomic Close By is unsupported.
 const CANVAS_DARK = '#121212';
 const CARD_DARK = '#1E1E1E';
 const DIVIDER_DARK = 'rgba(255,255,255,0.06)';
 
-const CLOSE_BY_UNAVAILABLE_MESSAGE =
-  'Close By is unavailable for this API contract. Close each position individually.';
-
-// Cached slice of position state held while this screen is hidden in the background.
 type RetainedCloseByPositionState = Pick<
   ReturnType<typeof usePositionsState.getState>,
   'positions' | 'positionSnapshots'
 >;
 
-// Props used when rendering Close By inside the instant overlay host vs as a regular route.
 export type CloseByScreenProps = Readonly<{
   hosted?: boolean;
   hostedActive?: boolean;
@@ -77,14 +64,17 @@ export type CloseByScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
-// Read-only Close By screen showing the selected trade alongside opposite trades on the same symbol.
+const parsePositiveTicket = (value: unknown): number => {
+  const num = typeof value === 'number' ? value : Number(String(value ?? '').trim());
+  return Number.isSafeInteger(num) && num > 0 ? num : 0;
+};
+
 export function CloseByScreen({
   hosted = false,
   hostedActive = true,
   hostedPositionId = null,
   onHostedBack,
 }: CloseByScreenProps = {}) {
-  // Resolve the position ticket ID from host props (overlay mode) or route query params.
   const params = useLocalSearchParams<{ positionId?: string }>();
   const positionId = hosted
     ? (hostedPositionId ?? undefined)
@@ -96,13 +86,12 @@ export function CloseByScreen({
   const themeActive = isScreenFocused;
   const T = useTheme({ active: themeActive });
   const { t } = useTranslation();
+  const investorReadOnly = useInvestorReadOnlySession();
 
-  // Rebuild stylesheets only when the active theme colors or dark-mode flag change.
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
   const insets = useSafeAreaInsets();
   const screenBg = isDark ? CANVAS_DARK : T.bg;
 
-  // Keep the last visible positions snapshot frozen when unfocused so background ticks do not re-render.
   const retainedPositionStateRef = useRef<RetainedCloseByPositionState | null>(null);
   if (retainedPositionStateRef.current === null) {
     const initialPositionState = usePositionsState.getState();
@@ -130,50 +119,64 @@ export function CloseByScreen({
     : undefined;
 
   const resolvedLogin = resolveTradingLoginString();
+  const numericLogin = parsePositiveTicket(resolvedLogin);
 
-  // Look up the chosen source position, falling back to its cached snapshot if still syncing.
   const sourcePosition = useMemo(
     () => findPositionById(positions, positionId) ?? primedPosition,
-    [positions, positionId, primedPosition]
+    [positions, positionId, primedPosition],
   );
 
-  // Filter open positions on the same symbol with the opposite direction (BUY vs SELL).
   const candidates = useMemo(
     () => positionPairCandidates(positions, sourcePosition),
-    [positions, sourcePosition]
+    [positions, sourcePosition],
   );
 
-  // Subscribe to live Bid/Ask quotes for the source symbol while this screen is active.
-  const { quote: executableQuote } = useExecutableQuote(
+  const {
+    quote: executableQuote,
+    availability: quoteAvailability,
+    getCurrentAvailability,
+  } = useExecutableQuote(
     sourcePosition?.symbol ?? '',
     themeActive && Boolean(sourcePosition?.symbol),
   );
 
-  // Helper to read the latest closing price (Bid for BUY, Ask for SELL) for a displayed position.
   const getLivePrice = (position: typeof sourcePosition) => {
     if (!position) return 0;
     return resolveLivePositionPrice(position, executableQuote);
   };
 
-  // Helper to compute live floating P/L for a displayed position using the latest quote.
   const getLivePnl = (position: typeof sourcePosition) => {
     if (!position) return 0;
     return resolveLivePositionPnl(position, executableQuote);
   };
 
   const [selectedPairId, setSelectedPairId] = useState<string>('');
+  const [submittingMode, setSubmittingMode] = useState<'single' | 'multiple' | null>(null);
+  const [submitError, setSubmitError] = useState<TradingErrorFeedback | null>(null);
 
-  // If the screen opens before positions finish loading, trigger a one-time positions refresh.
+  useEffect(() => {
+    setSubmitError(null);
+    setSelectedPairId('');
+  }, [positionId]);
+
   useEffect(() => {
     if (isScreenFocused && !sourcePosition && resolvedLogin) {
       void usePositionsState.getState().refreshPositions(resolvedLogin);
     }
   }, [isScreenFocused, resolvedLogin, sourcePosition]);
 
-  // Default selection to the first available opposite-side candidate.
-  const activePairId = selectedPairId || candidates[0]?.id || '';
+  const activePairId = useMemo(() => {
+    if (selectedPairId && candidates.some((candidate) => candidate.id === selectedPairId)) {
+      return selectedPairId;
+    }
+    return candidates[0]?.id || '';
+  }, [candidates, selectedPairId]);
 
-  // Dismisses the overlay host when hosted, or navigates back to the Trade tab when routed.
+  const selectedCandidate = useMemo(
+    () => candidates.find((candidate) => candidate.id === activePairId) ?? null,
+    [activePairId, candidates],
+  );
+
   const leaveScreen = useCallback(() => {
     if (hosted) {
       if (onHostedBack) {
@@ -188,12 +191,175 @@ export function CloseByScreen({
     safeRouterBack(router, '/(tabs)/trade');
   }, [hosted, onHostedBack]);
 
-  // Render an empty canvas when mounted inside the pre-warmed overlay host while hidden.
+  const runCloseByGuards = useCallback((): {
+    actionProvenance: NonNullable<ReturnType<typeof captureActiveBrokerSessionProvenance>>;
+  } | null => {
+    if (requestOrrnnDemoTradeAuth({
+      kind: 'position-action',
+      symbol: sourcePosition?.symbol,
+      action: 'close',
+    })) {
+      return null;
+    }
+    if (blockInvestorTradeAction(t)) {
+      return null;
+    }
+
+    const currentQuoteAvailability = getCurrentAvailability();
+    if (!currentQuoteAvailability.allowed) {
+      recordBlockedPriceAction('close_position', currentQuoteAvailability);
+      setSubmitError(
+        createFrontendTradingError(
+          t('Market Data Unavailable'),
+          t(quoteActionBlockMessage(currentQuoteAvailability)),
+        ),
+      );
+      return null;
+    }
+
+    const actionProvenance = captureActiveBrokerSessionProvenance();
+    if (!actionProvenance || numericLogin <= 0) {
+      setSubmitError(
+        createFrontendTradingError(
+          t('Position Session Changed'),
+          t('The active broker account changed. Return to Trade and select the position again.'),
+        ),
+      );
+      return null;
+    }
+
+    return { actionProvenance };
+  }, [getCurrentAvailability, numericLogin, sourcePosition?.symbol, t]);
+
+  const syncAfterCloseBy = useCallback(async (
+    actionProvenance: NonNullable<ReturnType<typeof captureActiveBrokerSessionProvenance>>,
+  ) => {
+    if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) {
+      return;
+    }
+    await invalidateSessionQueryRoots(
+      appQueryClient,
+      actionProvenance.cacheNamespace,
+      ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
+    );
+    if (resolvedLogin) {
+      await usePositionsState.getState().refreshPositions(resolvedLogin);
+    }
+  }, [resolvedLogin]);
+
+  const handleCloseBy = useCallback(async () => {
+    if (submittingMode !== null || !sourcePosition || !selectedCandidate) {
+      return;
+    }
+    const sourceTicket = parsePositiveTicket(sourcePosition.id);
+    const otherTicket = parsePositiveTicket(selectedCandidate.id);
+    if (sourceTicket <= 0 || otherTicket <= 0 || sourceTicket === otherTicket) {
+      setSubmitError(
+        createFrontendTradingError(
+          t('Invalid Pair'),
+          t('Select two distinct opposite positions to pair-close.'),
+        ),
+      );
+      return;
+    }
+
+    const guarded = runCloseByGuards();
+    if (!guarded) return;
+
+    setSubmitError(null);
+    setSubmittingMode('single');
+    try {
+      await positionsApi.closeBy({
+        account_login: numericLogin,
+        ticket: sourceTicket,
+        other_ticket: otherTicket,
+      });
+      await syncAfterCloseBy(guarded.actionProvenance);
+      leaveScreen();
+    } catch (error) {
+      const feedback = classifyTradingError(error, { action: 'close-by' });
+      setSubmitError(feedback);
+      Alert.alert(feedback.title, feedback.message);
+    } finally {
+      setSubmittingMode(null);
+    }
+  }, [
+    leaveScreen,
+    numericLogin,
+    runCloseByGuards,
+    selectedCandidate,
+    sourcePosition,
+    submittingMode,
+    syncAfterCloseBy,
+    t,
+  ]);
+
+  const handleCloseByMultiple = useCallback(async () => {
+    if (submittingMode !== null || !sourcePosition || candidates.length === 0) {
+      return;
+    }
+    const guarded = runCloseByGuards();
+    if (!guarded) return;
+
+    const symbolUpper = sourcePosition.symbol.trim().toUpperCase();
+    const sameSymbolPositions = positions.filter(
+      (item) => item.symbol.trim().toUpperCase() === symbolUpper,
+    );
+    const buys = sameSymbolPositions
+      .filter((item) => item.side === 'buy')
+      .map((item) => parsePositiveTicket(item.id))
+      .filter((id) => id > 0);
+    const sells = sameSymbolPositions
+      .filter((item) => item.side === 'sell')
+      .map((item) => parsePositiveTicket(item.id))
+      .filter((id) => id > 0);
+    const fallbackPairs = Array.from(
+      { length: Math.min(buys.length, sells.length) },
+      (_, idx) => ({ ticket: buys[idx], other_ticket: sells[idx] }),
+    );
+    const ticketList = Array.from(
+      new Set(
+        [...buys, ...sells],
+      ),
+    );
+
+    setSubmitError(null);
+    setSubmittingMode('multiple');
+    try {
+      const result = await positionsApi.closeByMultiple({
+        account_login: numericLogin,
+        symbol: sourcePosition.symbol,
+        tickets: ticketList,
+        pairs: fallbackPairs,
+      });
+      await syncAfterCloseBy(guarded.actionProvenance);
+      if (result.status === 'partial' && result.message) {
+        Alert.alert(t('Multiple Close By'), result.message);
+      }
+      leaveScreen();
+    } catch (error) {
+      const feedback = classifyTradingError(error, { action: 'close-by' });
+      setSubmitError(feedback);
+      Alert.alert(feedback.title, feedback.message);
+    } finally {
+      setSubmittingMode(null);
+    }
+  }, [
+    candidates,
+    leaveScreen,
+    numericLogin,
+    positions,
+    runCloseByGuards,
+    sourcePosition,
+    submittingMode,
+    syncAfterCloseBy,
+    t,
+  ]);
+
   if (hosted && !isScreenFocused) {
     return <View style={[styles.root, { backgroundColor: screenBg }]} />;
   }
 
-  // Reusable top bar with safe-area padding, back button, and centered screen title.
   const header = (
     <>
       <View style={{ height: insets.top, backgroundColor: screenBg }} />
@@ -214,14 +380,13 @@ export function CloseByScreen({
     </>
   );
 
-  // Fallback view shown if the source position cannot be found or already closed.
   if (!sourcePosition) {
     return (
       <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>
         {header}
         <View style={[styles.statusBox, styles.statusBoxError]}>
           <Text style={[styles.statusText, styles.statusTextError]}>
-            {t(CLOSE_BY_UNAVAILABLE_MESSAGE)}
+            {t('The selected position is no longer open. Return to Trade to choose an active position.')}
           </Text>
         </View>
       </View>
@@ -230,11 +395,12 @@ export function CloseByScreen({
 
   const sourceIsBuy = sourcePosition.side === 'buy';
   const sourcePnl = getLivePnl(sourcePosition);
+  const quoteBlocked = !quoteAvailability.allowed;
+  const actionsDisabled =
+    submittingMode !== null || investorReadOnly || quoteBlocked || !selectedCandidate;
+  const multipleDisabled =
+    submittingMode !== null || investorReadOnly || quoteBlocked || candidates.length === 0;
 
-  // Main layout:
-  // 1. Source Position summary card (ticket, live P/L, symbol, side/volume, live close price)
-  // 2. Opposite-side position cards the user can preview-select (or empty state)
-  // 3. Unavailability notice explaining pair-close is disabled on this API contract + disabled CTA
   return (
     <View style={[styles.root, { backgroundColor: screenBg, paddingLeft: insets.left, paddingRight: insets.right }]}>
       {header}
@@ -248,7 +414,7 @@ export function CloseByScreen({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="always"
       >
-        <Text style={styles.subTitle}>{t('Select a matching position to pair-close.')}</Text>
+        <Text style={styles.subTitle}>{t('Select an opposite position to pair-close or close all opposite pairs on this symbol.')}</Text>
 
         <Text style={styles.sectionLabel}>{t('Source Position')}</Text>
         <View style={styles.sourceCard}>
@@ -321,26 +487,64 @@ export function CloseByScreen({
           ) : null}
         </View>
 
-        <View style={[styles.statusBox, styles.statusBoxError]}>
-          <Text style={[styles.statusText, styles.statusTextError]}>
-            {t(CLOSE_BY_UNAVAILABLE_MESSAGE)}
-          </Text>
-        </View>
+        {quoteBlocked ? (
+          <View style={[styles.statusBox, styles.statusBoxError]}>
+            <Text style={[styles.statusText, styles.statusTextError]}>
+              {t(quoteActionBlockMessage(quoteAvailability))}
+            </Text>
+          </View>
+        ) : null}
+
+        {submitError ? (
+          <View style={[styles.statusBox, styles.statusBoxError]} accessibilityRole="alert">
+            <Text style={[styles.statusText, styles.statusTextError]}>
+              {submitError.message}
+            </Text>
+          </View>
+        ) : null}
 
         <Pressable
-          style={[styles.submitButton, styles.submitDisabled]}
-          disabled
+          style={[styles.submitButton, actionsDisabled && styles.submitDisabled]}
+          disabled={actionsDisabled}
+          onPress={() => { void handleCloseBy(); }}
+          activateOnPressIn
           latencyLabel="closeBy.submit"
+          latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
           unstable_pressDelay={0}
         >
-          <Text style={styles.submitText}>{t('Send Close By Request')}</Text>
+          {submittingMode === 'single' ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.submitText}>
+              {selectedCandidate
+                ? `${t('Close By')} #${selectedCandidate.id}`
+                : t('Close By')}
+            </Text>
+          )}
         </Pressable>
+
+        {candidates.length > 0 ? (
+          <Pressable
+            style={[styles.secondaryButton, multipleDisabled && styles.submitDisabled]}
+            disabled={multipleDisabled}
+            onPress={() => { void handleCloseByMultiple(); }}
+            latencyLabel="closeBy.multipleSubmit"
+            unstable_pressDelay={0}
+          >
+            {submittingMode === 'multiple' ? (
+              <ActivityIndicator color={T.text} />
+            ) : (
+              <Text style={styles.secondaryButtonText}>
+                {t('Multiple Close By')} ({sourcePosition.symbol.replace(/\//g, '')})
+              </Text>
+            )}
+          </Pressable>
+        ) : null}
       </ScrollView>
     </View>
   );
 }
 
-// Builds theme-aware styles for light and dark mode Close By views.
 const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
   root: { flex: 1 },
   customHeader: {
@@ -411,79 +615,30 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
 
   pairCardSelected: {
     borderColor: T.accent,
-    backgroundColor: isDark ? 'rgba(52,125,255,0.10)' : T.accentGlow,
+    backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : 'rgba(59,130,246,0.06)',
   },
 
-  pairLeft: { flex: 1, minWidth: 0 },
-  rowTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-
-  rowMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-
-  ticket: {
-    color: T.textMuted,
-    fontSize: FONT_SIZE.sm,
-    fontWeight: FONT_WEIGHT.regular,
-    fontVariant: ['tabular-nums'],
-  },
-
-  symbol: {
-    color: T.text,
-    fontSize: FONT_SIZE.xl,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.2,
-  },
-
-  sideChip: {
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-
-  sideChipBuy: { backgroundColor: 'rgba(37,99,235,0.12)' },
-  sideChipSell: { backgroundColor: 'rgba(220,38,38,0.12)' },
-  sideChipText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.3 },
+  pairLeft: { flex: 1, gap: 4 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  ticket: { color: T.textMuted, fontSize: FONT_SIZE.sm, fontVariant: ['tabular-nums'] },
+  radioIdle: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: T.textMuted },
+  rowMain: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  symbol: { color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold },
+  sideChip: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
+  sideChipBuy: { backgroundColor: T.upGlow },
+  sideChipSell: { backgroundColor: T.downGlow },
+  sideChipText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.semibold },
   sideTextBuy: { color: T.trading.buy.primary },
   sideTextSell: { color: T.trading.sell.primary },
-  priceLine: {
-    marginTop: 6,
-    color: T.textSub,
-    fontSize: FONT_SIZE.md,
-    fontWeight: FONT_WEIGHT.regular,
-    fontVariant: ['tabular-nums'],
-  },
-
-  pnl: {
-    fontSize: FONT_SIZE.lg,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: ['tabular-nums'],
-    color: T.text,
-  },
-
+  priceLine: { color: T.textMuted, fontSize: FONT_SIZE.sm, marginTop: 4, fontVariant: ['tabular-nums'] },
+  pnl: { color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
   positive: { color: T.trading.profit },
   negative: { color: T.trading.loss },
-  radioIdle: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: isDark ? 'rgba(255,255,255,0.2)' : T.borderMedium,
-  },
 
   emptyBox: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 28,
-    paddingHorizontal: spacing.md,
+    padding: 24,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: isDark ? DIVIDER_DARK : T.borderSubtle,
@@ -507,18 +662,12 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     padding: 14,
   },
 
-  statusBoxSuccess: {
-    borderColor: `${T.trading.profit}55`,
-    backgroundColor: T.upGlow,
-  },
-
   statusBoxError: {
     borderColor: isDark ? 'rgba(239,68,68,0.34)' : 'rgba(220,38,38,0.24)',
     backgroundColor: T.downGlow,
   },
 
   statusText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium, lineHeight: 18 },
-  statusTextSuccess: { color: T.trading.profit },
   statusTextError: { color: T.trading.loss },
   submitButton: {
     marginHorizontal: spacing.md,
@@ -528,6 +677,24 @@ const makeStyles = (T: ThemeColors, isDark = false) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 15,
+  },
+
+  secondaryButton: {
+    marginHorizontal: spacing.md,
+    marginTop: spacing.sm,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: isDark ? DIVIDER_DARK : T.borderMedium,
+    backgroundColor: isDark ? CARD_DARK : T.glass2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+  },
+
+  secondaryButtonText: {
+    color: T.text,
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.semibold,
   },
 
   submitDisabled: { opacity: 0.45 },

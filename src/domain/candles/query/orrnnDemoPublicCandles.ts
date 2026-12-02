@@ -21,8 +21,10 @@ import {
   resolveOrrnnDemoPublicCandleTimeframe,
 } from '../../../api/orrnnDemoPublicMarket';
 import {
+  aggregateCandlesToTimeframe,
+  computeBaseAggregationFetchCount,
+  getBaseAggregationTimeframe,
   normalizeCandleSeries,
-  normalizeSymbol,
   normalizeTimeframeStrict,
 } from '../core/candles';
 import type { CandleParams } from '../stream/liveCandleStream';
@@ -44,17 +46,21 @@ export type OrrnnDemoPublicCandleSelection = Readonly<{
 }>;
 
 // Validates and normalizes a symbol/timeframe pair against what the public
-// candle API supports; returns `null` for unsupported timeframes.
+// candle API supports directly or via client-side base-bar aggregation; returns `null` for unsupported timeframes.
 export const resolveOrrnnDemoPublicCandleSelection = (
   symbol: string,
   timeframe: string,
 ): OrrnnDemoPublicCandleSelection | null => {
   const normalizedSymbol = String(symbol).trim();
   const normalizedTimeframe = normalizeTimeframeStrict(timeframe);
+  const baseTimeframe = normalizedTimeframe
+    ? getBaseAggregationTimeframe(normalizedTimeframe)
+    : null;
   if (
     !normalizedSymbol
     || !normalizedTimeframe
-    || !resolveOrrnnDemoPublicCandleTimeframe(normalizedTimeframe)
+    || (!resolveOrrnnDemoPublicCandleTimeframe(normalizedTimeframe)
+      && (!baseTimeframe || !resolveOrrnnDemoPublicCandleTimeframe(baseTimeframe)))
   ) {
     return null;
   }
@@ -91,17 +97,35 @@ export const fetchOrrnnDemoPublicCandleSeries = async (
     throw new Error(`Unsupported public candle selection: ${symbol} ${timeframe}.`);
   }
 
+  const targetTimeframe = normalizeTimeframeStrict(selection.timeframe);
+  if (!targetTimeframe) {
+    throw new Error(`Unsupported public candle timeframe: ${selection.timeframe}.`);
+  }
+
+  const hasDirectFeedTf = Boolean(resolveOrrnnDemoPublicCandleTimeframe(targetTimeframe));
+  const baseTimeframe = getBaseAggregationTimeframe(targetTimeframe);
+  const requestTimeframe = hasDirectFeedTf || !baseTimeframe ? targetTimeframe : baseTimeframe;
+  const fetchLimit = requestTimeframe === targetTimeframe
+    ? limit
+    : computeBaseAggregationFetchCount(limit, requestTimeframe, targetTimeframe, ORRNN_DEMO_PUBLIC_CANDLE_LIMIT);
+
   const response = await getOrrnnDemoPublicCandles(
     selection.symbol,
-    selection.timeframe,
-    limit,
+    requestTimeframe,
+    fetchLimit,
     signal,
   );
 
-  return normalizeCandleSeries(
+  const normalizedBase = normalizeCandleSeries(
     response.candles,
-    selection.timeframe,
-  ).map((candle) => ({ ...candle, source: 'rest' as const }));
+    requestTimeframe,
+  );
+
+  const candles = requestTimeframe === targetTimeframe
+    ? normalizedBase.slice(-limit)
+    : aggregateCandlesToTimeframe(normalizedBase, targetTimeframe).slice(-limit);
+
+  return candles.map((candle) => ({ ...candle, source: 'rest' as const }));
 };
 
 // Builds the TanStack Query options object shared by `useOrrnnDemoPublicCandles`

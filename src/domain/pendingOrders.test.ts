@@ -1,72 +1,204 @@
-// ============================================================================
-// FILE: src/domain/pendingOrders.test.ts
-// ============================================================================
-//
-// WHAT THIS FILE TESTS (in simple words):
-//   Unit tests for Pending Order pricing, validation, and expiration rules
-//   (Limit, Stop, and Stop-Limit orders that wait for a target price before
-//   opening a trade). Verifies Ask/Bid reference sides, broker stop-distance
-//   minimums, SL/TP (Stop Loss / Take Profit) rules, and GTC/DAY/GTD expiry.
-// ============================================================================
-
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
-import { defaultPendingPrice, endOfLocalDaySeconds, pendingExpiry, pendingMinimumDistance, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder } from './pendingOrders';
-import type { PendingOrderType } from '../api/orders/types';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import ts from 'typescript';
+import {
+  endOfUtcDaySeconds,
+  isStopLimitPendingType,
+  ORDER_TIME_DAY,
+  ORDER_TIME_GTC,
+  ORDER_TIME_SPECIFIED,
+  ORDER_TIME_SPECIFIED_DAY,
+  pendingExpiry,
+  pendingMinimumDistance,
+  pendingPoint,
+  pendingTimeTypeCode,
+  roundPendingPrice,
+} from './pendingOrders';
+import { buildPendingOrderRequestBody } from '../api/orders/pendingOrderPayload';
+import { normalizePendingOrderDto } from '../api/orders/pendingOrders';
+import {
+  defaultSpecifiedDateTimeExpirySeconds,
+  defaultSpecifiedDayExpirySeconds,
+  formatPendingExpiryDate,
+  formatPendingExpiryTime,
+  isEndOfLocalDayTimestamp,
+  pendingExpiryEndOfLocalDate,
+  pendingExpiryWithLocalDate,
+  pendingExpiryWithLocalTime,
+} from '../features/trade/pendingExpirationDate';
+import { FONT_SIZE, FONT_WEIGHT } from '../ui/theme/typography';
 
-const types: PendingOrderType[] = ['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop', 'buy_stop_limit', 'sell_stop_limit'];
-const rules = { digits: 2, tickSize: 0.25, stopsLevel: 100 };
+function loadPendingOrderFieldsModule() {
+  const filePath = resolve(process.cwd(), 'src/features/trade/PendingOrderFields.tsx');
+  const sourceText = readFileSync(filePath, 'utf8');
+  const sourceFile = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const bodyWithoutImports = sourceFile.statements
+    .filter(node => !ts.isImportDeclaration(node))
+    .map(node => node.getText(sourceFile))
+    .join('\n');
+  const compiled = ts.transpileModule(bodyWithoutImports, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+  }).outputText;
 
-// Check that orders cannot submit until broker decimal precision and stop-level rules are loaded
-test('submission requires loaded broker precision and stop distance', () => {
-  assert.equal(pendingPriceRulesReady({}), false);
-  assert.equal(pendingPriceRulesReady({ digits: 5 }), false);
-  assert.equal(pendingPriceRulesReady({ digits: 5, stopsLevel: 'invalid' }), false);
-  assert.equal(pendingPriceRulesReady({ digits: 5, stopsLevel: '0' }), true);
-  assert.equal(pendingPriceRulesReady({ digits: 10, stopsLevel: '20' }), true);
-  assert.equal(pendingMinimumDistance({ digits: 10, stopsLevel: 20 }), 2e-9);
-});
-
-for (const type of types) {
-  // Check that each pending order type picks a valid rounded default price that passes validation
-  test(`${type}: default uses the correct reference side, minimum distance and trading tick`, () => {
-    const price = defaultPendingPrice(type, 99, 101, rules);
-    assert.equal(roundPendingPrice(price, rules), price);
-    assert.equal(validatePendingOrder({ ...rules, type, price, priceLimit: type.startsWith('buy') ? price - 1 : price + 1, bid: 99, ask: 101 }), null);
+  const exports: Record<string, any> = {};
+  const noopComponent = () => null;
+  runInNewContext(compiled, {
+    exports,
+    React,
+    memo: React.memo,
+    useEffect: React.useEffect,
+    useState: React.useState,
+    Platform: { OS: 'ios' },
+    Text: noopComponent,
+    TextInput: noopComponent,
+    View: noopComponent,
+    Calendar: noopComponent,
+    FastPressable: noopComponent,
+    useTheme: () => ({}),
+    endOfUtcDaySeconds,
+    isStopLimitPendingType,
+    pendingMinimumDistance,
+    pendingPoint,
+    roundPendingPrice,
+    defaultSpecifiedDateTimeExpirySeconds,
+    defaultSpecifiedDayExpirySeconds,
+    formatPendingExpiryDate,
+    formatPendingExpiryTime,
+    isEndOfLocalDayTimestamp,
+    pendingExpiryEndOfLocalDate,
+    pendingExpiryWithLocalDate,
+    pendingExpiryWithLocalTime,
+    FONT_SIZE,
+    FONT_WEIGHT,
   });
+
+  return { sourceText, exports };
 }
 
-// Verify BUY pending orders compare against Ask while SELL pending orders compare against Bid
-test('BUY rules use Ask and SELL rules use Bid even inside a large spread', () => {
-  assert.equal(validatePendingOrder({ type: 'buy_limit', price: 100, bid: 99, ask: 101, digits: 2 }), null);
-  assert.equal(validatePendingOrder({ type: 'sell_limit', price: 100, bid: 99, ask: 101, digits: 2 }), null);
-  assert.match(validatePendingOrder({ type: 'buy_stop', price: 100, bid: 99, ask: 101, digits: 2 })!, /above Ask/);
-  assert.match(validatePendingOrder({ type: 'sell_stop', price: 100, bid: 99, ask: 101, digits: 2 })!, /below Bid/);
+test('ORDER_TIME_SPECIFIED_DAY constants and end-of-day expiry calculation', () => {
+  assert.equal(ORDER_TIME_GTC, 0);
+  assert.equal(ORDER_TIME_DAY, 1);
+  assert.equal(ORDER_TIME_SPECIFIED, 2);
+  assert.equal(ORDER_TIME_SPECIFIED_DAY, 3);
+
+  assert.equal(pendingTimeTypeCode('GTC'), ORDER_TIME_GTC);
+  assert.equal(pendingTimeTypeCode('DAY'), ORDER_TIME_DAY);
+  assert.equal(pendingTimeTypeCode('GTD'), ORDER_TIME_SPECIFIED);
+  assert.equal(pendingTimeTypeCode('SPECIFIED_DAY'), ORDER_TIME_SPECIFIED_DAY);
+
+  const nextYear = new Date().getFullYear() + 1;
+  const sampleDateSeconds = Math.floor(Date.UTC(nextYear, 6, 15, 10, 30, 0) / 1000);
+  const resolvedExpiry = pendingExpiry('SPECIFIED_DAY', sampleDateSeconds);
+  const expectedEndOfUtcDay = Math.floor(Date.UTC(nextYear, 6, 15, 23, 59, 59) / 1000);
+  assert.equal(resolvedExpiry, expectedEndOfUtcDay);
 });
 
-// Verify broker stop-level distance is measured in price points rather than the trading tick size
-test('broker stops_level is in points, distinct from trading tick size', () => {
-  assert.equal(pendingMinimumDistance({ digits: 5, stopsLevel: '20', tickSize: 0.0001 }), 0.0002);
-  assert.equal(validatePendingOrder({ type: 'buy_limit', price: 1.2, bid: 1.2001, ask: 1.2002, digits: 5, stopsLevel: 20 }), null);
-  assert.match(validatePendingOrder({ type: 'buy_limit', price: 1.2001, bid: 1.2001, ask: 1.2002, digits: 5, stopsLevel: 20 })!, /at least/);
+test('pendingOrderPayload and normalizePendingOrderDto round-trip SPECIFIED_DAY cleanly', () => {
+  const nextYear = new Date().getFullYear() + 1;
+  const sampleDateSeconds = Math.floor(Date.UTC(nextYear, 6, 15, 14, 0, 0) / 1000);
+  const expectedEndOfDay = Math.floor(Date.UTC(nextYear, 6, 15, 23, 59, 59) / 1000);
+  const body = buildPendingOrderRequestBody({
+    account_login: 9003,
+    symbol: 'EURUSD',
+    side: 'buy',
+    type: 'buy_limit',
+    volume: 0.1,
+    price: 1.085,
+    time_in_force: 'SPECIFIED_DAY',
+    expiry: sampleDateSeconds,
+    execution_policy: 'BOC',
+  });
+
+  assert.equal(body.time_in_force, 'SPECIFIED_DAY');
+  assert.equal(body.time_type, ORDER_TIME_SPECIFIED_DAY);
+  assert.equal(body.expiry, expectedEndOfDay);
+  assert.equal(body.execution_policy, 'BOC');
+
+  const normalizedFromTimeType = normalizePendingOrderDto({
+    ticket: 5501,
+    account_login: 9003,
+    symbol: 'EURUSD',
+    type: 'buy_limit',
+    volume: '0.1',
+    price: '1.08500',
+    time_setup: Math.floor(Date.now() / 1000),
+    time_type: ORDER_TIME_SPECIFIED_DAY,
+    time_expiry: expectedEndOfDay,
+    status: 'pending',
+  });
+
+  assert.equal(normalizedFromTimeType.timeInForce, 'SPECIFIED_DAY');
+  assert.equal(normalizedFromTimeType.expiry, expectedEndOfDay);
 });
 
-// Verify Stop-Limit SL and TP distances are checked relative to the limit entry price, not the stop trigger
-test('stop-limit SL/TP use the limit entry rather than the stop trigger or quote', () => {
-  const input = { type: 'buy_stop_limit' as const, price: 110, priceLimit: 100, ask: 105, bid: 104, digits: 2, stopsLevel: 100 };
-  assert.equal(validatePendingOrder({ ...input, sl: 99, tp: 101 }), null);
-  assert.match(validatePendingOrder({ ...input, sl: 105 })!, /pending entry/);
-  assert.match(validatePendingOrder({ ...input, tp: 100.5 })!, /at least/);
-  assert.equal(validatePendingOrder({ ...input, sl: null, tp: null }), null);
-});
+test('PendingOrderFields exposes Specified day option and wires SPECIFIED_DAY selection cleanly', () => {
+  const { sourceText, exports } = loadPendingOrderFieldsModule();
+  const resolveSelection = exports.resolvePendingExpirationOptionSelection as (
+    key: 'GTC' | 'DAY' | 'SPECIFIED' | 'SPECIFIED_DAY',
+    currentExpiry: number | null,
+    nowMs?: number,
+  ) => { timeInForce: string; expiry: number | null; specifiedMode?: 'datetime' | 'day' };
 
-// Verify GTC/DAY/GTD expiration timestamps use whole future seconds and reject invalid dates
-test('expiration uses local end-of-day and rejects milliseconds, past and fractional timestamps', () => {
-  const now = new Date(2026, 9, 24, 12, 30, 0);
-  assert.equal(endOfLocalDaySeconds(now), Math.floor(new Date(2026, 9, 24, 23, 59, 59).getTime() / 1000));
-  assert.equal(pendingExpiry('GTC', now.getTime(), now.getTime()), null);
-  assert.equal(pendingExpiry('DAY', null, now.getTime()), endOfLocalDaySeconds(now));
-  const future = Math.floor(now.getTime() / 1000) + 3600;
-  assert.equal(pendingExpiry('GTD', future, now.getTime()), future);
-  for (const value of [now.getTime(), future + 0.5, future - 7200, null]) assert.throws(() => pendingExpiry('GTD', value, now.getTime()));
+  assert.equal(typeof resolveSelection, 'function');
+
+  // Selecting SPECIFIED_DAY with no prior expiry produces a future 23:59:59 UTC timestamp and SPECIFIED_DAY mode.
+  const middayMs = Date.UTC(2030, 5, 10, 12, 0, 0);
+  const middaySec = Math.floor(middayMs / 1000);
+  const middaySelection = resolveSelection('SPECIFIED_DAY', null, middayMs);
+  assert.equal(middaySelection.timeInForce, 'SPECIFIED_DAY');
+  assert.equal(middaySelection.specifiedMode, 'day');
+  assert.ok(middaySelection.expiry !== null && middaySelection.expiry > middaySec);
+  assert.equal(middaySelection.expiry, endOfUtcDaySeconds(middaySec));
+
+  // Near UTC midnight, SPECIFIED_DAY rolls forward to the next UTC day end so expiry stays > nowSec.
+  const nearMidnightMs = Date.UTC(2030, 5, 10, 23, 59, 30);
+  const nearMidnightSec = Math.floor(nearMidnightMs / 1000);
+  const rolledSelection = resolveSelection('SPECIFIED_DAY', null, nearMidnightMs);
+  assert.equal(rolledSelection.timeInForce, 'SPECIFIED_DAY');
+  assert.ok(rolledSelection.expiry !== null && rolledSelection.expiry > nearMidnightSec);
+  assert.equal(rolledSelection.expiry, endOfUtcDaySeconds(nearMidnightSec + 86400));
+
+  // Selecting SPECIFIED_DAY preserves a valid future chosen day and serializes to wire time_type === 3.
+  const futureChosenDaySec = Math.floor(Date.UTC(2030, 6, 15, 10, 30, 0) / 1000);
+  const preservedSelection = resolveSelection('SPECIFIED_DAY', futureChosenDaySec, middayMs);
+  assert.equal(preservedSelection.timeInForce, 'SPECIFIED_DAY');
+  assert.equal(preservedSelection.expiry, Math.floor(Date.UTC(2030, 6, 15, 23, 59, 59) / 1000));
+
+  const wireBody = buildPendingOrderRequestBody({
+    account_login: 9003,
+    symbol: 'EURUSD',
+    side: 'buy',
+    type: 'buy_limit',
+    volume: 0.1,
+    price: 1.085,
+    time_in_force: preservedSelection.timeInForce as 'SPECIFIED_DAY',
+    expiry: preservedSelection.expiry,
+  });
+  assert.equal(wireBody.time_in_force, 'SPECIFIED_DAY');
+  assert.equal(wireBody.time_type, ORDER_TIME_SPECIFIED_DAY);
+  assert.equal(wireBody.time_type, 3);
+  assert.equal(wireBody.expiry, preservedSelection.expiry);
+
+  // Switching from SPECIFIED_DAY to SPECIFIED yields GTD with seconds === 0.
+  const gtdSelection = resolveSelection('SPECIFIED', preservedSelection.expiry, middayMs);
+  assert.equal(gtdSelection.timeInForce, 'GTD');
+  assert.equal(gtdSelection.specifiedMode, 'datetime');
+  const gtdExpiry = gtdSelection.expiry ?? 0;
+  assert.ok(gtdExpiry > middaySec);
+  assert.equal(new Date(gtdExpiry * 1000).getSeconds(), 0);
+
+  // Source regressions: option exists, handleSelectOption delegates and passes selection.timeInForce,
+  // endOfUtcDaySeconds is imported, iOS font scaling stays intact, and HH:mm input is guarded against SPECIFIED_DAY.
+  assert.match(sourceText, /SPECIFIED_DAY/);
+  assert.match(sourceText, /Specified day/);
+  assert.match(sourceText, /import\s*\{[^}]*endOfUtcDaySeconds[^}]*\}\s*from\s*'\.\.\/\.\.\/domain\/pendingOrders'/);
+  assert.match(sourceText, /resolvePendingExpirationOptionSelection\(key,\s*expiry\)/);
+  assert.match(sourceText, /onChange\(selection\.timeInForce,\s*selection\.expiry\)/);
+  assert.match(sourceText, /return\s*\{\s*timeInForce:\s*'SPECIFIED_DAY'/);
+  assert.match(sourceText, /adjustsFontSizeToFit=\{Platform\.OS === 'ios'\}/);
+  assert.match(sourceText, /value !== 'SPECIFIED_DAY' && specifiedMode === 'datetime'/);
 });

@@ -44,3 +44,11 @@ test('chart analytics cards use the accounts card shell', () => {
   // The old, lighter card values must not come back.
   assert.doesNotMatch(cardStyle, /T\.borderSubtle|shadowOpacity: isDark \? 0 : 0\.03|shadowRadius: isDark \? 0 : 10/);
 });
+
+test('chart analytics uses live broker news and depth panel with zero hardcoded mock feeds', () => {
+  const source = readSource('src/features/chart/ChartAnalyticsScreen.tsx');
+  assert.doesNotMatch(source, /HMR_PERIODS|UPCOMING_EVENTS|LATEST_NEWS|SIGNAL_DETAILS|isSignalActive/);
+  assert.doesNotMatch(source, /unsplash\.com|flagcdn\.com|Consolidation Breakout Expected/);
+  assert.match(source, /fetchBrokerNews/);
+  assert.match(source, /<DepthOfMarketPanel/);
+});

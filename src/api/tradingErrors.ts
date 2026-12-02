@@ -141,6 +141,8 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   ORDER_COMMAND_REJECTED: 'The trading server rejected the order command. Please try again.',
   MARKET_SESSION_CHANGED: 'The market session changed while your request was processed. Please try again.',
   ACCOUNT_IDENTITY_CHANGED: 'Your trading account changed while the request was processed. Please log in again.',
+  CLOSE_BY_UNSUPPORTED_FOR_ACCOUNT: 'Close By is not supported on this account type or venue. Close each position individually.',
+  CLOSE_BY_MULTIPLE_UNAVAILABLE: 'Multiple Close By is unavailable on this venue. Use paired Close By or close positions individually.',
 
   // 429 (no Retry-After header; the client waits 2 seconds)
   ORDER_RATE_LIMITED: 'Too many orders were sent. Wait 2 seconds and try again.',
@@ -188,6 +190,8 @@ const CODE_TITLES: Record<string, string> = {
   ORDER_CONFIRMATION_PENDING: 'Confirmation Pending',
   COMMAND_COMMIT_UNCERTAIN: 'Confirmation Pending',
   IDEMPOTENCY_CONFLICT: 'Duplicate Request',
+  CLOSE_BY_UNSUPPORTED_FOR_ACCOUNT: 'Close By Unsupported',
+  CLOSE_BY_MULTIPLE_UNAVAILABLE: 'Multiple Close By Unavailable',
 };
 
 // Gateway error codes that indicate the user's authentication/account session is invalid or expired.

@@ -28,19 +28,17 @@ test('single-position close disables and rechecks against an exact executable qu
   assert.match(closePosition, /quoteActionBlockMessage\(quoteAvailability\)/);
 });
 
-// Verify unsupported Close By stays disabled and unreachable from Trade and position rows
-test('unsupported Close By cannot submit an invalid non-atomic close request', () => {
+// Verify live Close By checks executable quote availability, calls positionsApi.closeBy/closeByMultiple, and opens only from Trade sheet
+test('live Close By checks live executable quote availability and delegates through Trade action sheet', () => {
   const closeBy = readSource('src/features/trade/CloseByScreen.tsx');
-  const closePosition = readSource('src/features/trade/ClosePositionScreen.tsx');
   const tradeScreen = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
-  const row = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
 
-  assert.match(closeBy, /Close By is unavailable for this API contract/);
-  assert.match(closeBy, /style=\{\[styles\.submitButton, styles\.submitDisabled\]\}[\s\S]*disabled/);
-  assert.doesNotMatch(closeBy, /positionsApi|beginOptimisticClose|ticket_by/);
-  assert.doesNotMatch(tradeScreen, /showTradePositionAction\('close-by'/);
-  assert.doesNotMatch(row, /onCloseBy|openPositionAction\('close-by'/);
-  assert.doesNotMatch(closePosition, /handleOpenCloseBy|closePosition\.closeBy/);
+  assert.match(closeBy, /useExecutableQuote\(/);
+  assert.match(closeBy, /const currentQuoteAvailability = getCurrentAvailability\(\)/);
+  assert.match(closeBy, /quoteActionBlockMessage\(currentQuoteAvailability\)/);
+  assert.match(closeBy, /positionsApi\.closeBy\(/);
+  assert.match(closeBy, /positionsApi\.closeByMultiple\(/);
+  assert.match(tradeScreen, /showTradePositionAction\('close-by', item\.id\)/);
 });
 
 // Verify Bulk Close subscribes to live quotes for every affected symbol and blocks if any quote is stale
@@ -50,7 +48,7 @@ test('bulk close subscribes every affected symbol and blocks if any live quote i
   assert.match(source, /const affectedSymbols = useMemo\(/);
   assert.match(
     source,
-    /useLiveSymbolQuotes\(\s*affectedSymbols,\s*isScreenFocused && affectedSymbols\.length > 0,\s*0,\s*\)/,
+    /useLiveSymbolQuotes\(\s*affectedSymbols,\s*isScreenFocused &&(?:\s*appForeground\s*&&)?\s*affectedSymbols\.length > 0,\s*0,\s*\)/,
   );
 
   assert.match(source, /for \(const position of affectedPositions\)/);
@@ -68,7 +66,18 @@ test('row quick-close passes its current quote and validates it again inside the
   assert.match(flow, /quote: ExecutableQuoteInput \| null \| undefined/);
   assert.match(flow, /resolveSessionQuoteActionAvailability\(options\.quote, Date\.now\(\)\)/);
   assert.match(flow, /quoteActionBlockMessage\(quoteAvailability\)/);
-  assert.match(row, /closePositionImmediately\(item, \{[\s\S]*quote: liveQuote,[\s\S]*resolvedLogin: tradingLogin/);
+  assert.match(
+    row,
+    /const overlayActionCtxRef\s*=\s*useRef\(\{[^}]*\bitem,[^}]*\bliveQuote,[^}]*\btradingLogin,[^}]*\}\)/,
+  );
+  assert.match(
+    row,
+    /overlayActionCtxRef\.current\s*=\s*\{[^}]*\bitem,[^}]*\bliveQuote,[^}]*\btradingLogin,[^}]*\}/,
+  );
+  assert.match(
+    row,
+    /const handleOverlayClose\s*=\s*useCallback\(\(\)\s*=>\s*\{\s*const ctx\s*=\s*overlayActionCtxRef\.current;[^}]*closePositionImmediately\(ctx\.item,\s*\{[^}]*quote:\s*ctx\.liveQuote,[^}]*resolvedLogin:\s*ctx\.tradingLogin,?[^}]*\}\)/,
+  );
 });
 
 // Verify a mounted ClosePositionScreen verifies session namespace and login match before calling the close API

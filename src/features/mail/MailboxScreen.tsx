@@ -1,0 +1,863 @@
+// ============================================================================
+// FILE: src/features/mail/MailboxScreen.tsx
+// ============================================================================
+//
+// WHAT THIS FILE DOES:
+//   Implements the live Broker Mailbox screen (`GET /api/v2/mail`, mark read,
+//   reply, and delete) with clean unauthenticated, empty, loading, error, and
+//   unavailable states and zero mock data.
+// ============================================================================
+
+import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { router } from 'expo-router';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  deleteMail,
+  listMail,
+  MailServiceUnavailableError,
+  MailUnauthenticatedError,
+  markMailRead,
+  replyMail,
+  type MailMessage,
+} from '../../api/mail';
+import { useTranslation } from '../../i18n/useTranslation';
+import { useIsDarkTheme } from '../../state/themeMode';
+import { useUserPreferences } from '../../state/userPreferences';
+import { FastPressable } from '../../ui/components/FastPressable';
+import { Screen } from '../../ui/components/Screen';
+import { hideSidebarDestination } from '../../ui/components/sidebarDestinationHostController';
+import { GDark, GLight, type ThemeColors } from '../../ui/theme/glass';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { useTheme } from '../../ui/theme/useTheme';
+import { safeRouterBack } from '../../utils/navigation';
+import { hasAuthenticatedAccountSession } from '../settings/accountConnectionStatus';
+
+type MailboxViewState =
+  | { kind: 'unauthenticated' }
+  | { kind: 'loading' }
+  | { kind: 'unavailable'; message: string }
+  | { kind: 'error'; message: string }
+  | { kind: 'ready'; messages: MailMessage[] };
+
+const formatMailTimestamp = (timestampSeconds: number): string => {
+  if (!Number.isFinite(timestampSeconds) || timestampSeconds <= 0) {
+    return '';
+  }
+
+  const date = new Date(timestampSeconds * 1000);
+  if (!Number.isFinite(date.getTime())) {
+    return '';
+  }
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${year}-${month}-${day} ${hours}:${minutes}`;
+};
+
+const formatReplySubject = (subject: string): string => {
+  const trimmed = subject.trim();
+  if (!trimmed) return 'Re:';
+  return /^re:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
+};
+
+export function MailboxScreen() {
+  const isScreenFocused = useIsFocused();
+  return <MailboxScreenInner isScreenFocused={isScreenFocused} />;
+}
+
+export const MailboxScreenInner = memo(function MailboxScreenInner({
+  isScreenFocused,
+}: {
+  isScreenFocused: boolean;
+}) {
+  const T = useTheme({ active: isScreenFocused });
+  const isDark = useIsDarkTheme({ active: isScreenFocused });
+  const insets = useSafeAreaInsets();
+  const { t } = useTranslation();
+
+  const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const accountDetails = useUserPreferences((s) => s.accountDetails);
+  const isAccountConnected = hasAuthenticatedAccountSession(isLoggedIn, accountDetails);
+
+  const [viewState, setViewState] = useState<MailboxViewState>(() =>
+    isAccountConnected ? { kind: 'loading' } : { kind: 'unauthenticated' },
+  );
+  const [selectedMailId, setSelectedMailId] = useState<string | null>(null);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replySubject, setReplySubject] = useState('');
+  const [replyBody, setReplyBody] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionFeedback, setActionFeedback] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const styles = useMemo(
+    () => makeMailboxStyles(T, isDark, insets.top, insets.bottom),
+    [T, isDark, insets.top, insets.bottom],
+  );
+
+  const loadInbox = useCallback(async (showSpinner = true) => {
+    if (!isAccountConnected) {
+      setViewState({ kind: 'unauthenticated' });
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    if (showSpinner) {
+      setViewState((current) => (current.kind === 'ready' ? current : { kind: 'loading' }));
+    }
+
+    try {
+      const messages = await listMail({ signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setViewState({ kind: 'ready', messages });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+
+      if (error instanceof MailUnauthenticatedError) {
+        setViewState({ kind: 'unauthenticated' });
+        return;
+      }
+
+      if (error instanceof MailServiceUnavailableError) {
+        setViewState({ kind: 'unavailable', message: error.message });
+        return;
+      }
+
+      const message = error instanceof Error ? error.message : t('Failed to load mailbox messages.');
+      setViewState({ kind: 'error', message });
+    }
+  }, [isAccountConnected, t]);
+
+  useEffect(() => {
+    if (!isScreenFocused) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      return;
+    }
+
+    if (!isAccountConnected) {
+      setSelectedMailId(null);
+      setReplyOpen(false);
+      setViewState({ kind: 'unauthenticated' });
+      return;
+    }
+
+    void loadInbox(true);
+
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, [isAccountConnected, isScreenFocused, loadInbox]);
+
+  const selectedMessage = useMemo(() => {
+    if (viewState.kind !== 'ready' || !selectedMailId) return null;
+    return viewState.messages.find((item) => item.id === selectedMailId) ?? null;
+  }, [selectedMailId, viewState]);
+
+  const unreadCount = useMemo(() => {
+    if (viewState.kind !== 'ready') return 0;
+    return viewState.messages.filter((item) => !item.read).length;
+  }, [viewState]);
+
+  const handleBack = useCallback(() => {
+    if (selectedMessage) {
+      setSelectedMailId(null);
+      setReplyOpen(false);
+      setActionFeedback(null);
+      return;
+    }
+
+    if (hideSidebarDestination()) {
+      return;
+    }
+
+    safeRouterBack(router, '/(tabs)/settings');
+  }, [selectedMessage]);
+
+  const handleMarkRead = useCallback(async (message: MailMessage) => {
+    if (message.read) return;
+
+    setViewState((current) => {
+      if (current.kind !== 'ready') return current;
+      return {
+        kind: 'ready',
+        messages: current.messages.map((item) =>
+          item.id === message.id ? { ...item, read: true } : item,
+        ),
+      };
+    });
+
+    try {
+      await markMailRead(message.id);
+    } catch (error) {
+      setViewState((current) => {
+        if (current.kind !== 'ready') return current;
+        return {
+          kind: 'ready',
+          messages: current.messages.map((item) =>
+            item.id === message.id ? { ...item, read: false } : item,
+          ),
+        };
+      });
+      setActionFeedback({
+        kind: 'error',
+        text: error instanceof Error ? error.message : t('Unable to mark message as read.'),
+      });
+    }
+  }, [t]);
+
+  const handleOpenMessage = useCallback((message: MailMessage) => {
+    setSelectedMailId(message.id);
+    setReplyOpen(false);
+    setReplySubject(formatReplySubject(message.subject));
+    setReplyBody('');
+    setActionFeedback(null);
+    if (!message.read) {
+      void handleMarkRead(message);
+    }
+  }, [handleMarkRead]);
+
+  const handleDeleteMessage = useCallback((message: MailMessage) => {
+    const executeDelete = async () => {
+      setActionBusy(true);
+      setActionFeedback(null);
+      try {
+        await deleteMail(message.id);
+        setViewState((current) => {
+          if (current.kind !== 'ready') return current;
+          return {
+            kind: 'ready',
+            messages: current.messages.filter((item) => item.id !== message.id),
+          };
+        });
+        if (selectedMailId === message.id) {
+          setSelectedMailId(null);
+          setReplyOpen(false);
+        }
+      } catch (error) {
+        setActionFeedback({
+          kind: 'error',
+          text: error instanceof Error ? error.message : t('Failed to delete message.'),
+        });
+      } finally {
+        setActionBusy(false);
+      }
+    };
+
+    Alert.alert(
+      t('Delete message'),
+      t('Delete this mailbox message?'),
+      [
+        { text: t('Cancel'), style: 'cancel' },
+        { text: t('Delete'), style: 'destructive', onPress: () => void executeDelete() },
+      ],
+    );
+  }, [selectedMailId, t]);
+
+  const handleSendReply = useCallback(async () => {
+    if (!selectedMessage || actionBusy) return;
+    const trimmedSubject = replySubject.trim();
+    const trimmedBody = replyBody.trim();
+    if (!trimmedSubject || !trimmedBody) {
+      setActionFeedback({
+        kind: 'error',
+        text: t('Enter both a subject and a reply message.'),
+      });
+      return;
+    }
+
+    setActionBusy(true);
+    setActionFeedback(null);
+    try {
+      const result = await replyMail({
+        mailId: selectedMessage.id,
+        to: selectedMessage.from,
+        subject: trimmedSubject,
+        body: trimmedBody,
+      });
+      setReplyBody('');
+      setReplyOpen(false);
+      setActionFeedback({
+        kind: 'success',
+        text: result.message || t('Reply sent.'),
+      });
+    } catch (error) {
+      setActionFeedback({
+        kind: 'error',
+        text: error instanceof Error ? error.message : t('Failed to send reply.'),
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  }, [actionBusy, replyBody, replySubject, selectedMessage, t]);
+
+  return (
+    <Screen style={styles.screen}>
+      <View style={styles.header}>
+        <FastPressable
+          onPress={handleBack}
+          activateOnPressIn
+          unstable_pressDelay={0}
+          latencyLabel="mailbox.back"
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          style={styles.headerIconBtn}
+          accessibilityRole="button"
+          accessibilityLabel={t('Back')}
+        >
+          <Ionicons name="arrow-back" size={22} color={T.text} />
+        </FastPressable>
+
+        <View style={styles.headerTitleWrap}>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {selectedMessage
+              ? t('Message')
+              : unreadCount > 0
+                ? `${t('Mailbox')} (${unreadCount})`
+                : t('Mailbox')}
+          </Text>
+        </View>
+
+        {!selectedMessage && isAccountConnected ? (
+          <FastPressable
+            onPress={() => void loadInbox(true)}
+            latencyLabel="mailbox.refresh"
+            hitSlop={12}
+            style={styles.headerIconBtn}
+            accessibilityRole="button"
+            accessibilityLabel={t('Refresh')}
+          >
+            <Ionicons name="refresh" size={20} color={T.text} />
+          </FastPressable>
+        ) : (
+          <View style={styles.headerRightSpacer} />
+        )}
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        {viewState.kind === 'unauthenticated' ? (
+          <View style={styles.stateContainer}>
+            <Ionicons name="lock-closed-outline" size={44} color={T.textMuted} />
+            <Text style={styles.stateTitle}>{t('Sign in required')}</Text>
+            <Text style={styles.stateSub}>
+              {t('Connect a trading account to read and reply to broker mailbox messages.')}
+            </Text>
+          </View>
+        ) : viewState.kind === 'loading' ? (
+          <View style={styles.stateContainer}>
+            <ActivityIndicator size="large" color={T.accent ?? '#3B82F6'} />
+            <Text style={styles.stateSub}>{t('Loading mailbox...')}</Text>
+          </View>
+        ) : viewState.kind === 'unavailable' ? (
+          <View style={styles.stateContainer}>
+            <Ionicons name="mail-unread-outline" size={44} color={T.textMuted} />
+            <Text style={styles.stateTitle}>{t('Mailbox unavailable')}</Text>
+            <Text style={styles.stateSub}>{viewState.message}</Text>
+            <FastPressable
+              onPress={() => void loadInbox(true)}
+              style={styles.retryBtn}
+              latencyLabel="mailbox.unavailable.retry"
+              accessibilityRole="button"
+            >
+              <Text style={styles.retryBtnText}>{t('Retry')}</Text>
+            </FastPressable>
+          </View>
+        ) : viewState.kind === 'error' ? (
+          <View style={styles.stateContainer}>
+            <Ionicons name="alert-circle-outline" size={44} color="#EF4444" />
+            <Text style={styles.stateTitle}>{t('Unable to load mailbox')}</Text>
+            <Text style={styles.stateSub}>{viewState.message}</Text>
+            <FastPressable
+              onPress={() => void loadInbox(true)}
+              style={styles.retryBtn}
+              latencyLabel="mailbox.error.retry"
+              accessibilityRole="button"
+            >
+              <Text style={styles.retryBtnText}>{t('Retry')}</Text>
+            </FastPressable>
+          </View>
+        ) : selectedMessage ? (
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.readerContent}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.card}>
+              <Text style={styles.readerSubject}>{selectedMessage.subject}</Text>
+              <View style={styles.readerMetaRow}>
+                <Text style={styles.readerMetaText}>{selectedMessage.from}</Text>
+                {selectedMessage.timestamp > 0 ? (
+                  <Text style={styles.readerMetaText}>
+                    {formatMailTimestamp(selectedMessage.timestamp)}
+                  </Text>
+                ) : null}
+              </View>
+              <View style={styles.divider} />
+              <Text style={styles.readerBody}>
+                {selectedMessage.body || t('(Empty message)')}
+              </Text>
+            </View>
+
+            {actionFeedback ? (
+              <View
+                style={[
+                  styles.feedbackBanner,
+                  actionFeedback.kind === 'error' ? styles.feedbackError : styles.feedbackSuccess,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.feedbackText,
+                    { color: actionFeedback.kind === 'error' ? '#EF4444' : '#16A34A' },
+                  ]}
+                >
+                  {actionFeedback.text}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.readerActionsRow}>
+              <FastPressable
+                onPress={() => setReplyOpen((open) => !open)}
+                style={[styles.actionBtn, styles.actionPrimary]}
+                latencyLabel="mailbox.reply.toggle"
+                accessibilityRole="button"
+              >
+                <Ionicons name="arrow-undo-outline" size={16} color="#FFFFFF" />
+                <Text style={styles.actionPrimaryText}>{t('Reply')}</Text>
+              </FastPressable>
+
+              {!selectedMessage.read ? (
+                <FastPressable
+                  onPress={() => void handleMarkRead(selectedMessage)}
+                  style={styles.actionBtn}
+                  latencyLabel="mailbox.markRead"
+                  accessibilityRole="button"
+                >
+                  <Ionicons name="checkmark-done-outline" size={16} color={T.text} />
+                  <Text style={styles.actionSecondaryText}>{t('Mark read')}</Text>
+                </FastPressable>
+              ) : null}
+
+              <FastPressable
+                onPress={() => handleDeleteMessage(selectedMessage)}
+                disabled={actionBusy}
+                style={[styles.actionBtn, styles.actionDanger]}
+                latencyLabel="mailbox.delete"
+                accessibilityRole="button"
+              >
+                <Ionicons name="trash-outline" size={16} color="#EF4444" />
+                <Text style={styles.actionDangerText}>{t('Delete')}</Text>
+              </FastPressable>
+            </View>
+
+            {replyOpen ? (
+              <View style={styles.card}>
+                <Text style={styles.replyHeading}>{t('Reply')}</Text>
+                <TextInput
+                  value={replySubject}
+                  onChangeText={setReplySubject}
+                  placeholder={t('Subject')}
+                  placeholderTextColor={T.textMuted}
+                  style={styles.input}
+                />
+                <TextInput
+                  value={replyBody}
+                  onChangeText={setReplyBody}
+                  placeholder={t('Write your reply...')}
+                  placeholderTextColor={T.textMuted}
+                  multiline
+                  textAlignVertical="top"
+                  style={[styles.input, styles.replyBodyInput]}
+                />
+                <FastPressable
+                  onPress={() => void handleSendReply()}
+                  disabled={actionBusy}
+                  style={[styles.sendBtn, actionBusy && styles.sendBtnDisabled]}
+                  latencyLabel="mailbox.reply.send"
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.actionPrimaryText}>
+                    {actionBusy ? t('Sending...') : t('Send Reply')}
+                  </Text>
+                </FastPressable>
+              </View>
+            ) : null}
+          </ScrollView>
+        ) : viewState.messages.length === 0 ? (
+          <View style={styles.stateContainer}>
+            <Ionicons name="mail-open-outline" size={44} color={T.textMuted} />
+            <Text style={styles.stateTitle}>{t('No messages')}</Text>
+            <Text style={styles.stateSub}>
+              {t('Broker notices and account mailbox messages will appear here.')}
+            </Text>
+            <FastPressable
+              onPress={() => void loadInbox(true)}
+              style={styles.retryBtn}
+              latencyLabel="mailbox.empty.refresh"
+              accessibilityRole="button"
+            >
+              <Text style={styles.retryBtnText}>{t('Refresh')}</Text>
+            </FastPressable>
+          </View>
+        ) : (
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={styles.listCard}>
+              {viewState.messages.map((item, index) => (
+                <View key={item.id}>
+                  <FastPressable
+                    onPress={() => handleOpenMessage(item)}
+                    style={({ pressed }) => [styles.mailRow, pressed && styles.mailRowPressed]}
+                    latencyLabel="mailbox.message.open"
+                    accessibilityRole="button"
+                  >
+                    <View style={styles.unreadSlot}>
+                      {!item.read ? <View style={styles.unreadDot} /> : null}
+                    </View>
+                    <View style={styles.mailRowMain}>
+                      <View style={styles.mailRowHeader}>
+                        <Text
+                          style={[styles.mailFrom, !item.read && styles.mailUnreadText]}
+                          numberOfLines={1}
+                        >
+                          {item.from}
+                        </Text>
+                        <Text style={styles.mailTime} numberOfLines={1}>
+                          {formatMailTimestamp(item.timestamp)}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[styles.mailSubject, !item.read && styles.mailUnreadText]}
+                        numberOfLines={1}
+                      >
+                        {item.subject}
+                      </Text>
+                      {item.body ? (
+                        <Text style={styles.mailPreview} numberOfLines={2}>
+                          {item.body}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <FastPressable
+                      onPress={() => handleDeleteMessage(item)}
+                      hitSlop={10}
+                      latencyLabel="mailbox.row.delete"
+                      style={styles.rowDeleteBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Delete')}
+                    >
+                      <Ionicons name="trash-outline" size={17} color={T.textMuted} />
+                    </FastPressable>
+                  </FastPressable>
+                  {index < viewState.messages.length - 1 ? <View style={styles.divider} /> : null}
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        )}
+      </KeyboardAvoidingView>
+    </Screen>
+  );
+});
+
+function makeMailboxStyles(
+  T: ThemeColors,
+  isDark: boolean,
+  safeTop: number,
+  safeBottom: number,
+) {
+  const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
+  const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
+  const accent = T.accent ?? (isDark ? '#347DFF' : '#2563EB');
+
+  return StyleSheet.create({
+    flex: { flex: 1 },
+    screen: {
+      flex: 1,
+      backgroundColor: isDark ? '#121212' : GLight.bg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingTop: Math.max(safeTop, 0) + 8,
+      paddingBottom: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: borderColor,
+    },
+    headerIconBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)',
+    },
+    headerRightSpacer: {
+      width: 38,
+      height: 38,
+    },
+    headerTitleWrap: {
+      flex: 1,
+      alignItems: 'center',
+      paddingHorizontal: 12,
+    },
+    headerTitle: {
+      color: T.text,
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    stateContainer: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 32,
+      gap: 10,
+    },
+    stateTitle: {
+      color: T.text,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      textAlign: 'center',
+      marginTop: 6,
+    },
+    stateSub: {
+      color: T.textMuted,
+      fontSize: FONT_SIZE.md,
+      textAlign: 'center',
+      lineHeight: 20,
+    },
+    retryBtn: {
+      marginTop: 10,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: accent,
+    },
+    retryBtnText: {
+      color: '#FFFFFF',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    listContent: {
+      padding: 16,
+      paddingBottom: Math.max(safeBottom, 16) + 16,
+    },
+    listCard: {
+      backgroundColor: cardBg,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor,
+      overflow: 'hidden',
+    },
+    mailRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 13,
+      paddingHorizontal: 14,
+      gap: 10,
+    },
+    mailRowPressed: {
+      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.04)',
+    },
+    unreadSlot: {
+      width: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    unreadDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: accent,
+    },
+    mailRowMain: {
+      flex: 1,
+      gap: 3,
+    },
+    mailRowHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    mailFrom: {
+      flex: 1,
+      color: T.textMuted,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    mailUnreadText: {
+      color: T.text,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    mailTime: {
+      color: T.textMuted,
+      fontSize: FONT_SIZE.xs,
+    },
+    mailSubject: {
+      color: T.text,
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    mailPreview: {
+      color: T.textMuted,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: 18,
+    },
+    rowDeleteBtn: {
+      padding: 6,
+    },
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: borderColor,
+    },
+    readerContent: {
+      padding: 16,
+      paddingBottom: Math.max(safeBottom, 16) + 20,
+      gap: 14,
+    },
+    card: {
+      backgroundColor: cardBg,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor,
+      padding: 16,
+      gap: 10,
+    },
+    readerSubject: {
+      color: T.text,
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    readerMetaRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    readerMetaText: {
+      color: T.textMuted,
+      fontSize: FONT_SIZE.sm,
+    },
+    readerBody: {
+      color: T.text,
+      fontSize: FONT_SIZE.md,
+      lineHeight: 22,
+    },
+    readerActionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 10,
+    },
+    actionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: cardBg,
+      borderWidth: 1,
+      borderColor,
+    },
+    actionPrimary: {
+      backgroundColor: accent,
+      borderColor: accent,
+    },
+    actionDanger: {
+      borderColor: 'rgba(239,68,68,0.3)',
+    },
+    actionPrimaryText: {
+      color: '#FFFFFF',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    actionSecondaryText: {
+      color: T.text,
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    actionDangerText: {
+      color: '#EF4444',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    feedbackBanner: {
+      padding: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+    },
+    feedbackError: {
+      backgroundColor: 'rgba(239,68,68,0.08)',
+      borderColor: 'rgba(239,68,68,0.28)',
+    },
+    feedbackSuccess: {
+      backgroundColor: 'rgba(22,163,74,0.08)',
+      borderColor: 'rgba(22,163,74,0.28)',
+    },
+    feedbackText: {
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    replyHeading: {
+      color: T.text,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+    input: {
+      color: T.text,
+      backgroundColor: isDark ? '#121212' : '#F8FAFC',
+      borderWidth: 1,
+      borderColor,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      fontSize: FONT_SIZE.md,
+    },
+    replyBodyInput: {
+      minHeight: 110,
+    },
+    sendBtn: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 12,
+      borderRadius: 10,
+      backgroundColor: accent,
+    },
+    sendBtnDisabled: {
+      opacity: 0.6,
+    },
+  });
+}

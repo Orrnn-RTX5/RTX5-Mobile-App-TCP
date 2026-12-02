@@ -178,11 +178,13 @@ test('bucket utilities are deterministic and UTC aligned', () => {
   assert.equal(getBucketStart(Date.UTC(2024, 3, 24, 12, 0, 0), '1M'), 1_711_929_600);
 });
 
-test('strict timeframe normalization rejects unknown backend tokens', () => {
-  assert.equal(normalizeTimeframeStrict('M3'), null);
-  assert.equal(normalizeTimeframeStrict('3m'), null);
-  assert.equal(normalizeTimeframeStrict('H2'), null);
-  assert.equal(normalizeTimeframeStrict(120), null);
+test('strict timeframe normalization accepts all 21 standard timeframes and rejects unknown tokens', () => {
+  assert.equal(normalizeTimeframeStrict('M3'), 'M3');
+  assert.equal(normalizeTimeframeStrict('3m'), 'M3');
+  assert.equal(normalizeTimeframeStrict('H2'), 'H2');
+  assert.equal(normalizeTimeframeStrict(120), 'H2');
+  assert.equal(normalizeTimeframeStrict('M7'), null);
+  assert.equal(normalizeTimeframeStrict('H5'), null);
   assert.equal(normalizeTimeframeStrict('bad-period'), null);
   assert.equal(normalizeTimeframe('bad-period'), 'M1');
 

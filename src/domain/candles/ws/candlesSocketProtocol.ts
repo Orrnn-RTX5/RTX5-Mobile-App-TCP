@@ -59,6 +59,7 @@
 
 // Helpers that clean a market name and a timeframe into their standard form.
 import { normalizeSymbol, normalizeTimeframeStrict } from '../core/candles';
+import type { Timeframe } from '../core/candleTypes';
 
 // Checks a secure socket address and gives it back cleaned, or empty text when
 // the address is not allowed.
@@ -109,7 +110,7 @@ export const resolveCandlesWsUrl = (
 // ----------------------------------------------------------------------------
 
 // The translation table: app spelling on the left, server spelling on the right.
-const CANDLE_WS_TIMEFRAME_BY_CANONICAL = {
+const CANDLE_WS_TIMEFRAME_BY_CANONICAL: Partial<Record<Timeframe, string>> = Object.freeze({
   // One minute and five minutes.
   M1: '1m',
   M5: '5m',
@@ -129,18 +130,16 @@ const CANDLE_WS_TIMEFRAME_BY_CANONICAL = {
   // One month. Gateway `candle_history_snapshot.go:109` explicitly rejects `'1M'`
   // as ambiguous between 1 minute and 1 month; `'MN'` is the accepted canonical token.
   MN: 'MN',
-
-// "as const" makes the table read-only and keeps the exact texts as types.
-} as const;
+});
 
 // Gives the server spelling of a timeframe, or null when there is none.
 export const resolveCandleWsTimeframe = (tf: string): string | null => {
-  // First clean the timeframe into the app spelling. Unknown values (for
-  // example M3 or H2, which the app does not support) give null.
+  // First clean the timeframe into the app spelling. Derived or unknown values
+  // (e.g. M3 or H2, which have no WS channel) give null.
   const normalizedTimeframe = normalizeTimeframeStrict(tf);
 
-  // Known timeframe: look it up in the table. Unknown: give null.
-  return normalizedTimeframe ? CANDLE_WS_TIMEFRAME_BY_CANONICAL[normalizedTimeframe] : null;
+  // Known WS timeframe: look it up in the table. Otherwise: give null.
+  return normalizedTimeframe ? (CANDLE_WS_TIMEFRAME_BY_CANONICAL[normalizedTimeframe] ?? null) : null;
 };
 
 /**

@@ -1205,7 +1205,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
           bounces={false}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="always"
-          canCancelContentTouches={isIOS}
+          canCancelContentTouches={Platform.OS === 'ios'}
           style={localStyles.actionsScroll}
           contentContainerStyle={localStyles.actionsContent}
         >

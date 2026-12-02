@@ -371,3 +371,48 @@ export type ModifyPositionPayload = ModifyPositionRequest;
  */
 // Generic key-value object type used when inspecting untrusted JSON payloads.
 export type JsonRecord = Record<string, unknown>;
+
+// Request body for POST /api/v2/positions/close-by.
+export interface CloseByPayload {
+  client_order_id?: string;
+  account_login: number;
+  ticket: number;
+  other_ticket: number;
+}
+
+// Normalized response for POST /api/v2/positions/close-by.
+export interface CloseByResponse extends ClosePositionResponse {
+  ticket?: number;
+  other_ticket?: number;
+  closed_tickets?: number[];
+  remaining_ticket?: number;
+  remaining_volume?: number;
+  message?: string;
+}
+
+// Client-side opposite ticket pair for sequential close-by fallback when batch route returns 404/501.
+export interface CloseByPair {
+  ticket: number;
+  other_ticket: number;
+}
+
+// Request body for POST /api/v2/positions/close-by-multiple.
+export interface CloseByMultiplePayload {
+  client_order_id?: string;
+  account_login: number;
+  symbol: string;
+  tickets?: number[];
+  pairs?: CloseByPair[];
+}
+
+// Normalized response for POST /api/v2/positions/close-by-multiple.
+export interface CloseByMultipleResponse {
+  status?: string;
+  symbol?: string;
+  closed_count?: number;
+  closed_pairs?: number;
+  closed_tickets?: number[];
+  remaining_tickets?: number[];
+  total_profit?: number;
+  message?: string;
+}

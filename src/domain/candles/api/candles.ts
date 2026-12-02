@@ -24,13 +24,20 @@ import {
   type ActiveBrokerSessionProvenance,
 } from '../../../state/activeBrokerSession';
 import {
+  aggregateCandlesToTimeframe,
+  canAggregateTimeframe,
+  computeBaseAggregationFetchCount,
   DEFAULT_CANDLE_HISTORY_LIMIT,
+  getBaseAggregationTimeframe,
+  getExpectedNextCandleTime,
   isRecentCandleBootstrapSeed,
+  MAX_CANDLE_SERIES_LENGTH,
   normalizeCandleSeries,
   normalizeSymbol,
   normalizeTimeframeStrict,
   sortAndDedupeCandles,
 } from '../core/candles';
+import { resolveFeedCandleTimeframe } from './feedCandleHistory';
 import {
   getConfiguredCandlePriceBasis,
   normalizeCandlePriceBasis,
@@ -136,21 +143,66 @@ const isAbortError = (error: unknown): boolean => {
 };
 
 /**
+ * Aggregates real base-timeframe bars (`M1`->`M2..H1`, `H1`->`H2..H12`, `D1`->`W1/MN`)
+ * into `targetTimeframe` without inventing synthetic/mock candles.
+ */
+export const aggregateBaseBarsForTargetTimeframe = (
+  candles: readonly Candle[],
+  sourceTimeframe: string,
+  targetTimeframe: string,
+  count: number,
+  nowInSeconds: number = Math.floor(Date.now() / 1000),
+): Candle[] => {
+  const normalizedTarget = normalizeTimeframeStrict(targetTimeframe);
+  if (!normalizedTarget || candles.length === 0) {
+    return [];
+  }
+
+  const normalizedSource = normalizeTimeframeStrict(sourceTimeframe);
+  if (normalizedSource === normalizedTarget) {
+    return candles.slice(-Math.max(1, count));
+  }
+
+  if (normalizedSource && !canAggregateTimeframe(normalizedSource, normalizedTarget)) {
+    return [];
+  }
+
+  const aggregated = aggregateCandlesToTimeframe(candles, normalizedTarget);
+  const sliced = aggregated.slice(-Math.max(1, count));
+  if (sliced.length === 0) {
+    return [];
+  }
+
+  const lastIndex = sliced.length - 1;
+  const lastBar = sliced[lastIndex];
+  if (
+    getExpectedNextCandleTime(lastBar.time, normalizedTarget) > nowInSeconds
+    && lastBar.closed !== false
+  ) {
+    sliced[lastIndex] = { ...lastBar, closed: false };
+  }
+
+  return sliced;
+};
+
+/**
  * Processes a parsed response from the backend candle API.
  * 
  * - Parses JSON and extracts the standard payload structure.
  * - Resolves the exact timeframe and price basis returned by the server.
+ * - Aggregates base-timeframe bars client-side when the server responds with a finer base timeframe.
  * - Normalizes the raw data into strict `Candle` objects and applies the count limit.
  * 
  * @throws Error if the response is not OK or if parsing fails.
  */
-const readCandleHistoryPayload = (
+export const readCandleHistoryPayload = (
   payload: unknown,
   responseOk: boolean,
   responseStatus: number,
   requestTimeframe: string,
   count: number,
   currentPriceBasis: CandlePriceBasis,
+  targetTimeframe?: string,
 ): CandleHistoryAttempt => {
   if (!responseOk) {
     let errorMsg = 'Failed to fetch candle history';
@@ -171,17 +223,41 @@ const readCandleHistoryPayload = (
     throw new Error(`Unsupported candle timeframe: ${requestTimeframe}`);
   }
 
-  const resolvedTimeframe =
+  const normalizedTargetTimeframe =
+    (targetTimeframe ? normalizeTimeframeStrict(targetTimeframe) : null) ??
+    requestNormalizedTimeframe;
+
+  const returnedTimeframe =
     normalizeTimeframeStrict(extractedPayload.timeframe) ?? requestNormalizedTimeframe;
   const resolvedPriceBasis =
     normalizeCandlePriceBasis(extractedPayload.priceBasis) ??
     currentPriceBasis;
 
-  const normalizedCandles = normalizeCandleSeries(extractedPayload.candles, resolvedTimeframe).slice(-count);
+  const series = normalizeCandleSeries(extractedPayload.candles, returnedTimeframe);
+  if (
+    returnedTimeframe !== normalizedTargetTimeframe
+    && canAggregateTimeframe(returnedTimeframe, normalizedTargetTimeframe)
+  ) {
+    const aggregatedCandles = aggregateBaseBarsForTargetTimeframe(
+      series,
+      returnedTimeframe,
+      normalizedTargetTimeframe,
+      count,
+    );
+
+    return {
+      extractedPayload,
+      resolvedTimeframe: normalizedTargetTimeframe,
+      normalizedCandles: aggregatedCandles,
+      resolvedPriceBasis,
+    };
+  }
+
+  const normalizedCandles = series.slice(-count);
 
   return {
     extractedPayload,
-    resolvedTimeframe,
+    resolvedTimeframe: returnedTimeframe,
     normalizedCandles,
     resolvedPriceBasis,
   };
@@ -194,15 +270,17 @@ const readCandleHistoryPayload = (
 const fetchAuthenticatedCandleHistory = async (
   requestedSymbol: string,
   requestTimeframe: string,
-  count: number,
+  fetchCount: number,
   requestOptions: CandleHistoryRequestOptions | undefined,
   currentPriceBasis: CandlePriceBasis,
   route: CandleHistoryRoute,
   cacheNamespace: string,
+  targetTimeframe: string = requestTimeframe,
+  targetCount: number = fetchCount,
 ): Promise<CandleHistoryAttempt> => {
   const params = buildCandleHistorySearchParams(
     requestTimeframe,
-    count,
+    fetchCount,
     requestOptions,
     route.queryStyle,
   );
@@ -222,8 +300,9 @@ const fetchAuthenticatedCandleHistory = async (
       result.ok,
       result.status,
       requestTimeframe,
-      count,
+      targetCount,
       currentPriceBasis,
+      targetTimeframe,
     ));
 };
 
@@ -308,6 +387,8 @@ export async function getCandleHistory(
         resolvedPriceBasis,
         route,
         expectedCacheNamespace,
+        requestedTimeframe,
+        count,
       );
 
       if (acceptAttempt(attempt)) {
@@ -319,6 +400,42 @@ export async function getCandleHistory(
       }
 
       if (error instanceof StaleBrokerSessionError) {
+        throw error;
+      }
+
+      lastHttpError = error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  // Client-side base-bar aggregation fallback (`M1`->`M2..H1`, `H1`->`H2..H12`, `D1`->`W1/MN`)
+  // for derived timeframes (e.g. M2, M3, H2, H6) or when the native higher-timeframe endpoint returns empty/errors.
+  const baseAggregationTimeframe = getBaseAggregationTimeframe(requestedTimeframe);
+  if (!foundUsableAttempt && baseAggregationTimeframe) {
+    const baseFetchCount = computeBaseAggregationFetchCount(
+      count,
+      baseAggregationTimeframe,
+      requestedTimeframe,
+      MAX_CANDLE_SERIES_LENGTH,
+    );
+    try {
+      const baseAttempt = await fetchAuthenticatedCandleHistory(
+        requestedSymbol,
+        baseAggregationTimeframe,
+        baseFetchCount,
+        requestOptions,
+        resolvedPriceBasis,
+        route,
+        expectedCacheNamespace,
+        requestedTimeframe,
+        count,
+      );
+
+      if (acceptAttempt(baseAttempt)) {
+        foundUsableAttempt = true;
+        lastHttpError = null;
+      }
+    } catch (error) {
+      if (isAbortError(error) || error instanceof StaleBrokerSessionError) {
         throw error;
       }
 
@@ -355,15 +472,42 @@ export async function getCandleHistory(
 
     const journalKey = `${requestedSymbol}:${requestedTimeframe}`;
     try {
-      const feedRows = await fetchFeedCandleRows(
-        toBrokerServiceRoot(sessionCapture.session.apiBase),
-        requestedSymbol,
-        requestedTimeframe,
-        count,
-        requestOptions?.signal,
-      );
+      let feedCandles: Candle[] = [];
 
-      const feedCandles = normalizeCandleSeries(feedRows, requestedTimeframe).slice(-count);
+      if (resolveFeedCandleTimeframe(requestedTimeframe)) {
+        const feedRows = await fetchFeedCandleRows(
+          toBrokerServiceRoot(sessionCapture.session.apiBase),
+          requestedSymbol,
+          requestedTimeframe,
+          count,
+          requestOptions?.signal,
+        );
+        feedCandles = normalizeCandleSeries(feedRows, requestedTimeframe).slice(-count);
+      }
+
+      if (feedCandles.length === 0 && baseAggregationTimeframe && resolveFeedCandleTimeframe(baseAggregationTimeframe)) {
+        const baseFeedLimit = computeBaseAggregationFetchCount(
+          count,
+          baseAggregationTimeframe,
+          requestedTimeframe,
+          MAX_CANDLE_SERIES_LENGTH,
+        );
+        const baseFeedRows = await fetchFeedCandleRows(
+          toBrokerServiceRoot(sessionCapture.session.apiBase),
+          requestedSymbol,
+          baseAggregationTimeframe,
+          baseFeedLimit,
+          requestOptions?.signal,
+        );
+        const normalizedBaseFeed = normalizeCandleSeries(baseFeedRows, baseAggregationTimeframe);
+        feedCandles = aggregateBaseBarsForTargetTimeframe(
+          normalizedBaseFeed,
+          baseAggregationTimeframe,
+          requestedTimeframe,
+          count,
+        );
+      }
+
       if (feedCandles.length > 0) {
         // Stale v2 bars are still valid older history: keep them and overlay
         // the feed's recent bars on top, deduped by bucket time.

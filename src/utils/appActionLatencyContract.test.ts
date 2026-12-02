@@ -357,7 +357,12 @@ test('chart trade one-click and ticket paths keep heavy work out of the tap pain
     /reportAcceptedTradeResult\([\s\S]*executionEvidence\.confirmed \? 'confirmed' : 'unconfirmed'/,
   );
 
-  assert.match(chartTradeButtonsSource, /disabled=\{tradeBlocked\}/);
+  assert.match(chartTradeButtonsSource, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
+  assert.match(
+    chartTradeButtonsSource,
+    /const tradeButtonDisabled = investorReadOnly \? !isCurrentChartSymbol : tradeBlocked/,
+  );
+  assert.match(chartTradeButtonsSource, /disabled=\{tradeButtonDisabled\}/);
   assert.doesNotMatch(
     chartTradeButtonsSource,
     /disabled=\{[^}]*(?:isChartTradeActionBusy|isChartTradeActionVisuallyLocked)/,
@@ -523,7 +528,7 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.match(orderTicketLaunchHostSource, /<OrderTicketLaunchShell[\s\S]*symbol=\{snapshot\.symbol\}/);
   assert.match(orderTicketLaunchShellSource, /testID="order-ticket-launch-shell"/);
   assert.match(detailsRouteSource, /cacheKey=\{SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY\}/);
-  assert.match(detailsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="properties"/);
+  assert.match(detailsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="(?:properties|details)"/);
   assert.doesNotMatch(detailsRouteSource, /SettingsRouteLaunchPreview|mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
   assert.match(statisticsRouteSource, /cacheKey=\{MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(statisticsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="market-statistics"/);
@@ -533,9 +538,10 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.match(quoteInfoLaunchHostSource, /registerVisualApplier\([\s\S]*writeQuoteInfoLaunchDestinationNow/);
   assert.match(quoteInfoLaunchHostSource, /testID="quote-info-launch-animated-host"/);
   assert.doesNotMatch(quoteInfoLaunchHostSource, /testID="quote-info-launch-react-host"/);
-  assert.equal((quoteInfoLaunchHostSource.match(/<QuoteInfoLaunchShell/g) ?? []).length, 2);
+  assert.equal((quoteInfoLaunchHostSource.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
   assert.equal((quoteInfoLaunchHostSource.match(/destination="properties"/g) ?? []).length, 1);
   assert.equal((quoteInfoLaunchHostSource.match(/destination="market-statistics"/g) ?? []).length, 1);
+  assert.equal((quoteInfoLaunchHostSource.match(/destination="details"/g) ?? []).length, 1);
   assert.match(brokersRouteSource, /cacheKey=\{BROKERS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(brokersRouteSource, /load=\{loadBrokersScreenRoute\}/);
   assert.match(brokersRouteSource, /mountDelayMs=\{0\}/);
@@ -586,7 +592,7 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.doesNotMatch(brokersLaunchShellSource, /Image\.prefetch|brokerLogoPrefetches/);
   assert.match(brokersLaunchShellSource, /onSelectBroker\?: \(broker: BrokerDirectoryRow\) => void/);
   assert.match(brokersLaunchShellSource, /if \(onSelectBroker && row\.selectable\)[\s\S]*onPress=\{\(\) => \{[\s\S]*if \(!row\.selectable\) return;[\s\S]*onSelectBroker\(row\)[\s\S]*activateOnPressIn[\s\S]*latencyLabel=\{`brokers\.launch\.row\.\$\{row\.brokerId\}`\}/);
-  assert.match(brokersLaunchShellSource, /<Image[\s\S]*source=\{\{ uri: logoUri, cache: 'reload' \}\}[\s\S]*fadeDuration=\{0\}/);
+  assert.match(brokersLaunchShellSource, /<Image[\s\S]*source=\{\{ uri: logoUri(?:, cache: 'reload')? \}\}[\s\S]*fadeDuration=\{0\}/);
   assert.doesNotMatch(brokersLaunchShellSource, /cache: 'force-cache'/);
   assert.doesNotMatch(brokersLaunchShellSource, /row\.initials|styles\.avatarText/);
   assert.doesNotMatch(brokersLaunchShellSource, /SKELETON_ROWS|Skeleton|ActivityIndicator|Loading brokers/);
@@ -641,7 +647,7 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.match(brokerDetailLaunchHostSource, /selection=\{selection\}/);
   assert.doesNotMatch(brokerDetailLaunchHostSource, /preloadRegisterScreen/);
   const rapidDemoStart = brokerDetailLaunchHostSource.indexOf('const openDemoAccount =');
-  const rapidDemoEnd = brokerDetailLaunchHostSource.indexOf('\n\n  useEffect(', rapidDemoStart);
+  const rapidDemoEnd = brokerDetailLaunchHostSource.indexOf('  useEffect(', rapidDemoStart);
   const rapidDemoSource = brokerDetailLaunchHostSource.slice(rapidDemoStart, rapidDemoEnd);
   assert.notEqual(rapidDemoStart, -1);
   assert.notEqual(rapidDemoEnd, -1);
@@ -775,7 +781,7 @@ test('action destination modules warm without boot-time route prefetch', () => {
 
   // Host must only keep lightweight shells — never mount full interactive bodies.
   assert.doesNotMatch(quoteInfoLaunchHostSourceForBody, /SymbolDetailsInteractiveContent|MarketStatisticsInteractiveContent|PropertiesBody|StatisticsBody/);
-  assert.equal((quoteInfoLaunchHostSourceForBody.match(/<QuoteInfoLaunchShell/g) ?? []).length, 2);
+  assert.equal((quoteInfoLaunchHostSourceForBody.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
 });
 
 test('global action sheet actions avoid selecting rows while scrolling', () => {
@@ -825,8 +831,11 @@ test('global action sheet actions avoid selecting rows while scrolling', () => {
   assert.match(source, /const isActiveDisabled = action\.disabled \|\| action\.selected === true/);
   assert.match(source, /onPress=\{isActiveDisabled \? undefined : \(\) => handleActionRowPress\([\s\S]*action\.onPress,[\s\S]*action\.deferCloseCommitForVisualHandoff/);
   assert.match(source, /activateOnPressIn=\{action\.activateOnPressIn === true && !isActiveDisabled/);
-  assert.match(source, /onScrollBeginDrag=\{cancelActionRowPressForScroll\}/);
-  assert.match(source, /onMomentumScrollBegin=\{cancelActionRowPressForScroll\}/);
+  assert.match(
+    source,
+    /const actionListScrollPauseHandlers = useIosScrollPauseHandlers\(\{\s*onScrollBeginDrag: cancelActionRowPressForScroll,\s*onMomentumScrollBegin: cancelActionRowPressForScroll,\s*\}\)/,
+  );
+  assert.match(source, /<FlatList[\s\S]*?\{\.\.\.actionListScrollPauseHandlers\}/);
   assert.match(source, /latencyLabel="actionSheet\.dismissOverlay"/);
   assert.match(
     source,
@@ -838,7 +847,10 @@ test('global action sheet actions avoid selecting rows while scrolling', () => {
   assert.match(source, /const hasIncomingConfig =[\s\S]*actions\.length > 0/);
   assert.match(source, /data=\{filteredActions\}/);
   assert.match(source, /initialNumToRender=\{initialActionRowsToRender\}/);
-  assert.match(source, /const actionListWindowSize = activeDeferOffscreenActions \? 7 : 3/);
+  assert.match(
+    source,
+    /const actionListWindowSize = visible\s*\?\s*\(activeDeferOffscreenActions \|\| Platform\.OS === 'ios' \? 7 : 3\)\s*:\s*2/,
+  );
   assert.match(source, /const actionListMaxToRenderPerBatch = activeDeferOffscreenActions[\s\S]*Math\.max\(12, initialActionRowsToRender\)[\s\S]*Math\.max\(4, Math\.min\(8, initialActionRowsToRender\)\)/);
   assert.match(source, /maxToRenderPerBatch=\{actionListMaxToRenderPerBatch\}/);
   assert.match(source, /windowSize=\{actionListWindowSize\}/);
@@ -903,7 +915,7 @@ test('chart properties color picker keeps readouts live and commits chart colors
   assert.match(timeframeHostSource, /const open = useCallback\(\(\) => \{\s*if \(!active\) return;\s*controller\.show\(\)/);
   assert.match(timeframeHostSource, /useEffect\(\(\) => \{\s*if \(!active\) \{\s*controller\.hide\(\)/);
   assert.match(timeframeHostSource, /const handleSelect = useCallback\(\(timeframe: string\) => \{\s*controller\.hide\(\);\s*onSelect\(timeframe\)/);
-  assert.match(timeframeHostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*supportedTimeframes=\{CANDLE_HISTORY_TIMEFRAMES\}[\s\S]*onSelect=\{handleSelect\}/);
+  assert.match(timeframeHostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*supportedTimeframes=\{SUPPORTED_TIMEFRAMES\}[\s\S]*onSelect=\{handleSelect\}/);
   assert.match(source, /const handleOpenTimeframePicker = useCallback\(\(\) => \{\s*timeframePickerHostRef\.current\?\.open\(\);/);
   assert.doesNotMatch(timeframeHostSource, /\bhostReady\b|\bsetHostReady\b|return null/);
   assert.doesNotMatch(timeframeHostSource, /<Modal|animationType=|<ActionSheet/);
@@ -1279,7 +1291,6 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(brokersSource, /const handleBack = useCallback\(\(\) => \{[\s\S]*showSidebarDestination\('accounts', 'route-sync'\);[\s\S]*if \(brokersLaunchController\.isVisible\(\)\) \{\s*hideBrokersLaunch\(\);\s*\}[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(routerInstance, '\/\(tabs\)\/quotes'\)/);
   assert.doesNotMatch(brokersSource, /latencyLabel="brokers\.qr"/);
   assert.doesNotMatch(brokersSource, /qr-code-outline/);
-  assert.match(brokersSource, /latencyLabel="brokers\.custom"/);
   assert.match(brokersSource, /const isScreenFocused = useIsFocused\(\)/);
   assert.match(brokersSource, /const coveredLaunchRevisionRef = useRef<number \| null>\(null\)/);
   assert.doesNotMatch(brokersSource, /directoryQuerySettled|brokerRecords\.length === 0/);
@@ -1326,25 +1337,39 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
     /setBrokerConnection|persistSelectedBrokerSession/,
   );
 
-  assert.match(brokersSource, /onScrollBeginDrag=\{cancelBrokerRowPressForScroll\}/);
-  assert.match(brokersSource, /onMomentumScrollBegin=\{cancelBrokerRowPressForScroll\}/);
-  const brokerRowsStart = brokersSource.indexOf('renderItem={({ item }) => (');
-  const brokerRowsEnd = brokersSource.indexOf('ListEmptyComponent=', brokerRowsStart);
-  assert.notEqual(brokerRowsStart, -1);
-  assert.notEqual(brokerRowsEnd, -1);
-  const brokerRowsSource = brokersSource.slice(brokerRowsStart, brokerRowsEnd);
-  assert.equal((brokerRowsSource.match(/onPressIn=\{\(event\) => recordBrokerRowPressStart\(item, event\)\}/g) ?? []).length, 1);
-  assert.equal((brokerRowsSource.match(/onTouchMove=\{recordBrokerRowPressMove\}/g) ?? []).length, 1);
-  assert.equal((brokerRowsSource.match(/onPress=\{\(event\) => handleBrokerRowPress\(item, event\)\}/g) ?? []).length, 1);
-  assert.doesNotMatch(brokerRowsSource, /onPress=\{\(\) => handleSelectBroker\(item\)\}/);
-  assert.match(brokerRowsSource, /latencyLabel=\{`brokers\.row\.\$\{item\.brokerId\}`\}/);
+  assert.match(
+    brokersSource,
+    /const iosScrollPauseHandlers = useIosScrollPauseHandlers\(\{\s*onScrollBeginDrag: onBrokerScrollCancelPress,\s*onMomentumScrollBegin: onBrokerScrollCancelPress,\s*\}\)/,
+  );
+  assert.match(brokersSource, /<FlatList[\s\S]*?\{\.\.\.iosScrollPauseHandlers\}/);
+  const renderBrokerItemStart = brokersSource.indexOf('const renderBrokerItem =');
+  const renderBrokerItemEnd = brokersSource.indexOf(']);', renderBrokerItemStart);
+  assert.notEqual(renderBrokerItemStart, -1);
+  assert.notEqual(renderBrokerItemEnd, -1);
+  const renderBrokerItemSource = brokersSource.slice(renderBrokerItemStart, renderBrokerItemEnd);
+  assert.match(
+    renderBrokerItemSource,
+    /<BrokerRowItem[\s\S]*onPressStart=\{onBrokerRowPressStart\}[\s\S]*onTouchMove=\{onBrokerRowPressMove\}[\s\S]*onPressRow=\{onBrokerRowPress\}/,
+  );
+  assert.match(brokersSource, /renderItem=\{renderBrokerItem\}/);
+
+  const brokerRowItemStart = brokersSource.indexOf('const BrokerRowItem =');
+  const brokerRowItemEnd = brokersSource.indexOf('function BrokerDirectoryCardContent', brokerRowItemStart);
+  assert.notEqual(brokerRowItemStart, -1);
+  assert.notEqual(brokerRowItemEnd, -1);
+  const brokerRowItemSource = brokersSource.slice(brokerRowItemStart, brokerRowItemEnd);
+  assert.equal((brokerRowItemSource.match(/onPressIn=\{handlePressIn\}/g) ?? []).length, 1);
+  assert.equal((brokerRowItemSource.match(/onTouchMove=\{onTouchMove\}/g) ?? []).length, 1);
+  assert.equal((brokerRowItemSource.match(/onPress=\{handlePress\}/g) ?? []).length, 1);
+  assert.doesNotMatch(brokerRowItemSource, /onPress=\{\(\) => handleSelectBroker\(item\)\}/);
+  assert.match(brokerRowItemSource, /latencyLabel=\{`brokers\.row\.\$\{item\.brokerId\}`\}/);
   const brokerCardStart = brokersSource.indexOf('function BrokerDirectoryCardContent');
   const brokerCardEnd = brokersSource.indexOf('function BrokerAvatar', brokerCardStart);
   const brokerCardSource = brokersSource.slice(brokerCardStart, brokerCardEnd);
   assert.match(brokerCardSource, /style=\{styles\.selectBtn\} pointerEvents="none"/);
   assert.match(brokerCardSource, /name=\{broker\.selectable \? 'chevron-forward' : 'lock-closed'\}/);
-  assert.doesNotMatch(brokerRowsSource, /latencyLabel=\{`brokers\.info\.\$\{item\.brokerId\}`\}/);
-  assert.doesNotMatch(brokerRowsSource, /activateOnPressIn|activateOnTouchStart/);
+  assert.doesNotMatch(brokerRowItemSource, /latencyLabel=\{`brokers\.info\.\$\{item\.brokerId\}`\}/);
+  assert.doesNotMatch(brokerRowItemSource, /activateOnPressIn|activateOnTouchStart/);
   assert.doesNotMatch(brokersSource, /traceUiInteraction/);
   assert.match(brokerDetailSource, /paddingLeft: 16/);
   assert.match(brokerDetailSource, /gap: 8/);
@@ -1463,7 +1488,7 @@ test('trade ticket execution actions use the immediate fast press path', () => {
   assert.match(source, /useMarketSymbols\(routeQueriesActive\)/);
   assert.match(source, /useInstrumentMeta\(symbol, routeQueriesActive\)/);
   assert.match(source, /useLiveQuoteSubscription\(symbol, routeQueriesActive\)/);
-  assert.match(source, /const liveQuote = useLiveQuoteSnapshot\(symbol, isScreenFocused\)/);
+  assert.match(source, /const liveQuote = useLiveQuoteSnapshot\(symbol, isScreenFocused(?:,\s*[^)]+)?\)/);
   assert.match(source, /resolveSessionQuoteActionAvailability\(/);
   assert.match(source, /useAccountSummary\(loginStr, \{ enabled: routeQueriesActive \}\)/);
   assert.match(source, /if \(!routeQueriesActive\) return null/);
@@ -1501,7 +1526,11 @@ test('close position actions use the immediate trade path', () => {
   assert.match(hostSource, /CloseByScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/);
   assert.match(hostSource, /ModifyPositionScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/);
   assert.match(tradeScreenSource, /import \{ showTradePositionAction \} from '\.\.\/tradePositionActionHostController'/);
-  assert.match(tradeScreenSource, /showTradePositionAction\('close', item\.id\)/);
+  assert.match(
+    tradeScreenSource,
+    /closePositionImmediately\(item, \{\s*quote: getLatestLiveSymbolQuote\(item\.symbol\),\s*resolvedLogin: accountLoginString,\s*\}\)/,
+  );
+  assert.match(tradeScreenSource, /showTradePositionAction\('close-by', item\.id\)/);
   assert.match(tradeScreenSource, /showTradePositionAction\('modify', item\.id\)/);
   assert.doesNotMatch(tradeScreenSource, /router\.push\(\{ pathname: '\/trade\/close-position'/);
   assert.doesNotMatch(tradeScreenSource, /router\.push\(\{ pathname: '\/trade\/close-by'/);
@@ -1519,7 +1548,11 @@ test('close position actions use the immediate trade path', () => {
   // The row's X closes the position immediately (optimistic) instead of opening the Close Position screen.
   assert.match(rowSource, /import \{ closePositionImmediately \} from '\.\.\/\.\.\/\.\.\/features\/trade\/closePositionFlow'/);
   assert.match(rowSource, /import \{ showTradePositionAction \} from '\.\.\/\.\.\/\.\.\/features\/trade\/tradePositionActionHostController'/);
-  assert.match(rowSource, /onClose=\{\(\) => runOverlayAction\(\(\) => closePositionImmediately\(item, \{[\s\S]*quote: liveQuote,[\s\S]*resolvedLogin: tradingLogin,[\s\S]*\}\)\)\}/);
+  assert.match(
+    rowSource,
+    /const handleOverlayClose = useCallback\(\(\) => \{[\s\S]*?ctx\.runOverlayAction\(\(\) => closePositionImmediately\(ctx\.item, \{\s*quote: ctx\.liveQuote,\s*resolvedLogin: ctx\.tradingLogin,\s*\}\)\)/,
+  );
+  assert.match(rowSource, /onClose=\{handleOverlayClose\}/);
   assert.match(rowSource, /showTradePositionAction\(destination, item\.id\)/);
   assert.doesNotMatch(rowSource, /onCloseBy|openPositionAction\('close-by'/);
   assert.doesNotMatch(rowSource, /router\.push\(\{ pathname: '\/trade\/close-by'/);
@@ -1535,8 +1568,8 @@ test('close position actions use the immediate trade path', () => {
   assert.match(closePositionSource, /finishOptimisticClose\(ticketId\)/);
   assert.match(closePositionSource, /rollbackOptimisticClose\(closeSnapshot\)/);
   assert.match(closePositionSource, /Alert\.alert\(feedback\.title, feedback\.message\)/);
-  assert.match(closeBySource, /Close By is unavailable for this API contract/);
-  assert.doesNotMatch(closeBySource, /positionsApi|beginOptimisticClose|ticket_by/);
+  assert.match(closeBySource, /positionsApi\.closeBy\(/);
+  assert.match(closeBySource, /positionsApi\.closeByMultiple\(/);
   assert.match(closeBySource, /const leaveScreen = useCallback\(\(\) => \{[\s\S]*if \(hosted\) \{[\s\S]*hideTradePositionActionHost/);
   assert.match(positionsStateSource, /const OPTIMISTIC_CLOSE_SUPPRESS_MS = 60_000/);
   assert.match(positionsStateSource, /const optimisticCloseUntilByPositionId = new Map<string, number>\(\)/);

@@ -132,6 +132,7 @@ test('all four pending placement buttons render disabled and expose no press han
           styles: {}, t: (value: string) => value,
           disablePendingTradePlaceButton: true,
           pendingOrderPlacementBackendLocked: placementLocked(orderType),
+          androidPendingCriteriaMatched: !placementLocked(orderType),
           tradeActionDisabled: false, pendingEntryPrice: 1.12288, pendingSide: null,
           volume: 0.01, formatBackendPrice: String, orderType,
           chartTradeOrderType: orderType, chartTradeCtaColor: '#2563eb',
@@ -162,7 +163,7 @@ test('quote strips block market execution only while a pending draft panel is vi
   assert.equal(native.match(/executionDisabled=\{chartPendingPreviewActive\}/g)?.length, 4);
   assert.match(native, /disablePendingTradePlaceButton,\s*chartPendingPreviewActive,/);
   const feature = source(featurePath).getText();
-  assert.match(feature, /key=\{`chart-trade-footer-dock-\$\{sheet\.chartSymbol\}`\}\s*executionDisabled=\{sheet\.chartPendingPreviewActive\}/);
+  assert.match(feature, /<LiveTradeButtons\b(?:(?!\/>)[\s\S])*?key=\{`chart-trade-footer-dock-\$\{sheet\.chartSymbol\}`\}(?:(?!\/>)[\s\S])*?executionDisabled=\{sheet\.chartPendingPreviewActive\}/);
   assert.match(feature, /key=\{`chart-trade-inline-footer-\$\{chartSymbol\}`\}\s*executionDisabled=\{executionDisabled\}/);
   for (const path of [
     'src/features/chart/components/ChartWindowsLayout.tsx',
@@ -210,6 +211,7 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
       handleTrade(side);
       assert.deepEqual(effects, ['intent']);
       assert.ok(scheduled);
+      if (!scheduled) throw new Error('Expected scheduled callback');
 
       // Opening a pending panel after a press but before execution also blocks it.
       executionDisabledRef.current = true;
@@ -219,6 +221,7 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
       // Hiding the panel or switching to Market restores the existing market path.
       executionDisabledRef.current = false;
       handleTrade(side);
+      if (!scheduled) throw new Error('Expected scheduled callback');
       scheduled();
       assert.deepEqual(effects, ['intent', 'intent', 'auth']);
     }
@@ -227,6 +230,14 @@ test('retained quote-strip callbacks and scheduled execution recheck the latest 
 
 test('compact and expanded quote-strip buttons remove press callbacks while blocked', () => {
   const file = source(tradeButtonsPath);
+  const tradeButtonDisabledGate = initializers(file, 'tradeButtonDisabled')[0];
+  assert.equal(evaluate(tradeButtonDisabledGate.getText(file), {
+    investorReadOnly: false, isCurrentChartSymbol: true, tradeBlocked: true,
+  }), true);
+  assert.equal(evaluate(tradeButtonDisabledGate.getText(file), {
+    investorReadOnly: false, isCurrentChartSymbol: true, tradeBlocked: false,
+  }), false);
+
   const presses: ts.JsxAttribute[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxAttribute(node) && node.name.getText(file) === 'onPress'
@@ -238,12 +249,16 @@ test('compact and expanded quote-strip buttons remove press callbacks while bloc
   visit(file);
   assert.equal(presses.length, 4);
   for (const press of presses) {
-    assert.ok(press.initializer && ts.isJsxExpression(press.initializer) && press.initializer.expression);
-    const expression = press.initializer.expression.getText(file);
-    assert.equal(evaluate(expression, { tradeBlocked: true }), undefined);
+    const init = press.initializer;
+    assert.ok(init && ts.isJsxExpression(init) && init.expression);
+    if (!init || !ts.isJsxExpression(init) || !init.expression) {
+      throw new Error('Expected JSX expression onPress');
+    }
+    const expression = init.expression.getText(file);
+    assert.equal(evaluate(expression, { tradeButtonDisabled: true, tradeBlocked: true }), undefined);
     let invokedSide = '';
     const callback = evaluate(expression, {
-      tradeBlocked: false, handleTrade: (side: string) => { invokedSide = side; },
+      tradeButtonDisabled: false, tradeBlocked: false, handleTrade: (side: string) => { invokedSide = side; },
     });
 
     callback();

@@ -65,3 +65,7 @@ rtx5_measure_frames/
 *.jks
 *.keystore
 *secret*.json
+*.exe
+*.log
+*.bak
+.env.*

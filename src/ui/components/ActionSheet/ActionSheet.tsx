@@ -323,7 +323,7 @@ const ACTION_SHEET_CLOSE_OVERLAY_DURATION_MS = 50;
 // Sheet slide-down duration (50ms) when closing a non-MT5 sheet.
 const ACTION_SHEET_CLOSE_SHEET_DURATION_MS = 50;
 
-// Maximum number of actions (12) that can be rendered inline in a plain `<View>` before switching to a virtualized `<FlatList>`.
+// Maximum number of actions (12) that can be rendered inline in a plain `<View>` before switching to a virtualized `FlatList`.
 const ACTION_SHEET_INLINE_ACTION_LIMIT = 12;
 
 // Keep the ActionSheet host mounted in the tree even when closed so subsequent opens skip mount overhead.

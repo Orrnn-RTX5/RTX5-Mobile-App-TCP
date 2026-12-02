@@ -166,6 +166,12 @@ import { buildMarketOrderSymbolCandidates, getAcceptedSymbolCacheKey } from './p
 // The request and answer types of a market order.
 import type { PlaceOrderPayload, PlaceOrderResponse } from './types';
 
+// Fill-policy normalization and binary protocol codes (`FOK`, `IOC`, `RETURN`, `BOC`).
+import {
+  normalizeOrderFillPolicy,
+  ORDER_FILL_POLICY_CODES,
+} from '../../features/trade/fillPolicy';
+
 // Hides private values (such as tokens) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
 
@@ -566,6 +572,24 @@ const placeMarketOrderAttempt = async (
   }
 
   // `fill_mode` is ignored by the gateway (contract 6.1) and is never sent.
+  // Canonical execution / fill policy (`FOK`, `IOC`, `RETURN`, `BOC`).
+  const rawExecutionPolicy = restWithoutBroker.execution_policy ?? restWithoutBroker.fill_policy;
+  const normalizedExecutionPolicy =
+    rawExecutionPolicy !== undefined && rawExecutionPolicy !== null && String(rawExecutionPolicy).trim() !== ''
+      ? normalizeOrderFillPolicy(rawExecutionPolicy)
+      : null;
+
+  if (rawExecutionPolicy !== undefined && rawExecutionPolicy !== null && String(rawExecutionPolicy).trim() !== '' && !normalizedExecutionPolicy) {
+    throw createTradingApiError(400, {
+      error: 'UNSUPPORTED_EXECUTION_POLICY',
+      message: 'Market execution_policy must be FOK, IOC, RETURN, or BOC.',
+    });
+  }
+
+  if (normalizedExecutionPolicy) {
+    orderBody.execution_policy = normalizedExecutionPolicy;
+  }
+
   // An optional comment, at most 1024 bytes.
   if (typeof restWithoutBroker.comment === 'string' && restWithoutBroker.comment.length > 0) {
     if (utf8ByteLength(restWithoutBroker.comment) > 1024) {
@@ -731,6 +755,7 @@ const placeMarketOrderAttempt = async (
         tp: orderBody.tp as string | undefined,
         symbol: canonicalSymbol,
         clientOrderId,
+        ...(normalizedExecutionPolicy ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[normalizedExecutionPolicy] } : {}),
       });
 
       const binaryOrderInput = canUseDirectBinaryFastLane ? buildBinaryInput() : null;

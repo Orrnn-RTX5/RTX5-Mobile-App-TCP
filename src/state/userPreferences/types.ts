@@ -313,6 +313,12 @@ export type UserPreferencesState = {
   // UI: Active interface translation language code.
   language: LanguageCode;
 
+  // UI: Whether biometric app lock is enabled in local user preferences.
+  biometricLockEnabled: boolean;
+
+  // UI Action: Enables or disables the local biometric lock preference.
+  setBiometricLockEnabled: (enabled: boolean) => void;
+
   // UI Action: Updates the active UI language across all screens using `t(...)`.
   setLanguage: (lang: LanguageCode) => void;
 

@@ -21,7 +21,7 @@
 
 import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useMemo, useRef, useState, type RefObject } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { FastPressable } from '../../ui/components/FastPressable';
 import { IosGlassSurface } from '../../ui/components/IosGlassSurface';
@@ -503,7 +503,7 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
       />
 
       <ScrollView
-        canCancelContentTouches
+        canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         onLayout={({ nativeEvent }) => {

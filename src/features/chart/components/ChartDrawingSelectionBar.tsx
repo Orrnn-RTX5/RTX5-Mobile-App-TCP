@@ -495,6 +495,7 @@ export const ChartDrawingSelectionBar = memo(function ChartDrawingSelectionBar({
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="always"
               contentContainerStyle={styles.swatchRow}
             >
               {DRAWING_STYLE_COLOR_SWATCHES.map((swatch) => {

@@ -173,7 +173,7 @@ import {
 } from './timeRangePresets';
 import { useShallow } from 'zustand/shallow';
 import { calculateMarketSentiment } from '../../domain/marketSentiment';
-import { normalizeSymbol, normalizeTimeframeStrict } from '../../domain/candles/core/candles';
+import { SUPPORTED_TIMEFRAMES, normalizeSymbol, normalizeTimeframeStrict } from '../../domain/candles/core/candles';
 import { sanitizeCandlesForChart } from '../../domain/candles/normalization/chartAdapter';
 import {
   formatTradeVolume,
@@ -209,9 +209,8 @@ import {
 } from './ChartScreen.constants';
 import { useAreaChartHistoryExpansion } from './useAreaChartHistoryExpansion';
 
-// Timeframes the user can pick (M = minutes, H = hours, D1 = day, W1 = week, MN = month). A
-// timeframe is the time one candle covers.
-const timeframes = ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1', 'MN'];
+// All 21 standard timeframes the user can pick (M = minutes, H = hours, D1 = day, W1 = week, MN = month).
+const timeframes = [...SUPPORTED_TIMEFRAMES];
 
 // Colors of the O / H / L / C values (open, high, low, close of the last candle) at the top left:
 // open and close use a neutral color (white in dark mode, near-black in light mode), high is green

@@ -259,9 +259,9 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 	if r.Body != nil {
 		defer r.Body.Close()
 		var err error
-		rawReq, err = io.ReadAll(io.LimitReader(r.Body, 64*1024))
+		rawReq, err = io.ReadAll(io.LimitReader(r.Body, int64(rtx5tcp.RTOMaxPayloadBytes)+1))
 		if err != nil {
-			writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
+			writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
 				Status:    rtx5tcp.BinaryOrderStatusBadRequest,
 				ErrorCode: "READ_BODY_ERROR",
 				Message:   err.Error(),
@@ -269,21 +269,26 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	if len(rawReq) > rtx5tcp.RTOMaxPayloadBytes {
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
+			Status:    rtx5tcp.BinaryOrderStatusBadRequest,
+			ErrorCode: "INVALID_BINARY_ORDER",
+			Message:   "binary order frame exceeds maximum RTO payload size",
+		})
+		return
+	}
 
 	req, err := rtx5tcp.DecodeBinaryOrderFastReq(rawReq)
 	if err != nil {
-		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
 			Status:    rtx5tcp.BinaryOrderStatusBadRequest,
 			ErrorCode: "INVALID_BINARY_ORDER",
 			Message:   err.Error(),
 		})
 		return
 	}
-	if len(req.AuthToken) > 0 {
-		c.setCachedOrderAuthToken(req.AuthToken)
-	}
 	if err := req.Validate(); err != nil {
-		writeBinaryOrderFastResp(w, rtx5tcp.BinaryOrderFastResp{
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
 			Action:         req.Action,
 			Status:         rtx5tcp.BinaryOrderStatusBadRequest,
 			OrderTicket:    req.Ticket,
@@ -294,6 +299,26 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 			Message:        err.Error(),
 		})
 		return
+	}
+
+	canonicalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)
+	payloadEnd, extrasOK := resolveBinaryOrderPayloadEnd(rawReq, canonicalLen, req.Flags)
+	if !extrasOK || payloadEnd > rtx5tcp.RTOMaxPayloadBytes {
+		writeBinaryOrderFastRespWithStatus(w, http.StatusBadRequest, rtx5tcp.BinaryOrderFastResp{
+			Action:         req.Action,
+			Status:         rtx5tcp.BinaryOrderStatusBadRequest,
+			OrderTicket:    req.Ticket,
+			PositionTicket: req.Ticket,
+			Symbol:         req.Symbol,
+			ClientOrderID:  req.ClientOrderID,
+			ErrorCode:      "INVALID_BINARY_ORDER",
+			Message:        "invalid or truncated binary order extras trailer",
+		})
+		return
+	}
+
+	if len(req.AuthToken) > 0 {
+		c.setCachedOrderAuthToken(req.AuthToken)
 	}
 
 	sess, err := c.getOrDialOrderSession()
@@ -311,13 +336,7 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Preserve any trailing TLV extras block (`0x0400` BinOrderFlagHasExtras) past the JWT token
-	// instead of truncating at `BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)`.
-	minCanonicalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)
-	payload := rawReq
-	if len(payload) < minCanonicalLen {
-		payload = rawReq[:minCanonicalLen]
-	}
+	payload := rawReq[:payloadEnd]
 	normalizeBinaryOrderHeaderInPlace(payload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)
 
 	rawResp, err := sess.SendBinaryOrderRaw(payload, 30*time.Second)
@@ -339,16 +358,24 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 }
 
 func writeBinaryOrderFastResp(w http.ResponseWriter, resp rtx5tcp.BinaryOrderFastResp) {
-	writeBinaryOrderFastRespBytes(w, rtx5tcp.EncodeBinaryOrderFastResp(resp))
+	writeBinaryOrderFastRespWithStatus(w, http.StatusOK, resp)
+}
+
+func writeBinaryOrderFastRespWithStatus(w http.ResponseWriter, httpStatus int, resp rtx5tcp.BinaryOrderFastResp) {
+	writeBinaryOrderFastRespBytesWithStatus(w, httpStatus, rtx5tcp.EncodeBinaryOrderFastResp(resp))
 }
 
 func writeBinaryOrderFastRespBytes(w http.ResponseWriter, encoded []byte) {
+	writeBinaryOrderFastRespBytesWithStatus(w, http.StatusOK, encoded)
+}
+
+func writeBinaryOrderFastRespBytesWithStatus(w http.ResponseWriter, httpStatus int, encoded []byte) {
 	setBinaryOrderCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(encoded)))
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(httpStatus)
 	_, _ = w.Write(encoded)
 }
 
@@ -544,7 +571,7 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 		return c.getCachedOrderAuthToken()
 	}
 
-	handleTokenlessHeader := func(reqID uint32, hdr128 []byte, poolBuf *[]byte) {
+	handleTokenlessHeader := func(reqID uint32, hdr128 []byte, extras []byte, poolBuf *[]byte) {
 		tok := resolveToken()
 		if tok == "" {
 			action := hdr128[1]
@@ -584,8 +611,27 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 			return
 		}
 
+		if (req.Flags & binaryOrderFlagHasExtras) != 0 {
+			if !validateBinaryExtrasTrailer(extras) {
+				releaseWSFrameBuf(poolBuf)
+				_ = writeWSErrorResp(reqID, rtx5tcp.BinaryOrderFastResp{
+					Action:         req.Action,
+					Status:         rtx5tcp.BinaryOrderStatusBadRequest,
+					OrderTicket:    req.Ticket,
+					PositionTicket: req.Ticket,
+					Symbol:         req.Symbol,
+					ClientOrderID:  req.ClientOrderID,
+					ErrorCode:      "INVALID_BINARY_ORDER",
+					Message:        "invalid or truncated binary order extras trailer",
+				})
+				return
+			}
+		} else {
+			extras = nil
+		}
+
 		tokLen := len(tok)
-		totalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + tokLen
+		totalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + tokLen + len(extras)
 		if tokLen > 65535 || totalLen > rtx5tcp.RTOMaxPayloadBytes {
 			releaseWSFrameBuf(poolBuf)
 			_ = writeWSErrorResp(reqID, rtx5tcp.BinaryOrderFastResp{
@@ -597,20 +643,11 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 			return
 		}
 
-		var rawPayload []byte
-		var ownedPool *[]byte
-		if poolBuf != nil && cap(*poolBuf) >= totalLen {
-			rawPayload = (*poolBuf)[:totalLen]
-			copy(rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], hdr128[:rtx5tcp.BinaryOrderFastReqHeaderSize])
-			ownedPool = poolBuf
-		} else {
-			rawPayload = make([]byte, totalLen)
-			copy(rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], hdr128[:rtx5tcp.BinaryOrderFastReqHeaderSize])
+		rawPayload, ownedPool := buildTokenlessOrderPayload(poolBuf, hdr128, tok, extras)
+		if ownedPool == nil {
 			releaseWSFrameBuf(poolBuf)
 		}
 		normalizeBinaryOrderHeaderInPlace(rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)
-		binary.LittleEndian.PutUint16(rawPayload[128:130], uint16(tokLen))
-		copy(rawPayload[130:], tok)
 
 		dispatchJob(reqID, rawPayload, ownedPool)
 	}
@@ -690,11 +727,11 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 
 		// 2. reqId >= 1, Mode A: Ultra-Fast 132-byte Tokenless Frame
 		if len(msg) == wsOrderModeALen {
-			handleTokenlessHeader(reqID, msg[4:wsOrderModeALen], pooledPtr)
+			handleTokenlessHeader(reqID, msg[4:wsOrderModeALen], nil, pooledPtr)
 			continue
 		}
 
-		// 3. reqId >= 1, Mode B: Self-Contained >= 134-byte Inline-Token Frame
+		// 3. reqId >= 1, Mode B (or Mode A + TLV extras when tokenLen == 0): Self-Contained >= 134-byte Frame
 		if len(msg) >= wsOrderModeBMinLen {
 			tokenLen := int(binary.LittleEndian.Uint16(msg[132:134]))
 			if len(msg) < wsOrderModeBMinLen+tokenLen {
@@ -710,25 +747,30 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 			}
 
 			if tokenLen == 0 {
-				handleTokenlessHeader(reqID, msg[4:wsOrderModeALen], pooledPtr)
+				var extras []byte
+				if len(msg) > wsOrderModeBMinLen {
+					extras = msg[wsOrderModeBMinLen:]
+				}
+				handleTokenlessHeader(reqID, msg[4:wsOrderModeALen], extras, pooledPtr)
 				continue
 			}
 
-			tokBytes := msg[134 : 134+tokenLen]
-			curConnTok, _ := connToken.Load().(string)
-			if len(curConnTok) != tokenLen || string(tokBytes) != curConnTok {
-				tok := string(tokBytes)
-				connToken.Store(tok)
-				c.setCachedOrderAuthToken(tok)
-			} else if c.getCachedOrderAuthToken() != curConnTok {
-				c.setCachedOrderAuthToken(curConnTok)
+			basePayloadLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + tokenLen
+			hdrFlags := binary.LittleEndian.Uint16(msg[8:10])
+			payloadEnd, extrasOK := resolveBinaryOrderPayloadEnd(msg[4:], basePayloadLen, hdrFlags)
+			if !extrasOK {
+				action := msg[5]
+				releaseWSFrameBuf(pooledPtr)
+				_ = writeWSErrorResp(reqID, rtx5tcp.BinaryOrderFastResp{
+					Action:    action,
+					Status:    rtx5tcp.BinaryOrderStatusBadRequest,
+					ErrorCode: "INVALID_BINARY_ORDER",
+					Message:   "invalid or truncated binary order extras trailer",
+				})
+				continue
 			}
 
-			// Preserve optional trailing TLV extras (`0x0400` BinOrderFlagHasExtras) past the JWT token.
-			rawPayload := msg[4:]
-			if len(rawPayload) < wsOrderModeBMinLen-4+tokenLen {
-				rawPayload = msg[4 : wsOrderModeBMinLen+tokenLen]
-			}
+			rawPayload := msg[4 : 4+payloadEnd]
 			if len(rawPayload) > rtx5tcp.RTOMaxPayloadBytes {
 				action := msg[5]
 				releaseWSFrameBuf(pooledPtr)
@@ -765,6 +807,16 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 					})
 				}
 				continue
+			}
+
+			tokBytes := msg[134 : 134+tokenLen]
+			curConnTok, _ := connToken.Load().(string)
+			if len(curConnTok) != tokenLen || string(tokBytes) != curConnTok {
+				tok := string(tokBytes)
+				connToken.Store(tok)
+				c.setCachedOrderAuthToken(tok)
+			} else if c.getCachedOrderAuthToken() != curConnTok {
+				c.setCachedOrderAuthToken(curConnTok)
 			}
 
 			normalizeBinaryOrderHeaderInPlace(rawPayload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)

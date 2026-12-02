@@ -636,6 +636,15 @@ function ThemedNavigatorShell() {
         {/* Interface Settings screen (Theme, Language, Haptics, Navigation layout). */}
         <Stack.Screen name='settings/interface' options={sidebarDetailScreenOptions} />
 
+        {/* Mobile Security & Biometric Lock settings screen. */}
+        <Stack.Screen name='settings/security' options={sidebarDetailScreenOptions} />
+
+        {/* Active trader subscriptions viewer screen. */}
+        <Stack.Screen name='settings/subscriptions' options={sidebarDetailScreenOptions} />
+
+        {/* Broker Mailbox screen. */}
+        <Stack.Screen name='mail' options={sidebarDetailScreenOptions} />
+
         {/* Terminal Journal log viewer screen showing account, trade, and connection events. */}
         <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
 

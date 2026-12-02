@@ -8,16 +8,37 @@
 //   `CandleStreamState`.
 // ============================================================================
 
-// Union of all canonical chart timeframe identifiers supported by the app.
+// Union of all canonical chart timeframe identifiers supported by the app (21 standard MT5/RTX5 timeframes).
 export type Timeframe =
   // 1-minute bars.
   | 'M1'
 
+  // 2-minute bars.
+  | 'M2'
+
+  // 3-minute bars.
+  | 'M3'
+
+  // 4-minute bars.
+  | 'M4'
+
   // 5-minute bars.
   | 'M5'
 
+  // 6-minute bars.
+  | 'M6'
+
+  // 10-minute bars.
+  | 'M10'
+
+  // 12-minute bars.
+  | 'M12'
+
   // 15-minute bars.
   | 'M15'
+
+  // 20-minute bars.
+  | 'M20'
 
   // 30-minute bars.
   | 'M30'
@@ -25,8 +46,23 @@ export type Timeframe =
   // 1-hour bars.
   | 'H1'
 
+  // 2-hour bars.
+  | 'H2'
+
+  // 3-hour bars.
+  | 'H3'
+
   // 4-hour bars.
   | 'H4'
+
+  // 6-hour bars.
+  | 'H6'
+
+  // 8-hour bars.
+  | 'H8'
+
+  // 12-hour bars.
+  | 'H12'
 
   // 1-day (UTC daily) bars.
   | 'D1'
@@ -34,7 +70,7 @@ export type Timeframe =
   // 1-week (Monday-anchored UTC weekly) bars.
   | 'W1'
 
-  // 1-month (1st-of-month UTC monthly) bars.
+  // 1-month (1st-of-month UTC monthly; alias MN1) bars.
   | 'MN';
 
 /**

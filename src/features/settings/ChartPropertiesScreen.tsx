@@ -44,7 +44,7 @@ import {
   safeRouterBack,
   scheduleBackNavigationAfterVisualFrame,
 } from '../../utils/navigation';
-import { CANDLE_HISTORY_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
+import { SUPPORTED_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { useLiveSymbolQuote } from '../../query/websocket';
 import { calculateQuoteSpreadPoints } from '../../utils/quoteSpread';
@@ -224,7 +224,7 @@ const ChartPropertiesTimeframePickerHost = React.memo(React.forwardRef<
     <ChartTimeframePickerOverlay
       controller={controller}
       activeTimeframe={activeTimeframe}
-      supportedTimeframes={CANDLE_HISTORY_TIMEFRAMES}
+      supportedTimeframes={SUPPORTED_TIMEFRAMES}
       accentColor={accentColor}
       isDark={isDark}
       textColor={textColor}

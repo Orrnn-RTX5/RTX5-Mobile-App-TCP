@@ -75,8 +75,8 @@ import { assertActivePendingProtectionAllowed } from '../sltpCapabilityGuard';
 // Creates a new random unique ID.
 import { createUuidV4 } from '../tradeIdempotency';
 
-// Computes the expiry time for DAY / GTD orders; and the type of the expiry mode (GTC, DAY or GTD).
-import { pendingExpiry, type PendingTimeInForce } from '../../domain/pendingOrders';
+// Computes the expiry time for DAY / GTD / SPECIFIED_DAY orders; and the type of the expiry mode.
+import { ORDER_TIME_SPECIFIED_DAY, pendingExpiry, type PendingTimeInForce } from '../../domain/pendingOrders';
 
 // The app's pending-orders store: replace the whole list, remove one order, add or update one
 // order, and read the store.
@@ -590,9 +590,12 @@ export const normalizePendingOrderDto = (
       : String(record.state_version),
     triggerPhase: typeof record.trigger_phase === 'string' ? record.trigger_phase : null,
 
-    // The expiry mode: DAY or GTD when the server says so, otherwise GTC.
-    timeInForce: ['DAY', 'GTD'].includes(String(record.time_in_force).toUpperCase())
-      ? String(record.time_in_force).toUpperCase() as PendingTimeInForce : 'GTC',
+    // The expiry mode: DAY, GTD, or SPECIFIED_DAY when the server says so, otherwise GTC.
+    timeInForce: ['DAY', 'GTD', 'SPECIFIED_DAY'].includes(String(record.time_in_force).toUpperCase())
+      ? String(record.time_in_force).toUpperCase() as PendingTimeInForce
+      : Number(record.time_type) === ORDER_TIME_SPECIFIED_DAY
+        ? 'SPECIFIED_DAY'
+        : 'GTC',
   });
 };
 
@@ -665,8 +668,8 @@ export const buildModifyPendingOrderRequestBody = (
 
   // A new expiry mode was given:
   if (input.time_in_force !== undefined) {
-    // only GTC, DAY and GTD are allowed...
-    if (!['GTC', 'DAY', 'GTD'].includes(input.time_in_force)) {
+    // GTC, DAY, GTD, and SPECIFIED_DAY are allowed...
+    if (!['GTC', 'DAY', 'GTD', 'SPECIFIED_DAY'].includes(input.time_in_force)) {
       throw createTradingApiError(400, { message: 'Invalid pending expiration mode.' });
     }
 
@@ -675,9 +678,12 @@ export const buildModifyPendingOrderRequestBody = (
     try { resolvedExpiry = pendingExpiry(input.time_in_force, input.expiry, nowUnixSeconds * 1000); }
     catch (error) { throw createTradingApiError(400, { message: (error as Error).message }); }
 
-    // ...only DAY is sent as a mode field; GTC and GTD are told apart by the expiry alone...
-    if (input.time_in_force === 'DAY') {
-      body.time_in_force = 'DAY';
+    // ...send DAY / SPECIFIED_DAY explicitly; GTC and GTD are told apart by the expiry alone...
+    if (input.time_in_force === 'DAY' || input.time_in_force === 'SPECIFIED_DAY') {
+      body.time_in_force = input.time_in_force;
+    }
+    if (input.time_in_force === 'SPECIFIED_DAY') {
+      body.time_type = ORDER_TIME_SPECIFIED_DAY;
     }
 
     // ...and send the expiry (null for GTC).

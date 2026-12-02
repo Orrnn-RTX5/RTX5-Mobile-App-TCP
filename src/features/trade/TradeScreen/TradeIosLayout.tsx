@@ -207,8 +207,8 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
   hasOpenPositions: boolean;
   T: ThemeColors;
   isDark: boolean;
-  activeSection: 'positions' | 'pending';
-  onSelectSection?: (section: 'positions' | 'pending') => void;
+  activeSection: 'positions' | 'pending' | 'exposure';
+  onSelectSection?: (section: 'positions' | 'pending' | 'exposure') => void;
   pendingOrdersCount: number;
   onBulkPress: () => void;
   bulkDisabled: boolean;
@@ -221,10 +221,13 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
   // "87,952.50%" from the shared formatter, without the % sign (the label already says "(%)").
   const marginLevelText = formatMarginLevel(safe(account.marginLevel), fmt.decimal).replace(/%$/, '');
 
+  const isPositionsSection = activeSection === 'positions';
   const isPendingSection = activeSection === 'pending';
+  const isExposureSection = activeSection === 'exposure';
 
-  // The "Orders" tab only shows when there is something behind it.
-  const showSectionTabs = Boolean(onSelectSection) && (pendingOrdersCount > 0 || isPendingSection);
+  // Always show Positions and Exposure tabs; include Orders tab when working orders exist.
+  const showOrdersTab = pendingOrdersCount > 0 || isPendingSection;
+  const showSectionTabs = Boolean(onSelectSection);
   const bandColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.05)';
 
   return (
@@ -252,27 +255,43 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
               latencyLabel="trade.section.positions"
               accessibilityRole="tab"
               accessibilityLabel={t('Positions')}
-              accessibilityState={{ selected: !isPendingSection }}
+              accessibilityState={{ selected: isPositionsSection }}
               onPress={() => onSelectSection('positions')}
               unstable_pressDelay={0}
               hitSlop={8}
             >
-              <Text style={[styles.bandTitle, { color: isPendingSection ? T.textMuted : T.text }]}>
+              <Text style={[styles.bandTitle, { color: isPositionsSection ? T.text : T.textMuted }]}>
                 {t('Positions')}
               </Text>
             </FastPressable>
 
+            {showOrdersTab ? (
+              <FastPressable
+                latencyLabel="trade.section.pending"
+                accessibilityRole="tab"
+                accessibilityLabel={t('Pending Orders')}
+                accessibilityState={{ selected: isPendingSection }}
+                onPress={() => onSelectSection('pending')}
+                unstable_pressDelay={0}
+                hitSlop={8}
+              >
+                <Text style={[styles.bandTitle, { color: isPendingSection ? T.text : T.textMuted }]}>
+                  {t('Orders')} {pendingOrdersCount}
+                </Text>
+              </FastPressable>
+            ) : null}
+
             <FastPressable
-              latencyLabel="trade.section.pending"
+              latencyLabel="trade.section.exposure"
               accessibilityRole="tab"
-              accessibilityLabel={t('Pending Orders')}
-              accessibilityState={{ selected: isPendingSection }}
-              onPress={() => onSelectSection('pending')}
+              accessibilityLabel={t('Exposure')}
+              accessibilityState={{ selected: isExposureSection }}
+              onPress={() => onSelectSection('exposure')}
               unstable_pressDelay={0}
               hitSlop={8}
             >
-              <Text style={[styles.bandTitle, { color: isPendingSection ? T.text : T.textMuted }]}>
-                {t('Orders')} {pendingOrdersCount}
+              <Text style={[styles.bandTitle, { color: isExposureSection ? T.text : T.textMuted }]}>
+                {t('Exposure')}
               </Text>
             </FastPressable>
           </View>

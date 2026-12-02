@@ -19,11 +19,12 @@ const readTradeSource = (name: string) => readFileSync(
   'utf8',
 );
 
-// Checks that all trade completion paths verify session provenance before refreshing cache roots and isolate unsupported Close By
+// Checks that all trade completion paths verify session provenance before refreshing cache roots
 test('trade completions invalidate only their captured broker/account/epoch namespace', () => {
   const files = [
     'OrderTicketScreen.tsx',
     'ClosePositionScreen.tsx',
+    'CloseByScreen.tsx',
     'BulkOperationScreen.tsx',
     'closePositionFlow.ts',
   ];
@@ -80,12 +81,5 @@ test('trade completions invalidate only their captured broker/account/epoch name
   assert.match(
     modifyCoordinatorSource,
     /reconciliationTimeoutMs: MODIFY_POSITION_RECONCILIATION_TIMEOUT_MS/,
-  );
-
-  const unsupportedCloseBy = readTradeSource('CloseByScreen.tsx');
-  assert.match(unsupportedCloseBy, /Close By is unavailable for this API contract/);
-  assert.doesNotMatch(
-    unsupportedCloseBy,
-    /captureActiveBrokerSession|invalidateSessionQueryRoots|positionsApi|beginOptimisticClose/,
   );
 });

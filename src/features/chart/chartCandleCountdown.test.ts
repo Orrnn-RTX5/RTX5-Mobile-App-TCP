@@ -274,8 +274,8 @@ test('countdown uses the selected M1 and M5 boundaries without an M1 fallback', 
   assert.equal(formatChartCandleCountdown(277), '04:37');
 });
 
-// An unknown timeframe (M2) gives no countdown and no close time. Showing an M1 countdown here
-// would be wrong and confusing.
+// Valid derived timeframe (M2) computes exact 2-minute countdown, while unknown timeframes (M7,
+// INVALID) give no countdown and no close time so they never silently fall back to M1.
 test('invalid timeframe is rejected instead of silently becoming M1', () => {
   const candleOpenTime = utcMs(2026, 6, 31, 10, 0) / 1000;
 
@@ -285,10 +285,29 @@ test('invalid timeframe is rejected instead of silently becoming M1', () => {
       timeframe: 'M2',
       nowMs: utcMs(2026, 6, 31, 10, 0, 23),
     }),
+    97,
+  );
+
+  assert.equal(
+    getChartCandleCountdownSeconds({
+      candleOpenTime,
+      timeframe: 'M7',
+      nowMs: utcMs(2026, 6, 31, 10, 0, 23),
+    }),
     null,
   );
 
-  assert.equal(resolveChartCandleCloseTimeMs(candleOpenTime, 'M2'), null);
+  assert.equal(
+    getChartCandleCountdownSeconds({
+      candleOpenTime,
+      timeframe: 'INVALID',
+      nowMs: utcMs(2026, 6, 31, 10, 0, 23),
+    }),
+    null,
+  );
+
+  assert.equal(resolveChartCandleCloseTimeMs(candleOpenTime, 'M7'), null);
+  assert.equal(resolveChartCandleCloseTimeMs(candleOpenTime, 'INVALID'), null);
 });
 
 // At the close time the countdown is zero. Two minutes later, with still no new candle, it stays

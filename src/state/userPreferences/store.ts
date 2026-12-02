@@ -475,11 +475,36 @@ const normalizeDrawingRecordsBySymbol = (value: unknown): PersistedChartDrawings
   );
 };
 
-// Asynchronously persists the entire per-symbol chart drawings map to its dedicated AsyncStorage key.
-function persistChartDrawingRecordsBySymbol(recordsBySymbol: PersistedChartDrawingsBySymbol): void {
-  void AsyncStorage.setItem(CHART_DRAWING_RECORDS_STORAGE_KEY, JSON.stringify(recordsBySymbol)).catch((error) => {
+// Coalesced timer for chart drawing disk writes so drag/move bursts write once.
+const CHART_DRAWING_PERSIST_DEBOUNCE_MS = 500;
+let pendingChartDrawingRecords: PersistedChartDrawingsBySymbol | null = null;
+let chartDrawingPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushPendingChartDrawingPersist(): Promise<void> {
+  if (chartDrawingPersistTimer !== null) {
+    clearTimeout(chartDrawingPersistTimer);
+    chartDrawingPersistTimer = null;
+  }
+  if (!pendingChartDrawingRecords) {
+    return Promise.resolve();
+  }
+  const recordsToWrite = pendingChartDrawingRecords;
+  pendingChartDrawingRecords = null;
+  return AsyncStorage.setItem(CHART_DRAWING_RECORDS_STORAGE_KEY, JSON.stringify(recordsToWrite)).catch((error) => {
     console.error('[UserPreferences] Failed to persist chart drawings', error);
   });
+}
+
+// Asynchronously persists the entire per-symbol chart drawings map to its dedicated AsyncStorage key.
+function persistChartDrawingRecordsBySymbol(recordsBySymbol: PersistedChartDrawingsBySymbol): void {
+  pendingChartDrawingRecords = recordsBySymbol;
+  if (chartDrawingPersistTimer !== null) {
+    clearTimeout(chartDrawingPersistTimer);
+  }
+  chartDrawingPersistTimer = setTimeout(() => {
+    void flushPendingChartDrawingPersist();
+  }, CHART_DRAWING_PERSIST_DEBOUNCE_MS);
+  (chartDrawingPersistTimer as { unref?: () => void }).unref?.();
 }
 
 // Reads and sanitizes the per-symbol chart drawings map from AsyncStorage, clearing corrupted data if parsing fails.
@@ -789,9 +814,9 @@ function flushPendingPreferenceWrites() {
   return lastOperation;
 }
 
-/** Waits until the current preference snapshot has reached AsyncStorage. */
+/** Waits until the current preference snapshot and any debounced chart drawings have reached AsyncStorage. */
 export const flushUserPreferencesPersistence = (): Promise<void> =>
-  flushPendingPreferenceWrites();
+  Promise.all([flushPendingPreferenceWrites(), flushPendingChartDrawingPersist()]).then(() => undefined);
 
 // Schedules `flushPendingPreferenceWrites` to run after the current UI animation frame (plus a 100 ms background timer).
 function schedulePreferenceWriteFlush() {
@@ -945,8 +970,11 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     chartOneClickPanelAtBottom: state.chartOneClickPanelAtBottom,
     chartVerticalScrollingLocked: state.chartVerticalScrollingLocked,
     chartAutoScaleEnabled: state.chartAutoScaleEnabled,
-    chartDrawings: state.chartDrawings,
-    chartDrawingRecordsBySymbol: state.chartDrawingRecordsBySymbol,
+    // Chart drawings are already stored in `CHART_DRAWING_RECORDS_STORAGE_KEY` and hydrated via
+    // `readChartDrawingRecordsBySymbol()` + `completeChartDrawingHydration()`. Avoid duplicating
+    // potentially multi-MB drawing arrays inside the main user-preferences JSON blob.
+    chartDrawings: [],
+    chartDrawingRecordsBySymbol: {},
     chartLockAll: state.chartLockAll,
     chartHideAll: state.chartHideAll,
     chartShowOnChart: state.chartShowOnChart,

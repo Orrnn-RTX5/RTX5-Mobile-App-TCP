@@ -123,8 +123,10 @@ export function pendingExpiry(
 ): number | null {
   if (timeInForce === 'GTC') return null;
   const expiry = timeInForce === 'DAY' ? endOfLocalDaySeconds(new Date(nowMs)) : value;
-  if (!Number.isSafeInteger(expiry) || Number(expiry) <= Math.floor(nowMs / 1000) || Number(expiry) >= 1e11) {
-    throw new Error('Expiration must be a future date and time in Unix seconds.');
+  const nowSec = Math.floor(nowMs / 1000);
+  const minFutureExpirySec = Math.floor(nowSec / 60) * 60 + 60;
+  if (!Number.isSafeInteger(expiry) || Number(expiry) < minFutureExpirySec || Number(expiry) >= 1e11) {
+    throw new Error('Expiration must be at least one minute in the future (Unix seconds).');
   }
 
   return Number(expiry);

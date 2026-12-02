@@ -519,9 +519,9 @@ function mapDealToRow(d: Deal): HistoryRow {
     };
   }
 
-  // A normal trade deal: buy or sell, and whether it opened ("in") or closed ("out") a position.
+  // A normal trade deal: buy or sell, and whether it opened ("in"), closed ("out"), or reversed ("in/out").
   const direction = d.action === 'deal_buy' ? 'buy' : 'sell';
-  const entry = d.entry === 'entry_in' ? 'in' : 'out';
+  const entry = d.entry === 'entry_in' ? 'in' : d.entry === 'entry_inout' ? 'in/out' : 'out';
   const timeStr = safeTimeStr(d.time);
 
   // Use symbol-aware decimal places: JPY pairs → 3 dp, all others → 5 dp
@@ -529,12 +529,12 @@ function mapDealToRow(d: Deal): HistoryRow {
   // Add up the costs of this deal.
   // Net profit includes swap, commission, and fee (all are real P&L costs).
   // entry_in deals (opening a position) typically have 0 profit but non-zero
-  // commission/fee — we show those as a cost by including them. entry_out
-  // deals close the position and realise the full P&L including all costs.
+  // commission/fee — we show those as a cost by including them. entry_out and
+  // entry_inout deals realize P&L on the closed exposure.
   const netCosts = (d.swap || 0) + (d.commission || 0) + (d.fee || 0);
 
-  // Only closing deals have a profit to show; it includes all costs. Opening deals show no profit.
-  const netProfit = d.entry === 'entry_out' ? d.profit + netCosts : null;
+  // Closing and netting-reversal deals realize profit; pure opening deals show no profit.
+  const netProfit = d.entry === 'entry_out' || d.entry === 'entry_inout' ? d.profit + netCosts : null;
   const identity = buildHistoryRowIdentity('hd', source, [d.symbol, d.action, d.entry, d.time, d.volume]);
 
   // Row text: "EURUSD buy,in" on top and "size at price" below.
@@ -1070,44 +1070,24 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     positionsRows: [],
   });
 
-  // The rows for the chosen tab, before sorting.
-  const baseData = useMemo<HistoryRow[]>(() => {
+  // Deduplicate all server history sources once per data update (not on every tab switch).
+  const mergedUniqueHistoryRows = useMemo<HistoryRow[]>(() => {
     const cache = mappedCacheRef.current;
 
-    // Order rows: rebuild only when the order list changed. The same idea is used for deals and
-    // closed positions below.
-    const getOrderRows = () => {
-      if (cache.ordersSrc !== orderHistory) {
-        cache.ordersSrc = orderHistory;
-        cache.ordersRows = orderHistory.map((row) => mapServerRecordToHistoryRow(row, 'order'));
-      }
+    if (cache.ordersSrc !== orderHistory) {
+      cache.ordersSrc = orderHistory;
+      cache.ordersRows = orderHistory.map((row) => mapServerRecordToHistoryRow(row, 'order'));
+    }
+    if (cache.dealsSrc !== dealHistory) {
+      cache.dealsSrc = dealHistory;
+      cache.dealsRows = dealHistory.map((row) => mapServerRecordToHistoryRow(row, 'deal'));
+    }
+    if (cache.positionsSrc !== positionHistory) {
+      cache.positionsSrc = positionHistory;
+      cache.positionsRows = positionHistory.map((row) => mapServerRecordToHistoryRow(row, 'closed-position'));
+    }
 
-      return cache.ordersRows;
-    };
-
-    // Deal rows, rebuilt only when the deal list changed.
-    const getDealRows = () => {
-      if (cache.dealsSrc !== dealHistory) {
-        cache.dealsSrc = dealHistory;
-        cache.dealsRows = dealHistory.map((row) => mapServerRecordToHistoryRow(row, 'deal'));
-      }
-
-      return cache.dealsRows;
-    };
-
-    // Closed-position rows, rebuilt only when the closed-position list changed.
-    const getPositionRows = () => {
-      if (cache.positionsSrc !== positionHistory) {
-        cache.positionsSrc = positionHistory;
-        cache.positionsRows = positionHistory.map((row) => mapServerRecordToHistoryRow(row, 'closed-position'));
-      }
-
-      return cache.positionsRows;
-    };
-
-    // One list per kind. A row is kept once, under the kind it actually is, so a closed position
-    // that arrived with the orders (or an order that arrived with the positions) cannot show on
-    // the wrong tab. Positions from the positions list win when the same row is in two lists.
+    // One list per kind. Positions from the positions list win when the same row is in two lists.
     const seenIds = new Set<string>();
     const rows: HistoryRow[] = [];
     const pushUnique = (row: HistoryRow) => {
@@ -1115,13 +1095,17 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       seenIds.add(row.id);
       rows.push(row);
     };
-    for (const row of getPositionRows()) pushUnique(row);
-    for (const row of getOrderRows()) pushUnique(row);
-    for (const row of getDealRows()) pushUnique(row);
+    for (const row of cache.positionsRows) pushUnique(row);
+    for (const row of cache.ordersRows) pushUnique(row);
+    for (const row of cache.dealsRows) pushUnique(row);
+    return rows;
+  }, [dealHistory, orderHistory, positionHistory]);
 
-    // Orders, Positions and Deals each show only that kind. "Deals & Orders" shows those two.
-    return selectHistoryRowsForTab(tab, rows);
-  }, [tab, dealHistory, orderHistory, positionHistory]);
+  // The rows for the chosen tab, before sorting.
+  const baseData = useMemo<HistoryRow[]>(
+    () => selectHistoryRowsForTab(tab, mergedUniqueHistoryRows),
+    [tab, mergedUniqueHistoryRows],
+  );
 
   // Give every row a stable list key before sorting, then sort in the chosen order.
   const keyedBaseData = useMemo(() => keyHistoryRows(baseData), [baseData]);
@@ -1312,7 +1296,6 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustsScrollIndicatorInsets={false}
             style={styles.iosStickyList}
-            key={tab}
             extraData={tab}
             data={data}
             keyExtractor={historyRowKey}
@@ -1362,7 +1345,6 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             }
             : undefined)}
           style={styles.list}
-          key={tab}
           extraData={tab}
           data={data}
           keyExtractor={historyRowKey}
@@ -2285,44 +2267,77 @@ function parseLine1(line1: string) {
   return { symbol, side, volume };
 }
 
+// Fast ASCII comparator avoiding expensive per-comparison ICU `localeCompare` on 5,000+ row sorts.
+function compareAscii(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Parses numeric ticket labels (e.g. "#1048576" or "1048576") for O(1) numeric sorting.
+function parseTicketSortKey(label: string): number {
+  const cleaned = label.startsWith('#') ? label.slice(1) : label;
+  if (!cleaned) return Number.NaN;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : Number.NaN;
+}
+
 // Returns the rows in the chosen order. The original list is not changed.
 function sortHistoryRows<Row extends HistoryRow>(rows: Row[], sortBy: SortBy) {
-  const sorted = [...rows];
-
   // "Default" keeps the order the server sent.
-  if (sortBy === 'Default') return sorted;
-  sorted.sort((a, b) => {
-    // Symbol: A to Z.
+  if (sortBy === 'Default') return [...rows];
+
+  // Schwartzian transform: extract each sort key once in O(N) instead of O(N log N)
+  // and compare with numeric/ASCII primitives (avoids ~60,000 ICU calls at 5,000 deals).
+  if (sortBy === 'Profit') {
+    return [...rows].sort(
+      (a, b) => (b.profit ?? Number.NEGATIVE_INFINITY) - (a.profit ?? Number.NEGATIVE_INFINITY),
+    );
+  }
+
+  if (sortBy === 'Volume') {
+    const decorated = rows.map((row) => ({
+      row,
+      key: Number(row.parsedVolume ?? parseLine1(row.line1).volume) || 0,
+    }));
+    decorated.sort((a, b) => b.key - a.key);
+    return decorated.map((d) => d.row);
+  }
+
+  if (sortBy === 'Ticket') {
+    const decorated = rows.map((row) => ({
+      row,
+      num: parseTicketSortKey(row.ticketLabel),
+      text: row.ticketLabel,
+    }));
+    decorated.sort((a, b) => {
+      if (!Number.isNaN(a.num) && !Number.isNaN(b.num) && a.num !== b.num) {
+        return a.num - b.num;
+      }
+      return compareAscii(a.text, b.text);
+    });
+    return decorated.map((d) => d.row);
+  }
+
+  const decorated = rows.map((row) => {
     if (sortBy === 'Symbol') {
-      return (a.parsedSymbol ?? parseLine1(a.line1).symbol).localeCompare(b.parsedSymbol ?? parseLine1(b.line1).symbol);
+      return { row, key: (row.parsedSymbol ?? parseLine1(row.line1).symbol).toUpperCase() };
     }
-
-    // Ticket: smallest number first ("numeric" makes 9 come before 10).
-    if (sortBy === 'Ticket') return a.ticketLabel.localeCompare(b.ticketLabel, undefined, { numeric: true });
-
-    // Type: buy before sell (alphabetical side).
     if (sortBy === 'Type') {
-      return (a.parsedSide ?? parseLine1(a.line1).side).localeCompare(b.parsedSide ?? parseLine1(b.line1).side);
+      return { row, key: (row.parsedSide ?? parseLine1(row.line1).side).toLowerCase() };
     }
-
-    // Volume: biggest size first.
-    if (sortBy === 'Volume') {
-      const av = Number(a.parsedVolume ?? parseLine1(a.line1).volume) || 0;
-      const bv = Number(b.parsedVolume ?? parseLine1(b.line1).volume) || 0;
-      return bv - av;
+    if (sortBy === 'Open Time') {
+      return { row, key: row.openTime ?? row.time };
     }
-
-    // Open time and close time: newest first. The time text sorts correctly as text.
-    if (sortBy === 'Open Time') return (b.openTime ?? b.time).localeCompare(a.openTime ?? a.time);
-    if (sortBy === 'Close Time') return (b.closeTime ?? b.time).localeCompare(a.closeTime ?? a.time);
-
-    // Profit: highest first; rows without profit go to the end.
-    if (sortBy === 'Profit') return (b.profit ?? Number.NEGATIVE_INFINITY) - (a.profit ?? Number.NEGATIVE_INFINITY);
-
-    return 0;
+    // Close Time
+    return { row, key: row.closeTime ?? row.time };
   });
 
-  return sorted;
+  if (sortBy === 'Open Time' || sortBy === 'Close Time') {
+    decorated.sort((a, b) => compareAscii(b.key, a.key));
+  } else {
+    decorated.sort((a, b) => compareAscii(a.key, b.key));
+  }
+
+  return decorated.map((d) => d.row);
 }
 
 /* ─── Static layout-only stylesheets ──────────────────────────────────────── */

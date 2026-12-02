@@ -115,12 +115,13 @@ let _cacheTimestamp = 0;
 // Single-flight promise shared by concurrent callers while a fetch is underway
 let _pendingEvents: Promise<EconomicEvent[]> | null = null;
 
-// Cache time-to-live: 10 minutes (avoids rate-limiting on the public feed)
-const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+// Cache time-to-live: 5 minutes (aligned with EconomicCalendarScreen 5-min foreground poll)
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 // Maps raw feed items into normalized `EconomicEvent` objects for the UI
 function mapRawToEvents(raw: RawCalendarEvent[]): EconomicEvent[] {
-  return raw.map((item, index) => {
+  const seenKeys = new Map<string, number>();
+  return raw.map((item) => {
     const impact = parseImpact(item.impact);
     const d = new Date(item.date);
     const hours = d.getUTCHours().toString().padStart(2, '0');
@@ -130,9 +131,14 @@ function mapRawToEvents(raw: RawCalendarEvent[]): EconomicEvent[] {
     const isHoliday = impact === 'holiday';
     const currency = item.country || '';
     const country = CURRENCY_TO_COUNTRY[currency] || currency;
+    // Deterministic identity from currency + timestamp + title (survives feed insertions/reorders)
+    const baseKey = `ec-${currency}-${d.getTime()}-${item.title.trim().toLowerCase()}`;
+    const dupCount = seenKeys.get(baseKey) ?? 0;
+    seenKeys.set(baseKey, dupCount + 1);
+    const stableId = dupCount === 0 ? baseKey : `${baseKey}#${dupCount}`;
 
     return {
-      id: `ec-${index}-${d.getTime()}`,
+      id: stableId,
       time: isHoliday ? '' : timeStr,
       currency,
       country,
@@ -151,17 +157,22 @@ function mapRawToEvents(raw: RawCalendarEvent[]): EconomicEvent[] {
 /**
  * Fetches real economic calendar data from FairEconomy feed.
  * Rejects on failure so callers can disclose unavailable or stale data.
- * Implements in-memory caching to avoid rate limits.
+ * Implements in-memory caching to avoid rate limits; pass `{ forceRefresh: true }`
+ * on user pull-to-refresh to bypass the TTL cache.
  */
-export async function fetchEconomicCalendarData(): Promise<EconomicEvent[]> {
-  // Return cache if still fresh
-  if (_cachedEvents && Date.now() - _cacheTimestamp < CACHE_TTL) {
+export async function fetchEconomicCalendarData(
+  options?: { forceRefresh?: boolean },
+): Promise<EconomicEvent[]> {
+  const forceRefresh = options?.forceRefresh === true;
+
+  // Return cache if still fresh and caller did not explicitly force a refresh
+  if (!forceRefresh && _cachedEvents && Date.now() - _cacheTimestamp < CACHE_TTL) {
     return _cachedEvents;
   }
 
   // The retained prewarm and a newly focused screen may request the same feed
   // together. Share parsing and network work as well as the completed cache.
-  if (_pendingEvents) return _pendingEvents;
+  if (!forceRefresh && _pendingEvents) return _pendingEvents;
   const pending = loadEconomicCalendarData();
   _pendingEvents = pending;
   try {

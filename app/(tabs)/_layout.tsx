@@ -1422,12 +1422,18 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
         {/* Headless helper that warms the Chart bundle and authenticated chart history right after Quotes paints. */}
         <ChartStartupModuleAndHistoryWarmup />
 
-        {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. Wrapped in BlurTargetView solely as the Android backdrop source for the Quotes-only translucent symbol sheet. */}
-        <BlurTargetView ref={quotesSymbolActionSheetBlurTargetRef} style={styles.root}>
+        {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. Wrapped in BlurTargetView strictly on Android (its only consumer for the Quotes symbol sheet). */}
+        {Platform.OS === 'android' ? (
+          <BlurTargetView ref={quotesSymbolActionSheetBlurTargetRef} style={styles.root}>
+            <ThemeModeRenderPriorityContext.Provider value="immediate">
+              <ThemedTabsChrome isChartTab={isChartTab} />
+            </ThemeModeRenderPriorityContext.Provider>
+          </BlurTargetView>
+        ) : (
           <ThemeModeRenderPriorityContext.Provider value="immediate">
             <ThemedTabsChrome isChartTab={isChartTab} />
           </ThemeModeRenderPriorityContext.Provider>
-        </BlurTargetView>
+        )}
 
         {/* Give background retained overlay hosts deferred ('retained') theme priority so they don't block theme switches. */}
         <ThemeModeRenderPriorityContext.Provider value="retained">

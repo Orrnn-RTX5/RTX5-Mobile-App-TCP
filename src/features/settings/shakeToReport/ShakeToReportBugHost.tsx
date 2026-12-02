@@ -32,11 +32,12 @@ import { createReanimatedShakeSensorBridge } from './reanimatedShakeSensorBridge
 import { ReanimatedShakeMotionSensor } from './ReanimatedShakeMotionSensor';
 
 async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise<ShakeSensor> {
-  // On iOS, prefer expo-sensors' native Accelerometer (which delivers CoreMotion
-  // updates on a dedicated background OperationQueue instead of Reanimated's
-  // `[NSOperationQueue mainQueue]` + `WorkletRuntime::runtimeMutex_` 20Hz loop).
-  // Fall back cleanly to Reanimated on older binaries that lack expo-sensors.
-  if (Platform.OS === 'ios') {
+  // Prefer expo-sensors' native Accelerometer on BOTH Android and iOS:
+  // - iOS: delivers CoreMotion updates on a background OperationQueue (off main thread).
+  // - Android: SensorProxy natively unregisters SensorManager in Activity.onPause() and
+  //   avoids Reanimated's 20Hz Main-UI-Thread SensorEventListener + WindowManager Binder IPC.
+  // Fall back cleanly to Reanimated only on older binaries that lack expo-sensors.
+  if (Platform.OS === 'ios' || Platform.OS === 'android') {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const expoSensors = require('expo-sensors') as { Accelerometer?: ShakeSensor };
@@ -59,12 +60,12 @@ async function loadPlatformShakeSensor(reanimatedFallback: ShakeSensor): Promise
 
 // Global host mounted near the app root that listens for phone shakes and opens the Bug Report overlay.
 export function ShakeToReportBugHost() {
-  const T = useTheme();
+  const [visible, setVisible] = useState(false);
+  const T = useTheme({ active: visible });
   const pathname = usePathname();
   const pathnameRef = useRef(pathname);
   pathnameRef.current = pathname;
   const openRef = useRef(false);
-  const [visible, setVisible] = useState(false);
 
   // Create one sensor bridge instance and track its active generation so hardware polling stops in background.
   const sensorBridge = useMemo(createReanimatedShakeSensorBridge, []);

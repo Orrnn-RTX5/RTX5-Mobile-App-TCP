@@ -88,6 +88,25 @@ import {
 } from './historyFetching';
 import { splitRestHistoryCandles, getConfiguredCandlePriceBasis } from '../../core/candleProvenance';
 
+// Resolve platform once at module load instead of calling `require('react-native')`
+// on every 16ms candle flush tick.
+const isIosRuntime: boolean = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('react-native')?.Platform?.OS === 'ios';
+  } catch {
+    return false;
+  }
+})();
+
+type LastCommittedSeriesMeta = {
+  historyCandles: unknown;
+  historyLastTime: number | null;
+  renderHistoryLimit: number;
+};
+
+const lastCommittedSeriesMeta = new WeakMap<StreamEntry, LastCommittedSeriesMeta>();
+
 // Multiplier widening the `from..to` time window requested during left-scroll
 // pagination so weekend/session gaps don't cause repeated empty pages.
 const getHistoryPageLookbackMultiplier = (timeframe: Timeframe): number => {
@@ -259,15 +278,11 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     }
 
     const requestToTime = Math.max(1, pageToTime - 1);
-    const timeframeSeconds = getTimeframeSeconds(entry.timeframe);
-    const lookbackSeconds =
-      PAGINATED_HISTORY_LIMIT * timeframeSeconds * getHistoryPageLookbackMultiplier(entry.timeframe);
-    const fromTime = Math.max(1, pageToTime - lookbackSeconds);
-    if (fromTime >= requestToTime) {
-      return;
-    }
-
-    runLoadHistory(this, entry, PAGINATED_HISTORY_LIMIT, { to: requestToTime, from: fromTime });
+    // Omit `from` on backward pagination: `history-backend/handlers/candles.go` runs
+    // `ORDER BY time ASC LIMIT 500` whenever BOTH `from` and `to` are sent (creating a
+    // ~2,500-bar gap and triggering 400/503 archive caps on H4/D1/MN). Sending ONLY `to`
+    // keeps `latestWindow = true` and returns the contiguous 500 bars right before `to`.
+    runLoadHistory(this, entry, PAGINATED_HISTORY_LIMIT, { to: requestToTime });
   }
 
   /** Proactively fetches and caches REST history in the background before a user explicitly opens the chart. */
@@ -596,6 +611,67 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       Math.max(INITIAL_HISTORY_LIMIT, entry.renderHistoryLimit || INITIAL_HISTORY_LIMIT),
     );
 
+    // O(1) tail-only fast path for 60Hz live forming-candle ticks: when history has
+    // not changed and only the existing newest forming bar mutated, sanitize & update
+    // ONLY the tail bar instead of re-merging, sanitizing, mapping, and comparing
+    // 4,000+ historical candles every 16ms.
+    const prevMeta = lastCommittedSeriesMeta.get(entry);
+    const previousCandles = entry.candles;
+    if (
+      prevMeta &&
+      previousCandles.length > 0 &&
+      liveCandles.length === 1 &&
+      prevMeta.historyCandles === entry.historyCandles &&
+      prevMeta.historyLastTime === entry.historyLastTime &&
+      prevMeta.renderHistoryLimit === renderHistoryLimit
+    ) {
+      const liveTail = liveCandles[0];
+      const prevTail = previousCandles[previousCandles.length - 1];
+      if (liveTail.time === prevTail.time) {
+        const safeTailArr = sanitizeCandlesForChart([liveTail], { timeframe: entry.timeframe });
+        if (safeTailArr.length === 1) {
+          const nextTailParam = toCandleParams(safeTailArr)[0];
+          const previousLoading = entry.loading;
+          const previousLiveConnected = entry.isLiveConnected;
+          entry.loading = entry.historyLoading || entry.historyPageLoading;
+          entry.isLiveConnected = true;
+          entry.lastUpdateTime = Date.now();
+
+          const tailUnchanged =
+            prevTail.time === nextTailParam.time &&
+            prevTail.open === nextTailParam.open &&
+            prevTail.high === nextTailParam.high &&
+            prevTail.low === nextTailParam.low &&
+            prevTail.close === nextTailParam.close &&
+            prevTail.volume === nextTailParam.volume &&
+            prevTail.tickVolume === nextTailParam.tickVolume &&
+            prevTail.realVolume === nextTailParam.realVolume &&
+            prevTail.source === nextTailParam.source &&
+            prevTail.closed === nextTailParam.closed;
+
+          if (tailUnchanged) {
+            if (entry.loading !== previousLoading || entry.isLiveConnected !== previousLiveConnected) {
+              this.notify(entry);
+            }
+            return;
+          }
+
+          const nextFrozen = previousCandles.slice();
+          nextFrozen[nextFrozen.length - 1] = Object.freeze({ ...nextTailParam });
+          const frozenSeries = Object.freeze(nextFrozen) as unknown as CandleParams[];
+          entry.candles = frozenSeries;
+          markCandlesPreSanitized(frozenSeries as unknown as typeof safeTailArr);
+          candleMemoryCache.setSanitized(
+            entry.symbol,
+            entry.timeframe,
+            frozenSeries as unknown as typeof safeTailArr,
+          );
+          this.notify(entry);
+          return;
+        }
+      }
+    }
+
     const nextCandles = buildFreshHistoryLiveCandleSeries(
       entry.historyCandles,
       liveCandles,
@@ -631,18 +707,13 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     markCandlesPreSanitized(safeNextCandles);
     candleMemoryCache.set(entry.symbol, entry.timeframe, safeNextCandles);
 
+    lastCommittedSeriesMeta.set(entry, {
+      historyCandles: entry.historyCandles,
+      historyLastTime: entry.historyLastTime,
+      renderHistoryLimit,
+    });
+
     if (isSameSeries(entry.candles, nextParams)) {
-      // Revisiting a symbol re-seeds this entry from candleMemoryCache, so the
-      // REST refresh that follows can return history identical to the seed. The
-      // series then never changes — but the loading and connectivity flags just
-      // did, and both are part of the store snapshot key. Returning without a
-      // notification strands `loading: false` inside the engine while React keeps
-      // rendering the spinner, which is why a revisited symbol could load forever
-      // until the app was restarted. On a busy symbol the next live tick changed
-      // the series and masked it; on a quiet one nothing ever did.
-      // Notify only on an observable change, so redundant commits from live
-      // flushes still cost nothing. (`error` is owned by the history callers, not
-      // by commit(), and that failure path already notifies explicitly.)
       if (
         entry.loading !== previousLoading
         || entry.isLiveConnected !== previousLiveConnected
@@ -653,10 +724,9 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
       return;
     }
 
-    // Reuse already-frozen historical prefix objects across 60Hz live tick commits
+    // Reuse already-frozen historical prefix objects across live tick commits
     // so only changed tail candle(s) are cloned and frozen instead of allocating
-    // 2,500+ fresh objects on every 16ms tick.
-    const previousCandles = entry.candles;
+    // 2,500+ fresh objects on every commit.
     const frozen = new Array<CandleParams>(nextParams.length);
     for (let i = 0; i < nextParams.length; i += 1) {
       const nextBar = nextParams[i];
@@ -1007,14 +1077,6 @@ export class LiveCandleStreamManager implements HistoryFetchManagerBridge {
     // whichever callback wins cancels the other and clears both handles.
     // On iOS ProMotion (120Hz), avoid racing 8.33ms rAF ticks by letting the
     // 16ms FLUSH_INTERVAL_MS timer pace candle merges at <=60Hz.
-    let isIosRuntime = false;
-    try {
-      // Lazy optional lookup keeps standalone Node/tsx unit tests React-Native-free.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      isIosRuntime = require('react-native')?.Platform?.OS === 'ios';
-    } catch {
-      isIosRuntime = false;
-    }
     entry.flushTimer = setTimeout(flushPendingEvents, FLUSH_INTERVAL_MS);
     if (!isIosRuntime && typeof globalThis.requestAnimationFrame === 'function') {
       try {

@@ -193,7 +193,18 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     mode: logMode,
     type: logType,
     filter: search,
+    timeRangeHours: timeRange,
   });
+
+  // Periodic cutoff tick (every 30s while focused + rolling timeRange active) so
+  // `2h` / `Today` windows age out rows cleanly even if server rows are unchanged.
+  const [rollingNowMs, setRollingNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isScreenFocused || timeRange <= 0) return undefined;
+    setRollingNowMs(Date.now());
+    const timer = setInterval(() => setRollingNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [isScreenFocused, timeRange]);
 
   // The retained sidebar host keeps this component mounted while hidden.
   // Reset on blur so the next visit starts from the web-terminal defaults
@@ -239,8 +250,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     mode: logMode,
     search,
     responseMatchesRequest: journal.responseMatchesRequest,
-    nowMs: Date.now(),
-  })), [journal.responseMatchesRequest, logMode, logType, reconciledLogs, search, timeRange]);
+    nowMs: timeRange > 0 ? rollingNowMs : Date.now(),
+  })), [journal.responseMatchesRequest, logMode, logType, reconciledLogs, rollingNowMs, search, timeRange]);
 
   // Compute the headline "Last trade latency" readout, keeping the most recent value across refreshes.
   const latestTradeLatencyInfo = useMemo(() => {

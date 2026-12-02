@@ -118,17 +118,16 @@ export const ChartSettingsHost = memo(function ChartSettingsHost() {
         style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
         testID="chart-settings-host-layer"
       >
-        {/* Build the settings screen only while the panel is open, so it does no work while closed.
-            "hosted" tells the screen it lives in this layer, and its back arrow calls closeHost. */}
-        <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
-          {active ? (
+        {/* Build the settings screen and iOS slide layer only while open, avoiding idle SharedValues/GestureDetectors. */}
+        {active ? (
+          <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
             <ChartSettingsScreen
               hosted
               hostedActive
               onHostedBack={closeHost}
             />
-          ) : null}
-        </IosRetainedSlideLayer>
+          </IosRetainedSlideLayer>
+        ) : null}
       </View>
     </View>
   );

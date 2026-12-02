@@ -843,6 +843,47 @@ function BrokerAvatar({
   );
 }
 
+// Cap concurrent broker directory health probes to 4 so opening the Brokers
+// screen with 30+ brokers doesn't flood 2G/3G cellular connections with TLS storms.
+const MAX_CONCURRENT_BROKER_HEALTH_PROBES = 4;
+let activeBrokerHealthProbeCount = 0;
+const brokerHealthProbeQueue: Array<() => void> = [];
+
+async function runBoundedBrokerHealthProbe(
+  feedStatusUrl: string,
+  signal: AbortSignal,
+): Promise<BrokerDirectoryHealthResult> {
+  if (signal.aborted) {
+    return probeBrokerDirectoryHealth(feedStatusUrl, signal);
+  }
+  if (activeBrokerHealthProbeCount >= MAX_CONCURRENT_BROKER_HEALTH_PROBES) {
+    await new Promise<void>((resolve) => {
+      const onAbort = () => {
+        const idx = brokerHealthProbeQueue.indexOf(wake);
+        if (idx >= 0) brokerHealthProbeQueue.splice(idx, 1);
+        resolve();
+      };
+      const wake = () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      brokerHealthProbeQueue.push(wake);
+    });
+  }
+  if (signal.aborted) {
+    return probeBrokerDirectoryHealth(feedStatusUrl, signal);
+  }
+  activeBrokerHealthProbeCount += 1;
+  try {
+    return await probeBrokerDirectoryHealth(feedStatusUrl, signal);
+  } finally {
+    activeBrokerHealthProbeCount = Math.max(0, activeBrokerHealthProbeCount - 1);
+    const next = brokerHealthProbeQueue.shift();
+    next?.();
+  }
+}
+
 // Periodically polls a broker's /ws/feed/status endpoint while the screen is
 // focused and renders a colored dot + status label (e.g., "Market data available").
 function BrokerDirectoryHealthBadge({
@@ -903,7 +944,7 @@ function BrokerDirectoryHealthBadge({
       if (stopped) return;
       const activeController = new AbortController();
       controller = activeController;
-      const result = await probeBrokerDirectoryHealth(
+      const result = await runBoundedBrokerHealthProbe(
         broker.feedStatusUrl,
         activeController.signal,
       );

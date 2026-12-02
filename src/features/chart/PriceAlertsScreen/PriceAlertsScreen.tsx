@@ -290,9 +290,14 @@ export function PriceAlertsScreen({
           setMessage('');
         },
 
-        // Failed: show an error under the form.
-        onError: () => {
-          setFormError('Failed to create alert. Please try again.');
+        // Failed: show an investor-read-only or generic error under the form.
+        onError: (err: unknown) => {
+          const rec = (err as { response?: { status?: number; data?: { error?: string; message?: string } } })?.response;
+          if (rec?.status === 403 || rec?.data?.error === 'INVESTOR_READ_ONLY') {
+            setFormError(t('Investor sessions are read-only and cannot modify price alerts.'));
+          } else {
+            setFormError(rec?.data?.message || 'Failed to create alert. Please try again.');
+          }
         },
 
         // Done either way: allow the next create.
@@ -319,9 +324,14 @@ export function PriceAlertsScreen({
 
     // Ask the server to delete it.
     deleteAlert(id, {
-      // Failed: show the error above the list.
-      onError: () => {
-        setDeleteError('Failed to delete alert. Please try again.');
+      // Failed: show an investor-read-only or generic error above the list.
+      onError: (err: unknown) => {
+        const rec = (err as { response?: { status?: number; data?: { error?: string; message?: string } } })?.response;
+        if (rec?.status === 403 || rec?.data?.error === 'INVESTOR_READ_ONLY') {
+          setDeleteError(t('Investor sessions are read-only and cannot modify price alerts.'));
+        } else {
+          setDeleteError(rec?.data?.message || 'Failed to delete alert. Please try again.');
+        }
       },
 
       // Done either way: remove the "deleting" mark.
@@ -455,34 +465,42 @@ export function PriceAlertsScreen({
             {/* Condition: two buttons, Above and Below. The chosen one is filled (buy color for
                 Above, sell color for Below) with white text. */}
 
-            {/* Condition toggle */}
+            {/* Condition toggle (`above`, `below`, and `cross` supported by backend `/api/v2/alerts`) */}
             <View style={styles.fieldRow}>
               <Text style={[styles.fieldLabel, { color: T.textMuted }]}>{t('Condition')}</Text>
               <View style={styles.conditionToggle}>
                 {/* One button for each condition. */}
-                {(['above', 'below'] as AlertCondition[]).map((c) => (
-                  <Pressable
-                    key={c}
-                    style={[
-                      styles.conditionPill,
-                      condition === c && {
-                        backgroundColor: c === 'above' ? T.trading.buy.primary : T.trading.sell.primary,
-                        borderColor: c === 'above' ? T.trading.buy.primary : T.trading.sell.primary,
-                      },
-                    ]}
+                {(['above', 'below', 'cross'] as AlertCondition[]).map((c) => {
+                  const activeColor =
+                    c === 'above'
+                      ? T.trading.buy.primary
+                      : c === 'below'
+                        ? T.trading.sell.primary
+                        : T.accent;
+                  return (
+                    <Pressable
+                      key={c}
+                      style={[
+                        styles.conditionPill,
+                        condition === c && {
+                          backgroundColor: activeColor,
+                          borderColor: activeColor,
+                        },
+                      ]}
 
-                    // Tapping a button chooses that condition.
-                    onPress={() => setCondition(c)}
-                  >
-                    {/* Button text with an up or down arrow; white on the chosen button. */}
-                    <Text style={[
-                      styles.conditionPillText,
-                      { color: condition === c ? '#FFFFFF' : T.textMuted },
-                    ]}>
-                      {c === 'above' ? `▲ ${t('Above')}` : `▼ ${t('Below')}`}
-                    </Text>
-                  </Pressable>
-                ))}
+                      // Tapping a button chooses that condition.
+                      onPress={() => setCondition(c)}
+                    >
+                      {/* Button text with directional symbol; white on the chosen button. */}
+                      <Text style={[
+                        styles.conditionPillText,
+                        { color: condition === c ? '#FFFFFF' : T.textMuted },
+                      ]}>
+                        {c === 'above' ? `▲ ${t('Above')}` : c === 'below' ? `▼ ${t('Below')}` : `⇅ ${t('Cross')}`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             </View>
             <View style={styles.separator} />

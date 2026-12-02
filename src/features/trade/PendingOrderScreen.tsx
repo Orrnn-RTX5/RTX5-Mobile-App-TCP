@@ -573,13 +573,13 @@ export function PendingOrderScreen() {
             return (
               <FastPressable
                 key={tab.key}
-                disabled={busy || investorReadOnly}
-                onPress={() => setSelectedType(tab.key)}
+                disabled
                 style={[
                   styles.orderTypeTab,
                   {
                     borderColor: active ? activeBorder : borderColor,
                     backgroundColor: active ? activeBg : panelColor,
+                    opacity: active ? 1 : 0.45,
                   },
                 ]}
               >
@@ -598,20 +598,18 @@ export function PendingOrderScreen() {
           })}
         </ScrollView>
 
-        {/* Spaced Volume, Slider & Account Telemetry Cards */}
+        {/* Volume is immutable on existing pending orders (`PUT /orders/pending/{ticket}` rejects type/volume edits). */}
         <View style={{ gap: 8 }}>
           <View style={[styles.volumeContainer, { backgroundColor: panelColor, borderColor: borderColor, minHeight: 46 }]}>
             <View style={[styles.volumeTopRow, { minHeight: 46 }]}>
               <View style={styles.volumeLeftSide}>
                 <Text style={[styles.volumeLabel, { color: textMuted }]}>Volume</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor }]}>
+                  <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor, opacity: 0.7 }]}>
                     <FastPressable
-                      disabled={busy || investorReadOnly}
-                      onPressIn={() => startVolumeHold(-1)}
-                      onPressOut={stopVolumeHold}
+                      disabled
                       accessibilityLabel="Decrease Volume"
-                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor }]}
+                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor, opacity: 0.45 }]}
                     >
                       <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
                     </FastPressable>
@@ -621,11 +619,9 @@ export function PendingOrderScreen() {
                       </Text>
                     </View>
                     <FastPressable
-                      disabled={busy || investorReadOnly}
-                      onPressIn={() => startVolumeHold(1)}
-                      onPressOut={stopVolumeHold}
+                      disabled
                       accessibilityLabel="Increase Volume"
-                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor }]}
+                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor, opacity: 0.45 }]}
                     >
                       <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
                     </FastPressable>
@@ -650,7 +646,7 @@ export function PendingOrderScreen() {
             </View>
           </View>
 
-          {/* Interactive drag slider for quickly dialing lot volume between 0.01 and 1.00 lots. */}
+          {/* Read-only volume bar on existing pending orders (broker forbids changing volume after placement). */}
           <View
             style={{
               height: 36,
@@ -660,14 +656,15 @@ export function PendingOrderScreen() {
               backgroundColor: panelColor,
               justifyContent: 'center',
               paddingHorizontal: 14,
+              opacity: 0.5,
             }}
             onLayout={event => {
               const nextWidth = event.nativeEvent.layout.width;
               sliderWidthRef.current = nextWidth;
               setSliderTrackWidth(nextWidth);
             }}
-            onStartShouldSetResponder={() => !(busy || investorReadOnly)}
-            onMoveShouldSetResponder={() => !(busy || investorReadOnly)}
+            onStartShouldSetResponder={() => false}
+            onMoveShouldSetResponder={() => false}
             onResponderTerminationRequest={() => false}
             onResponderGrant={event => {
               setSliderDragging(true);

@@ -54,11 +54,11 @@ const LOCAL_BRIDGE_PLACEHOLDER_LOGO_PATHS = new Set([
   '/assets/logo.png',
 ]);
 
-// Cache TTLs for fetched Super Admin logo inspection (short 5s TTL so Super Admin
-// logo updates propagate rapidly while avoiding duplicate fetches within a burst).
-const SUPER_ADMIN_LOGO_SUCCESS_TTL_MS = 5 * 1000;
-const SUPER_ADMIN_LOGO_MISSING_TTL_MS = 5 * 1000;
-const SUPER_ADMIN_LOGO_FETCH_TIMEOUT_MS = 3_500;
+// Cache TTLs for fetched Super Admin logo inspection (10-minute success TTL +
+// 10s low-internet timeout prevents re-downloading megabytes of PNGs on 2G/3G).
+const SUPER_ADMIN_LOGO_SUCCESS_TTL_MS = 10 * 60 * 1000;
+const SUPER_ADMIN_LOGO_MISSING_TTL_MS = 60 * 1000;
+const SUPER_ADMIN_LOGO_FETCH_TIMEOUT_MS = 10_000;
 
 type CachedLogoResolution = {
   uri: string;
@@ -542,7 +542,8 @@ export async function resolveRenderableSuperAdminLogoUri(
     return cached.uri;
   }
 
-  const pending = inFlightLogoResolutions.get(cleanUrl);
+  const inFlightKey = `${cleanUrl}::${forceRefresh ? '1' : '0'}`;
+  const pending = inFlightLogoResolutions.get(inFlightKey);
   if (pending) {
     return pending;
   }
@@ -562,12 +563,16 @@ export async function resolveRenderableSuperAdminLogoUri(
     try {
       const response = await fetch(fetchUrl, {
         method: 'GET',
-        cache: 'no-store',
-        headers: {
-          accept: 'image/png,image/webp,image/jpeg,image/*,*/*;q=0.8',
-          'cache-control': 'no-cache, no-store, max-age=0',
-          pragma: 'no-cache',
-        },
+        ...(forceRefresh ? { cache: 'no-store' as const } : {}),
+        headers: forceRefresh
+          ? {
+            accept: 'image/png,image/webp,image/jpeg,image/*,*/*;q=0.8',
+            'cache-control': 'no-cache, no-store, max-age=0',
+            pragma: 'no-cache',
+          }
+          : {
+            accept: 'image/png,image/webp,image/jpeg,image/*,*/*;q=0.8',
+          },
         ...(controller ? { signal: controller.signal } : {}),
       });
 
@@ -633,11 +638,11 @@ export async function resolveRenderableSuperAdminLogoUri(
       return cached?.uri || cleanUrl;
     } finally {
       if (timer !== null) clearTimeout(timer);
-      inFlightLogoResolutions.delete(cleanUrl);
+      inFlightLogoResolutions.delete(inFlightKey);
     }
   })();
 
-  inFlightLogoResolutions.set(cleanUrl, request);
+  inFlightLogoResolutions.set(inFlightKey, request);
   return request;
 }
 

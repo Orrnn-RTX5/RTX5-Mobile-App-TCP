@@ -51,9 +51,10 @@ export const BUG_REPORT_MAX_REQUEST_BYTES = 25_165_824;
 export const BUG_REPORT_ACCEPTED_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'text/plain'] as const;
 
 // Maximum UTF-8 byte lengths for text fields and diagnostic context attributes
+// (`connection_state` capped at 32 bytes to match SuperAdmin `bug_reports_ingest.go:262`)
 export const BUG_REPORT_TEXT_BOUNDS = {
   title: 200, description: 8000, expected_behavior: 2000, actual_behavior: 2000,
-  route: 200, page: 120, connection_state: 120, app_version: 64, os: 64, browser: 64,
+  route: 200, page: 120, connection_state: 32, app_version: 64, os: 64, browser: 64,
   timezone: 64, screen_resolution: 32, locale: 32, symbol: 32, timeframe: 16,
 } as const;
 
@@ -286,7 +287,9 @@ function httpError(status: number, data: Record<string, unknown>): BugReportErro
   if (status === 401) return new BugReportError('unauthorized', 'Your session has expired. Sign in again. Your draft is saved.', status);
   if (status === 403) return new BugReportError('read-only', data.error === 'INVESTOR_READ_ONLY' ? 'Investor sessions are read-only and cannot submit reports.' : 'This session cannot submit reports.', status);
   if (status === 503 && data.error === 'BUG_REPORTS_DISABLED') return new BugReportError('disabled', 'Bug reporting is unavailable for this broker.', status);
-  if (status === 413) return new BugReportError('validation', 'The submission exceeds upload limits. Remove an attachment.', status);
+  if (status === 413 || (status === 400 && /too\s+large|exceeds?.*(?:limit|size)|max\s+bytes/i.test(message))) {
+    return new BugReportError('validation', 'The submission exceeds upload limits. Remove an attachment.', status);
+  }
   if (status === 400 || status === 422 || status === 415) return new BugReportError('validation', message || 'The report or an attachment was rejected.', status);
   if (status === 502) return new BugReportError('server', 'The support service could not be reached.', status);
   if (status === 408 || status === 504 || status >= 500) return new BugReportError('uncertain', uncertainMessage, status);

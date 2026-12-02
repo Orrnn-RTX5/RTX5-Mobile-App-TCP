@@ -396,8 +396,9 @@ export const accountMetricsUnavailable = (
       return true;
     }
 
-    // Reject timestamps more than 5 seconds in the future.
-    if (parsedMs > nowMs + 5000) {
+    // Reject timestamps grossly in the future (>30s ahead) while tolerating typical
+    // mobile device clock drift (5-30s behind server UTC) so live metrics are never wiped.
+    if (parsedMs > nowMs + 30_000) {
       return true;
     }
 

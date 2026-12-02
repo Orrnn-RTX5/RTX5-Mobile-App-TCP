@@ -96,7 +96,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { ActivityIndicator, Alert, AppState, type AppStateStatus, Dimensions, Keyboard, PanResponder, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 
 // Calendar for picking a date, gestures, and Reanimated (animations that run on the UI thread).
-import { Calendar } from 'react-native-calendars';
+import { LightweightCalendar as Calendar } from '../../ui/components/LightweightCalendar';
 import { Gesture } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -659,11 +659,14 @@ function getChartWebViewPayload() {
   if (!cachedChartWebViewPayload) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { CH_HTML } = require('./rendering/ChartWebViewHtml') as typeof import('./rendering/ChartWebViewHtml');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { compactWebViewHtml } = require('./rendering/compactWebViewHtml') as typeof import('./rendering/compactWebViewHtml');
+    const html = compactWebViewHtml(CH_HTML);
     cachedChartWebViewPayload = {
-      source: { html: CH_HTML, baseUrl: 'about:blank' },
+      source: { html, baseUrl: 'about:blank' },
       devSourceKey: getDevRefreshKey(
         'chart-native-webview',
-        typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(CH_HTML) : '',
+        typeof __DEV__ !== 'undefined' && __DEV__ ? hashDevRefreshSource(html) : '',
       ),
     };
   }
@@ -1911,8 +1914,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // live-price painting; this shared subscription adds only the Quotes-owned
   // daily reference fields that a price-only tick is allowed to omit.
   const areaQuoteDirectionActive = chartRuntimeActive && chartVisualType === 'area';
+  const chartAreaDirectionSymbols = useMemo(() => [chartSymbol], [chartSymbol]);
   useWatchlistLiveQuotes(
-    [chartSymbol],
+    chartAreaDirectionSymbols,
     areaQuoteDirectionActive,
     { restFallbackActive: areaQuoteDirectionActive },
   );
@@ -12081,6 +12085,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       axisPressedMouseMove: { time: true, price: false },
     },
 
+    // Exit Lightweight Charts' hidden built-in tracking mode on touch end (0 = OnTouchEnd)
+    // so a >240ms vertical pan can never trap subsequent horizontal swipes.
+    trackingMode: {
+      exitMode: 0,
+    },
+
     // Price axis (right side).
     rightPriceScale: {
       visible: true,
@@ -12587,8 +12597,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   useEffect(() => {
     if (isPublicDemoMarket) return undefined;
     const resumeHistoryRefresh = createChartResumeHistoryRefresh({
-      waitForFirstLiveTick: (onTick) => quotesWsService.subscribeToSymbol(chartSymbol, onTick),
-      refreshHistory: () => liveCandlesEngine.refreshHistoryForContext(chartSymbol, chartTimeframe),
+      waitForFirstLiveTick: (onTick) => {
+        // Avoid subscribing and running hidden candle history refreshes when
+        // resuming onto Quotes/Trade/History while the Chart tab is unfocused.
+        if (!isScreenFocusedRef.current) {
+          return () => {};
+        }
+        return quotesWsService.subscribeToSymbol(chartSymbol, onTick);
+      },
+      refreshHistory: () => {
+        if (!isScreenFocusedRef.current) return Promise.resolve();
+        return liveCandlesEngine.refreshHistoryForContext(chartSymbol, chartTimeframe);
+      },
     });
 
     // Tell it the state right now, then every later change.
@@ -15081,6 +15101,14 @@ useEffect(() => {
         livePaintTimer = setTimeout(flushCanonicalLivePaint, 80 - elapsed);
         return;
       }
+    } else {
+      // Cap Android WebView evaluateJavaScript live-tick cadence to ~30Hz (33ms)
+      // so burst ticks on low-end 4GB devices never saturate Chromium IPC.
+      const elapsed = Date.now() - lastIosCanonicalLivePaintAt;
+      if (elapsed < 33) {
+        livePaintTimer = setTimeout(flushCanonicalLivePaint, 33 - elapsed);
+        return;
+      }
     }
 
     // Backup timer, plus the normal next-frame request (requestAnimationFrame = run just before
@@ -16593,7 +16621,7 @@ useEffect(() => {
           }
           true;
         `);
-    }, Platform.OS === 'ios' ? 15000 : 5000);
+    }, 30000);
   };
 
   // Diagnostics after the user changed a position's SL/TP: log once that the chart was redrawn
@@ -17987,13 +18015,19 @@ return (
                     showsVerticalScrollIndicator={false}
                     showsHorizontalScrollIndicator={false}
 
-                    // Loading rules: only the local chart page may be opened; JavaScript is on;
-                    // caching is off in development so changes show up.
+                    // Loading rules: only the local chart page may be opened; JavaScript is on.
+                    // Disable disk caching/DOM storage/cookies on Android too so Chromium does not
+                    // accumulate 15-45 MB of Code Cache / GPUCache on device ROM for local inline HTML.
                     originWhitelist={['*']}
                     onShouldStartLoadWithRequest={allowLocalChartNavigation}
                     {...IOS_ONLY_CHART_WEBVIEW_PROPS}
                     javaScriptEnabled={true}
                     cacheEnabled={!__DEV__}
+                    cacheMode={Platform.OS === 'android' ? 'LOAD_NO_CACHE' : undefined}
+                    domStorageEnabled={false}
+                    thirdPartyCookiesEnabled={false}
+                    sharedCookiesEnabled={false}
+                    saveFormDataDisabled={true}
 
                     // Do not let Android recolor the page in dark mode or scale the DOM price
                     // badge relative to the canvas price axis when Android font size is raised.

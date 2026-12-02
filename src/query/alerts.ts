@@ -31,6 +31,7 @@ import { alertsApi, type CreateAlertPayload } from '../api/alerts';
 
 // Import user preferences store to verify the user is currently logged in.
 import { useUserPreferences } from '../state/userPreferences';
+import { useAppForeground } from '../hooks/useAppForeground';
 
 // Import session-scoping utilities to isolate alert caches and mutations per broker session.
 import {
@@ -78,11 +79,12 @@ export function useAlertsQuery(options: PollingQueryOptions = {}) {
   // Resolve the immutable cache namespace for the active session.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 
-  // Check the persisted login flag in user preferences.
+  // Check the persisted login flag and foreground state so backgrounded apps never poll alerts.
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
+  const appForeground = useAppForeground();
 
-  // Enable the query only when a session is active, the caller allows it, and the user is logged in.
-  const enabled = Boolean(session) && (options.enabled ?? true) && isLoggedIn;
+  // Enable the query only when a session is active, foregrounded, the caller allows it, and the user is logged in.
+  const enabled = Boolean(session) && (options.enabled ?? true) && isLoggedIn && appForeground;
 
   // Register and return the TanStack Query observer for the alerts list.
   return useQuery({

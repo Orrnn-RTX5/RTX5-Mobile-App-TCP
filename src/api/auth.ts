@@ -423,14 +423,19 @@ export const registerAPI = async (data: RegisterRequest): Promise<AuthResponse> 
 /**
  * POST /auth/change-password
  *
- * Change the current user's password. Requires Bearer authentication.
- * Uses apiClient which automatically injects Bearer token and handles 401 refresh.
+ * Change the current user's Master password. Requires Bearer authentication.
+ * Note: the gateway immediately revokes all prior refresh tokens and closes
+ * open WebSockets after committing the password change, returning
+ * `{ status: "password_changed" }`. Callers must silently re-authenticate
+ * with the new password to rotate active session tokens.
  *
  * @param data - { current_password, new_password }
- * @returns { message: "Operation completed successfully." }
- * @throws Error on 400 (validation) or 401 (invalid current password)
+ * @returns { status?: string; message?: string }
+ * @throws Error on 400 (validation), 401 (invalid current password), or 403 (investor read-only)
  */
-export const changePasswordAPI = async (data: ChangePasswordRequest): Promise<{ message: string }> => {
+export const changePasswordAPI = async (
+  data: ChangePasswordRequest,
+): Promise<{ status?: string; message?: string }> => {
   // Send authenticated POST request to `/auth/change-password`
   const response = await apiClient('/auth/change-password', {
     method: 'POST',
@@ -443,6 +448,39 @@ export const changePasswordAPI = async (data: ChangePasswordRequest): Promise<{ 
     throw createBackendAuthError(errorBody, response.status, 'Password change failed');
   }
 
-  // Return the success message object
+  // Return the server acknowledgement object
+  return response.json();
+};
+
+/**
+ * POST /accounts/{login}/investor-password
+ *
+ * Set or rotate the read-only Investor password for a trading account.
+ * Backend contract (`auth_ext.go:SetInvestorPassword`):
+ * - Accepts `{ new_password }` (does NOT require `current_password`)
+ * - Enforces password complexity (8-72 bytes, >=1 ASCII letter, >=1 digit)
+ * - Rejects matching the master password (`400 PASSWORDS_MUST_DIFFER`)
+ * - Rejects investor read-only sessions (`403 INVESTOR_READ_ONLY`)
+ * - Revokes linked user tokens/WS (`AUTH-F1`), returning `{ login, status: "investor_password_set" }`
+ */
+export const setInvestorPasswordAPI = async (
+  login: string | number,
+  newPassword: string,
+): Promise<{ login?: number; status?: string; message?: string }> => {
+  const normalizedLogin = String(login).trim();
+  if (!normalizedLogin) {
+    throw new Error('Account login is required to change investor password');
+  }
+
+  const response = await apiClient(`/accounts/${encodeURIComponent(normalizedLogin)}/investor-password`, {
+    method: 'POST',
+    body: JSON.stringify({ new_password: newPassword }),
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => ({}));
+    throw createBackendAuthError(errorBody, response.status, 'Investor password change failed');
+  }
+
   return response.json();
 };

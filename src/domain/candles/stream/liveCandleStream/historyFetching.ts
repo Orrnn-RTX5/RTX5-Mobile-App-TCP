@@ -396,8 +396,20 @@ export const runLoadHistory = (
       let historyCandles = historySeed.candles;
 
       if (isPaginationRequest) {
+        const requestedTo =
+          typeof options?.to === 'number' && Number.isFinite(options.to)
+            ? options.to
+            : null;
+        // Gateway `applyLiveFormingBar` appends a synthetic current-time `volume=0` bar
+        // even when `to < now` (`candle_history_client.go:281-285`). Strip any bar newer
+        // than `requestedTo` so historical pagination never corrupts the live forming candle.
+        const boundedOlderCandles =
+          requestedTo !== null
+            ? historyCandles.filter((candle) => candle.time <= requestedTo)
+            : historyCandles;
+
         const previousOldestHistoryTime = live.historyCandles[0]?.time ?? null;
-        historyCandles = sanitizeCandlesForChart([...historyCandles, ...live.historyCandles], { timeframe });
+        historyCandles = sanitizeCandlesForChart([...boundedOlderCandles, ...live.historyCandles], { timeframe });
         if (historyCandles.length > MAX_RETAINED_HISTORY_CANDLES) {
           historyCandles = historyCandles.slice(-MAX_RETAINED_HISTORY_CANDLES);
         }

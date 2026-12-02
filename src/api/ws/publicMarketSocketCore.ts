@@ -608,10 +608,15 @@ export class PublicMarketSocketService {
         // forget the confirmation and mark their price as not usable.
         if (ack) { for (const symbol of ack.accepted) this.acknowledged.add(symbol); for (const symbol of ack.rejected) { this.acknowledged.delete(symbol); this.markUnavailable(symbol); } }
 
-        // The server reports an error: no symbol can be trusted now, so mark
-        // every wanted symbol as not usable.
+        // The server reports an error: ignore benign `unsupported_request` replies
+        // (bridge `/ws/feed` rejects JSON `{"type":"ping"}` with `unsupported_request`
+        // while keeping the live quote stream healthy). For any real feed error, mark
+        // every wanted symbol unavailable.
         else if (payload?.type === 'error') {
-          for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
+          const errorCode = String(payload?.code ?? '').trim().toLowerCase();
+          if (errorCode !== 'unsupported_request') {
+            for (const wire of this.wireSymbols.values()) this.markUnavailable(wire);
+          }
 
           // Otherwise it is price data: find every price row in it and publish
           // each one as a live socket price.
@@ -903,17 +908,23 @@ export class PublicMarketSocketService {
 
     // Only while the price socket is open:
     if (this.feed?.readyState === 1) {
-      // Send a ping, so the server and any network box keep the line open.
-      this.lastFeedPingSentAt = now;
-      this.lastFeedPingStartedAt = monotonicNow();
-      this.feed.send(JSON.stringify({ type: 'ping', timestamp: now }));
+      // Send initial ping on the first 3s tick for immediate RTT seeding, then
+      // throttle subsequent keepalive pings to every 25s (-88% public WS ping traffic).
+      if (this.lastFeedPingSentAt === 0 || now - this.lastFeedPingSentAt >= 25_000) {
+        this.lastFeedPingSentAt = now;
+        this.lastFeedPingStartedAt = monotonicNow();
+        this.feed.send(JSON.stringify({ type: 'ping', timestamp: now }));
+      }
 
       // The wanted symbols that the server has not confirmed yet.
       const missing = [...this.wireSymbols.values()].filter(symbol => !this.acknowledged.has(symbol));
 
       // If some are missing and our last request is older than 3 seconds,
-      // ask for those symbols again (the first request may have been lost).
-      if (missing.length && now - this.subscribedAt > 3000) this.feed.send(JSON.stringify({ type: 'subscribe', symbols: missing }));
+      // ask for those symbols again and advance `subscribedAt` to avoid spamming.
+      if (missing.length && now - this.subscribedAt > 3000) {
+        this.subscribedAt = now;
+        this.feed.send(JSON.stringify({ type: 'subscribe', symbols: missing }));
+      }
 
       // No message for 30 seconds: the socket is probably dead. Restart.
       if (now - this.lastFeedMessage > 30000) { this.restart(); return; }

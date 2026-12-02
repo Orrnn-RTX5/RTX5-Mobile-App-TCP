@@ -659,13 +659,30 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
     }
   };
 
-  const hasPositiveWireRtt = (status: TcpWireStatus | null): boolean =>
-    Boolean(
-      status &&
-      status.connected !== false &&
-      ((typeof status.avg_rtt_ms === 'number' && status.avg_rtt_ms > 0) ||
-        (typeof status.rtt_ms === 'number' && status.rtt_ms > 0)),
-    );
+  const expectedBrokerId = String(headers['X-Broker-ID'] ?? '').trim().toLowerCase();
+  const hasPositiveWireRtt = (status: TcpWireStatus | null): boolean => {
+    if (
+      !status ||
+      status.connected === false ||
+      !((typeof status.avg_rtt_ms === 'number' && status.avg_rtt_ms > 0) ||
+        (typeof status.rtt_ms === 'number' && status.rtt_ms > 0))
+    ) {
+      return false;
+    }
+
+    // If the remote status endpoint explicitly identifies a different broker than the
+    // active session, reject it so we fall back to the local bridge's actual broker RTT.
+    if (
+      expectedBrokerId &&
+      typeof status.broker_id === 'string' &&
+      status.broker_id.trim().length > 0 &&
+      status.broker_id.trim().toLowerCase() !== expectedBrokerId
+    ) {
+      return false;
+    }
+
+    return true;
+  };
 
   const runProbe = async (): Promise<void> => {
     try {

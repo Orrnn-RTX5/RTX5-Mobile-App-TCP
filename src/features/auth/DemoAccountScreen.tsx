@@ -209,23 +209,31 @@ export function DemoAccountScreen(props: Props) {
     onPress: () => { setBrokerPickerOpen(false); props.onSelectBroker(broker.brokerId); },
   })) : [{ label: t('Broker list unavailable'), disabled: true }], [props.brokerOptions, props.brokerId, props.busy, props.onSelectBroker, t]);
 
+  // Keep latest phone number in a ref so typing a phone digit does not rebuild all
+  // 250 `countryActions` items (500× `t()` calls + 250 closures) on every keystroke.
+  const phoneNumberRef = useRef(phoneNumber);
+  phoneNumberRef.current = phoneNumber;
+
   // Keep the retained picker populated between opens. Clearing its rows during
   // dismissal makes the next country change rebuild the visible list.
   // The display-only preview mounts no picker, so it builds no country rows.
-  const countryActions = useMemo(() => props.preview ? [] : PHONE_COUNTRIES.map(country => ({
-    key: country.code,
-    label: `${country.flag} ${t(country.name)}`,
-    subtitle: phoneCountrySearchDetails(country),
-    countrySearch: { names: [country.name, t(country.name)], isoCode: country.code, callingCodes: country.dialCodes },
-    selected: country.code === phoneCountry.code,
-    disabled: props.busy || !country.dialCodes.length,
-    onPress: () => {
-      setPhoneCountry(country);
-      const nextPhone = formatSubmittedPhone(country.dialCodes[0] ?? '', phoneNumber);
-      phoneValue.current = nextPhone;
-      props.onPhoneChange(nextPhone);
-    },
-  })), [phoneCountry.code, phoneNumber, props.busy, props.onPhoneChange, props.preview, t]);
+  const countryActions = useMemo(() => props.preview ? [] : PHONE_COUNTRIES.map(country => {
+    const localizedName = t(country.name);
+    return {
+      key: country.code,
+      label: `${country.flag} ${localizedName}`,
+      subtitle: phoneCountrySearchDetails(country),
+      countrySearch: { names: [country.name, localizedName], isoCode: country.code, callingCodes: country.dialCodes },
+      selected: country.code === phoneCountry.code,
+      disabled: props.busy || !country.dialCodes.length,
+      onPress: () => {
+        setPhoneCountry(country);
+        const nextPhone = formatSubmittedPhone(country.dialCodes[0] ?? '', phoneNumberRef.current);
+        phoneValue.current = nextPhone;
+        props.onPhoneChange(nextPhone);
+      },
+    };
+  }), [phoneCountry.code, props.busy, props.onPhoneChange, props.preview, t]);
 
   const iconColor = isDark ? T.textSub : T.textMuted;
   const accentColor = isDark ? T.accent : T.trading.buy.primary;

@@ -970,10 +970,10 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         {/* Null-rendering child that keeps `pathnameRef.current` synced with Expo Router without re-rendering the drawer */}
         <SidebarPathnameSync pathnameRef={pathnameRef} />
 
-        {/* Overlay */}
+        {/* Overlay: avoid renderToHardwareTextureAndroid on an empty full-screen
+            single-color backdrop so Android HWUI does not allocate a 10-18 MB offscreen FBO. */}
         <Animated.View
           pointerEvents="box-none"
-          renderToHardwareTextureAndroid={interactive}
           needsOffscreenAlphaCompositing={Platform.OS !== 'ios'}
           style={[
             ds.overlay,

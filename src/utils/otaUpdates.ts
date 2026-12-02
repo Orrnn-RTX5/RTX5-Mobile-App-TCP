@@ -60,6 +60,9 @@ const OTA_NETWORK_RETRY_LIMIT = 3;
 // Base backoff delay (2s * attempt) between transient network retries.
 const OTA_NETWORK_RETRY_DELAY_MS = 2000;
 
+// Minimum cooldown (30 min) between foreground-resume OTA manifest checks to save cellular data & wakeups.
+const OTA_FOREGROUND_CHECK_COOLDOWN_MS = 30 * 60_000;
+
 // Safety watchdog timeout (9s) after `Updates.reloadAsync()` so the modal can never stall forever in 'restarting'.
 const OTA_RELOAD_TIMEOUT_MS = 9000;
 
@@ -191,6 +194,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
   // Tracks whether the most recent update check failed (e.g. offline) so NetInfo recovery retries once connectivity returns.
   const lastCheckFailedOfflineRef = useRef(false);
+
+  // Timestamp of the last completed foreground OTA check (enforces 30-min cooldown on app switching).
+  const lastForegroundCheckAtRef = useRef(0);
 
   // Tracks modal visibility and whether native Modal `onShow` fired (guards against competing modal presentation drops).
   const visibleRef = useRef(false);
@@ -533,6 +539,14 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
             if (!isMountedRef.current || AppState.currentState !== 'active' || visibleRef.current) {
               return;
             }
+            const nowMs = Date.now();
+            if (
+              lastForegroundCheckAtRef.current > 0 &&
+              nowMs - lastForegroundCheckAtRef.current < OTA_FOREGROUND_CHECK_COOLDOWN_MS
+            ) {
+              return;
+            }
+            lastForegroundCheckAtRef.current = nowMs;
             void checkForAvailableUpdate('foreground');
           }, OTA_CHECK_DELAY_MS);
         }

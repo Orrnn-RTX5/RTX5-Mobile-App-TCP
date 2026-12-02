@@ -708,8 +708,15 @@ const placeMarketOrderAttempt = async (
       createRequestStarted = true;
       const isLocalBridgeUrl =
         /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(owner.apiBase);
+      // Bypass compact 128B binary fast-lane when REST-only extras (`comment`, `trailing_stop`)
+      // are present, since the mobile JS binary frame does not carry TLV `0x0400` extras yet.
+      const hasBinaryUnsupportedExtras = Boolean(
+        (typeof orderBody.comment === 'string' && orderBody.comment.trim().length > 0) ||
+        (orderBody.trailing_stop !== undefined && orderBody.trailing_stop !== null && Number(orderBody.trailing_stop) > 0),
+      );
       const canUseDirectBinaryFastLane =
         isLocalBridgeUrl &&
+        !hasBinaryUnsupportedExtras &&
         typeof executeBinaryOrderFast === 'function' &&
         typeof buildBinaryOrderResponseBody === 'function' &&
         typeof resolveBinaryOrderHttpStatus === 'function';
@@ -750,11 +757,15 @@ const placeMarketOrderAttempt = async (
         // Only serialize the HTTP JSON body when falling back off the direct binary fast-lane.
         const wireBody = JSON.stringify({ client_order_id: clientOrderId, ...body });
         logOrderDiagnostic('[RTX5 Order] POST /orders body:', wireBody);
+        // Never invoke the binary fast-lane a second time if `executeBinaryOrderFast` already ran and returned null.
         const canUseLegacyBinaryWrapper =
-          isLocalBridgeUrl && typeof executeBinaryOrderAsHttpResponse === 'function';
+          !canUseDirectBinaryFastLane &&
+          !hasBinaryUnsupportedExtras &&
+          isLocalBridgeUrl &&
+          typeof executeBinaryOrderAsHttpResponse === 'function';
         response =
           (canUseLegacyBinaryWrapper
-            ? await executeBinaryOrderAsHttpResponse(binaryOrderInput ?? buildBinaryInput(), {
+            ? await executeBinaryOrderAsHttpResponse(buildBinaryInput(), {
               timeoutMs: MARKET_ORDER_HTTP_TIMEOUT_MS,
             })
             : null) ??

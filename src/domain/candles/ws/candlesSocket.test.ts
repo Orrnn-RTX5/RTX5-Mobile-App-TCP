@@ -70,11 +70,11 @@ test('resolveCandlesWsUrl rejects cleartext, raw-IP, and REST origins without sy
 // RULE: app timeframes are translated to the server spelling, and timeframes
 // the app does not support give null.
 test('resolveCandleWsTimeframe maps app timeframes to backend live-channel tokens', () => {
-  // Supported timeframes. Note: one month is a CAPITAL M (small m is minutes).
+  // Supported timeframes. Gateway rejects '1M' as ambiguous and expects 'MN' for monthly candles.
   assert.equal(resolveCandleWsTimeframe('M1'), '1m');
   assert.equal(resolveCandleWsTimeframe('M5'), '5m');
   assert.equal(resolveCandleWsTimeframe('H1'), '1h');
-  assert.equal(resolveCandleWsTimeframe('MN'), '1M');
+  assert.equal(resolveCandleWsTimeframe('MN'), 'MN');
 
   // Three minutes, two hours and nonsense are not supported -> null.
   assert.equal(resolveCandleWsTimeframe('M3'), null);

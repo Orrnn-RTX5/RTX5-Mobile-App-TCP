@@ -1998,9 +1998,9 @@ export async function switchTcpBroker(
   const brokerId = String(broker.broker_id ?? broker.brokerId ?? '').trim();
   const brokerName = String(broker.broker_name ?? broker.name ?? brokerId).trim();
   const tcpAddr = String(
-    broker.tcp_addr ??
-    broker.tcpAddr ??
-    (broker.server && /^\d+\.\d+\.\d+\.\d+:\d+$/.test(broker.server) ? broker.server : '') ??
+    broker.tcp_addr ||
+    broker.tcpAddr ||
+    (broker.server && /^\d+\.\d+\.\d+\.\d+:\d+$/.test(broker.server) ? broker.server : '') ||
     (broker.server_ip ? `${broker.server_ip}:${broker.server_port || 4443}` : ''),
   ).trim();
 

@@ -66,6 +66,9 @@ export interface PriceAlert {
   /** Whether the alert has already been triggered */
   triggered: boolean;
 
+  /** Unix timestamp (seconds) when the alert triggered, if present. */
+  triggered_at?: number | null;
+
   /** Unix timestamp (seconds) when the alert was created; 0 when absent. */
   created_at: number;
 }
@@ -128,8 +131,10 @@ export function mapPriceAlert(row: unknown): PriceAlert | null {
   const condition = normalizeAlertCondition(record.condition);
   const symbol = typeof record.symbol === 'string' ? record.symbol.trim() : '';
 
-  // Drop malformed rows missing any required field
-  if (id === undefined || price === undefined || !condition || !symbol) return null;
+  // Drop malformed rows missing any required field or non-positive alert IDs
+  if (id === undefined || !Number.isSafeInteger(id) || id <= 0 || price === undefined || !condition || !symbol) return null;
+
+  const triggeredAt = finiteNumber(record.triggered_at);
 
   // Return the normalized PriceAlert object for the AlertsScreen list
   return {
@@ -139,6 +144,7 @@ export function mapPriceAlert(row: unknown): PriceAlert | null {
     price,
     message: typeof record.message === 'string' ? record.message : '',
     triggered: record.triggered === true,
+    ...(triggeredAt !== undefined ? { triggered_at: triggeredAt } : {}),
     created_at: finiteNumber(record.created_at) ?? 0,
   };
 }

@@ -117,6 +117,12 @@ export type CloseTransportResponse = Readonly<{
  * The caller passes them in - see the file header for the reason.
  */
 // Injected side-effect callbacks used by `executeClosePositionRequest`.
+export type OpenPositionReconciliationSnapshot = Readonly<{
+  ticket: string;
+  volume: number;
+  stateVersion?: number;
+}>;
+
 export type ClosePositionExecutionDeps = Readonly<{
   // Sends the close request and gives back the server's answer.
   send: (descriptor: ClosePositionRequestDescriptor) => Promise<CloseTransportResponse>;
@@ -132,6 +138,16 @@ export type ClosePositionExecutionDeps = Readonly<{
    */
   // Fetches the list of currently open position ticket strings from the server.
   readOpenTickets: () => Promise<readonly string[]>;
+
+  /**
+   * Optional richer open-positions snapshot read so partial-close 202 timeouts
+   * can confirm when the position's remaining volume dropped (or version bumped)
+   * without the ticket disappearing completely.
+   */
+  readOpenPositions?: () => Promise<readonly OpenPositionReconciliationSnapshot[]>;
+
+  /** Pre-submit open volume and state_version captured before sending a partial close. */
+  baselinePosition?: Readonly<{ volume?: number; stateVersion?: number }>;
 
 // End of `ClosePositionExecutionDeps`.
 }>;
@@ -370,40 +386,90 @@ export const executeClosePositionRequest = async (
     }
 
     // Not final after 30 s: reconcile against the authoritative open list.
-    // Simple words: we still do not know the result, so load the tickets of
-    // all open trades and look whether our trade is still among them.
-    let openTickets: readonly string[] | null = null;
+    // For partial closes, the ticket remains open with a smaller volume and bumped
+    // state_version; check both disappearance and reduced volume when available.
+    if (deps.readOpenPositions) {
+      let openPositions: readonly OpenPositionReconciliationSnapshot[] | null = null;
+      try {
+        openPositions = await deps.readOpenPositions();
+      } catch {
+        openPositions = null;
+      }
 
-    // Try fetching the current list of open position tickets.
-    try {
-      // Read the authoritative open tickets from the server.
-      openTickets = await deps.readOpenTickets();
+      if (openPositions) {
+        const currentPosition = openPositions.find((p) => p.ticket === descriptor.ticket);
+        if (!currentPosition) {
+          return {
+            ...alreadyClosedResponse(descriptor),
+            already_closed: false,
+            confirmed_by: 'reconciliation',
+          };
+        }
 
-    // If reading open positions fails for any reason ...
-    } catch {
-      // ... leave `openTickets` as `null` so we fall through to Confirmation Pending.
-      openTickets = null;
+        const isPartialClose =
+          typeof descriptor.journalPayload?.volume === 'number' &&
+          Number.isFinite(descriptor.journalPayload.volume) &&
+          descriptor.journalPayload.volume > 0;
+        if (isPartialClose) {
+          const baselineVol = deps.baselinePosition?.volume;
+          const baselineVer = deps.baselinePosition?.stateVersion;
+          const volumeDecreased =
+            typeof baselineVol === 'number' &&
+            Number.isFinite(baselineVol) &&
+            baselineVol > 0 &&
+            Number.isFinite(currentPosition.volume) &&
+            currentPosition.volume < baselineVol - 1e-6;
+          const versionAdvanced =
+            typeof baselineVer === 'number' &&
+            Number.isFinite(baselineVer) &&
+            typeof currentPosition.stateVersion === 'number' &&
+            Number.isFinite(currentPosition.stateVersion) &&
+            currentPosition.stateVersion > baselineVer;
 
-    // End of reconciliation `try / catch`.
-    }
+          if (volumeDecreased || (versionAdvanced && baselineVol === undefined)) {
+            return {
+              ...alreadyClosedResponse(descriptor),
+              status: 'partial_closed',
+              already_closed: false,
+              confirmed_by: 'reconciliation',
+            };
+          }
+        }
+      }
+    } else {
+      let openTickets: readonly string[] | null = null;
 
-    // The list was loaded AND our ticket is not in it -> the trade is closed.
-    if (openTickets && !openTickets.includes(descriptor.ticket)) {
-      // Return a synthetic closed response confirmed by open-positions reconciliation.
-      return {
-        // Start from the small synthetic success result ...
-        ...alreadyClosedResponse(descriptor),
+      // Try fetching the current list of open position tickets.
+      try {
+        // Read the authoritative open tickets from the server.
+        openTickets = await deps.readOpenTickets();
 
-        // ... but mark `already_closed: false` because this request closed it ...
-        already_closed: false,
+      // If reading open positions fails for any reason ...
+      } catch {
+        // ... leave `openTickets` as `null` so we fall through to Confirmation Pending.
+        openTickets = null;
 
-        // ... and record that the open-trades list confirmed the close.
-        confirmed_by: 'reconciliation',
+      // End of reconciliation `try / catch`.
+      }
 
-      // End of reconciled response object.
-      };
+      // The list was loaded AND our ticket is not in it -> the trade is closed.
+      if (openTickets && !openTickets.includes(descriptor.ticket)) {
+        // Return a synthetic closed response confirmed by open-positions reconciliation.
+        return {
+          // Start from the small synthetic success result ...
+          ...alreadyClosedResponse(descriptor),
 
-    // End of reconciliation-confirmed branch.
+          // ... but mark `already_closed: false` because this request closed it ...
+          already_closed: false,
+
+          // ... and record that the open-trades list confirmed the close.
+          confirmed_by: 'reconciliation',
+
+        // End of reconciled response object.
+        };
+
+      // End of reconciliation-confirmed branch.
+      }
     }
 
     // The trade is still open, or the list could not be loaded. We cannot say

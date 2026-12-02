@@ -68,7 +68,10 @@ export const buildJournalRequestKey = (
   filter = '',
 ) => JSON.stringify([sessionScope, mode, type, filter.trim()]);
 
-export const JOURNAL_AUTO_REFRESH_MS = 5_000;
+export const JOURNAL_AUTO_REFRESH_MS = 15_000;
+
+// Bounded server page size (server defaults to 1000 rows if omitted).
+export const JOURNAL_DEFAULT_LIMIT = 250;
 
 // The retained Journal waits this long after it is built (or after an account
 // change) before its single hidden load, so it never competes with startup.
@@ -116,6 +119,8 @@ export function useServerJournal({
   mode,
   type,
   filter,
+  timeRangeHours = 0,
+  limit = JOURNAL_DEFAULT_LIMIT,
 }: {
   /** The screen is visible; hidden screens make no requests. */
   active: boolean;
@@ -131,8 +136,15 @@ export function useServerJournal({
   mode: number;
   type: number;
   filter: string;
+  timeRangeHours?: number;
+  limit?: number;
 }) {
-  const requestKey = buildJournalRequestKey(sessionScope, mode, type, filter);
+  const requestKey = buildJournalRequestKey(
+    sessionScope,
+    mode,
+    type,
+    timeRangeHours > 0 ? `${filter.trim()}::h=${timeRangeHours}` : filter,
+  );
   const [state, setState] = useState<JournalLoadState>(INITIAL_STATE);
   const cacheRef = useRef(createJournalResultCache());
   const cacheScopeRef = useRef<string | null>(null);
@@ -197,22 +209,31 @@ export function useServerJournal({
       return { ...base, isLoading: false };
     });
 
-    const load = async () => {
+    const load = async (showRefreshSpinner = false) => {
       if (disposed || !isAuthenticated || !interactionLifecycle.isForeground() || requestInFlight) return;
       requestInFlight = true;
       const sequence = ++requestSequenceRef.current;
       activeRequestRef.current?.abort();
       const controller = new AbortController();
       activeRequestRef.current = controller;
-      setState((previous) => ({
-        ...previous,
-        ...(hasSuccessful ? { isRefreshing: true } : { isLoading: true }),
-        fetchError: null,
-        errorRequestKey: null,
-      }));
+      // Only flip `isRefreshing: true` on explicit manual refreshes; silent
+      // background auto-refreshes keep `isRefreshing: false` so unchanged logs
+      // bail out with ZERO React re-renders below.
+      if (!hasSuccessful || showRefreshSpinner) {
+        setState((previous) => ({
+          ...previous,
+          ...(hasSuccessful ? { isRefreshing: true } : { isLoading: true }),
+          fetchError: null,
+          errorRequestKey: null,
+        }));
+      }
 
       try {
-        const data = await getJournalLogs({ mode, type, filter }, { signal: controller.signal });
+        const fromSec =
+          timeRangeHours > 0
+            ? Math.max(1, Math.floor(Date.now() / 1000) - Math.floor(timeRangeHours * 3600))
+            : undefined;
+        const data = await getJournalLogs({ mode, type, filter, from: fromSec, limit }, { signal: controller.signal });
         if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
         hasSuccessful = true;
         loadedScopeRef.current = sessionScope;
@@ -276,16 +297,17 @@ export function useServerJournal({
     };
 
     loadRef.current = () => {
-      void load();
+      void load(true);
     };
 
     let autoRefreshTimer: ReturnType<typeof setInterval> | undefined;
     const syncForeground = () => {
       if (isAuthenticated && interactionLifecycle.isForeground()) {
         if (autoRefreshTimer !== undefined) return;
-        void load();
+        // Show refresh indicator on initial focus/resume refresh; keep 15s background polls silent.
+        void load(true);
         autoRefreshTimer = setInterval(() => {
-          void load();
+          void load(false);
         }, JOURNAL_AUTO_REFRESH_MS);
       } else {
         if (autoRefreshTimer !== undefined) clearInterval(autoRefreshTimer);
@@ -332,7 +354,11 @@ export function useServerJournal({
     const prewarmTimer = setTimeout(() => {
       if (disposed || !interactionLifecycle.isForeground()) return;
       const sequence = ++requestSequenceRef.current;
-      getJournalLogs({ mode, type, filter }, { signal: controller.signal })
+      const fromSec =
+        timeRangeHours > 0
+          ? Math.max(1, Math.floor(Date.now() / 1000) - Math.floor(timeRangeHours * 3600))
+          : undefined;
+      getJournalLogs({ mode, type, filter, from: fromSec, limit }, { signal: controller.signal })
         .then((data) => {
           if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
           if (cacheScopeRef.current !== sessionScope) {

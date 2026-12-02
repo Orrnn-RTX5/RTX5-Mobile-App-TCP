@@ -31,8 +31,8 @@ export interface TcpWireStatus {
   mode?: string;
 }
 
-export const TCP_STATUS_POLL_INTERVAL_MS = 3_000;
-export const TCP_STATUS_FETCH_TIMEOUT_MS = 4_000;
+export const TCP_STATUS_POLL_INTERVAL_MS = 10_000;
+export const TCP_STATUS_FETCH_TIMEOUT_MS = 8_000;
 export const TCP_STATUS_MAX_AGE_MS = 15_000;
 
 export const WS_PING_INTERVAL_MS = 25_000;
@@ -175,6 +175,61 @@ export function resolveDisplayedRttMs(params: {
   }
 
   return { latencyMs: null, wireRttMs: null, wsLatencyMs: null, source: 'none' };
+}
+
+/**
+ * Computes the exact milliseconds until the currently displayed RTT sample
+ * expires (TCP at 15 s, or WS fallback at 60 s), or `null` when no active
+ * sample can expire. Allows RTT badges to schedule a single targeted
+ * `setTimeout` instead of polling and re-rendering every 1 second.
+ */
+export function computeNextRttExpiryDelayMs(params: {
+  connectionState: ConnectionState;
+  now: number;
+  tcpStatus: TcpWireStatus | null;
+  tcpStatusFetchedAt: number | null;
+  wsLastLatencyMs: number;
+  wsLatencyMeasuredAt: number | null;
+}): number | null {
+  const {
+    connectionState,
+    now,
+    tcpStatus,
+    tcpStatusFetchedAt,
+    wsLastLatencyMs,
+    wsLatencyMeasuredAt,
+  } = params;
+
+  if (connectionState !== 'connected') {
+    return null;
+  }
+
+  const hasTcpRtt =
+    tcpStatus !== null &&
+    tcpStatus.connected !== false &&
+    tcpStatusFetchedAt !== null &&
+    (toPositiveFinite(tcpStatus.avg_rtt_ms) !== null || toPositiveFinite(tcpStatus.rtt_ms) !== null);
+
+  if (hasTcpRtt && tcpStatusFetchedAt !== null) {
+    const remainingTcpMs = tcpStatusFetchedAt + TCP_STATUS_MAX_AGE_MS - now;
+    if (remainingTcpMs > 0) {
+      return remainingTcpMs + 50;
+    }
+  }
+
+  const hasWsRtt =
+    Number.isFinite(wsLastLatencyMs) &&
+    wsLastLatencyMs > 0 &&
+    wsLatencyMeasuredAt !== null;
+
+  if (hasWsRtt && wsLatencyMeasuredAt !== null) {
+    const remainingWsMs = wsLatencyMeasuredAt + WS_LATENCY_MAX_AGE_MS - now;
+    if (remainingWsMs > 0) {
+      return remainingWsMs + 50;
+    }
+  }
+
+  return null;
 }
 
 export type ConnectionStatusVisual = Readonly<{

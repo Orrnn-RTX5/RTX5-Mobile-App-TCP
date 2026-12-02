@@ -94,6 +94,12 @@ export interface BinaryOrderFastRequestInput {
   sl?: number | string | null;
   tp?: number | string | null;
   expiration?: number | null;
+  /**
+   * Explicitly sets `BIN_FLAG_HAS_EXPIRATION` even when `expiration` is `0`/`null`,
+   * matching `ram_mt5_engine.go:5329-5339` where clearing a pending order's GTD
+   * expiry back to GTC requires `BIN_FLAG_HAS_EXPIRATION` with `expiration == 0`.
+   */
+  hasExpiration?: boolean;
   symbol?: string;
   clientOrderId?: string;
 }
@@ -246,7 +252,7 @@ const writeBinaryOrderReqHeader = (
   if (tpNum > 0) flags |= BIN_FLAG_HAS_TP;
   if (priceNum > 0) flags |= BIN_FLAG_HAS_PRICE;
   if (stopLimitNum > 0) flags |= BIN_FLAG_HAS_STOP_LIMIT;
-  if (expNum > 0n) flags |= BIN_FLAG_HAS_EXPIRATION;
+  if (expNum > 0n || req.hasExpiration) flags |= BIN_FLAG_HAS_EXPIRATION;
 
   dv.setUint8(headerOffset, 1); // Version = 1
   dv.setUint8(headerOffset + 1, req.action & 0xff);
@@ -604,10 +610,9 @@ const getOrOpenPersistentBinaryOrderSocket = (
         }
       }
 
-      if (!matched && state.pendingByReqId.size === 1) {
-        matched = state.pendingByReqId.values().next().value;
-      }
-
+      // Never fall back to resolving an unrelated sole in-flight request when
+      // neither `respReqId` nor `clientOrderId` matched — a late 0x39 frame from
+      // a previously timed-out order would otherwise corrupt the next order's result.
       if (matched) {
         state.pendingByReqId.delete(matched.reqId);
         if (decoded) {
@@ -836,7 +841,8 @@ export async function executeBinaryOrderFast(
   }
 
   const { cleanToken, tokenBytes } = getCachedTokenUtf8(capture.credentials.accessToken);
-  const timeoutMs = options?.timeoutMs ?? 15_000;
+  // Align default WS fast-lane timeout with the gateway + bridge 30s order execution window.
+  const timeoutMs = options?.timeoutMs ?? 30_000;
 
   // Attempt the persistent multiplexed WebSocket fast-lane first (Mode A 132B after JWT cache sync).
   const wsUrl = `${wsOrigin}/__rtx5_binary_order_ws`;
@@ -998,39 +1004,26 @@ export function buildBinaryOrderResponseBody(
         close_price: resp.fillPrice,
         volume: resp.volume || Number(input.volume) || 0,
         profit: resp.profit,
+        commission: resp.commission,
         client_order_id: resp.clientOrderId || input.clientOrderId || '',
       };
     }
     case BIN_ACTION_MODIFY_POSITION: {
       const nowSec = Math.floor(Date.now() / 1000);
-      const echo = options?.expectedModifyEcho;
-      const slEcho =
-        echo && Object.prototype.hasOwnProperty.call(echo, 'price_sl')
-          ? echo.price_sl === 0 || echo.price_sl === null
-            ? null
-            : echo.price_sl
-          : resp.sl > 0
-            ? resp.sl
-            : null;
-
-      const tpEcho =
-        echo && Object.prototype.hasOwnProperty.call(echo, 'price_tp')
-          ? echo.price_tp === 0 || echo.price_tp === null
-            ? null
-            : echo.price_tp
-          : resp.tp > 0
-            ? resp.tp
-            : null;
+      // Always surface the authoritative SL/TP values returned by the server in the
+      // 0x39 frame (`ram_mt5_engine.go:4922-4928`) rather than faking caller echo.
+      const slActual = resp.sl > 0 ? resp.sl : null;
+      const tpActual = resp.tp > 0 ? resp.tp : null;
 
       return {
         ticket: Number(input.ticket) || resp.positionTicket || 0,
         symbol: resp.symbol || input.symbol || '',
         status: 'modified',
         time: nowSec,
-        sl: slEcho,
-        price_sl: slEcho,
-        tp: tpEcho,
-        price_tp: tpEcho,
+        sl: slActual,
+        price_sl: slActual,
+        tp: tpActual,
+        price_tp: tpActual,
       };
     }
     case BIN_ACTION_PLACE_PENDING: {

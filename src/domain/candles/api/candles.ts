@@ -211,12 +211,9 @@ const fetchAuthenticatedCandleHistory = async (
   const result = await apiJsonClient<unknown>(`/${route.pathPrefix}/${pathSymbol}?${params.toString()}`, {
     signal: requestOptions?.signal,
 
-    // No client-side timeout for chart history: the backend regularly needs
-    // more than the shared 7s budget, and aborting surfaced as a false
-    // "Unable to load chart / Request timed out" while data was still coming.
-    // The chart keeps its loading state; symbol/timeframe switches still
-    // cancel through the engine's AbortSignal above.
-    timeoutMs: 0,
+    // Allow generous 30s timeout for heavy chart history on 2G/3G while
+    // ensuring dropped half-open mobile sockets never hang loading spinners forever.
+    timeoutMs: 30_000,
   });
 
   return commitApiJson(result, cacheNamespace, (payload) =>

@@ -484,10 +484,10 @@ test('BinaryTradeEventSubscriber stands down cleanly on HTTP 404 without infinit
     await flushMicrotasks();
     await new Promise((done) => setTimeout(done, 50));
 
-    // Only one probe each for account-sub and binary-stream.
+    // Only one probe each for account-sub and binary-stream (`?only=trade`).
     assert.deepEqual(calls.sort(), [
       'http://127.0.0.1:18404/__rtx5_binary_account_sub',
-      'http://127.0.0.1:18404/__rtx5_binary_stream',
+      'http://127.0.0.1:18404/__rtx5_binary_stream?only=trade',
     ]);
 
     // Subsequent start / stop(unbind=true) must NOT spam unsupported 404 endpoints.

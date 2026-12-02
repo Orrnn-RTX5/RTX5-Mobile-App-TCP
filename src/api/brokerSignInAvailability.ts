@@ -55,9 +55,18 @@ export async function confirmBrokerSignInAvailability(
     const payload = await response.json();
     const config = payload?.data ?? payload;
 
-    // Confirm the broker has `status === 'active'`, a non-empty `broker_id`, and no explicit disable flags
+    // Confirm the broker has `status === 'active'`, valid identity, and no explicit disable flags.
+    // Note: unauthenticated `GET /api/v2/broker/config` (`netting_demo_signup_tcp.go:1086-1107`)
+    // omits `broker_id` while returning `broker_name` / `server_name`. Reject explicit empty `broker_id`,
+    // and accept non-empty `broker_name`/`server_name` when `broker_id` is omitted.
+    const hasExplicitBrokerId = config?.broker_id !== undefined;
+    const hasValidIdentity = hasExplicitBrokerId
+      ? typeof config.broker_id === 'string' && config.broker_id.trim().length > 0
+      : (typeof config?.broker_name === 'string' && config.broker_name.trim().length > 0) ||
+        (typeof config?.server_name === 'string' && config.server_name.trim().length > 0);
+
     return config?.status === 'active'
-      && typeof config.broker_id === 'string' && config.broker_id.trim().length > 0
+      && hasValidIdentity
       && config.enabled !== false && config.active !== false && config.license_active !== false;
   } catch {
     // Any network or JSON parse error fails closed

@@ -70,21 +70,25 @@ export function pendingOrderEventKind(value: string, statusValue?: unknown): Pen
   // underscores or dashes into one dot. Now all spellings look the same.
   const event = value.toLowerCase().replace(/[_-]+/g, '.');
 
-  // Test the clean name against the direct form: the word "order", a dot,
-  // and then the word that says what happened. The word "pending" and a dot
-  // may stand in front. When the name fits, the result keeps that last word.
-  const match = /^(?:pending\.)?order\.(placed|modified|cancelled|canceled|triggered|expired|filled)$/.exec(event);
+  // Test the clean name against both legacy `order.<state>` / `pending.order.<state>`
+  // and live gateway `pending.<state>` (`pending_created`, `pending_placed`, `pending_modified`,
+  // `pending_cancelled`, `pending_filled`, `pending_expired`, `pending_cancel_already_executed`).
+  const match = /^(?:pending\.(?:order\.)?|order\.)(created|placed|modified|cancelled|canceled|triggered|expired|filled|cancel\.already\.executed)$/.exec(event);
 
   // The name told us directly what happened.
   if (match) {
-    // The American spelling with one L becomes our spelling with two L.
-    if (match[1] === 'canceled') return 'cancelled';
+    const verb = match[1];
+    // `pending_created` maps to `'placed'`.
+    if (verb === 'created') return 'placed';
 
-    // Some servers say triggered. For the app this means the same as filled.
-    if (match[1] === 'triggered') return 'filled';
+    // The American spelling with one L becomes our spelling with two L.
+    if (verb === 'canceled') return 'cancelled';
+
+    // `triggered` and `cancel.already.executed` mean the pending order filled before cancel.
+    if (verb === 'triggered' || verb === 'cancel.already.executed') return 'filled';
 
     // Every other word is already one of our five answers. Return it as it is.
-    return match[1] as PendingOrderEventKind;
+    return verb as PendingOrderEventKind;
   }
 
   // The name did not say it directly. Go on only when the name is a general

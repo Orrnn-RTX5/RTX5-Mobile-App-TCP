@@ -110,10 +110,13 @@ const firstString = (records: UnknownRecord[], keys: string[]): string => {
 };
 
 // Recursively clones `value` while omitting every object property whose key matches `isSensitiveAuthKey`.
-const stripSensitiveFields = (value: unknown): unknown => {
+const stripSensitiveFields = (
+  value: unknown,
+  tracker?: { removed: boolean },
+): unknown => {
   // Recursively sanitize each element of an array.
   if (Array.isArray(value)) {
-    return value.map(stripSensitiveFields);
+    return value.map((item) => stripSensitiveFields(item, tracker));
   }
 
   // Primitives and `null`/`undefined` pass through unchanged.
@@ -125,7 +128,9 @@ const stripSensitiveFields = (value: unknown): unknown => {
   const next: UnknownRecord = {};
   for (const [key, nestedValue] of Object.entries(value as UnknownRecord)) {
     if (!isSensitiveAuthKey(key)) {
-      next[key] = stripSensitiveFields(nestedValue);
+      next[key] = stripSensitiveFields(nestedValue, tracker);
+    } else if (tracker) {
+      tracker.removed = true;
     }
   }
 
@@ -173,9 +178,30 @@ export function sanitizePreferenceAuthStorageValue(
       }
     : null;
 
-  // Deeply strip all sensitive keys (`credentials`, `accessToken`, `refreshToken`, `feed_broker_token`, etc.).
-  const sanitizedEnvelope = asRecord(stripSensitiveFields(envelope));
+  // Deeply strip all sensitive keys (`credentials`, `accessToken`, `refreshToken`, `feed_broker_token`, etc.)
+  // while tracking directly whether any sensitive key was removed (avoids 2 full JSON.stringify calls per save!).
+  const stripTracker = { removed: false };
+  const sanitizedEnvelope = asRecord(stripSensitiveFields(envelope, stripTracker));
   const sanitizedState = asRecord(sanitizedEnvelope.state);
+
+  // Detect whether replacing `accountDetails` altered its structure (e.g. stripped extra non-identity keys).
+  const rawAccountDetails = state.accountDetails;
+  let accountDetailsAltered = false;
+  if (rawAccountDetails !== null && rawAccountDetails !== undefined) {
+    if (!accountIdentity || typeof rawAccountDetails !== 'object' || Array.isArray(rawAccountDetails)) {
+      accountDetailsAltered = true;
+    } else {
+      const rawRecord = rawAccountDetails as UnknownRecord;
+      const keys = Object.keys(rawRecord);
+      accountDetailsAltered =
+        keys.length !== 3 ||
+        rawRecord.id !== accountIdentity.id ||
+        rawRecord.name !== accountIdentity.name ||
+        rawRecord.server !== accountIdentity.server;
+    }
+  } else if (accountIdentity !== null) {
+    accountDetailsAltered = true;
+  }
 
   // Restore the clean, credential-free `accountIdentity` (or `null`) on the sanitized state.
   sanitizedState.accountDetails = accountIdentity;
@@ -189,8 +215,8 @@ export function sanitizePreferenceAuthStorageValue(
     shouldRestoreAuthenticatedSession: state.isLoggedIn === true,
     legacyCredentials,
 
-    // Detect whether any secret fields were removed by comparing serialized representations.
-    containedAuthSecrets: JSON.stringify(storageValue) !== JSON.stringify(sanitizedEnvelope),
+    // O(1) detection of stripped secrets or altered account details with zero JSON.stringify overhead.
+    containedAuthSecrets: stripTracker.removed || accountDetailsAltered || Boolean(legacyCredentials),
   };
 }
 

@@ -41,6 +41,7 @@ import { getPublicBrokerContext } from '../../state/publicBrokerContext';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
 import {
+  computeNextRttExpiryDelayMs,
   formatDetailedRtt,
   resolveConnectionStatusVisual,
   resolveDisplayedRttMs,
@@ -108,22 +109,48 @@ export const ChartConnectionBadge = memo(function ChartConnectionBadge({
     }
   }, [active]);
 
-  // 1-second local tick strictly inside this tiny memoized component while active and foregrounded
-  // so expired TCP (>15s) or WS (>60s) samples cleanly clear without touching the chart.
+  // Sync clock on activation or fresh sample arrival without running a 1Hz polling timer.
   useEffect(() => {
     if (!isLiveActive) {
       return;
     }
-
     setNow(Date.now());
-    const id = setInterval(() => {
-      if (Platform.OS === 'ios' && isIosScrollPaused()) {
-        return;
-      }
-      setNow(Date.now());
-    }, 1_000);
-    return () => clearInterval(id);
-  }, [isLiveActive]);
+  }, [isLiveActive, connectionState, tcpStatusFetchedAt, wsLatencyMeasuredAt]);
+
+  // Schedule a single exact-expiry timeout only when a fresh TCP (15s) or WS (60s)
+  // sample can age out, deferring briefly during active iOS scrolling.
+  useEffect(() => {
+    if (!isLiveActive) {
+      return;
+    }
+    const delayMs = computeNextRttExpiryDelayMs({
+      connectionState,
+      now,
+      tcpStatus,
+      tcpStatusFetchedAt,
+      wsLastLatencyMs,
+      wsLatencyMeasuredAt,
+    });
+    if (delayMs === null) {
+      return;
+    }
+
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const scheduleTick = (waitMs: number) => {
+      timerId = setTimeout(() => {
+        if (Platform.OS === 'ios' && isIosScrollPaused()) {
+          scheduleTick(1_000);
+          return;
+        }
+        setNow(Date.now());
+      }, waitMs);
+    };
+
+    scheduleTick(delayMs);
+    return () => {
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, [isLiveActive, connectionState, now, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt]);
 
   const { latencyMs, wireRttMs, wsLatencyMs } = useMemo(
     () =>

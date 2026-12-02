@@ -261,8 +261,11 @@ export const appQueryClient = new QueryClient({
       // Use the status-aware retry rule defined above.
       retry: shouldRetryQuery,
 
-      // Disable automatic refetch on window focus so foreground recovery remains controlled.
+      // Disable automatic refetch on window focus and NetInfo reconnect flaps so
+      // foregroundSessionRecovery stays the single coordinated resume path (prevents
+      // thundering-herd query refetches on cellular wake / 2G-3G blips).
       refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
     },
     mutations: {
       // Never auto-retry mutations (such as placing or closing orders) to prevent duplicate executions.
@@ -380,10 +383,22 @@ export function AppProviders({ children }: PropsWithChildren) {
 
     // Periodic foreground idle sweep: every 90s while active, prune inactive stale heavy queries
     // (>90s old, zero active observers) and trim excess symbol candle caches so long 1-2h sessions
-    // stay flat in RAM with zero visible impact or latency penalty.
-    const foregroundIdleSweepInterval = Platform.OS !== 'web'
-      ? setInterval(() => {
-        if (AppState.currentState !== 'active') return;
+    // stay flat in RAM with zero visible impact or latency penalty. Armed ONLY while foregrounded
+    // so zero repeating timers stay registered in TimingModule while the app is backgrounded.
+    let foregroundIdleSweepInterval: ReturnType<typeof setInterval> | null = null;
+    const stopForegroundIdleSweep = () => {
+      if (foregroundIdleSweepInterval !== null) {
+        clearInterval(foregroundIdleSweepInterval);
+        foregroundIdleSweepInterval = null;
+      }
+    };
+    const startForegroundIdleSweep = () => {
+      if (Platform.OS === 'web' || foregroundIdleSweepInterval !== null) return;
+      foregroundIdleSweepInterval = setInterval(() => {
+        if (AppState.currentState !== 'active') {
+          stopForegroundIdleSweep();
+          return;
+        }
         const staleCutoffMs = Date.now() - 90_000;
         try {
           appQueryClient.removeQueries({
@@ -397,7 +412,21 @@ export function AppProviders({ children }: PropsWithChildren) {
         } catch {
           // Best-effort foreground housekeeping must never throw.
         }
-      }, 90_000)
+      }, 90_000);
+    };
+
+    if (Platform.OS !== 'web' && AppState.currentState === 'active') {
+      startForegroundIdleSweep();
+    }
+
+    const idleSweepStateSubscription = Platform.OS !== 'web'
+      ? AppState.addEventListener('change', (state) => {
+        if (state === 'active') {
+          startForegroundIdleSweep();
+        } else {
+          stopForegroundIdleSweep();
+        }
+      })
       : null;
 
     // Clean up native listeners and any queued scroll query callbacks when unmounting.
@@ -407,9 +436,8 @@ export function AppProviders({ children }: PropsWithChildren) {
       unbindOnlineManager();
       memoryWarningSubscription?.remove();
       backgroundTrimSubscription?.remove();
-      if (foregroundIdleSweepInterval !== null) {
-        clearInterval(foregroundIdleSweepInterval);
-      }
+      idleSweepStateSubscription?.remove();
+      stopForegroundIdleSweep();
       resetPendingIosScrollQueryCallbacks();
     };
   }, []);

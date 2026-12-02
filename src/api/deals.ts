@@ -95,6 +95,20 @@ export interface Deal {
 
   /** Unix timestamp of deal execution */
   time: number;
+
+  /** Optional position ID alias emitted by newer gateways (`deals.go`) */
+  position_id?: number;
+
+  /** Soft-cancel flags for admin-canceled deals (`historyMoney.ts:381` filters `canceled === true`) */
+  canceled?: boolean;
+  canceled_at?: number | string | null;
+
+  /** Volume closed and opening position price on netting `entry_inout` reversal deals */
+  volume_closed?: number;
+  price_position?: number;
+
+  /** Raw MT5 numeric entry code (`0` = in, `1` = out, `2` = in/out, `3` = out_by) */
+  entry_code?: number;
 }
 
 // Error thrown when the deals endpoint returns malformed or non-numeric deal rows
@@ -125,14 +139,36 @@ export function validateDeal(value: unknown): Deal {
   const ticket = number('ticket'), account_login = number('account_login'), time = number('time');
   if (!Number.isSafeInteger(ticket) || ticket <= 0 || !Number.isSafeInteger(account_login) || account_login <= 0 || time <= 0) throw new InvalidDealsResponseError();
 
-  // Return normalized Deal record
+  const optionalFinite = (key: string): number | undefined => {
+    const raw = row[key];
+    if (raw == null || raw === '') return undefined;
+    const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+
+  const positionId = optionalFinite('position_id');
+  const volumeClosed = optionalFinite('volume_closed');
+  const pricePosition = optionalFinite('price_position');
+  const entryCode = optionalFinite('entry_code');
+  const resolvedPositionTicket =
+    row.position_ticket != null
+      ? number('position_ticket')
+      : (positionId !== undefined && Number.isSafeInteger(positionId) && positionId > 0 ? positionId : undefined);
+
+  // Return normalized Deal record (preserving canceled, position_id, and entry_inout metadata)
   return {
     ticket, account_login, time, symbol: row.symbol, action: row.action, entry: row.entry,
     order_ticket: number('order_ticket', 0),
-    ...(row.position_ticket == null ? {} : { position_ticket: number('position_ticket') }),
+    ...(resolvedPositionTicket === undefined ? {} : { position_ticket: resolvedPositionTicket }),
+    ...(positionId === undefined ? {} : { position_id: positionId }),
     volume: number('volume'), price: number('price'), profit: number('profit'),
     swap: number('swap', 0), commission: number('commission', 0), fee: number('fee', 0), magic: number('magic', 0),
     comment: typeof row.comment === 'string' ? row.comment : '',
+    ...(typeof row.canceled === 'boolean' ? { canceled: row.canceled } : {}),
+    ...(row.canceled_at !== undefined ? { canceled_at: row.canceled_at as number | string | null } : {}),
+    ...(volumeClosed === undefined ? {} : { volume_closed: volumeClosed }),
+    ...(pricePosition === undefined ? {} : { price_position: pricePosition }),
+    ...(entryCode === undefined ? {} : { entry_code: entryCode }),
   };
 }
 
@@ -196,7 +232,7 @@ export const fetchAccountDealHistory = async (
     onProgress?: (partial: DealHistoryResult) => void;
   }> = {},
 ): Promise<DealHistoryResult> => {
-  const fetchPage = options.fetchPage ?? dealsApi.getAccountDeals;
+  const customFetchPage = options.fetchPage;
   const requestedPages = options.maxPages ?? ACCOUNT_DEALS_MAX_PAGES;
   const maxPages = Number.isFinite(requestedPages) ? Math.max(1, Math.min(ACCOUNT_DEALS_MAX_PAGES, Math.floor(requestedPages))) : ACCOUNT_DEALS_MAX_PAGES;
   const deals: Deal[] = [];
@@ -206,7 +242,15 @@ export const fetchAccountDealHistory = async (
 
   // Walk pages sequentially up to `maxPages`
   for (let page = 0; page < maxPages; page += 1) {
-    const rows = readDealsPayload(await fetchPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to));
+    let rows: Deal[];
+    let headerNextOffset: number | null = null;
+    if (customFetchPage) {
+      rows = readDealsPayload(await customFetchPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to));
+    } else {
+      const pageResult = await dealsApi.getAccountDealsPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to);
+      rows = pageResult.deals;
+      headerNextOffset = pageResult.nextOffset;
+    }
 
     // An empty page means all deals have been read
     if (rows.length === 0) return result(true);
@@ -217,7 +261,7 @@ export const fetchAccountDealHistory = async (
     seenSignatures.add(signature);
     deals.push(...rows);
 
-    // A page shorter than 1000 rows is the final page
+    // A page shorter than 1000 rows is the final page (unless `X-Next-Offset` explicitly indicates more rows)
     if (rows.length < ACCOUNT_DEALS_PAGE_SIZE) return result(true);
 
     // Emit first-page progress so the History UI can render immediately while remaining pages load
@@ -225,7 +269,11 @@ export const fetchAccountDealHistory = async (
       options.onProgress?.(result(false));
     }
 
-    offset += rows.length;
+    // Prefer gateway `X-Next-Offset` header when present because page-0 RAM overlay
+    // can return up to 1,050 rows while persisted DB offset advances by persisted count.
+    offset = headerNextOffset !== null && headerNextOffset > offset
+      ? headerNextOffset
+      : offset + rows.length;
   }
 
   // Reached `maxPages` cap without encountering a short/empty page
@@ -262,12 +310,12 @@ export const dealsApi = {
    * @param from   - Range start as Unix seconds (optional)
    * @param to     - Range end as Unix seconds (optional, defaults to now on server)
    */
-  getAccountDeals: async (
+  getAccountDealsPage: async (
     limit = ACCOUNT_DEALS_PAGE_SIZE,
     offset = 0,
     from?: number,
     to?: number,
-  ): Promise<Deal[]> => {
+  ): Promise<{ deals: Deal[]; nextOffset: number | null }> => {
     // Build query parameters for limit, offset, and optional date range
     const params = new URLSearchParams({
       limit: String(limit),
@@ -285,9 +333,23 @@ export const dealsApi = {
       throw { response: { data: errorData, status: response.status } };
     }
 
-    // Validate and return the parsed Deal array
-    return readDealsPayload(await response.json());
+    const rawNextOffset = response.headers?.get?.('x-next-offset');
+    const parsedNextOffset = rawNextOffset != null && rawNextOffset.trim() !== '' ? Number(rawNextOffset) : NaN;
+    const nextOffset = Number.isSafeInteger(parsedNextOffset) && parsedNextOffset > 0 ? parsedNextOffset : null;
+
+    // Validate and return the parsed Deal array + optional server `X-Next-Offset` cursor
+    return {
+      deals: readDealsPayload(await response.json()),
+      nextOffset,
+    };
   },
+
+  getAccountDeals: async (
+    limit = ACCOUNT_DEALS_PAGE_SIZE,
+    offset = 0,
+    from?: number,
+    to?: number,
+  ): Promise<Deal[]> => (await dealsApi.getAccountDealsPage(limit, offset, from, to)).deals,
 
   /**
    * Fetch deal history for a trading account.

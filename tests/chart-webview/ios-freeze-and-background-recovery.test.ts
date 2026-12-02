@@ -517,3 +517,374 @@ test('iOS sudden full-screen touch and scroll freeze vectors are eliminated acro
   assert.match(chartTradeControlsSource, /animationType=\{isIos \? 'none' : 'fade'\}/);
   assert.match(specModalSource, /animationType=\{Platform\.OS === 'ios' \? 'none' : 'slide'\}/);
 });
+
+test('iOS Chart horizontal & vertical scroll-stuck deadlocks (LWC touchcancel, invisible trackingMode, stranded gestures, radial race) are fixed', () => {
+  const bundleScriptSource = readSource('scripts/bundle-lightweight-charts.js');
+  const bundleTsSource = readSource('src/features/chart/rendering/lightweightChartsBundle.ts');
+  const htmlSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  const drawingSource = readSource('src/features/chart/plugins/enhancedDrawingToolsString.ts');
+  const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const previewSource = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const radialSource = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+
+  // 1. Lightweight Charts production bundle patch: touchcancel unwind + stale _activeTouchId self-heal + dead-zone fix
+  assert.match(bundleScriptSource, /_rtx5CancelTouch\(t\)/);
+  assert.match(bundleScriptSource, /n\.addEventListener\("touchcancel",e,\{passive:!0\}\)/);
+  assert.match(bundleScriptSource, /this\.Mp\.addEventListener\("touchcancel",this\._rtx5CancelTouch\.bind\(this\)\)/);
+  assert.match(bundleScriptSource, /this\.Mp\.addEventListener\("touchcancel",\(\)=>\{this\.Jp\(\)\}\)/);
+  assert.match(bundleTsSource, /_rtx5CancelTouch/);
+
+  // 2. Invisible OnNextTap trackingMode disabled across ChartWebViewHtml, ChartScreen, and LiveChartPreview
+  assert.match(htmlSource, /safeOpts\.trackingMode = Object\.assign\(\{\}, safeOpts\.trackingMode \|\| \{\}, \{\s*exitMode: 0,\s*\}\);/);
+  assert.match(chartSource, /trackingMode:\s*\{\s*exitMode:\s*0,\s*\}/);
+  assert.match(previewSource, /trackingMode:\s*fullChartParity \? \{ exitMode: 0 \} : undefined/);
+
+  // 3. ChartWebViewHtml gesture state machine: synthetic LWC touchcancel, iOS touchcancel cleanup,
+  // orphan touchend recovery, fresh-pointer stranded unwind, clearStrandedPointerGestureState restore,
+  // glide horizontal flag safety, and 3.5s real-pointer idle watchdog.
+  assert.match(htmlSource, /var cancelLightweightChartsActiveTouch = function\(\)/);
+  assert.match(htmlSource, /var scheduleTouchEndOrphanRecovery = function\(\)/);
+  assert.match(htmlSource, /var isTouchCancelWithPointerSupport = Boolean\(\s*supportsPointerEvents && event && event\.type === 'touchcancel'\s*\)/);
+  assert.match(htmlSource, /if \(!targetInsideChart \|\| isTouchCancelWithPointerSupport\)/);
+  assert.match(htmlSource, /if \(isFreshPrimarySingleTouch\) \{[\s\S]*if \(vertPanState\) \{[\s\S]*applyChartTouchInteractionState\(true\);/);
+  assert.match(htmlSource, /openPositionHoldAutoScaleActive = false;\s*chartTouchInteractionSuspendDepth = 0;\s*try \{ el\.style\.touchAction = 'none'; \} catch \(_touchActionErr\) \{\}\s*applyChartTouchInteractionState\(true\);\s*cancelLightweightChartsActiveTouch\(\);/);
+  assert.match(htmlSource, /var pointerIdleMs = lastRealPointerEventAt > 0/);
+  assert.match(htmlSource, /!vertPanGlideActive &&\s*hasStrandedLock &&\s*pointerIdleMs > 3500/);
+
+  // 4. DrawingToolsManager never swallows touchcancel in browse mode & cleans stranded line edits
+  assert.match(drawingSource, /if \(ownedByDrawingOrEdit\) \{\s*this\._consumeTouchEvent\(event\);\s*\}/);
+  assert.match(drawingSource, /_handlePointerTouchCancelFallback/);
+  assert.match(drawingSource, /_resetPointerTouchState = function \(\) \{\s*if \(this\._lineEditState\)/);
+
+  // 5. ChartTapRadialMenu resets imperatively shown native layer if React stays/returns hidden
+  assert.match(radialSource, /if \(nativeOpenedAnchorRef\.current !== null\) \{\s*nativeOpenedAnchorRef\.current = null;\s*layerRef\.current\?\.setNativeProps/);
+  assert.match(radialSource, /if \(openAnchor === null && nativeOpenedAnchor === null\) \{\s*return false;\s*\}/);
+
+  // 6. Live VM verification of the ACTUAL patched Lightweight Charts v5.3.0 MouseEventHandler:
+  //    proves touchcancel, dropped touchend, and natural 32° thumb arcs NEVER freeze horizontal scrolling.
+  const needle = 'LIGHTWEIGHT_CHARTS_JS: string = ';
+  const lwcJs: string = JSON.parse(
+    bundleTsSource.slice(bundleTsSource.indexOf(needle) + needle.length, bundleTsSource.lastIndexOf(';')),
+  );
+
+  type ListenerEntry = { fn: (ev: any) => void };
+  const makeNode = (tagName: string) => {
+    const map = new Map<string, ListenerEntry[]>();
+    const children: any[] = [];
+    const node: any = {
+      tagName: tagName.toUpperCase(),
+      style: { removeProperty: () => '', setProperty: () => {} },
+      classList: { add: () => {}, remove: () => {}, toggle: () => {}, contains: () => false },
+      children,
+      childNodes: children,
+      parentNode: null,
+      get parentElement() { return node.parentNode; },
+      ownerDocument: null as any,
+      clientWidth: 390,
+      clientHeight: 520,
+      width: 390,
+      height: 520,
+      get firstChild() { return children[0] ?? null; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 390, height: 520, right: 390, bottom: 520 }),
+      getClientRects: () => [{ left: 0, top: 0, width: 390, height: 520 }],
+      addEventListener: (type: string, fn: (ev: any) => void) => {
+        const list = map.get(type) ?? [];
+        list.push({ fn });
+        map.set(type, list);
+      },
+      removeEventListener: (type: string, fn: (ev: any) => void) => {
+        const list = map.get(type);
+        if (!list) return;
+        const idx = list.findIndex((e) => e.fn === fn);
+        if (idx >= 0) list.splice(idx, 1);
+      },
+      dispatchEvent: (ev: any) => {
+        const list = [...(map.get(ev.type) ?? [])];
+        for (const entry of list) entry.fn(ev);
+        if (ev.bubbles && node.parentNode) node.parentNode.dispatchEvent(ev);
+        return true;
+      },
+      appendChild: (child: any) => {
+        child.parentNode = node;
+        child.ownerDocument = node.ownerDocument;
+        children.push(child);
+        return child;
+      },
+      insertBefore: (child: any, ref: any) => {
+        child.parentNode = node;
+        child.ownerDocument = node.ownerDocument;
+        const idx = children.indexOf(ref);
+        if (idx >= 0) children.splice(idx, 0, child);
+        else children.push(child);
+        return child;
+      },
+      removeChild: (child: any) => {
+        const idx = children.indexOf(child);
+        if (idx >= 0) children.splice(idx, 1);
+        child.parentNode = null;
+        return child;
+      },
+      contains: (other: any) => {
+        let cur = other;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      setAttribute: () => {},
+      getAttribute: () => null,
+      removeAttribute: () => {},
+      toggleAttribute: () => false,
+      getContext: () => ({
+        save: () => {},
+        restore: () => {},
+        scale: () => {},
+        setTransform: () => {},
+        translate: () => {},
+        clearRect: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        fill: () => {},
+        rect: () => {},
+        clip: () => {},
+        arc: () => {},
+        fillText: () => {},
+        setLineDash: () => {},
+        measureText: (t: string) => ({ width: String(t).length * 7 }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        canvas: { width: 390, height: 520 },
+      }),
+      _listeners: map,
+    };
+    return node;
+  };
+
+  const docEl = makeNode('html');
+  const body = makeNode('body');
+  const host = makeNode('div');
+  let fakeNow = 10000;
+  const scheduledTimers = new Map<number, { fn: () => void; at: number }>();
+  let nextTimerId = 1;
+  const fakeSetTimeout = (fn: () => void, ms = 0) => {
+    const id = nextTimerId++;
+    scheduledTimers.set(id, { fn, at: fakeNow + ms });
+    return id;
+  };
+  const fakeClearTimeout = (id: number) => {
+    scheduledTimers.delete(id);
+  };
+  const win: any = {
+    document: null as any,
+    devicePixelRatio: 2,
+    innerWidth: 390,
+    innerHeight: 520,
+    navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15' },
+    location: { href: 'https://localhost/', protocol: 'https:', hostname: 'localhost' },
+    getComputedStyle: () => ({ color: 'rgb(255, 255, 255)', backgroundColor: 'rgb(0, 0, 0)' }),
+    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    performance: { now: () => fakeNow },
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+  };
+  const doc: any = {
+    documentElement: docEl,
+    body,
+    activeElement: body,
+    defaultView: win,
+    getSelection: () => null,
+    createElement: (tag: string) => {
+      const n = makeNode(tag);
+      n.ownerDocument = doc;
+      return n;
+    },
+    addEventListener: docEl.addEventListener,
+    removeEventListener: docEl.removeEventListener,
+    dispatchEvent: docEl.dispatchEvent,
+  };
+  win.document = doc;
+  docEl.ownerDocument = doc;
+  body.ownerDocument = doc;
+  host.ownerDocument = doc;
+  docEl.appendChild(body);
+  body.appendChild(host);
+  win.window = win;
+  win.self = win;
+  const ctx: any = {
+    window: win,
+    self: win,
+    document: doc,
+    navigator: win.navigator,
+    devicePixelRatio: 2,
+    performance: win.performance,
+    location: win.location,
+    getComputedStyle: win.getComputedStyle,
+    URL,
+    Intl,
+    requestAnimationFrame: win.requestAnimationFrame,
+    cancelAnimationFrame: win.cancelAnimationFrame,
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    console,
+    Math,
+    Date,
+    Number,
+    Object,
+    Array,
+    String,
+    Map,
+    Set,
+    WeakMap,
+    Promise,
+    Error,
+    TypeError,
+    isFinite,
+    isNaN,
+    parseInt,
+    parseFloat,
+  };
+  vm.runInNewContext(lwcJs, ctx);
+  const LWC = win.LightweightCharts;
+  assert.ok(LWC && typeof LWC.createChart === 'function');
+
+  const chart = LWC.createChart(host, {
+    width: 390,
+    height: 520,
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: false } },
+    trackingMode: { exitMode: 0 },
+  });
+  const series = chart.addSeries(LWC.CandlestickSeries, {});
+  const bars = Array.from({ length: 120 }, (_, i) => ({
+    time: 1700000000 + i * 60,
+    open: 100 + i * 0.1,
+    high: 101 + i * 0.1,
+    low: 99 + i * 0.1,
+    close: 100.5 + i * 0.1,
+  }));
+  series.setData(bars);
+
+  // Locate the main pane touch target inside host (the TD/DIV that registered touchstart)
+  const findTouchTarget = (root: any): any => {
+    const list = root._listeners.get('touchstart');
+    if (list && list.length >= 2) return root; // touchStartHandler + pinch touchstart = pane target!
+    for (const ch of root.children) {
+      const found = findTouchTarget(ch);
+      if (found) return found;
+    }
+    return null;
+  };
+  const paneTarget = findTouchTarget(host);
+  assert.ok(paneTarget, 'must locate Lightweight Charts pane MouseEventHandler target');
+
+  const mkTouchEvent = (type: string, id: number, x: number, y: number, activeTouches: Array<{ id: number; x: number; y: number }>) => {
+    const makeT = (tid: number, tx: number, ty: number) => ({
+      identifier: tid,
+      clientX: tx,
+      clientY: ty,
+      pageX: tx,
+      pageY: ty,
+      screenX: tx,
+      screenY: ty,
+      target: paneTarget,
+    });
+    const changed = [makeT(id, x, y)];
+    const touches = activeTouches.map((t) => makeT(t.id, t.x, t.y));
+    return {
+      type,
+      bubbles: true,
+      cancelable: true,
+      timeStamp: fakeNow,
+      changedTouches: changed,
+      touches,
+      targetTouches: touches,
+      target: paneTarget,
+      view: win,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      preventDefault() {},
+      stopPropagation() {},
+    };
+  };
+
+  const dragHorizontally = (id: number, x0: number, y0: number, dx: number, dy = 0, endType: 'touchend' | 'touchcancel' | 'none' = 'touchend') => {
+    fakeNow += 50;
+    paneTarget.dispatchEvent(mkTouchEvent('touchstart', id, x0, y0, [{ id, x: x0, y: y0 }]));
+    // LWC requires move #1 (>5px) to set startScrollingPos, move #2 to enter _isScrolling, and move #3+ to shift timeScale.
+    for (const frac of [0.25, 0.5, 1]) {
+      fakeNow += 16;
+      const mx = Math.round(x0 + dx * frac);
+      const my = Math.round(y0 + dy * frac);
+      docEl.dispatchEvent(mkTouchEvent('touchmove', id, mx, my, [{ id, x: mx, y: my }]));
+    }
+    if (endType === 'touchend') {
+      fakeNow += 16;
+      docEl.dispatchEvent(mkTouchEvent('touchend', id, x0 + dx, y0 + dy, []));
+    } else if (endType === 'touchcancel') {
+      fakeNow += 16;
+      paneTarget.dispatchEvent(mkTouchEvent('touchcancel', id, x0 + dx, y0 + dy, []));
+    }
+  };
+
+  // Scenario A: Scroll interrupted by iOS WKWebView touchcancel -> next horizontal scroll MUST STILL WORK!
+  dragHorizontally(1, 160, 260, 60, 0, 'touchcancel');
+  const rangeAfterCancel = chart.timeScale().getVisibleLogicalRange();
+  dragHorizontally(2, 160, 260, 100, 0, 'touchend');
+  const rangeAfterRecoveryScroll = chart.timeScale().getVisibleLogicalRange();
+  assert.ok(
+    rangeAfterRecoveryScroll.from < rangeAfterCancel.from - 1,
+    `horizontal scroll must remain live after iOS touchcancel (before=${rangeAfterCancel.from}, after=${rangeAfterRecoveryScroll.from})`,
+  );
+
+  // Scenario B: Dropped/swallowed touchend -> fresh single-finger touch MUST self-heal and scroll!
+  dragHorizontally(3, 160, 260, 40, 0, 'none');
+  const rangeBeforeSelfHeal = chart.timeScale().getVisibleLogicalRange();
+  dragHorizontally(4, 160, 260, 100, 0, 'touchend');
+  const rangeAfterSelfHeal = chart.timeScale().getVisibleLogicalRange();
+  assert.ok(
+    rangeAfterSelfHeal.from < rangeBeforeSelfHeal.from - 1,
+    `horizontal scroll must self-heal after dropped touchend (before=${rangeBeforeSelfHeal.from}, after=${rangeAfterSelfHeal.from})`,
+  );
+
+  // Scenario C: Natural 32° thumb arc (dx=100, dy=62) MUST scroll horizontally (no 26.5° dead zone)!
+  const rangeBeforeArc = chart.timeScale().getVisibleLogicalRange();
+  dragHorizontally(5, 140, 260, 100, 62, 'touchend');
+  const rangeAfterArc = chart.timeScale().getVisibleLogicalRange();
+  assert.ok(
+    rangeAfterArc.from < rangeBeforeArc.from - 1,
+    `natural diagonal thumb arc must scroll horizontally (before=${rangeBeforeArc.from}, after=${rangeAfterArc.from})`,
+  );
+
+  // Scenario D: >240ms hold/vertical-pan where touchmove is blocked from LWC -> firing the 240ms
+  // long-tap timer + lifting finger MUST NOT trap subsequent horizontal swipes in invisible trackingMode!
+  const rangeBeforeLongPan = chart.timeScale().getVisibleLogicalRange();
+  fakeNow += 100;
+  paneTarget.dispatchEvent(mkTouchEvent('touchstart', 6, 200, 260, [{ id: 6, x: 200, y: 260 }]));
+  fakeNow += 300;
+  for (const [id, entry] of [...scheduledTimers.entries()]) {
+    if (entry.at <= fakeNow) {
+      scheduledTimers.delete(id);
+      entry.fn();
+    }
+  }
+  docEl.dispatchEvent(mkTouchEvent('touchend', 6, 200, 120, []));
+  dragHorizontally(7, 160, 260, 100, 0, 'touchend');
+  const rangeAfterLongPan = chart.timeScale().getVisibleLogicalRange();
+  assert.ok(
+    rangeAfterLongPan.from < rangeBeforeLongPan.from - 1,
+    `horizontal scroll must remain live after >240ms vertical pan (before=${rangeBeforeLongPan.from}, after=${rangeAfterLongPan.from})`,
+  );
+
+  chart.remove();
+});

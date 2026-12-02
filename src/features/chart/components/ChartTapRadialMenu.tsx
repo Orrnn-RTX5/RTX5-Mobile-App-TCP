@@ -675,10 +675,20 @@ function ChartTapRadialMenuComponent({
   // the opening animation once per open.
   React.useLayoutEffect(() => {
     // Menu hidden: forget that it was open and its last tap point, so the next tap is a fresh
-    // open.
+    // open. If `showNow` had revealed the native layer before React cancelled the open, force the
+    // native layer back to hidden + pointerEvents='none' so the backdrop can never trap chart drags.
     if (!visible) {
       wasVisibleRef.current = false;
       lastAnchorKeyRef.current = 'hidden';
+      if (nativeOpenedAnchorRef.current !== null) {
+        nativeOpenedAnchorRef.current = null;
+        layerRef.current?.setNativeProps({
+          style: [styles.layer, styles.layerHidden],
+          pointerEvents: 'none',
+          accessibilityElementsHidden: true,
+          importantForAccessibility: 'no-hide-descendants',
+        });
+      }
       return;
     }
 
@@ -750,19 +760,22 @@ function ChartTapRadialMenuComponent({
   // 100 to 150 ms on a phone); the chosen sheet or page waited for that redraw too.
   const hideLayerNow = React.useCallback(() => {
     const openAnchor = parentOpenAnchorRef.current;
+    const nativeOpenedAnchor = nativeOpenedAnchorRef.current;
 
-    // Closed: nothing to hide.
-    if (openAnchor === null) {
+    // Closed (neither React nor imperative showNow opened it): nothing to hide.
+    if (openAnchor === null && nativeOpenedAnchor === null) {
       return false;
     }
 
+    nativeOpenedAnchorRef.current = null;
+
     // Already hidden for this open (for example by the option tap itself): still open for the
     // chart screen, so tell it the close may wait.
-    if (nativeLayerHiddenRef.current) {
+    if (nativeLayerHiddenRef.current && openAnchor !== null) {
       return true;
     }
 
-    nativeLayerHiddenRef.current = true;
+    nativeLayerHiddenRef.current = openAnchor !== null;
     layerRef.current?.setNativeProps({
       style: [styles.layer, styles.layerHidden],
       pointerEvents: 'none',
@@ -770,7 +783,9 @@ function ChartTapRadialMenuComponent({
       importantForAccessibility: 'no-hide-descendants',
     });
 
-    setNativeHiddenAnchor(openAnchor);
+    if (openAnchor !== null) {
+      setNativeHiddenAnchor(openAnchor);
+    }
 
     return true;
   }, [styles]);
@@ -933,8 +948,14 @@ function ChartTapRadialMenuComponent({
       return;
     }
 
+    // If an imperative showNow opened the native layer while React stayed closed,
+    // immediately restore pointerEvents='none' even if onDismiss is a state no-op.
+    if (parentOpenAnchorRef.current === null && nativeOpenedAnchorRef.current !== null) {
+      hideLayerNow();
+    }
+
     onDismiss();
-  }, [onDismiss]);
+  }, [hideLayerNow, onDismiss]);
 
   // Shared tap handler for every timeframe and icon on the ring.
   // Stop the item press from reaching the chart/backdrop, then delegate to a

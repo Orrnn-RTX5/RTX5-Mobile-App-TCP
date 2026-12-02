@@ -1194,10 +1194,10 @@ export class CandlesWebSocketService {
       return;
     }
 
-    // History style: one subscribe message for each stream.
+    // History style (`/ws/history`): expects `timeframe` (not `tf`).
     if (this.usesHistoryProtocol()) {
       states.forEach((state) => {
-        this.send({ action: 'subscribe', symbol: state.symbol, tf: state.tf });
+        this.send({ action: 'subscribe', symbol: state.symbol, timeframe: state.tf });
       });
 
       return;
@@ -1224,9 +1224,9 @@ export class CandlesWebSocketService {
       return;
     }
 
-    // History style: send the symbol and the timeframe.
+    // History style (`/ws/history`): send `symbol` and `timeframe`.
     if (this.usesHistoryProtocol()) {
-      this.send({ action: 'subscribe', symbol, tf });
+      this.send({ action: 'subscribe', symbol, timeframe: tf });
       return;
     }
 
@@ -1245,9 +1245,9 @@ export class CandlesWebSocketService {
       return;
     }
 
-    // History style: stop by symbol and timeframe.
+    // History style (`/ws/history`): stop by `symbol` and `timeframe`.
     if (this.usesHistoryProtocol()) {
-      this.send({ action: 'unsubscribe', symbol, tf });
+      this.send({ action: 'unsubscribe', symbol, timeframe: tf });
       return;
     }
 
@@ -1289,6 +1289,7 @@ export class CandlesWebSocketService {
     // closed on purpose, a retry is already waiting, or the session changed.
     if (
       this.isSuspended ||
+      AppState.currentState === 'background' ||
       this.manualDisconnect ||
       this.reconnectTimer ||
       !isActiveBrokerSessionCurrent(identity)

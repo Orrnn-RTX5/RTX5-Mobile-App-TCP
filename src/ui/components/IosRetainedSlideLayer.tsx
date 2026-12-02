@@ -54,9 +54,9 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   onSwipeBack,
   children,
 }: IosRetainedSlideLayerProps) {
-  const translateX = useSharedValue(active ? 0 : resolveSlideStartOffset());
-  const opacity = useSharedValue(active ? 1 : 0.94);
-  const wasActiveRef = useRef(active);
+  const translateX = useSharedValue(resolveSlideStartOffset());
+  const opacity = useSharedValue(0.94);
+  const wasActiveRef = useRef(false);
   const activeRef = useRef(active);
   activeRef.current = active;
   const swipeBackSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

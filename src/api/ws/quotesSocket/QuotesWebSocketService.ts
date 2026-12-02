@@ -1051,7 +1051,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // An empty or invalid symbol: nothing to listen to. Give back a stop
     // function that does nothing, so the caller can still call it safely.
     if (listenerKeys.length === 0 || transportSymbols.length === 0) {
-      return () => {};
+      return () => { };
     }
 
     // Store the listener under every name of the symbol.
@@ -1483,7 +1483,16 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     try {
       // Keep a local copy of the address for the handlers below.
-      const socketUrl = this.url;
+      // Enable bridge 16ms frame batching (`?batch=true`) on native `/ws/feed` sockets
+      // to slash RN JS-bridge frame crossings under bursty quotes.
+      let socketUrl = this.url;
+      if (
+        Platform.OS !== 'web' &&
+        this.usesFeedProtocol() &&
+        !/[?&]batch=/i.test(socketUrl)
+      ) {
+        socketUrl = `${socketUrl}${socketUrl.includes('?') ? '&' : '?'}batch=true`;
+      }
 
       // Becomes true when this socket really opens. Some failure handling
       // differs before and after the open.
@@ -1954,10 +1963,12 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     void fetchAllMarketStatuses()
 
       // Is any of our symbols open (or unknown, which counts as open)?
-      .then((statuses) => isMarketOpenForSymbols(statuses, symbols))
+      .then((statuses): boolean | null => isMarketOpenForSymbols(statuses, symbols))
 
-      // The request failed: we cannot know, so treat the market as open.
-      .catch(() => true)
+      // Network/2G failure fetching market status: do NOT blindly assume market-open
+      // every 15s (which causes a thrash reconnect loop on weak cellular); return null
+      // so we only force reconnect after an extended 60s silence window.
+      .catch(() => null)
 
       // Now act on the answer.
       .then((marketOpen) => {
@@ -1966,18 +1977,17 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
         // Stop when things changed meanwhile: the socket was replaced, the
         // session changed, or a message arrived (the silence is over).
+        const silentForMs = Date.now() - this.lastMessageAt;
         if (
           this.ws !== socket ||
           !isActiveBrokerSessionOwnerStampCurrent(owner) ||
-          Date.now() - this.lastMessageAt < silentReconnectWindowMs
+          silentForMs < silentReconnectWindowMs
         ) {
           return;
         }
 
-        // The market is closed, so the silence is normal. Keep the socket.
-        if (!marketOpen) {
-          // Market closed: silence is expected. Keep the socket and the stale
-          // marking; the next check runs after another silence window.
+        // Market explicitly closed, or status check failed while silence is still under 60s.
+        if (marketOpen === false || (marketOpen === null && silentForMs < 60_000)) {
           return;
         }
 
@@ -2085,7 +2095,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Invalid input: nothing to ask for. Give back a stop function that does
     // nothing, so the caller can still call it safely.
     if (!subscription) {
-      return () => {};
+      return () => { };
     }
 
     // Count one more user of this candle stream.
@@ -2323,11 +2333,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // There is something to unsubscribe.
     if (unsubscribeSymbols.length > 0) {
-      // Send the stop message in the format of this socket: a symbol list
-      // for the feed, or a list of tick channel names for the older format.
-      this.send(this.usesFeedProtocol()
-        ? { type: 'unsubscribe', symbols: unsubscribeSymbols }
-        : { action: 'unsubscribe', channels: unsubscribeSymbols.map(createTickChannel) });
+      // Send the stop message in the format of this socket: a symbol list for `/ws/feed`,
+      // or one singular `channel` message per symbol for `/ws/v2` (gateway ignores `channels` arrays).
+      if (this.usesFeedProtocol()) {
+        this.send({ type: 'unsubscribe', symbols: unsubscribeSymbols });
+      } else {
+        unsubscribeSymbols.forEach((symbol) => {
+          this.send({ action: 'unsubscribe', channel: createTickChannel(symbol) });
+        });
+      }
 
       // Update the bookkeeping for each stopped symbol.
       unsubscribeSymbols.forEach((symbol) => {
@@ -2348,10 +2362,15 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // There is something to subscribe.
     if (subscribeSymbols.length > 0) {
-      // Send the start message in the format of this socket.
-      this.send(this.usesFeedProtocol()
-        ? { type: 'subscribe', symbols: subscribeSymbols }
-        : { action: 'subscribe', channels: subscribeSymbols.map(createTickChannel) });
+      // Send the start message in the format of this socket: a symbol list for `/ws/feed`,
+      // or one singular `channel` message per symbol for `/ws/v2`.
+      if (this.usesFeedProtocol()) {
+        this.send({ type: 'subscribe', symbols: subscribeSymbols });
+      } else {
+        subscribeSymbols.forEach((symbol) => {
+          this.send({ action: 'subscribe', channel: createTickChannel(symbol) });
+        });
+      }
 
       // Update the bookkeeping for each started symbol.
       subscribeSymbols.forEach((symbol) => {
@@ -2538,7 +2557,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private attemptReconnect(): void {
     // Do nothing when: the app is in the background, no connection is
     // wanted, no screen needs data, or a reconnect timer is already waiting.
-    if (!this.isAppActive || !this.shouldReconnect || !this.hasActiveDemand() || this.reconnectTimer) {
+    if (
+      !this.isAppActive ||
+      AppState.currentState === 'background' ||
+      !this.shouldReconnect ||
+      !this.hasActiveDemand() ||
+      this.reconnectTimer
+    ) {
       return;
     }
 
@@ -2753,7 +2778,13 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private scheduleReconnect(delayMs: number): void {
     // Do nothing when: the app is in the background, no connection is
     // wanted, no screen needs data, or a timer is already waiting.
-    if (!this.isAppActive || !this.shouldReconnect || !this.hasActiveDemand() || this.reconnectTimer) {
+    if (
+      !this.isAppActive ||
+      AppState.currentState === 'background' ||
+      !this.shouldReconnect ||
+      !this.hasActiveDemand() ||
+      this.reconnectTimer
+    ) {
       return;
     }
 

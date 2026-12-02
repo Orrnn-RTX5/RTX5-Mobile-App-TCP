@@ -163,15 +163,15 @@ export function useBrokerDirectory(enabled: boolean = true) {
   const isEnabled = enabled && appForeground;
 
   // Fetch and cache the full broker directory under the shared versioned key.
-  // Keep staleTime at 0 with a short focused refresh interval so Super Admin
-  // broker logo and directory updates reflect rapidly without restarting the app.
+  // Broker lists rarely change; a 5-minute staleTime with no aggressive 5s
+  // polling eliminates 216-864 MB/hr of mobile data & logo churn on 2G/3G.
   return useQuery<BrokerDirectoryResult, Error>({
     queryKey: getBrokerDirectoryQueryKey(),
     queryFn: () => getBrokerDirectory(),
     enabled: isEnabled,
-    staleTime: 0,
-    refetchOnMount: 'always',
-    refetchInterval: isEnabled ? 5 * 1000 : false,
+    staleTime: 5 * 60 * 1000,
+    refetchOnMount: true,
+    refetchInterval: false,
     refetchIntervalInBackground: false,
 
     // Retry transient network blips so a single bad packet doesn't strand the
@@ -197,9 +197,9 @@ export function useBrokerServers(enabled: boolean = true) {
     queryFn: () => getBrokerDirectory(),
     select: selectBrokerServers,
     enabled: isEnabled,
-    staleTime: 0,
-    refetchOnMount: 'always',
-    refetchInterval: isEnabled ? 5 * 1000 : false,
+    staleTime: 5 * 60 * 1000,
+    refetchOnMount: true,
+    refetchInterval: false,
     refetchIntervalInBackground: false,
     retry: shouldRetryBrokerConfig,
     retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 10000),

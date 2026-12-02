@@ -234,19 +234,53 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return lastLogical + ((time - lastTime) / step);
     }
 
+    // O(log N) binary search over strictly time-ordered candles (up to 375x faster
+    // than linear scan across 4,500 bars for 512-point freehand brush strokes).
+    var lo = 0;
+    var hi = data.length - 1;
+    while (lo + 1 < hi) {
+      var mid = (lo + hi) >> 1;
+      var midTime = getPointTimeValue(data[mid]);
+      if (midTime === null) {
+        break;
+      }
+      if (midTime <= time) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    var previous = data[lo];
+    var current = data[hi];
+    var previousTime = getPointTimeValue(previous);
+    var currentTime = getPointTimeValue(current);
+    if (
+      previousTime !== null &&
+      currentTime !== null &&
+      currentTime > previousTime &&
+      time >= previousTime &&
+      time <= currentTime
+    ) {
+      var previousLogical = resolveTimeScaleIndex(timeScale, previous.time, firstLogical + lo);
+      var currentLogical = resolveTimeScaleIndex(timeScale, current.time, previousLogical + 1);
+      var ratio = (time - previousTime) / (currentTime - previousTime);
+      return previousLogical + ((currentLogical - previousLogical) * ratio);
+    }
+
+    // Fallback scan only if sparse null timestamps broke binary search.
     for (var i = 1; i < data.length; i += 1) {
-      var previous = data[i - 1];
-      var current = data[i];
-      var previousTime = getPointTimeValue(previous);
-      var currentTime = getPointTimeValue(current);
-      if (previousTime === null || currentTime === null || currentTime <= previousTime) {
+      var fbPrev = data[i - 1];
+      var fbCurr = data[i];
+      var fbPrevTime = getPointTimeValue(fbPrev);
+      var fbCurrTime = getPointTimeValue(fbCurr);
+      if (fbPrevTime === null || fbCurrTime === null || fbCurrTime <= fbPrevTime) {
         continue;
       }
-      if (time >= previousTime && time <= currentTime) {
-        var previousLogical = resolveTimeScaleIndex(timeScale, previous.time, firstLogical + i - 1);
-        var currentLogical = resolveTimeScaleIndex(timeScale, current.time, previousLogical + 1);
-        var ratio = (time - previousTime) / (currentTime - previousTime);
-        return previousLogical + ((currentLogical - previousLogical) * ratio);
+      if (time >= fbPrevTime && time <= fbCurrTime) {
+        var fbPrevLogical = resolveTimeScaleIndex(timeScale, fbPrev.time, firstLogical + i - 1);
+        var fbCurrLogical = resolveTimeScaleIndex(timeScale, fbCurr.time, fbPrevLogical + 1);
+        var fbRatio = (time - fbPrevTime) / (fbCurrTime - fbPrevTime);
+        return fbPrevLogical + ((fbCurrLogical - fbPrevLogical) * fbRatio);
       }
     }
 
@@ -2100,6 +2134,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._handlePointerEnd = this._handlePointerEnd.bind(this);
     this._handlePointerCancel = this._handlePointerCancel.bind(this);
     this._handlePointerTouchGuard = this._handlePointerTouchGuard.bind(this);
+    this._handlePointerTouchCancelFallback = this._handlePointerTouchCancelFallback.bind(this);
     this._handleWindowLifecycleReset = this._handleWindowLifecycleReset.bind(this);
     this._handleVisibilityReset = this._handleVisibilityReset.bind(this);
     this._handleTouchStart = this._handleTouchStart.bind(this);
@@ -2253,6 +2288,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         // Suppress raw single-finger touchstart/touchmove ONLY while drawing or drag-editing.
         host.addEventListener('touchstart', this._handlePointerTouchGuard, { capture: true, passive: false });
         host.addEventListener('touchmove', this._handlePointerTouchGuard, { capture: true, passive: false });
+        // iOS WKWebView can emit touchcancel without a matching pointercancel;
+        // reset stranded pointer-touch bookkeeping passively without consuming it.
+        host.addEventListener('touchcancel', this._handlePointerTouchCancelFallback, { capture: true, passive: true });
       } else {
         host.addEventListener('touchstart', this._handleTouchStart, { capture: true, passive: false });
         host.addEventListener('touchmove', this._handleTouchMove, { capture: true, passive: false });
@@ -2272,6 +2310,9 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._resetPointerTouchState = function () {
+    if (this._lineEditState) {
+      try { this._endLineEdit(false); } catch (_endEditErr) {}
+    }
     this._releaseCapturedPointer();
     this._activeTouchId = null;
     this._activePointerTouches = {};
@@ -2308,6 +2349,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._chartHost.removeEventListener('pointercancel', this._handlePointerCancel, true);
     this._chartHost.removeEventListener('touchstart', this._handlePointerTouchGuard, true);
     this._chartHost.removeEventListener('touchmove', this._handlePointerTouchGuard, true);
+    this._chartHost.removeEventListener('touchcancel', this._handlePointerTouchCancelFallback, true);
     this._chartHost.removeEventListener('touchstart', this._handleTouchStart, true);
     this._chartHost.removeEventListener('touchmove', this._handleTouchMove, true);
     this._chartHost.removeEventListener('touchend', this._handleTouchEnd, true);
@@ -3914,6 +3956,19 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
   };
 
+  AdvancedDrawingToolsManager.prototype._handlePointerTouchCancelFallback = function (event) {
+    try {
+      if (typeof window !== 'undefined' && window.__rtx5SuppressSyntheticTouchCancel) {
+        return;
+      }
+    } catch (_suppressErr) {}
+    var remaining = (event && event.touches && typeof event.touches.length === 'number') ? event.touches.length : 0;
+    if (remaining > 0) {
+      return;
+    }
+    this._resetPointerTouchState();
+  };
+
   AdvancedDrawingToolsManager.prototype._handlePointerStart = function (event) {
     var touchEvent = this._buildPointerTouchEvent(event, 'start');
     if (!touchEvent) {
@@ -4926,6 +4981,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype._handleTouchCancel = function (event) {
+    var ownedByDrawingOrEdit = Boolean(
+      this._lineEditState ||
+      this._isDrawingToolActive() ||
+      this._touchGestureMode === 'text-edit' ||
+      this._touchGestureMode === 'line-edit' ||
+      this._touchGestureMode === 'drag-from-first-anchor' ||
+      this._touchGestureMode === 'commit-second-anchor'
+    );
     if (this._lineEditState) {
       this._endLineEdit(false);
     }
@@ -4946,7 +5009,11 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       }
       return;
     }
-    this._consumeTouchEvent(event);
+    // Never swallow browser touchcancel during normal chart scrolling/browsing so
+    // Lightweight Charts and the host scroll handlers can always unwind touch locks.
+    if (ownedByDrawingOrEdit) {
+      this._consumeTouchEvent(event);
+    }
   };
 
   AdvancedDrawingToolsManager.prototype._applyChartInteractionMode = function () {

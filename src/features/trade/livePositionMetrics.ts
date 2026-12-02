@@ -346,6 +346,41 @@ export function sumLivePositionPnl(
   );
 }
 
+/**
+ * Computes a position's live contribution to Account Equity (`profit + swap`,
+ * excluding entry `commission`).
+ *
+ * Backend contract (`ram_mt5_engine.go:3060`, `metrics.go:663`): entry
+ * commission is already deducted from settled `balance` when a position opens,
+ * so `Equity = Balance + Credit + FloatingPnL + TotalSwap`. Adding `commission`
+ * into Equity again would double-count entry commission and understate Equity
+ * and Free Margin.
+ */
+export function resolveLivePositionEquityPnl(
+  position: PositionItem,
+  quote?: QuoteLike,
+  now = Date.now(),
+): number {
+  const commission = toFiniteNumber(position.commission) ?? 0;
+  const liveNetPnl = resolveLivePositionPnl(position, quote, now);
+  if (!Number.isFinite(liveNetPnl)) {
+    return 0;
+  }
+  const equityContribution = liveNetPnl - commission;
+  return Number.isFinite(equityContribution) ? equityContribution : liveNetPnl;
+}
+
+// Sums live equity-basis floating P/L (`profit + swap`, excluding entry commission) across open positions.
+export function sumLivePositionEquityPnl(
+  positions: PositionItem[],
+  quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+): number {
+  return positions.reduce(
+    (total, position) => total + resolveLivePositionEquityPnl(position, quotesBySymbol[position.symbol]),
+    0,
+  );
+}
+
 // Resolves margin required for a single open position: prefers backend margin,
 // or estimates `(volume * contractSize * price) / leverage` when omitted.
 export function resolveLivePositionMargin(
@@ -528,8 +563,21 @@ export const calculateOpenPositionsTotals = (
         totalProfit = null;
         totalNetProfit = null;
       } else {
-        totalProfit += resolved.value;
-        totalNetProfit += resolved.value + swap + commission;
+        // Mapped `PositionItem` objects store `pnl = profit + swap + commission` without a
+        // separate raw `profit` field; avoid adding swap + commission a second time.
+        const isMappedNetPnl =
+          pos?.profit === undefined &&
+          pos?.unrealizedPnL === undefined &&
+          pos?.unrealized_pl === undefined &&
+          typeof pos?.pnl === 'number' &&
+          typeof pos?.pnlReported === 'boolean';
+        if (isMappedNetPnl) {
+          totalProfit += resolved.value - swap - commission;
+          totalNetProfit += resolved.value;
+        } else {
+          totalProfit += resolved.value;
+          totalNetProfit += resolved.value + swap + commission;
+        }
       }
     }
   }

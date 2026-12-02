@@ -173,6 +173,9 @@ func setBinaryOrderCORSHeaders(w http.ResponseWriter) {
 // tick/candle bursts on activeMux. Automatically falls back to getOrDialSession() if
 // the remote server does not yet support RoleTraderOrderFastLane.
 func (c *DesktopClient) getOrDialOrderSession() (*rtx5tcp.MuxSession, error) {
+	if c.suspended.Load() {
+		return nil, fmt.Errorf("mobile bridge suspended")
+	}
 	if c.cfg.Kind == KindSuperAdmin || c.orderFastLaneUnsupported.Load() {
 		return c.getOrDialSession()
 	}
@@ -213,6 +216,10 @@ func (c *DesktopClient) getOrDialOrderSession() (*rtx5tcp.MuxSession, error) {
 	tc, err := rtx5tcp.DialTunnel(target, rtx5tcp.RoleTraderOrderFastLane, 5*time.Second)
 	if err != nil {
 		return c.getOrDialSession()
+	}
+	if c.suspended.Load() {
+		_ = tc.Close()
+		return nil, fmt.Errorf("mobile bridge suspended")
 	}
 	newSess := rtx5tcp.NewMuxSession(tc, false, nil, nil)
 	go func(s *rtx5tcp.MuxSession) {
@@ -304,8 +311,13 @@ func (c *DesktopClient) serveLocalBinaryOrder(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	canonicalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)
-	payload := rawReq[:canonicalLen]
+	// Preserve any trailing TLV extras block (`0x0400` BinOrderFlagHasExtras) past the JWT token
+	// instead of truncating at `BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)`.
+	minCanonicalLen := rtx5tcp.BinaryOrderFastReqHeaderSize + 2 + len(req.AuthToken)
+	payload := rawReq
+	if len(payload) < minCanonicalLen {
+		payload = rawReq[:minCanonicalLen]
+	}
 	normalizeBinaryOrderHeaderInPlace(payload[:rtx5tcp.BinaryOrderFastReqHeaderSize], &req)
 
 	rawResp, err := sess.SendBinaryOrderRaw(payload, 30*time.Second)
@@ -712,7 +724,11 @@ func (c *DesktopClient) serveLocalBinaryOrderWS(w http.ResponseWriter, r *http.R
 				c.setCachedOrderAuthToken(curConnTok)
 			}
 
-			rawPayload := msg[4 : wsOrderModeBMinLen+tokenLen]
+			// Preserve optional trailing TLV extras (`0x0400` BinOrderFlagHasExtras) past the JWT token.
+			rawPayload := msg[4:]
+			if len(rawPayload) < wsOrderModeBMinLen-4+tokenLen {
+				rawPayload = msg[4 : wsOrderModeBMinLen+tokenLen]
+			}
 			if len(rawPayload) > rtx5tcp.RTOMaxPayloadBytes {
 				action := msg[5]
 				releaseWSFrameBuf(pooledPtr)

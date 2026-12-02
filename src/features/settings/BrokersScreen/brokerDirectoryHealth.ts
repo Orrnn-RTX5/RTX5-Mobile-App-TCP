@@ -79,14 +79,19 @@ export const probeBrokerDirectoryHealth = async (
   try {
     const response = await timedFetch(feedStatusUrl, {
       method: 'GET',
-      headers: { accept: 'application/json' },
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
       signal,
     }, {
       label: 'broker.directoryFeedHealth',
       method: 'GET',
       endpoint: '/ws/feed/status',
       source: 'brokerDirectory',
-      timeoutMs: 3_000,
+      // Slightly exceed gateway's 5s upstream feed status probe timeout so healthy slow probes don't false-timeout.
+      timeoutMs: 5_500,
     });
 
     if (!response.ok) return RESULT.unavailable;

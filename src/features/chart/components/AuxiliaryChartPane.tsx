@@ -72,9 +72,9 @@ import { COMPACT_TRADE_FOOTER_ROW_HEIGHT } from './ChartTradeButtonsFeature/styl
 import { CHART_RIGHT_PRICE_SCALE_MINIMUM_WIDTH } from '../ChartScreen.constants';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
-// Redraw the live price at most about 30 times per second. Fast enough to look live, slow enough
-// that two chart windows do not overload the phone.
-const QUOTE_RENDER_INTERVAL_MS = 32;
+// Redraw the auxiliary pane's live quote at most ~6.6Hz so split-screen charts
+// stay responsive without thrashing the JS thread on low-end 4GB devices.
+const QUOTE_RENDER_INTERVAL_MS = 150;
 
 /**
  * Everything a Sell / Buy / lot button press needs to know about this pane:

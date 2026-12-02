@@ -67,6 +67,42 @@ const FIRST_BAR_TARGET =
 const FIRST_BAR_REPLACEMENT =
   'Oa(){const t=this.Qt().Bt().Ae();if(null===t)return null;const i=t.Fa();return this.qt.Hn(i,1)??this.qt.kh()}';
 
+// Patch 3 (iOS WKWebView scroll-stuck fix):
+// Upstream Lightweight Charts v5.3.0 `MouseEventHandler` binds only `touchmove`
+// and `touchend` on `documentElement`, and its `touchcancel` listener on the
+// target only clears the long-tap timeout (`Sp()`). On iOS WKWebView, any
+// `touchcancel` (system gesture, edge swipe, gesture handoff) or swallowed
+// `touchend` permanently leaves `_activeTouchId` (`this.ep`) non-null and/or
+// `_startPinchMiddlePoint` (`this.Jf`) non-null, causing every subsequent
+// `touchstart`/`touchmove` to early-return and permanently freezing chart scroll.
+// Add `_rtx5CancelTouch(t)` to cleanly unwind touch/pinch/scroll state on
+// `touchcancel`, bind it on both target and `documentElement`, and self-heal a
+// stranded `_activeTouchId` whenever a fresh single-finger `touchstart` arrives.
+const TOUCH_START_TARGET =
+  'Fp(t){if(null!==this.ep)return;const i=t.changedTouches[0];this.ep=i.identifier,this.sp=In(t);const n=this.Mp.ownerDocument.documentElement;this.jf=!1,this.Uf=!1,this.ip=!1,this.Hf=Dn(i),this.Xf&&(this.Xf(),this.Xf=null);{const i=this.Tp.bind(this),s=this.Ap.bind(this);this.Xf=()=>{n.removeEventListener("touchmove",i),n.removeEventListener("touchend",s)},n.addEventListener("touchmove",i,{passive:!1}),n.addEventListener("touchend",s,{passive:!1}),this.Sp(),this.Nf=setTimeout(this.Wp.bind(this,t),240)}const s=this._p(t,i);this.dp(s,this.pp.Hp),this.Lf||(this.zf=0,this.Lf=setTimeout(this.vp.bind(this),500),this.Of=Dn(i))}';
+const TOUCH_START_REPLACEMENT =
+  '_rtx5CancelTouch(t){this.Sp(),this.Jp();if(null===this.ep)return;const i=t&&t.touches?Vn(t.touches,this.ep):null;if(null!==i&&t.touches.length>0)return;const n=t&&t.changedTouches&&(Vn(t.changedTouches,this.ep)||t.changedTouches[0])||{clientX:0,clientY:0,pageX:0,pageY:0,screenX:0,screenY:0,target:this.Mp};this.ep=null,this.Hf=null,this.jf=!0,this.Ff=!1,this.tp=!1,this.ip=!1,this.Xf&&(this.Xf(),this.Xf=null);const s=this._p(t||{type:"touchcancel",ctrlKey:!1,altKey:!1,shiftKey:!1,metaKey:!1,view:null},n);this.dp(s,this.pp.zp)}Fp(t){if(null!==this.ep){if(!t.touches||1!==t.touches.length||null!==Vn(t.touches,this.ep))return;this._rtx5CancelTouch(t)}const i=t.changedTouches[0];if(!i)return;this.ep=i.identifier,this.sp=In(t);const n=this.Mp.ownerDocument.documentElement;this.jf=!1,this.Uf=!1,this.ip=!1,this.Hf=Dn(i),this.Xf&&(this.Xf(),this.Xf=null);{const i=this.Tp.bind(this),s=this.Ap.bind(this),e=this._rtx5CancelTouch.bind(this);this.Xf=()=>{n.removeEventListener("touchmove",i),n.removeEventListener("touchend",s),n.removeEventListener("touchcancel",e)},n.addEventListener("touchmove",i,{passive:!1}),n.addEventListener("touchend",s,{passive:!1}),n.addEventListener("touchcancel",e,{passive:!0}),this.Sp(),this.Nf=setTimeout(this.Wp.bind(this,t),240)}const s=this._p(t,i);this.dp(s,this.pp.Hp),this.Lf||(this.zf=0,this.Lf=setTimeout(this.vp.bind(this),500),this.Of=Dn(i))}';
+
+const TOUCH_CANCEL_INIT_TARGET =
+  'this.Mp.addEventListener("touchcancel",this.Sp.bind(this))';
+const TOUCH_CANCEL_INIT_REPLACEMENT =
+  'this.Mp.addEventListener("touchcancel",this._rtx5CancelTouch.bind(this))';
+
+const PINCH_END_TARGET =
+  'this.Mp.addEventListener("touchend",t=>{this.Xp(t.touches)})';
+const PINCH_END_REPLACEMENT =
+  'this.Mp.addEventListener("touchend",t=>{this.Xp(t.touches)}),this.Mp.addEventListener("touchcancel",()=>{this.Jp()})';
+
+// Patch 4: Eliminate the 26.5°–40° horizontal thumb-swipe dead zone.
+// Upstream scales horizontal offset by 0.5 so vertical webpage scrolling wins
+// over horizontal panning. Inside our non-scrolling native chart WebView,
+// vertical panning is already owned by ChartWebViewHtml; comparing xOffset
+// directly against yOffset ensures natural thumb arcs always scroll smoothly.
+const TOUCH_DRAG_ANGLE_TARGET =
+  'const t=.5*s,i=e>=t&&!this.yn.Dp(),n=t>e&&!this.yn.Ip();';
+const TOUCH_DRAG_ANGLE_REPLACEMENT =
+  'const t=s,i=e>=t&&!this.yn.Dp(),n=t>e&&!this.yn.Ip();';
+
 if (!src.includes(MAX_RIGHT_OFFSET_TARGET)) {
   throw new Error(
     `[bundle-lightweight-charts] Expected maxRightOffset pattern not found in lightweight-charts v${version}`,
@@ -77,10 +113,34 @@ if (!src.includes(FIRST_BAR_TARGET)) {
     `[bundle-lightweight-charts] Expected firstBar pattern not found in lightweight-charts v${version}`,
   );
 }
+if (!src.includes(TOUCH_START_TARGET)) {
+  throw new Error(
+    `[bundle-lightweight-charts] Expected MouseEventHandler touchstart pattern not found in lightweight-charts v${version}`,
+  );
+}
+if (!src.includes(TOUCH_CANCEL_INIT_TARGET)) {
+  throw new Error(
+    `[bundle-lightweight-charts] Expected MouseEventHandler touchcancel pattern not found in lightweight-charts v${version}`,
+  );
+}
+if (!src.includes(PINCH_END_TARGET)) {
+  throw new Error(
+    `[bundle-lightweight-charts] Expected MouseEventHandler pinch pattern not found in lightweight-charts v${version}`,
+  );
+}
+if (!src.includes(TOUCH_DRAG_ANGLE_TARGET)) {
+  throw new Error(
+    `[bundle-lightweight-charts] Expected MouseEventHandler drag angle pattern not found in lightweight-charts v${version}`,
+  );
+}
 
 src = src
   .replace(MAX_RIGHT_OFFSET_TARGET, MAX_RIGHT_OFFSET_REPLACEMENT)
-  .replace(FIRST_BAR_TARGET, FIRST_BAR_REPLACEMENT);
+  .replace(FIRST_BAR_TARGET, FIRST_BAR_REPLACEMENT)
+  .replace(TOUCH_START_TARGET, TOUCH_START_REPLACEMENT)
+  .replace(TOUCH_CANCEL_INIT_TARGET, TOUCH_CANCEL_INIT_REPLACEMENT)
+  .replace(PINCH_END_TARGET, PINCH_END_REPLACEMENT)
+  .replace(TOUCH_DRAG_ANGLE_TARGET, TOUCH_DRAG_ANGLE_REPLACEMENT);
 
 // Step 3: Escape the JS bundle as a safe TS string literal, ending with `true;` for React Native WebView compatibility.
 // Append `true;` so injectedJavaScriptBeforeContentLoaded doesn't warn

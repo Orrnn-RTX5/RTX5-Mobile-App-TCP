@@ -141,6 +141,11 @@ export function applyImmediateThemeVisuals(mode: ThemeMode) {
   });
 }
 
+// Opt-in dev-only theme switch benchmark collector (disabled in production to
+// avoid allocating `new Error().stack` and growing `benchEvents` across renders).
+const THEME_BENCH_ENABLED = false;
+const MAX_THEME_BENCH_EVENTS = 50;
+
 // Diagnostic array recording slow subscriber render spans (>= 4ms) during theme switches.
 let benchEvents: string[] = [];
 
@@ -192,13 +197,15 @@ function flushThemeModePostPaintWork() {
   // Record timestamp after `retainedThemeMode` state transition completes.
   const flushEnd = globalThis.performance?.now?.() ?? Date.now();
 
-  // Log post-paint timing breakdown on the next animation frame.
-  globalThis.requestAnimationFrame?.(() => {
-    const rafAfterFlush = globalThis.performance?.now?.() ?? Date.now();
-    console.log(
-      `[THEME-BENCH] flushPostPaint mode=${retainedMode} tasksMs=${Math.round(afterTasks - flushStart)} retainedSetMs=${Math.round(flushEnd - afterTasks)} nextRafMs=${Math.round(rafAfterFlush - flushStart)} top=${benchEvents.join(' | ')}`,
-    );
-  });
+  // Log post-paint timing breakdown on the next animation frame when dev bench is enabled.
+  if (THEME_BENCH_ENABLED) {
+    globalThis.requestAnimationFrame?.(() => {
+      const rafAfterFlush = globalThis.performance?.now?.() ?? Date.now();
+      console.log(
+        `[THEME-BENCH] flushPostPaint mode=${retainedMode} tasksMs=${Math.round(afterTasks - flushStart)} retainedSetMs=${Math.round(flushEnd - afterTasks)} nextRafMs=${Math.round(rafAfterFlush - flushStart)} top=${benchEvents.join(' | ')}`,
+      );
+    });
+  }
 
   // Clear the re-entrancy guard now that flushing has finished.
   themeModePostPaintFlushing = false;
@@ -261,7 +268,7 @@ export function setImmediateThemeMode(
 
   // Capture timestamp after imperative visual appliers complete.
   const tAfterVisuals = globalThis.performance?.now?.() ?? Date.now();
-  if (changed) {
+  if (THEME_BENCH_ENABLED && changed) {
     // Log first-frame theme switch latency metrics on the next animation frame.
     globalThis.requestAnimationFrame?.(() => {
       const tRaf1 = globalThis.performance?.now?.() ?? Date.now();
@@ -322,13 +329,15 @@ export function useThemeMode(options?: UseThemeModeOptions): ThemeMode {
     ),
   );
 
-  // Measure render step duration to attribute slow component trees in `[THEME-BENCH]` logs.
-  const now = globalThis.performance?.now?.() ?? Date.now();
-  const delta = benchLastTs ? Math.round(now - benchLastTs) : 0;
-  benchLastTs = now;
-  if (delta >= 4) {
-    const caller = ((new Error().stack ?? '').split('\n').slice(1, 4).map((l) => l.trim().split(' ')[1] ?? '').join('<-'));
-    benchEvents.push(`${useRetainedThemeClock ? 'R' : 'I'}:${caller}+${delta}ms`);
+  // Measure render step duration only when opt-in dev benchmark is enabled.
+  if (THEME_BENCH_ENABLED) {
+    const now = globalThis.performance?.now?.() ?? Date.now();
+    const delta = benchLastTs ? Math.round(now - benchLastTs) : 0;
+    benchLastTs = now;
+    if (delta >= 4 && benchEvents.length < MAX_THEME_BENCH_EVENTS) {
+      const caller = ((new Error().stack ?? '').split('\n').slice(1, 4).map((l) => l.trim().split(' ')[1] ?? '').join('<-'));
+      benchEvents.push(`${useRetainedThemeClock ? 'R' : 'I'}:${caller}+${delta}ms`);
+    }
   }
 
   return mode;

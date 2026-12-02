@@ -144,8 +144,22 @@ export const watchlistApi = {
    * @param symbols - Ordered array of symbol strings (index becomes sort_order)
    */
   replaceWatchlist: async (symbols: string[]): Promise<void> => {
+    // Deduplicate symbols before PUT: gateway `watchlist.go` inserts all items inside a
+    // Postgres transaction with a UNIQUE(user_id, symbol) constraint and rolls back on
+    // duplicate entries, which would otherwise silently discard or wipe the watchlist.
+    const seen = new Set<string>();
+    const uniqueSymbols: string[] = [];
+    for (const raw of symbols) {
+      const trimmed = String(raw ?? '').trim();
+      if (!trimmed) continue;
+      const key = trimmed.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      uniqueSymbols.push(trimmed);
+    }
+
     // Map the ordered symbol array into `{ symbol, sort_order }` objects expected by the backend.
-    const body: WatchlistPutEntry[] = symbols.map((symbol, index) => ({
+    const body: WatchlistPutEntry[] = uniqueSymbols.map((symbol, index) => ({
       symbol,
       sort_order: index,
     }));

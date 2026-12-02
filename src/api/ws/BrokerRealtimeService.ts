@@ -1176,6 +1176,14 @@ class BrokerRealtimeService {
       this.send({ action: 'subscribe', channel });
     });
 
+    // Also subscribe to account state invalidations (`state.<login>`) and live
+    // broker instrument catalogue updates (`catalogue`) exposed by `/ws/v2`.
+    const login = String(identity.accountLogin ?? '').trim();
+    if (login) {
+      this.send({ action: 'subscribe', channel: `state.${login}` });
+    }
+    this.send({ action: 'subscribe', channel: 'catalogue' });
+
     // Tell the "modify position" helper that a fresh subscription started.
     // It uses this to know that older position reads may be out of date.
     notifyModifyPositionSocketSubscription();
@@ -1255,6 +1263,41 @@ class BrokerRealtimeService {
     // and its event name.
     const channel = normalizeChannel(frame.channel);
     const eventName = frame.eventName;
+
+    // Acknowledge reliable-delivery trade events (`ack_required: true`) so the
+    // gateway clears them from its redelivery queue.
+    const rawEventId = frame.envelope?.event_id;
+    if (
+      frame.envelope?.ack_required === true &&
+      typeof rawEventId === 'string' &&
+      rawEventId.trim().length > 0
+    ) {
+      this.send({ action: 'trade_ack', event_id: rawEventId.trim() });
+    }
+
+    // ---- LIVE BROKER INSTRUMENT CATALOGUE CHANGE (`catalogue`) ----
+    if (channel === 'catalogue' || eventName === 'instrument.catalogue.changed') {
+      const owner = this.activeOwnerStamp;
+      if (owner && isActiveBrokerSessionOwnerStampCurrent(owner)) {
+        void invalidateSessionQueryRoots(appQueryClient, owner.cacheNamespace, [
+          'instruments',
+          'instrumentMeta',
+        ]);
+      }
+      return true;
+    }
+
+    // ---- ACCOUNT LIFECYCLE STATUS CHANGE (`account_status_changed`) ----
+    if (eventName === 'account.status.changed') {
+      const owner = this.activeOwnerStamp;
+      if (owner && isActiveBrokerSessionOwnerStampCurrent(owner)) {
+        void invalidateSessionQueryRoots(appQueryClient, owner.cacheNamespace, [
+          'accountSummary',
+          'accounts',
+        ]);
+      }
+      return true;
+    }
 
     // The event data as an object. An order event may wrap the order inside
     // an inner order field; then use that inner part, else the data itself.
@@ -1762,8 +1805,8 @@ class BrokerRealtimeService {
     // Tell the "modify position" helper that this ticket changed.
     notifyModifyPositionSocketHint([ticket], identity.accountLogin);
 
-    // Plan an urgent REST reload of the positions to confirm authoritative state.
-    this.schedulePositionsReconciliation(identity);
+    // Plan a single urgent REST reload of the positions to confirm authoritative state
+    // (avoid scheduling both standard and urgent timers back-to-back on every close).
     this.scheduleUrgentPositionsReconciliation(identity);
 
     // Mark the account summary, order and history lists as old.
@@ -2781,6 +2824,7 @@ class BrokerRealtimeService {
     if (
       !this.shouldReconnect ||
       this.isSuspended ||
+      AppState.currentState === 'background' ||
       this.reconnectTimer ||
       !isActiveBrokerSessionCurrent(identity)
     ) {

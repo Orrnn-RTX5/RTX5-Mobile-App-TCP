@@ -48,7 +48,12 @@ test('public candle query keys isolate the anonymous namespace, symbol, and time
     { symbol: 'xauusd', timeframe: 'H4' },
   );
 
-  assert.equal(resolveOrrnnDemoPublicCandleSelection('EURUSD', 'W1'), null);
+  assert.deepEqual(
+    resolveOrrnnDemoPublicCandleSelection('EURUSD', 'W1'),
+    { symbol: 'EURUSD', timeframe: 'W1' },
+  );
+  assert.equal(resolveOrrnnDemoPublicCandleSelection('EURUSD', 'M7'), null);
+  assert.equal(resolveOrrnnDemoPublicCandleSelection('EURUSD', 'INVALID'), null);
 });
 
 // Check that public candle query options never garbage-collect cached chart history during the session

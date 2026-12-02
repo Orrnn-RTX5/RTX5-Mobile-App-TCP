@@ -29,7 +29,15 @@ import { createUuidV4 } from '../tradeIdempotency';
 
 // Pending-order rules from the domain folder: is the type a stop-limit type, compute the expiry
 // time, which side belongs to a type, and round a price to the symbol's price step.
-import { isStopLimitPendingType, pendingExpiry, pendingOrderSide, roundPendingPrice } from '../../domain/pendingOrders';
+import {
+  isStopLimitPendingType,
+  ORDER_TIME_SPECIFIED_DAY,
+  pendingExpiry,
+  pendingOrderSide,
+  roundPendingPrice,
+} from '../../domain/pendingOrders';
+
+import { normalizeOrderFillPolicy } from '../../features/trade/fillPolicy';
 
 // The six pending order types that the server supports.
 const PENDING_ORDER_TYPES = new Set<PendingOrderType>([
@@ -149,8 +157,8 @@ export function buildPendingOrderRequestBody(payload: PlacePendingOrderPayload):
   // GTC.
   const timeInForce = payload.time_in_force ?? (payload.expiry != null || payload.expiration != null ? 'GTD' : 'GTC');
 
-  // Only GTC, DAY and GTD are allowed.
-  if (!['GTC', 'DAY', 'GTD'].includes(timeInForce)) throw new PendingOrderPayloadError('Invalid pending order expiration mode.');
+  // Only GTC, DAY, GTD, and SPECIFIED_DAY are allowed.
+  if (!['GTC', 'DAY', 'GTD', 'SPECIFIED_DAY'].includes(timeInForce)) throw new PendingOrderPayloadError('Invalid pending order expiration mode.');
 
   // "expiry" and the older "expiration" must not both be given.
   if (payload.expiry !== undefined && payload.expiration !== undefined) throw new PendingOrderPayloadError('Use only the canonical pending expiry field.');
@@ -160,6 +168,16 @@ export function buildPendingOrderRequestBody(payload: PlacePendingOrderPayload):
 
   // The volume may have at most 8 fractional digits.
   if (Number(volume.toFixed(8)) !== volume) throw new PendingOrderPayloadError('Pending volume supports at most 8 fractional digits.');
+
+  // Optional execution/fill policy for pending limit/stop-limit orders.
+  const rawExecutionPolicy = payload.execution_policy ?? payload.fill_policy;
+  const executionPolicy =
+    rawExecutionPolicy !== undefined && rawExecutionPolicy !== null && String(rawExecutionPolicy).trim() !== ''
+      ? normalizeOrderFillPolicy(rawExecutionPolicy)
+      : null;
+  if (rawExecutionPolicy !== undefined && rawExecutionPolicy !== null && String(rawExecutionPolicy).trim() !== '' && !executionPolicy) {
+    throw new PendingOrderPayloadError('Pending execution_policy must be FOK, IOC, RETURN, or BOC.');
+  }
 
   // The request body that is sent to the server:
   const body: Record<string, unknown> = {
@@ -184,9 +202,17 @@ export function buildPendingOrderRequestBody(payload: PlacePendingOrderPayload):
     // The checked and rounded trigger price.
     price: price(resolvePendingOrderTriggerPrice(payload), 'Pending trigger price'),
 
-    // How long the order stays active ("GTC", "DAY", or "GTD").
+    // How long the order stays active ("GTC", "DAY", "GTD", or "SPECIFIED_DAY").
     time_in_force: timeInForce,
   };
+
+  if (timeInForce === 'SPECIFIED_DAY') {
+    body.time_type = ORDER_TIME_SPECIFIED_DAY;
+  }
+
+  if (executionPolicy) {
+    body.execution_policy = executionPolicy;
+  }
 
   // Stop-limit orders also need the limit price.
   if (isStopLimitPendingType(type)) body.price_limit = price(resolvePendingOrderStopLimitPrice(payload), 'Stop Limit price');

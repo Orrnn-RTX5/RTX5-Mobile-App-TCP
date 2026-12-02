@@ -903,7 +903,7 @@ test('chart properties color picker keeps readouts live and commits chart colors
   assert.match(timeframeHostSource, /const open = useCallback\(\(\) => \{\s*if \(!active\) return;\s*controller\.show\(\)/);
   assert.match(timeframeHostSource, /useEffect\(\(\) => \{\s*if \(!active\) \{\s*controller\.hide\(\)/);
   assert.match(timeframeHostSource, /const handleSelect = useCallback\(\(timeframe: string\) => \{\s*controller\.hide\(\);\s*onSelect\(timeframe\)/);
-  assert.match(timeframeHostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*supportedTimeframes=\{CANDLE_HISTORY_TIMEFRAMES\}[\s\S]*onSelect=\{handleSelect\}/);
+  assert.match(timeframeHostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*supportedTimeframes=\{SUPPORTED_TIMEFRAMES\}[\s\S]*onSelect=\{handleSelect\}/);
   assert.match(source, /const handleOpenTimeframePicker = useCallback\(\(\) => \{\s*timeframePickerHostRef\.current\?\.open\(\);/);
   assert.doesNotMatch(timeframeHostSource, /\bhostReady\b|\bsetHostReady\b|return null/);
   assert.doesNotMatch(timeframeHostSource, /<Modal|animationType=|<ActionSheet/);
@@ -1535,8 +1535,8 @@ test('close position actions use the immediate trade path', () => {
   assert.match(closePositionSource, /finishOptimisticClose\(ticketId\)/);
   assert.match(closePositionSource, /rollbackOptimisticClose\(closeSnapshot\)/);
   assert.match(closePositionSource, /Alert\.alert\(feedback\.title, feedback\.message\)/);
-  assert.match(closeBySource, /Close By is unavailable for this API contract/);
-  assert.doesNotMatch(closeBySource, /positionsApi|beginOptimisticClose|ticket_by/);
+  assert.match(closeBySource, /positionsApi\.closeBy\(/);
+  assert.match(closeBySource, /positionsApi\.closeByMultiple\(/);
   assert.match(closeBySource, /const leaveScreen = useCallback\(\(\) => \{[\s\S]*if \(hosted\) \{[\s\S]*hideTradePositionActionHost/);
   assert.match(positionsStateSource, /const OPTIMISTIC_CLOSE_SUPPRESS_MS = 60_000/);
   assert.match(positionsStateSource, /const optimisticCloseUntilByPositionId = new Map<string, number>\(\)/);

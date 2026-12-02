@@ -123,8 +123,16 @@ import {
   isPendingChartOrderType,
   isStopLimitChartOrderType,
   resolveDefaultStopLimitPrice,
+  supportsChartTradeFillPolicy,
   type ChartOrderType,
 } from '../chart/chartTradeOrderUtils';
+import {
+  ALL_ORDER_FILL_POLICIES,
+  FILL_POLICY_LABELS,
+  resolveDefaultFillPolicy,
+  resolveSupportedFillPolicies,
+  type OrderFillPolicy,
+} from './fillPolicy';
 import { DEFAULT_CHART_SYMBOLS, resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
 import { redactDiagnosticValue, redactSensitiveString } from '../../utils/securityRedaction';
 import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
@@ -453,6 +461,20 @@ function OrderTicketInteractiveContent() {
   // a pending order with an editable trigger price.
   const [orderType, setOrderType] = useState<ChartOrderType>('Market Execution');
   const { data: instrumentMeta } = useInstrumentMeta(symbol, routeQueriesActive);
+  const supportedFillPolicies = useMemo(
+    () => resolveSupportedFillPolicies(instrumentMeta, orderType),
+    [instrumentMeta, orderType],
+  );
+  const [fillPolicy, setFillPolicy] = useState<OrderFillPolicy>(() =>
+    resolveDefaultFillPolicy(instrumentMeta, 'Market Execution'),
+  );
+  useEffect(() => {
+    setFillPolicy((current) =>
+      supportedFillPolicies.includes(current)
+        ? current
+        : resolveDefaultFillPolicy(instrumentMeta, orderType),
+    );
+  }, [instrumentMeta, orderType, supportedFillPolicies]);
 
   // Broker metadata defines the valid lot range and step size for the symbol.
   const volumeBounds = useMemo(
@@ -1153,6 +1175,7 @@ function OrderTicketInteractiveContent() {
         symbol: symbol,
         side: requestedSide,
         volume: volume,
+        execution_policy: fillPolicy,
         ...(!marketProtectionLockedAtSubmit && slEnabled && slPrice > 0 ? { price_sl: slPrice } : {}),
         ...(!marketProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
         comment: routeComment?.trim() || '',
@@ -1558,6 +1581,7 @@ function OrderTicketInteractiveContent() {
         ...(!pendingProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
         comment: routeComment?.trim() || '',
         type: orderType.toLowerCase().replace(/\s+/g, '_'),
+        ...(supportsChartTradeFillPolicy(orderType) ? { execution_policy: fillPolicy } : {}),
       };
 
       logOrderTicketDiagnostic('[PENDING-ORDER-PAYLOAD]', payload);
@@ -1691,7 +1715,10 @@ function OrderTicketInteractiveContent() {
           pendingSubmitDisabled={pendingOrderPlacementBackendLocked || tradeActionDisabled || pendingEntryPrice <= 0}
           pendingBusy={pendingSide !== null}
           onPlacePending={() => { void handlePlacePendingOrder(); }}
-          fillPolicyLabel={t('Immediate or Cancel')}
+          fillPolicy={fillPolicy}
+          supportedFillPolicies={supportedFillPolicies}
+          onSelectFillPolicy={setFillPolicy}
+          fillPolicyLabel={`${fillPolicy} · ${t(FILL_POLICY_LABELS[fillPolicy])}`}
           bid={BID}
           ask={ASK}
           priceDecimals={priceDecimals}
@@ -1963,9 +1990,52 @@ function OrderTicketInteractiveContent() {
           </Text>
         ) : null}
 
-        {/* Fill policy: mirrors MT5's compact order-ticket row before the graph. */}
-        <InfoRow label={t('Fill Policy')} value={t('Immediate or Cancel')} styles={styles} />
-        <View style={styles.hairline} />
+        {/* Fill policy: mirrors MT5's compact order-ticket row before the graph and respects symbol fill_flags. */}
+        {supportsChartTradeFillPolicy(orderType) ? (
+          <>
+            <View style={styles.fillPolicyBlock}>
+              <View style={styles.fillPolicyHeaderRow}>
+                <Text style={styles.fillPolicyLabel}>{t('Fill Policy')}</Text>
+                <Text style={styles.fillPolicySummary} numberOfLines={1}>
+                  {`${fillPolicy} · ${t(FILL_POLICY_LABELS[fillPolicy])}`}
+                </Text>
+              </View>
+              <View style={styles.quickRow} accessibilityRole="radiogroup">
+                {ALL_ORDER_FILL_POLICIES.map((policy) => {
+                  const supported = supportedFillPolicies.includes(policy);
+                  const active = fillPolicy === policy;
+                  return (
+                    <FastPressable
+                      key={policy}
+                      style={[
+                        styles.quickPill,
+                        active && styles.quickPillActive,
+                        !supported && styles.fillPolicyPillDisabled,
+                      ]}
+                      disabled={!supported}
+                      onPress={() => setFillPolicy(policy)}
+                      latencyLabel={`orderTicket.fillPolicy.${policy}`}
+                      accessibilityRole="radio"
+                      accessibilityLabel={t(FILL_POLICY_LABELS[policy])}
+                      accessibilityState={{ selected: active, disabled: !supported }}
+                    >
+                      <Text
+                        style={[
+                          styles.quickTxt,
+                          active && styles.quickTxtActive,
+                          !supported && styles.fillPolicyTxtDisabled,
+                        ]}
+                      >
+                        {policy}
+                      </Text>
+                    </FastPressable>
+                  );
+                })}
+              </View>
+            </View>
+            <View style={styles.hairline} />
+          </>
+        ) : null}
 
         {/* Live Bid/Ask tick graph plus Spread, server-calculated Margin, Account Leverage, and stale-quote warning banner. */}
         <View style={styles.tradeFeedbackAnchor}>
@@ -2265,6 +2335,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     quickPillActive: { backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : T.glass3, borderColor: ACCENT },
     quickTxt: { color: SUB, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
     quickTxtActive: { color: ACCENT },
+    fillPolicyBlock: { paddingVertical: 10, gap: 8 },
+    fillPolicyHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    fillPolicyLabel: { color: SUB, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium },
+    fillPolicySummary: { flex: 1, textAlign: 'right', color: WHITE, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
+    fillPolicyPillDisabled: { opacity: 0.35 },
+    fillPolicyTxtDisabled: { color: T.textMuted },
 
     sltpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 18, paddingVertical: 16 },
     sltpRowDisabled: { opacity: 0.4 },

@@ -83,6 +83,9 @@ import {
 // The request and answer types of a pending order.
 import type { PlacePendingOrderPayload, PlacePendingOrderResponse } from './types';
 
+import { pendingTimeTypeCode, type PendingTimeInForce } from '../../domain/pendingOrders';
+import { ORDER_FILL_POLICY_CODES, type OrderFillPolicy } from '../../features/trade/fillPolicy';
+
 // Hides private values (such as tokens) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
 
@@ -373,6 +376,10 @@ export const placePendingOrder = async (
             expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
             symbol: canonicalSymbol,
             clientOrderId,
+            timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
+            ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
+              ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
+              : {}),
           })) ??
           // ...when it is not available (null), send the normal HTTPS request. The
           // "Idempotency-Key" header holds the same request ID. The request is not sent again

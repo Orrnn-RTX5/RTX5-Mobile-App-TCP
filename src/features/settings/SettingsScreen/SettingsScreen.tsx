@@ -234,6 +234,10 @@ import { pauseLiveSymbolQuoteNotifications } from '../../../query/websocket';
 import { quotesWsService } from '../../../api/ws/quotesSocket';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import {
+  checkBiometricAvailability,
+  type BiometricAvailability,
+} from '../../../services/biometricAuth';
 
 // ---- B. CONSTANTS, ICON BADGE COLORS & TYPES -------------------------------
 
@@ -339,7 +343,10 @@ const SETTINGS_READY_ROUTE_PATHS = [
   '/register',
   '/settings/economic-calendar',
   '/settings/interface',
+  '/settings/security',
+  '/settings/subscriptions',
   '/settings/journal',
+  '/mail',
   '/settings/help',
   '/settings/about',
 ] as const;
@@ -406,6 +413,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     accountEnvironmentSource,
     setThemeMode,
     accountDetails,
+    biometricLockEnabled,
   } = useUserPreferences(
     useShallow((state) => ({
       oneClickAccepted: state.oneClickAccepted,
@@ -414,8 +422,39 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       accountEnvironmentSource: state.accountEnvironmentSource,
       setThemeMode: state.setThemeMode,
       accountDetails: state.accountDetails,
+      biometricLockEnabled: state.biometricLockEnabled,
     })),
   );
+
+  const [biometricAvailability, setBiometricAvailability] = useState<BiometricAvailability | null>(null);
+
+  useEffect(() => {
+    if (!isScreenFocused) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    void checkBiometricAvailability()
+      .then((availability) => {
+        if (!cancelled) {
+          setBiometricAvailability(availability);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBiometricAvailability({
+            available: false,
+            enrolled: false,
+            supportedTypes: [],
+            reason: 'unsupported',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isScreenFocused]);
 
   // Dynamic bottom tab bar clearance on iOS so the floating Liquid Glass pill never obscures the bottom card.
   const insets = useSafeAreaInsets();
@@ -937,6 +976,45 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     openReadySettingsRoute('/settings/journal');
   }, [openReadySettingsRoute]);
 
+  const handleOpenSecurity = useCallback(() => {
+    openReadySettingsRoute('/settings/security');
+  }, [openReadySettingsRoute]);
+
+  const handleOpenMailbox = useCallback(() => {
+    openReadySettingsRoute('/mail');
+  }, [openReadySettingsRoute]);
+
+  const handlePrepareSecurity = useCallback(() => {
+    prepareReadySettingsRoute('/settings/security');
+  }, [prepareReadySettingsRoute]);
+
+  const handleOpenSubscriptions = useCallback(() => {
+    openReadySettingsRoute('/settings/subscriptions');
+  }, [openReadySettingsRoute]);
+
+  const handlePrepareSubscriptions = useCallback(() => {
+    prepareReadySettingsRoute('/settings/subscriptions');
+  }, [prepareReadySettingsRoute]);
+
+  const securitySubtitle = useMemo(() => {
+    if (!biometricAvailability) {
+      return biometricLockEnabled ? t('Biometric Lock: On') : t('Biometric Lock');
+    }
+
+    if (biometricAvailability.available && biometricAvailability.enrolled) {
+      return biometricLockEnabled ? t('Biometric Lock: On') : t('Biometric Lock: Off');
+    }
+
+    if (
+      biometricAvailability.reason === 'not_enrolled'
+      || (biometricAvailability.available && !biometricAvailability.enrolled)
+    ) {
+      return t('Biometrics not enrolled');
+    }
+
+    return t('Biometrics unavailable');
+  }, [biometricAvailability, biometricLockEnabled, t]);
+
   const handlePrepareJournal = useCallback(() => {
     prepareReadySettingsRoute('/settings/journal');
   }, [prepareReadySettingsRoute]);
@@ -989,6 +1067,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Economic Calender', sub: '', icon: 'calendar-outline', tone: 'primary', routePath: '/settings/economic-calendar' },
       { title: 'Interface', sub: currentLanguageNative, icon: 'globe-outline', tone: 'primary', keywords: ['Language Preference', 'Language'], routePath: '/settings/interface' },
       { title: 'Charts', sub: '', icon: 'stats-chart-outline', tone: 'primary', iconKind: 'charts', keywords: ['Chart Preferences', 'Chart Schema & Colors'], action: 'charts' },
+      { title: 'Security', sub: securitySubtitle, icon: 'shield-checkmark-outline', tone: 'primary', keywords: ['Biometric', 'Biometric Lock', 'Face ID', 'Fingerprint', 'Two-Factor', '2FA', 'Authenticator'], routePath: '/settings/security' },
+      { title: 'Subscriptions', sub: 'Active plans', icon: 'card-outline', tone: 'primary', keywords: ['Billing', 'Plans', 'Market Data'], routePath: '/settings/subscriptions' },
+      { title: 'Mailbox', sub: 'Broker messages', icon: 'mail-outline', tone: 'primary', keywords: ['Mail', 'Inbox', 'Messages'], routePath: '/mail' },
       { title: 'Journal', sub: 'Activity log', icon: 'document-text-outline', tone: 'primary', routePath: '/settings/journal' },
       { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline', tone: 'primary' },
       { title: 'Support', sub: supportEmail, icon: 'headset-outline', tone: 'secondary', action: 'support-email' },
@@ -996,7 +1077,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Help', sub: 'FAQ', icon: 'help-circle-outline', tone: 'secondary', routePath: '/settings/help' },
       { title: 'About', sub: `v${appVersion}`, icon: 'information-circle-outline', tone: 'brand', iconKind: 'about', routePath: '/settings/about' },
     ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry');
-  }, [appVersion, currentLanguageNative, isSearching, showNewAccountEntry, supportEmail, themeMode]);
+  }, [appVersion, currentLanguageNative, isSearching, securitySubtitle, showNewAccountEntry, supportEmail, themeMode]);
 
   const searchResults = useMemo(() => {
     if (!searchQuery) return SEARCHABLE_ITEMS;
@@ -1338,6 +1419,53 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
               chevronColor={rowChevronColor}
               title={t('Charts')}
               onPress={handleOpenCharts}
+            />
+
+            <View style={styles.dividerInner} />
+
+            <SettingRow
+              T={T}
+              styles={styles}
+              icon="shield-checkmark-outline"
+              color={iconPalettes.primary.glyph}
+              iconBg={iconPalettes.primary.bg}
+              iconBorderColor={iconPalettes.primary.border}
+              chevronColor={rowChevronColor}
+              title={t('Security')}
+              sub={securitySubtitle}
+              onPress={handleOpenSecurity}
+              onPressIn={handlePrepareSecurity}
+            />
+
+            <View style={styles.dividerInner} />
+
+            <SettingRow
+              T={T}
+              styles={styles}
+              icon="card-outline"
+              color={iconPalettes.primary.glyph}
+              iconBg={iconPalettes.primary.bg}
+              iconBorderColor={iconPalettes.primary.border}
+              chevronColor={rowChevronColor}
+              title={t('Subscriptions')}
+              sub={t('Active plans')}
+              onPress={handleOpenSubscriptions}
+              onPressIn={handlePrepareSubscriptions}
+            />
+
+            <View style={styles.dividerInner} />
+
+            <SettingRow
+              T={T}
+              styles={styles}
+              icon="mail-outline"
+              color={iconPalettes.primary.glyph}
+              iconBg={iconPalettes.primary.bg}
+              iconBorderColor={iconPalettes.primary.border}
+              chevronColor={rowChevronColor}
+              title={t('Mailbox')}
+              sub={t('Broker messages')}
+              onPress={handleOpenMailbox}
             />
 
             <View style={styles.dividerInner} />

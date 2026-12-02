@@ -23,6 +23,7 @@ import {
   type ChartTimeframePickerController,
   useChartTimeframePickerVisible,
 } from '../chartTimeframePickerController';
+import { normalizeTimeframeStrict } from '../../../domain/candles/core/timeframeUtils';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // One group of timeframes with its title.
@@ -66,7 +67,7 @@ type ChartTimeframePickerOverlayProps = {
 // Card color in dark mode.
 const CHART_DARK_PANEL_BACKGROUND = '#1E1E1E';
 
-// The three groups of timeframes in the order they appear in the picker.
+// The three groups of timeframes in the order they appear in the picker (all 21 standard timeframes).
 /**
  * Categorizes the available chart timeframes into Minutes, Hours, and Days for organized rendering in the picker.
  */
@@ -74,12 +75,12 @@ export const TIMEFRAME_PICKER_GROUPS: readonly TimeframePickerGroup[] = [
   {
     // Short-term intraday timeframes (1 minute to 30 minutes)
     title: 'Minutes',
-    options: ['M1', 'M5', 'M15', 'M30'],
+    options: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M10', 'M12', 'M15', 'M20', 'M30'],
   },
   {
-    // Medium-term intraday timeframes (1 hour to 4 hours)
+    // Medium-term intraday timeframes (1 hour to 12 hours)
     title: 'Hours',
-    options: ['H1', 'H4'],
+    options: ['H1', 'H2', 'H3', 'H4', 'H6', 'H8', 'H12'],
   },
   {
     // Long-term macro timeframes (Daily, Weekly, Monthly)
@@ -87,6 +88,9 @@ export const TIMEFRAME_PICKER_GROUPS: readonly TimeframePickerGroup[] = [
     options: ['D1', 'W1', 'MN'],
   },
 ];
+
+const normalizeSupportedTimeframeSet = (supportedTimeframes: readonly string[]): Set<string> =>
+  new Set(supportedTimeframes.map((tf) => normalizeTimeframeStrict(tf) ?? tf));
 
 /**
  * Turns the timeframe groups into rows for a bottom sheet list. Unsupported timeframes are shown
@@ -98,7 +102,8 @@ export function createTimeframePickerActionSheetActions({
   onSelect,
 }: CreateTimeframePickerActionSheetActionsOptions): TimeframePickerActionSheetAction[] {
   // A set makes "is this timeframe supported?" a fast check.
-  const supportedSet = new Set(supportedTimeframes);
+  const supportedSet = normalizeSupportedTimeframeSet(supportedTimeframes);
+  const normalizedActiveTimeframe = normalizeTimeframeStrict(activeTimeframe) ?? activeTimeframe;
 
   // Go through every group and every timeframe in it, making one flat list of rows.
   return TIMEFRAME_PICKER_GROUPS.flatMap((group) =>
@@ -106,7 +111,7 @@ export function createTimeframePickerActionSheetActions({
       const supported = supportedSet.has(timeframe);
 
       // The row is the current timeframe of the chart.
-      const active = supported && timeframe === activeTimeframe;
+      const active = supported && timeframe === normalizedActiveTimeframe;
 
       return {
         label: timeframe,
@@ -153,7 +158,11 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
 
   // Fast lookup of supported timeframes, rebuilt only when the list changes. useMemo = remembers a
   // calculated value and only recalculates when the listed inputs change.
-  const supportedSet = useMemo(() => new Set(supportedTimeframes), [supportedTimeframes]);
+  const supportedSet = useMemo(
+    () => normalizeSupportedTimeframeSet(supportedTimeframes),
+    [supportedTimeframes],
+  );
+  const normalizedActiveTimeframe = normalizeTimeframeStrict(activeTimeframe) ?? activeTimeframe;
 
   // Styles built from the current colors and theme.
   const styles = useMemo(
@@ -266,7 +275,7 @@ export const ChartTimeframePickerOverlay = memo(function ChartTimeframePickerOve
                   <View style={styles.optionGrid}>
                     {options.map((timeframe) => {
                       // The current timeframe gets the accent color and cannot be tapped.
-                      const active = timeframe === activeTimeframe;
+                      const active = timeframe === normalizedActiveTimeframe;
 
                       return (
                         <Pressable

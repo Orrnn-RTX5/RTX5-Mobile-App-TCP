@@ -29,11 +29,23 @@ import {
 // Length of each timeframe in seconds. A month has no fixed length, so MN is null.
 export const CHART_CANDLE_COUNTDOWN_FIXED_SECONDS = Object.freeze({
   M1: 60,
+  M2: 2 * 60,
+  M3: 3 * 60,
+  M4: 4 * 60,
   M5: 5 * 60,
+  M6: 6 * 60,
+  M10: 10 * 60,
+  M12: 12 * 60,
   M15: 15 * 60,
+  M20: 20 * 60,
   M30: 30 * 60,
   H1: 60 * 60,
+  H2: 2 * 60 * 60,
+  H3: 3 * 60 * 60,
   H4: 4 * 60 * 60,
+  H6: 6 * 60 * 60,
+  H8: 8 * 60 * 60,
+  H12: 12 * 60 * 60,
   D1: 24 * 60 * 60,
   W1: 7 * 24 * 60 * 60,
   MN: null,
@@ -153,8 +165,15 @@ export const formatChartCandleCountdown = (
     return `${padCountdownUnit(totalMinutes)}:${padCountdownUnit(seconds)}`;
   }
 
-  // H4, D1, W1 and MN: total hours, minutes and seconds, like "03:59:30" or "120:00:00".
-  if (normalizedTimeframe === 'H4') {
+  // H2..H12, D1, W1 and MN: total hours, minutes and seconds, like "03:59:30" or "120:00:00".
+  if (
+    normalizedTimeframe === 'H2'
+    || normalizedTimeframe === 'H3'
+    || normalizedTimeframe === 'H4'
+    || normalizedTimeframe === 'H6'
+    || normalizedTimeframe === 'H8'
+    || normalizedTimeframe === 'H12'
+  ) {
     return `${padCountdownUnit(totalHours)}:${padCountdownUnit(minutes)}:${padCountdownUnit(seconds)}`;
   }
 

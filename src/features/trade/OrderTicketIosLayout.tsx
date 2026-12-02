@@ -44,8 +44,13 @@ import {
   CHART_ORDER_TYPES,
   isPendingChartOrderType,
   isStopLimitChartOrderType,
+  supportsChartTradeFillPolicy,
   type ChartOrderType,
 } from '../chart/chartTradeOrderUtils';
+import {
+  FILL_POLICY_LABELS,
+  type OrderFillPolicy,
+} from './fillPolicy';
 import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import type { OrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
 import { PendingExpirationPicker } from './PendingOrderFields';
@@ -132,10 +137,14 @@ function useTickColor(value: number, colors: TicketColors): string {
   return direction.current === 'up' ? colors.up : direction.current === 'down' ? colors.down : colors.text;
 }
 
-// The text of the Expiration row: GTC, Today, or the chosen date and time.
+// The text of the Expiration row: GTC, Today, Specified day, or the chosen date and time.
 function expirationLabel(mode: PendingTimeInForce, expirySeconds: number | null): string {
   if (mode === 'GTC') return 'GTC';
   if (mode === 'DAY') return 'Today';
+  if (mode === 'SPECIFIED_DAY') {
+    if (!expirySeconds || expirySeconds <= 0) return 'Specified day';
+    return `${new Date(expirySeconds * 1000).toISOString().slice(0, 10)} (UTC)`;
+  }
   if (!expirySeconds || expirySeconds <= 0) return 'Specified';
   return new Date(expirySeconds * 1000).toLocaleString();
 }
@@ -388,8 +397,11 @@ export type OrderTicketIosLayoutProps = Readonly<{
   pendingBusy: boolean;
   onPlacePending: () => void;
 
-  // Live prices and the market buttons.
-  fillPolicyLabel: string;
+  // Live prices, Fill Policy, and the market buttons.
+  fillPolicy: OrderFillPolicy;
+  supportedFillPolicies: readonly OrderFillPolicy[];
+  onSelectFillPolicy: (policy: OrderFillPolicy) => void;
+  fillPolicyLabel?: string;
   bid: number;
   ask: number;
   priceDecimals: number;
@@ -439,6 +451,17 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
   useEffect(() => {
     if (!isPending) setExpirationOpen(false);
   }, [isPending]);
+
+  const showFillPolicy = supportsChartTradeFillPolicy(orderType);
+
+  const fillPolicyOptions = useMemo<IosOption<OrderFillPolicy>[]>(
+    () => (['FOK', 'IOC', 'RETURN', 'BOC'] as const).map((policy) => ({
+      value: policy,
+      label: `${policy} · ${t(FILL_POLICY_LABELS[policy])}`,
+      locked: !props.supportedFillPolicies.includes(policy),
+    })),
+    [props.supportedFillPolicies, t],
+  );
 
   // Measure ScrollView height and graph section position so the full-bleed Live Tick
   // canvas fills the remaining viewport cleanly down to the bottom safe area.
@@ -635,7 +658,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             </Text>
           ) : null}
 
-          {/* Market order: how it is filled. Pending order: how long it stays. */}
+          {/* Pending order: how long it stays. */}
           {isPending ? (
             <>
               <FastPressable
@@ -663,12 +686,28 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 </View>
               ) : null}
             </>
-          ) : (
-            <View style={styles.row}>
-              <Text style={[styles.rowLabel, { color: colors.text }]}>{t('Fill Policy')}</Text>
-              <Text numberOfLines={1} style={[styles.rowValue, { color: colors.sub }]}>{props.fillPolicyLabel}</Text>
+          ) : null}
+
+          {/* Fill Policy: single-tap inline selector across supported FOK / IOC / RETURN / BOC options. */}
+          {showFillPolicy ? (
+            <View testID="order-ticket-ios-fill-policy">
+              <View style={styles.fillPolicyHeaderRow}>
+                <Text style={[styles.fillPolicyCaption, { color: colors.sub }]}>{t('Fill Policy')}</Text>
+              </View>
+              <IosOptionSelector
+                options={fillPolicyOptions}
+                value={props.fillPolicy}
+                onSelect={props.onSelectFillPolicy}
+                textColor={colors.text}
+                mutedColor={colors.sub}
+                accentColor={colors.accent}
+                latencyLabel="orderTicket.fillPolicy"
+                rowStyle={styles.row}
+                textStyle={styles.rowValue}
+                testID="order-ticket-ios-fill-policy-options"
+              />
             </View>
-          )}
+          ) : null}
         </View>
 
         {/* The live sell (left) and buy (right) prices. A new symbol starts with fresh colors. */}
@@ -1293,5 +1332,17 @@ const styles = StyleSheet.create({
   previewOrderType: {
     fontSize: FONT_SIZE.titleSm,
     fontWeight: FONT_WEIGHT.regular,
+  },
+
+  fillPolicyHeaderRow: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+  },
+
+  fillPolicyCaption: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
   },
 });

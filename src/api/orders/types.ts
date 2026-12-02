@@ -143,8 +143,8 @@ export interface LoginOrder {
   price_limit?: number | null;
 
   // How long a pending order stays active: GTC = until it is cancelled, DAY = until the end of
-  // today, GTD = until a chosen date.
-  time_in_force?: 'GTC' | 'DAY' | 'GTD';
+  // today, GTD = until a chosen date, SPECIFIED_DAY = end of a chosen calendar day.
+  time_in_force?: 'GTC' | 'DAY' | 'GTD' | 'SPECIFIED_DAY';
 
   // When the pending order expires, in Unix seconds. null means it never expires.
   expiry?: number | null;
@@ -198,6 +198,10 @@ export interface PlaceOrderPayload {
 
   // Older name for the Take Profit price (translated to `tp` by the wire builder).
   price_tp?: number;
+
+  // Execution / Fill Policy requested by the trader ('FOK', 'IOC', 'RETURN', 'BOC').
+  execution_policy?: 'FOK' | 'IOC' | 'RETURN' | 'BOC';
+  fill_policy?: 'FOK' | 'IOC' | 'RETURN' | 'BOC';
 
   // How a partly available order should be filled. Kept for old code; the server ignores it.
   fill_mode?: 'return' | 'fok';
@@ -268,8 +272,11 @@ export interface PlacePendingOrderPayload extends PlaceOrderPayload {
   // The limit price of a stop-limit order (current name).
   price_limit?: number | string;
 
-  // How long the order stays active: GTC, DAY or GTD.
-  time_in_force?: 'GTC' | 'DAY' | 'GTD';
+  // How long the order stays active: GTC, DAY, GTD, or SPECIFIED_DAY.
+  time_in_force?: 'GTC' | 'DAY' | 'GTD' | 'SPECIFIED_DAY';
+
+  // Numeric MT5 time_type (0=GTC, 1=DAY, 2=SPECIFIED, 3=SPECIFIED_DAY).
+  time_type?: number;
 
   // Number of decimal places for this symbol's price (used locally for rounding).
   /** Local symbol precision; never copied to the gateway request. */
@@ -287,6 +294,10 @@ export interface PlacePendingOrderPayload extends PlaceOrderPayload {
 
   // The expiry time in Unix seconds (used with GTD).
   expiry?: number | null;
+
+  // Execution / Fill Policy requested by the trader ('FOK', 'IOC', 'RETURN', 'BOC').
+  execution_policy?: 'FOK' | 'IOC' | 'RETURN' | 'BOC';
+  fill_policy?: 'FOK' | 'IOC' | 'RETURN' | 'BOC';
 
   // Kept for old code; the server does not use it.
   fill_mode?: 'return' | 'fok';

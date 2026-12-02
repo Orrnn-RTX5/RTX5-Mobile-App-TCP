@@ -79,6 +79,11 @@ export const BIN_FLAG_CLEAR_TP = 0x0010;
 export const BIN_FLAG_HAS_PRICE = 0x0020;
 export const BIN_FLAG_HAS_STOP_LIMIT = 0x0040;
 export const BIN_FLAG_HAS_EXPIRATION = 0x0080;
+export const BIN_FLAG_HAS_EXTRAS = 0x0400;
+
+// Optional TLV extras tags appended after JWT token when BIN_FLAG_HAS_EXTRAS is set
+export const BIN_EXTRA_TAG_FILL_POLICY = 0x18;
+export const BIN_EXTRA_TAG_TIME_TYPE = 0x19;
 
 // High-level input structure for encoding a 0x38 fast-lane order request
 export interface BinaryOrderFastRequestInput {
@@ -96,6 +101,8 @@ export interface BinaryOrderFastRequestInput {
   expiration?: number | null;
   symbol?: string;
   clientOrderId?: string;
+  fillPolicyCode?: number;
+  timeType?: number;
 }
 
 // Decoded representation of a 0x39 fast-lane order response
@@ -247,6 +254,9 @@ const writeBinaryOrderReqHeader = (
   if (priceNum > 0) flags |= BIN_FLAG_HAS_PRICE;
   if (stopLimitNum > 0) flags |= BIN_FLAG_HAS_STOP_LIMIT;
   if (expNum > 0n) flags |= BIN_FLAG_HAS_EXPIRATION;
+  if ((req.fillPolicyCode !== undefined && req.fillPolicyCode > 0) || (req.timeType !== undefined && req.timeType > 0)) {
+    flags |= BIN_FLAG_HAS_EXTRAS;
+  }
 
   dv.setUint8(headerOffset, 1); // Version = 1
   dv.setUint8(headerOffset + 1, req.action & 0xff);
@@ -268,18 +278,39 @@ const writeBinaryOrderReqHeader = (
   writeAsciiFixed(buf, headerOffset + 88, 40, (req.clientOrderId ?? '').trim());
 };
 
+export function buildBinaryOrderExtrasTrailer(req: BinaryOrderFastRequestInput): Uint8Array {
+  const entries: number[] = [];
+  if (req.fillPolicyCode !== undefined && req.fillPolicyCode > 0 && req.fillPolicyCode <= 4) {
+    entries.push(BIN_EXTRA_TAG_FILL_POLICY, 1, req.fillPolicyCode & 0xff);
+  }
+  if (req.timeType !== undefined && req.timeType > 0 && req.timeType <= 3) {
+    entries.push(BIN_EXTRA_TAG_TIME_TYPE, 1, req.timeType & 0xff);
+  }
+  if (entries.length === 0) {
+    return new Uint8Array(0);
+  }
+
+  const trailer = new Uint8Array(2 + entries.length);
+  const dv = new DataView(trailer.buffer, trailer.byteOffset, trailer.byteLength);
+  dv.setUint16(0, entries.length, true);
+  trailer.set(entries, 2);
+  return trailer;
+}
+
 /**
  * Encodes a 0x38 BinaryOrderFastReq frame matching `clientcore/binary_order_bridge.go`:
  * - [0..127]: 128-byte fixed header (`[72..87]` Symbol, `[88..127]` ClientOrderID)
  * - [128..129]: uint16 LE `tokenLen`
  * - [130..130+tokenLen]: UTF-8 raw JWT access token
+ * - optional extras trailer when `BIN_FLAG_HAS_EXTRAS` is set
  */
 export function encodeBinaryOrderFastReq(
   req: BinaryOrderFastRequestInput,
   rawToken: string,
 ): Uint8Array {
   const { tokenBytes } = getCachedTokenUtf8(rawToken);
-  const totalLen = BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength;
+  const extrasTrailer = buildBinaryOrderExtrasTrailer(req);
+  const totalLen = BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength + extrasTrailer.byteLength;
   const buf = new Uint8Array(totalLen);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
@@ -288,6 +319,10 @@ export function encodeBinaryOrderFastReq(
   // Append uint16 token length and raw UTF-8 JWT bytes at [128..]
   dv.setUint16(128, tokenBytes.byteLength, true);
   buf.set(tokenBytes, 130);
+
+  if (extrasTrailer.byteLength > 0) {
+    buf.set(extrasTrailer, BINARY_ORDER_REQ_HEADER_SIZE + 2 + tokenBytes.byteLength);
+  }
 
   return buf;
 }
@@ -693,23 +728,36 @@ subscribeActiveBrokerSession((event) => {
   }
 });
 
-// Builds a single direct WS frame (`[reqId(4) | header(128) | tokenLen(2)+token]` or 132B Mode A).
-const encodeWsBinaryOrderFrame = (
+// Builds a single direct WS frame:
+// - Mode A without extras: 132B (`[reqId(4) | header(128)]`)
+// - Mode A with extras: `[reqId(4) | header(128) | tokenLen=0(2) | extras]`
+// - Mode B: `[reqId(4) | header(128) | tokenLen(2) | token | extras?]`
+export const encodeWsBinaryOrderFrame = (
   reqId: number,
   input: BinaryOrderFastRequestInput,
   tokenBytes: Uint8Array | null,
 ): Uint8Array => {
-  const totalLen = tokenBytes
-    ? FAST_WS_MODE_A_FRAME_SIZE + 2 + tokenBytes.byteLength
+  const extrasTrailer = buildBinaryOrderExtrasTrailer(input);
+  const hasToken = tokenBytes !== null;
+  const hasExtras = extrasTrailer.byteLength > 0;
+  const needsTokenLenSlot = hasToken || hasExtras;
+  const tokenLen = tokenBytes ? tokenBytes.byteLength : 0;
+  const totalLen = needsTokenLenSlot
+    ? FAST_WS_MODE_A_FRAME_SIZE + 2 + tokenLen + extrasTrailer.byteLength
     : FAST_WS_MODE_A_FRAME_SIZE;
 
   const wsFrame = new Uint8Array(totalLen);
   const dv = new DataView(wsFrame.buffer, wsFrame.byteOffset, wsFrame.byteLength);
   dv.setUint32(0, reqId, true);
   writeBinaryOrderReqHeader(wsFrame, dv, 4, input);
-  if (tokenBytes) {
-    dv.setUint16(FAST_WS_MODE_A_FRAME_SIZE, tokenBytes.byteLength, true);
-    wsFrame.set(tokenBytes, FAST_WS_MODE_A_FRAME_SIZE + 2);
+  if (needsTokenLenSlot) {
+    dv.setUint16(FAST_WS_MODE_A_FRAME_SIZE, tokenLen, true);
+    if (tokenBytes && tokenLen > 0) {
+      wsFrame.set(tokenBytes, FAST_WS_MODE_A_FRAME_SIZE + 2);
+    }
+    if (hasExtras) {
+      wsFrame.set(extrasTrailer, FAST_WS_MODE_A_FRAME_SIZE + 2 + tokenLen);
+    }
   }
 
   return wsFrame;
@@ -756,15 +804,17 @@ const sendViaWebSocketOnce = (
     const timer = setTimeout(() => finish(null), timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
 
+    const hasExtras = buildBinaryOrderExtrasTrailer(input).byteLength > 0;
+    const canSendZeroAllocModeA = isWsOpen && useModeA && !hasExtras;
+
     const entry: PendingBinaryWsOrderRequest = {
       reqId,
       clientOrderId: (input.clientOrderId ?? '').trim(),
       sentAuthToken: cleanToken,
       sentWithCachedToken: useModeA,
-      wsFrame:
-        isWsOpen && useModeA
-          ? null
-          : encodeWsBinaryOrderFrame(reqId, input, useModeA ? null : tokenBytes),
+      wsFrame: canSendZeroAllocModeA
+        ? null
+        : encodeWsBinaryOrderFrame(reqId, input, useModeA ? null : tokenBytes),
       sent: false,
       finish,
     };
@@ -772,7 +822,7 @@ const sendViaWebSocketOnce = (
     state.pendingByReqId.set(reqId, entry);
 
     if (isWsOpen && state.ws) {
-      if (useModeA) {
+      if (canSendZeroAllocModeA) {
         try {
           fastWsTxView.setUint32(0, reqId, true);
           writeBinaryOrderReqHeader(fastWsTxPacket, fastWsTxView, 4, input);

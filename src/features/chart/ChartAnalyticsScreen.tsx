@@ -48,7 +48,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, Stack, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, Image, LayoutAnimation, Platform } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, LayoutAnimation, Linking, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Screen } from '../../ui/components/Screen';
@@ -57,13 +57,20 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
 import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
-import Svg, { Path, Defs, LinearGradient, Stop, Circle } from 'react-native-svg';
 import { useMarketData } from '../../query/websocket';
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { safeRouterBack } from '../../utils/navigation';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { formatBackendDailyChange } from '../../utils/backendDailyChange';
 import { scheduleChartActionLaunchCovered } from './chartActionLaunchController';
+import {
+  BrokerNewsError,
+  deriveNewsSymbolCurrencies,
+  fetchBrokerNews,
+  type BrokerNewsErrorKind,
+  type BrokerNewsItem,
+} from '../../api/news';
+import { DepthOfMarketPanel } from './DepthOfMarketPanel';
 
 // The five periods of the Performance card.
 // Performance periods — labels only; values computed dynamically from candle data
@@ -86,75 +93,7 @@ const TIMEFRAME_MINUTES: Record<string, number> = {
   MN: 43200,
 };
 
-// Sample High Margin Requirement periods: time window, the lower leverage and the news events that
-// cause it. Fixed text, not live data.
-const HMR_PERIODS = [
-  { time: '23:25 – 23 Mar, 03:35', leverage: '1:200', events: 'ECB Cipollone Speech · Fed Chair Remarks' },
-  { time: '23 Mar, 17:00 – 18:01', leverage: '1:200', events: 'Chicago Fed National Activity Index' },
-  { time: '23 Mar, 17:45 – 18:01', leverage: '1:200', events: 'Chicago Fed National Activity Index' },
-  { time: '24 Mar, 09:00 – 10:01', leverage: '1:200', events: 'German Manufacturing PMI' },
-  { time: '24 Mar, 14:30 – 15:01', leverage: '1:200', events: 'US Durable Goods Orders' },
-  { time: '25 Mar, 12:00 – 13:01', leverage: '1:200', events: 'UK CPI YoY' },
-];
-
-// How many rows a closed card shows (here High Margin; the same idea is used for events and news).
-const HMR_PREVIEW_COUNT = 3;
-
-// Sample upcoming economic events: name, country flag picture, country code, importance (1 to 3)
-// and when it happens. Fixed text, not live data.
-const UPCOMING_EVENTS = [
-  { title: 'PPI YoY', flag: 'https://flagcdn.com/w40/de.png', countryCode: 'DE', impact: 3, time: 'In 1 hour' },
-  { title: 'PPI MoM', flag: 'https://flagcdn.com/w40/de.png', countryCode: 'DE', impact: 3, time: 'In 1 hour' },
-  { title: 'Balance of Trade', flag: 'https://flagcdn.com/w40/it.png', countryCode: 'IT', impact: 3, time: 'In 3 hours' },
-  { title: 'Consumer Confidence', flag: 'https://flagcdn.com/w40/us.png', countryCode: 'US', impact: 2, time: 'In 5 hours' },
-  { title: 'Retail Sales MoM', flag: 'https://flagcdn.com/w40/gb.png', countryCode: 'GB', impact: 2, time: 'Tomorrow' },
-  { title: 'GDP QoQ', flag: 'https://flagcdn.com/w40/jp.png', countryCode: 'JP', impact: 3, time: 'In 12 hours' },
-];
-
-const EVENTS_PREVIEW_COUNT = 3;
-
-// Sample news items: headline, the symbol it is about, its price change, age and a picture. Fixed
-// text, not live data.
-const LATEST_NEWS = [
-  {
-    title: 'EU urges halt to strikes on energy and water infrastructure amid Middle East su...',
-    pair: 'EUR/USD', change: -0.20, time: '6 hours ago',
-    image: 'https://images.unsplash.com/photo-1628151015968-3a4429e9ef04?w=100'
-  },
-  {
-    title: 'EUR/USD surges over 1% as ECB rate hike talk hits USD',
-    pair: 'EUR/USD', change: -0.20, time: '8 hours ago',
-    image: 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=100'
-  },
-  {
-    title: 'Forex Today: US Dollar Index drops below 100 after central banks hold rates',
-    pair: 'EUR/USD', change: -0.20, time: '11 hours ago',
-    image: 'https://images.unsplash.com/photo-1526304640581-d334cdbbf45e?w=100'
-  },
-  {
-    title: 'Gold prices climb as weaker USD pushes haven demand',
-    pair: 'XAU/USD', change: 0.45, time: '14 hours ago',
-    image: 'https://images.unsplash.com/photo-1610375461246-83df859d849d?w=100'
-  },
-  {
-    title: 'GBP/USD steadies near 1.32 as UK data boosts recovery outlook',
-    pair: 'GBP/USD', change: 0.12, time: '16 hours ago',
-    image: 'https://images.unsplash.com/photo-1579532537598-459ecdaf39cc?w=100'
-  },
-];
-
 const NEWS_PREVIEW_COUNT = 3;
-
-// Sample trading signal values: entry zone, targets, stop loss, risk/reward and confidence. Not
-// used by the page at the moment: the signal card below writes its sample values directly.
-const SIGNAL_DETAILS = [
-  { label: 'Entry Zone', value: '1.1540 – 1.1560' },
-  { label: 'Target 1', value: '1.1620' },
-  { label: 'Target 2', value: '1.1680' },
-  { label: 'Stop Loss', value: '1.1490' },
-  { label: 'Risk/Reward', value: '1 : 2.4' },
-  { label: 'Confidence', value: 'Medium-High' },
-];
 
 // Turns a time in seconds into "HH:MM" text in the phone's time zone.
 // Helper: format unix timestamp to HH:MM
@@ -163,29 +102,22 @@ function formatTime(unixSec: number): string {
   return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
 }
 
+function formatNewsAge(publishedAtMs: number): string {
+  if (!publishedAtMs || publishedAtMs <= 0) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - publishedAtMs) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  return `${diffDays}d ago`;
+}
+
 // Guess for price decimals when the feed sent none: 3 for yen pairs, 5 for others.
 // Helper: get decimal precision for symbol
 function getDecimals(sym: string): number {
   return sym.toUpperCase().includes('JPY') ? 3 : 5;
-}
-
-// Builds an SVG path that goes through all points with soft curves instead of sharp corners. Each
-// step uses a curve whose two control points sit half way between the two points. Not used by the
-// page at the moment.
-// Converts a raw array of x,y coordinates into a mathematically smoothed SVG path
-function generateSmoothPath(points: { x: number, y: number }[]) {
-  // No points: no line.
-  if (points.length === 0) return '';
-
-  // Start at the first point, then add one curve to each next point.
-  let d = `M ${points[0].x},${points[0].y}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    d += ` C ${p1.x + (p2.x - p1.x) / 2},${p1.y} ${p1.x + (p2.x - p1.x) / 2},${p2.y} ${p2.x},${p2.y}`;
-  }
-
-  return d;
 }
 
 /**
@@ -338,17 +270,41 @@ export function ChartAnalyticsScreen() {
     });
   }, [candles, chartTimeframe, rangeData.current, livePrice]);
 
-  // useState = a value the screen remembers; changing it redraws the screen. Whether each card is
-  // opened to show all its rows. All start closed. The signal card has no open/close button, so
-  // its flag is not used.
-  // Expand/collapse state for each section
-  const [hmrExpanded, setHmrExpanded] = useState(false);
-  const [signalExpanded, setSignalExpanded] = useState(false);
-  const [eventsExpanded, setEventsExpanded] = useState(false);
-
-  // The sample signal is always shown as active (coloured dot).
-  const isSignalActive = true; // Set to false to test the EXPIRED gray dot indicator
+  // Live broker news from GET /api/v1/news
+  const [newsItems, setNewsItems] = useState<BrokerNewsItem[]>([]);
+  const [newsLoading, setNewsLoading] = useState(false);
+  const [newsLoaded, setNewsLoaded] = useState(false);
+  const [newsErrorKind, setNewsErrorKind] = useState<BrokerNewsErrorKind | null>(null);
   const [newsExpanded, setNewsExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!isScreenFocused) return undefined;
+    const controller = new AbortController();
+    setNewsLoading(true);
+    void fetchBrokerNews({ limit: 50, signal: controller.signal })
+      .then((items) => {
+        if (controller.signal.aborted) return;
+        const sorted = items.slice().sort((a, b) => b.publishedAt - a.publishedAt);
+        const currencies = deriveNewsSymbolCurrencies(currentSymbol);
+        const matching = currencies.length > 0
+          ? sorted.filter((item) => currencies.includes(item.currency))
+          : sorted;
+        setNewsItems(matching.length > 0 ? matching : sorted);
+        setNewsErrorKind(null);
+        setNewsLoaded(true);
+        setNewsLoading(false);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setNewsItems([]);
+        setNewsErrorKind(error instanceof BrokerNewsError ? error.kind : 'failed');
+        setNewsLoaded(true);
+        setNewsLoading(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [currentSymbol, isScreenFocused]);
 
   // Opens or closes a card with a smooth size animation.
   const toggleSection = (setter: React.Dispatch<React.SetStateAction<boolean>>) => {
@@ -571,220 +527,82 @@ export function ChartAnalyticsScreen() {
           );
         })()}
 
-        {/* High Margin Requirements (HMR) card: periods when the broker lowers the leverage. */}
-        {/* HMR List */}
-        <View style={styles.card}>
-          {/* Card title with an info icon. */}
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardHeader}>{t('Upcoming HMR Periods')}</Text>
-            <Ionicons name="information-circle-outline" size={20} color={T.textMuted} />
-          </View>
-          <View style={styles.listContainer}>
-            {/* All periods when the card is open, else only the first three. */}
-            {(hmrExpanded ? HMR_PERIODS : HMR_PERIODS.slice(0, HMR_PREVIEW_COUNT)).map((item, i) => (
-              <React.Fragment key={i}>
-                {/* One period: time window with a leverage chip, the events below it, and a bell
-                    icon. A thin line separates rows (not above the first row). */}
-                <View style={[styles.listItem, i !== 0 && styles.divider]}>
-                  <View style={styles.listTexts}>
-                    <View style={styles.listTimeRow}>
-                      <Text style={styles.listTime}>{item.time}</Text>
-                      <View style={styles.leverageChip}>
-                        <Text style={styles.leverageChipText}>{item.leverage}</Text>
-                      </View>
-                    </View>
+        {/* Level 2 Depth of Market (DOM) — live Gateway /api/v2/depth + WS/TCP updates */}
+        <DepthOfMarketPanel
+          symbol={currentSymbol}
+          active={isScreenFocused}
+          T={T}
+          isDark={isDark}
+        />
 
-                    {/* The news events behind this period, cut to one line. */}
-                    <Text style={styles.listDesc} numberOfLines={1}>{item.events}</Text>
-                  </View>
-                  <Ionicons name="notifications-outline" size={18} color={T.textMuted} />
-                </View>
-              </React.Fragment>
-            ))}
-
-            {/* "View All Periods" / "Show Less" link, shown only when there are more rows than the
-                preview. */}
-            {HMR_PERIODS.length > HMR_PREVIEW_COUNT && (
-              // Tap to open or close the list, with an arrow pointing up or down.
-              <Pressable style={styles.linkBtn} onPress={() => toggleSection(setHmrExpanded)}>
-                <View style={styles.linkRow}>
-                  <Text style={styles.linkText}>{hmrExpanded ? t('Show Less') : t('View All Periods')}</Text>
-                  <Ionicons name={hmrExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={T.trading.buy.hover} />
-                </View>
-              </Pressable>
-            )}
-          </View>
-        </View>
-
-        {/* Trading signal card (sample content, not live data). */}
-        {/* Signals */}
+        {/* Trading Signals — clean empty state until broker signals feed is connected */}
         <View style={styles.card}>
           <Text style={styles.cardHeader}>{t('Trading Signals')}</Text>
-          <View style={styles.signalsContainer}>
-            {/* Top row: a round icon, "Buy Opportunity" with the symbol, and an Active/Expired
-                badge. */}
-            <View style={styles.signalHeroRow}>
-              <View style={styles.signalOrb}>
-                <Ionicons name="trending-up" size={24} color={T.trading.buy.primary} />
-              </View>
-              <View style={styles.signalHeroTexts}>
-                <Text style={styles.signalPrimaryAction}>{t('Buy Opportunity')}</Text>
-                <Text style={styles.signalSubAction}>{currentSymbol} • {t('Intraday')}</Text>
-              </View>
-
-              {/* Badge: dot in the profit colour and "Active" for an active signal, grey dot and
-                  "Expired" otherwise. */}
-              <View style={[styles.signalBadge, isSignalActive && styles.signalBadgeActive]}>
-                <View style={isSignalActive ? styles.signalActiveDot : styles.signalInactiveDot} />
-                <Text style={[styles.signalBadgeText, isSignalActive ? styles.signalBadgeTextActive : { color: T.textMuted }]}>
-                  {isSignalActive ? t('Active') : t('Expired')}
-                </Text>
-              </View>
-            </View>
-            
-            {/* Signal title and short description (fixed English text, not translated). */}
-            <View style={styles.signalBody}>
-              <Text style={styles.signalTitle}>Consolidation Breakout Expected</Text>
-              <Text style={styles.signalDesc}>Medium term bias remains strongly bullish with upper targets in sight. Resistance break triggers continuation.</Text>
-            </View>
-
-            {/* Entry, target (buy colour) and stop loss (sell colour) prices, split by thin lines.
-                A stop loss is the price where a losing trade is closed to limit the loss. */}
-            <View style={styles.signalMetricsGrid}>
-              <View style={styles.signalMetricCol}>
-                <Text style={styles.signalMetricLabel}>{t('Entry')}</Text>
-                <Text style={[styles.signalMetricVal, { color: T.text }]}>1.1550</Text>
-              </View>
-              <View style={styles.signalMetricDiv} />
-
-              {/* Target price in the buy colour. */}
-              <View style={styles.signalMetricCol}>
-                <Text style={styles.signalMetricLabel}>{t('Target')}</Text>
-                <Text style={[styles.signalMetricVal, { color: T.trading.buy.primary }]}>1.1680</Text>
-              </View>
-              <View style={styles.signalMetricDiv} />
-
-              {/* Stop loss price in the sell colour. */}
-              <View style={styles.signalMetricCol}>
-                <Text style={styles.signalMetricLabel}>{t('Stop Loss')}</Text>
-                <Text style={[styles.signalMetricVal, { color: T.trading.sell.primary }]}>1.1490</Text>
-              </View>
-            </View>
-
-            {/* Two small badges: risk/reward ratio and how confident the signal is. */}
-            <View style={styles.signalSecondaryMetrics}>
-              <View style={styles.signalSecBadge}>
-                <Ionicons name="pie-chart" size={12} color={T.textMuted} />
-                <Text style={styles.signalSecText}>{t('Risk/Reward')} 1:2.4</Text>
-              </View>
-
-              {/* Confidence badge with a shield icon. */}
-              <View style={styles.signalSecBadge}>
-                <Ionicons name="shield-checkmark" size={12} color={T.textMuted} />
-                <Text style={styles.signalSecText}>{t('Med-High Conviction')}</Text>
-              </View>
-            </View>
+          <View style={styles.emptyFeedBox}>
+            <Text style={styles.emptyFeedText}>{t('Trading signals feed unavailable')}</Text>
           </View>
         </View>
 
-        {/* Upcoming economic events card. */}
-        {/* Events */}
+        {/* Upcoming Events — clean empty state */}
         <View style={styles.card}>
           <Text style={styles.cardHeader}>{t('Upcoming Events')}</Text>
-          <View style={styles.listContainer}>
-            {/* All events when the card is open, else only the first three. */}
-            {(eventsExpanded ? UPCOMING_EVENTS : UPCOMING_EVENTS.slice(0, EVENTS_PREVIEW_COUNT)).map((item, i) => (
-              <React.Fragment key={i}>
-                {/* One event: country flag, title with an importance pill, and country code with
-                    the time. */}
-                <View style={[styles.eventItem, i !== 0 && styles.divider]}>
-                  {/* Flag picture loaded from the internet. */}
-                  <Image source={{ uri: item.flag }} style={styles.flagIcon} />
-                  <View style={styles.eventTexts}>
-                    <View style={styles.eventTitleRow}>
-                      <Text style={styles.eventTitle}>{item.title}</Text>
-
-                      {/* Importance pill: grey "LOW" by default, red "HIGH" for importance 3 or
-                          more, orange "MED" for importance 2. */}
-                      {(() => {
-                        let cfg = { bg: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)', color: T.textMuted, text: 'LOW' };
-                        if (item.impact >= 3) cfg = { bg: isDark ? 'rgba(239, 68, 68, 0.15)' : 'rgba(239, 68, 68, 0.1)', color: T.trading.sell.primary, text: 'HIGH' };
-                        else if (item.impact === 2) cfg = { bg: isDark ? 'rgba(245, 158, 11, 0.12)' : 'rgba(245, 158, 11, 0.1)', color: '#F59E0B', text: 'MED' };
-
-                        // The pill: a small coloured dot and the translated level word.
-                        return (
-                          <View style={[styles.impactPill, { backgroundColor: cfg.bg }]}>
-                            <View style={[styles.impactDot, { backgroundColor: cfg.color }]} />
-                            <Text style={[styles.impactPillText, { color: cfg.color }]}>{t(cfg.text)}</Text>
-                          </View>
-                        );
-                      })()}
-                    </View>
-
-                    {/* Country code and when the event happens. */}
-                    <View style={styles.eventMetaRow}>
-                      <Text style={styles.eventMeta}>{item.countryCode}  ·  {item.time}</Text>
-                    </View>
-                  </View>
-                </View>
-              </React.Fragment>
-            ))}
-
-            {/* "Economic Calendar" / "Show Less" link to open or close the card. */}
-            {UPCOMING_EVENTS.length > EVENTS_PREVIEW_COUNT && (
-              <Pressable style={styles.linkBtn} onPress={() => toggleSection(setEventsExpanded)}>
-                <View style={styles.linkRow}>
-                  <Text style={styles.linkText}>{eventsExpanded ? t('Show Less') : t('Economic Calendar')}</Text>
-                  <Ionicons name={eventsExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={T.trading.buy.hover} />
-                </View>
-              </Pressable>
-            )}
+          <View style={styles.emptyFeedBox}>
+            <Text style={styles.emptyFeedText}>{t('No upcoming economic events')}</Text>
           </View>
         </View>
 
-        {/* Latest news card, with extra space below it as the last card. */}
-        {/* News */}
+        {/* Latest news card — live GET /api/v1/news */}
         <View style={[styles.card, { marginBottom: 40 }]}>
           <Text style={styles.cardHeader}>{t('Latest News')}</Text>
-          <View style={styles.listContainer}>
-            {/* All news when the card is open, else only the first three. */}
-            {(newsExpanded ? LATEST_NEWS : LATEST_NEWS.slice(0, NEWS_PREVIEW_COUNT)).map((item, i) => (
-              <React.Fragment key={i}>
-                {/* One news item: a picture, the headline (two lines at most), and below it the
-                    symbol, its change with an up or down arrow, and the age of the news. */}
-                <View style={[styles.newsItem, i !== 0 && styles.divider]}>
-                  {/* News picture loaded from the internet. */}
-                  <Image source={{ uri: item.image }} style={styles.newsImage} />
+          {newsLoading && !newsLoaded ? (
+            <View style={styles.emptyFeedBox}>
+              <Text style={styles.emptyFeedText}>{t('Loading news…')}</Text>
+            </View>
+          ) : newsErrorKind && newsItems.length === 0 ? (
+            <View style={styles.emptyFeedBox}>
+              <Text style={styles.emptyFeedText}>
+                {newsErrorKind === 'unavailable' ? t('News service unavailable') : t('Could not load news')}
+              </Text>
+            </View>
+          ) : newsItems.length === 0 ? (
+            <View style={styles.emptyFeedBox}>
+              <Text style={styles.emptyFeedText}>{t('No market news available')}</Text>
+            </View>
+          ) : (
+            <View style={styles.listContainer}>
+              {(newsExpanded ? newsItems : newsItems.slice(0, NEWS_PREVIEW_COUNT)).map((item, i) => (
+                <Pressable
+                  key={item.id}
+                  style={[styles.newsItem, i !== 0 && styles.divider]}
+                  onPress={() => {
+                    if (item.url) {
+                      void Linking.openURL(item.url).catch(() => undefined);
+                    }
+                  }}
+                >
                   <View style={styles.newsTexts}>
                     <Text style={styles.newsTitle} numberOfLines={2}>{item.title}</Text>
                     <View style={styles.newsMetaRow}>
-                      <Text style={styles.newsPair}>{item.pair}</Text>
-                      <Ionicons name={item.change >= 0 ? 'arrow-up' : 'arrow-down'} size={10} color={item.change >= 0 ? T.trading.buy.primary : T.trading.sell.primary} />
-
-                      {/* Change in percent without its sign (the arrow shows the direction); buy
-                          colour when up. */}
-                      <Text style={[styles.newsChange, item.change >= 0 && { color: T.trading.buy.primary }]}>{Math.abs(item.change).toFixed(2)}%</Text>
-
-                      {/* Empty space that pushes the age to the right edge. */}
+                      {item.currency ? <Text style={styles.newsPair}>{item.currency}</Text> : null}
+                      {item.source ? <Text style={styles.newsTime}>{item.source}</Text> : null}
                       <View style={styles.newsMetaSpacer} />
-                      <Text style={styles.newsTime}>{item.time}</Text>
+                      <Text style={styles.newsTime}>{formatNewsAge(item.publishedAt)}</Text>
                     </View>
                   </View>
-                </View>
-              </React.Fragment>
-            ))}
+                  <Ionicons name="open-outline" size={16} color={T.textMuted} style={{ marginLeft: 8 }} />
+                </Pressable>
+              ))}
 
-            {/* "More Updates" / "Show Less" link to open or close the card. */}
-            {LATEST_NEWS.length > NEWS_PREVIEW_COUNT && (
-              // Tap to open or close the list, with an arrow pointing up or down.
-              <Pressable style={styles.linkBtn} onPress={() => toggleSection(setNewsExpanded)}>
-                <View style={styles.linkRow}>
-                  <Text style={styles.linkText}>{newsExpanded ? t('Show Less') : t('More Updates')}</Text>
-                  <Ionicons name={newsExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={T.trading.buy.hover} />
-                </View>
-              </Pressable>
-            )}
-          </View>
+              {newsItems.length > NEWS_PREVIEW_COUNT && (
+                <Pressable style={styles.linkBtn} onPress={() => toggleSection(setNewsExpanded)}>
+                  <View style={styles.linkRow}>
+                    <Text style={styles.linkText}>{newsExpanded ? t('Show Less') : t('More Updates')}</Text>
+                    <Ionicons name={newsExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={T.trading.buy.hover} />
+                  </View>
+                </Pressable>
+              )}
+            </View>
+          )}
         </View>
 
       </ScrollView>
@@ -1542,6 +1360,18 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       color: T.textMuted,
       fontSize: FONT_SIZE.sm,
       fontWeight: FONT_WEIGHT.regular,
+    },
+
+    emptyFeedBox: {
+      paddingVertical: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+
+    emptyFeedText: {
+      color: T.textMuted,
+      fontSize: FONT_SIZE.md,
+      textAlign: 'center',
     },
   });
 }

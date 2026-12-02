@@ -377,11 +377,10 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
     source.indexOf('const handleOpenSettingsScreen = useCallback', source.indexOf('const handleOpenDrawingTools = useCallback')),
   );
 
-  // Timeframe picker: grouped as Minutes, Hours and Days, with only the supported timeframes.
-  assert.match(timeframePickerSource, /TIMEFRAME_PICKER_GROUPS[\s\S]*title: 'Minutes'[\s\S]*options: \['M1', 'M5', 'M15', 'M30'\]/);
-  assert.match(timeframePickerSource, /title: 'Hours'[\s\S]*options: \['H1', 'H4'\]/);
-  assert.match(timeframePickerSource, /title: 'Days'[\s\S]*'D1'[\s\S]*'MN'/);
-  assert.doesNotMatch(timeframePickerSource, /'M2'|'M3'|'M4'|'M6'|'M10'|'M12'|'M20'|'H2'|'H3'|'H6'|'H8'|'H12'/);
+  // Timeframe picker: grouped as Minutes, Hours and Days across all 21 standard timeframes.
+  assert.match(timeframePickerSource, /TIMEFRAME_PICKER_GROUPS[\s\S]*title: 'Minutes'[\s\S]*options: \['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M10', 'M12', 'M15', 'M20', 'M30'\]/);
+  assert.match(timeframePickerSource, /title: 'Hours'[\s\S]*options: \['H1', 'H2', 'H3', 'H4', 'H6', 'H8', 'H12'\]/);
+  assert.match(timeframePickerSource, /title: 'Days'[\s\S]*'D1'[\s\S]*'W1'[\s\S]*'MN'/);
 
   // It exports the overlay and the action builder, and uses its controller.
   assert.match(timeframePickerSource, /export function createTimeframePickerActionSheetActions/);

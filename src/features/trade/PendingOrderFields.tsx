@@ -7,8 +7,8 @@
 //   text input, and optional clear ("x") button for Trigger Price, Stop Limit
 //   Price, Stop Loss, or Take Profit.
 // - `PendingExpirationPicker`: A segmented selector for `GTC`, `Today` (DAY),
-//   or `Specified` (GTD) with an expandable calendar date picker and `HH:mm`
-//   clock time input.
+//   `Specified` (GTD), or `Specified day` (SPECIFIED_DAY) with an expandable
+//   calendar date picker and `HH:mm` clock time input.
 // - `PendingOrderFields`: Combines live Bid/Ask display, Trigger/Stop-Limit
 //   price fields, optional SL/TP fields, expiration picker, and comment input
 //   into one ready-to-render form section.
@@ -29,7 +29,16 @@ import { Text, TextInput, View } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme } from '../../ui/theme/useTheme';
-import { endOfLocalDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';
+import {
+  endOfLocalDaySeconds,
+  endOfUtcDaySeconds,
+  isStopLimitPendingType,
+  pendingMinimumDistance,
+  pendingPoint,
+  roundPendingPrice,
+  type PendingPriceRules,
+  type PendingTimeInForce,
+} from '../../domain/pendingOrders';
 import { formatPendingExpiryDate, formatPendingExpiryTime, pendingExpiryWithLocalDate, pendingExpiryWithLocalTime } from './pendingExpirationDate';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
@@ -249,7 +258,10 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
   const defaultExpiry = endOfLocalDaySeconds();
   const activeExpiry = expiry && expiry > 0 ? expiry : defaultExpiry;
   const selectedDate = new Date(activeExpiry * 1000);
-  const selectedDay = formatPendingExpiryDate(selectedDate);
+  const selectedDay =
+    value === 'SPECIFIED_DAY'
+      ? selectedDate.toISOString().slice(0, 10)
+      : formatPendingExpiryDate(selectedDate);
   const [timeDraft, setTimeDraft] = useState(formatPendingExpiryTime(selectedDate));
 
   // Keep the clock input synced whenever `activeExpiry` changes via calendar or parent reset.
@@ -259,81 +271,106 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
     { mode: 'GTC', label: 'GTC' },
     { mode: 'DAY', label: 'Today' },
     { mode: 'GTD', label: 'Specified' },
+    { mode: 'SPECIFIED_DAY', label: 'Specified day' },
   ];
 
-  // Render the 3-way expiration pill bar, plus the calendar and HH:mm clock input when GTD is active.
+  const showsCalendar = value === 'GTD' || value === 'SPECIFIED_DAY';
+  const expLabelStyle = { color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium };
+
+  // Render the 4-way expiration pill bar, plus the calendar (GTD / SPECIFIED_DAY) and HH:mm clock input (GTD).
   return <View style={{
     borderRadius: 10,
     borderWidth: 1,
     borderColor: borderColor,
     backgroundColor: panelBg,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     gap: 8,
   }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 32, gap: 10 }}>
-      <Text
-        numberOfLines={1}
-        ellipsizeMode="tail"
-        style={{ flex: 1, minWidth: 0, color: textColor, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium }}
-      >
-        Expiration
-      </Text>
-      <View style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        flexShrink: 0,
-        width: 174,
-        height: 32,
-        borderRadius: 7,
-        borderWidth: 1,
-        borderColor: borderColor,
-        backgroundColor: softBg,
-        padding: 2,
-        gap: 2,
-      }}>
-        {options.map(option => {
-          const active = value === option.mode;
-
-          return <FastPressable
-            key={option.mode}
-            disabled={disabled}
-            onPress={() => onChange(option.mode, option.mode === 'GTD' ? activeExpiry : null)}
-            style={{
-              flex: 1,
-              height: 26,
-              borderRadius: 5,
-              borderWidth: active ? 1 : 0,
-              borderColor: active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
-              backgroundColor: active ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: disabled ? 0.5 : 1,
-            }}
-          >
-            <Text
-              numberOfLines={1}
-              style={{
-                color: active ? accentColor : textSub,
-                fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
-                fontSize: FONT_SIZE.xs,
-              }}
-            >
-              {option.label}
-            </Text>
-          </FastPressable>;
-        })}
+    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} style={expLabelStyle}>
+          Expiration
+        </Text>
       </View>
     </View>
+    <View style={{
+      flexDirection: 'row',
+      alignItems: 'center',
+      height: 34,
+      borderRadius: 7,
+      borderWidth: 1,
+      borderColor: borderColor,
+      backgroundColor: softBg,
+      padding: 2,
+      gap: 2,
+    }}>
+      {options.map(option => {
+        const active = value === option.mode;
+        const nextExpiry = option.mode === 'GTD'
+          ? activeExpiry
+          : option.mode === 'SPECIFIED_DAY'
+            ? endOfUtcDaySeconds(activeExpiry)
+            : null;
 
-    {value === 'GTD' ? <View style={{ gap: 8, paddingTop: 4 }}>
+        return <FastPressable
+          key={option.mode}
+          disabled={disabled}
+          onPress={() => onChange(option.mode, nextExpiry)}
+          accessibilityRole="button"
+          accessibilityLabel={option.label}
+          accessibilityState={{ selected: active, disabled }}
+          style={{
+            flex: 1,
+            height: 28,
+            borderRadius: 5,
+            borderWidth: active ? 1 : 0,
+            borderColor: active ? 'rgba(59, 130, 246, 0.55)' : 'transparent',
+            backgroundColor: active ? 'rgba(59, 130, 246, 0.18)' : 'transparent',
+            alignItems: 'center',
+            justifyContent: 'center',
+            paddingHorizontal: 4,
+            opacity: disabled ? 0.5 : 1,
+          }}
+        >
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            style={{
+              color: active ? accentColor : textSub,
+              fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
+              fontSize: FONT_SIZE.xs,
+            }}
+          >
+            {option.label}
+          </Text>
+        </FastPressable>;
+      })}
+    </View>
+
+    {showsCalendar ? <View style={{ gap: 8, paddingTop: 4 }}>
       <Calendar
         current={selectedDay}
-        minDate={formatPendingExpiryDate(new Date())}
+        minDate={
+          value === 'SPECIFIED_DAY'
+            ? new Date().toISOString().slice(0, 10)
+            : formatPendingExpiryDate(new Date())
+        }
         onDayPress={day => {
           if (disabled) return;
+          if (value === 'SPECIFIED_DAY') {
+            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.dateString);
+            if (!match) return;
+            const [, y, m, d] = match.map(Number);
+            const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
+            if (!Number.isFinite(utcSec) || utcSec <= 0) return;
+            onChange(value, utcSec);
+            return;
+          }
           const next = pendingExpiryWithLocalDate(selectedDate, day.dateString);
-          if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
+          if (!next) return;
+          onChange(value, Math.floor(next.getTime() / 1000));
         }}
         markedDates={{ [selectedDay]: { selected: true, selectedColor: accentColor } }}
         theme={{
@@ -344,29 +381,31 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
           arrowColor: accentColor,
         }}
       />
-      <TextInput
-        value={timeDraft}
-        editable={!disabled}
-        accessibilityLabel="Expiration time"
-        placeholder="HH:mm"
-        placeholderTextColor={textMuted}
-        style={{
-          color: textColor,
-          borderColor: borderColor,
-          borderWidth: 1,
-          borderRadius: 7,
-          paddingHorizontal: 10,
-          paddingVertical: 6,
-          backgroundColor: softBg,
-          fontVariant: ['tabular-nums'],
-        }}
-        onChangeText={text => {
-          setTimeDraft(text);
-          const next = pendingExpiryWithLocalTime(selectedDate, text);
-          if (!disabled && next) onChange('GTD', Math.floor(next.getTime() / 1000));
-        }}
-        onBlur={() => setTimeDraft(formatPendingExpiryTime(selectedDate))}
-      />
+      {value === 'GTD' ? (
+        <TextInput
+          value={timeDraft}
+          editable={!disabled}
+          accessibilityLabel="Expiration time"
+          placeholder="HH:mm"
+          placeholderTextColor={textMuted}
+          style={{
+            color: textColor,
+            borderColor: borderColor,
+            borderWidth: 1,
+            borderRadius: 7,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            backgroundColor: softBg,
+            fontVariant: ['tabular-nums'],
+          }}
+          onChangeText={text => {
+            setTimeDraft(text);
+            const next = pendingExpiryWithLocalTime(selectedDate, text);
+            if (!disabled && next) onChange('GTD', Math.floor(next.getTime() / 1000));
+          }}
+          onBlur={() => setTimeDraft(formatPendingExpiryTime(selectedDate))}
+        />
+      ) : null}
     </View> : null}
   </View>;
 });

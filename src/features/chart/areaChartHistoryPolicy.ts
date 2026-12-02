@@ -19,6 +19,7 @@
 
 // The helper that cleans a timeframe name (for example "h1" to "H1"), and the normal candle
 // amounts used by the live candle stream: the first-load amount and the page amount.
+import type { Timeframe } from '../../domain/candles/core/candleTypes';
 import { normalizeTimeframeStrict } from '../../domain/candles/core/timeframeUtils';
 import {
   INITIAL_HISTORY_LIMIT,
@@ -32,17 +33,29 @@ import {
  * selector. These bounded targets ask for genuine closes at that timeframe so
  * the line can be compressed without interpolating or inventing price points.
  */
-const AREA_HISTORY_TARGET_BY_TIMEFRAME = Object.freeze({
+const AREA_HISTORY_TARGET_BY_TIMEFRAME: Readonly<Record<Timeframe, number>> = Object.freeze({
   M1: PAGINATED_HISTORY_LIMIT,
+  M2: 480,
+  M3: 460,
+  M4: 440,
   M5: 420,
+  M6: 400,
+  M10: 380,
+  M12: 370,
   M15: 360,
+  M20: 340,
   M30: 320,
   H1: 280,
+  H2: 265,
+  H3: 250,
   H4: 240,
+  H6: 235,
+  H8: 230,
+  H12: 225,
   D1: 220,
   W1: 180,
   MN: 144,
-} as const);
+});
 
 /**
  * How many candles to load for the Area chart on this timeframe.

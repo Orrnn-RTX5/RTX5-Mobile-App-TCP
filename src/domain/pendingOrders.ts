@@ -15,13 +15,32 @@
 //   minimum distance (in points) an order or SL/TP must sit away from market.
 // - SL / TP: Stop Loss (auto-close to cap loss) and Take Profit (auto-close to
 //   lock in profit).
-// - Time-in-force (`GTC`, `DAY`, `GTD`): How long a pending order stays active
-//   — Good-Til-Cancelled, end of today, or Good-Til-Date.
+// - Time-in-force (`GTC`, `DAY`, `GTD`, `SPECIFIED_DAY`): How long a pending
+//   order stays active — Good-Til-Cancelled, end of today, Good-Til-Date, or
+//   end of a user-specified day.
 // =============================================================================
 
 import type { PendingOrderType } from '../api/orders/types';
 
-export type PendingTimeInForce = 'GTC' | 'DAY' | 'GTD';
+export const ORDER_TIME_GTC = 0;
+export const ORDER_TIME_DAY = 1;
+export const ORDER_TIME_SPECIFIED = 2;
+export const ORDER_TIME_SPECIFIED_DAY = 3;
+
+export type PendingTimeInForce = 'GTC' | 'DAY' | 'GTD' | 'SPECIFIED_DAY';
+
+export function pendingTimeTypeCode(timeInForce: PendingTimeInForce | string | undefined): number {
+  switch (String(timeInForce ?? '').toUpperCase()) {
+    case 'DAY':
+      return ORDER_TIME_DAY;
+    case 'GTD':
+      return ORDER_TIME_SPECIFIED;
+    case 'SPECIFIED_DAY':
+      return ORDER_TIME_SPECIFIED_DAY;
+    default:
+      return ORDER_TIME_GTC;
+  }
+}
 
 export type PendingPriceRules = {
   digits?: number;
@@ -116,13 +135,38 @@ export const endOfLocalDaySeconds = (now = new Date()): number => {
   return Math.floor(end.getTime() / 1000);
 };
 
+// Matches gateway `pendingUTCEndOfDay`: 23:59:59 UTC of the target UTC calendar day.
+export const endOfUtcDaySeconds = (tsOrDate: number | Date = new Date()): number => {
+  const tsSeconds =
+    tsOrDate instanceof Date
+      ? Math.floor(tsOrDate.getTime() / 1000)
+      : Math.trunc(tsOrDate);
+  if (!Number.isFinite(tsSeconds) || tsSeconds <= 0) {
+    return 0;
+  }
+  return Math.floor(tsSeconds / 86400) * 86400 + 86399;
+};
+
 // Resolves the order expiration timestamp in Unix seconds (`null` for GTC,
-// end of today for DAY, or a validated future timestamp for GTD).
+// end of today for DAY, 23:59:59 UTC of the chosen UTC day for SPECIFIED_DAY,
+// or a validated future timestamp for GTD).
 export function pendingExpiry(
   timeInForce: PendingTimeInForce, value?: number | null, nowMs = Date.now(),
 ): number | null {
   if (timeInForce === 'GTC') return null;
-  const expiry = timeInForce === 'DAY' ? endOfLocalDaySeconds(new Date(nowMs)) : value;
+
+  let expiry: number | null | undefined;
+  if (timeInForce === 'DAY') {
+    expiry = endOfLocalDaySeconds(new Date(nowMs));
+  } else if (timeInForce === 'SPECIFIED_DAY') {
+    if (!Number.isSafeInteger(value) || Number(value) <= 0 || Number(value) >= 1e11) {
+      throw new Error('Expiration must be a future date and time in Unix seconds.');
+    }
+    expiry = endOfUtcDaySeconds(Number(value));
+  } else {
+    expiry = value;
+  }
+
   if (!Number.isSafeInteger(expiry) || Number(expiry) <= Math.floor(nowMs / 1000) || Number(expiry) >= 1e11) {
     throw new Error('Expiration must be a future date and time in Unix seconds.');
   }

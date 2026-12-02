@@ -279,20 +279,18 @@ func (c *DesktopClient) closeIdleLoopbackConns() {
 		return
 	}
 	c.suspendMu.Lock()
-	mainSrv := c.mainSrv
-	fastSrv := c.fastSrv
+	if c.mainSrv != nil {
+		c.mainSrv.SetKeepAlivesEnabled(false)
+	}
+	if c.fastSrv != nil {
+		c.fastSrv.SetKeepAlivesEnabled(false)
+	}
 	c.suspendMu.Unlock()
-	if mainSrv != nil {
-		mainSrv.SetKeepAlivesEnabled(false)
-	}
-	if fastSrv != nil {
-		fastSrv.SetKeepAlivesEnabled(false)
-	}
 
 	c.loopbackConnsMu.Lock()
 	var idleConns []net.Conn
 	for conn, st := range c.loopbackConns {
-		if st == http.StateIdle {
+		if st == http.StateIdle || st == http.StateNew {
 			idleConns = append(idleConns, conn)
 		}
 	}
@@ -315,8 +313,12 @@ func SuspendMobileBridge() {
 	if !c.suspended.Swap(true) {
 		c.resumeCh = make(chan struct{})
 	}
-	mainSrv := c.mainSrv
-	fastSrv := c.fastSrv
+	if c.mainSrv != nil {
+		c.mainSrv.SetKeepAlivesEnabled(false)
+	}
+	if c.fastSrv != nil {
+		c.fastSrv.SetKeepAlivesEnabled(false)
+	}
 	c.suspendMu.Unlock()
 
 	c.mu.Lock()
@@ -334,12 +336,6 @@ func SuspendMobileBridge() {
 
 	kickMobileListener(&c.mainListenerMu, &c.mainListener)
 	kickMobileListener(&c.fastListenerMu, &c.fastListener)
-	if mainSrv != nil {
-		mainSrv.SetKeepAlivesEnabled(false)
-	}
-	if fastSrv != nil {
-		fastSrv.SetKeepAlivesEnabled(false)
-	}
 	c.closeIdleLoopbackConns()
 	if c.binHub != nil {
 		c.binHub.closeAllSubscribers()
@@ -370,19 +366,17 @@ func EnsureMobileBridgeActive() bool {
 	}
 	c.suspendMu.Lock()
 	wasSuspended := c.suspended.Swap(false)
-	mainSrv := c.mainSrv
-	fastSrv := c.fastSrv
+	if c.mainSrv != nil {
+		c.mainSrv.SetKeepAlivesEnabled(true)
+	}
+	if c.fastSrv != nil {
+		c.fastSrv.SetKeepAlivesEnabled(true)
+	}
 	if c.resumeCh != nil {
 		close(c.resumeCh)
 		c.resumeCh = nil
 	}
 	c.suspendMu.Unlock()
-	if mainSrv != nil {
-		mainSrv.SetKeepAlivesEnabled(true)
-	}
-	if fastSrv != nil {
-		fastSrv.SetKeepAlivesEnabled(true)
-	}
 
 	c.wakeMu.Lock()
 	if !wasSuspended && time.Since(c.lastWakeAt) < 400*time.Millisecond {

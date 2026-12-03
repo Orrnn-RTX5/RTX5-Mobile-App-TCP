@@ -30,7 +30,8 @@ test('root layout is protected by the app error boundary', () => {
   const source = readSource('app/_layout.tsx');
 
   assert.match(source, /import \{ ErrorBoundary \} from '\.\.\/src\/ui\/components\/ErrorBoundary'/);
-  assert.match(source, /<Stack\.Screen name='index' options=\{\{ headerShown: false \}\} \/>/);
+  assert.match(source, /const NO_HEADER_SCREEN_OPTIONS = \{ headerShown: false \} as const/);
+  assert.match(source, /<Stack\.Screen name='index' options=\{NO_HEADER_SCREEN_OPTIONS\} \/>/);
   assert.match(source, /<ErrorBoundary>[\s\S]*<InnerLayout \/>[\s\S]*<\/ErrorBoundary>/);
 
   // OTA install modal must survive a trading-tree crash (was nested inside ErrorBoundary).

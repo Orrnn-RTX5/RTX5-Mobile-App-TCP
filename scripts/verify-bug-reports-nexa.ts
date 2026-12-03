@@ -19,15 +19,33 @@
  *   - `RTX5_NEXA_BUG_REPORT_SMOKE`: set to `"1"` to actually POST a test bug report.
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
-import { config } from 'dotenv';
+
+function loadEnvFile(filePath: string): void {
+  const fullPath = resolve(process.cwd(), filePath);
+  if (!existsSync(fullPath)) return;
+  for (const rawLine of readFileSync(fullPath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIndex = line.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    if (!key || process.env[key] !== undefined) continue;
+    let value = line.slice(eqIndex + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  }
+}
 
 // Discovers Nexa, probes `/health` and bug-report form options, optionally submits a smoke test, and saves JSON evidence.
 async function main() {
   // Step 1: Load local `.env` files before dynamically importing app modules that read `process.env`.
-  config({ path: '.env.local' }); config({ path: '.env' });
+  loadEnvFile('.env.local');
+  loadEnvFile('.env');
   const { getBrokerDirectory } = await import('../src/api/broker');
   const { resolveBrokerEndpointSet, toBrokerServiceRoot } = await import('../src/api/brokerRouting');
   const { loadBugReportOptions, submitBugReport } = await import('../src/api/bugReports');

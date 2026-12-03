@@ -179,7 +179,7 @@ export function assertActivePendingProtectionAllowed(
   const active = getActiveCapabilities();
   if (
     (protectionIntent && !PENDING_ORDER_PLACEMENT_AVAILABLE) ||
-    (trailingIntent && !active.capabilities.trailingStop)
+    trailingIntent
   ) {
     throw unavailable(active.brokerId);
   }

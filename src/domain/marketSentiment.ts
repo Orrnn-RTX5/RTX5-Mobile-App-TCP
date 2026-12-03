@@ -49,8 +49,8 @@ const resolveMidPrice = (quote: MarketSentimentQuoteSource): number | null => {
   return bid ?? ask;
 };
 
-// Combines the daily range metadata with the latest live Bid/Ask so today's
-// High and Low always include the current live price.
+// Combines the daily range metadata with the latest live Bid so today's
+// High and Low stay strictly bid-based without mixing Ask into Bid High.
 export function resolveQuoteDayRange(
   quote: MarketSentimentQuoteSource,
   dailyRange?: MarketSentimentDailyRangeSource | null,
@@ -58,10 +58,14 @@ export function resolveQuoteDayRange(
   const baseHigh = toFiniteNumber(dailyRange?.high) ?? toFiniteNumber(quote.high);
   const baseLow = toFiniteNumber(dailyRange?.low) ?? toFiniteNumber(quote.low);
   const bid = toFiniteNumber(quote.bid);
-  const ask = toFiniteNumber(quote.ask);
 
-  const dayHigh = Math.max(baseHigh ?? 0, bid ?? 0, ask ?? 0);
-  const lowCandidates = [baseLow, bid, ask].filter((value): value is number => value !== null);
+  const highCandidates = [baseHigh, bid].filter(
+    (value): value is number => value !== null && value > 0,
+  );
+  const lowCandidates = [baseLow, bid].filter(
+    (value): value is number => value !== null && value > 0,
+  );
+  const dayHigh = highCandidates.length > 0 ? Math.max(...highCandidates) : 0;
   const dayLow = lowCandidates.length > 0 ? Math.min(...lowCandidates) : Infinity;
 
   return { dayHigh, dayLow };

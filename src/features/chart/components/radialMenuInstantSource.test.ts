@@ -19,7 +19,7 @@ const hostSource = readSource('src/features/chart/ChartActionLaunchHost.tsx');
 test('closing the radial hides its native layer before the chart screen redraws', () => {
   assert.match(
     chartSource,
-    /const closeChartTapMenu = useCallback\(\(\) => \{\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);\s*setChartTapMenuAnchor\(null\);\s*\}, \[\]\);/,
+    /const closeChartTapMenu = useCallback\(\(\) => \{\s*chartTapMenuOpenedAtRef\.current = null;\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);\s*setChartTapMenuAnchor\(null\);\s*\}, \[\]\);/,
   );
 
   assert.match(chartSource, /<ChartTapRadialMenu[\s\S]*?ref=\{chartTapRadialMenuRef\}/);
@@ -83,7 +83,7 @@ test('Indicators opens through a pre-built display-only copy of its page', () =>
 
   assert.match(handler, /closeChartTapMenu\(\);[\s\S]*const launchRevision = showChartActionLaunch\('indicators', ''\);\s*scheduleChartActionLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.push\('\/chart\/indicators'\);[\s\S]*hideChartActionLaunch\(launchRevision\);/);
 
-  assert.match(hostSource, /'indicators',\n\];/);
+  assert.match(hostSource, /'indicators',\r?\n\];/);
   assert.match(hostSource, /indicators: '\/chart\/indicators',/);
   assert.match(shellSource, /destination === 'indicators' \? \(\s*<IndicatorsLaunchBody active=\{active\} header=\{header\} onBack=\{onBack\} \/>/);
   assert.match(shellSource, /return built \|\| active \? <IndicatorsLaunchPage onBack=\{onBack\} \/> : header;/);

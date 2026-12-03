@@ -76,7 +76,12 @@ import { assertActivePendingProtectionAllowed } from '../sltpCapabilityGuard';
 import { createUuidV4 } from '../tradeIdempotency';
 
 // Computes the expiry time for DAY / GTD / SPECIFIED_DAY orders; and the type of the expiry mode.
-import { ORDER_TIME_SPECIFIED_DAY, pendingExpiry, type PendingTimeInForce } from '../../domain/pendingOrders';
+import {
+  ORDER_TIME_SPECIFIED_DAY,
+  pendingExpiry,
+  pendingTimeTypeCode,
+  type PendingTimeInForce,
+} from '../../domain/pendingOrders';
 
 // The app's pending-orders store: replace the whole list, remove one order, add or update one
 // order, and read the store.
@@ -556,6 +561,27 @@ export const normalizePendingOrderDto = (
     'expiry',
   );
 
+  // The expiry mode: honour explicit time_in_force or wire time_type (0..3), and when
+  // time_in_force is missing with a non-null expiry and time_type !== 3, derive GTD (not GTC)
+  // so editing SL/TP on an existing expiring order preserves its expiration.
+  const explicitTimeInForce = String(record.time_in_force ?? '').trim().toUpperCase();
+  const numericTimeType =
+    record.time_type !== undefined && record.time_type !== null && record.time_type !== ''
+      ? Number(record.time_type)
+      : NaN;
+  const derivedTimeInForce: PendingTimeInForce =
+    ['GTC', 'DAY', 'GTD', 'SPECIFIED_DAY'].includes(explicitTimeInForce)
+      ? (explicitTimeInForce as PendingTimeInForce)
+      : numericTimeType === ORDER_TIME_SPECIFIED_DAY
+        ? 'SPECIFIED_DAY'
+        : numericTimeType === 1
+          ? 'DAY'
+          : numericTimeType === 2
+            ? 'GTD'
+            : expiry !== null
+              ? 'GTD'
+              : 'GTC';
+
   // Build the clean, read-only row.
   return Object.freeze({
     ticket,
@@ -590,12 +616,7 @@ export const normalizePendingOrderDto = (
       : String(record.state_version),
     triggerPhase: typeof record.trigger_phase === 'string' ? record.trigger_phase : null,
 
-    // The expiry mode: DAY, GTD, or SPECIFIED_DAY when the server says so, otherwise GTC.
-    timeInForce: ['DAY', 'GTD', 'SPECIFIED_DAY'].includes(String(record.time_in_force).toUpperCase())
-      ? String(record.time_in_force).toUpperCase() as PendingTimeInForce
-      : Number(record.time_type) === ORDER_TIME_SPECIFIED_DAY
-        ? 'SPECIFIED_DAY'
-        : 'GTC',
+    timeInForce: derivedTimeInForce,
   });
 };
 
@@ -689,9 +710,7 @@ export const buildModifyPendingOrderRequestBody = (
     // ...and send the expiry (null for GTC).
     body.expiry = resolvedExpiry;
   } else if (hasOwn(source, 'expiry')) {
-    // Only an expiry was given (no mode): it must be null or at least the next whole minute in Unix seconds
-    // (matches gateway `pendingExpiryMinute` in `pending.go:690-698`).
-    const minFutureExpirySec = Math.floor(nowUnixSeconds / 60) * 60 + 60;
+    // Only an expiry was given (no mode): it must be null or at least one minute in the future (Unix seconds).
     const expiry = input.expiry;
     if (expiry === null) {
       body.expiry = null;
@@ -699,7 +718,7 @@ export const buildModifyPendingOrderRequestBody = (
       typeof expiry !== 'number' ||
       !Number.isSafeInteger(expiry) ||
       expiry >= 1e11 ||
-      expiry < minFutureExpirySec
+      expiry < nowUnixSeconds + 60
     ) {
       throw createTradingApiError(400, {
         error: 'INVALID_INPUT',
@@ -905,6 +924,17 @@ export const modifyPendingOrder = async (
   // true when the server answered "202 accepted".
   let accepted202 = false;
 
+  const hasExpiryField = 'expiry' in fields;
+  const clearingExpiry = hasExpiryField && (fields.expiry === null || Number(fields.expiry) === 0);
+  const settingExpiry = hasExpiryField && typeof fields.expiry === 'number' && fields.expiry > 0;
+  const modifyTimeType = clearingExpiry
+    ? 0
+    : settingExpiry
+      ? (typeof fields.time_type === 'number'
+        ? fields.time_type
+        : pendingTimeTypeCode(input.time_in_force ?? 'GTD'))
+      : undefined;
+
   // Sends the change once.
   const sendModify = async (): Promise<Response> => {
     // For the binary connection, removing is sent as flags: "clear Stop Loss" and / or "clear Take
@@ -929,10 +959,11 @@ export const modifyPendingOrder = async (
         stopLimitPrice: fields.price_limit as number | string | undefined,
         sl: fields.sl as number | string | null | undefined,
         tp: fields.tp as number | string | null | undefined,
-        expiration: (fields.expiry as number | null | undefined) ?? 0,
         // Set `BIN_FLAG_HAS_EXPIRATION` whenever `expiry` is explicitly present (including `null` -> 0)
         // so the RAM engine clears `TimeExpiry` when changing GTD back to GTC (`ram_mt5_engine.go:5329-5339`).
-        hasExpiration: 'expiry' in fields,
+        hasExpiration: hasExpiryField ? true : undefined,
+        expiration: clearingExpiry ? 0 : ((fields.expiry as number | null | undefined) ?? 0),
+        timeType: modifyTimeType,
         symbol: previous?.symbol ?? '',
         clientOrderId,
       },
@@ -1043,7 +1074,11 @@ export const modifyPendingOrder = async (
           ...('sl' in fields ? { sl: fields.sl === null ? null : String(fields.sl) } : {}),
           ...('tp' in fields ? { tp: fields.tp === null ? null : String(fields.tp) } : {}),
           ...('expiry' in fields ? { expiry: fields.expiry as number | null } : {}),
-          ...(input.time_in_force ? { timeInForce: input.time_in_force } : {}),
+          ...(input.time_in_force
+            ? { timeInForce: input.time_in_force }
+            : clearingExpiry
+              ? { timeInForce: 'GTC' as PendingTimeInForce }
+              : {}),
         }));
       }
     }

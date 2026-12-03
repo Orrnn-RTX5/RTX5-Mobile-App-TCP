@@ -52,6 +52,7 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
     navigationUnlockTimerRef: ref(null), liveWorkResumeTimerRef: ref(null),
     liveSnapshotPauseReleaseRef: ref(() => { releases++; }), liveSymbolPauseReleaseRef: ref(() => { releases++; }),
     onClose: () => { globalOpen = false; closeCalls++; }, scheduleLiveWorkResumeAfterClose() {},
+    Keyboard: { dismiss() {} },
     DRAWER_CLOSED_TRANSLATE_X: -312, DRAWER_OPEN_ANIMATION_MS: 220, DRAWER_CLOSE_ANIMATION_MS: 180, SIDEBAR_RECONNECT_DEFER_MS: 100,
     quotesWsService: { deferReconnectForInteraction() {} }, Easing: { out: (value: unknown) => value, cubic: 0 },
     Animated: {
@@ -68,17 +69,17 @@ test('an interrupted drawer close releases locks/overlays, and late completion c
         },
       }),
     },
-  }) as { reset: () => void; close: () => void; reopen: () => void };
+  }) as { reset: (phase: 'suspend' | 'resume') => void; close: () => void; reopen: () => void };
 
   controller.close();
   assert.equal(closing.current, true);
   assert.equal(interactive, true, 'React still owns an open drawer when the native callback is lost');
-  controller.reset();
+  controller.reset('suspend');
   assert.equal(closing.current, false); assert.equal(visible.current, false); assert.equal(locked.current, false);
   assert.equal(globalOpen, false); assert.equal(interactive, false);
   assert.equal(native.pointerEvents, 'none'); assert.equal(slide.value, -312); assert.equal(overlay.value, 0);
   assert.equal(releases, 2); assert.equal(cancellations, 1);
-  controller.reset();
+  controller.reset('suspend');
   assert.equal(releases, 2, 'owned pause tokens release once');
   const beforeReopen = closeCalls;
   controller.reopen();

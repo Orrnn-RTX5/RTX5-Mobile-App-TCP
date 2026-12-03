@@ -114,7 +114,7 @@ test('native chart pending-order completions are bound to the captured broker ep
 
   // After the answer, and also after an error, nothing happens if the session changed. The result
   // is reported before the background refreshes start.
-  assert.match(handler, /const data = await request;\s*if \(!isPendingOrderSessionCurrent\(\)\) return;/);
+  assert.match(handler, /const data = await request;\s*(?:\/\/[^\n]*\n\s*)*if \(!isPendingOrderSessionCurrent\(\)\) return;/);
   assert.ok(handler.indexOf('reportPendingResult({', handler.indexOf('const pendingOrderEvidence')) < handler.indexOf('void Promise.allSettled('));
   assert.match(handler, /catch \(error: any\) \{\s*if \(!isPendingOrderSessionCurrent\(\)\) return;/);
 

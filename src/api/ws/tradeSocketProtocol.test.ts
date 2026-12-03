@@ -293,6 +293,7 @@ test('metrics_update frames expose the new keys through the shared normalizer', 
   assert.deepEqual(extractLiveAccountMetrics(frame.payload), {
     login: 200074,
     balance: 10000,
+    credit: 0,
     equity: 10000.15,
     margin: 11.37,
     margin_free: 9988.78,
@@ -315,7 +316,7 @@ test('metrics frames that omit failed calculations do not invent zero values', (
   if (frame.kind !== 'event') return;
 
   // Only the numbers that were sent come out.
-  assert.deepEqual(extractLiveAccountMetrics(frame.payload), { login: 200074, balance: 10000 });
+  assert.deepEqual(extractLiveAccountMetrics(frame.payload), { login: 200074, balance: 10000, credit: 0 });
 });
 
 // RULE: the older flat message shapes are still read correctly.

@@ -18,6 +18,8 @@ import * as bulk from './pendingBulkCancel';
 import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
 import { classifyTradingError, createTradingApiError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
+import * as uiTheme from '../../ui/theme';
+import * as uiTypography from '../../ui/theme/typography';
 
 type Element = { type: unknown; props: Record<string, any>; children: unknown[] };
 
@@ -78,6 +80,7 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 20, left: 0, right: 0 }) },
     'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
     '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '../../api/orders/pendingOrders': { cancelPendingOrder: async (ticket: number) => { attempted.push(ticket); if (options.deferFirst && attempted.length === 1) await pending;
       if (ticket === options.rejectTicket) throw createTradingApiError(409, { error: 'ORDER_STATE_CHANGED' }); rows = rows.filter(row => row.ticket !== ticket); } },
     '../../api/brokerApi': { StaleBrokerSessionError: class extends Error { name = 'StaleBrokerSessionError'; } },
@@ -91,7 +94,8 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     '../../utils/actionLatency': { runImmediateAction: (_label: string, action: () => void) => action() },
     '../../hooks/useInvestorReadOnlySession': { useInvestorReadOnlySession: () => readOnly, blockInvestorTradeAction: () => readOnly, isActiveSessionInvestorReadOnly: () => readOnly },
     '../../ui/components/FastPressable': { FastPressable: 'Button' }, '../../ui/components/Screen': { Screen: 'Screen' },
-    '../../ui/theme': { spacing: { md: 16 } },
+    '../../ui/theme': uiTheme,
+    '../../ui/theme/typography': uiTypography,
     '../../ui/theme/useTheme': { useTheme: () => ({ text: '#fff', down: '#f00', border: '#333' }) },
     '../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
     '../../utils/navigation': { safeRouterBack }, './pendingBulkCancel': bulk,

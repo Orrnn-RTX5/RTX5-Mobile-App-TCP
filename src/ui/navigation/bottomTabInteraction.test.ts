@@ -72,7 +72,7 @@ const evaluate = (source: string, context: Record<string, unknown>) => runInNewC
 
 // Run the production handlers against deterministic native/frame hosts. This
 // checks event order and native writes without requiring an Android runtime.
-function createButtons(os = 'android', sessionRequired = false) {
+function createButtons(os = 'android') {
   // Monotonically increasing visual revision counter.
   let revision = 0;
 
@@ -91,9 +91,6 @@ function createButtons(os = 'android', sessionRequired = false) {
   // Count of executed Chart history prefetches.
   let prefetches = 0;
 
-  // Count of demo/guest trade auth requests.
-  let authRequests = 0;
-
   // Evaluate `FastTabBarButton` from `app/(tabs)/_layout.tsx` with mocked dependencies.
   const Button = evaluate(fragment(tabs, 'const FastTabBarButton = memo', 'const GlobalActionSheetHost') + '\nFastTabBarButton;', {
     memo: (component: unknown) => component,
@@ -106,7 +103,6 @@ function createButtons(os = 'android', sessionRequired = false) {
     React: { createElement: (_type: unknown, props: unknown) => props },
     showFastTabVisual: (route: string) => { reveals.push(route); return ++revision; },
     useUIState: { getState: () => ({ hideActionSheet() {} }) },
-    requestOrrnnDemoTradeAuth: () => { authRequests++; return sessionRequired; },
     scheduleFastTabNavigation: (requested: number, action: () => void) => commits.push(() => { if (requested === revision) action(); }),
     TAB_BAR_NAVIGATION_SETTLE_DELAY_MS: 0,
     scheduleIdleWork: (action: () => void) => idle.push(action),
@@ -121,7 +117,6 @@ function createButtons(os = 'android', sessionRequired = false) {
     reveals, commits, idle,
     get navigations() { return navigations; },
     get prefetches() { return prefetches; },
-    get authRequests() { return authRequests; },
   };
 }
 
@@ -230,8 +225,9 @@ test('background tab events cannot navigate, and the first foreground accessibil
   } finally { interactionLifecycle.setActive(true); }
 });
 
-// Test 4: Verifies that on Web, `onTouchStart` and `onPressIn` do not bypass `PlatformPressable`'s `onPress` link handling.
-test('web press-in does not bypass PlatformPressable link handling and guest Trade stays gated', () => {
+// Test 4: Verifies that on Web, `onTouchStart` and `onPressIn` do not bypass `PlatformPressable`'s `onPress` link handling,
+// while native Trade switches directly without forcing an auth prompt.
+test('web press-in does not bypass PlatformPressable link handling and native Trade reveals on touch-start', () => {
   // Create a web button harness.
   const web = createButtons('web');
   const button = web.button('quotes');
@@ -246,26 +242,21 @@ test('web press-in does not bypass PlatformPressable link handling and guest Tra
   button.onPress({});
   assert.deepEqual(web.reveals, ['quotes']);
 
-  // Test native guest Trade behavior.
-  const native = createButtons('android', true);
+  // Test native Trade touch-start behavior.
+  const native = createButtons('android');
   native.button('trade').onTouchStart({});
-  assert.equal(native.authRequests, 1);
-  assert.equal(native.reveals.length, 0);
-  assert.equal(native.commits.length, 0);
+  assert.deepEqual(native.reveals, ['trade']);
+  assert.equal(native.commits.length, 1);
 });
 
-// Test 5: Verifies guest vs signed-in behavior on Trade and History tabs across platforms.
-test('guest Trade and History tabs request login before revealing account pages', () => {
+// Test 5: Verifies Trade and History tabs reveal and schedule navigation directly across platforms (guest gating lives inside AccountPageGate).
+test('Trade and History tabs reveal and schedule navigation across platforms', () => {
   for (const os of ['android', 'ios', 'web']) {
     for (const route of ['trade', 'history'] as const) {
-      const host = createButtons(os, true);
+      const host = createButtons(os);
       host.button(route).onPress({});
-      assert.equal(host.authRequests, 1);
-      assert.equal(host.reveals.length, 0);
-      assert.equal(host.commits.length, 0);
-      const signedIn = createButtons(os, false);
-      signedIn.button(route).onPress({});
-      assert.deepEqual(signedIn.reveals, [route]);
+      assert.deepEqual(host.reveals, [route]);
+      assert.equal(host.commits.length, 1);
     }
   }
 });
@@ -423,7 +414,6 @@ test('a pending tab press commits with the navigator supplied by the latest rend
     React: { createElement: (_type: unknown, props: unknown) => props },
     showFastTabVisual: () => 1,
     useUIState: { getState: () => ({ hideActionSheet() {} }) },
-    requestOrrnnDemoTradeAuth: () => false,
     scheduleFastTabNavigation: (_revision: number, action: () => void) => { pending = action; },
     TAB_BAR_NAVIGATION_SETTLE_DELAY_MS: 0,
     commitFastTabPress: (helpers: object) => { calls.push(helpers); return true; },

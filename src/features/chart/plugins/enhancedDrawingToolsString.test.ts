@@ -58,6 +58,7 @@ type WebViewMessage = {
   text?: string;
   tool?: string;
   type: string;
+  visibleDrawingCount?: number;
 };
 
 // A function that handles one event.

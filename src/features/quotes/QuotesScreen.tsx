@@ -1051,12 +1051,12 @@ const QuoteCard = React.memo(function QuoteCard({
   const liveSymbol = feedSymbol ?? symbol;
 
   // Follows the latest price of this symbol while the row is live. On iOS, cap per-card
-  // React/Fabric commits to ~12.5Hz (80ms) so active multi-symbol feeds never saturate
-  // CoreText / ShadowTree during 120Hz scrolling while staying visually crisp.
+  // React/Fabric commits to ~12.5Hz (80ms) and on Android to ~30Hz (33ms) so active
+  // multi-symbol tick bursts never saturate layout/touch dispatch.
   const observedLiveItem = useLiveQuoteSnapshot(
     liveSymbol,
     liveUpdatesActive,
-    Platform.OS === 'ios' ? 80 : 0,
+    Platform.OS === 'ios' ? 80 : 33,
   );
 
   // The price to show: the followed one, or, for a paused row, the last price still in memory.
@@ -4995,10 +4995,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             viewabilityConfig={QUOTE_ROW_VIEWABILITY_CONFIG}
             onViewableItemsChanged={handleViewableQuoteRowsChanged}
 
-            // Draw at most 6 new rows per step, one step every 50 ms. Keep about 7 screens of rows
-            // ready while visible, and only 2 while hidden.
-            maxToRenderPerBatch={6}
-            updateCellsBatchingPeriod={50}
+            // Draw bounded batches per cycle while visible, and trim offscreen window when hidden.
+            maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : 8}
+            updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
             windowSize={isScreenFocused ? 7 : 2}
 
             // Shown when the list has no rows: the grey loading rows during the first load,

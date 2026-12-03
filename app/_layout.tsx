@@ -161,6 +161,9 @@ import { ChartActionLaunchHost } from '../src/features/chart/ChartActionLaunchHo
 
 // Import the listener/navigator that routes users to the Terminal Journal when a blown-account alert is tapped.
 import { BlownAccountJournalNavigator } from '../src/features/settings/JournalScreen/BlownAccountJournalNavigator';
+import { BiometricLockGate } from '../src/features/settings/BiometricLockGate';
+import { installExpoBiometricAdapter } from '../src/services/biometricNativeAdapter';
+import { installExpoPushTokenAdapter, subscribeExpoNotificationResponses } from '../src/services/pushNativeAdapter';
 
 // Import Expo's native OS splash-screen controller so we can dismiss the static boot splash cleanly.
 import * as SplashScreen from 'expo-splash-screen';
@@ -594,6 +597,9 @@ function ThemedNavigatorShell() {
         {/* Chart Analytics summary screen. */}
         <Stack.Screen name='chart/analytics' options={chartPageScreenOptions} />
 
+        {/* Level 2 Depth of Market (DOM) order book screen. */}
+        <Stack.Screen name='chart/dom' options={chartPageScreenOptions} />
+
         {/* Technical Indicators list & picker screen for Chart. */}
         <Stack.Screen name='chart/indicators' options={chartPageScreenOptions} />
 
@@ -644,6 +650,9 @@ function ThemedNavigatorShell() {
 
         {/* Broker Mailbox screen. */}
         <Stack.Screen name='mail' options={sidebarDetailScreenOptions} />
+
+        {/* Broker Market News screen. */}
+        <Stack.Screen name='news' options={sidebarDetailScreenOptions} />
 
         {/* Terminal Journal log viewer screen showing account, trade, and connection events. */}
         <Stack.Screen name='settings/journal' options={sidebarDetailScreenOptions} />
@@ -753,6 +762,25 @@ function StartupFirstScreenReveal() {
   return null;
 }
 
+// Bridges OS push notification taps to the corresponding in-app route once NavigationContainer is ready.
+function NotificationResponseBridge() {
+  const router = useRouter();
+
+  useEffect(() => {
+    installExpoBiometricAdapter();
+    installExpoPushTokenAdapter();
+    return subscribeExpoNotificationResponses((pathname, params) => {
+      try {
+        router.push({ pathname: pathname as never, params });
+      } catch {
+        // Ignore stale deep-links before route tree readiness.
+      }
+    });
+  }, [router]);
+
+  return null;
+}
+
 // Memoized inner app layout containing the navigator stack, retained instant hosts, and slide-out sidebar drawer.
 const InnerLayout = memo(function InnerLayout() {
   // No theme subscription here — retained hosts must not re-render on every
@@ -768,6 +796,9 @@ const InnerLayout = memo(function InnerLayout() {
       {/* Listens for blown-account journal navigation triggers at the root level. */}
       <BlownAccountJournalNavigator />
 
+      {/* Installs native biometric/push adapters and handles notification tap deep links. */}
+      <NotificationResponseBridge />
+
       {/* Renders the theme-aware Expo Router Stack with all screens. */}
       <ThemedNavigatorShell />
 
@@ -782,6 +813,9 @@ const InnerLayout = memo(function InnerLayout() {
 
       {/* Non-visible retained overlay hosts & sidebar drawer defer until the first real screen paints, keeping Frame 0 dedicated to Quotes. */}
       <DeferredRootRetainedHosts />
+
+      {/* Biometric access gate overlays protected sessions on launch and foreground return when enabled. */}
+      <BiometricLockGate />
     </>
   );
 });

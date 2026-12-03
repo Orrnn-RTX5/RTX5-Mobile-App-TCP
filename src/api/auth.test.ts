@@ -25,6 +25,8 @@ import {
   createBackendAuthError,
   extractBackendErrorCode,
   extractBackendErrorMessage,
+  isLoginOtpChallengeError,
+  isLoginOtpRequiredResponse,
   isLoginRequestAbortedError,
   loginAPI,
   type BackendAuthError,
@@ -201,4 +203,113 @@ test('login screens send the exact directory broker_id and never resolve a feed 
   }
 
   assert.doesNotMatch(readSource('src/api/auth.ts'), /X-Broker-ID/i);
+});
+
+test('loginAPI sends OTP fields only when provided and surfaces 2FA challenges cleanly', async () => {
+  const originalFetch = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+
+  globalThis.fetch = (async (input, init) => {
+    const parsed = JSON.parse(String(init?.body ?? '{}'));
+    if (!String(input).includes('/auth/login')) {
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    bodies.push(parsed);
+
+    if (!parsed.totp_code) {
+      return new Response(
+        JSON.stringify({
+          error: '2FA_REQUIRED',
+          message: 'Two-factor authentication code is required.',
+          otp_required: true,
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (parsed.totp_code === '000000') {
+      return new Response(
+        JSON.stringify({
+          error: 'invalid_totp',
+          message: 'invalid or replayed TOTP code',
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        access_token: 'access-2fa',
+        refresh_token: 'refresh-2fa',
+        account_login: 200107,
+        broker_id: 'orrnn-demo',
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    // Initial attempt without OTP triggers challenge error and sends no OTP keys.
+    await assert.rejects(
+      () => loginAPI(
+        { login: 200107, password: 'secret', broker_id: 'orrnn-demo' },
+        { serverUrl: 'https://demobackend.orrnn.com' },
+      ),
+      (err: unknown) => {
+        const authErr = err as BackendAuthError;
+        assert.equal(authErr.code, '2FA_REQUIRED');
+        assert.equal(authErr.otpRequired, true);
+        assert.equal(isLoginOtpChallengeError(authErr), true);
+        return true;
+      },
+    );
+    assert.deepEqual(bodies[0], { login: 200107, password: 'secret', broker_id: 'orrnn-demo' });
+
+    // Invalid OTP attempt forwards normalized OTP fields and keeps challenge state open.
+    await assert.rejects(
+      () => loginAPI(
+        { username: 'trader@example.com', password: 'secret', broker_id: 'Orrnn', totp_code: ' 000000 ' },
+        { serverUrl: 'https://service.orrnn.com' },
+      ),
+      (err: unknown) => isLoginOtpChallengeError(err) === true,
+    );
+    assert.deepEqual(bodies[1], {
+      username: 'trader@example.com',
+      password: 'secret',
+      broker_id: 'Orrnn',
+      otp_code: '000000',
+      totp_code: '000000',
+      code: '000000',
+    });
+
+    // Valid numeric login + OTP retry succeeds and sends exact BigInt login alongside OTP.
+    const ok = await loginAPI(
+      { login: '90071992547409931', password: 'secret', broker_id: 'orrnn-demo', totp_code: '654321' },
+      { serverUrl: 'https://demobackend.orrnn.com' },
+    ) as { access_token: string };
+    assert.equal(ok.access_token, 'access-2fa');
+    assert.equal(bodies[2].totp_code, '654321');
+    assert.equal(bodies[2].otp_code, '654321');
+    assert.equal(bodies[2].code, '654321');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(isLoginOtpRequiredResponse({ otp_required: true }), true);
+  assert.equal(isLoginOtpRequiredResponse({ two_factor_required: true }), true);
+  assert.equal(isLoginOtpRequiredResponse({ mfa_required: true, access_token: 'tok' }), false);
+  assert.equal(isLoginOtpChallengeError(createBackendAuthError({ error: 'INVALID_CREDENTIALS', message: 'Wrong password' }, 401, 'fail')), false);
+});
+
+test('app/login.tsx handles login 2FA OTP prompt, retry, and clear on identity change without storing OTP', () => {
+  const loginScreen = readSource('app/login.tsx');
+  assert.match(loginScreen, /isLoginOtpRequiredResponse\(response\)/);
+  assert.match(loginScreen, /isLoginOtpChallengeError\(error\)/);
+  assert.match(loginScreen, /testID="login-otp-input"/);
+  assert.match(loginScreen, /testID="login-toggle-otp-button"/);
+  assert.match(loginScreen, /keyboardType="default"/);
+  assert.match(loginScreen, /resetOtpChallengeState\(/);
+  const saveIdx = loginScreen.indexOf('saveSavedLoginCredentials(');
+  assert.ok(saveIdx > 0);
+  assert.doesNotMatch(loginScreen.slice(saveIdx, saveIdx + 350), /otp/i);
 });

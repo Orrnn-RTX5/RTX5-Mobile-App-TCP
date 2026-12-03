@@ -365,7 +365,7 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
   assert.match(quotesScreenSource, /liveUpdatesActive=\{isQuoteRowLive\(quoteStickyFeedActive, sym, index, visibleQuoteSymbols\)\}/);
   assert.match(
     quotesScreenSource,
-    /const observedLiveItem = useLiveQuoteSnapshot\(liveSymbol, liveUpdatesActive\);[\s\S]*const liveItem =[\s\S]*observedLiveItem \?\?[\s\S]*\(!liveUpdatesActive \? getCurrentLiveQuoteSnapshot\(liveSymbol\) : undefined\)/,
+    /const observedLiveItem = useLiveQuoteSnapshot\(\s*liveSymbol,\s*liveUpdatesActive(?:,\s*[^)]+)?,?\s*\);[\s\S]*const liveItem =[\s\S]*observedLiveItem \?\?[\s\S]*\(!liveUpdatesActive \? getCurrentLiveQuoteSnapshot\(liveSymbol\) : undefined\)/,
   );
 
   assert.doesNotMatch(

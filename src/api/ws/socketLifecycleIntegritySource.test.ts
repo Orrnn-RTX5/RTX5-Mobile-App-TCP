@@ -89,12 +89,12 @@ test('socket suspension preserves demand and caches while disconnect keeps logou
     readSource('src/domain/candles/ws/candlesSocket/CandlesWebSocketService.ts'),
   ];
 
-  // Every socket has a pause and a continue method, and starts paused when
-  // the app is not on screen at the moment the socket object is created.
+  // Every socket has a pause and a continue method, and starts paused only when
+  // the app is explicitly in the background at the moment the socket object is created.
   for (const source of sources) {
     assert.match(source, /suspend\(\): void/);
     assert.match(source, /resume\(\): void/);
-    assert.match(source, /private isSuspended = AppState\.currentState !== 'active'/);
+    assert.match(source, /private isSuspended = AppState\.currentState === 'background'/);
   }
 
   // Candle socket: the pause method (the text from its start up to the
@@ -310,10 +310,11 @@ test('silence watchdog greys prices at 8 s and reconnects only after 60 s with t
   assert.doesNotMatch(staleStage, /teardownSocket|triggerInvisibleReconnect|markBrokerSocketUnavailable/);
 
   // The reconnect step: load the market hours, check if the market is open
-  // (if loading fails, assume open), stop when it is closed, else reconnect.
+  // (if loading fails, return null and only force reconnect after 60 s),
+  // stop when it is closed, else reconnect.
   assert.match(
     watchdogSource,
-    /fetchAllMarketStatuses\(\)[\s\S]*isMarketOpenForSymbols\(statuses, symbols\)[\s\S]*\.catch\(\(\) => true\)[\s\S]*if \(!marketOpen\) \{[\s\S]*return;[\s\S]*this\.triggerInvisibleReconnect\(\)/,
+    /fetchAllMarketStatuses\(\)[\s\S]*isMarketOpenForSymbols\(statuses, symbols\)[\s\S]*\.catch\(\(\) => null\)[\s\S]*if \(marketOpen === false \|\| \(marketOpen === null && silentForMs < 60_000\)\) \{[\s\S]*return;[\s\S]*this\.triggerInvisibleReconnect\(\)/,
   );
 
   // /ws/feed/status is probed on demand at the silence check only.

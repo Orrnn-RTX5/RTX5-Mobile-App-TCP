@@ -727,7 +727,7 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
   // If a backend volume arrived earlier for this exact session scope before the first tick,
   // apply it now when the incoming tick itself omits volume.
   let effectiveTick = tick;
-  if (effectiveTick.volume === undefined) {
+  if (effectiveTick.volume === undefined && pendingBackendVolumeBySymbol.size > 0) {
     const pendingVol = getSnapshotKeys(symbol)
       .map((key) => scopeQuoteSnapshotKey(key))
       .map((key) => (key ? pendingBackendVolumeBySymbol.get(key) : undefined))
@@ -826,14 +826,23 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
       last: update.last,
       high: update.high,
       low: update.low,
+      ...(update.bidHigh !== undefined ? { bidHigh: update.bidHigh } : {}),
+      ...(update.bidLow !== undefined ? { bidLow: update.bidLow } : {}),
+      ...(update.askHigh !== undefined ? { askHigh: update.askHigh } : {}),
+      ...(update.askLow !== undefined ? { askLow: update.askLow } : {}),
+      ...(update.high24h !== undefined ? { high24h: update.high24h } : {}),
+      ...(update.low24h !== undefined ? { low24h: update.low24h } : {}),
       open: update.open,
       dailyOpen: update.dailyOpen,
       previousClose: update.previousClose,
       changePct: update.changePct,
+      ...(update.dailyChange !== undefined ? { dailyChange: update.dailyChange } : {}),
       spread: update.spread,
       volume: update.volume,
       ...(update.tickVolume !== undefined ? { tickVolume: update.tickVolume } : {}),
       ...(update.realVolume !== undefined ? { realVolume: update.realVolume } : {}),
+      ...(update.bidVolume !== undefined ? { bidVolume: update.bidVolume } : {}),
+      ...(update.askVolume !== undefined ? { askVolume: update.askVolume } : {}),
       digits: update.digits,
 
       // Mark it as REST data that may not be used to place an order, and as lower quality.
@@ -860,7 +869,13 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
     ...(update.last !== undefined ? { close: update.last } : {}),
     ...(update.high !== undefined ? { high: update.high } : {}),
     ...(update.low !== undefined ? { low: update.low } : {}),
+    ...(update.bidHigh !== undefined ? { bidHigh: update.bidHigh } : {}),
+    ...(update.bidLow !== undefined ? { bidLow: update.bidLow } : {}),
+    ...(update.askHigh !== undefined ? { askHigh: update.askHigh } : {}),
+    ...(update.askLow !== undefined ? { askLow: update.askLow } : {}),
     ...(update.open !== undefined ? { open: update.open } : {}),
+    ...(update.previousClose !== undefined ? { previousClose: update.previousClose } : {}),
+    ...(update.changePct !== undefined ? { changePct: update.changePct } : {}),
     ...(update.spread !== undefined ? { spread: update.spread } : {}),
 
     // Volume is marked as coming from the server, which is the only trusted source of volume.
@@ -878,12 +893,83 @@ const ingestRestQuoteSnapshot = (requestedSymbol: string, payload: unknown): boo
   return true;
 };
 
-// Used when the live price is already fresh: takes only the volume from the REST answer.
-// Backfill ONLY backend volume onto an already-fresh live snapshot. Live WS
-// ticks usually omit volume, so when fresh bid/ask keep the snapshot "fresh"
-// the REST /quotes payload (the lone volume source) would otherwise be dropped
-// by the freshness guard — leaving "Vol: --" for seconds after the app opens.
-// This applies the volume without disturbing the live price.
+const toPositiveOptionalRestNumber = (value: unknown): number | undefined => {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN;
+  return Number.isFinite(num) && num > 0 ? num : undefined;
+};
+
+const toFiniteOptionalRestNumber = (value: unknown): number | undefined => {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN;
+  return Number.isFinite(num) ? num : undefined;
+};
+
+const getRestUtcDay = (rawTs: unknown): number | null => {
+  const num = typeof rawTs === 'number' ? rawTs : Number(rawTs);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const ms = num < 100_000_000_000 ? num * 1000 : num > 10_000_000_000_000 ? Math.floor(num / 1000) : num;
+  return Math.floor(ms / 86_400_000);
+};
+
+const pickRestAnchorNumber = (
+  records: Record<string, unknown>[],
+  keys: readonly string[],
+  positiveOnly: boolean,
+): number | undefined => {
+  for (const record of records) {
+    for (const key of keys) {
+      const val = record[key];
+      if (val === undefined || val === null || val === '') continue;
+      const parsed = positiveOnly ? toPositiveOptionalRestNumber(val) : toFiniteOptionalRestNumber(val);
+      if (parsed !== undefined) return parsed;
+    }
+  }
+  return undefined;
+};
+
+const extractRestSessionAnchors = (payload: unknown) => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {};
+  const root = payload as Record<string, unknown>;
+  const records = [
+    root,
+    ...(typeof root.data === 'object' && root.data && !Array.isArray(root.data) ? [root.data as Record<string, unknown>] : []),
+    ...(typeof root.quote === 'object' && root.quote && !Array.isArray(root.quote) ? [root.quote as Record<string, unknown>] : []),
+    ...(typeof root.session === 'object' && root.session && !Array.isArray(root.session) ? [root.session as Record<string, unknown>] : []),
+    ...(typeof root.stats === 'object' && root.stats && !Array.isArray(root.stats) ? [root.stats as Record<string, unknown>] : []),
+  ];
+  const open = pickRestAnchorNumber(records, ['daily_open', 'dailyOpen', 'open', 'Open', 'OPEN', 'dayOpen'], true);
+  const previousClose = pickRestAnchorNumber(records, ['previous_close', 'previousClose', 'prev_close', 'prevClose'], true);
+  const bidHigh = pickRestAnchorNumber(records, ['bidHigh', 'bid_high', 'high_bid', 'highBid'], true);
+  const bidLow = pickRestAnchorNumber(records, ['bidLow', 'bid_low', 'low_bid', 'lowBid'], true);
+  const askHigh = pickRestAnchorNumber(records, ['askHigh', 'ask_high', 'high_ask', 'highAsk'], true);
+  const askLow = pickRestAnchorNumber(records, ['askLow', 'ask_low', 'low_ask', 'lowAsk'], true);
+  const high24h = pickRestAnchorNumber(records, ['high24h', 'high_24h', '24h_high', '24hHigh'], true);
+  const low24h = pickRestAnchorNumber(records, ['low24h', 'low_24h', '24h_low', '24hLow'], true);
+  const high = pickRestAnchorNumber(records, ['high', 'High', 'HIGH', 'high_bid', 'highBid', 'daily_high', 'dailyHigh', 'dayHigh'], true) ?? high24h;
+  const low = pickRestAnchorNumber(records, ['low', 'Low', 'LOW', 'low_bid', 'lowBid', 'daily_low', 'dailyLow', 'dayLow'], true) ?? low24h;
+  const changePct = pickRestAnchorNumber(records, ['changePct', 'dailyChangePct', 'daily_change_pct', 'change_pct', 'changePercent'], false);
+  const dailyChange = pickRestAnchorNumber(records, ['dailyChange', 'daily_change', 'change', 'Change', 'netChange', 'net_change'], false);
+
+  return {
+    open,
+    dailyOpen: open,
+    previousClose,
+    high,
+    low,
+    bidHigh,
+    bidLow,
+    askHigh,
+    askLow,
+    high24h,
+    low24h,
+    changePct,
+    dailyChange,
+  };
+};
+
+// Used when the live price is already fresh: merges backend volume AND delayed REST
+// session anchors (`open`, `previousClose`, `high`, `low`, `bidHigh/Low`, `askHigh/Low`,
+// `changePct`) behind the live WebSocket tick without ever downgrading its live
+// `bid`/`ask` or `transport`/`tradable` provenance.
 const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): void => {
   const now = Date.now();
 
@@ -907,7 +993,37 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   const realVolume = normalizeQuoteVolume(
     normalized.ok ? normalized.update.realVolume : extractedFields.realVolume,
   );
-  if (volume === undefined) {
+
+  const fallbackAnchors = normalized.ok ? undefined : extractRestSessionAnchors(payload);
+  const restOpen = normalized.ok ? (normalized.update.dailyOpen ?? normalized.update.open) : fallbackAnchors?.open;
+  const restDailyOpen = normalized.ok ? (normalized.update.dailyOpen ?? normalized.update.open) : fallbackAnchors?.dailyOpen;
+  const restPreviousClose = normalized.ok ? normalized.update.previousClose : fallbackAnchors?.previousClose;
+  const restHigh = normalized.ok ? normalized.update.high : fallbackAnchors?.high;
+  const restLow = normalized.ok ? normalized.update.low : fallbackAnchors?.low;
+  const restBidHigh = normalized.ok ? normalized.update.bidHigh : fallbackAnchors?.bidHigh;
+  const restBidLow = normalized.ok ? normalized.update.bidLow : fallbackAnchors?.bidLow;
+  const restAskHigh = normalized.ok ? normalized.update.askHigh : fallbackAnchors?.askHigh;
+  const restAskLow = normalized.ok ? normalized.update.askLow : fallbackAnchors?.askLow;
+  const restHigh24h = normalized.ok ? normalized.update.high24h : fallbackAnchors?.high24h;
+  const restLow24h = normalized.ok ? normalized.update.low24h : fallbackAnchors?.low24h;
+  const restChangePct = normalized.ok ? normalized.update.changePct : fallbackAnchors?.changePct;
+  const restDailyChange = normalized.ok ? normalized.update.dailyChange : fallbackAnchors?.dailyChange;
+
+  const hasSessionAnchor =
+    restOpen !== undefined ||
+    restPreviousClose !== undefined ||
+    restHigh !== undefined ||
+    restLow !== undefined ||
+    restBidHigh !== undefined ||
+    restBidLow !== undefined ||
+    restAskHigh !== undefined ||
+    restAskLow !== undefined ||
+    restHigh24h !== undefined ||
+    restLow24h !== undefined ||
+    restChangePct !== undefined ||
+    restDailyChange !== undefined;
+
+  if (volume === undefined && !hasSessionAnchor) {
     return;
   }
 
@@ -944,39 +1060,108 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   // If no priced snapshot exists yet, stash this exact session-scoped volume so the
   // next live tick for this symbol adopts it immediately.
   if (!previous) {
-    const pendingEntry: PendingBackendVolume = {
-      volume,
-      ...(tickVolume === undefined ? {} : { tickVolume }),
-      ...(realVolume === undefined ? {} : { realVolume }),
-    };
-    for (const key of candidateKeys) {
-      const candidateScoped = scopeQuoteSnapshotKey(key);
-      if (candidateScoped) {
-        pendingBackendVolumeBySymbol.set(candidateScoped, pendingEntry);
+    if (volume !== undefined) {
+      const pendingEntry: PendingBackendVolume = {
+        volume,
+        ...(tickVolume === undefined ? {} : { tickVolume }),
+        ...(realVolume === undefined ? {} : { realVolume }),
+      };
+      for (const key of candidateKeys) {
+        const candidateScoped = scopeQuoteSnapshotKey(key);
+        if (candidateScoped) {
+          pendingBackendVolumeBySymbol.set(candidateScoped, pendingEntry);
+        }
       }
     }
 
     return;
   }
 
-  // The same server volume is already shown: skip, so the row does not redraw for nothing.
-  if (
-    previous.volumeSource === 'backend' &&
-    normalizeQuoteVolume(previous.volume) === volume &&
-    (tickVolume === undefined || normalizeQuoteVolume(previous.tickVolume) === tickVolume) &&
-    (realVolume === undefined || normalizeQuoteVolume(previous.realVolume) === realVolume)
-  ) {
+  // Avoid merging stale session anchors from an older UTC quote day than the live tick.
+  const prevUtcDay = getRestUtcDay(previous.feedTickAt ?? previous.lastTickAt ?? previous.lastReceivedAt);
+  const restFeedDay = normalized.ok && normalized.update.timestampSource === 'feed'
+    ? getRestUtcDay(normalized.update.timestamp)
+    : null;
+  const allowSessionMerge = prevUtcDay === null || restFeedDay === null || restFeedDay >= prevUtcDay;
+
+  const widenMax = (a: number | undefined, b: number | undefined): number | undefined => {
+    const numA = toPositiveOptionalRestNumber(a);
+    const numB = toPositiveOptionalRestNumber(b);
+    if (numA !== undefined && numB !== undefined) return Math.max(numA, numB);
+    return numA ?? numB;
+  };
+  const widenMin = (a: number | undefined, b: number | undefined): number | undefined => {
+    const numA = toPositiveOptionalRestNumber(a);
+    const numB = toPositiveOptionalRestNumber(b);
+    if (numA !== undefined && numB !== undefined) return Math.min(numA, numB);
+    return numA ?? numB;
+  };
+
+  const nextOpen = allowSessionMerge ? (previous.open ?? restOpen) : previous.open;
+  const nextDailyOpen = allowSessionMerge ? (previous.dailyOpen ?? restDailyOpen) : previous.dailyOpen;
+  const nextPreviousClose = allowSessionMerge ? (previous.previousClose ?? restPreviousClose) : previous.previousClose;
+  const nextHigh = allowSessionMerge ? widenMax(previous.high, restHigh) : previous.high;
+  const nextLow = allowSessionMerge ? widenMin(previous.low, restLow) : previous.low;
+  const nextBidHigh = allowSessionMerge ? widenMax(previous.bidHigh, restBidHigh) : previous.bidHigh;
+  const nextBidLow = allowSessionMerge ? widenMin(previous.bidLow, restBidLow) : previous.bidLow;
+  const nextAskHigh = allowSessionMerge ? widenMax(previous.askHigh, restAskHigh) : previous.askHigh;
+  const nextAskLow = allowSessionMerge ? widenMin(previous.askLow, restAskLow) : previous.askLow;
+  const nextHigh24h = allowSessionMerge ? widenMax(previous.high24h, restHigh24h) : previous.high24h;
+  const nextLow24h = allowSessionMerge ? widenMin(previous.low24h, restLow24h) : previous.low24h;
+  const nextChangePct = allowSessionMerge
+    ? (toFiniteOptionalRestNumber(previous.changePct) ?? restChangePct)
+    : previous.changePct;
+  const nextDailyChange = allowSessionMerge
+    ? (toFiniteOptionalRestNumber(previous.dailyChange) ?? restDailyChange)
+    : previous.dailyChange;
+
+  const volumeUnchanged =
+    volume === undefined || (
+      previous.volumeSource === 'backend' &&
+      normalizeQuoteVolume(previous.volume) === volume &&
+      (tickVolume === undefined || normalizeQuoteVolume(previous.tickVolume) === tickVolume) &&
+      (realVolume === undefined || normalizeQuoteVolume(previous.realVolume) === realVolume)
+    );
+
+  const sessionAnchorsUnchanged =
+    nextOpen === previous.open &&
+    nextDailyOpen === previous.dailyOpen &&
+    nextPreviousClose === previous.previousClose &&
+    nextHigh === previous.high &&
+    nextLow === previous.low &&
+    nextBidHigh === previous.bidHigh &&
+    nextBidLow === previous.bidLow &&
+    nextAskHigh === previous.askHigh &&
+    nextAskLow === previous.askLow &&
+    nextHigh24h === previous.high24h &&
+    nextLow24h === previous.low24h &&
+    nextChangePct === previous.changePct &&
+    nextDailyChange === previous.dailyChange;
+
+  if (volumeUnchanged && sessionAnchorsUnchanged) {
     return;
   }
 
-  // Save a copy of the snapshot with only the volume changed (the live price stays), with a new
-  // sequence number, retain it for token-rotation continuity, and plan a redraw.
+  // Save a copy of the snapshot with delayed session anchors and/or backend volume merged behind
+  // the live price (the live bid/ask and transport/tradable provenance stay untouched).
   const nextSnapshot: LiveQuoteSnapshot = {
     ...previous,
-    volume,
-    ...(tickVolume === undefined ? {} : { tickVolume }),
-    ...(realVolume === undefined ? {} : { realVolume }),
-    volumeSource: 'backend',
+    ...(nextOpen !== undefined ? { open: nextOpen } : {}),
+    ...(nextDailyOpen !== undefined ? { dailyOpen: nextDailyOpen } : {}),
+    ...(nextPreviousClose !== undefined ? { previousClose: nextPreviousClose } : {}),
+    ...(nextHigh !== undefined ? { high: nextHigh } : {}),
+    ...(nextLow !== undefined ? { low: nextLow } : {}),
+    ...(nextBidHigh !== undefined ? { bidHigh: nextBidHigh } : {}),
+    ...(nextBidLow !== undefined ? { bidLow: nextBidLow } : {}),
+    ...(nextAskHigh !== undefined ? { askHigh: nextAskHigh } : {}),
+    ...(nextAskLow !== undefined ? { askLow: nextAskLow } : {}),
+    ...(nextHigh24h !== undefined ? { high24h: nextHigh24h } : {}),
+    ...(nextLow24h !== undefined ? { low24h: nextLow24h } : {}),
+    ...(nextChangePct !== undefined ? { changePct: nextChangePct } : {}),
+    ...(nextDailyChange !== undefined ? { dailyChange: nextDailyChange } : {}),
+    ...(volume !== undefined ? { volume, volumeSource: 'backend' as const } : {}),
+    ...(tickVolume !== undefined ? { tickVolume } : {}),
+    ...(realVolume !== undefined ? { realVolume } : {}),
     updateSeq: ++updateSeq,
   };
 
@@ -984,15 +1169,18 @@ const ingestRestQuoteVolumeOnly = (requestedSymbol: string, payload: unknown): v
   quoteSnapshotContinuity.retain(getQuoteDisplayScope(), targetKey, nextSnapshot);
   scheduleSymbolNotification(targetScopedKey);
 
-  // Also put the volume on the trading-state quote, but only if that quote already exists.
-  // Mirror onto an existing tradingState quote so other consumers see volume,
-  // but never create a price-less quote from a volume-only update.
+  // Mirror merged volume and session anchors onto an existing tradingState quote without
+  // creating a price-less quote or disturbing live bid/ask/transport.
   const stateSymbol = normalized.ok ? (normalized.update.rawSymbol || normalized.update.symbol) : targetKey;
   if (useTradingState.getState().quotes[normalizeSymbol(stateSymbol)]) {
     useTradingState.getState().setQuote(stateSymbol, {
-      volume,
-      ...(tickVolume === undefined ? {} : { tickVolume }),
-      ...(realVolume === undefined ? {} : { realVolume }),
+      ...(nextOpen !== undefined ? { open: nextOpen } : {}),
+      ...(nextHigh !== undefined ? { high: nextHigh } : {}),
+      ...(nextLow !== undefined ? { low: nextLow } : {}),
+      ...(nextChangePct !== undefined ? { changePct: nextChangePct } : {}),
+      ...(volume !== undefined ? { volume } : {}),
+      ...(tickVolume !== undefined ? { tickVolume } : {}),
+      ...(realVolume !== undefined ? { realVolume } : {}),
     });
   }
 };
@@ -1437,11 +1625,11 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
       : quotesWsService;
 
     // Subscribe and write each tick into the store (treated as a websocket tick if it does not
-    // say). The returned function unsubscribes when the effect cleans up.
+    // say). Coalesce notifications on the 16ms frame batch timer so bursts do not saturate JS/UI.
     return socket.subscribeToSymbol(symbol, (tick) => {
       ingestLiveQuoteTick(
-        { ...tick, transport: tick.transport ?? 'websocket' },
-        Platform.OS !== 'ios',
+        tick.transport ? tick : { ...tick, transport: 'websocket' },
+        false,
       );
     });
   }, [active, cacheNamespace, symbol, symbolKeysKey]);

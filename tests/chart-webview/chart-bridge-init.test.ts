@@ -46,7 +46,7 @@ test('initChart defers zero-size WebView initialization and retries after layout
   const initBody = extractFunctionBody(source, 'initChart');
   const doInitBody = extractFunctionBody(source, '_doInitChart');
 
-  assertSourceContains(initBody, /requestAnimationFrame\(function\(\)/, 'initChart must wait for a layout frame');
+  assertSourceContains(initBody, /var runDeferredInitChart = function\(\)[\s\S]*requestAnimationFrame\(runDeferredInitChart\)/, 'initChart must wait for a layout frame');
   assertSourceContains(doInitBody, /if \(w === 0 \|\| h === 0\)[\s\S]*_pendingInit = \{/, 'zero-size init must store pending payload');
   assertSourceContains(source, /new ResizeObserver\(function\(entries\)[\s\S]*if \(_pendingInit\)[\s\S]*_doInitChart\(/, 'ResizeObserver must replay pending init');
 });
@@ -132,7 +132,7 @@ test('CHART_READY resets a historyless viewport when committed history wins the 
 
   assertSourceContains(
     readyBranch,
-    /const usableHistoryPaintAlreadyPending =[\s\S]*resetForHistorylessBootstrap[\s\S]*pendingChartDataPaintRef\.current\.confirmsUsableChart[\s\S]*pendingChartDataPaintRef\.current\.dataContextSig === chartDataContextSig[\s\S]*pendingChartDataPaintRef\.current\.token\.length > 0;[\s\S]*else if \(!usableHistoryPaintAlreadyPending\) \{[\s\S]*updateChartData\([\s\S]*preserveVisibleLogicalSpan: \$\{!resetForHistorylessBootstrap\},[\s\S]*resetVisibleRange: \$\{resetForHistorylessBootstrap\}[\s\S]*if \(!readyHasHistoryCandles\) \{[\s\S]*historylessBootstrapViewportRef\.current = \{/,
+    /const usableHistoryPaintAlreadyPending =[\s\S]*resetForHistorylessBootstrap[\s\S]*pendingChartDataPaintRef\.current\.confirmsUsableChart[\s\S]*pendingChartDataPaintRef\.current\.dataContextSig === chartDataContextSig[\s\S]*pendingChartDataPaintRef\.current\.token\.length > 0;[\s\S]*else if \(!usableHistoryPaintAlreadyPending\) \{[\s\S]*const readyResetVisibleRange =[\s\S]*resetForHistorylessBootstrap \|\| resetForReadyEmptyCanvas;[\s\S]*updateChartData\([\s\S]*preserveVisibleLogicalSpan: \$\{!readyResetVisibleRange\},[\s\S]*resetVisibleRange: \$\{readyResetVisibleRange\}[\s\S]*if \(!readyHasHistoryCandles\) \{[\s\S]*historylessBootstrapViewportRef\.current = \{/,
     'the READY race must reset the live-only range without replacing an in-flight reset token and must retain the historyless marker until a usable paint is confirmed',
   );
 });
@@ -214,7 +214,7 @@ test('a successful data replacement acknowledges before a transparent WebView ca
 test('watchdog retries init and exact usable-paint transactions without revealing the chart', () => {
   assertSourceContains(
     source,
-    /watchdogRef\.current = setInterval\(\(\) => \{[\s\S]*if \(!webViewReady\) \{[\s\S]*return;[\s\S]*if \(!chartInitializedRef\.current\) \{[\s\S]*sendInit\(true\)/,
+    /watchdogRef\.current = setInterval\(\(\) => \{[\s\S]*if \(!webViewReady \|\| !isAppForegroundRef\.current\) \{[\s\S]*return;[\s\S]*if \(!chartInitializedRef\.current\) \{[\s\S]*sendInit\(true\)/,
     'watchdog must resend initChart until the chart is confirmed',
   );
 
@@ -248,7 +248,7 @@ test('paint-stall recovery remounts at most twice per exact chart visit and stay
 
   assertSourceContains(
     source,
-    /const recoverChartWebViewAfterPaintStall = useCallback\([\s\S]*failedDataContextSig !== chartDataContextSigRef\.current[\s\S]*failedDataContextEpoch !== chartDataContextEpochRef\.current\.epoch[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*attemptCount >= CHART_WEBVIEW_PAINT_STALL_RECOVERY_MAX[\s\S]*return false;[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration;[\s\S]*resetChartBridgeState\(\);[\s\S]*setWebViewReady\(false\);[\s\S]*if \(!isScreenFocusedRef\.current\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true;[\s\S]*return true;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
+    /const recoverChartWebViewAfterPaintStall = useCallback\([\s\S]*failedDataContextSig !== chartDataContextSigRef\.current[\s\S]*failedDataContextEpoch !== chartDataContextEpochRef\.current\.epoch[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*attemptCount >= CHART_WEBVIEW_PAINT_STALL_RECOVERY_MAX[\s\S]*return false;[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration;[\s\S]*resetChartBridgeState\(\);[\s\S]*setWebViewReady\(false\);[\s\S]*if \(!isScreenFocusedRef\.current \|\| !isAppForegroundRef\.current\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true;[\s\S]*return true;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
     'stall recovery must reject stale/double ownership, enforce its cap, reset readiness, and defer hidden remounts',
   );
 });
@@ -284,7 +284,7 @@ test('pending init retries are throttled before remapping full history', () => {
 test('WebView process loss resets the bridge and defers hidden surface recreation', () => {
   assertSourceContains(
     source,
-    /const handleChartWebViewProcessLoss = useCallback\([\s\S]*failedGeneration: number[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration[\s\S]*resetChartBridgeState\(\)[\s\S]*setWebViewReady\(false\)[\s\S]*if \(!isScreenFocused\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true[\s\S]*return[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
+    /const handleChartWebViewProcessLoss = useCallback\([\s\S]*failedGeneration: number[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration[\s\S]*resetChartBridgeState\(\)[\s\S]*setWebViewReady\(false\)[\s\S]*if \(!isScreenFocused \|\| !isAppForegroundRef\.current\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true[\s\S]*return[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
     'process termination must deduplicate a failed generation, reset readiness, and defer recreation while Chart is hidden',
   );
 

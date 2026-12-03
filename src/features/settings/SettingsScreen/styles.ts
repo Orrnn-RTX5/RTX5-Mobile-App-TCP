@@ -146,7 +146,7 @@ export const makeSettingsStyles = (T: ThemeColors, themeMode: 'light' | 'dark') 
 
     accName: {
       color: primaryText,
-      fontSize: 19,
+      fontSize: FONT_SIZE.heading,
       lineHeight: 24,
       fontWeight: FONT_WEIGHT.uiSemibold,
       letterSpacing: -0.25,

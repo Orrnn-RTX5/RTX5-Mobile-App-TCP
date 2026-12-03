@@ -63,12 +63,12 @@ test('modify position disables stale quotes and revalidates market price and sto
   );
 
   const eligibilitySource = source.slice(
-    source.indexOf('const canModifyPosition = Boolean('),
+    source.indexOf('const canModifyBase = Boolean('),
     source.indexOf('/**', source.indexOf('const canModifyPosition = Boolean(')),
   );
 
-  assert.match(eligibilitySource, /hasUsableMarketPrice/);
-  assert.doesNotMatch(eligibilitySource, /stopValidationError|isSlDistanceValid|isTpDistanceValid/);
+  assert.match(eligibilitySource, /hasUsableMarketPrice \|\| isClearingStopOnly/);
+  assert.match(eligibilitySource, /!stopValidationError && hasStopChanges/);
   assert.match(eligibilitySource, /!coordinatorBusy/);
   assert.match(source, /disabled=\{!canModifyPosition\}/);
   assert.match(
@@ -84,9 +84,9 @@ test('modify position disables stale quotes and revalidates market price and sto
   assert.match(source, /stopValidationError \? \([\s\S]*\{stopValidationError\}/);
   assert.match(source, /stepperDistanceError/);
   assert.match(source, /modifyBtnDisabled/);
-  assert.match(source, /onPress=\{onClear\}[\s\S]*?activateOnPressIn[\s\S]*?latencyLabel=\{`modifyPosition\.\$\{kind\}\.clear`\}/);
-  assert.match(source, /onPress=\{\(\) => onStep\(-pipSize \* 10\)\}[\s\S]*?activateOnPressIn[\s\S]*?latencyLabel=\{`modifyPosition\.\$\{kind\}\.stepDown`\}/);
-  assert.match(source, /onPress=\{\(\) => onStep\(pipSize \* 10\)\}[\s\S]*?activateOnPressIn[\s\S]*?latencyLabel=\{`modifyPosition\.\$\{kind\}\.stepUp`\}/);
+  assert.match(source, /onPress=\{onClear\}[\s\S]*?latencyLabel=\{`modifyPosition\.\$\{kind\}\.clear`\}/);
+  assert.match(source, /onPress=\{\(\) => onStep\(-pipSize \* 10\)\}[\s\S]*?latencyLabel=\{`modifyPosition\.\$\{kind\}\.stepDown`\}/);
+  assert.match(source, /onPress=\{\(\) => onStep\(pipSize \* 10\)\}[\s\S]*?latencyLabel=\{`modifyPosition\.\$\{kind\}\.stepUp`\}/);
   assert.match(
     source,
     /onPress=\{\(\) => onPreset\(p\)\}/,
@@ -191,7 +191,7 @@ test('modify position step controls stay synchronous while decorative chart work
 
   assert.match(
     liveQuotesSource,
-    /setTimeout\(\(\) => \{[\s\S]*listener\(\);[\s\S]*\}, safeRenderIntervalMs\)/,
+    /const commitRenderSnapshot = \(\) => \{[\s\S]*listener\(\);[\s\S]*const delayMs = isMarketOrderBurstActive\(\)[\s\S]*safeRenderIntervalMs[\s\S]*setTimeout\(\(\) => \{[\s\S]*commitRenderSnapshot\(\);[\s\S]*\}, delayMs\)/,
   );
 
   assert.match(

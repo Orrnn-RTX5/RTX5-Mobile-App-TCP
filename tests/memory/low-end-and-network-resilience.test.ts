@@ -132,7 +132,13 @@ test('LiveCandleStreamManager.trimMemoryForPressure trims deep history and drops
       closedCandles: [],
       currentCandle: null,
       priceBasis: 'bid',
-      provenance: { brokerId: 'orrnn', accountLogin: '1', cacheNamespace: 'orrnn:1:1', epoch: 1 },
+      provenance: {
+        identity: { brokerId: 'orrnn', accountLogin: '1', sessionEpoch: 1 },
+        apiBase: '',
+        cacheNamespace: 'orrnn:1:1',
+        credentialGeneration: 1,
+        credentialIdentity: 'orrnn:1',
+      },
     }),
   });
 

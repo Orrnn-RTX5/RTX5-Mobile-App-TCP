@@ -36,12 +36,22 @@ test('retained chart clocks stop while hidden and resume once without losing ove
     candleCountdownTimer: null,
     candleCountdownActive: true,
     candleCountdownTimeframe: 'M1',
+    isCandleCountdownLiveFeedFlowing: () => true,
+    pendingTick: null,
+    schedulePendingTickFlush: () => {},
     setInterval: (callback: () => void) => { intervals.set(++nextTimer, callback); return nextTimer; },
     clearInterval: (id: number) => intervals.delete(id),
     setTimeout: (callback: () => void) => { timeouts.set(++nextTimer, callback); return nextTimer; },
     clearTimeout: (id: number) => timeouts.delete(id),
     scheduleMarketPriceScaleDomOnly: () => { countdownPaints += 1; },
     lastPostedChartTouchActive: false,
+    lastRealPointerEventAt: 0,
+    isChartPointerLockStrandedHook: null,
+    openPositionHoldAutoScaleActive: false,
+    vertPanGlideActive: false,
+    lastOverlayGestureDeferralActivityAt: 0,
+    chartTouchInteractionSuspendDepth: 0,
+    OVERLAY_GESTURE_DEFERRAL_STALL_MS: 8000,
     activeTradeLineDrag: null,
     activeHorizontalScrollGesture: false,
     horizontalScrollMotionActive: false,
@@ -216,7 +226,7 @@ test('overlay injection before series exists self-heals through init, native res
 
   assertSourceContains(
     source,
-    /const resyncInterval = setInterval\(\(\) => \{[\s\S]*setChartOverlays\([\s\S]*\$\{JSON\.stringify\(payload\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\}, 5000\)/,
+    /const startResyncInterval = \(fallbackPayload: typeof overlayPayload\) => \{[\s\S]*return setInterval\(\(\) => \{[\s\S]*setChartOverlays\([\s\S]*\$\{JSON\.stringify\(payload\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\}, 30000\);[\s\S]*const resyncInterval = startResyncInterval\(latestPayload\)/,
     'native side must periodically re-push overlays on the geometry path',
   );
 

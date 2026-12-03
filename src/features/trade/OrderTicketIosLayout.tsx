@@ -29,6 +29,8 @@ import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PENDING_ORDER_PREVIEW_MESSAGE } from '../../config/pendingOrderAvailability';
+import type { SymbolExecutionMode } from '../../api/instrumentMeta';
+import type { QuoteRequestRecord } from '../../api/orders/requestQuote';
 import type { PendingOrderType } from '../../api/orders/types';
 import { validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { TRADE_SIDE, type TradeSide } from '../../domain/tradeSide';
@@ -41,6 +43,7 @@ import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency'
 import { formatBackendPrice } from '../../utils/backendPrice';
 import type { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
+import type { RequestQuoteFlowPhase } from './useRequestQuoteFlow';
 import {
   CHART_ORDER_TYPES,
   isPendingChartOrderType,
@@ -473,6 +476,26 @@ export type OrderTicketIosLayoutProps = Readonly<{
   // Tells the receipt popups where the buttons are, and pauses live redraws while scrolling.
   receiptAnchor: OrderTicketReceiptAnchor;
   scrollPauseHandlers: ReturnType<typeof useIosScrollPauseHandlers>;
+
+  // Symbol execution mode parity (Market, Instant, Request, Exchange, Unsupported).
+  executionMode?: SymbolExecutionMode;
+  executionModeLabel?: string;
+  executionModeUnsupported?: boolean;
+  deviationInput?: string;
+  deviationError?: string | null;
+  onDeviationInputChange?: (text: string) => void;
+  onDeviationDelta?: (delta: number) => void;
+  instantRestBridgeWarning?: string;
+  requestQuoteState?: {
+    phase: RequestQuoteFlowPhase;
+    quote: QuoteRequestRecord | null;
+    remainingMs: number;
+    isExpired: boolean;
+    busy: boolean;
+  };
+  onRequestQuote?: (side: TradeSide) => void;
+  onConfirmRequestQuote?: () => void;
+  onResetRequestQuote?: () => void;
 }>;
 
 /**
@@ -592,8 +615,19 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
   const placeButtonColor = pendingCriteriaMatched
     ? (isBuyPending ? colors.buy : colors.sell)
     : colors.placeButton;
-  const warningBannerMessage = props.quoteUnavailableMessage
-    || (isPending && pendingValidationError ? t(pendingValidationError) : '');
+  const warningBannerMessage = (props.executionModeUnsupported ? t('This instrument execution mode is unsupported on this client.') : '')
+    || props.quoteUnavailableMessage
+    || (isPending && pendingValidationError ? t(pendingValidationError) : '')
+    || (!isPending && props.deviationError ? props.deviationError : '');
+
+  const isRequestExecution = !isPending && props.executionMode === 'request';
+  const isInstantExecution = !isPending && props.executionMode === 'instant';
+  const requestQuoteState = props.requestQuoteState;
+  const activeQuotedRecord =
+    requestQuoteState &&
+    (requestQuoteState.phase === 'quoted' || requestQuoteState.phase === 'confirming')
+      ? requestQuoteState.quote
+      : null;
 
   const notSet = t('not set');
   const sellDisabled = props.isSideDisabled(TRADE_SIDE.sell);
@@ -669,6 +703,24 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             testID="order-ticket-ios-order-type"
           />
           <View style={[styles.hairline, { backgroundColor: colors.line }]} />
+
+          {props.executionModeLabel ? (
+            <>
+              <View style={styles.row} testID="order-ticket-ios-execution-mode">
+                <Text style={[styles.rowLabel, { color: colors.text }]}>{t('Execution')}</Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.rowValue,
+                    { color: props.executionModeUnsupported ? colors.sell : colors.sub },
+                  ]}
+                >
+                  {t(props.executionModeLabel)}
+                </Text>
+              </View>
+              <View style={[styles.hairline, { backgroundColor: colors.line }]} />
+            </>
+          ) : null}
 
           {/* Volume: quick steps on both sides of the lot size, which can also be typed. */}
           <View style={styles.volumeRow}>
@@ -815,6 +867,58 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             </>
           ) : null}
 
+          {/* Instant Execution: Deviation (points) control + optional REST-only notice. */}
+          {isInstantExecution && props.onDeviationInputChange && props.onDeviationDelta ? (
+            <View testID="order-ticket-ios-deviation">
+              <View style={styles.row}>
+                <Text numberOfLines={1} style={[styles.rowLabel, { color: colors.text }]}>
+                  {t('Deviation (pts)')}
+                </Text>
+                <View style={styles.stepper}>
+                  <FastPressable
+                    onPress={() => props.onDeviationDelta?.(-5)}
+                    hitSlop={8}
+                    latencyLabel="orderTicket.ios.deviation.decrement"
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Decrease Deviation')}
+                    style={styles.stepperButton}
+                  >
+                    <Ionicons name="remove" size={24} color={colors.accent} />
+                  </FastPressable>
+
+                  <TextInput
+                    value={props.deviationInput ?? '0'}
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    accessibilityLabel={t('Deviation (pts)')}
+                    placeholder="0"
+                    placeholderTextColor={colors.faint}
+                    style={[styles.stepperInput, { color: colors.text }]}
+                    onChangeText={props.onDeviationInputChange}
+                    testID="order-ticket-ios-deviation-input"
+                  />
+
+                  <FastPressable
+                    onPress={() => props.onDeviationDelta?.(5)}
+                    hitSlop={8}
+                    latencyLabel="orderTicket.ios.deviation.increment"
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Increase Deviation')}
+                    style={[styles.stepperButton, styles.stepperButtonEnd]}
+                  >
+                    <Ionicons name="add" size={24} color={colors.accent} />
+                  </FastPressable>
+                </View>
+              </View>
+              {props.instantRestBridgeWarning ? (
+                <Text style={[styles.note, { color: colors.sub }]}>
+                  {props.instantRestBridgeWarning}
+                </Text>
+              ) : null}
+              <View style={[styles.hairline, { backgroundColor: colors.line }]} />
+            </View>
+          ) : null}
+
           {/* Fill Policy: single-tap inline selector across supported FOK / IOC / RETURN / BOC options. */}
           {showFillPolicy ? (
             <View testID="order-ticket-ios-fill-policy">
@@ -878,6 +982,99 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                 <Text style={styles.actionText}>{t(orderType)}</Text>
               )}
             </FastPressable>
+          ) : isRequestExecution && props.onRequestQuote && props.onConfirmRequestQuote ? (
+            activeQuotedRecord ? (
+              <View style={styles.requestQuoteWrap} testID="order-ticket-ios-request-quote">
+                <View style={[styles.requestQuoteBanner, { borderColor: colors.line, backgroundColor: colors.form }]}>
+                  <Text style={[styles.requestQuoteMeta, { color: colors.text }]}>
+                    {activeQuotedRecord.side === 'buy' ? 'BUY' : 'SELL'} · {t('Bid')} {formatBackendPrice(activeQuotedRecord.bid ?? 0, '--', priceDecimals)} / {t('Ask')} {formatBackendPrice(activeQuotedRecord.ask ?? 0, '--', priceDecimals)}
+                  </Text>
+                  <Text style={[styles.requestQuoteTimer, { color: requestQuoteState?.isExpired ? colors.sell : colors.sub }]}>
+                    {requestQuoteState?.isExpired
+                      ? t('Quote expired')
+                      : `${((requestQuoteState?.remainingMs ?? 0) / 1000).toFixed(1)}s`}
+                  </Text>
+                </View>
+                <View style={styles.actions}>
+                  <FastPressable
+                    onPress={() => props.onResetRequestQuote?.()}
+                    disabled={Boolean(requestQuoteState?.busy)}
+                    latencyLabel="orderTicket.requestQuote.reset"
+                    accessibilityRole="button"
+                    accessibilityLabel={t('New Quote')}
+                    testID="order-ticket-request-reset-button"
+                    style={[styles.actionButton, { backgroundColor: colors.placeButton }]}
+                  >
+                    <Text style={styles.actionText}>{t('New Quote')}</Text>
+                  </FastPressable>
+                  <FastPressable
+                    onPress={props.onConfirmRequestQuote}
+                    disabled={Boolean(requestQuoteState?.isExpired || requestQuoteState?.busy)}
+                    latencyLabel="orderTicket.requestQuote.confirm"
+                    accessibilityRole="button"
+                    accessibilityLabel={activeQuotedRecord.side === 'buy' ? t('Confirm Buy') : t('Confirm Sell')}
+                    testID="order-ticket-request-confirm-button"
+                    style={[
+                      styles.actionButton,
+                      { backgroundColor: activeQuotedRecord.side === 'buy' ? colors.buy : colors.sell },
+                      (requestQuoteState?.isExpired || requestQuoteState?.busy) && styles.actionButtonDisabled,
+                    ]}
+                  >
+                    {requestQuoteState?.phase === 'confirming' ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.actionText}>
+                        {activeQuotedRecord.side === 'buy' ? t('Confirm Buy') : t('Confirm Sell')}
+                      </Text>
+                    )}
+                  </FastPressable>
+                </View>
+              </View>
+            ) : (
+              <>
+                <FastPressable
+                  onPress={() => props.onRequestQuote?.(TRADE_SIDE.sell)}
+                  unstable_pressDelay={0}
+                  latencyLabel="orderTicket.requestQuote.sell"
+                  disabled={sellDisabled || Boolean(requestQuoteState?.busy)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Request Sell Quote')}
+                  testID="order-ticket-request-sell-button"
+                  style={[
+                    styles.actionButton,
+                    { backgroundColor: colors.sell },
+                    (props.tradeUnavailable || requestQuoteState?.busy) && styles.actionButtonDisabled,
+                  ]}
+                >
+                  {requestQuoteState?.phase === 'requesting' ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.actionText}>{t('Request Sell Quote')}</Text>
+                  )}
+                </FastPressable>
+
+                <FastPressable
+                  onPress={() => props.onRequestQuote?.(TRADE_SIDE.buy)}
+                  unstable_pressDelay={0}
+                  latencyLabel="orderTicket.requestQuote.buy"
+                  disabled={buyDisabled || Boolean(requestQuoteState?.busy)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Request Buy Quote')}
+                  testID="order-ticket-request-buy-button"
+                  style={[
+                    styles.actionButton,
+                    { backgroundColor: colors.buy },
+                    (props.tradeUnavailable || requestQuoteState?.busy) && styles.actionButtonDisabled,
+                  ]}
+                >
+                  {requestQuoteState?.phase === 'requesting' ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.actionText}>{t('Request Buy Quote')}</Text>
+                  )}
+                </FastPressable>
+              </>
+            )
           ) : (
             <>
               <FastPressable
@@ -1335,13 +1532,13 @@ const styles = StyleSheet.create({
   },
 
   bigPriceLead: {
-    fontSize: 22,
+    fontSize: FONT_SIZE.hero,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
   },
 
   bigPriceBig: {
-    fontSize: 34,
+    fontSize: FONT_SIZE.displayLg,
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
   },
@@ -1350,7 +1547,7 @@ const styles = StyleSheet.create({
   bigPriceRaised: {
     alignSelf: 'flex-start',
     marginTop: 2,
-    fontSize: 18,
+    fontSize: FONT_SIZE.title,
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
   },
@@ -1495,5 +1692,34 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHT.medium,
     letterSpacing: 0.3,
     textTransform: 'uppercase',
+  },
+
+  requestQuoteWrap: {
+    flex: 1,
+    gap: 8,
+  },
+
+  requestQuoteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+
+  requestQuoteMeta: {
+    flex: 1,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: ['tabular-nums'],
+  },
+
+  requestQuoteTimer: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: ['tabular-nums'],
   },
 });

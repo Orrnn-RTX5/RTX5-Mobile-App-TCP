@@ -269,13 +269,13 @@ test('preview runtime renders a keyed split trade label, DOM line, and price box
   assert.equal(label.children[2].style.flex, '0 1 auto');
   assert.equal(label.style.justifyContent, 'flex-start');
 
-  // The price box shows the price with 2 decimals and starts at the price axis.
+  // The price box shows the value-based price and starts at the price axis.
   const box = layer.children.find(
     (child) => child.className === 'rtx5-preview-position-price-box',
   );
 
   assert.ok(box);
-  assert.equal(box.textContent, '150.00');
+  assert.equal(box.textContent, '150');
   assert.equal(box.style.left, '338px');
   assert.equal(harness.logicalRangeListeners.length, 1);
 });

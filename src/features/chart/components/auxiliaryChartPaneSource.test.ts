@@ -199,7 +199,8 @@ test('production trade-row context stays structural across live quote and lot ti
   const typeStart = source.indexOf('export type AuxiliaryChartTradeRowRenderContext');
   const typeEnd = source.indexOf('export type AuxiliaryChartPaneProps', typeStart);
   const contextStart = source.indexOf('const tradeRowRenderContext = useMemo');
-  const contextEnd = source.indexOf('\n\n  return (', contextStart);
+  const contextEndMatch = /\r?\n\r?\n  return \(/.exec(source.slice(contextStart));
+  const contextEnd = contextStart >= 0 && contextEndMatch ? contextStart + contextEndMatch.index : -1;
   const typeSource = source.slice(typeStart, typeEnd);
   const contextSource = source.slice(contextStart, contextEnd);
 
@@ -386,7 +387,7 @@ test('native preview debounces taps, resets price direction, and recovers WebVie
     /resetWebViewBridgeState[\s\S]*setWebViewReady\(false\)[\s\S]*structuralSignatureRef\.current = ''/,
   );
 
-  assert.match(source, /recoverWebViewProcess[\s\S]*webViewRef\.current\?\.reload\(\)/);
+  assert.match(source, /recoverWebViewProcess[\s\S]*setWebViewGeneration\(\(generation\) => generation \+ 1\)/);
 });
 
 // Rule: the preview script watches its box size and resizes the chart in place, so changing the

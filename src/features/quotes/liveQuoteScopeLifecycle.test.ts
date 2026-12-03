@@ -57,6 +57,7 @@ function harness(t: TestContext) {
   // if the store tries to load anything from the server.
   const dependencies: Record<string, unknown> = {
     react: {},
+    'react-native': { Platform: { OS: 'android' } },
     '../../api/apiClient': { apiClient: () => { throw new Error('Unexpected network request'); } },
     '../../api/ws/quoteTickNormalizer': normalizer,
     '../../api/ws/quotesSocket': { quotesWsService: {} },
@@ -89,6 +90,14 @@ function harness(t: TestContext) {
     '../../api/orders/marketOrderInFlight': {
       getMarketOrderBurstRemainingMs: () => 0,
       isMarketOrderBurstActive: () => false,
+    },
+    '../../ui/components/androidKeyboardGlideState': {
+      deferUntilAndroidKeyboardGlideSettled: () => false,
+      isAndroidKeyboardGlidePaused: () => false,
+    },
+    '../../utils/iosScrollPauseState': {
+      isIosScrollPaused: () => false,
+      subscribeIosScrollPause: () => () => {},
     },
     './quoteSnapshotContinuity': continuity,
     './liveQuoteSnapshot': snapshots,

@@ -88,10 +88,17 @@ export const extractBackendErrorMessage = (payload: any, fallback: string): stri
 
 /** Machine code of a gateway error body (`error`, or legacy `code`), if any. */
 export const extractBackendErrorCode = (payload: any): string | undefined => {
-  // Check top-level `error`, `code`, or nested `error.code` for UPPER_SNAKE_CASE codes
+  // Accept UPPER_SNAKE_CASE codes, lowercase rtxwire snake_case codes (`invalid_totp`,
+  // `not_found`, `bad_request`), and numeric retcodes (`"10029"` / `10029`).
   for (const candidate of [payload?.error, payload?.code, payload?.error?.code]) {
-    if (typeof candidate === 'string' && /^[A-Z][A-Z0-9_]*$/.test(candidate.trim())) {
-      return candidate.trim();
+    if (typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0) {
+      return String(candidate);
+    }
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (/^(?:[A-Z0-9][A-Z0-9_]*|[a-z0-9][a-z0-9_]*|\d+)$/.test(trimmed)) {
+        return trimmed;
+      }
     }
   }
 
@@ -105,6 +112,47 @@ export type BackendAuthError = Error & {
 
   /** Gateway error code, e.g. INVALID_BROKER, UNAUTHORIZED, RATE_LIMITED. */
   code?: string;
+
+  /** True when the backend explicitly flagged an OTP / 2FA challenge on login. */
+  otpRequired?: boolean;
+};
+
+const hasExplicitOtpChallengeFlag = (payload: unknown): boolean => {
+  if (!payload || typeof payload !== 'object') return false;
+  const record = payload as Record<string, unknown>;
+  return (
+    record.otp_required === true ||
+    record.two_factor_required === true ||
+    record.mfa_required === true ||
+    record.requires_2fa === true ||
+    record.totp_required === true
+  );
+};
+
+const OTP_CHALLENGE_PATTERN =
+  /\b(?:otp|totp|2fa|two[-_ ]?factor|mfa)(?:[-_ ]?(?:required|challenge|invalid|code|replayed))?\b/i;
+
+/** Reports whether a login HTTP 200 payload represents a pending 2FA/OTP challenge without issued tokens. */
+export const isLoginOtpRequiredResponse = (payload: unknown): boolean => {
+  if (!payload || typeof payload !== 'object') return false;
+  const record = payload as Record<string, unknown>;
+  const hasToken =
+    (typeof record.access_token === 'string' && record.access_token.trim().length > 0) ||
+    (typeof record.token === 'string' && record.token.trim().length > 0);
+  if (hasToken) return false;
+  return hasExplicitOtpChallengeFlag(record);
+};
+
+/** Reports whether a thrown auth error indicates the login requires or rejected a 2FA/TOTP OTP code. */
+export const isLoginOtpChallengeError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { otpRequired?: unknown; code?: unknown; message?: unknown };
+  if (candidate.otpRequired === true) return true;
+  const text = [
+    typeof candidate.code === 'string' ? candidate.code : '',
+    typeof candidate.message === 'string' ? candidate.message : '',
+  ].join(' ');
+  return OTP_CHALLENGE_PATTERN.test(text);
 };
 
 // Builds a `BackendAuthError` with `message`, `statusCode`, and optional machine `code`
@@ -117,6 +165,9 @@ export const createBackendAuthError = (
   error.statusCode = status;
   const code = extractBackendErrorCode(payload);
   if (code) error.code = code;
+  if (hasExplicitOtpChallengeFlag(payload) || (code && OTP_CHALLENGE_PATTERN.test(code))) {
+    error.otpRequired = true;
+  }
 
   return error;
 };
@@ -145,6 +196,11 @@ type LoginRequestBase = {
 
   // Exact case-sensitive broker identifier from the broker directory
   broker_id: string;
+
+  // Optional 2FA/TOTP or recovery code supplied when the account/server challenges login
+  otp_code?: string;
+  totp_code?: string;
+  code?: string;
 };
 
 // Union allowing login by either `username` or numeric/string `login`
@@ -229,6 +285,10 @@ export interface AuthResponse {
   is_contest?: boolean;
   isContest?: boolean;
   expires_at?: number;
+  otp_required?: boolean;
+  two_factor_required?: boolean;
+  mfa_required?: boolean;
+  requires_2fa?: boolean;
   role?: string;
   user_id?: number;
 }
@@ -287,6 +347,9 @@ export const loginAPI = async (
       controller.signal,
     );
 
+    const rawOtp = credentials.otp_code ?? credentials.totp_code ?? credentials.code;
+    const trimmedOtp = typeof rawOtp === 'string' ? rawOtp.trim() : '';
+
     // Execute the POST /auth/login request (preserving exact 64-bit integer login digits)
     response = await timedFetch(`${apiBaseUrl}/auth/login`, {
       method: 'POST',
@@ -296,8 +359,17 @@ export const loginAPI = async (
         accept: 'application/json',
       },
       body: credentials.login !== undefined
-        ? positiveAccountLogin(credentials.login) ? loginRequestBody(String(credentials.login), credentials.password, credentials.broker_id) : (() => { throw new Error('Invalid numeric trading login.'); })()
-        : JSON.stringify(credentials),
+        ? positiveAccountLogin(credentials.login)
+          ? loginRequestBody(String(credentials.login), credentials.password, credentials.broker_id, trimmedOtp)
+          : (() => { throw new Error('Invalid numeric trading login.'); })()
+        : trimmedOtp
+          ? JSON.stringify({
+            ...credentials,
+            otp_code: trimmedOtp,
+            totp_code: trimmedOtp,
+            code: trimmedOtp,
+          })
+          : JSON.stringify(credentials),
       signal: controller.signal,
     }, {
       label: 'auth.login',

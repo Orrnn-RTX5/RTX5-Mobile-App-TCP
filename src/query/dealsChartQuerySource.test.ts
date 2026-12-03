@@ -13,7 +13,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 // Read `src/query/deals.ts` source text for static inspection.
-const source = readFileSync(resolve(process.cwd(), 'src/query/deals.ts'), 'utf8');
+const source = readFileSync(resolve(process.cwd(), 'src/query/deals.ts'), 'utf8').replace(/\r\n/g, '\n');
 
 // Helper to extract a substring of `source` between two exact marker strings.
 const sliceBetween = (start: string, end: string) => {
@@ -57,6 +57,6 @@ test('deals use paged /account/deals first and /deals/{login} only as a fallback
   assert.match(fetcher, /catch \(accountError\)[\s\S]*getLoginDealsWithRangeFallback\(login, from, to\)/);
   assert.doesNotMatch(fetcher, /Promise\.all\(|mergeDealHistorySources\(/);
 
-  const journalHook = sliceBetween('export function useDealsQuery', '\n}\n');
+  const journalHook = sliceBetween('export function useDealsQuery', '\n}');
   assert.match(journalHook, /fetchAccountDealsWithLoginFallback\(login, from, to\)/);
 });

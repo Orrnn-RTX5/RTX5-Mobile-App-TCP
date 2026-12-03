@@ -33,7 +33,7 @@ test('trade markers reposition from their real price on every visible-range chan
 
   assertSourceContains(
     repositionBody,
-    /anchoredLabelRecords\.sort\(function\(left, right\) \{ return left\.y - right\.y[^}]*; \}\)[\s\S]*resolveAnchoredOverlayLabelTops\(anchoredLabelRecords\)[\s\S]*record\.node\.style\.top = labelTop/,
+    /anchoredLabelRecords\.sort\(function\(left, right\) \{[\s\S]*?left\.y - right\.y[\s\S]*?\}\)[\s\S]*resolveAnchoredOverlayLabelTops\(anchoredLabelRecords\)[\s\S]*record\.node\.style\.top = labelTop/,
     'reposition pass must rewrite trade labels through the shared vertical row layout',
   );
 
@@ -112,7 +112,7 @@ test('off-viewport trades are clipped with visibility, never deleted from chart 
 
   assertSourceContains(
     anchoredLineBody,
-    /line\.style\.visibility = isTradeOverlayYInsidePane\(item\.y, resolveTradeOverlayPaneBounds\(\)\)/,
+    /var lineInsidePane = isTradeOverlayYInsidePane\(item\.y, resolveTradeOverlayPaneBounds\(\)\);[\s\S]*line\.style\.visibility = lineInsidePane/,
     'anchored trade line must clip via visibility at its true coordinate',
   );
 
@@ -260,7 +260,7 @@ test('vertical fling glides with unbounded reach and stays interruptible', () =>
 
   assertSourceContains(
     source,
-    /var startVerticalPanGlide = function\(velocityPxMs, pricePerPixel, startRange\) \{[\s\S]{0,4000}renderVerticalPanRange\(state\.range\)/,
+    /var startVerticalPanGlide = function\([\s\S]{0,200}velocityPxMs,[\s\S]{0,200}pricePerPixel,[\s\S]{0,200}startRange[\s\S]{0,8000}renderVerticalPanRange\(state\.range\)/,
     'fling glide must keep shifting the price range through the shared vertical-pan renderer',
   );
 
@@ -277,7 +277,7 @@ test('vertical fling glides with unbounded reach and stays interruptible', () =>
 
   assertSourceContains(
     source,
-    /startVerticalPanGlide\(flingVelocityPxMs, flingPricePerPixel, finalRange\)/,
+    /startVerticalPanGlide\(\s*flingVelocityPxMs,\s*flingPricePerPixel,\s*finalRange/,
     'finger-up with velocity must hand the pan to the kinetic glide',
   );
 

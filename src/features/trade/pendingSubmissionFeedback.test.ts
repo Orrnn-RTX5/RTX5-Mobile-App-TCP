@@ -8,7 +8,7 @@ import { normalizePendingOrderType } from '../../api/orders/pendingOrderPayload'
 import { pendingEntryPrice, pendingExpiry, pendingPriceRulesReady, validatePendingOrder } from '../../domain/pendingOrders';
 import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackPresentation';
 import { createChartTradeReceiptStackController } from '../chart/components/chartTradeReceiptStackController';
-import { getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, validateChartTradeProtectionLevels } from '../chart/chartTradeOrderUtils';
+import { getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, supportsChartTradeFillPolicy, validateChartTradeProtectionLevels } from '../chart/chartTradeOrderUtils';
 import { createOrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
 
 // Execute the real screen callbacks with controlled broker and refresh promises.

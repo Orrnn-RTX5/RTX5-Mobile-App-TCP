@@ -56,10 +56,10 @@ test('Android loader and empty target cannot cover or erase a confirmed timefram
   const source = readFileSync(resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'), 'utf8');
   assert.match(source, /const shouldShowChartLoadingOverlay =\s*Platform\.OS !== 'android' &&/);
   assert.match(source, /opacity: hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0/);
-  assert.match(source, /if \(retainPreviousChartSurface && !chartHasHistoryCandles\) \{[\s\S]*?return;[\s\S]*?if \(renderableCandles\.length === 0\)/);
+  assert.match(source, /if \(retainPreviousChartSurface && !hasCanonicalHistoryCandles\) \{[\s\S]*?return;[\s\S]*?if \(renderableCandles\.length === 0\)/);
   assert.match(source, /const visibleChartTimeframe = retainPreviousChartSurface[\s\S]*?\.timeframe[\s\S]*?\{visibleChartTimeframe\}/);
   assert.match(source, /pointerEvents=\{retainPreviousChartSurface \? 'none' : 'auto'\}/);
-  assert.match(source, /const resetChartBridgeState = useCallback\(\(\) => \{\s*lastConfirmedChartSurfaceRef\.current = null/);
+  assert.match(source, /const resetChartBridgeState = useCallback\(\(\) => \{[\s\S]*?lastConfirmedChartSurfaceRef\.current = null/);
   assert.match(source, /lastConfirmedChartSurfaceRef\.current = \{\s*symbol: pending\.symbol,\s*timeframe: pending\.timeframe/);
   assert.match(source, /if \(!retainPreviousChartSurface\) lastConfirmedChartSurfaceRef\.current = null/);
 });

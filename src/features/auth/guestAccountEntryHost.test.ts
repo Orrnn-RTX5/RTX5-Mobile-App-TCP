@@ -106,7 +106,7 @@ function mountHost() {
       ...publicContext,
       publicBrokerFetch: async () => new Response(JSON.stringify({ demo_registration_enabled: true }), { status: 200 }),
     },
-    '../../state/activeBrokerSession': { captureActiveBrokerSession: () => null },
+    '../../state/activeBrokerSession': { captureActiveBrokerSession: () => null, getActiveBrokerSessionProvenance: () => ({}) },
     '../trade/authFlowState': authFlow,
     '../../api/guestAuthentication': {
       authenticateGuest: unexpectedAuthentication,
@@ -118,6 +118,7 @@ function mountHost() {
       commitBrokerSession: unexpectedAuthentication,
       logoutBrokerSession: () => assert.fail('guest entry must not log out an account'),
     },
+    '../../state/brokerSessionStorage': { clearLegacyAuthSessionCredentials: async () => undefined },
     '../../services/selectGuestBroker': { selectGuestBroker: async (row: Broker) => {
       selections.push(row);
       return publicContext.setPublicBrokerContext(row);
@@ -140,7 +141,22 @@ function mountHost() {
     './LoginAccountScreen': { LoginAccountScreen: 'LoginAccountScreen' },
     '../settings/BrokersScreen/BrokersScreen': { GuestBrokerPicker: 'GuestBrokerPicker' },
     '../settings/BrokersScreen/brokerDirectoryRows': { buildBrokerDirectoryRows: () => [] },
-    '../../state/savedAccounts': {},
+    '../../state/savedAccounts': {
+      setSavedAccountPassword: async () => undefined,
+      removeSavedAccountPassword: async () => undefined,
+      getSavedAccountPassword: async () => null,
+      resolveSavedCredentialsForBroker: async () => null,
+      useSavedAccounts: Object.assign(() => [], { getState: () => ({ upsertAccount: () => undefined }) }),
+    },
+    '../../state/savedLoginCredentials': {
+      clearSavedLoginPassword: async () => undefined,
+      saveSavedLoginCredentials: async () => undefined,
+    },
+    '../../utils/secureStorage': {
+      getSecureItemAsync: async () => null,
+      setSecureItemAsync: async () => undefined,
+    },
+    '../../api/brokerRouting': { toBrokerServiceRoot: (value: string) => value },
     './authRetryCountdown': { scheduleAuthRetryCountdown: () => assert.fail('entry must not start a retry countdown') },
     '../../utils/afterVisualFrame': {},
     './demoAccountPolicy': { resolveDemoAccountPolicy },

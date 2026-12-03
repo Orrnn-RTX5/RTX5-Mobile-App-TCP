@@ -196,6 +196,7 @@ function setup() {
     // The pre-built Login copy is a visual stand-in only: no copy exists here,
     // and selection, routing and the session must behave exactly the same.
     getAuthFlowState, showLoginAccountLaunchCover: () => false, hideLoginAccountLaunchCover: () => false,
+    TEMP_BT_USE_COVER: true, tempBtMark: () => {}, setTimeout: globalThis.setTimeout,
   };
 
   // Some handlers call the router by this other name.
@@ -323,7 +324,9 @@ for (const picker of ['retained', 'fallback', 'directory'] as const) {
     const close = handler('src/features/auth/GuestFlowHost.tsx', 'close', {
       // Fake helpers for it.
       dismissAuthFlow, committedNamespace: { current: null }, authorization: { current: null },
-      setPassword: () => {}, setConfirmation: () => {}, setInvestorPassword: () => {}, cancelBrokerSessionCommitAuthorization: () => {},
+      setIdentity: () => {}, setPassword: () => {}, setConfirmation: () => {}, setInvestorPassword: () => {},
+      userEditedIdentityRef: { current: false }, userEditedPasswordRef: { current: false },
+      cancelBrokerSessionCommitAuthorization: () => {},
 
       // Back must NOT log the user out. If logout is called, the test fails.
       captureActiveBrokerSession, logoutBrokerSession: () => assert.fail('Back must preserve the previously active account'),

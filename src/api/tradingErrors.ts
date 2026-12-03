@@ -112,6 +112,24 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   INSUFFICIENT_MARGIN: 'Insufficient margin. You do not have enough funds to open this position.',
   ORDER_REJECTED: 'The broker rejected the order. Check market status, volume, and SL/TP values, then try again.',
   INVALID_SL_TP: 'Invalid Stop Loss or Take Profit levels. Please check your price offsets.',
+  INVALID_STOPS: 'Invalid Stop Loss or Take Profit distance from the market price. Adjust your levels and try again.',
+  INVALID_SL: 'Invalid Stop Loss level. Check the price side and minimum stop distance, then try again.',
+  INVALID_TP: 'Invalid Take Profit level. Check the price side and minimum stop distance, then try again.',
+  INVALID_VOLUME: 'Invalid trade volume. Enter a lot size within the symbol limits and step size.',
+  VOLUME_TOO_SMALL: 'Trade volume is below the minimum allowed lot size for this symbol.',
+  VOLUME_TOO_LARGE: 'Trade volume exceeds the maximum allowed lot size for this symbol.',
+  INVALID_VOLUME_STEP: 'Trade volume must align with the symbol lot step increment.',
+  INVALID_PRICE: 'Invalid order price. Check the price precision and try again.',
+  INVALID_EXPIRY: 'Invalid order expiration time. Choose a valid future expiration and try again.',
+  INVALID_EXPIRY_TYPE: 'Unsupported expiration type for this order. Choose GTC, DAY, or a valid GTD date.',
+  UNSUPPORTED_EXECUTION_POLICY: 'The selected execution fill policy is not supported for this symbol.',
+  INVALID_ORDER: 'Invalid order type or order parameters. Review your order and try again.',
+  INVALID_CLOSE_VOLUME: 'The close volume exceeds the open position volume.',
+  NO_CHANGES: 'No changes were detected on the order or position.',
+  REQUOTE: 'The market price changed before execution. Please review the new quote and try again.',
+  PRICE_CHANGED: 'The market price moved while processing your order. Please try again.',
+  REQUEST_CANCELLED: 'The order request was cancelled before execution.',
+  REQUEST_TIMEOUT: 'The order request timed out on the trading server. Check your positions before trying again.',
 
   // 403
   BROKER_REQUIRED: 'Your broker session is incomplete. Please log in again.',
@@ -124,6 +142,19 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   INVESTOR_READ_ONLY: 'You are logged in with a read-only (investor) password. Trading is not allowed on this login.',
   ACCOUNT_UNAVAILABLE: 'Your trading account is temporarily unavailable. Please try again later or contact support.',
   TRADE_ROUTE_NOT_CONFIGURED: 'Trading is not configured for this broker account. Please contact your broker.',
+  EXECUTION_ROUTE_FENCED: 'Trading execution is currently restricted on this broker route. Please contact support.',
+  LP_ACTION_UNSUPPORTED: 'This trading action is not supported by the active liquidity venue.',
+  CLOSE_ONLY: 'This symbol is restricted to closing existing positions only.',
+  LONG_ONLY: 'Only Buy (long) orders are permitted for this symbol.',
+  SHORT_ONLY: 'Only Sell (short) orders are permitted for this symbol.',
+  SERVER_DISABLES_AT: 'Automated trading is disabled by the trading server.',
+  CLIENT_DISABLES_AT: 'Automated trading is disabled in client settings.',
+  ONLY_REAL_ACCOUNT: 'This trading action is only permitted on live trading accounts.',
+  ORDER_LIMIT_REACHED: 'Maximum pending order limit reached for this account.',
+  VOLUME_LIMIT_REACHED: 'Maximum allowed volume limit reached for this symbol or account.',
+  POSITION_LIMIT_REACHED: 'Maximum open position limit reached for this account.',
+  FIFO_CLOSE_REQUIRED: 'Positions on this account must be closed in first-in, first-out (FIFO) order.',
+  HEDGING_PROHIBITED: 'Opening an opposite (hedged) position is not permitted on this account.',
 
   // 404
   ORDER_COMMAND_NOT_FOUND: 'The order confirmation could not be found. Check your positions before trading again.',
@@ -133,12 +164,19 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   IDEMPOTENCY_KEY_REUSED: 'This trade request was already used for different order details. Please submit it again.',
   MARKET_CLOSED: 'The market is closed for this symbol. Try again when trading reopens.',
   STALE_QUOTE: 'The market price is stale. Wait for a fresh quote and try again.',
+  QUOTE_EXPIRED: 'The quoted price expired before execution. Request a fresh quote and try again.',
+  QUOTE_NOT_PRICED: 'No executable quote is currently priced for this symbol. Wait for a live price and try again.',
+  QUOTE_ALREADY_CONFIRMED: 'This quote request was already confirmed. Refresh and try again if needed.',
   POSITION_STATE_CHANGED: 'The position changed while your request was processed. Review it and try again.',
   POSITION_ALREADY_CLOSED: 'This position is already closed.',
+  CLOSE_ORDER_EXISTS: 'A closing order already exists for this position.',
   ORDER_ALREADY_PROCESSED: 'Order is no longer pending. The order list has been refreshed.',
   ORDER_STATE_CHANGED: 'The order changed while your request was processed. Review it and try again.',
   ORDER_EXPIRED: 'The order command expired before it was applied. Review the order list and try again.',
   ORDER_COMMAND_REJECTED: 'The trading server rejected the order command. Please try again.',
+  REJECT_CANCEL: 'The pending order cancellation was rejected by the trading server.',
+  REQUEST_LOCKED: 'The order request is locked for processing. Please wait a moment and try again.',
+  ORDER_FROZEN: 'The order or position is frozen near market execution. Wait for price movement and try again.',
   MARKET_SESSION_CHANGED: 'The market session changed while your request was processed. Please try again.',
   ACCOUNT_IDENTITY_CHANGED: 'Your trading account changed while the request was processed. Please log in again.',
   CLOSE_BY_UNSUPPORTED_FOR_ACCOUNT: 'Close By is not supported on this account type or venue. Close each position individually.',
@@ -155,6 +193,7 @@ const BROKER_ERROR_MESSAGES: Record<string, string> = {
   // 503
   NO_FRESH_QUOTE: 'No fresh market price is available yet. Wait for the next quote and try again.',
   SOURCE_MISMATCH: 'The broker price feed is temporarily unavailable. Please try again shortly.',
+  CONNECTION_LOST: 'Connection to the trading server was temporarily lost. Check your positions before trying again.',
   SERVICE_UNAVAILABLE: 'The trading service is temporarily unavailable. Please try again shortly.',
   DATABASE_UNAVAILABLE: 'The trading service is temporarily unavailable. Please try again shortly.',
   COMMAND_ROUTING_UNAVAILABLE: 'Order routing is temporarily unavailable. Please try again shortly.',
@@ -192,6 +231,103 @@ const CODE_TITLES: Record<string, string> = {
   IDEMPOTENCY_CONFLICT: 'Duplicate Request',
   CLOSE_BY_UNSUPPORTED_FOR_ACCOUNT: 'Close By Unsupported',
   CLOSE_BY_MULTIPLE_UNAVAILABLE: 'Multiple Close By Unavailable',
+  CLOSE_ONLY: 'Close Only',
+  LONG_ONLY: 'Buy Only',
+  SHORT_ONLY: 'Sell Only',
+  LP_ACTION_UNSUPPORTED: 'Action Unsupported',
+  EXECUTION_ROUTE_FENCED: 'Route Restricted',
+  QUOTE_EXPIRED: 'Quote Expired',
+};
+
+// Numeric protocol retcodes (10004..10046) mapped to canonical error keys.
+const NUMERIC_RETCODE_MAP: Record<string, string> = {
+  '10004': 'REQUOTE',
+  '10006': 'ORDER_REJECTED',
+  '10007': 'REQUEST_CANCELLED',
+  '10011': 'INTERNAL_ERROR',
+  '10012': 'REQUEST_TIMEOUT',
+  '10013': 'INVALID_INPUT',
+  '10014': 'INVALID_VOLUME',
+  '10015': 'INVALID_PRICE',
+  '10016': 'INVALID_STOPS',
+  '10017': 'TRADE_DISABLED',
+  '10018': 'MARKET_CLOSED',
+  '10019': 'INSUFFICIENT_MARGIN',
+  '10020': 'PRICE_CHANGED',
+  '10021': 'NO_FRESH_QUOTE',
+  '10022': 'INVALID_EXPIRY',
+  '10023': 'ORDER_STATE_CHANGED',
+  '10024': 'TOO_MANY_ORDERS',
+  '10025': 'NO_CHANGES',
+  '10026': 'SERVER_DISABLES_AT',
+  '10027': 'CLIENT_DISABLES_AT',
+  '10028': 'REQUEST_LOCKED',
+  '10029': 'ORDER_FROZEN',
+  '10030': 'UNSUPPORTED_EXECUTION_POLICY',
+  '10031': 'CONNECTION_LOST',
+  '10032': 'ONLY_REAL_ACCOUNT',
+  '10033': 'ORDER_LIMIT_REACHED',
+  '10034': 'VOLUME_LIMIT_REACHED',
+  '10035': 'INVALID_ORDER',
+  '10036': 'POSITION_ALREADY_CLOSED',
+  '10037': 'ORDER_REJECTED',
+  '10038': 'INVALID_CLOSE_VOLUME',
+  '10039': 'CLOSE_ORDER_EXISTS',
+  '10040': 'POSITION_LIMIT_REACHED',
+  '10041': 'REJECT_CANCEL',
+  '10042': 'LONG_ONLY',
+  '10043': 'SHORT_ONLY',
+  '10044': 'CLOSE_ONLY',
+  '10045': 'FIFO_CLOSE_REQUIRED',
+  '10046': 'HEDGING_PROHIBITED',
+};
+
+// Wire protocol suffix aliases after stripping `TRADE_RETCODE_`, `RETCODE_`, or `MT_RET_*`.
+const PROTOCOL_CODE_ALIASES: Record<string, string> = {
+  REJECT: 'ORDER_REJECTED',
+  CANCEL: 'REQUEST_CANCELLED',
+  ERROR: 'INTERNAL_ERROR',
+  TIMEOUT: 'REQUEST_TIMEOUT',
+  INVALID: 'INVALID_INPUT',
+  NO_MONEY: 'INSUFFICIENT_MARGIN',
+  PRICE_OFF: 'NO_FRESH_QUOTE',
+  INVALID_EXPIRATION: 'INVALID_EXPIRY',
+  ORDER_CHANGED: 'ORDER_STATE_CHANGED',
+  TOO_MANY_REQUESTS: 'TOO_MANY_ORDERS',
+  TOO_MANY: 'TOO_MANY_ORDERS',
+  LOCKED: 'REQUEST_LOCKED',
+  FROZEN: 'ORDER_FROZEN',
+  INVALID_FILL: 'UNSUPPORTED_EXECUTION_POLICY',
+  CONNECTION: 'CONNECTION_LOST',
+  ONLY_REAL: 'ONLY_REAL_ACCOUNT',
+  LIMIT_ORDERS: 'ORDER_LIMIT_REACHED',
+  LIMIT_VOLUME: 'VOLUME_LIMIT_REACHED',
+  POSITION_CLOSED: 'POSITION_ALREADY_CLOSED',
+  CLOSE_ORDER_EXIST: 'CLOSE_ORDER_EXISTS',
+  LIMIT_POSITIONS: 'POSITION_LIMIT_REACHED',
+  FIFO_CLOSE: 'FIFO_CLOSE_REQUIRED',
+  HEDGE_PROHIBITED: 'HEDGING_PROHIBITED',
+  DISABLED: 'TRADE_DISABLED',
+};
+
+const normalizeGatewayErrorCode = (rawCode: string): string => {
+  const upper = rawCode.trim().toUpperCase();
+  if (!upper) return upper;
+  if (NUMERIC_RETCODE_MAP[upper]) {
+    return NUMERIC_RETCODE_MAP[upper];
+  }
+  if (BROKER_ERROR_MESSAGES[upper]) {
+    return upper;
+  }
+
+  const stripped = upper.replace(/^(?:TRADE_RETCODE_|RETCODE_|MT_RET_REQUEST_|MT_RET_TRADE_|MT_RET_)/, '');
+  if (stripped !== upper) {
+    if (NUMERIC_RETCODE_MAP[stripped]) return NUMERIC_RETCODE_MAP[stripped];
+    if (BROKER_ERROR_MESSAGES[stripped]) return stripped;
+    if (PROTOCOL_CODE_ALIASES[stripped]) return PROTOCOL_CODE_ALIASES[stripped];
+  }
+
+  return PROTOCOL_CODE_ALIASES[upper] ?? upper;
 };
 
 // Gateway error codes that indicate the user's authentication/account session is invalid or expired.
@@ -238,7 +374,14 @@ const extractDataMessage = (data: unknown): string | null => {
   );
 };
 
-// Extract and uppercase the canonical error code from `{ error, code, error_code, errorCode }`.
+// Extract and normalize the canonical error code from `{ error, code, error_code, errorCode, retcode }`.
+const cleanCodeCandidate = (value: unknown): string | null => {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return String(value);
+  }
+  return cleanMessage(value);
+};
+
 const extractDataCode = (data: unknown): string | null => {
   if (!data || typeof data !== 'object') {
     return null;
@@ -248,15 +391,17 @@ const extractDataCode = (data: unknown): string | null => {
 
   // Gateway error envelopes use `{ error: "ERROR_CODE", message: "..." }`.
   // Treat that canonical string as the code before checking legacy aliases.
-  const canonicalError = cleanMessage(record.error);
+  const canonicalError = cleanCodeCandidate(record.error);
   const directCode =
     canonicalError ||
-    cleanMessage(record.code) ||
-    cleanMessage(record.error_code) ||
-    cleanMessage(record.errorCode);
+    cleanCodeCandidate(record.code) ||
+    cleanCodeCandidate(record.error_code) ||
+    cleanCodeCandidate(record.errorCode) ||
+    cleanCodeCandidate(record.retcode) ||
+    cleanCodeCandidate(record.ret_code);
 
   if (directCode) {
-    return directCode.toUpperCase();
+    return normalizeGatewayErrorCode(directCode);
   }
 
   return extractDataCode(record.error) || extractDataCode(record.data);

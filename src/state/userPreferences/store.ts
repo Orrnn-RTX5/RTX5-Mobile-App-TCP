@@ -1616,11 +1616,12 @@ subscribeActiveBrokerSession((event) => {
     return;
   }
   const current = useUserPreferences.getState();
+  const currentCreds = current.accountDetails?.credentials;
   if (
     current.isLoggedIn &&
-    (current.accessToken !== capture.credentials.accessToken ||
-      current.refreshToken !== capture.credentials.refreshToken ||
-      current.tokenExpiresAt !== capture.credentials.expiresAt)
+    (currentCreds?.accessToken !== capture.credentials.accessToken ||
+      currentCreds?.refreshToken !== capture.credentials.refreshToken ||
+      currentCreds?.expiresAt !== capture.credentials.expiresAt)
   ) {
     current.updateTokens(
       capture.credentials.accessToken,

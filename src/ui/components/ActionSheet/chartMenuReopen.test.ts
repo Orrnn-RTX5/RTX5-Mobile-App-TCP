@@ -100,6 +100,14 @@ function createSheet(entryMotion: 'instant' | 'mt5Slide') {
     prevVisibleRef: ref(true),
     closeAnimationRunningRef: ref(false),
     openedAtRef: ref(1),
+    retainedAdoptionWatchdogRef: ref<ReturnType<typeof setTimeout> | null>(null),
+    Platform: { OS: 'android' },
+    setTimeout: (fn: () => void, ms: number) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref?.();
+      return timer;
+    },
+    clearTimeout,
     overlayLayerRef: ref({ setNativeProps: (props: object) => Object.assign(overlay, props) }),
     sheetBodyRef: ref({ setNativeProps: (props: object) => Object.assign(body, props) }),
     searchInputRef: ref({ blur() {} }),
@@ -115,6 +123,8 @@ function createSheet(entryMotion: 'instant' | 'mt5Slide') {
     resolveMt5EntryTranslateY: () => 400,
     setVisibilityBarrierNow: (visible: boolean) => { barrier = visible; },
     cancelRetainedActionSheetPreview() {},
+    clearStandardExitFailsafeTimer() {},
+    clearRetainedAdoptionWatchdog() {},
     refreshHiddenConfig() {},
     refreshMt5ConfigSwapGuard() {},
     writeMt5ActionSheetValuesOnUI() {},

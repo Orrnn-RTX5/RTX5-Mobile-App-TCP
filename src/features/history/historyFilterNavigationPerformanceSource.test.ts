@@ -85,7 +85,7 @@ test('History filter backs on touch-down via hosted hide (no stack pop lag)', ()
 
   assert.match(
     rootSource,
-    /const historyFilterScreenOptions = \{[\s\S]*headerShown: false,[\s\S]*animation: 'none',[\s\S]*presentation: 'containedTransparentModal',[\s\S]*gestureEnabled: false,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},[\s\S]*\} as const;/,
+    /const historyFilterScreenOptions = useMemo\(\(\) => \(\{[\s\S]*headerShown: false,[\s\S]*animation: isIosNativeStack \? \('ios_from_right' as const\) : \('none' as const\),[\s\S]*presentation: isIosNativeStack \? \('card' as const\) : \('containedTransparentModal' as const\),[\s\S]*gestureEnabled: isIosNativeStack,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},[\s\S]*\} as const\)/,
   );
 
   assert.match(

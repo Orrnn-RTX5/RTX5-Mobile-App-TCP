@@ -231,7 +231,8 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.doesNotMatch(source, /useLayoutEffect/);
   assert.match(source, /Animated\.parallel\(\[/);
   assert.match(source, /toValue: DRAWER_CLOSED_TRANSLATE_X,[\s\S]*duration: DRAWER_CLOSE_ANIMATION_MS,[\s\S]*useNativeDriver: true/);
-  assert.match(source, /const animationGeneration = drawerAnimationGenerationRef\.current \+ 1;[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current[\s\S]*\|\| !finished[\s\S]*\|\| animatedVisibleRef\.current[\s\S]*afterClose\?\.\(\);[\s\S]*return;/);
+  assert.match(source, /const animationGeneration = drawerAnimationGenerationRef\.current \+ 1;[\s\S]*animationGeneration !== drawerAnimationGenerationRef\.current[\s\S]*\|\| animatedVisibleRef\.current[\s\S]*afterClose\?\.\(\);[\s\S]*return;/);
+  assert.match(source, /if \(!finished\) \{\s*slideAnim\.setValue\(DRAWER_CLOSED_TRANSLATE_X\);\s*overlayAnim\.setValue\(0\);\s*\}/);
   assert.match(source, /Easing\.out\(Easing\.cubic\)/);
   assert.doesNotMatch(source, /const \[keepDrawerMounted, setKeepDrawerMounted\]/);
   assert.doesNotMatch(source, /const shouldRenderDrawer = visible \|\| keepDrawerMounted/);
@@ -247,15 +248,17 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /if \(!animatedVisibleRef\.current\) return false;\s*handleClose\(\);/);
   assert.match(source, /handleClose\(\);\s*return true;/);
   assert.match(source, /pointerEvents="box-none"[\s\S]*style=\{\[[\s\S]*ds\.overlay/);
-  const overlaySurfaceStart = source.indexOf('{/* Overlay */}');
+  const overlayCommentStart = source.indexOf('{/* Overlay');
+  const overlaySurfaceStart = source.indexOf('<Animated.View', overlayCommentStart);
   const drawerSurfaceStart = source.indexOf('{/* Drawer */}', overlaySurfaceStart);
   const drawerSurfaceEnd = source.indexOf('{/*', drawerSurfaceStart + '{/* Drawer */}'.length);
+  assert.notEqual(overlayCommentStart, -1);
   assert.notEqual(overlaySurfaceStart, -1);
   assert.notEqual(drawerSurfaceStart, -1);
   assert.notEqual(drawerSurfaceEnd, -1);
   const overlaySurfaceSource = source.slice(overlaySurfaceStart, drawerSurfaceStart);
   const drawerSurfaceSource = source.slice(drawerSurfaceStart, drawerSurfaceEnd);
-  assert.match(overlaySurfaceSource, /renderToHardwareTextureAndroid/);
+  assert.doesNotMatch(overlaySurfaceSource, /renderToHardwareTextureAndroid/);
   assert.match(overlaySurfaceSource, /needsOffscreenAlphaCompositing/);
   assert.doesNotMatch(
     drawerSurfaceSource,
@@ -361,7 +364,9 @@ test('trade route keeps its structural body mounted while deferring live work', 
   assert.match(source, /clearInterval\(refreshIntervalId\)/);
   assert.match(source, /const positionRowsActive = tradeLiveActive/);
   assert.match(source, /<TradeSummaryHeader[\s\S]*active=\{tradeLiveActive\}/);
-  assert.match(source, /const rowActive = positionRowsActive && \([\s\S]*viewablePositionIds\.has\(String\(item\.id\)\)/);
+  assert.match(source, /function createTradeRowVisibilityStore\(\): TradeRowVisibilityStore/);
+  assert.match(source, /visibilityStore\.isRowVisible\(rowId\)/);
+  assert.match(source, /const rowActive = positionRowsActive && \(index < TRADE_INITIAL_POSITION_RENDER_COUNT \|\| isVisible\);/);
   assert.match(source, /<TradePositionRow[\s\S]*active=\{rowActive\}/);
   assert.doesNotMatch(source, /if \(isScreenFocused && resolvedLogin\) \{\s*fetchPositions\(\);/);
 });
@@ -573,7 +578,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.doesNotMatch(tabsLayoutSource, /SidebarRouteTransitionOverlay/);
   assert.doesNotMatch(tabsLayoutSource, /const sidebarDetailTabPaths = new Set\(\[/);
   assert.doesNotMatch(tabsLayoutSource, /isSidebarDetailTab/);
-  assert.match(tabsLayoutSource, /import \{\s*hideSidebarDestination,\s*sidebarDestinationController,\s*\} from '\.\.\/\.\.\/src\/ui\/components\/sidebarDestinationHostController'/);
+  assert.match(tabsLayoutSource, /import \{[\s\S]*?hideSidebarDestination,[\s\S]*?sidebarDestinationController,[\s\S]*?\} from '\.\.\/\.\.\/src\/ui\/components\/sidebarDestinationHostController'/);
   assert.match(tabsLayoutSource, /import \{ FastTabs as Tabs \} from '\.\.\/\.\.\/src\/ui\/navigation\/FastTabNavigator'/);
   assert.match(tabsLayoutSource, /import \{[\s\S]*scheduleFastTabNavigation,[\s\S]*showFastTabVisual,[\s\S]*\} from '\.\.\/\.\.\/src\/ui\/navigation\/fastTabVisualController'/);
   assert.match(tabsLayoutSource, /registerSidebarTabNavigationHandler\(\(path: SidebarMountedTabPath\) => \{/);

@@ -1435,7 +1435,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     previewFooterText: {
       flexShrink: 1,
       color: isDark ? '#94A3B8' : '#64748B',
-      fontSize: 10.5,
+      fontSize: FONT_SIZE.xs,
       lineHeight: 14,
       fontWeight: FONT_WEIGHT.regular,
       fontVariant: ['tabular-nums'],

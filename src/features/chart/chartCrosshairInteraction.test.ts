@@ -65,18 +65,25 @@ test('restoring temporary touch ownership cannot unlock an active Cross cursor',
 // The app's own finger handlers (down, move, up, and the pinch clean-up) must step aside when
 // Cross is active, but without blocking the touch event, so the cursor still gets it.
 test('Cross bypasses the owned pan, axis and pinch-recovery handlers without cancelling cursor input', () => {
+  const drawingGuardBody = extractFunctionBody(html, 'isDrawingToolInteractionActive');
+  assert.match(
+    drawingGuardBody,
+    /if\s*\(\s*isCrosshairInteractionActive\(\)\s*\)\s*return\s+true\s*;/,
+    'isDrawingToolInteractionActive must treat active Cross cursor as an owned interaction',
+  );
+
   for (const name of ['onPointerDown', 'onPointerMove', 'onPointerUp', 'settlePinchPriceScale']) {
     // Some handlers are written as "var name = function(...)"; rewrite that to the normal function
     // form so the cut-out helper can find them.
     const body = extractFunctionBody(html.replace(`var ${name} = function(`, `function ${name}(`), name);
 
-    // The handler must check for Cross and return early.
-    const guard = body.indexOf('if (isCrosshairInteractionActive())');
+    // The handler must check for Cross (via isDrawingToolInteractionActive) and return early.
+    const guard = body.indexOf('if (isDrawingToolInteractionActive())');
     assert.ok(guard >= 0, `${name} must respect Cross ownership`);
     const returnAt = body.indexOf('return;', guard);
     assert.ok(returnAt >= 0);
 
-    // Between the check and the return there must be no call that stops or swallows the event.
-    assert.doesNotMatch(body.slice(guard, returnAt), /stopChartEvent|preventDefault|stopPropagation/);
+    // Before and between the check and the return there must be no call that stops or swallows the event.
+    assert.doesNotMatch(body.slice(0, returnAt), /stopChartEvent|preventDefault|stopPropagation/);
   }
 });

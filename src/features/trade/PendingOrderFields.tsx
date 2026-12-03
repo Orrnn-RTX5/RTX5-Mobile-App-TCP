@@ -432,7 +432,7 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
             style={{
               color: active ? accentColor : textSub,
               fontWeight: active ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
-              fontSize: 11,
+              fontSize: FONT_SIZE.xs,
               lineHeight: 14,
             }}
           >

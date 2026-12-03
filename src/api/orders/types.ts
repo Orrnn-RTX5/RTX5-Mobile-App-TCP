@@ -26,6 +26,7 @@
  */
 // TradeSide is the direction of a trade: "buy" or "sell".
 import type { TradeSide } from '../../domain/tradeSide';
+import type { SymbolExecutionMode } from '../instrumentMeta';
 
 // -------------------------------------------------------------------------------------------------
 // 1. AccountOrder - one row of the order history (account endpoint)
@@ -214,6 +215,15 @@ export interface PlaceOrderPayload {
 
   // Trailing step: how far the price must move before the Stop Loss is moved again.
   trailing_step?: number;
+
+  // Optional reference execution price for Instant Execution fast-lane requests.
+  price?: number | string;
+
+  // Optional maximum price deviation in points (0..10000) for Instant Execution fast-lane requests.
+  deviation?: number;
+
+  // Optional normalized symbol execution mode from instrument metadata.
+  executionMode?: SymbolExecutionMode;
 
   // The robot (EA) number. Old input only.
   /** @deprecated Local legacy input only. It is never sent to the strict trader gateway. */

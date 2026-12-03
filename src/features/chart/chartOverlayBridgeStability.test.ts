@@ -184,7 +184,7 @@ test('overlay bridge: overlays reapply after chart init and CHART_READY', () => 
 
 // A message to the WebView can be lost. Two safety nets repair that: the WebView regularly
 // compares the number of drawn price lines with what it should have, and the app re-sends the
-// overlays every 5 seconds.
+// overlays every 30 seconds.
 test('overlay bridge: overlay resync timer repairs missed injection', () => {
   const body = extractFunctionBody(source, 'startOverlayResync');
 
@@ -193,7 +193,7 @@ test('overlay bridge: overlay resync timer repairs missed injection', () => {
   assertSourceContains(body, /applyOverlayPayload\(_overlayPayload\)/, 'resync must recreate missing overlays');
   assertSourceContains(
     source,
-    /const resyncInterval = setInterval\(\(\) => \{[\s\S]*setChartOverlays\(\s*\$\{JSON\.stringify\(payload\)\},\s*\$\{JSON\.stringify\(chartDataContextSig\)\}\s*\)[\s\S]*\}, 5000\)/,
+    /const startResyncInterval = [\s\S]*return setInterval\(\(\) => \{[\s\S]*setChartOverlays\(\s*\$\{JSON\.stringify\(payload\)\},\s*\$\{JSON\.stringify\(chartDataContextSig\)\}\s*\)[\s\S]*\}, 30000\);[\s\S]*const resyncInterval = startResyncInterval\(latestPayload\);/,
     'native overlay bridge must periodically re-push overlays on the geometry path',
   );
 });
@@ -296,8 +296,10 @@ test('overlay bridge: dragged open-position SL/TP commits through the shared exa
   const sharedCommitSource = nativeSource.slice(sharedCommitStart, sharedCommitEnd);
   const commitSource = nativeSource.slice(commitStart, commitEnd);
   const handlerSource = nativeSource.slice(commitEnd, handlerEnd);
-  const dragPreviewStart = nativeSource.indexOf('const basePriceLines = Object.keys(chartPositionStopDragPreviews)');
+  const dragPreviewStart = nativeSource.indexOf('const previewDragKeys = Object.keys(chartPositionStopDragPreviews)');
   const dragPreviewEnd = nativeSource.indexOf('if (chartTradePreviewLines.length === 0)', dragPreviewStart);
+  assert.notEqual(dragPreviewStart, -1, 'dragPreviewStart boundary must exist');
+  assert.notEqual(dragPreviewEnd, -1, 'dragPreviewEnd boundary must exist');
   const dragPreviewSource = nativeSource.slice(dragPreviewStart, dragPreviewEnd);
 
   // The handler reads the position and the line from the drag key, and saves only on release.
@@ -346,7 +348,7 @@ test('overlay bridge: dragged open-position SL/TP commits through the shared exa
   // confirms the change.
   assertSourceContains(
     commitSource,
-    /commitChartPositionStopLevels\(\s*position\.id,\s*requestedSl,\s*requestedTp,\s*\(\) => clearChartPositionStopDragPreview\(dragKey, nextPrice\),\s*\)/,
+    /commitChartPositionStopLevels\(\s*position\.id,\s*requestedSl,\s*requestedTp,\s*\(\) => \{\s*clearChartPositionStopDragPreview\(dragKey, nextPrice\);\s*revertChartPositionStopOverlayInWebView\(dragKey\);\s*\},?\s*\)/,
     'drag release must hand the requested SL/TP values to the shared committer and retain the live draft until reconciliation settles',
   );
 

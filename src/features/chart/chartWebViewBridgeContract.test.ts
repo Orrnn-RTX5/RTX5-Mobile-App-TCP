@@ -79,6 +79,7 @@ const areaChartHistoryExpansionSource = readProjectSource('src/features/chart/us
 const customCandleOpacitySource = readProjectSource('src/domain/candles/rendering/customCandleOpacity.ts');
 const customCandlestickSeriesSource = readProjectSource('src/domain/candles/rendering/customCandlestickSeries.ts');
 const customCandlestickSeriesWebViewSource = readProjectSource('src/domain/candles/rendering/customCandlestickSeriesWebView.ts');
+const customVolumeSeriesWebViewSource = readProjectSource('src/domain/candles/rendering/customVolumeSeriesWebView.ts');
 const chartTapRadialMenuSource = readProjectSource('src/features/chart/components/ChartTapRadialMenu.tsx');
 const chartWindowsLayoutSource = readProjectSource('src/features/chart/components/ChartWindowsLayout.tsx');
 const liveCandlesHookSource = readProjectSource('src/domain/candles/hooks/useLiveCandles.ts');
@@ -169,7 +170,7 @@ test('webview bridge: ChartScreen initializes chart only after WebView READY ena
   );
 
   assertSourceContains(source, /msg\.type === 'READY'[\s\S]*resetChartBridgeState\(\)[\s\S]*setWebViewReady\(true\)/, 'READY must reset bridge state and enable WebView');
-  assertSourceContains(source, /const sendInit = useCallback[\s\S]*if \(!webViewRef\.current \|\| !webViewReady\) return/, 'sendInit must wait for WebView readiness');
+  assertSourceContains(source, /const sendInit = useCallback[\s\S]*if \(!webViewRef\.current \|\| \(!webViewReady && !webViewReadyRef\.current\)\) return/, 'sendInit must wait for WebView readiness');
   assertSourceContains(source, /useEffect\(\(\) => \{[\s\S]*sendInit\(\);[\s\S]*\}, \[readRenderableCanonicalCandles, sanitizedCandles, sendInit\]\)/, 'sanitized candle or closed-session boundary arrival must trigger init after READY');
 });
 
@@ -200,13 +201,13 @@ test('webview bridge: candles arriving before READY are retained and sent after 
 test('webview bridge: confirmed closed charts use one session-clamped canonical reader everywhere', () => {
   assert.equal(
     (source.match(/liveCandlesEngine\.getCandles\(chartSymbol, chartTimeframe\)/g) ?? []).length,
-    1,
-    'the raw engine series must be read only inside the centralized renderable-candle reader',
+    2,
+    'the raw engine series must be read only inside the centralized renderable-candle reader and canonical history provenance check',
   );
 
   assertSourceContains(
     source,
-    /const readRenderableCanonicalCandles = useCallback\(\(\) => \{[\s\S]*const canonicalCandles = liveCandlesEngine\.getCandles\(chartSymbol, chartTimeframe\)[\s\S]*if \(!shouldApplyClosedCandlePolicy \|\| canonicalCandles\.length === 0\)[\s\S]*sanitizeCandlesForChart\(canonicalCandles, \{[\s\S]*pruneSyntheticFlatLiveTail: true,[\s\S]*closedMarketSessionClose: closedCandlePolicySessionClose/,
+    /const readRenderableCanonicalCandles = useCallback\(\(\) => \{[\s\S]*const canonicalCandles = liveCandlesEngine\.getCandles\(chartSymbol, chartTimeframe\)[\s\S]*if \(canonicalCandles\.length === 0\) \{[\s\S]*return sanitizedBackendCandles;[\s\S]*if \(!shouldApplyClosedCandlePolicy\) \{[\s\S]*return canonicalCandles;[\s\S]*sanitizeCandlesForChart\(canonicalCandles, \{[\s\S]*pruneSyntheticFlatLiveTail: true,[\s\S]*closedMarketSessionClose: closedCandlePolicySessionClose/,
     'the centralized reader must clamp confirmed closed/reopening series only',
   );
 
@@ -616,7 +617,7 @@ test('webview bridge: zero-size WebView init is deferred and retried from rAF an
   const initBody = extractFunctionBody(chartWebViewHtmlSource, 'initChart');
   const doInitBody = extractFunctionBody(chartWebViewHtmlSource, '_doInitChart');
 
-  assertSourceContains(initBody, /requestAnimationFrame\(function\(\)/, 'initChart must wait for layout frame before measuring');
+  assertSourceContains(initBody, /requestAnimationFrame\(runDeferredInitChart\)/, 'initChart must wait for layout frame before measuring');
   assertSourceContains(doInitBody, /_pendingInit = \{[\s\S]*opts:[\s\S]*chartType:[\s\S]*data:/, 'zero-size init must preserve pending payload');
   assertSourceContains(doInitBody, /_pendingInit = \{[\s\S]*initSignature: resolvedInitSignature,[\s\S]*configSig: resolvedConfigSig/, 'zero-size init must preserve host init signatures');
   assertSourceContains(chartWebViewHtmlSource, /new ResizeObserver\(function\(entries\)[\s\S]*if \(_pendingInit\)[\s\S]*_doInitChart\(/, 'ResizeObserver must replay pending init');
@@ -957,13 +958,13 @@ test('webview bridge: live price commands and queued ticks reject stale chart co
 test('webview bridge: the market price line uses the exact Bid projected into the accepted candle', () => {
   assertSourceContains(
     source,
-    /const exactQuote = readExactChartQuoteForScope\([\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*const projection = projectChartLiveTickCandles\([\s\S]*const canonicalLastCandle = renderableCandles\[renderableCandles\.length - 1\][\s\S]*const lastCandle = mappedRenkoData[\s\S]*canonicalLastCandle[\s\S]*const exactBidLine = exactQuote \? canonicalLastCandle\.close : null;[\s\S]*livePrice: exactBidLine/,
+    /const exactQuote = readExactChartQuoteForScope\([\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*const projection = projectChartLiveTickCandles\([\s\S]*const canonicalLastCandle = renderableCandles\[renderableCandles\.length - 1\][\s\S]*const lastCandle = mappedRenkoData[\s\S]*canonicalLastCandle[\s\S]*const exactBidLine = exactQuote[\s\S]*projection\.usedAccumulator \? canonicalLastCandle\.close : exactQuote\.bid[\s\S]*livePrice: exactBidLine/,
     'live paint must first project the exact backend Bid into the source candle, then keep the forming Renko close and marker on that price',
   );
 
   assertSourceContains(
     source,
-    /const replacementProjection = projectChartLiveTickCandles\([\s\S]*const replacementLastCandle = renderableCandles\[renderableCandles\.length - 1\] \?\? null[\s\S]*const replacementLivePrice =[\s\S]*replacementExactQuote && replacementLastCandle[\s\S]*\? replacementLastCandle\.close[\s\S]*: null/,
+    /const replacementProjection = projectChartLiveTickCandles\([\s\S]*const replacementLastCandle = renderableCandles\[renderableCandles\.length - 1\] \?\? null[\s\S]*const replacementLivePrice =[\s\S]*replacementExactQuote[\s\S]*replacementProjection\.usedAccumulator[\s\S]*replacementLastCandle\.close[\s\S]*replacementExactQuote\.bid/,
     'cold replacement replay must use the same projected candle close or no line',
   );
 
@@ -989,7 +990,7 @@ test('webview bridge: toggling the live-price filter replays or clears a closed 
 
   assertSourceContains(
     source,
-    /const replacementLivePrice =\s*chartDisplay\.showLivePriceLine && replacementExactQuote && replacementLastCandle[\s\S]*\? replacementLastCandle\.close\s*: null/,
+    /const replacementLivePrice =\s*chartDisplay\.showLivePriceLine && replacementLastCandle\s*\? \(replacementExactQuote\s*\? \(replacementProjection\.usedAccumulator\s*\? replacementLastCandle\.close\s*: replacementExactQuote\.bid\)/,
     'filter-off must clear the line while filter-on restores the projected exact-Bid candle value',
   );
 });
@@ -1082,22 +1083,29 @@ test('closed-market chart intent warms a deeper exact history window without bro
 // horizontal price line, no right-side value badge), using custom columns/spikes rendering and
 // instant toggle updates via `setChartVolumeConfig`.
 test('webview bridge: chart volume renders behind price series in bottom 13% without a visible volume axis or badge', () => {
-  const ensureVolumeBody = extractFunctionBody(chartWebViewHtmlSource, 'ensureVolumeSeries');
+  const doInitBody = extractFunctionBody(chartWebViewHtmlSource, '_doInitChart');
   const mapVolumeBody = extractFunctionBody(chartWebViewHtmlSource, 'mapVolumeSeriesData');
   const syncVolumeBody = extractFunctionBody(chartWebViewHtmlSource, 'syncVolumeSeriesPresentation');
+  const resolveMarginsBody = extractFunctionBody(chartWebViewHtmlSource, 'resolvePrimaryPriceScaleMargins');
   const setConfigBody = extractFunctionBody(chartWebViewHtmlSource, 'setChartVolumeConfig');
 
   // Custom volume series uses the empty overlay price scale constrained to bottom 13% with no labels/lines.
   assertSourceContains(
-    ensureVolumeBody,
-    /addRTX5CustomVolumeSeries\(chart,[\s\S]*priceScaleId: ''[\s\S]*scaleMargins: \{ top: 0\.87, bottom: 0 \}[\s\S]*visible: false,[\s\S]*ticksVisible: false,[\s\S]*borderVisible: false/,
+    doInitBody,
+    /volumeSeries = window\.addRTX5CustomVolumeSeries\(chart, \{[\s\S]*visible: shouldUseVolumeSeries\(\)/,
+    'chart volume series must be created via the shared custom volume helper before the main series',
+  );
+
+  assertSourceContains(
+    customVolumeSeriesWebViewSource,
+    /window\.addRTX5CustomVolumeSeries = function \(chart, options\)[\s\S]*priceScaleId: ''[\s\S]*visible: false,[\s\S]*ticksVisible: false,[\s\S]*borderVisible: false,[\s\S]*entireTextOnly: false,[\s\S]*scaleMargins: \{ top: 0\.87, bottom: 0 \}/,
     'chart volume series must live on a hidden overlay scale inside the bottom 13%',
   );
 
   // Volume bars read display volume (tick/real) and contrast-safe colors, skipping zero/invalid values.
   assertSourceContains(
     mapVolumeBody,
-    /makeVolumeBarPoint\(rawList\[i\]\)/,
+    /makeVolumeBarPoint\(data\[i\]\)/,
     'chart volume mapping must build each point from the candle display volume',
   );
 
@@ -1110,15 +1118,31 @@ test('webview bridge: chart volume renders behind price series in bottom 13% wit
 
   assertSourceContains(
     syncVolumeBody,
-    /shouldShowChartVolume[\s\S]*scaleMargins: showVol[\s\S]*top: 0\.05, bottom: 0\.28/,
-    'visible chart volume must reserve bottom 28% margin on the main price scale so candles stay above volume bars',
+    /shouldUseVolumeSeries\(\)[\s\S]*scaleMargins: \{ top: 0\.87, bottom: 0 \}[\s\S]*setPrimaryPriceScaleMargins\(visible\)/,
+    'visible chart volume must preserve the bottom 13% overlay scale and reserve bottom margin on the main price scale',
   );
 
-  // No old fake move-bars horizontal price line or right-side value badge.
+  assertSourceContains(
+    resolveMarginsBody,
+    /top: hasLowerPane \? 0\.16 : 0\.14,[\s\S]*bottom: hasLowerPane \? 0\.24 : 0\.12/,
+    'visible chart volume must reserve bottom margin on the main price scale so candles stay above volume bars',
+  );
+
+  // No old fake move-bars horizontal price line or right-side value badge (cleanup stubs only remove stale nodes).
   assert.doesNotMatch(
     chartWebViewHtmlSource,
-    /rtx5-move-overlay-badge|renderMoveDirectionOverlayBadge|moveDirectionPriceLine/,
-    'chart volume must not render a horizontal volume price line or right-side value badge',
+    /rtx5-move-overlay-badge/,
+    'chart volume must not render a right-side move-overlay value badge',
+  );
+  assertSourceContains(
+    extractFunctionBody(chartWebViewHtmlSource, 'ensureMoveDirectionPriceLine'),
+    /moveDirectionPriceLine = null;/,
+    'move-direction price line helper must stay disabled',
+  );
+  assertSourceContains(
+    extractFunctionBody(chartWebViewHtmlSource, 'renderMoveDirectionOverlayBadge'),
+    /delete _overlayDomNodesByKey\['move-badge'\]/,
+    'move-direction badge helper must only remove stale legacy nodes',
   );
 });
 
@@ -1155,7 +1179,7 @@ test('webview bridge: split trade labels retain separate side and live PnL field
 
   assertSourceContains(
     refreshBody,
-    /label\.style\.color = item\.labelSideColor \|\| item\.color[\s\S]*label\.style\.fontSize = isPendingEntryLabel \? '11px' : hasSplitTradeLabel \? '11\.5px' : '11\.5px'[\s\S]*label\.style\.fontWeight = '500'/,
+    /label\.style\.color =[\s\S]*\(item\.labelSideColor \|\| item\.color\)[\s\S]*label\.style\.fontSize = isPendingEntryLabel \? '11px' : hasSplitTradeLabel \? '11\.5px' : '11\.5px'[\s\S]*label\.style\.fontWeight = '500'/,
     'pending and split trade labels use clean 11.5px medium-weight typography matching the right price axis',
   );
 });
@@ -1277,7 +1301,7 @@ test('webview bridge: open-position trade labels stay in one vertical column whi
 
   assertSourceContains(
     repositionBody,
-    /anchoredLabelRecords\.sort\(function\(left, right\) \{ return left\.y - right\.y \|\| String\(left\.id \|\| ''\)\.localeCompare\(String\(right\.id \|\| ''\)\); \}\)[\s\S]*resolveAnchoredOverlayLabelTops\(anchoredLabelRecords\)[\s\S]*record\.node\.style\.top = labelTop[\s\S]*var rowY = record\.y[\s\S]*record\.lineNode\.style\.top = rowY[\s\S]*record\.boxNode\.style\.top = Math\.round\(rowY - OVERLAY_POSITION_BOX_HEIGHT \/ 2\)/,
+    /anchoredLabelRecords\.sort\(function\(left, right\) \{[\s\S]*?left\.y - right\.y[\s\S]*?\}\)[\s\S]*resolveAnchoredOverlayLabelTops\(anchoredLabelRecords\)[\s\S]*record\.node\.style\.top = labelTop[\s\S]*var rowY = record\.y[\s\S]*record\.lineNode\.style\.top = rowY[\s\S]*record\.boxNode\.style\.top = Math\.round\(rowY - OVERLAY_POSITION_BOX_HEIGHT \/ 2\)/,
     'pan and zoom must retain the exact entry line and price box while controls use their collision layout',
   );
 
@@ -1710,8 +1734,8 @@ test('webview bridge: setLivePriceLine hides native market badges and paints one
   assertSourceContains(badgeFormatterBody, /return formatChartBrokerPrice\(price\)/, 'custom market price badges must use broker display precision');
   assertSourceContains(
     extractFunctionBody(chartWebViewHtmlSource, 'formatChartBrokerPrice'),
-    /isFinite\(price\) \? price\.toFixed\(2\) : '--'/,
-    'broker display precision must consistently show two decimals and invalid prices must remain unavailable',
+    /isFinite\(price\) \? price\.toFixed\(Math\.max\(0, Math\.min\(10, lastDisplayDecimals\)\)\) : '--'/,
+    'broker display precision must honor configured decimals and invalid prices must remain unavailable',
   );
 
   // The badge price row sits at the real price with the countdown below; it is drawn white on
@@ -1749,7 +1773,7 @@ test('webview bridge: setLivePriceLine hides native market badges and paints one
     'the live Bid line must not use an independently scheduled queue',
   );
 
-  assertSourceContains(source, /const clearRenderedMarketPriceLines = useCallback[\s\S]*const revision = livePaintRevisionRef\.current \+ 1[\s\S]*setLivePriceLineForContext\([\s\S]*null,[\s\S]*requestedContextSig[\s\S]*revision[\s\S]*livePaintRevisionRef\.current = revision[\s\S]*const renderedContextToClear =[\s\S]*clearRenderedMarketPriceLines\(renderedContextToClear\)[\s\S]*renderedDataContextSigRef\.current = ''/, 'symbol/timeframe changes must clear stale live price lines with context and revision guards');
+  assertSourceContains(source, /const clearRenderedMarketPriceLines = useCallback[\s\S]*const revision = livePaintRevisionRef\.current \+ 1[\s\S]*setLivePriceLineForContext\([\s\S]*null,[\s\S]*\$\{JSON\.stringify\(requestedContextSig\)\},[\s\S]*\$\{revision\}[\s\S]*livePaintRevisionRef\.current = revision[\s\S]*const renderedContextToClear =[\s\S]*clearRenderedMarketPriceLines\(renderedContextToClear\)[\s\S]*renderedDataContextSigRef\.current = preactivatedMatch \? chartDataContextSig : ''/, 'symbol/timeframe changes must clear stale live price lines with context and revision guards');
 });
 
 // Rule: the right price scale is always shown with a minimum width of 62, in the native app, the
@@ -2034,10 +2058,10 @@ test('native chart tap radial menu opens with a native-driven smooth entrance', 
   const openingLayoutBranch = chartTapRadialMenuSource.slice(visibleReopenStart, hiddenResetEffectStart);
   const hiddenResetEffect = chartTapRadialMenuSource.slice(hiddenResetEffectStart, hiddenResetEffectEnd);
 
-  // Hiding only marks the menu hidden. Opening resets the animation once and starts it once.
+  // Hiding only marks the menu hidden (and clears any stale native showNow layer). Opening resets the animation once and starts it once.
   assertSourceContains(
     hiddenLayoutBranch,
-    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';\s*return;\s*\}/,
+    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';(?:\s*if \(nativeOpenedAnchorRef\.current !== null\) \{[\s\S]*?pointerEvents:\s*'none'[\s\S]*?\})?\s*return;\s*\}/,
     'the layout-critical close branch must only mark the retained radial hidden',
   );
 
@@ -2235,7 +2259,7 @@ test('webview bridge: right price-scale layout recovery gates chart ready and re
   // and retry on the next frame, and give up after the maximum number of tries.
   assertSourceContains(
     readyGateBody,
-    /if \(isRightPriceScaleLayoutHealthy\(\)\)[\s\S]*lastRawSeriesData\.length === 0 \|\| renderFallbackRightPriceScaleLabels\(\)[\s\S]*postChartReady\(initSignature, configSig, dataContextSig\)[\s\S]*recoverRightPriceScaleLayout\(reason \|\| 'chart_ready'\)[\s\S]*currentAttempt >= RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS[\s\S]*scheduleRightPriceScaleFallbackRefresh\(\)[\s\S]*scheduleRightPriceScaleLayoutRecovery\(reason \|\| 'chart_ready', 2\)[\s\S]*postChartReady\(initSignature, configSig, dataContextSig\)[\s\S]*requestAnimationFrame\(function\(\)[\s\S]*postChartReadyWhenPriceScaleHealthy\([\s\S]*reason,[\s\S]*currentAttempt \+ 1,[\s\S]*generation,[\s\S]*initSignature,[\s\S]*configSig,[\s\S]*dataContextSig/,
+    /if \(isRightPriceScaleLayoutHealthy\(\)\)[\s\S]*!lastRawSeriesData \|\| lastRawSeriesData\.length === 0 \|\| renderFallbackRightPriceScaleLabels\(\)[\s\S]*postChartReady\(initSignature, configSig, dataContextSig\)[\s\S]*recoverRightPriceScaleLayout\(reason \|\| 'chart_ready'\)[\s\S]*currentAttempt >= RIGHT_PRICE_SCALE_LAYOUT_RECOVERY_MAX_ATTEMPTS[\s\S]*scheduleRightPriceScaleFallbackRefresh\(\)[\s\S]*scheduleRightPriceScaleLayoutRecovery\(reason \|\| 'chart_ready', 2\)[\s\S]*postChartReady\(initSignature, configSig, dataContextSig\)[\s\S]*requestAnimationFrame\(runPriceScaleHealthRetry\)/,
     'CHART_READY must prefer valid right-axis geometry plus custom labels but stay bounded on slow iOS WebView layout',
   );
 
@@ -2495,7 +2519,7 @@ test('webview bridge: native chart uses the GitHub resolved chart background', (
   assertSourceContains(source, /layout: \{[\s\S]*background: \{ color: resolvedChartColors\.background \}/, 'native chart canvas must use the resolved chart background');
   assertSourceContains(source, /<WebView[\s\S]*style=\{\{[\s\S]*flex: 1,[\s\S]*backgroundColor: resolvedChartColors\.background,[\s\S]*opacity: hasUsableRetainedChart \|\| retainPreviousChartSurface \? 1 : 0,[\s\S]*\}\}/, 'native WebView host must use the resolved chart background, retain confirmed timeframe transitions, and hide unconfirmed bootstrap data');
   assertSourceContains(source, /customColors: \{[\s\S]*grid: chartDisplay\.showGrid \? chartGridColor : 'transparent',[\s\S]*axisDivider: chartAxisBorderColor/, 'native chart custom colors must keep only the GitHub axis divider override');
-  assertSourceContains(source, /chartAxisBorderColor\}-\$\{chartColorsSignature\}/, 'chart config signature must use the GitHub color signature shape');
+  assertSourceContains(source, /`\$\{chartType\}-\$\{chartSeriesColorsSignature\}`/, 'chart config signature must stay scoped to chart type and series colors so theme/grid toggles use in-place updates');
   assert.doesNotMatch(source, /CHART_DARK_CANVAS_BACKGROUND_COLOR|chartAxisBackgroundColor|axisBackground:/);
   assertSourceContains(chartWebViewHtmlSource, /<div id="chart"><\/div>[\s\S]*<svg id="rtx5-moving-vertical-grid" aria-hidden="true"><\/svg>/, 'GitHub moving grid SVG must remain a chart sibling');
   assertSourceContains(initBody, /document\.body\.style\.background = bg[\s\S]*document\.getElementById\('chart'\)\.style\.background = 'transparent'/, 'early WebView paint must keep #chart transparent so the grid can show');
@@ -2724,7 +2748,7 @@ test('area chart uses close-value data with period direction colors on native an
   // rebuild.
   assertSourceContains(
     source,
-    /areaQuoteDirectionActive = chartRuntimeActive && chartVisualType === 'area'[\s\S]*useWatchlistLiveQuotes\([\s\S]*\[chartSymbol\],[\s\S]*areaQuoteDirectionActive,[\s\S]*restFallbackActive: areaQuoteDirectionActive[\s\S]*useLiveQuoteSnapshot\([\s\S]*chartSymbol,[\s\S]*areaQuoteDirectionActive,[\s\S]*dailyChangePct: chartDailyDirectionQuote\?\.changePct \?\? chartLiveQuote\?\.changePct[\s\S]*__rtx5SetAreaDirectionOverride[\s\S]*JSON\.stringify\(areaDirectionRangeKey\)[\s\S]*JSON\.stringify\(areaChartDirection\)/,
+    /areaQuoteDirectionActive = chartRuntimeActive && chartVisualType === 'area'[\s\S]*useWatchlistLiveQuotes\([\s\S]*(?:\[chartSymbol\]|chartAreaDirectionSymbols),[\s\S]*areaQuoteDirectionActive,[\s\S]*restFallbackActive: areaQuoteDirectionActive[\s\S]*useLiveQuoteSnapshot\([\s\S]*chartSymbol,[\s\S]*areaQuoteDirectionActive,[\s\S]*dailyChangePct: chartDailyDirectionQuote\?\.changePct \?\? chartLiveQuote\?\.changePct[\s\S]*__rtx5SetAreaDirectionOverride[\s\S]*JSON\.stringify\(areaDirectionRangeKey\)[\s\S]*JSON\.stringify\(areaChartDirection\)/,
     'native Area must bridge the same Quotes daily snapshot or the explicit candle-range direction without chart reinitialization',
   );
 
@@ -2850,7 +2874,7 @@ test('webview bridge: native handler accepts CHART_READY geometry drag and error
 // painted" reply is missing, it asks the WebView to send it again a limited number of times, then
 // rebuilds the WebView. Retries are spaced out and tied to the current chart version.
 test('webview bridge: watchdog recovers missing ready and exact data-paint acknowledgements', () => {
-  assertSourceContains(source, /watchdogRef\.current = setInterval\(\(\) => \{[\s\S]*if \(!webViewReady\) \{[\s\S]*return;[\s\S]*if \(!chartInitializedRef\.current\) \{[\s\S]*sendInit\(true\)/, 'watchdog must retry init while chart is not confirmed');
+  assertSourceContains(source, /watchdogRef\.current = setInterval\(\(\) => \{[\s\S]*if \(!webViewReady \|\| !isAppForegroundRef\.current\) \{[\s\S]*return;[\s\S]*if \(!chartInitializedRef\.current\) \{[\s\S]*sendInit\(true\)/, 'watchdog must retry init while chart is not confirmed');
   assertSourceContains(
     source,
     /const hasTimedOutCurrentUsablePaint =[\s\S]*chartInitializedRef\.current[\s\S]*pendingPaint\.confirmsUsableChart[\s\S]*pendingPaint\.token\.length > 0[\s\S]*pendingPaint\.dataContextSig === chartDataContextSigRef\.current[\s\S]*pendingPaint\.ackRetryCount < CHART_DATA_PAINT_ACK_RETRY_MAX[\s\S]*pendingPaint\.retryScript\.length > 0[\s\S]*injectJavaScript\(pendingPaint\.retryScript\)[\s\S]*pendingChartDataPaintRef\.current\.token === pendingPaint\.token[\s\S]*ackRetryCount: pendingPaint\.ackRetryCount \+ 1[\s\S]*recoverChartWebViewAfterPaintStall\([\s\S]*pendingPaint\.dataContextSig/,
@@ -2930,7 +2954,7 @@ test('webview bridge: recent viewport reserves a bounded live-edge gap before th
   // Following happens only when the user was at the newest candles and is not scrolling.
   assertSourceContains(
     shouldFollowLiveRightEdgeBody,
-    /isHorizontalScrollMotionActive\(\) \|\| Date\.now\(\) <= activeHorizontalScrollGestureUntil[\s\S]*var previousMaxRight = getBoundedLiveRightEdge\(lengthOverride\)[\s\S]*return range\.to >= previousMaxRight - followTolerance/,
+    /isHorizontalScrollMotionActive\(\) \|\| Date\.now\(\) <= activeHorizontalScrollGestureUntil[\s\S]*var previousMaxRight = getBoundedLiveRightEdge\(lengthOverride\)[\s\S]*return \(\s*range\.to >= previousMaxRight - followTolerance/,
     'live-edge follow must only engage when the user was already viewing the live edge and is not actively scrolling',
   );
 
@@ -2955,13 +2979,13 @@ test('webview bridge: recent viewport reserves a bounded live-edge gap before th
 test('webview bridge: process loss recreates the surface only while Chart is focused', () => {
   assertSourceContains(
     source,
-    /const handleChartWebViewProcessLoss = useCallback\([\s\S]*failedGeneration: number[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration[\s\S]*resetChartBridgeState\(\);[\s\S]*setWebViewReady\(false\);[\s\S]*if \(!isScreenFocused\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true;[\s\S]*return;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
+    /const handleChartWebViewProcessLoss = useCallback\([\s\S]*failedGeneration: number[\s\S]*lastRecoveredChartWebViewGenerationRef\.current === failedGeneration[\s\S]*lastRecoveredChartWebViewGenerationRef\.current = failedGeneration[\s\S]*resetChartBridgeState\(\);[\s\S]*setWebViewReady\(false\);[\s\S]*if \(!isScreenFocused \|\| !isAppForegroundRef\.current\) \{[\s\S]*pendingChartWebViewRecoveryRef\.current = true;[\s\S]*return;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\)/,
     'renderer loss must deduplicate each failed generation, reset the bridge, and defer recreation while another tab is active',
   );
 
   assertSourceContains(
     source,
-    /useEffect\(\(\) => \{[\s\S]*!isScreenFocused \|\| !pendingChartWebViewRecoveryRef\.current[\s\S]*pendingChartWebViewRecoveryRef\.current = false;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);[\s\S]*\}, \[isScreenFocused\]\)/,
+    /useEffect\(\(\) => \{[\s\S]*!isScreenFocused \|\| !isAppForeground \|\| !pendingChartWebViewRecoveryRef\.current[\s\S]*pendingChartWebViewRecoveryRef\.current = false;[\s\S]*setChartWebViewGeneration\(\(generation\) => generation \+ 1\);[\s\S]*\}, \[isAppForeground, isScreenFocused\]\)/,
     'a deferred renderer recovery must recreate the WebView on the next real Chart focus',
   );
 

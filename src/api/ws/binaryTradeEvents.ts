@@ -341,6 +341,14 @@ export function toRealtimeSocketPayloadFromBinaryTradeEvent(
   return null;
 }
 
+const UNSUPPORTED_HTTP_STATUSES = new Set([404, 405, 501]);
+
+const isEndpointUnsupportedStatus = (status: number): boolean =>
+  UNSUPPORTED_HTTP_STATUSES.has(status);
+
+const hasReadableStreamCapability = (): boolean =>
+  typeof ReadableStream === 'function';
+
 export interface BinaryTradeEventStreamTarget {
   readonly apiBase: string;
   readonly accountLogin: string;
@@ -504,7 +512,7 @@ export class BinaryTradeEventSubscriber {
         body: body as BodyInit,
         cache: 'no-store',
       });
-      if (resp && (resp.status === 404 || resp.status === 405 || resp.status === 501)) {
+      if (resp && isEndpointUnsupportedStatus(resp.status)) {
         this.accountSubUnsupported = true;
       }
     } catch {
@@ -546,18 +554,18 @@ export class BinaryTradeEventSubscriber {
       });
 
       if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
+        // Only lock streamUnsupported on permanent endpoint 404/405/501 or true lack of
+        // Web Streams support in the JS runtime; transient header/body drops retry cleanly.
         if (
-          resp.status === 404 ||
-          resp.status === 405 ||
-          resp.status === 501 ||
-          (resp.ok && (!resp.body || typeof resp.body.getReader !== 'function'))
+          isEndpointUnsupportedStatus(resp.status) ||
+          (resp.ok && !hasReadableStreamCapability())
         ) {
           this.streamUnsupported = true;
           this.running = false;
           return;
         }
 
-        throw new Error(`HTTP ${resp.status}`);
+        throw new Error(resp.ok ? 'Binary stream body unavailable' : `HTTP ${resp.status}`);
       }
 
       const wasReconnect = this.reconnectAttempts > 0;

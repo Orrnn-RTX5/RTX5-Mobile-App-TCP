@@ -139,7 +139,7 @@ test('persisted pending labels send a scoped edit action and bypass chart gestur
   for (const name of ['onPointerDown', 'onPointerMove', 'onPointerUp', 'onClick']) {
     const start = source.indexOf(`var ${name} = function(event)`);
     assert.ok(start > 0);
-    const guard = source.slice(start, start + 320);
+    const guard = source.slice(start, start + 480);
     assert.match(guard, /data-pending-order/);
   }
 });

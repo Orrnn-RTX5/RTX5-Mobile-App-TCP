@@ -348,6 +348,7 @@ const SETTINGS_READY_ROUTE_PATHS = [
   '/settings/subscriptions',
   '/settings/journal',
   '/mail',
+  '/news',
   '/settings/help',
   '/settings/about',
 ] as const;
@@ -985,6 +986,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     openReadySettingsRoute('/mail');
   }, [openReadySettingsRoute]);
 
+  const handleOpenNews = useCallback(() => {
+    openReadySettingsRoute('/news');
+  }, [openReadySettingsRoute]);
+
   const handlePrepareSecurity = useCallback(() => {
     prepareReadySettingsRoute('/settings/security');
   }, [prepareReadySettingsRoute]);
@@ -1071,6 +1076,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Security', sub: securitySubtitle, icon: 'shield-checkmark-outline', tone: 'primary', keywords: ['Biometric', 'Biometric Lock', 'Face ID', 'Fingerprint', 'Two-Factor', '2FA', 'Authenticator'], routePath: '/settings/security' },
       { title: 'Subscriptions', sub: 'Active plans', icon: 'card-outline', tone: 'primary', keywords: ['Billing', 'Plans', 'Market Data'], routePath: '/settings/subscriptions' },
       { title: 'Mailbox', sub: 'Broker messages', icon: 'mail-outline', tone: 'primary', keywords: ['Mail', 'Inbox', 'Messages'], routePath: '/mail' },
+      { title: 'News', sub: 'Market news', icon: 'newspaper-outline', tone: 'primary', keywords: ['Market News', 'Headlines', 'Feed'], routePath: '/news' },
       { title: 'Journal', sub: 'Activity log', icon: 'document-text-outline', tone: 'primary', routePath: '/settings/journal' },
       { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline', tone: 'primary' },
       { title: 'Support', sub: supportEmail, icon: 'headset-outline', tone: 'secondary', action: 'support-email' },
@@ -1467,6 +1473,21 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
               title={t('Mailbox')}
               sub={t('Broker messages')}
               onPress={handleOpenMailbox}
+            />
+
+            <View style={styles.dividerInner} />
+
+            <SettingRow
+              T={T}
+              styles={styles}
+              icon="newspaper-outline"
+              color={iconPalettes.primary.glyph}
+              iconBg={iconPalettes.primary.bg}
+              iconBorderColor={iconPalettes.primary.border}
+              chevronColor={rowChevronColor}
+              title={t('News')}
+              sub={t('Market news')}
+              onPress={handleOpenNews}
             />
 
             <View style={styles.dividerInner} />

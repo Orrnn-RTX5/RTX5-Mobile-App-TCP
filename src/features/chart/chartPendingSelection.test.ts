@@ -127,6 +127,7 @@ for (const quoteAvailable of [true, false]) {
     const renderTabs = () => evaluate(expression(feature, 'ChartTradeSheetPinnedHeader'), {
       React: { Fragment: 'Fragment', createElement: (type: any, props: any, ...children: any[]) => ({ type, props: { ...props, children } }) },
       View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView', Ionicons: 'Icon',
+      Platform: { OS: 'ios' },
       ChartTradeSheetHeaderActions: 'HeaderActions', useTranslation: () => ({ t: (value: string) => value }),
       CHART_ORDER_TYPES, getChartOrderSide, isPendingOrderTypeBackendLocked: () => false,
     })({

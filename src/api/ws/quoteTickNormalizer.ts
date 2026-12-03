@@ -104,9 +104,15 @@ export type QuoteTickEvent = {
   // The last traded price, if the server sends one.
   last?: number;
 
-  // Today's highest and lowest price.
+  // Today's highest and lowest price (plus bid/ask extremes and 24h range).
   high?: number;
   low?: number;
+  bidHigh?: number;
+  bidLow?: number;
+  askHigh?: number;
+  askLow?: number;
+  high24h?: number;
+  low24h?: number;
 
   // Today's first price (two names for the same value).
   open?: number;
@@ -115,16 +121,19 @@ export type QuoteTickEvent = {
   // Yesterday's last price.
   previousClose?: number;
 
-  // How much the price changed today, in percent.
+  // How much the price changed today, in percent and absolute units.
   changePct?: number;
+  dailyChange?: number;
 
   // The gap between ask and bid, as sent by the server.
   spread?: number;
 
-  // How much trading happened (or how many ticks).
+  // How much trading happened (or how many ticks) and top-of-book sizes.
   volume?: number;
   tickVolume?: number;
   realVolume?: number;
+  bidVolume?: number;
+  askVolume?: number;
 
   // How many numbers after the decimal point a price has.
   digits?: number;
@@ -193,9 +202,15 @@ export type NormalizedQuoteFeedUpdate = {
   // The last traded price, if sent.
   last?: number;
 
-  // Today's highest and lowest price.
+  // Today's highest and lowest price (plus bid/ask extremes and 24h range).
   high?: number;
   low?: number;
+  bidHigh?: number;
+  bidLow?: number;
+  askHigh?: number;
+  askLow?: number;
+  high24h?: number;
+  low24h?: number;
 
   // Today's first price (two names for the same value).
   open?: number;
@@ -204,16 +219,19 @@ export type NormalizedQuoteFeedUpdate = {
   // Yesterday's last price (only when it is known, so never zero).
   previousClose?: number;
 
-  // Today's change in percent.
+  // Today's change in percent and absolute units.
   changePct?: number;
+  dailyChange?: number;
 
   // The gap between ask and bid, as sent by the server.
   spread?: number;
 
-  // How much trading happened (never negative).
+  // How much trading happened (never negative) and top-of-book sizes.
   volume?: number;
   tickVolume?: number;
   realVolume?: number;
+  bidVolume?: number;
+  askVolume?: number;
 
   // Number of decimals, smallest price step, smallest allowed price move.
   digits?: number;
@@ -306,8 +324,21 @@ const HIGH_KEYS = ['high', 'High', 'HIGH', 'high_bid', 'highBid', 'daily_high', 
 // Names of today's lowest price. Some servers send the lowest bid.
 const LOW_KEYS = ['low', 'Low', 'LOW', 'low_bid', 'lowBid', 'daily_low', 'dailyLow', 'dayLow'];
 
-// Names of today's change in percent.
+// Side-specific session extremes and 24h range keys.
+const BID_HIGH_KEYS = ['bidHigh', 'bid_high', 'high_bid', 'highBid'];
+const BID_LOW_KEYS = ['bidLow', 'bid_low', 'low_bid', 'lowBid'];
+const ASK_HIGH_KEYS = ['askHigh', 'ask_high', 'high_ask', 'highAsk'];
+const ASK_LOW_KEYS = ['askLow', 'ask_low', 'low_ask', 'lowAsk'];
+const HIGH_24H_KEYS = ['high24h', 'high_24h', 'high24H', '24h_high', '24hHigh'];
+const LOW_24H_KEYS = ['low24h', 'low_24h', 'low24H', '24h_low', '24hLow'];
+
+// Names of today's change in percent and absolute change.
 const CHANGE_KEYS = ['changePct', 'dailyChangePct', 'daily_change_pct', 'change_pct', 'changePercent'];
+const DAILY_CHANGE_KEYS = ['dailyChange', 'daily_change', 'change', 'Change', 'netChange', 'net_change'];
+
+// Top-of-book bid/ask size keys.
+const BID_VOLUME_KEYS = ['bidVolume', 'bid_volume', 'bidSize', 'bid_size', 'bidQty', 'bid_qty'];
+const ASK_VOLUME_KEYS = ['askVolume', 'ask_volume', 'askSize', 'ask_size', 'askQty', 'ask_qty'];
 
 // Names of the spread field.
 const SPREAD_KEYS = ['spread', 'Spread', 'SPREAD'];
@@ -1002,12 +1033,23 @@ export const normalizeQuoteTickPayload = (
 
   // /ws/feed has no top-level high/low: daily extremes come from
   // session.high_bid / session.low_bid, reached through metricRecords.
-  // Today's highest and lowest price (above zero only).
-  const high = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_KEYS));
-  const low = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_KEYS));
+  // Today's highest and lowest price (above zero only), plus side-specific extremes and 24h range.
+  const bidHigh = toPositiveOptionalNumber(pickFirstValue(metricRecords, BID_HIGH_KEYS));
+  const bidLow = toPositiveOptionalNumber(pickFirstValue(metricRecords, BID_LOW_KEYS));
+  const askHigh = toPositiveOptionalNumber(pickFirstValue(metricRecords, ASK_HIGH_KEYS));
+  const askLow = toPositiveOptionalNumber(pickFirstValue(metricRecords, ASK_LOW_KEYS));
+  const high24h = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_24H_KEYS));
+  const low24h = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_24H_KEYS));
+  const high = toPositiveOptionalNumber(pickFirstValue(metricRecords, HIGH_KEYS)) ?? high24h;
+  const low = toPositiveOptionalNumber(pickFirstValue(metricRecords, LOW_KEYS)) ?? low24h;
 
-  // Today's change in percent (may be negative).
+  // Today's change in percent and absolute change (may be negative).
   const changePct = toFiniteOptionalNumber(pickFirstValue(metricRecords, CHANGE_KEYS));
+  const dailyChange = toFiniteOptionalNumber(pickFirstValue(metricRecords, DAILY_CHANGE_KEYS));
+
+  // Top-of-book bid/ask volume (zero or more).
+  const bidVolume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, BID_VOLUME_KEYS));
+  const askVolume = toNonNegativeOptionalNumber(pickFirstValue(metricRecords, ASK_VOLUME_KEYS));
 
   // The spread as sent by the server.
   const spread = toFiniteOptionalNumber(pickFirstValue(metricRecords, SPREAD_KEYS));
@@ -1073,11 +1115,20 @@ export const normalizeQuoteTickPayload = (
       previousClose,
       high,
       low,
+      ...(bidHigh === undefined ? {} : { bidHigh }),
+      ...(bidLow === undefined ? {} : { bidLow }),
+      ...(askHigh === undefined ? {} : { askHigh }),
+      ...(askLow === undefined ? {} : { askLow }),
+      ...(high24h === undefined ? {} : { high24h }),
+      ...(low24h === undefined ? {} : { low24h }),
       changePct,
+      ...(dailyChange === undefined ? {} : { dailyChange }),
       spread,
       volume,
       ...(volumeFields.tickVolume === undefined ? {} : { tickVolume: volumeFields.tickVolume }),
       ...(volumeFields.realVolume === undefined ? {} : { realVolume: volumeFields.realVolume }),
+      ...(bidVolume === undefined ? {} : { bidVolume }),
+      ...(askVolume === undefined ? {} : { askVolume }),
 
       // The price format facts.
       digits,

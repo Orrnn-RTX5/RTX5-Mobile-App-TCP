@@ -263,7 +263,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       mastheadSymbol: {
         flexShrink: 1,
         color: T.text,
-        fontSize: 23,
+        fontSize: FONT_SIZE.hero,
         lineHeight: 27,
         fontWeight: FONT_WEIGHT.bold,
         letterSpacing: -0.5,
@@ -305,7 +305,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       },
       mastheadSpotPrice: {
         color: T.text,
-        fontSize: 38,
+        fontSize: FONT_SIZE.displayLg,
         lineHeight: 42,
         fontWeight: FONT_WEIGHT.bold,
         letterSpacing: -1.0,
@@ -420,7 +420,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       },
       quotePriceBig: {
         color: isDark ? '#FFFFFF' : '#0F172A',
-        fontSize: 26,
+        fontSize: FONT_SIZE.displaySm,
         lineHeight: 28,
         fontWeight: FONT_WEIGHT.bold,
         fontVariant: TABULAR_NUMS,
@@ -454,7 +454,7 @@ export function makeSymbolDetailsStyles(T: ThemeColors, isDark: boolean) {
       },
       spreadBridgeText: {
         color: isDark ? 'rgba(255,255,255,0.84)' : '#334155',
-        fontSize: 11,
+        fontSize: FONT_SIZE.xs,
         lineHeight: 13,
         fontWeight: FONT_WEIGHT.semibold,
         fontVariant: TABULAR_NUMS,

@@ -149,7 +149,7 @@ test('stop-limit protection is validated against price_limit', () => {
 });
 
 // TEST 10: expiry rules.
-test('GTC omits expiry, GTD uses whole seconds and DAY chooses local end-of-day', () => {
+test('GTC omits expiry, GTD uses whole seconds and DAY chooses UTC end-of-day', () => {
   // One hour from now, in Unix seconds.
   const future=Math.floor(Date.now()/1000)+3600;
 
@@ -162,9 +162,9 @@ test('GTC omits expiry, GTD uses whole seconds and DAY chooses local end-of-day'
   // DAY sets the expiry to the end of today...
   const day=buildPendingOrderRequestBody({...base,time_in_force:'DAY'});
 
-  // ...that is 23:59:59 local time.
+  // ...that is 23:59:59 UTC (matching gateway pendingUTCEndOfDay).
   const end=new Date(Number(day.expiry)*1000);
-  assert.equal(end.getHours(),23); assert.equal(end.getMinutes(),59); assert.equal(end.getSeconds(),59);
+  assert.equal(end.getUTCHours(),23); assert.equal(end.getUTCMinutes(),59); assert.equal(end.getUTCSeconds(),59);
 
   // A GTD expiry that is in milliseconds, not a whole number, or 0 fails.
   for(const expiry of [Date.now(),future+0.5,0]) assert.throws(()=>buildPendingOrderRequestBody({...base,time_in_force:'GTD',expiry}),PendingOrderPayloadError);

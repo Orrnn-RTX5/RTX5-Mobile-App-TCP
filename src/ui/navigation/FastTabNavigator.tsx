@@ -867,7 +867,8 @@ type FastTabScreenOptions = BottomTabNavigationOptions & {
 const ExpoFastTabs = withLayoutContext<
   FastTabScreenOptions,
   typeof FastTabNavigatorFactory.Navigator,
-  TabNavigationState<ParamListBase>,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  any,
   BottomTabNavigationEventMap
 >(FastTabNavigatorFactory.Navigator, (screens) =>
   screens.map((screen) => {

@@ -59,7 +59,7 @@ function harness(oneClickAccepted: boolean, variant: 'compact' | 'mt5-market', o
     chartWindowPaneId: 'main', nextChartTradeReceiptId: 1, executionDisabledRef: { current: false },
     useUserPreferences: { getState: () => state }, resolveSymbolExecutionOwnership: () => true,
     router: { navigate: (route: unknown) => navigation.push(JSON.parse(JSON.stringify(route))) },
-    isSymbolExecutionOwner: undefined, requestOrrnnDemoTradeAuth: () => false, normalizeSymbol: (value: string) => value,
+    isSymbolExecutionOwner: undefined, requestOrrnnDemoTradeAuth: () => false, blockInvestorTradeAction: () => false, normalizeSymbol: (value: string) => value,
     getChartTradeAction, createMarketOrderIntentId, resolveTradingLogin: () => 123,
     resolveCurrentQuoteActionAvailability: () => ({ allowed: true, bid: 1.1, ask: 1.1002 }),
     emitTradeResult: (value: any) => feedback.push(value), recordBlockedPriceAction() {}, quoteActionBlockMessage: () => 'Unavailable',

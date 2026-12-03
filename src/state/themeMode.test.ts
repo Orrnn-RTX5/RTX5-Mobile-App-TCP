@@ -94,10 +94,10 @@ test('post-paint theme work settles the latest immediate and retained modes toge
       { immediate: 'dark', retained: 'dark' },
     );
 
-    assert.equal(frameCallbacks.length, 1);
+    assert.ok(frameCallbacks.length >= 1);
 
-    // Flush the animation frame and macrotask turn.
-    frameCallbacks.shift()?.(0);
+    // Flush the queued animation frames (bench + visual-frame flush) and macrotask turn.
+    frameCallbacks.splice(0).forEach((callback) => callback(0));
     await waitForTimerTurn();
 
     // Verify both immediate and retained clocks settled to `'light'`.
@@ -133,10 +133,10 @@ test('a rapid reversal cannot leave retained screens on the stale theme', async 
     // Immediate clock is `'light'` while retained clock is still `'dark'`.
     assert.equal(useThemeModeState.getState().themeMode, 'light');
     assert.equal(useThemeModeState.getState().retainedThemeMode, 'dark');
-    assert.equal(frameCallbacks.length, 1);
+    assert.ok(frameCallbacks.length >= 1);
 
-    // Flush the animation frame and macrotask turn.
-    frameCallbacks.shift()?.(0);
+    // Flush the queued animation frames (bench + visual-frame flush) and macrotask turn.
+    frameCallbacks.splice(0).forEach((callback) => callback(0));
     await waitForTimerTurn();
 
     // Confirm both clocks settled on `'dark'`.

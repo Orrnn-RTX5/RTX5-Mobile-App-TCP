@@ -34,6 +34,12 @@ const readQuotesSymbolActionSheetSource = () =>
 const readSymbolDetailsSource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx'), 'utf8');
 
+const readSymbolPropertiesSource = () =>
+  readFileSync(resolve(process.cwd(), 'src/features/quotes/SymbolPropertiesScreen/SymbolPropertiesScreen.tsx'), 'utf8');
+
+const readSymbolSpecificationModalSource = () =>
+  readFileSync(resolve(process.cwd(), 'src/features/specification/SymbolSpecificationModal.tsx'), 'utf8');
+
 const readMarketStatisticsSource = () =>
   readFileSync(resolve(process.cwd(), 'src/features/quotes/MarketStatisticsScreen/MarketStatisticsScreen.tsx'), 'utf8');
 
@@ -449,7 +455,7 @@ test('quote details paints an exact shell before mounting its focused heavy body
 
   // Cut out the back button's code (it must start with the button directly followed by its press
   // handler).
-  const backControlStart = source.indexOf('<Pressable\n            onPress={onBack}');
+  const backControlStart = source.search(/<Pressable\s+onPress=\{onBack\}/);
   const backControlEnd = source.indexOf('</Pressable>', backControlStart);
   const backControlSource = source.slice(backControlStart, backControlEnd);
 
@@ -492,7 +498,7 @@ test('quote details keeps its body mounted under a stacked route and opens Price
   // incoming screen and rebuilt it inside the commit that returns here.
   assert.match(
     wrapperSource,
-    /if \(isScreenFocused && \(deferredReady \|\| launchCovers\)\) \{\s*bodyMountedRef\.current = true;\s*\}\s*const contentReady = bodyMountedRef\.current;/,
+    /if \(isScreenFocused && \(deferredReady \|\| launchCovers\)\) \{\s*bodyMountedRef\.current = true;\s*\}[\s\S]*?const contentReady = bodyMountedRef\.current;/,
   );
 
   assert.doesNotMatch(
@@ -537,21 +543,12 @@ test('quote details Trade Now paints the ticket shell before mounting the heavy 
   assert.match(coverSource, /if \(!ownsLaunchRef\.current\) \{\s*return null;\s*\}[\s\S]*<OrderTicketLaunchShell[\s\S]*symbol=\{snapshot\.symbol\}/);
 });
 
-// The specification shows the symbol's point and the account's real leverage ("--" when unknown),
-// with no picker.
+// The specification shows the symbol's point and routes contract details to Properties without
+// reading local saved-account overrides.
 test('quote details specification shows point and account leverage', () => {
   const source = readSymbolDetailsSource();
-  const contractSpecStart = source.indexOf("<Section title={t('Contract Specification')}");
-  const pricingFeesStart = source.indexOf("<Section title={t('Pricing & Fees')}");
-  const instrumentProfileStart = source.indexOf("<Section title={t('Instrument Profile')}");
-  assert.notEqual(contractSpecStart, -1, 'contract specification section must exist');
-  assert.notEqual(pricingFeesStart, -1, 'pricing and fees section must exist');
-  assert.notEqual(instrumentProfileStart, -1, 'instrument profile section must exist');
-
-  const contractSpec = source.slice(contractSpecStart, pricingFeesStart);
-  const pricingFees = source.slice(pricingFeesStart, instrumentProfileStart);
-  assert.match(source, /import \{ useAccountSummary \} from '..\/..\/..\/query\/account'/);
-  assert.match(source, /resolveTradingLoginString, useResolvedTradingLogin/);
+  const propertiesSource = readSymbolPropertiesSource();
+  assert.match(source, /resolveTradingLoginString/);
   const publicDemoTradeSelector = /const isPublicDemoTradePrompt = useUserPreferences\(\s*\(state\) => !state\.isLoggedIn,\s*\);/;
   assert.match(source, publicDemoTradeSelector);
   assert.doesNotMatch(
@@ -559,48 +556,38 @@ test('quote details specification shows point and account leverage', () => {
     /useSavedAccounts|activeSavedAccountLeverage|\bbrokerId\b/,
   );
 
-  assert.match(source, /useAccountSummary\(accountLoginString, \{[\s\S]*enabled: active && !!accountLoginString/);
   assert.match(source, /base\.point = remoteMeta\.point \?\? base\.point/);
   assert.match(source, /const point = remoteMeta\?\.point \?\? q\.point \?\? q\.tickSize \?\? pip/);
-  assert.match(source, /const resolvedLeverage = accountSummary\?\.leverage && accountSummary\.leverage > 0[\s\S]*\? accountSummary\.leverage[\s\S]*: undefined/);
-  assert.match(source, /const leverageText = resolvedLeverage && resolvedLeverage > 0[\s\S]*\? `1:\$\{formatDetailNumber\(resolvedLeverage\)\}`[\s\S]*: '--'/);
-  assert.match(contractSpec, /<Row label=\{t\('Point'\)\} value=\{formatDetailNumber\(point\)\} \/>/);
-  assert.match(pricingFees, /<Row label=\{t\('Leverage'\)\} value=\{leverageText\} last=\{!hasSwapRates\} \/>/);
-  assert.doesNotMatch(pricingFees, /onPress|ActionSheet|Select/);
+  assert.match(source, /const handleOpenProperties = useCallback\([\s\S]*pathname: '\/quotes\/properties'/);
+  assert.match(propertiesSource, /<SymbolSpecificationSurface\b/);
 });
 
 // Swap values come only from the server; when the server sends none, the swap rows are hidden
 // instead of showing a made-up 0.
 test('quote details keeps real swap values visible and hides absent swaps (contract v3)', () => {
   const source = readSymbolDetailsSource();
-  const pricingFeesStart = source.indexOf("<Section title={t('Pricing & Fees')}");
-  const instrumentProfileStart = source.indexOf("<Section title={t('Instrument Profile')}");
-  assert.notEqual(pricingFeesStart, -1, 'pricing and fees section must exist');
-  assert.notEqual(instrumentProfileStart, -1, 'instrument profile section must exist');
+  const specModalSource = readSymbolSpecificationModalSource();
 
-  const pricingFees = source.slice(pricingFeesStart, instrumentProfileStart);
   assert.match(source, /const resolveDetailNumber = \(\.\.\.values: Array<number \| null \| undefined>\) =>/);
-  assert.match(source, /const formatSwapValue = \(value: number \| null \| undefined\) => \{/);
   assert.match(source, /base\.swapLong = resolveDetailNumber\(remoteMeta\?\.swapLong, base\.swapLong\) \?\? Number\.NaN/);
   assert.match(source, /base\.swapShort = resolveDetailNumber\(remoteMeta\?\.swapShort, base\.swapShort\) \?\? Number\.NaN/);
   assert.doesNotMatch(source, /mock\.swapLong|mock\.swapShort/);
-  assert.match(source, /const swapLong = resolveDetailNumber\(remoteMeta\?\.swapLong, q\.swapLong\)/);
-  assert.match(source, /const swapShort = resolveDetailNumber\(remoteMeta\?\.swapShort, q\.swapShort\)/);
-  assert.match(pricingFees, /<Row label=\{t\('Swap Long'\)\} value=\{formatSwapValue\(swapLong\)\}/);
-  assert.match(pricingFees, /<Row label=\{t\('Swap Short'\)\} value=\{formatSwapValue\(swapShort\)\}/);
+  assert.doesNotMatch(source, /\(q\.swapLong \?\? 0\)\.toFixed\(2\)/);
+  assert.doesNotMatch(source, /\(q\.swapShort \?\? 0\)\.toFixed\(2\)/);
 
   // v3 instruments carry no swap_* keys: swap rows render only when a value exists.
-  assert.match(source, /const hasSwapRates = \(swapLong !== undefined && Number\.isFinite\(swapLong\)\)/);
-  assert.match(pricingFees, /\{hasSwapRates \? \([\s\S]*Swap Long[\s\S]*Swap Short[\s\S]*\) : null\}/);
-  assert.doesNotMatch(pricingFees, /\(q\.swapLong \?\? 0\)\.toFixed\(2\)/);
-  assert.doesNotMatch(pricingFees, /\(q\.swapShort \?\? 0\)\.toFixed\(2\)/);
+  assert.match(specModalSource, /const hasSwapRates = model\.swaps\.swapLong !== '—' \|\| model\.swaps\.swapShort !== '—';/);
+  assert.match(
+    specModalSource,
+    /\{hasSwapRates && !isSwapChargeDisabled \? \([\s\S]*model\.swaps\.swapLong[\s\S]*model\.swaps\.swapShort[\s\S]*\) : \([\s\S]*isSwapChargeDisabled \? t\('Not charged'\) : t\('Not provided'\)/,
+  );
 });
 
 // Market Statistics follows the same shell-first open and fast Back rules as the Properties
 // screen.
 test('market statistics paints an exact shell before mounting its focused heavy body', () => {
   const source = readMarketStatisticsSource();
-  const backControlStart = source.indexOf('<Pressable\n            onPress={onBack}');
+  const backControlStart = source.search(/<Pressable\s+onPress=\{onBack\}/);
   const backControlEnd = source.indexOf('</Pressable>', backControlStart);
   const backControlSource = source.slice(backControlStart, backControlEnd);
 

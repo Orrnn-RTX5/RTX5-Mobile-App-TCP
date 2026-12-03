@@ -47,6 +47,15 @@ export type LiveQuoteSnapshot = Partial<QuoteItem> & {
   symbol: string;
   dailyOpen?: number;
   previousClose?: number;
+  bidHigh?: number;
+  bidLow?: number;
+  askHigh?: number;
+  askLow?: number;
+  high24h?: number;
+  low24h?: number;
+  dailyChange?: number;
+  bidVolume?: number;
+  askVolume?: number;
   updateSeq?: number;
 
   // A last-known volume that is only shown on screen until the real one arrives.
@@ -54,6 +63,47 @@ export type LiveQuoteSnapshot = Partial<QuoteItem> & {
   // fallback shown until the live REST volume lands; deliberately kept separate
   // from volume/volumeSource so it never feeds the refetch logic.
   cachedVolume?: number;
+};
+
+const MS_PER_UTC_DAY = 86_400_000;
+
+const getUtcQuoteDay = (timestamp: unknown): number | null => {
+  const ms = normalizeQuoteTickTimestampToMs(timestamp);
+  return typeof ms === 'number' && Number.isFinite(ms) && ms > 0
+    ? Math.floor(ms / MS_PER_UTC_DAY)
+    : null;
+};
+
+const toPositiveFinite = (value: unknown): number | undefined => {
+  const parsed = toFiniteNumber(value);
+  return parsed !== undefined && parsed > 0 ? parsed : undefined;
+};
+
+const toNonNegativeFinite = (value: unknown): number | undefined => {
+  const parsed = toFiniteNumber(value);
+  return parsed !== undefined && parsed >= 0 ? parsed : undefined;
+};
+
+const maxPositive = (...values: unknown[]): number | undefined => {
+  let best: number | undefined;
+  for (const val of values) {
+    const num = toPositiveFinite(val);
+    if (num !== undefined && (best === undefined || num > best)) {
+      best = num;
+    }
+  }
+  return best;
+};
+
+const minPositive = (...values: unknown[]): number | undefined => {
+  let best: number | undefined;
+  for (const val of values) {
+    const num = toPositiveFinite(val);
+    if (num !== undefined && (best === undefined || num < best)) {
+      best = num;
+    }
+  }
+  return best;
 };
 
 // Turns a value into a real number, or undefined. Accepts numbers and number text ("1.0845").
@@ -247,16 +297,51 @@ export const applyLiveQuoteTickToSnapshot = (
   // Did the price change at all compared with the last snapshot?
   const priceChanged = hasQuotePriceChange(base, tick);
 
-  // Yesterday's close and today's open, only when this tick carries them.
-  const previousClose = toFiniteNumber(tick.previousClose);
-  const dailyOpen = toFiniteNumber(tick.dailyOpen);
+  // Determine whether the prior snapshot and incoming tick belong to the same UTC quote day.
+  const prevUtcDay = getUtcQuoteDay(base?.feedTickAt ?? base?.lastTickAt ?? base?.lastReceivedAt);
+  const tickUtcDay = getUtcQuoteDay(feedTickAt ?? lastTickAt ?? receivedAt);
+  const sameUtcDay = prevUtcDay !== null && tickUtcDay !== null && prevUtcDay === tickUtcDay;
+  const isUtcDayRollover = prevUtcDay !== null && tickUtcDay !== null && prevUtcDay !== tickUtcDay;
 
-  // The open price: the day's open, else the tick's open, else the previous value.
-  const open = dailyOpen ?? toFiniteNumber(tick.open) ?? base?.open;
+  // Yesterday's close and today's open: preserve across sparse WS ticks within the same UTC quote day.
+  const previousClose = toPositiveFinite(tick.previousClose)
+    ?? (sameUtcDay ? toPositiveFinite(base?.previousClose) : undefined);
+  const dailyOpen = toFiniteNumber(tick.dailyOpen)
+    ?? (sameUtcDay ? toFiniteNumber(base?.dailyOpen) : undefined);
 
-  // The day's high and low: the tick's value, else keep the previous value.
-  const high = toFiniteNumber(tick.high) ?? base?.high;
-  const low = toFiniteNumber(tick.low) ?? base?.low;
+  // The open price: the day's open, else the tick's open, else the previous value (reset on UTC day rollover).
+  const open = dailyOpen
+    ?? toFiniteNumber(tick.open)
+    ?? (!isUtcDayRollover ? toFiniteNumber(base?.open) : undefined);
+
+  // Monotonically widen session highs/lows within the UTC quote day, resetting on UTC day rollover.
+  const bidHigh = maxPositive(sameUtcDay ? base?.bidHigh : undefined, tick.bidHigh, bid);
+  const bidLow = minPositive(sameUtcDay ? base?.bidLow : undefined, tick.bidLow, bid);
+  const askHigh = maxPositive(sameUtcDay ? base?.askHigh : undefined, tick.askHigh, ask);
+  const askLow = minPositive(sameUtcDay ? base?.askLow : undefined, tick.askLow, ask);
+  const high = maxPositive(!isUtcDayRollover ? base?.high : undefined, tick.high, tick.bidHigh, bid);
+  const low = minPositive(!isUtcDayRollover ? base?.low : undefined, tick.low, tick.bidLow, bid);
+  const high24h = maxPositive(sameUtcDay ? base?.high24h : undefined, tick.high24h);
+  const low24h = minPositive(sameUtcDay ? base?.low24h : undefined, tick.low24h);
+
+  // Daily change is backend-owned; preserve prior value only across sparse ticks on the same UTC quote day
+  // when the tick omits changePct (never when invalid NaN/Infinity is explicitly passed, or across untimestamped base).
+  const incomingChangePct = toFiniteNumber(tick.changePct);
+  const hasInvalidExplicitChangePct = tick.changePct !== undefined && incomingChangePct === undefined;
+  const changePct = incomingChangePct !== undefined
+    ? incomingChangePct
+    : (sameUtcDay && !hasInvalidExplicitChangePct ? toFiniteNumber(base?.changePct) : undefined);
+
+  const incomingDailyChange = toFiniteNumber(tick.dailyChange);
+  const hasInvalidExplicitDailyChange = tick.dailyChange !== undefined && incomingDailyChange === undefined;
+  const dailyChange = incomingDailyChange !== undefined
+    ? incomingDailyChange
+    : (sameUtcDay && !hasInvalidExplicitDailyChange ? toFiniteNumber(base?.dailyChange) : undefined);
+
+  const bidVolume = toNonNegativeFinite(tick.bidVolume)
+    ?? (sameUtcDay ? toNonNegativeFinite(base?.bidVolume) : undefined);
+  const askVolume = toNonNegativeFinite(tick.askVolume)
+    ?? (sameUtcDay ? toNonNegativeFinite(base?.askVolume) : undefined);
 
   // Volume: the tick's value if it has one, else the previous server value.
   // Live tick volume is optional. If the feed omits it, keep only a previous
@@ -275,9 +360,30 @@ export const applyLiveQuoteTickToSnapshot = (
   // 0).
   const spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? base?.spread ?? 0;
 
+  const baseSpreadFields = {
+    ...(base || {}),
+  };
+  if (isUtcDayRollover) {
+    delete baseSpreadFields.changePct;
+    delete baseSpreadFields.dailyChange;
+    delete baseSpreadFields.previousClose;
+    delete baseSpreadFields.dailyOpen;
+    delete baseSpreadFields.open;
+    delete baseSpreadFields.high;
+    delete baseSpreadFields.low;
+    delete baseSpreadFields.bidHigh;
+    delete baseSpreadFields.bidLow;
+    delete baseSpreadFields.askHigh;
+    delete baseSpreadFields.askLow;
+    delete baseSpreadFields.high24h;
+    delete baseSpreadFields.low24h;
+    delete baseSpreadFields.bidVolume;
+    delete baseSpreadFields.askVolume;
+  }
+
   // Build the new snapshot: start with every previous field, then overwrite with the new values.
   return {
-    ...(base || {}),
+    ...baseSpreadFields,
     symbol,
     bid,
     ask,
@@ -290,6 +396,12 @@ export const applyLiveQuoteTickToSnapshot = (
     spread,
     high,
     low,
+    ...(bidHigh === undefined ? {} : { bidHigh }),
+    ...(bidLow === undefined ? {} : { bidLow }),
+    ...(askHigh === undefined ? {} : { askHigh }),
+    ...(askLow === undefined ? {} : { askLow }),
+    ...(high24h === undefined ? {} : { high24h }),
+    ...(low24h === undefined ? {} : { low24h }),
     open,
 
     // The last traded price, else the previous one.
@@ -297,12 +409,15 @@ export const applyLiveQuoteTickToSnapshot = (
     volume,
     ...(tickVolume === undefined ? {} : { tickVolume }),
     ...(realVolume === undefined ? {} : { realVolume }),
+    ...(bidVolume === undefined ? {} : { bidVolume }),
+    ...(askVolume === undefined ? {} : { askVolume }),
 
     // Mark the volume as server data only when there is a volume.
     volumeSource: volume === undefined ? undefined : 'backend',
 
     // Daily change is backend-owned; missing data must not become a derived percentage.
-    changePct: toFiniteNumber(tick.changePct),
+    changePct,
+    ...(dailyChange === undefined ? {} : { dailyChange }),
 
     // Times: the market tick time (or the previous one), the tick time, and the receive time.
     feedTickAt: feedTickAt ?? base?.feedTickAt,

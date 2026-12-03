@@ -142,6 +142,10 @@ import { createBootstrapRequestCoordinator, type BootstrapRun } from './bootstra
 
 // Bounded single-retry wrapper for transient startup snapshot failures.
 import { readBootstrapSnapshot } from './bootstrapSnapshotRetry';
+import {
+  installExpoPushTokenAdapter,
+  syncAuthenticatedPushDeviceRegistration,
+} from './pushNativeAdapter';
 
 // Shape of the resolved bootstrap payload containing all six startup snapshot slots (`null` when failed or skipped).
 type BootstrapResult = {
@@ -596,6 +600,12 @@ function startBootstrapRequest(
     .then(([me, accounts, instruments]) => {
       // Unlock trading for `cacheNamespace` when `me`, `accounts`, and `instruments` are valid.
       acceptTradingHydration(cacheNamespace, me, accounts, instruments);
+
+      // Register this device push token once per authenticated session after `/auth/me` confirms auth.
+      if (me !== null) {
+        installExpoPushTokenAdapter();
+        void syncAuthenticatedPushDeviceRegistration(cacheNamespace).catch(() => {});
+      }
 
       // Return the partial `BootstrapResult` with the three core trading snapshots populated.
       return { ...emptyBootstrapResult(), me, accounts, instruments };

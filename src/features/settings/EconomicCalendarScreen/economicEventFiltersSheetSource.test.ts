@@ -64,10 +64,10 @@ test('Economic Calendar filter sheet animates only its retained card and backdro
   assert.match(sheet, /sheetHeightRef\.current = height/);
   assert.match(sheet, /Animated\.timing\(translateY,[\s\S]*duration: 210[\s\S]*useNativeDriver: true/);
   assert.match(sheet, /Animated\.timing\(backdropOpacity,[\s\S]*duration: 150[\s\S]*useNativeDriver: true/);
-  assert.match(sheet, /style=\{\[styles\.modalCard, \{ transform: \[\{ translateY \}\] \}\]\}/);
+  assert.match(sheet, /style=\{\[\s*styles\.modalCard,[\s\S]*?\{ transform: \[\{ translateY \}\] \},?\s*\]\}/);
   assert.match(sheet, /AccessibilityInfo\.isReduceMotionEnabled/);
   assert.match(sheet, /reduceMotionChanged/);
-  assert.match(sheet, /generation === motionGenerationRef\.current/);
+  assert.match(sheet, /generation !== motionGenerationRef\.current/);
   assert.match(sheet, /const open = useCallback[\s\S]*if \(visibleRef\.current\) return;[\s\S]*setDraftImpacts\(new Set\(selectedImpactsRef\.current\)\)[\s\S]*setVisible\(true\)/);
   assert.match(sheet, /const hideNow = useCallback[\s\S]*visibleRef\.current = false;[\s\S]*setVisible\(false\)/);
   assert.match(sheet, /'hardwareBackPress'[\s\S]*dismiss\(\)/);

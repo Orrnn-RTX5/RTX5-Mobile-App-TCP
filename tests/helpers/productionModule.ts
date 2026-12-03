@@ -54,7 +54,23 @@ export function loadProductionModule<T>(file: string, scope: Record<string, unkn
   const exports = {};
 
   // Execute the transpiled CommonJS code in a fresh VM sandbox with `exports`, standard runtime globals, and the caller's `scope` overrides.
-  runInNewContext(code, { exports, console, Headers, Response, URL, AbortController, Error, TypeError, Date, ...scope });
+  runInNewContext(code, {
+    exports,
+    console,
+    Headers,
+    Response,
+    URL,
+    AbortController,
+    Error,
+    TypeError,
+    Date,
+    installAndroidKeyboardGlideCoalescedSubscribe: () => ({
+      flushNow: () => {},
+      getDeferredCount: () => 0,
+      reset: () => {},
+    }),
+    ...scope,
+  });
 
   // Return the populated `exports` object cast to the expected module type `T`.
   return exports as T;

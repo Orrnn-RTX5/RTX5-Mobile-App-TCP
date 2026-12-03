@@ -139,10 +139,10 @@ test('demo broker identities are explicit environment contracts with fixed creat
   assert.match(registerSource, /origin_broker: trimmedOriginBroker/);
   assert.doesNotMatch(registerSource, /originBrokerPickerOpen|DEMO_ORIGIN_BROKER_OPTIONS/);
   for (const expected of [
-    'https://demomanager.orrnn.com/api/v1',
-    'orrnn-demo',
+    'http://127.0.0.1:18404/api/v1',
+    'yo4x',
     '10000',
-    'orrnn-demo-mobile',
+    'yo4x-mobile',
   ]) {
     assert.match(envCheckSource, new RegExp(expected.replace(/[./-]/g, '\\$&')));
   }

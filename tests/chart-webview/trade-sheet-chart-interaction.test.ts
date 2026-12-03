@@ -294,7 +294,7 @@ test('SL and TP drag keeps candles fixed while moving vertically', () => {
 
   assertSourceContains(
     finishDragBody,
-    /keepTradeLineDragPriceScaleLocked\(drag\.priceScaleRangeLock\)[\s\S]*isValidPriceRange\(drag\.manualRangeBeforeDrag\)[\s\S]*rememberManualVerticalPanRange\(drag\.manualRangeBeforeDrag\)[\s\S]*applyManualVerticalPanLockedRange\(\)[\s\S]*else \{[\s\S]*enableRightPriceAutoScale\(\)[\s\S]*postChartTradeLineDrag\(cancelled[\s\S]*'cancel' : 'end', drag\.dragKey, roundOverlayDragPrice\(drag\.lastPrice\) \|\| drag\.lastPrice\)/,
+    /keepTradeLineDragPriceScaleLocked\(drag\.priceScaleRangeLock\)[\s\S]*isValidPriceRange\(drag\.manualRangeBeforeDrag\)[\s\S]*rememberManualVerticalPanRange\(drag\.manualRangeBeforeDrag\)[\s\S]*applyManualVerticalPanLockedRange\(\)[\s\S]*else if \(chartAutoScaleEnabled === true\) \{[\s\S]*enableRightPriceAutoScale\(\)[\s\S]*else \{[\s\S]*disableRightPriceAutoScaleForCurrentRange\(\)[\s\S]*postChartTradeLineDrag\(cancelled[\s\S]*'cancel' : 'end', drag\.dragKey, committedDragPrice\)/,
     'SL/TP drag release must restore preexisting manual ownership or return an auto-owned chart to autoscale',
   );
 });
@@ -935,10 +935,10 @@ test('toolbar SL/TP exposes pending previews independently and preserves inactiv
     'the visible panel header must expose independent SL and TP chips',
   );
 
-  assertSourceContains(
+  assert.doesNotMatch(
     chartTradeFeatureSource,
-    /\{!isDirectMarketProtection \? \([\s\S]*onPress=\{handlers\.onEnableStops\}[\s\S]*\) : null\}/,
-    'direct Market Execution must hide the legacy combined Add Stop Levels action',
+    /handlers\.onEnableStops/,
+    'direct Market Execution and redesigned SL/TP cards must not expose the legacy combined Add Stop Levels action',
   );
 
   assertSourceContains(
@@ -1188,8 +1188,8 @@ test('SL/TP sheet volume slider keeps local drag smooth and coalesces volume com
 
   assertSourceContains(
     chartTradeFeatureSource,
-    /handlers\.onOpenVolumeStepper\(\);[\s\S]*unstable_pressDelay=\{0\}[\s\S]*activateOnPressIn/,
-    'extracted volume stepper launcher must open from press-in for a fast picker response',
+    /onPressIn=\{\(\) => startVolumeHold\(-1\)\}[\s\S]*unstable_pressDelay=\{0\}[\s\S]*onPressIn=\{\(\) => startVolumeHold\(1\)\}[\s\S]*unstable_pressDelay=\{0\}/,
+    'extracted volume minus/plus buttons must step immediately from press-in',
   );
 
   assertSourceContains(

@@ -250,6 +250,16 @@ test('one rejected request does not cancel or relabel the other concurrent order
   } finally { h.controller.dispose(); }
 });
 
+// Verify Buy/Sell pressables on OrderTicketScreen use zero press delay and critical latency tracking
+test('ticket market buttons activate with no press delay', () => {
+  const start = source.indexOf('onPress={() => { void handlePlaceOrder(action.side); }}');
+  assert.ok(start > 0);
+  const props = source.slice(start, source.indexOf('disabled=', start));
+  assert.match(props, /unstable_pressDelay=\{0\}/);
+  assert.match(props, /latencyLabel=\{`orderTicket\.exec\.\$\{action\.side\}`\}/);
+  assert.match(props, /latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
+});
+
 // Verify default market execution matches One-Click Buy/Sell: no guessed execution_policy, works before instrumentMeta hydrates, and honors explicit Fill Policy
 test('ticket market execution matches One-Click Buy/Sell payload and works before instrumentMeta loads', async () => {
   const defaultTap = harness({ instrumentMeta: undefined, fillPolicyExplicitlySelected: false });

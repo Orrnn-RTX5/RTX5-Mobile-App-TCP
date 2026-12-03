@@ -21,12 +21,16 @@ import test from 'node:test';
 // Helper to read a repository source file as UTF-8 text.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-// Verify `.env` and `scripts/ota/check-eas-env.js` do not contain legacy static feed broker tokens.
+// Verify `.env.example` (and local `.env` if present) and `scripts/ota/check-eas-env.js` do not contain legacy static feed broker tokens.
 test('no feed credential is tracked in env or read by the OTA env check (contract v3)', () => {
-  const envSource = readSource('.env');
+  const envExampleSource = readSource('.env.example');
   const otaCheckSource = readSource('scripts/ota/check-eas-env.js');
 
-  assert.doesNotMatch(envSource, /^EXPO_PUBLIC_[A-Z_]*FEED_(?:BROKER_)?(?:TOKEN|ID)=/m);
+  assert.doesNotMatch(envExampleSource, /^EXPO_PUBLIC_[A-Z_]*FEED_(?:BROKER_)?(?:TOKEN|ID)=/m);
+  if (existsSync(resolve(process.cwd(), '.env'))) {
+    const envSource = readSource('.env');
+    assert.doesNotMatch(envSource, /^EXPO_PUBLIC_[A-Z_]*FEED_(?:BROKER_)?(?:TOKEN|ID)=/m);
+  }
   assert.doesNotMatch(otaCheckSource, /EXPO_PUBLIC_FEED_BROKER_TOKEN/);
 });
 

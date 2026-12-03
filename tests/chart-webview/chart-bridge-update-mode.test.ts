@@ -100,7 +100,7 @@ test('older history correction forces updateChartData full reload', () => {
 test('symbol timeframe switches repaint data while visual shell changes reinit', () => {
   assertSourceContains(
     source,
-    /const currentSig = useMemo\([\s\S]*chartType[\s\S]*chartColorsSignature/,
+    /const currentSig = useMemo\([\s\S]*chartType[\s\S]*chartSeriesColorsSignature/,
     'init signature must keep visual shell settings',
   );
 
@@ -166,13 +166,13 @@ test('direct engine full reload acknowledges the selected chart context paint', 
 
   assertSourceContains(
     directPaint,
-    /const resetForClosedMarketClamp = shouldResetViewportForClosedMarketClamp\([\s\S]*const resetForHistorylessBootstrap = shouldResetViewportForHistorylessBootstrap\([\s\S]*chartHasHistoryCandles,[\s\S]*const resetVisibleRange = resetForClosedMarketClamp \|\| resetForHistorylessBootstrap/,
+    /const resetForClosedMarketClamp = shouldResetViewportForClosedMarketClamp\([\s\S]*const resetForHistorylessBootstrap = shouldResetViewportForHistorylessBootstrap\([\s\S]*hasCanonicalHistoryCandles,[\s\S]*const resetVisibleRange =[\s\S]*resetForClosedMarketClamp \|\|[\s\S]*resetForHistorylessBootstrap/,
     'a direct full reload must reset closed-tail clamps and the historyless bootstrap handoff while preserving ordinary reload spans',
   );
 
   assertSourceContains(
     directPaint,
-    /if \([\s\S]*updateMode === 'full_reload'[\s\S]*\|\| renkoUpdateMode === 'full_reload'[\s\S]*\|\| resetForHistorylessBootstrap[\s\S]*issuedPaintToken = issueChartDataPaintToken\([\s\S]*chartDataContextSig,[\s\S]*chartHasHistoryCandles,[\s\S]*\);[\s\S]*updateChartData\([\s\S]*preserveVisibleLogicalSpan: \$\{!resetVisibleRange\},[\s\S]*resetVisibleRange: \$\{resetVisibleRange\},[\s\S]*paintToken: \$\{JSON\.stringify\(issuedPaintToken\)\}/,
+    /if \([\s\S]*updateMode === 'full_reload'[\s\S]*\|\| renkoUpdateMode === 'full_reload'[\s\S]*\|\| resetForHistorylessBootstrap[\s\S]*issuedPaintToken = issueChartDataPaintToken\([\s\S]*chartDataContextSig,[\s\S]*hasCanonicalHistoryCandles,[\s\S]*\);[\s\S]*updateChartData\([\s\S]*preserveVisibleLogicalSpan: \$\{!resetVisibleRange\},[\s\S]*resetVisibleRange: \$\{resetVisibleRange\},[\s\S]*paintToken: \$\{JSON\.stringify\(issuedPaintToken\)\}/,
     'the history-backed bootstrap reset must force updateChartData even when the expansion otherwise looks incremental',
   );
 
@@ -184,7 +184,7 @@ test('direct engine full reload acknowledges the selected chart context paint', 
 
   assertSourceContains(
     directPaint,
-    /webViewRef\.current\.injectJavaScript\([\s\S]*if \(!chartHasHistoryCandles\) \{[\s\S]*historylessBootstrapViewportRef\.current = \{/,
+    /webViewRef\.current\.injectJavaScript\([\s\S]*if \(!hasCanonicalHistoryCandles\) \{[\s\S]*historylessBootstrapViewportRef\.current = \{/,
     'live-only updates must keep the historyless marker armed after injection',
   );
 
@@ -351,7 +351,7 @@ test('canonical candle and exact backend Bid cross one revisioned bridge without
   assert.doesNotMatch(source, /price: liveChartPrice/, 'native chart must not pass quote prices to candle synthesis');
   assertSourceContains(
     source,
-    /const exactQuote = readExactChartQuoteForScope\([\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*const projection = projectChartLiveTickCandles\([\s\S]*const canonicalLastCandle = renderableCandles\[renderableCandles\.length - 1\][\s\S]*const lastCandle = mappedRenkoData[\s\S]*canonicalLastCandle[\s\S]*const exactBidLine = exactQuote \? canonicalLastCandle\.close : null[\s\S]*candle: buildChartTickPayload\(lastCandle, chartType\),[\s\S]*livePrice: exactBidLine,[\s\S]*showLivePriceLine: shouldShowExactBidLine,[\s\S]*revision,[\s\S]*updateLiveTick\(/,
+    /const exactQuote = readExactChartQuoteForScope\([\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*const projection = projectChartLiveTickCandles\([\s\S]*const canonicalLastCandle = renderableCandles\[renderableCandles\.length - 1\][\s\S]*const lastCandle = mappedRenkoData[\s\S]*canonicalLastCandle[\s\S]*const exactBidLine = exactQuote[\s\S]*projection\.usedAccumulator \? canonicalLastCandle\.close : exactQuote\.bid[\s\S]*candle: buildChartTickPayload\(lastCandle, chartType\),[\s\S]*livePrice: exactBidLine,[\s\S]*showLivePriceLine: shouldShowExactBidLine,[\s\S]*revision,[\s\S]*updateLiveTick\(/,
     'the exact backend Bid must drive either the source candle or forming Renko brick before both cross one revisioned payload',
   );
 
@@ -496,7 +496,7 @@ test('horizontal zoom and pan heals auto ranges while preserving manual ownershi
 
   assertSourceContains(
     source,
-    /function resolveRobustVisiblePriceRange\(visibleBars, rawRange\)[\s\S]*var marketAnchoredRange = resolveMarketAnchoredVisiblePriceRange\(visibleBars, rawRange\)[\s\S]*if \(marketAnchoredRange\) \{[\s\S]*return marketAnchoredRange/,
+    /function resolveRobustVisiblePriceRange\(visibleBars, rawRange\)[\s\S]*var marketAnchoredRange = resolveMarketAnchoredVisiblePriceRange\(visibleBars, rawRange\)[\s\S]*if \(marketAnchoredRange\) \{[\s\S]*return includeLatestBarInPriceRange\(marketAnchoredRange, visibleBars\)/,
     'visible price-range recovery must try the live-market anchored cluster before falling back to majority clustering',
   );
 
@@ -508,7 +508,7 @@ test('horizontal zoom and pan heals auto ranges while preserving manual ownershi
 
   assertSourceContains(
     source,
-    /trimmedRange[\s\S]*rawSpan > trimmedSpan \* PRICE_SCALE_ROBUST_TRIM_SPAN_MULTIPLE[\s\S]*return trimmedRange/,
+    /trimmedRange[\s\S]*rawSpan > trimmedSpan \* PRICE_SCALE_ROBUST_TRIM_SPAN_MULTIPLE[\s\S]*return includeLatestBarInPriceRange\(trimmedRange, visibleBars\)/,
     'left-scroll recovery must prefer the trimmed visible range when isolated outlier values flatten normal candles',
   );
 
@@ -686,7 +686,9 @@ test('vertical pan math follows the finger one-to-one without changing the price
     'series',
     'VERT_PAN_PRICE_DELTA_MULTIPLIER',
     'renderVerticalPanRange',
-    `${applyVerticalPanAtBody}
+    `var nowHiResMs = function() { return Date.now(); };
+     var lastVertPanClientX = null;
+     ${applyVerticalPanAtBody}
      return vertPanState.latestRange;`,
   ) as (
     clientY: number,
@@ -863,7 +865,7 @@ test('right price scale drag is routed separately from body vertical pan', () =>
 
   assert.ok(
     onPointerDown.indexOf('isRightPriceScaleGesturePoint(point.x, point.y)') <
-      onPointerDown.indexOf('var tradeLineHit = resolveTradeLineDragHitFromEvent(event)'),
+      onPointerDown.indexOf('if (beginTradeLineDragFromHit(event, tradeLineHit))'),
     'right-axis ownership must be resolved before Y-only SL/TP hit testing',
   );
 
@@ -916,7 +918,7 @@ test('pinch and zoom gestures suppress chart tap radial menu events', () => {
 
   assertSourceContains(
     body,
-    /Date\.now\(\) <= suppressNextChartClickUntil \|\| Date\.now\(\) <= suppressChartTapUntil/,
+    /Date\.now\(\) <= suppressNextChartClickUntil \|\|\s*Date\.now\(\) <= suppressChartTapUntil/,
     'native click fallback must also be suppressed after zoom',
   );
 });

@@ -32,7 +32,7 @@ function brokersScreenHandler(name: string, scope: Record<string, unknown>) {
   }).outputText;
 
   const exports: { handler?: (...args: any[]) => void } = {};
-  runInNewContext(compiled, { exports, ...scope });
+  runInNewContext(compiled, { exports, setTimeout, TEMP_BT_USE_COVER: true, tempBtMark: () => {}, ...scope });
 
   return exports.handler!;
 }
@@ -292,7 +292,7 @@ test('the reveal stays behind the health gate and the copy exists only while bro
   // Finger-down only fills the hidden page: no reveal, no request, no preload.
   const pressStartSource = screen.slice(pressStart, pressCancel);
   assert.equal((screen.match(/prepareLoginAccountLaunchCover\(/g) ?? []).length, 1);
-  assert.match(pressStartSource, /if \(!onSelectBroker\) \{[\s\S]*if \(record\) prepareLoginAccountLaunchCover\(record\);/);
+  assert.match(pressStartSource, /if \(!onSelectBroker\) \{[\s\S]*if \(record(?: && TEMP_BT_USE_COVER)?\) prepareLoginAccountLaunchCover\(record\);/);
   assert.doesNotMatch(pressStartSource, /showLoginAccountLaunchCover|selectedBrokerHealthGate|fetch\(|preload/);
 
   assert.match(

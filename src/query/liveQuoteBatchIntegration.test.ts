@@ -119,6 +119,9 @@ function mountQuoteHook(symbols: string[], single = false) {
     pendingLiveSymbolTicks: new Map(), EMPTY_LIVE_QUOTES: Object.freeze({}), LIVE_SYMBOL_QUOTE_COMMIT_INTERVAL_MS: 16,
     LIVE_QUOTE_STALE_MS: 60_000, isOrrnnDemoPublicMarketSelection: () => false,
     useOrrnnDemoPublicLiveSymbolQuote: () => undefined, resolveContextBoundLiveSymbolQuote,
+    latestMergedLiveQuotesBySymbol: new Map(), LiveSymbolQuoteCommitIntervalContext: null,
+    isMarketOrderBurstActive: () => false, getMarketOrderBurstRemainingMs: () => 0,
+    deferUntilAndroidKeyboardGlideSettled: () => false, getIosScrollPauseModule: () => null,
   });
 
   // Invoke the hook and run all mounted `useEffect` callbacks.

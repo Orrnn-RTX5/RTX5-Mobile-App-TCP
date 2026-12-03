@@ -69,6 +69,7 @@ function loadPositionsStateInNode() {
     },
     './positionsMutationBarrier': positionsMutationBarrier,
     './storeBurstCoalescer': { installBurstCoalescedSubscribe },
+    '../utils/memoryPressure': { registerMemoryPressureListener: () => () => undefined },
   };
 
   const source = readFileSync(resolve(process.cwd(), 'src/state/positionsState.ts'), 'utf8');

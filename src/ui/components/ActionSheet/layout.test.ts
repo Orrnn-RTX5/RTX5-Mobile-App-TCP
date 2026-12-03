@@ -594,7 +594,10 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
   );
 
   assert.match(source, /ACTION_SHEET_CLOSE_SHEET_DURATION_MS = 50/);
-  assert.match(source, /const closeSheetTranslateY = instantOpen \? 80 : ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y/);
+  assert.match(
+    source,
+    /const closeSheetTranslateY = isIosSheetExit[\s\S]*\? 140[\s\S]*: \(instantOpen \? 80 : ACTION_SHEET_INSTANT_OPEN_TRANSLATE_Y\)/,
+  );
   assert.match(source, /toValue: closeSheetTranslateY/);
   assert.match(
     source,
@@ -690,7 +693,10 @@ test('android instant sheets keep final-frame opening while MT5 sheets snap the 
     /initialNumToRender=\{initialActionRowsToRender\}[\s\S]*windowSize=\{actionListWindowSize\}[\s\S]*getItemLayout=\{hasVariableActionRowHeights/,
   );
 
-  assert.match(source, /const actionListWindowSize = activeDeferOffscreenActions \? 7 : 3/);
+  assert.match(
+    source,
+    /const actionListWindowSize = visible[\s\S]*\? \(activeDeferOffscreenActions \|\| Platform\.OS === 'ios' \? 7 : 3\)[\s\S]*: 2/,
+  );
   assert.match(source, /const actionListNeedsScroll = scrollSheetChrome \|\| estimatedFilteredActionsHeight > actionsMaxHeight/);
   assert.match(source, /actionListNeedsScroll\s*\? \{ height: actionsMaxHeight \}/);
   assert.match(

@@ -19,8 +19,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   disableTraderTotp,
   enrollTraderTotp,
+  getPersistedTotpEnabled,
+  isTotpNotEnrolledError,
+  isValidTotpOrRecoveryCode,
   redactTotpEnrollSecrets,
   sanitizeTotpCode,
+  setPersistedTotpEnabled,
   verifyTraderTotp,
   type TotpEnrollResponse,
 } from '../../api/auth2fa';
@@ -46,6 +50,11 @@ import { GLight, type ThemeColors } from '../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 import { useTheme } from '../../ui/theme/useTheme';
 import { safeRouterBack } from '../../utils/navigation';
+import { installExpoBiometricAdapter } from '../../services/biometricNativeAdapter';
+import {
+  installExpoPushTokenAdapter,
+  syncAuthenticatedPushDeviceRegistration,
+} from '../../services/pushNativeAdapter';
 
 const formatBiometricKind = (kind: BiometricKind): string => {
   switch (kind) {
@@ -252,6 +261,24 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
     }
   }, [isScreenFocused]);
 
+  useEffect(() => {
+    if (!isLoggedIn || !accountLogin) {
+      setTotpEnabled(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    void getPersistedTotpEnabled({ brokerId, accountLogin }).then((enabled) => {
+      if (!cancelled) {
+        setTotpEnabled(enabled);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accountLogin, brokerId, isLoggedIn]);
+
   const handleEnrollTotp = useCallback(async () => {
     if (!isLoggedIn) {
       setTotpError(t('Sign in to a trading account to configure two-factor authentication.'));
@@ -267,6 +294,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
       });
       setTotpSetup(setup);
       setTotpEnabled(setup.enabled);
+      void setPersistedTotpEnabled({ brokerId, accountLogin }, setup.enabled);
       setTotpSecretVisible(false);
       setTotpCodeInput('');
       setTotpMessage(t('Scan the QR code in your authenticator app, then enter the 6-digit code to verify.'));
@@ -279,8 +307,8 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
 
   const handleVerifyTotp = useCallback(async () => {
     const code = sanitizeTotpCode(totpCodeInput);
-    if (code.length < 6) {
-      setTotpError(t('Enter the 6-digit code from your authenticator app.'));
+    if (!isValidTotpOrRecoveryCode(code)) {
+      setTotpError(t('Enter a 6-digit verification code or 12-character recovery code.'));
       return;
     }
     setTotpError(null);
@@ -293,6 +321,7 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
       });
       if (result.verified || result.enabled) {
         setTotpEnabled(true);
+        void setPersistedTotpEnabled({ brokerId, accountLogin }, true);
         // Redact setup secret and recovery codes from memory immediately after verification completes.
         setTotpSetup(redactTotpEnrollSecrets());
         setTotpSecretVisible(false);
@@ -302,24 +331,34 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
         setTotpError(t('Authenticator verification did not succeed.'));
       }
     } catch (error) {
+      if (isTotpNotEnrolledError(error)) {
+        setTotpEnabled(false);
+        setTotpSetup(redactTotpEnrollSecrets());
+        void setPersistedTotpEnabled({ brokerId, accountLogin }, false);
+      }
       setTotpError(error instanceof Error ? error.message : t('Verification failed.'));
     } finally {
       setTotpBusy(null);
     }
-  }, [brokerId, t, totpCodeInput]);
+  }, [accountLogin, brokerId, t, totpCodeInput]);
 
   const handleDisableTotp = useCallback(async () => {
+    const code = sanitizeTotpCode(totpDisableCodeInput);
+    if (code.length > 0 && !isValidTotpOrRecoveryCode(code)) {
+      setTotpError(t('Enter a 6-digit verification code or 12-character recovery code.'));
+      return;
+    }
     setTotpError(null);
     setTotpMessage(null);
     setTotpBusy('disable');
     try {
-      const code = sanitizeTotpCode(totpDisableCodeInput);
       const result = await disableTraderTotp({
         broker_id: brokerId || undefined,
         ...(code ? { code } : {}),
       });
       if (result.disabled) {
         setTotpEnabled(false);
+        void setPersistedTotpEnabled({ brokerId, accountLogin }, false);
         setTotpSetup(redactTotpEnrollSecrets());
         setTotpSecretVisible(false);
         setTotpDisableCodeInput('');
@@ -328,11 +367,17 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
         setTotpError(t('Unable to disable two-factor authentication.'));
       }
     } catch (error) {
+      if (isTotpNotEnrolledError(error)) {
+        setTotpEnabled(false);
+        setTotpSetup(redactTotpEnrollSecrets());
+        setTotpDisableCodeInput('');
+        void setPersistedTotpEnabled({ brokerId, accountLogin }, false);
+      }
       setTotpError(error instanceof Error ? error.message : t('Unable to disable two-factor authentication.'));
     } finally {
       setTotpBusy(null);
     }
-  }, [brokerId, t, totpDisableCodeInput]);
+  }, [accountLogin, brokerId, t, totpDisableCodeInput]);
 
   const accentColor = isDark ? '#347DFF' : '#3B82F6';
   const trackOn = isDark ? 'rgba(52, 125, 255, 0.46)' : 'rgba(59, 130, 246, 0.5)';
@@ -449,13 +494,25 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
                     </FastPressable>
                   </View>
                 ) : null}
+                {totpSetup.recovery_codes.length > 0 ? (
+                  <View style={styles.recoveryWrap}>
+                    <Text style={styles.detailText}>
+                      {t('Save these one-time recovery codes before verifying:')}
+                    </Text>
+                    <Text style={styles.recoveryCodesText}>
+                      {totpSetup.recovery_codes.join('  ·  ')}
+                    </Text>
+                  </View>
+                ) : null}
                 <TextInput
                   value={totpCodeInput}
                   onChangeText={(next) => setTotpCodeInput(sanitizeTotpCode(next))}
-                  placeholder={t('Enter 6-digit code')}
+                  placeholder={t('6-digit or 12-char recovery code')}
                   placeholderTextColor={T.textMuted}
-                  keyboardType="number-pad"
-                  maxLength={8}
+                  keyboardType="default"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={14}
                   style={styles.codeInput}
                 />
                 <View style={styles.totpBtnRow}>
@@ -487,15 +544,17 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
             ) : totpEnabled ? (
               <View style={styles.totpEnrollBox}>
                 <Text style={styles.detailText}>
-                  {t('Authenticator 2FA is active. Enter your current 6-digit code to disable it.')}
+                  {t('Authenticator 2FA is active. Enter your 6-digit code or a recovery code to disable it.')}
                 </Text>
                 <TextInput
                   value={totpDisableCodeInput}
                   onChangeText={(next) => setTotpDisableCodeInput(sanitizeTotpCode(next))}
-                  placeholder={t('6-digit code (if required)')}
+                  placeholder={t('6-digit or 12-char recovery code')}
                   placeholderTextColor={T.textMuted}
-                  keyboardType="number-pad"
-                  maxLength={8}
+                  keyboardType="default"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  maxLength={14}
                   style={styles.codeInput}
                 />
                 <FastPressable
@@ -553,6 +612,11 @@ export const SecuritySettingsScreenInner = memo(function SecuritySettingsScreenI
                 ? `${t('Device ID')}: ${deviceId.slice(0, 14)}...`
                 : t('Generating device identifier...')}
             </Text>
+            <PushDeviceRegistrationFooter
+              accentColor={accentColor}
+              styles={styles}
+              warningColor={T.down}
+            />
           </View>
         </View>
       </ScrollView>
@@ -684,6 +748,19 @@ function makeSecurityStyles(
     totpEnrollBox: {
       gap: 10,
     },
+    recoveryWrap: {
+      gap: 4,
+      padding: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor,
+    },
+    recoveryCodesText: {
+      color: T.text,
+      fontSize: FONT_SIZE.xs,
+      fontVariant: ['tabular-nums'],
+      lineHeight: 18,
+    },
     qrWrap: {
       alignSelf: 'center',
       padding: 12,
@@ -751,4 +828,79 @@ function makeSecurityStyles(
     },
     btnDisabled: { opacity: 0.5 },
   });
+}
+
+function PushDeviceRegistrationFooter({
+  accentColor,
+  styles,
+  warningColor,
+}: {
+  accentColor: string;
+  styles: ReturnType<typeof makeSecurityStyles>;
+  warningColor: string;
+}) {
+  const { t } = useTranslation();
+  const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+  const accountLogin = useUserPreferences((s) => s.accountDetails?.id);
+  const brokerId = useUserPreferences((s) => s.brokerId);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [isError, setIsError] = useState(false);
+
+  useEffect(() => {
+    installExpoBiometricAdapter();
+    installExpoPushTokenAdapter();
+  }, []);
+
+  const handleRegisterNow = useCallback(async () => {
+    if (busy) return;
+    installExpoPushTokenAdapter();
+    setBusy(true);
+    setMessage('');
+    setIsError(false);
+
+    try {
+      const sessionKey = isLoggedIn ? `${brokerId ?? 'broker'}:${accountLogin ?? 'account'}` : '';
+      const result = await syncAuthenticatedPushDeviceRegistration(sessionKey, { force: true });
+      if (result.status === 'registered') {
+        setMessage(t('Device registered for push notifications.'));
+        setIsError(false);
+      } else {
+        setIsError(true);
+        setMessage(result.reason === 'unauthenticated'
+          ? t('Sign in to register this device for push notifications.')
+          : t('Push registration unavailable right now.'));
+      }
+    } catch (error) {
+      setIsError(true);
+      setMessage(error instanceof Error && error.message
+        ? error.message
+        : t('Unable to register device right now.'));
+    } finally {
+      setBusy(false);
+    }
+  }, [accountLogin, brokerId, busy, isLoggedIn, t]);
+
+  return (
+    <View style={{ gap: 8, marginTop: 4 }}>
+      {message ? (
+        <Text style={isError ? [styles.warningText, { color: warningColor }] : styles.successText}>
+          {message}
+        </Text>
+      ) : null}
+      <FastPressable
+        onPress={() => { void handleRegisterNow(); }}
+        disabled={busy}
+        latencyLabel="security.push.register"
+        style={[styles.secondaryBtn, busy && styles.btnDisabled]}
+        accessibilityRole="button"
+      >
+        {busy ? (
+          <ActivityIndicator size="small" color={accentColor} />
+        ) : (
+          <Text style={styles.secondaryBtnText}>{t('Register Device for Push')}</Text>
+        )}
+      </FastPressable>
+    </View>
+  );
 }

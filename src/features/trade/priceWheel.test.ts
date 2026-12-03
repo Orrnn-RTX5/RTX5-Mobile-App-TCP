@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
+import { FONT_WEIGHT } from '../../ui/theme/typography';
 import { PRICE_WHEEL_ROW_HEIGHT, priceAtWheelOffset, priceWheelRange } from './priceWheel';
 
 // Checks that scrolling up or down by rows selects exact multiples of the symbol tick size
@@ -81,6 +82,7 @@ function mountWheel() {
       if (name === 'react') return { ...react, default: react };
       if (name === 'react-native') return { Platform: { OS: 'ios' }, View: 'View', Text: 'Text', ScrollView: 'ScrollView', StyleSheet: { create: (value: unknown) => value } };
       if (name === './priceWheel') return { PRICE_WHEEL_ROW_HEIGHT, priceAtWheelOffset, priceWheelRange };
+      if (name === '../../ui/theme/typography') return { FONT_WEIGHT };
       assert.fail(`Unexpected dependency ${name}`);
     },
   });

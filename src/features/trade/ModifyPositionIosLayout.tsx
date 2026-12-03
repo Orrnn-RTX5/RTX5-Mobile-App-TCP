@@ -648,14 +648,14 @@ export function ModifyPositionIosLayout(props: ModifyPositionIosLayoutProps) {
                 unstable_pressDelay={0}
                 latencyLabel="modifyPosition.submit"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
-                disabled={!props.canModify}
+                disabled={!modifyReady}
                 accessibilityRole="button"
                 accessibilityLabel={t('Modify position')}
-                accessibilityState={{ disabled: !props.canModify }}
+                accessibilityState={{ disabled: !modifyReady }}
                 style={[
                   styles.actionButton,
                   { backgroundColor: modifyButtonBg },
-                  (!props.canModify || !modifyReady) && styles.actionButtonDisabled,
+                  !modifyReady && styles.actionButtonDisabled,
                 ]}
               >
                 {props.coordinatorSaving ? (
@@ -985,13 +985,13 @@ const styles = StyleSheet.create({
   },
 
   bigPriceLead: {
-    fontSize: 22,
+    fontSize: FONT_SIZE.hero,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: ['tabular-nums'],
   },
 
   bigPriceBig: {
-    fontSize: 34,
+    fontSize: FONT_SIZE.displayLg,
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
   },
@@ -999,7 +999,7 @@ const styles = StyleSheet.create({
   bigPriceRaised: {
     alignSelf: 'flex-start',
     marginTop: 2,
-    fontSize: 18,
+    fontSize: FONT_SIZE.title,
     fontWeight: FONT_WEIGHT.bold,
     fontVariant: ['tabular-nums'],
   },

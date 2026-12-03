@@ -272,40 +272,67 @@ export function MarketStatisticsInteractiveContent({
     return base;
   }, [dailyRangeCandle, liveQuotes, liveSnapshot, symbol, remoteMeta]);
 
-  const dayRange = useMemo(
-    () => resolveQuoteDayRange(q, dailyRangeCandle),
-    [dailyRangeCandle, q],
+  const quoteForRange = useMemo(
+    () => ({
+      bid: q.bid,
+      high: (liveSnapshot as { bidHigh?: number } | undefined)?.bidHigh ?? q.high,
+      low: (liveSnapshot as { bidLow?: number } | undefined)?.bidLow ?? q.low,
+    }),
+    [liveSnapshot, q.bid, q.high, q.low],
   );
 
-  const bidHigh = Number.isFinite(dayRange.dayHigh) ? dayRange.dayHigh : q.high;
+  const dayRange = useMemo(
+    () => resolveQuoteDayRange(quoteForRange, dailyRangeCandle),
+    [dailyRangeCandle, quoteForRange],
+  );
+
+  const bidHigh = Number.isFinite(dayRange.dayHigh) && dayRange.dayHigh > 0 ? dayRange.dayHigh : q.high;
   const bidLow = dayRange.dayLow !== Infinity ? dayRange.dayLow : q.low;
 
   const askHigh = useMemo(() => {
-    if (!Number.isFinite(bidHigh) || bidHigh <= 0) return Number.NaN;
-    const spread = Number.isFinite(q.ask) && Number.isFinite(q.bid) ? q.ask - q.bid : 0;
-    return bidHigh + spread;
-  }, [bidHigh, q.ask, q.bid]);
+    const candidate = (liveSnapshot as { askHigh?: number } | undefined)?.askHigh
+      ?? (q as { askHigh?: number }).askHigh;
+    return typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
+      ? candidate
+      : Number.NaN;
+  }, [liveSnapshot, q]);
 
   const askLow = useMemo(() => {
-    if (!Number.isFinite(bidLow) || bidLow <= 0) return Number.NaN;
-    const spread = Number.isFinite(q.ask) && Number.isFinite(q.bid) ? q.ask - q.bid : 0;
-    return bidLow + spread;
-  }, [bidLow, q.ask, q.bid]);
+    const candidate = (liveSnapshot as { askLow?: number } | undefined)?.askLow
+      ?? (q as { askLow?: number }).askLow;
+    return typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
+      ? candidate
+      : Number.NaN;
+  }, [liveSnapshot, q]);
 
   const openPrice = useMemo(() => {
-    if (dailyRangeCandle) return dailyRangeCandle.open;
-    return q.open ?? q.close ?? q.bid ?? 0;
-  }, [dailyRangeCandle, q.bid, q.close, q.open]);
+    if (dailyRangeCandle && Number.isFinite(dailyRangeCandle.open) && dailyRangeCandle.open > 0) {
+      return dailyRangeCandle.open;
+    }
+    const snapshotOpen = (liveSnapshot as { dailyOpen?: number } | undefined)?.dailyOpen ?? liveSnapshot?.open;
+    const candidate = q.open ?? snapshotOpen;
+    return typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
+      ? candidate
+      : Number.NaN;
+  }, [dailyRangeCandle, liveSnapshot, q.open]);
 
-  const closePrice = useMemo(() => q.close ?? q.bid ?? 0, [q.close, q.bid]);
+  const previousClosePrice = useMemo(() => {
+    const candidate = (liveSnapshot as { previousClose?: number } | undefined)?.previousClose
+      ?? (q as { previousClose?: number }).previousClose;
+    return typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0
+      ? candidate
+      : Number.NaN;
+  }, [liveSnapshot, q]);
 
   const isUp = q.changePct >= 0;
   const priceDigits = q.digits ?? 2;
   const pip = 1 / Math.pow(10, priceDigits);
   const midPrice = ((q.bid || 0) + (q.ask || 0)) / 2;
 
-  const absoluteChange = (q.bid || 0) - openPrice;
-  const pointsChange = pip > 0 ? absoluteChange / pip : 0;
+  const absoluteChange = Number.isFinite(q.bid) && q.bid > 0 && Number.isFinite(openPrice) && openPrice > 0
+    ? q.bid - openPrice
+    : Number.NaN;
+  const pointsChange = pip > 0 && Number.isFinite(absoluteChange) ? absoluteChange / pip : Number.NaN;
 
   const rangeSpan = bidHigh - bidLow;
   const rangePositionPct =
@@ -367,7 +394,9 @@ export function MarketStatisticsInteractiveContent({
   const hasDailyChange = Number.isFinite(q.changePct);
   const changeAccent = hasDailyChange ? (isUp ? T.up : T.down) : T.textMuted;
   const signedChange = formatBackendDailyChange(q.changePct);
-  const signedPoints = `${pointsChange >= 0 ? '+' : ''}${Math.round(pointsChange).toLocaleString()} ${t('pts')}`;
+  const signedPoints = Number.isFinite(pointsChange)
+    ? `${pointsChange >= 0 ? '+' : ''}${Math.round(pointsChange).toLocaleString()} ${t('pts')}`
+    : '--';
   const spreadPointsText = parseFloat(Number(q.spread || 0).toFixed(2)).toString();
 
   // Unified Session Prices — every live session metric listed once with fixed instrument decimal precision.
@@ -377,11 +406,11 @@ export function MarketStatisticsInteractiveContent({
     { label: 'Ask High', value: formatMarketPrice(askHigh, priceDigits) },
     { label: 'Ask Low', value: formatMarketPrice(askLow, priceDigits) },
     { label: 'Open Price', value: formatMarketPrice(openPrice, priceDigits) },
-    { label: 'Prev Close', value: formatMarketPrice(closePrice, priceDigits) },
+    { label: 'Prev Close', value: formatMarketPrice(previousClosePrice, priceDigits) },
     { label: 'Mid Price', value: formatMidPrice(midPrice, priceDigits) },
     { label: 'Volume', value: formatVolume(q.volume) },
     { label: 'Last Tick', value: formatTickTime(latestTickAt) },
-  ], [askHigh, askLow, bidHigh, bidLow, closePrice, latestTickAt, midPrice, openPrice, priceDigits, q.volume]);
+  ], [askHigh, askLow, bidHigh, bidLow, latestTickAt, midPrice, openPrice, previousClosePrice, priceDigits, q.volume]);
 
   const styles = useMemo(() => makeMarketStatisticsStyles(T, isDark), [T, isDark]);
   const displaySymbol = fmt.symbol(symbol);

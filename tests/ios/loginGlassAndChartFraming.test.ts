@@ -111,7 +111,9 @@ test('Chart Preferences uses directly interactive native iOS Switch for Liquid G
     ['PreferenceToggleRow', prefRow],
   ] as const) {
     assert.match(block, /if \(Platform\.OS === 'ios'\)/, `${name} must branch for native iOS Switch`);
-    const iosBranch = block.slice(block.indexOf("if (Platform.OS === 'ios')"), block.indexOf('  return (\n    // The whole row'));
+    const androidReturnIdx = block.search(/\r?\n\s*return \(\r?\n\s*\/\/ The whole row/);
+    assert.ok(androidReturnIdx > 0, `${name} Android return branch not found`);
+    const iosBranch = block.slice(block.indexOf("if (Platform.OS === 'ios')"), androidReturnIdx);
     assert.match(iosBranch, /<Switch[\s\S]*value=\{enabled\}[\s\S]*onValueChange=\{onValueChange\}/, `${name} iOS branch must render interactive Switch`);
     assert.doesNotMatch(iosBranch, /pointerEvents="none"/, `${name} iOS Switch must NOT block touches so iOS Liquid Glass renders`);
     assert.match(iosBranch, /activeThumbColor: accentColor/, `${name} iOS Switch must match Settings One-Click switch props`);

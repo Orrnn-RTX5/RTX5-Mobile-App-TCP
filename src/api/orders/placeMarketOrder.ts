@@ -745,12 +745,33 @@ const placeMarketOrderAttempt = async (
         typeof buildBinaryOrderResponseBody === 'function' &&
         typeof resolveBinaryOrderHttpStatus === 'function';
 
+      const isInstantExecution = restWithoutBroker.executionMode === 'instant';
+      const parsedInstantPrice =
+        typeof restWithoutBroker.price === 'number'
+          ? restWithoutBroker.price
+          : typeof restWithoutBroker.price === 'string' && restWithoutBroker.price.trim() !== ''
+            ? Number(restWithoutBroker.price.trim())
+            : Number.NaN;
+      const instantReferencePrice =
+        isInstantExecution && Number.isFinite(parsedInstantPrice) && parsedInstantPrice > 0
+          ? parsedInstantPrice
+          : undefined;
+      const instantPriceDeviation =
+        isInstantExecution &&
+        typeof restWithoutBroker.deviation === 'number' &&
+        Number.isFinite(restWithoutBroker.deviation) &&
+        restWithoutBroker.deviation >= 0
+          ? Math.min(10_000, Math.trunc(restWithoutBroker.deviation))
+          : undefined;
+
       const buildBinaryInput = () => ({
         action: BIN_ACTION_PLACE_MARKET,
         side: requestedSide === 'sell' ? BIN_SIDE_SELL : BIN_SIDE_BUY,
         subType: BIN_SUBTYPE_MARKET,
         login: loginInt,
         volume: orderBody.volume as string,
+        ...(instantReferencePrice !== undefined ? { price: instantReferencePrice } : {}),
+        ...(instantPriceDeviation !== undefined ? { priceDeviation: instantPriceDeviation } : {}),
         sl: orderBody.sl as string | undefined,
         tp: orderBody.tp as string | undefined,
         symbol: canonicalSymbol,

@@ -87,11 +87,14 @@ test('encodeBinaryOrderFastReq and encodeWsBinaryOrderFrame preserve TLV extras 
 
 test('isBinaryExtrasUnsupportedBridgeResponse detects older bridge 0x0400 rejections without misclassifying broker errors', () => {
   const baseResp = {
+    version: 1,
     action: BIN_ACTION_PLACE_PENDING,
     orderTicket: 0,
     positionTicket: 0,
-    execPrice: 0,
-    execVolume: 0,
+    dealTicket: 0,
+    fillPrice: 0,
+    volume: 0,
+    profit: 0,
     execMicros: 0,
     commission: 0,
     sl: 0,

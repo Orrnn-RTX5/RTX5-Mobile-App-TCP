@@ -57,7 +57,7 @@ test('inactive root launch hosts keep only their lightweight wrapper mounted', (
   // Verify BrokersLaunchHost renders `<BrokersLaunchShell>` only when `renderVisible` is truthy.
   assert.match(
     brokersHost,
-    /\{renderVisible \? \(\s*<BrokersLaunchShell[\s\S]*?\) : null\}/,
+    /\{renderVisible \? \(\s*(?:<ThemeModeRenderPriorityContext\.Provider[^>]*>\s*)?<BrokersLaunchShell[\s\S]*?\) : null\}/,
   );
 
   // Verify OrderTicketLaunchHost renders `<OrderTicketLaunchShell>` only when `snapshot.visible` is truthy.

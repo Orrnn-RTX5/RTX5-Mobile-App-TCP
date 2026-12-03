@@ -7,6 +7,7 @@ import ts from 'typescript';
 import * as phoneCountries from './phoneCountries';
 import { filterActionSheetActions } from '../../ui/components/ActionSheet/search';
 import { demoRegistrationBody, validateDemoForm } from '../../api/guestAuthentication';
+import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
 
@@ -45,11 +46,13 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
       Linking: { openURL() { } }, Platform: { OS: platform }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
     'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }) },
     '../../ui/components/FastPressable': { FastPressable: 'Pressable' },
     '../../ui/theme/useTheme': { useTheme: () => ({ trading: { buy: { primary: '#008000' } } }) },
+    '../../ui/theme/typography': { FONT_SIZE, FONT_WEIGHT },
     '../../state/themeMode': { useThemeMode: () => 'light' },
     '../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
     './demoAccountStyles': { makeDemoAccountStyles: () => ({}) },

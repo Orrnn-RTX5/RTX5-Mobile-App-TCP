@@ -206,10 +206,11 @@ test('radial menu stays pre-mounted but hidden and non-interactive between chart
   const openingLayoutBranch = source.slice(visibleReopenStart, hiddenResetEffectStart);
   const hiddenResetEffect = source.slice(hiddenResetEffectStart, hiddenResetEffectEnd);
 
-  // Hidden branch: only marks the menu as closed and returns; it does not touch the animation.
+  // Hidden branch: marks the menu as closed, resets any imperative native-open layer guard back
+  // to hidden + pointerEvents='none', and returns without touching the animation.
   assert.match(
     hiddenLayoutBranch,
-    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';\s*return;\s*\}/,
+    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';[\s\S]*pointerEvents:\s*'none'[\s\S]*return;\s*\}/,
   );
 
   assert.doesNotMatch(hiddenLayoutBranch, /entranceProgress\.(?:stopAnimation|setValue)/);

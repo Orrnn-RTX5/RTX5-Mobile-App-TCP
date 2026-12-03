@@ -187,20 +187,23 @@ test('Trade Hide/Show keeps the live P/L label, signed value, currency, and togg
 });
 
 test('History Hide/Show keeps the balance label, cents, currency, and toggle', () => {
-  for (const balance of [1234.56, 0, undefined]) {
-    let visible = true;
-    for (let press = 0; press < 3; press++) {
-      const node = expression('src/features/history/HistoryScreen.tsx', 'historySummaryHeader', {
-        styles: {}, T: {}, listT: {}, t: (value: string) => value, balance, currency: 'EUR',
-        historySummaryDetailsVisible: visible,
-        toggleHistorySummaryDetails: () => { visible = !visible; },
-      });
+  for (const historyIosPlain of [false, true]) {
+    for (const balance of [1234.56, 0, undefined]) {
+      let visible = true;
+      for (let press = 0; press < 3; press++) {
+        const node = expression('src/features/history/HistoryScreen.tsx', 'historySummaryHeader', {
+          HISTORY_IOS_PLAIN: historyIosPlain,
+          styles: {}, T: {}, listT: {}, t: (value: string) => value, balance, currency: 'EUR',
+          historySummaryDetailsVisible: visible,
+          toggleHistorySummaryDetails: () => { visible = !visible; },
+        });
 
-      assert.equal(text(node), `Account SummaryBalance${balance === undefined ? '--' : fmt.decimal(balance)}EUR`);
-      const toggle = button(node);
-      assert.ok(toggle);
-      assert.equal(toggle.props.accessibilityState.expanded, visible);
-      toggle.props.onPress();
+        assert.equal(text(node), `Account SummaryBalance${historyIosPlain ? ':' : ''}${balance === undefined ? '--' : fmt.decimal(balance)}EUR`);
+        const toggle = button(node);
+        assert.ok(toggle);
+        assert.equal(toggle.props.accessibilityState.expanded, visible);
+        toggle.props.onPress();
+      }
     }
   }
 });

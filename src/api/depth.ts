@@ -84,37 +84,139 @@ const toLevelText = (raw: unknown, fallbackNum: number): string => {
   return String(fallbackNum);
 };
 
-const normalizeDepthSide = (rawLevels: unknown, maxLevels: number): DepthLevel[] => {
+const SIDE_BID_VALUES = new Set(['bid', 'buy', 'b', 'bid_market', 'buy_market', 'book_buy']);
+const SIDE_ASK_VALUES = new Set(['ask', 'sell', 'a', 's', 'offer', 'ask_market', 'sell_market', 'book_sell']);
+
+const countPriceDecimals = (priceText: string): number => {
+  const trimmed = priceText.trim();
+  const expMatch = trimmed.match(/e-(\d+)$/i);
+  if (expMatch) {
+    const exp = Number(expMatch[1]);
+    return Number.isFinite(exp) ? Math.min(10, Math.max(0, exp)) : 0;
+  }
+  const dotIdx = trimmed.indexOf('.');
+  if (dotIdx === -1) return 0;
+  return Math.min(10, Math.max(0, trimmed.length - dotIdx - 1));
+};
+
+const parseRawDepthItem = (
+  item: unknown,
+): { price: number; size: number; priceText: string; sizeText: string; side: 'bid' | 'ask' | null } | null => {
+  let rawPrice: unknown;
+  let rawSize: unknown;
+  let side: 'bid' | 'ask' | null = null;
+
+  if (Array.isArray(item)) {
+    rawPrice = item[0];
+    rawSize = item[1];
+  } else {
+    const rec = asRecord(item);
+    if (!rec) return null;
+    rawPrice = rec.price ?? rec.rate;
+    rawSize = rec.size ?? rec.volume ?? rec.qty ?? rec.quantity ?? rec.amount ?? rec.lots;
+
+    const rawSide = rec.side ?? rec.type ?? rec.book_side ?? rec.bookSide ?? rec.direction ?? rec.kind;
+    if (typeof rawSide === 'string') {
+      const normalizedSide = rawSide.trim().toLowerCase();
+      if (SIDE_BID_VALUES.has(normalizedSide)) side = 'bid';
+      else if (SIDE_ASK_VALUES.has(normalizedSide)) side = 'ask';
+    } else if (typeof rec.is_bid === 'boolean') {
+      side = rec.is_bid ? 'bid' : 'ask';
+    } else if (typeof rec.isBid === 'boolean') {
+      side = rec.isBid ? 'bid' : 'ask';
+    }
+  }
+
+  const price = toPositiveFinite(rawPrice);
+  const size = toPositiveFinite(rawSize);
+  if (price === null || size === null) return null;
+
+  return {
+    price,
+    size,
+    priceText: toLevelText(rawPrice, price),
+    sizeText: toLevelText(rawSize, size),
+    side,
+  };
+};
+
+const normalizeDepthSide = (
+  rawLevels: unknown,
+  maxLevels: number,
+  direction: 'desc' | 'asc',
+): DepthLevel[] => {
   if (!Array.isArray(rawLevels) || rawLevels.length === 0) return [];
-  const out: DepthLevel[] = [];
-  let runningTotal = 0;
+  const byPrice = new Map<number, { price: number; size: number; priceText: string; sizeText: string }>();
 
   for (const item of rawLevels) {
-    if (out.length >= maxLevels) break;
-    let rawPrice: unknown;
-    let rawSize: unknown;
-    if (Array.isArray(item)) {
-      rawPrice = item[0];
-      rawSize = item[1];
+    const parsed = parseRawDepthItem(item);
+    if (!parsed) continue;
+    const existing = byPrice.get(parsed.price);
+    if (existing) {
+      existing.size += parsed.size;
+      existing.sizeText = String(existing.size);
     } else {
-      const rec = asRecord(item);
-      if (!rec) continue;
-      rawPrice = rec.price ?? rec.rate;
-      rawSize = rec.size ?? rec.volume ?? rec.qty ?? rec.quantity ?? rec.amount ?? rec.lots;
+      byPrice.set(parsed.price, {
+        price: parsed.price,
+        size: parsed.size,
+        priceText: parsed.priceText,
+        sizeText: parsed.sizeText,
+      });
     }
-    const price = toPositiveFinite(rawPrice);
-    const size = toPositiveFinite(rawSize);
-    if (price === null || size === null) continue;
-    runningTotal += size;
+  }
+
+  const sorted = Array.from(byPrice.values()).sort((a, b) => (
+    direction === 'desc' ? b.price - a.price : a.price - b.price
+  ));
+
+  const out: DepthLevel[] = [];
+  let runningTotal = 0;
+  for (const level of sorted) {
+    if (out.length >= maxLevels) break;
+    runningTotal += level.size;
     out.push({
-      price,
-      size,
-      priceText: toLevelText(rawPrice, price),
-      sizeText: toLevelText(rawSize, size),
+      price: level.price,
+      size: level.size,
+      priceText: level.priceText,
+      sizeText: level.sizeText,
       total: runningTotal,
     });
   }
   return out;
+};
+
+const extractFlatDepthEntries = (
+  rawEntries: unknown,
+): { bids: unknown[]; asks: unknown[] } => {
+  const bids: unknown[] = [];
+  const asks: unknown[] = [];
+  if (!Array.isArray(rawEntries)) return { bids, asks };
+
+  for (const item of rawEntries) {
+    const parsed = parseRawDepthItem(item);
+    if (!parsed) continue;
+    if (parsed.side === 'bid') bids.push(item);
+    else if (parsed.side === 'ask') asks.push(item);
+  }
+  return { bids, asks };
+};
+
+const mergeTopOfBookSide = (
+  existingSide: unknown[],
+  rawPrice: unknown,
+  rawSize: unknown,
+): unknown[] => {
+  const price = toPositiveFinite(rawPrice);
+  const size = toPositiveFinite(rawSize);
+  if (price === null || size === null) return existingSide;
+
+  const alreadyHasPrice = existingSide.some((item) => {
+    const parsed = parseRawDepthItem(item);
+    return parsed !== null && parsed.price === price;
+  });
+  if (alreadyHasPrice) return existingSide;
+
+  return [{ price: rawPrice, size: rawSize }, ...existingSide];
 };
 
 const computeSpreadText = (
@@ -129,7 +231,16 @@ const computeSpreadText = (
   const bestBid = bids[0]?.price;
   const bestAsk = asks[0]?.price;
   if (bestBid !== undefined && bestAsk !== undefined && bestAsk >= bestBid) {
-    return (bestAsk - bestBid).toFixed(5).replace(/\.?0+$/, '') || '0';
+    const diff = bestAsk - bestBid;
+    if (diff === 0) return '0';
+    const decimals = Math.max(
+      countPriceDecimals(bids[0].priceText),
+      countPriceDecimals(asks[0].priceText),
+      countPriceDecimals(String(bestBid)),
+      countPriceDecimals(String(bestAsk)),
+    );
+    const formatted = diff.toFixed(decimals).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+    return formatted || '0';
   }
   return null;
 };
@@ -147,9 +258,51 @@ export function normalizeOrderBookPayload(
   const symbol = normalizeDepthSymbol(inner.symbol ?? root.symbol) || normalizeDepthSymbol(fallbackSymbol);
   if (!symbol) return null;
 
-  const bids = normalizeDepthSide(inner.bids, maxLevels);
-  const asks = normalizeDepthSide(inner.asks, maxLevels);
+  const flat = extractFlatDepthEntries(inner.entries ?? inner.levels);
+  const top = asRecord(inner.top);
+
+  let rawBids: unknown[] = Array.isArray(inner.bids)
+    ? inner.bids
+    : flat.bids.length > 0
+      ? flat.bids
+      : Array.isArray(top?.bids)
+        ? top.bids
+        : [];
+  let rawAsks: unknown[] = Array.isArray(inner.asks)
+    ? inner.asks
+    : flat.asks.length > 0
+      ? flat.asks
+      : Array.isArray(top?.asks)
+        ? top.asks
+        : [];
+
+  if (top) {
+    const topBidRec = asRecord(top.bid);
+    const topAskRec = asRecord(top.ask);
+    rawBids = mergeTopOfBookSide(
+      rawBids,
+      topBidRec ? (topBidRec.price ?? topBidRec.rate) : (top.bid ?? top.bid_price ?? top.bidPrice),
+      topBidRec
+        ? (topBidRec.size ?? topBidRec.volume ?? topBidRec.qty)
+        : (top.bid_size ?? top.bidSize ?? top.bid_volume ?? top.bidVolume ?? top.bid_qty ?? top.bidQty),
+    );
+    rawAsks = mergeTopOfBookSide(
+      rawAsks,
+      topAskRec ? (topAskRec.price ?? topAskRec.rate) : (top.ask ?? top.ask_price ?? top.askPrice),
+      topAskRec
+        ? (topAskRec.size ?? topAskRec.volume ?? topAskRec.qty)
+        : (top.ask_size ?? top.askSize ?? top.ask_volume ?? top.askVolume ?? top.ask_qty ?? top.askQty),
+    );
+  }
+
+  const bids = normalizeDepthSide(rawBids, maxLevels, 'desc');
+  const asks = normalizeDepthSide(rawAsks, maxLevels, 'asc');
   if (bids.length === 0 && asks.length === 0) return null;
+
+  // Reject crossed order books (bestAsk < bestBid) — fail closed cleanly.
+  if (bids.length > 0 && asks.length > 0 && asks[0].price < bids[0].price) {
+    return null;
+  }
 
   const rawTs = Number(inner.timestamp ?? inner.received_at_ms ?? root.timestamp ?? Date.now());
   const timestamp = Number.isFinite(rawTs) && rawTs > 0
@@ -230,6 +383,7 @@ export function decodeBinaryDepthBatchPayload(
     }
 
     if (bids.length === 0 && asks.length === 0) continue;
+    if (bids.length > 0 && asks.length > 0 && asks[0].price < bids[0].price) continue;
 
     books.push({
       symbol,
@@ -265,15 +419,21 @@ export async function fetchOrderBookDepth(
     : await publicBrokerFetch(`/api/v2/depth/${encodeURIComponent(cleanSymbol)}?levels=${clampedLevels}`, signal);
 
   if (!response.ok) {
-    if (response.status === 501 || response.status === 404) {
+    const errBody = await response.json().catch(() => null) as {
+      error?: string;
+      code?: string;
+      message?: string;
+    } | null;
+    const errCode = String(errBody?.error ?? errBody?.code ?? '').trim().toUpperCase();
+    if (response.status === 501 || errCode === 'DEPTH_UNSUPPORTED') {
       throw new DepthUnavailableError(501, DEPTH_UNAVAILABLE_501_MESSAGE);
     }
-    const errBody = await response.json().catch(() => null) as { message?: string } | null;
+    const serverMessage = typeof errBody?.message === 'string' && errBody.message.trim()
+      ? errBody.message.trim()
+      : null;
     throw new DepthUnavailableError(
       response.status,
-      typeof errBody?.message === 'string' && errBody.message.trim()
-        ? errBody.message
-        : `Depth unavailable (${response.status})`,
+      serverMessage ?? (response.status === 404 ? 'Depth not found (404)' : `Depth unavailable (${response.status})`),
     );
   }
 
@@ -340,7 +500,6 @@ export function subscribeOrderBookDepth(
       if (!active || !wsUrl) return;
       if (identity && !isActiveBrokerSessionCurrent(identity)) return;
       const channel = `depth.${cleanSymbol}`;
-      const expectedChannelUpper = channel.toUpperCase();
       const resolvedPlatformOs = callbacks.platformOs ?? (
         typeof document !== 'undefined' && (typeof navigator === 'undefined' || navigator.product !== 'ReactNative')
           ? 'web'
@@ -364,11 +523,17 @@ export function subscribeOrderBookDepth(
         if (identity && !isActiveBrokerSessionCurrent(identity)) return;
         try {
           const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
-          const msgChannel = typeof msg.channel === 'string' ? msg.channel.toUpperCase() : '';
-          const msgType = typeof msg.type === 'string' ? msg.type.toLowerCase() : '';
-          if (msgChannel !== expectedChannelUpper && msgType !== 'depth') return;
+          const rawChannel = typeof msg.channel === 'string' ? msg.channel.trim() : '';
+          const expectedChannelUpper = channel.toUpperCase();
+          const msgChannelLower = rawChannel.toLowerCase();
+          const expectedChannel = channel.toLowerCase();
+          const channelMatches = msgChannelLower === expectedChannel
+            || rawChannel.toUpperCase() === expectedChannelUpper
+            || (msgChannelLower.startsWith('depth.') && normalizeDepthSymbol(rawChannel.slice(6)) === cleanSymbol);
+          const msgType = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
+          if (!channelMatches && msgType !== 'depth') return;
           const book = normalizeOrderBookPayload(msg.data ?? msg, cleanSymbol, maxLevels, 'ws');
-          if (book) callbacks.onSnapshot(book);
+          if (book && book.symbol === cleanSymbol) callbacks.onSnapshot(book);
         } catch {
           // Ignore non-JSON or unrelated frames.
         }

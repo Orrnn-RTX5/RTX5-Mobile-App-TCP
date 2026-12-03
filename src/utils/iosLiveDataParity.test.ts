@@ -42,7 +42,8 @@ test('broker routing accepts only explicit TLS endpoints without scheme or host 
   // Verify strict `wss:` URL normalization and explicit feed/trade endpoint resolution without regex scheme replacement.
   assert.match(source, /export const normalizeBrokerWssUrl/);
   assert.match(source, /normalizeStrictServiceUrl\(value, 'wss:'\)/);
-  assert.match(source, /url\.protocol !== protocol/);
+  assert.match(source, /!isMatchingServiceProtocol\(url\.protocol, protocol, url\.hostname\)/);
+  assert.match(source, /if \(!isLoopbackBridgeHost\(hostname\)\) return false;/);
   assert.match(source, /!isApprovedPublicHostname\(url\.hostname\)/);
   assert.match(source, /const feed = resolveExplicitEndpoint\(\[record\.feed_wss_url, record\.feed_ws_url\], 'wss:'\)/);
   assert.match(source, /const trade = resolveExplicitEndpoint\(\[record\.trade_wss_url, record\.trade_ws_url\], 'wss:'\)/);

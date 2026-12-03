@@ -51,20 +51,25 @@ test('retained launch shells keep their instant header but drop inactive preview
   const quoteShell = readSource('src/features/quotes/QuoteInfoLaunchShell.tsx');
 
   assert.match(chartHost, /<ChartActionLaunchShell\s+active=\{visualActive\}/);
-  assert.match(chartShell, /<View style=\{\[styles\.header/);
+  assert.match(chartShell, /<View\s+style=\{\[\s*styles\.header/);
 
   // Objects and Indicators are the exceptions: they keep a display-only copy of their real page
   // (see objectsLaunchPageSource.test.ts and radialMenuInstantSource.test.ts). The placeholder
   // bodies still drop. Comment lines may sit between the branch and its first destination.
   assert.match(chartShell, /\{active \? \(\s*(?:\/\/[^\n]*\n\s*)*destination === 'calculator' \? \(/);
-  assert.ok(chartShell.indexOf('<View style={[styles.header') < chartShell.indexOf('{active ? ('));
+  const chartHeaderIndex = chartShell.search(/<View\s+style=\{\[\s*styles\.header/);
+  const chartActiveIndex = chartShell.indexOf('{active ? (');
+  assert.ok(chartHeaderIndex >= 0 && chartActiveIndex > chartHeaderIndex);
 
-  assert.equal((quoteHost.match(/<QuoteInfoLaunchShell/g) ?? []).length, 2);
+  assert.equal((quoteHost.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
   assert.match(quoteHost, /active=\{propertiesActive\}/);
   assert.match(quoteHost, /active=\{statisticsActive\}/);
-  assert.match(quoteShell, /<View style=\{\[styles\.header/);
+  assert.match(quoteHost, /active=\{detailsActive\}/);
+  assert.match(quoteShell, /<View\s+style=\{\[\s*styles\.header/);
   assert.match(quoteShell, /\{active \? \(\s*<View style=\{styles\.body\}>/);
-  assert.ok(quoteShell.indexOf('<View style={[styles.header') < quoteShell.indexOf('{active ? ('));
+  const quoteHeaderIndex = quoteShell.search(/<View\s+style=\{\[\s*styles\.header/);
+  const quoteActiveIndex = quoteShell.indexOf('{active ? (');
+  assert.ok(quoteHeaderIndex >= 0 && quoteActiveIndex > quoteHeaderIndex);
 });
 
 // Test 2: Verify retained interactive hosts keep their outer native layer (`collapsable={false}`) but unmount inner screens when inactive.
@@ -81,8 +86,8 @@ test('inactive retained hosts keep native layers but unmount full interactive sc
     assert.match(source, /collapsable=\{false\}/);
   }
 
-  assert.match(historyHost, /\{active \? \(\s*<HistoryFilterScreen[\s\S]*hostedActive/);
-  assert.match(chartSettingsHost, /\{active \? \(\s*<ChartSettingsScreen[\s\S]*hostedActive/);
+  assert.match(historyHost, /\{active \? \(\s*<IosRetainedSlideLayer[\s\S]*<HistoryFilterScreen[\s\S]*hostedActive/);
+  assert.match(chartSettingsHost, /\{active \? \(\s*<IosRetainedSlideLayer[\s\S]*<ChartSettingsScreen[\s\S]*hostedActive/);
 
   assert.match(
     chartConfigHost,
@@ -95,12 +100,15 @@ test('inactive retained hosts keep native layers but unmount full interactive sc
     assert.match(chartConfigHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
 
+  assert.match(aboutHost, /const active = snapshot\.visible && snapshot\.destination === destination;/);
+  assert.match(aboutHost, /\{active \? \(\s*<IosRetainedSlideLayer/);
   for (const destination of ['privacy-policy', 'account-deletion', 'contact-developer']) {
-    assert.match(aboutHost, new RegExp(`\\{active && destination === '${destination}' \\? \\(`));
+    assert.match(aboutHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
 
+  assert.match(tradeHost, /\{active \? \(\s*<IosRetainedSlideLayer/);
   for (const destination of ['close', 'close-by', 'modify']) {
-    assert.match(tradeHost, new RegExp(`\\{active && destination === '${destination}' \\? \\(`));
+    assert.match(tradeHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
 
   assert.doesNotMatch(tradeHost, /useState|latched|panelHidden/);

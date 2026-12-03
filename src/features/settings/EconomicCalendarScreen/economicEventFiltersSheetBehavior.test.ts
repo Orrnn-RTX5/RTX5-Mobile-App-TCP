@@ -182,6 +182,11 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
     text: '#eeeeee', textSub: '#cccccc', textMuted: '#999999', accent: '#3880ff',
     trading: { buy: { active: '#3b82f6' }, profit: '#00ff00' },
   };
+  const lightTheme = { ...theme, bg: '#FFFFFF' };
+  const typography = {
+    FONT_SIZE: { xs: 11, sm: 12, base: 14, lg: 15, title: 18 },
+    FONT_WEIGHT: { regular: '400', medium: '500', semibold: '600' },
+  };
 
   const addListener = (name: string, callback: (...args: any[]) => any) => {
     listeners.set(name, callback);
@@ -189,8 +194,10 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
   };
 
   const native = {
-    View: 'View', Text: 'Text',
+    View: 'View', Text: 'Text', ScrollView: 'ScrollView',
+    Platform: { OS: 'android' },
     Dimensions: { get: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }) },
+    useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
     StyleSheet: {
       create: (styles: unknown) => styles,
       absoluteFillObject: { position: 'absolute', top: 0, left: 0, bottom: 0, right: 0 },
@@ -210,17 +217,34 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
     },
   };
 
-  const styles = loadModule('styles.ts', { 'react-native': native });
-  const helpers = loadModule('eventHelpers.ts', { '../../../ui/theme/glass': { GDark: theme } });
+  const styles = loadModule('styles.ts', {
+    'react-native': native,
+    '../../../ui/theme/glass': { GDark: theme, GLight: lightTheme },
+    '../../../ui/theme/typography': typography,
+  });
+  const helpers = loadModule('eventHelpers.ts', {
+    '../../../ui/theme/glass': { GDark: theme },
+    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
+  });
   const module = loadModule('EconomicEventFiltersSheet.tsx', {
     react: { ...react, default: react, __esModule: true },
     'react-native': native,
+    'react-native-safe-area-context': {
+      useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
     '../../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
-    '../../../state/themeMode': { useIsDarkTheme: () => dark },
+    '../../../state/themeMode': {
+      useIsDarkTheme: () => dark,
+      useActiveOrDeferredThemeMode: () => (dark ? 'dark' : 'light'),
+    },
     '../../../ui/components/FastPressable': { FastPressable: 'FastPressable' },
+    '../../../ui/theme/glass': { GDark: theme, GLight: lightTheme },
     '../../../ui/theme/useTheme': { useTheme: () => theme },
+    '../../../utils/interactionLifecycle': { registerInteractionLifecycleHandler: () => () => {} },
     './eventHelpers': helpers,
     './styles': styles,
   }, {
@@ -358,8 +382,8 @@ test('draft changes apply once while repeated Apply cannot duplicate updates dur
   assert.equal(sheet.applied.length, 1);
   assert.deepEqual([...sheet.applied[0]].sort(), ['low', 'medium']);
   assert.equal(sheet.visible, true, 'Host must stay rendered until its dismissal finishes');
-  assert.equal(sheet.nativeWrites.at(-1)?.pointerEvents, 'box-only',
-    'The exiting host must consume touches instead of exposing outgoing controls');
+  assert.equal(sheet.nativeWrites.at(-1)?.pointerEvents, 'none',
+    'The exiting host must release touch interception immediately on exit');
   sheet.finish();
   assert.equal(sheet.visible, false);
   sheet.open();

@@ -770,6 +770,19 @@ class BrokerRealtimeService {
       return;
     }
 
+    // Bind parallel 0x3A binary trade events right away so cross-device pushes
+    // remain active while /ws/v2 connects or reconnects.
+    const ownerStamp = captureActiveBrokerSessionOwnerStamp();
+    if (
+      ownerStamp &&
+      ownerStamp.brokerId === identity.brokerId &&
+      ownerStamp.accountLogin === identity.accountLogin &&
+      ownerStamp.sessionEpoch === identity.sessionEpoch &&
+      isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
+    ) {
+      this.syncBinaryTradeEvents(identity, ownerStamp);
+    }
+
     // A socket is already open or opening.
     if (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) {
       // It is for this same session: only send the subscribe messages
@@ -1193,15 +1206,36 @@ class BrokerRealtimeService {
   // SECTION 6.5: HANDLE ONE MESSAGE FROM THE SERVER
   // -------------------------------------------------------------------------
 
+  private resolveEventOwnerStamp(
+    identity: ActiveBrokerSessionIdentity,
+  ): ActiveBrokerSessionOwnerStamp | null {
+    const capture = captureActiveBrokerSession();
+    const candidate = this.activeOwnerStamp ?? captureActiveBrokerSessionOwnerStamp();
+    if (
+      !capture ||
+      !candidate ||
+      !sameIdentity(getActiveBrokerSessionIdentity(capture.session), identity) ||
+      candidate.brokerId !== identity.brokerId ||
+      candidate.accountLogin !== identity.accountLogin ||
+      candidate.sessionEpoch !== identity.sessionEpoch ||
+      !isActiveBrokerSessionCurrent(identity) ||
+      !isActiveBrokerSessionOwnerStampCurrent(candidate)
+    ) {
+      return null;
+    }
+
+    return candidate;
+  }
+
   // Checks one parsed message, sorts it, and sends it to the right handler.
   // Gives back true when the message was valid and useful (this counts for
   // the "is the line healthy" check), false when it was dropped.
   private handleMessage(payload: unknown, identity: ActiveBrokerSessionIdentity): boolean {
-    // Drop the message when: the socket belongs to another session, the
-    // session is not current any more, or the message itself names another
-    // broker, account or session.
+    // Drop the message when: the active socket identity belongs to another
+    // session, the session is not current any more, or the message itself
+    // names another broker, account or session.
     if (
-      !sameIdentity(this.activeIdentity, identity) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
       !isActiveBrokerSessionCurrent(identity) ||
       !payloadMatchesSocketIdentity(payload, identity)
     ) {
@@ -1317,11 +1351,11 @@ class BrokerRealtimeService {
 
     // ---- A PENDING ORDER EVENT (or any message on the orders channel) ----
     if (pendingKind || channel.startsWith('orders.')) {
-      // The owner stamp of the current socket.
-      const owner = this.activeOwnerStamp;
+      // The owner stamp of the current session (from WS or active capture for 0x3A).
+      const owner = this.resolveEventOwnerStamp(identity);
 
       // No stamp, or the stamp is old (the token was renewed): drop it.
-      if (!owner || !isActiveBrokerSessionOwnerStampCurrent(owner)) return false;
+      if (!owner) return false;
 
       // The order data from the message.
       const order = innerOrderPayload;
@@ -1693,7 +1727,7 @@ class BrokerRealtimeService {
         ...nestedPosition,
         ticket: nestedPosition.ticket ?? lifecycleHints.ticket,
         position_ticket: nestedPosition.position_ticket ?? lifecycleHints.position_ticket ?? lifecycleHints.ticket,
-      }, identity);
+      }, identity, eventName);
 
       // Mark the related cached lists as old when the event needs it.
       this.invalidateLifecycleQueries(eventName, identity);
@@ -1704,7 +1738,7 @@ class BrokerRealtimeService {
     this.applyRealtimePositionUpdate({
       ...lifecycleHints,
       ...record,
-    }, identity);
+    }, identity, eventName);
 
     // Mark the related cached lists as old when the event needs it.
     this.invalidateLifecycleQueries(eventName, identity);
@@ -1903,13 +1937,23 @@ class BrokerRealtimeService {
 
     // Tell the "modify position" helper which tickets seem to have a changed
     // stop loss / take profit, or are now finished.
+    const hintTickets = resolvePositionHintTickets(acceptedRows, positionsState.positions);
     notifyModifyPositionSocketHint(
-      resolvePositionHintTickets(acceptedRows, positionsState.positions),
+      hintTickets,
       identity.accountLogin,
     );
 
-    // Some rows were rejected: we cannot trust the list, so plan a REST reload.
-    if (rejectedRows > 0) {
+    const positionEventKind = classifyPositionEvent(
+      eventName || normalizeEventName(envelope?.event ?? envelope?.type ?? envelope?.action),
+    );
+
+    // Some rows were rejected, or a position was opened/modified remotely or
+    // carries changed SL/TP protection hints: plan a coalesced REST reload.
+    if (
+      rejectedRows > 0 ||
+      positionEventKind === 'upsert' ||
+      hintTickets.length > 0
+    ) {
       this.schedulePositionsReconciliation(identity);
     }
 
@@ -1967,6 +2011,7 @@ class BrokerRealtimeService {
   private applyRealtimePositionUpdate(
     row: Record<string, unknown>,
     identity: ActiveBrokerSessionIdentity,
+    eventName = '',
   ): void {
     // Read the positions store.
     const positionsState = usePositionsState.getState();
@@ -1985,9 +2030,14 @@ class BrokerRealtimeService {
 
     // The row was accepted.
     if (acceptedRows[0]) {
+      const hintTickets = resolvePositionHintTickets(acceptedRows, positionsState.positions);
+      const positionEventKind = classifyPositionEvent(
+        eventName || normalizeEventName(row.event ?? row.type ?? row.action),
+      );
+
       // Tell the "modify position" helper about a changed or finished ticket.
       notifyModifyPositionSocketHint(
-        resolvePositionHintTickets(acceptedRows, positionsState.positions),
+        hintTickets,
         identity.accountLogin,
       );
 
@@ -2006,11 +2056,21 @@ class BrokerRealtimeService {
         this.schedulePositionsReconciliation(identity);
         this.scheduleUrgentPositionsReconciliation(identity);
         this.scheduleHistoryQueryInvalidation(identity);
-      } else if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
-        // Not finished, but the row shows that volume left a known position.
-        // A partial close or netting reduction: closed history gained a record.
-        // So plan a reload of all history.
-        this.scheduleHistoryQueryInvalidation(identity);
+      } else {
+        if (rowsReduceKnownPositions(acceptedRows, positionsState.positions)) {
+          // Not finished, but the row shows that volume left a known position.
+          // A partial close or netting reduction: closed history gained a record.
+          // So plan a reload of all history.
+          this.scheduleHistoryQueryInvalidation(identity);
+        }
+
+        if (
+          positionEventKind === 'upsert' ||
+          hintTickets.length > 0
+        ) {
+          // Unversioned socket rows strip SL/TP; reconcile authoritative protection/fields from REST.
+          this.schedulePositionsReconciliation(identity);
+        }
       }
 
       // Add the row to the store, or update the position it names, without
@@ -2079,18 +2139,18 @@ class BrokerRealtimeService {
   // together become one, and there is at least 5 seconds between two reloads.
   // -------------------------------------------------------------------------
 
-  // Plans one REST reload of the positions list for the current socket.
+  // Plans one REST reload of the positions list for the current session (WS or 0x3A).
   private schedulePositionsReconciliation(identity: ActiveBrokerSessionIdentity): void {
-    // Take the current socket and its owner stamp. The plan is tied to them.
+    // Take the current socket (nullable when 0x3A pushes arrive off-socket) and owner stamp.
     const socket = this.ws;
-    const ownerStamp = this.activeOwnerStamp;
+    const ownerStamp = this.activeOwnerStamp ?? this.resolveEventOwnerStamp(identity);
 
-    // Do nothing when: there is no socket, there is no stamp, the socket
-    // belongs to another session, or the stamp is old.
+    // Do nothing when: there is no valid owner stamp, an active socket belongs
+    // to another session, or the stamp/session is no longer current.
     if (
-      !socket ||
       !ownerStamp ||
-      !sameIdentity(this.activeIdentity, identity) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
+      !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
       return;
@@ -2098,7 +2158,7 @@ class BrokerRealtimeService {
 
     // A reload is already planned.
     if (this.positionsReconcileTimer) {
-      // It is for this same socket, session and stamp: it will do the job,
+      // It is for this same socket (or null), session and stamp: it will do the job,
       // so there is nothing more to plan.
       if (
         this.positionsReconcileSocket === socket &&
@@ -2148,16 +2208,16 @@ class BrokerRealtimeService {
       const currentIdentity = this.resolveIdentity();
 
       // Check again that nothing changed while we waited: a session exists,
-      // the socket is still the same, the plan is still for this socket, the
-      // session and the stamp are the same, and they are all still current.
+      // any captured WS socket is still the same, the plan is still current,
+      // and the session and stamp are still active.
       if (
         !currentIdentity ||
-        this.ws !== socket ||
+        (socket !== null && this.ws !== socket) ||
         this.positionsReconcileSocket !== socket ||
         !sameIdentity(currentIdentity, identity) ||
         !isActiveBrokerSessionCurrent(identity) ||
         !sameOwnerStamp(this.positionsReconcileOwnerStamp, ownerStamp) ||
-        !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+        (this.activeOwnerStamp && !sameOwnerStamp(this.activeOwnerStamp, ownerStamp)) ||
         !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
       ) {
         // Something changed: forget the plan and do not reload.
@@ -2215,10 +2275,10 @@ class BrokerRealtimeService {
   // remote closes, bulk closes, partial closes, or state invalidations so
   // WebTerminal -> Mobile sync settles immediately instead of waiting 5s.
   private scheduleUrgentPositionsReconciliation(identity: ActiveBrokerSessionIdentity): void {
-    const ownerStamp = this.activeOwnerStamp;
+    const ownerStamp = this.resolveEventOwnerStamp(identity);
     if (
       !ownerStamp ||
-      !sameIdentity(this.activeIdentity, identity) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
       !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
@@ -2250,7 +2310,7 @@ class BrokerRealtimeService {
         !sameIdentity(currentIdentity, identity) ||
         !isActiveBrokerSessionCurrent(identity) ||
         !sameOwnerStamp(this.urgentPositionsReconcileOwnerStamp, ownerStamp) ||
-        !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+        (this.activeOwnerStamp && !sameOwnerStamp(this.activeOwnerStamp, ownerStamp)) ||
         !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
       ) {
         this.urgentPositionsReconcileOwnerStamp = null;
@@ -2296,8 +2356,9 @@ class BrokerRealtimeService {
       onPayload: (payload) => {
         if (
           this.isSuspended ||
-          !sameIdentity(this.activeIdentity, identity) ||
-          !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+          !this.shouldReconnect ||
+          (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
+          (this.activeOwnerStamp && !sameOwnerStamp(this.activeOwnerStamp, ownerStamp)) ||
           !isActiveBrokerSessionCurrent(identity) ||
           !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
         ) {
@@ -2323,17 +2384,15 @@ class BrokerRealtimeService {
     identity: ActiveBrokerSessionIdentity,
     scope: HistoryInvalidationScope = 'all',
   ): void {
-    // Take the current socket and its owner stamp. The reload is tied to them.
+    // Take the current socket (nullable for 0x3A pushes) and its owner stamp.
     const socket = this.ws;
-    const ownerStamp = this.activeOwnerStamp;
+    const ownerStamp = this.resolveEventOwnerStamp(identity);
 
-    // Do nothing when: there is no socket, it is not open, there is no stamp,
-    // the socket belongs to another session, or the session or stamp is old.
+    // Do nothing when: there is no valid stamp, an active socket belongs
+    // to another session, or the session/stamp is no longer current.
     if (
-      !socket ||
-      socket.readyState !== WebSocket.OPEN ||
       !ownerStamp ||
-      !sameIdentity(this.activeIdentity, identity) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
       !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
@@ -2368,7 +2427,7 @@ class BrokerRealtimeService {
 
   // Starts the waiting timer of one history reload.
   private armHistoryQueryInvalidation(
-    socket: WebSocket,
+    socket: WebSocket | null,
     identity: ActiveBrokerSessionIdentity,
     ownerStamp: ActiveBrokerSessionOwnerStamp,
     epoch: number,
@@ -2412,7 +2471,7 @@ class BrokerRealtimeService {
   // Really does one history reload: it marks the history lists of this
   // session as old, so the screens load them again.
   private async flushHistoryQueryInvalidation(
-    socket: WebSocket,
+    socket: WebSocket | null,
     identity: ActiveBrokerSessionIdentity,
     ownerStamp: ActiveBrokerSessionOwnerStamp,
     epoch: number,
@@ -2430,17 +2489,15 @@ class BrokerRealtimeService {
     // Take a fresh snapshot of the active session.
     const capture = captureActiveBrokerSession();
 
-    // Check that nothing changed while we waited: a session exists, the socket
-    // is the same and still open, the socket and the active session both
-    // match our session, the stamp is the same, the cache name is the same,
-    // and the session and stamp are still current.
+    // Check that nothing changed while we waited: a session exists, any captured
+    // WS socket is still current, active identity/owner stamp agree, and the
+    // session and stamp are still valid.
     if (
       !capture ||
-      this.ws !== socket ||
-      socket.readyState !== WebSocket.OPEN ||
-      !sameIdentity(this.activeIdentity, identity) ||
+      (socket !== null && this.ws !== socket) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
       !sameIdentity(getActiveBrokerSessionIdentity(capture.session), identity) ||
-      !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+      (this.activeOwnerStamp && !sameOwnerStamp(this.activeOwnerStamp, ownerStamp)) ||
       capture.session.cacheNamespace !== ownerStamp.cacheNamespace ||
       !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
@@ -2534,12 +2591,10 @@ class BrokerRealtimeService {
     identity: ActiveBrokerSessionIdentity,
   ): void {
     const socket = this.ws;
-    const ownerStamp = this.activeOwnerStamp;
+    const ownerStamp = this.resolveEventOwnerStamp(identity);
     if (
-      !socket ||
-      socket.readyState !== WebSocket.OPEN ||
       !ownerStamp ||
-      !sameIdentity(this.activeIdentity, identity) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
       !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)
     ) {
@@ -2560,7 +2615,7 @@ class BrokerRealtimeService {
   }
 
   private armLifecycleNonHistoryInvalidation(
-    socket: WebSocket,
+    socket: WebSocket | null,
     identity: ActiveBrokerSessionIdentity,
     ownerStamp: ActiveBrokerSessionOwnerStamp,
     epoch: number,
@@ -2592,7 +2647,7 @@ class BrokerRealtimeService {
   }
 
   private async flushLifecycleNonHistoryInvalidation(
-    socket: WebSocket,
+    socket: WebSocket | null,
     identity: ActiveBrokerSessionIdentity,
     ownerStamp: ActiveBrokerSessionOwnerStamp,
     epoch: number,
@@ -2608,11 +2663,10 @@ class BrokerRealtimeService {
     const capture = captureActiveBrokerSession();
     if (
       !capture ||
-      this.ws !== socket ||
-      socket.readyState !== WebSocket.OPEN ||
-      !sameIdentity(this.activeIdentity, identity) ||
+      (socket !== null && this.ws !== socket) ||
+      (this.activeIdentity && !sameIdentity(this.activeIdentity, identity)) ||
       !sameIdentity(getActiveBrokerSessionIdentity(capture.session), identity) ||
-      !sameOwnerStamp(this.activeOwnerStamp, ownerStamp) ||
+      (this.activeOwnerStamp && !sameOwnerStamp(this.activeOwnerStamp, ownerStamp)) ||
       capture.session.cacheNamespace !== ownerStamp.cacheNamespace ||
       !isActiveBrokerSessionCurrent(identity) ||
       !isActiveBrokerSessionOwnerStampCurrent(ownerStamp)

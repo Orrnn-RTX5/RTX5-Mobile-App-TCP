@@ -158,14 +158,16 @@ export function demoRegistrationBody(form: DemoForm, brokerId: string) {
 }
 
 // Serializes the request body for `POST /auth/login`, preserving exact integer precision for numeric logins
-export function loginRequestBody(identity: string, password: string, brokerId: string): string {
+export function loginRequestBody(identity: string, password: string, brokerId: string, otpCode?: string): string {
   const value = identity.trim(); if (!value || !password) throw new GuestAuthError('Enter your login and password.');
   if (/^\d+$/.test(value) && !positiveAccountLogin(value)) throw new GuestAuthError('Enter a positive account login.');
-  const rest = JSON.stringify({ password, broker_id: brokerId }).slice(1);
+  const trimmedOtp = typeof otpCode === 'string' ? otpCode.trim() : '';
+  const extra = trimmedOtp ? { otp_code: trimmedOtp, totp_code: trimmedOtp, code: trimmedOtp } : {};
+  const rest = JSON.stringify({ password, broker_id: brokerId, ...extra }).slice(1);
 
   // Keep arbitrary-size numeric account identities exact without converting to Number.
   return /^\d+$/.test(value) && positiveAccountLogin(value)
-    ? `{"login":${BigInt(value).toString()},${rest}` : JSON.stringify({ username: value, password, broker_id: brokerId });
+    ? `{"login":${BigInt(value).toString()},${rest}` : JSON.stringify({ username: value, password, broker_id: brokerId, ...extra });
 }
 
 // Maps an HTTP error status, response payload, and `Retry-After` header into a redacted `GuestAuthError`

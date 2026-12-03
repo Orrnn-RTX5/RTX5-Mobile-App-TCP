@@ -78,7 +78,7 @@ test('broker switching and hidden screens retain no independent device clock', (
   const start = source.indexOf('function BrokerQuoteUpdatedTime(');
   const end = source.indexOf('function QuotesPingControl(', start);
   const clock = source.slice(start, end);
-  assert.match(clock, /if \(!active\) return/);
+  assert.match(clock, /if \(!active \|\| !appForeground\) return/);
   assert.match(clock, /formatQuoteUpdatedTime\([\s\S]*map\(getCurrentLiveQuoteSnapshot\)/);
   assert.match(clock, /clearInterval\(id\)/);
   assert.match(clock, /\{t\('Server Time'\)\}: \{updatedTime\}/);

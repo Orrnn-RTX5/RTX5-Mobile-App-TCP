@@ -50,7 +50,7 @@ test('iOS WKWebView pending order labels have 36px touch target, 120Hz tap toler
 
   // CSS rules for iOS WKWebView touch-action, tap-highlight removal, and ::before hit-area expansion
   assert.match(htmlSource, /\[data-pending-order\]\s*\{\s*touch-action:\s*manipulation;\s*-webkit-tap-highlight-color:\s*transparent;/);
-  assert.match(htmlSource, /\[data-pending-order\]::before\s*\{\s*content:\s*'';\s*position:\s*absolute;\s*inset:\s*-12px -6px;\s*\}/);
+  assert.match(htmlSource, /\[data-pending-order\]::before\s*\{\s*content:\s*'';\s*position:\s*absolute;\s*top:\s*-12px;\s*right:\s*-6px;\s*bottom:\s*-12px;\s*left:\s*-6px;\s*\}/);
 
   // Run renderLabel inside a VM sandbox with full addEventListener support (simulating iOS WKWebView)
   class FakeIosElement {

@@ -62,26 +62,33 @@ test('position reset cancels deferred writes and clears prior-session memory', (
   assert.match(source, /event\.type === 'transition'[\s\S]*resetPositionsSessionState\(\)/);
 });
 
-// Test 3: `scheduleOpenPositionsCacheWrite` must compare the structural signature before normalizing or queueing a write.
+// Test 3: `scheduleOpenPositionsCacheWrite` must compare the structural signature before queueing a write, deferring `normalizeCachedPositions` until `flushOpenPositionsCacheWrites`.
 test('open-position cache skips market-only ticks before rebuilding or writing the payload', () => {
-  const source = readSource('src/state/positionsState.ts');
+  const source = readSource('src/state/positionsState.ts').replace(/\r\n/g, '\n');
 
-  // Locate the signature gate and the payload normalization step.
-  const signatureGate = source.indexOf(
+  const flushFnStart = source.indexOf('const flushOpenPositionsCacheWrites = () => {');
+  const scheduleFnStart = source.indexOf('const scheduleOpenPositionsCacheWrite = (');
+  const readFnStart = source.indexOf('const readCachedOpenPositions = async (');
+  assert.ok(flushFnStart >= 0 && scheduleFnStart > flushFnStart && readFnStart > scheduleFnStart);
+
+  const flushFn = source.slice(flushFnStart, scheduleFnStart);
+  const scheduleFn = source.slice(scheduleFnStart, readFnStart);
+
+  // Locate the signature gate and the queued write inside `scheduleOpenPositionsCacheWrite`.
+  const signatureGate = scheduleFn.indexOf(
     'latestOpenPositionsCacheSignatureByNamespace.get(scope.cacheNamespace) === signature',
   );
+  const queueWrite = scheduleFn.indexOf('pendingOpenPositionsCacheWrites.set(', signatureGate);
 
-  const payloadNormalization = source.indexOf(
-    'positions: normalizeCachedPositions(positions)',
-    signatureGate,
-  );
-
-  // Confirm the signature gate appears before `normalizeCachedPositions(positions)`.
+  // Confirm the signature gate returns before queueing a write and normalization stays deferred to flush.
   assert.ok(signatureGate >= 0);
-  assert.ok(payloadNormalization > signatureGate);
-  assert.match(source, /const signature = buildOpenPositionsCacheSignature\(positions\)/);
-  assert.match(source, /latestOpenPositionsCacheSignatureByNamespace\.set\(scope\.cacheNamespace, signature\)/);
-  assert.match(source, /latestOpenPositionsCacheSignatureByNamespace\.delete\(scope\.cacheNamespace\)/);
+  assert.ok(queueWrite > signatureGate);
+  assert.doesNotMatch(scheduleFn, /normalizeCachedPositions\(/);
+  assert.match(flushFn, /const normalizedPositions = normalizeCachedPositions\(positions\)/);
+  assert.match(flushFn, /positions: normalizedPositions/);
+  assert.match(scheduleFn, /const signature = buildOpenPositionsCacheSignature\(positions\)/);
+  assert.match(scheduleFn, /latestOpenPositionsCacheSignatureByNamespace\.set\(scope\.cacheNamespace, signature\)/);
+  assert.match(flushFn, /latestOpenPositionsCacheSignatureByNamespace\.delete\(scope\.cacheNamespace\)/);
 });
 
 // Test 4: Persisted chart candle cache must also namespace its AsyncStorage keys and guard async reads/writes.

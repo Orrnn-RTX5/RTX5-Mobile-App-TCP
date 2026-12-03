@@ -187,7 +187,7 @@ test('probeGatewayLatencyOnce reads /api/tcp-client/status with X-Broker-ID and 
     });
   }) as typeof fetch;
 
-  const unsubscribe = subscribeConnectionLatency(() => {});
+  const unsubscribe = subscribeConnectionLatency(() => { });
   t.after(unsubscribe);
 
   await probeGatewayLatencyOnce();

@@ -111,14 +111,15 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
     >
       {/* Symbol part, only when the user turned the ticker on. */}
       {showTicker ? (
-        <View style={styles.symbolTapTarget} testID={`${testID}-symbol`}>
+        <View collapsable={false} style={styles.symbolTapTarget} testID={`${testID}-symbol`}>
           {/* First line: symbol name, a small down arrow (only when tappable) and the category
               badge. */}
-          <View style={styles.symbolRow}>
+          <View collapsable={false} style={styles.symbolRow}>
             <Text
               style={[styles.symbolText, compact && styles.symbolTextCompact, { color: neutralColor }]}
               numberOfLines={1}
               ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.2}
             >
               {displaySymbol}
             </Text>
@@ -137,7 +138,7 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
 
           {/* Second line: the full name of the symbol, hidden in compact mode. */}
           {!compact ? (
-            <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} ellipsizeMode="tail">
+            <Text style={[styles.fullNameText, { color: mutedColor }]} numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.2}>
               {fullName}
             </Text>
           ) : null}
@@ -176,20 +177,22 @@ const styles = StyleSheet.create({
 
   // Symbol block and its first line (name, arrow, badge in one row).
   symbolTapTarget: {
-    minWidth: 0,
     alignSelf: 'flex-start',
   },
 
   symbolRow: {
-    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    alignSelf: 'flex-start',
+    gap: 4,
   },
 
   // Symbol name text; smaller and bolder in compact mode.
+  // flexShrink: 0 + numeric maxWidth prevents RN 0.88 Android Fabric / Yoga 3.x
+  // from collapsing the ticker to 0px beside the chevron inside an auto-width header.
   symbolText: {
-    flexShrink: 1,
+    flexShrink: 0,
+    maxWidth: 160,
     fontSize: FONT_SIZE.md,
     lineHeight: 16,
     fontWeight: FONT_WEIGHT.medium,
@@ -200,6 +203,7 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZE.micro,
     lineHeight: 13,
     fontWeight: FONT_WEIGHT.medium,
+    maxWidth: 120,
     ...TEXT_METRICS,
   },
 
@@ -220,7 +224,8 @@ const styles = StyleSheet.create({
 
   // Full name text under the symbol.
   fullNameText: {
-    minWidth: 0,
+    flexShrink: 0,
+    maxWidth: 200,
     marginTop: 1,
     fontSize: FONT_SIZE.xs,
     lineHeight: 14,

@@ -19264,142 +19264,142 @@ return (
                   />
                 ) : null}
 
-                {/* Symbol header over the top-left of the chart: symbol name, category badge,
-                      full name, "Market Closed" note and the live O/H/L/C (open, high, low, close)
-                      row. Tap it to pick another symbol. When allowed, the user can drag it to
-                      another place. */}
-                {(chartDisplay.showTicker || showChartMetaRow) && (
-                  <View
-                    style={[
-                      styles.chartOverlaySymbolSection,
+                {/* Symbol header over the top-left of the chart: symbol name, dropdown chevron,
+                      optional category badge, full name, "Market Closed" note and the live
+                      O/H/L/C row. Always keep the active symbol ticker + chevron visible so
+                      traders never lose sight of the active symbol, while `showTicker` toggles
+                      the extended category badge and full instrument description. */}
+                <View
+                  collapsable={false}
+                  style={[
+                    styles.chartOverlaySymbolSection,
 
-                      // Move the header by the offset the user dragged it to.
-                      isSymbolHeaderMovable && {
-                        transform: [
-                          { translateX: chartSymbolHeaderOffset.x },
-                          { translateY: chartSymbolHeaderOffset.y },
-                        ],
-                      },
+                    // Move the header by the offset the user dragged it to.
+                    isSymbolHeaderMovable && {
+                      transform: [
+                        { translateX: chartSymbolHeaderOffset.x },
+                        { translateY: chartSymbolHeaderOffset.y },
+                      ],
+                    },
 
-                      // While a drag is armed (after a long press), the header is a bit
-                      // see-through and slightly bigger.
-                      isChartSymbolHeaderDragArmed && {
-                        opacity: 0.75,
-                        transform: [
-                          { translateX: chartSymbolHeaderOffset.x },
-                          { translateY: chartSymbolHeaderOffset.y },
-                          { scale: 1.04 },
-                        ],
-                      },
-                    ]}
+                    // While a drag is armed (after a long press), the header is a bit
+                    // see-through and slightly bigger.
+                    isChartSymbolHeaderDragArmed && {
+                      opacity: 0.75,
+                      transform: [
+                        { translateX: chartSymbolHeaderOffset.x },
+                        { translateY: chartSymbolHeaderOffset.y },
+                        { scale: 1.04 },
+                      ],
+                    },
+                  ]}
 
-                    // Remember the header size; position line labels stay below it.
-                    onLayout={(event) => {
-                      const { width, height } = event.nativeEvent.layout;
-                      chartSymbolHeaderSizeRef.current = { width, height };
-                      setChartSymbolHeaderHeight((current) => current === height ? current : height);
-                    }}
+                  // Remember the header size; position line labels stay below it.
+                  onLayout={(event) => {
+                    const { width, height } = event.nativeEvent.layout;
+                    chartSymbolHeaderSizeRef.current = { width, height };
+                    setChartSymbolHeaderHeight((current) => current === height ? current : height);
+                  }}
 
-                    // Touch handlers that let the user drag the header.
-                    {...chartSymbolHeaderPanHandlers}
-                  >
-                    <View style={[styles.symbolSection, { minHeight: 0 }]}>
-                      {/* Tap target that opens the symbol picker. When the header can be moved,
-                            the picker opens on release instead of on touch, so a drag does not open
-                            it. */}
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={t('Select Symbol')}
-                        style={styles.symbolSectionTapTarget}
-                        onPress={handleOpenSymbolPicker}
-                        onPressOut={handleChartSymbolHeaderPressOut}
-                        activateOnPressIn={!isSymbolHeaderMovable}
-                        activateOnTouchStart={!isSymbolHeaderMovable}
-                        hitSlop={8}
-                        unstable_pressDelay={0}
-                      >
-                        <View style={styles.symbolSectionContent}>
-                          {/* "Show ticker" setting on: symbol name and details. */}
-                          {chartDisplay.showTicker ? (
-                            <>
-                              {/* Symbol name with a small down arrow, and the category badge (for
-                                    example Forex) when there is room. Never use adjustsFontSizeToFit
-                                    inside this auto-width row: RN 0.88 Android Fabric passes
-                                    YogaMeasureMode.EXACTLY with NaN width, collapsing the ticker. */}
-                              <View style={styles.symbolNameRow}>
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 0, flexShrink: 1 }}>
-                                  <Text
-                                    style={[
-                                      styles.symbolText,
-                                      {
-                                        opacity: 0.9,
-                                        textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)',
-                                        textShadowOffset: { width: 0, height: 1 },
-                                        textShadowRadius: 2,
-                                      },
-                                    ]}
-                                    numberOfLines={1}
-                                    ellipsizeMode="tail"
-                                  >
-                                    {displaySymbol}
-                                  </Text>
-                                  <Ionicons name="chevron-down" size={10} color={T.text} style={{ flexShrink: 0 }} />
-                                  {!compactVerticalChartWindow && symbolCategory ? (
-                                    <View style={[styles.fxBadge, { marginLeft: 4 }]}>
-                                      <Text style={styles.fxBadgeText} numberOfLines={1}>{symbolCategory}</Text>
-                                    </View>
-                                  ) : null}
-                                </View>
-                              </View>
-
-                              {/* Full symbol name, plus "Market Closed" when the market is closed
-                                    (hidden in short stacked windows). */}
-                              {!compactVerticalChartWindow ? <View style={styles.symbolMetaRow}>
-                                <Text
-                                  style={[
-                                    styles.symbolSubText,
-                                    {
-                                      textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)',
-                                      textShadowOffset: { width: 0, height: 1 },
-                                      textShadowRadius: 2,
-                                    },
-                                  ]}
-                                  numberOfLines={1}
-                                  ellipsizeMode="tail"
-                                >
-                                  {symbolName}{isChartMarketClosed ? ` · ${t('Market Closed')}` : ''}
-                                </Text>
-                              </View> : null}
-                            </>
+                  // Touch handlers that let the user drag the header.
+                  {...chartSymbolHeaderPanHandlers}
+                >
+                  <View collapsable={false} style={[styles.symbolSection, { minHeight: 0 }]}>
+                    {/* Tap target that opens the symbol picker. When the header can be moved,
+                          the picker opens on release instead of on touch, so a drag does not open
+                          it. */}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Select Symbol')}
+                      style={styles.symbolSectionTapTarget}
+                      onPress={handleOpenSymbolPicker}
+                      onPressOut={handleChartSymbolHeaderPressOut}
+                      activateOnPressIn={!isSymbolHeaderMovable}
+                      activateOnTouchStart={!isSymbolHeaderMovable}
+                      hitSlop={8}
+                      unstable_pressDelay={0}
+                    >
+                      <View collapsable={false} style={styles.symbolSectionContent}>
+                        {/* Active symbol name + dropdown chevron are always visible on the chart
+                              header. Render directly inside one flat flex-start row without nested
+                              flexShrink: 1 / maxWidth:'100%' or Android ShadowStyleSpan+alpha
+                              layers so RN 0.88 Android Fabric always paints the ticker beside the
+                              chevron. */}
+                        <View collapsable={false} style={styles.symbolNameRow}>
+                          <Text
+                            style={[
+                              styles.symbolText,
+                              Platform.OS === 'android'
+                                ? null
+                                : {
+                                    opacity: 0.9,
+                                    textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)',
+                                    textShadowOffset: { width: 0, height: 1 },
+                                    textShadowRadius: 2,
+                                  },
+                            ]}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                            maxFontSizeMultiplier={1.2}
+                          >
+                            {displaySymbol}
+                          </Text>
+                          <Ionicons name="chevron-down" size={10} color={T.text} style={{ flexShrink: 0 }} />
+                          {chartDisplay.showTicker && !compactVerticalChartWindow && symbolCategory ? (
+                            <View style={[styles.fxBadge, { marginLeft: 4 }]}>
+                              <Text style={styles.fxBadgeText} numberOfLines={1}>{symbolCategory}</Text>
+                            </View>
                           ) : null}
-
-                          {/* Live O/H/L/C row of the current candle. It listens to the live
-                                candle by itself, so price changes do not redraw this whole screen.
-                                The key gives a fresh row for each context. */}
-                          {showChartMetaRow && !compactVerticalChartWindow && (
-                            <ChartLiveOhlcRow
-                              key={chartDataContextSig}
-                              contextKey={chartDataContextSig}
-                              fallbackCandle={chartMetaLastCandle}
-                              subscribe={subscribeChartLiveOhlc}
-                              displayDecimals={displayDecimals}
-                              neutralColor={chartMetaNeutralColor}
-                              isDark={isDark}
-                              rowStyle={styles.symbolOhlcRow}
-                              pairStyle={styles.symbolOhlcPair}
-                              labelStyle={styles.symbolOhlcLabel}
-                              valueStyle={styles.symbolOhlcValue}
-                              subscribeCrosshair={subscribeChartCrosshairOhlc}
-                              showVolume={showChartVolumePane}
-                              showTickVolumes={showTickVolumes}
-                              showRealVolumes={showRealVolumes}
-                            />
-                          )}
                         </View>
-                      </Pressable>
-                    </View>
+
+                        {/* Full symbol name, plus "Market Closed" when the market is closed
+                              (controlled by "Show ticker" and hidden in short stacked windows). */}
+                        {chartDisplay.showTicker && !compactVerticalChartWindow ? <View style={styles.symbolMetaRow}>
+                          <Text
+                            style={[
+                              styles.symbolSubText,
+                              Platform.OS === 'android'
+                                ? null
+                                : {
+                                    textShadowColor: isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)',
+                                    textShadowOffset: { width: 0, height: 1 },
+                                    textShadowRadius: 2,
+                                  },
+                            ]}
+                            numberOfLines={1}
+                            ellipsizeMode="tail"
+                            maxFontSizeMultiplier={1.2}
+                          >
+                            {symbolName}{isChartMarketClosed ? ` · ${t('Market Closed')}` : ''}
+                          </Text>
+                        </View> : null}
+
+                        {/* Live O/H/L/C row of the current candle. It listens to the live
+                              candle by itself, so price changes do not redraw this whole screen.
+                              The key gives a fresh row for each context. */}
+                        {showChartMetaRow && !compactVerticalChartWindow && (
+                          <ChartLiveOhlcRow
+                            key={chartDataContextSig}
+                            contextKey={chartDataContextSig}
+                            fallbackCandle={chartMetaLastCandle}
+                            subscribe={subscribeChartLiveOhlc}
+                            displayDecimals={displayDecimals}
+                            neutralColor={chartMetaNeutralColor}
+                            isDark={isDark}
+                            rowStyle={styles.symbolOhlcRow}
+                            pairStyle={styles.symbolOhlcPair}
+                            labelStyle={styles.symbolOhlcLabel}
+                            valueStyle={styles.symbolOhlcValue}
+                            subscribeCrosshair={subscribeChartCrosshairOhlc}
+                            showVolume={showChartVolumePane}
+                            showTickVolumes={showTickVolumes}
+                            showRealVolumes={showRealVolumes}
+                          />
+                        )}
+                      </View>
+                    </Pressable>
                   </View>
-                )}
+                </View>
 
                 {/* Round tap menu that opens where the user tapped the chart. It offers
                       timeframes, chart windows, objects (drawings list), drawing tools, indicators,

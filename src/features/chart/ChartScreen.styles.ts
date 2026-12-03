@@ -204,19 +204,18 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 8,
     },
 
-    // The symbol area in the header. It may shrink but never grows wider than 300 pixels.
+    // The symbol area in the header. Keeps a concrete numeric maxWidth and never
+    // flex-shrinks its ticker down to 0px on Android Fabric / Yoga 3.x.
     symbolSection: {
-      flexBasis: 'auto',
-      minWidth: 0,
-      maxWidth: 300,
-      flexShrink: 1,
+      alignSelf: 'flex-start',
+      maxWidth: 280,
       minHeight: 48,
     },
 
     // The large tap area that opens the symbol picker, started at the inset worked out above.
     symbolSectionTapTarget: {
-      alignSelf: 'stretch',
-      justifyContent: 'center',
+      alignSelf: 'flex-start',
+      justifyContent: 'flex-start',
       minHeight: 54,
       marginTop: 6,
       marginLeft: 0,
@@ -224,14 +223,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       paddingRight: 0,
     },
 
-    // The symbol name and details inside that tap area.
+    // The symbol name and details inside that tap area. No negative marginLeft or
+    // flexShrink collapse so Android Fabric never clips or shrinks the left edge.
     symbolSectionContent: {
-      minWidth: 0,
-      flexShrink: 1,
       alignSelf: 'flex-start',
+      maxWidth: 272,
       backgroundColor: 'transparent',
-      marginLeft: -4,
-      paddingLeft: 4,
+      marginLeft: 0,
+      paddingLeft: 2,
       paddingRight: 6,
       paddingBottom: 2,
     },
@@ -250,25 +249,28 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       marginLeft: -10,
     },
 
-    // Row with the symbol name and its small badge.
+    // Row with the symbol name, dropdown chevron, and optional category badge.
+    // Avoids percentage `maxWidth: '100%'` inside an auto-width `position: 'absolute'`
+    // container so Yoga 3.x on Android Fabric never shrinks the ticker text to 0px.
     symbolNameRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 2,
-      minWidth: 0,
-      maxWidth: '100%',
+      alignSelf: 'flex-start',
+      gap: 4,
     },
 
     // The symbol name text. Explicit lineHeight + TEXT_METRICS prevent Android
-    // Fabric font-padding clipping, and flexShrink: 1 + ellipsizeMode="tail"
-    // keeps the ticker visible instead of collapsing under auto-sizing.
+    // Fabric font-padding clipping, and flexShrink: 0 + numeric maxWidth guarantees
+    // the ticker is never crushed to 0px beside the chevron/badge while still
+    // ellipsizing ultra-long broker symbols cleanly.
     symbolText: {
       color: isDark ? '#FFFFFF' : '#0F172A',
       fontSize: FONT_SIZE.md,
       lineHeight: LINE_HEIGHT.md,
       fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 0,
-      flexShrink: 1,
+      flexShrink: 0,
+      maxWidth: 180,
       ...TEXT_METRICS,
     },
 
@@ -294,9 +296,9 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     symbolMetaRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      alignSelf: 'flex-start',
       gap: 4,
-      minWidth: 0,
-      maxWidth: '100%',
+      maxWidth: 260,
       marginTop: SYMBOL_OVERLAY_ROW_GAP,
     },
 
@@ -305,8 +307,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.xs,
       lineHeight: LINE_HEIGHT.xs,
       fontWeight: FONT_WEIGHT.regular,
-      flexShrink: 1,
-      minWidth: 0,
+      flexShrink: 0,
+      maxWidth: 256,
       ...TEXT_METRICS,
     },
 
@@ -759,11 +761,14 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       elevation: 24,
     },
 
-    // The symbol tap area drawn over the chart.
+    // The symbol tap area drawn over the chart. Explicit numeric maxWidth +
+    // flex-start alignment prevents UNDEFINED-width Yoga shrink collapse on Android.
     chartOverlaySymbolSection: {
       position: 'absolute' as any,
       top: 16,
       left: 8,
+      maxWidth: 280,
+      alignItems: 'flex-start',
       zIndex: 20,
       elevation: 10,
     },
@@ -1178,7 +1183,6 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // Tap area of the symbol (opens the symbol picker).
     chartTradeSheetSymbolButton: {
       alignSelf: 'flex-start',
-      maxWidth: '100%',
     },
 
     // Symbol name with its arrow icon.
@@ -1195,7 +1199,8 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       lineHeight: LINE_HEIGHT.titleSm,
       fontWeight: FONT_WEIGHT.semibold,
       letterSpacing: 0,
-      flexShrink: 1,
+      flexShrink: 0,
+      maxWidth: 160,
       ...TEXT_METRICS,
     },
 

@@ -43,8 +43,9 @@ test('persisted user preferences are normalized before second-launch hydration r
   // Load `store.ts` source text.
   const storeSource = source();
 
-  // Schema version 23 and separate drawing storage key must be defined.
-  assert.match(storeSource, /const PREFERENCES_STORAGE_VERSION = 23/);
+  // Schema version 24 and separate drawing storage key must be defined.
+  assert.match(storeSource, /const PREFERENCES_STORAGE_VERSION = 24/);
+  assert.match(storeSource, /if \(\(version \?\? 0\) < 24\) \{[\s\S]*nextChartDisplay\.showTicker = true;/);
   assert.match(storeSource, /const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1'/);
 
   // Persisted state normalizer function must exist.

@@ -218,7 +218,7 @@ let preferenceWriteQueue: Promise<void> = Promise.resolve();
 let preferenceWriteOperation: Promise<void> = Promise.resolve();
 
 // Current schema version for `rtx5-user-preferences-v2` persisted state.
-const PREFERENCES_STORAGE_VERSION = 23;
+const PREFERENCES_STORAGE_VERSION = 24;
 
 // Dedicated AsyncStorage key storing per-symbol chart drawing geometry records.
 const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1';
@@ -609,7 +609,7 @@ export function normalizePersistedUserPreferencesState(
         allowInitialFallback: true,
       });
     } else if (
-      (version ?? 0) < PREFERENCES_STORAGE_VERSION
+      (version ?? 0) < 23
       && typeof state.isDemoAccount === 'boolean'
     ) {
       // Upgrade pre-v23 boolean `isDemoAccount` into a `'legacy-persisted'` environment classification.
@@ -665,6 +665,12 @@ export function normalizePersistedUserPreferencesState(
   // Normalize `chartDisplay` flags and migrate legacy `showClosedPositions` into `showTradeHistory`.
   const nextChartDisplay = normalizeChartDisplay(state.chartDisplay);
   const persistedChartDisplay = asRecord(state.chartDisplay);
+  if ((version ?? 0) < 24) {
+    // Restore `showTicker: true` once for upgrades from <= v23 where users could
+    // accidentally hide the chart's top-left symbol ticker via the radial settings
+    // sheet (where active toggles render muted).
+    nextChartDisplay.showTicker = true;
+  }
   if (
     typeof persistedChartDisplay.showTradeHistory !== 'boolean'
     && typeof legacyShowOnChartState.showClosedPositions === 'boolean'

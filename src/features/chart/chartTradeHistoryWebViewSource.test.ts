@@ -108,10 +108,10 @@ test('trade history connectors render as a crisp solid rotated line', () => {
       nodes.set(key, node);
       return node;
     },
-    () => {},
+    () => { },
     (layer: unknown) => layer,
     () => false,
-    () => {},
+    () => { },
     mockLayer,
     {
       markers: [],

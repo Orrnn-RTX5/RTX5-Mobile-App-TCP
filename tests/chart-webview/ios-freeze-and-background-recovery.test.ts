@@ -176,7 +176,7 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
 
   // 5. Quotes & Trading screens throttle live ticks on iOS, avoid Hermes ICU formatting, and wire iOS scroll pause
   assert.match(quotesSource, /formatFastThousands/);
-  assert.match(quotesSource, /Platform\.OS === 'ios' \? 80 : 0/);
+  assert.match(quotesSource, /Platform\.OS === 'ios' \? 80 : 33/);
   assert.match(chartTradeButtonsSource, /Platform\.OS === 'ios' \? 80 : 16/);
   assert.match(orderTicketSource, /useIosScrollPauseHandlers/);
   assert.match(pendingOrderSource, /useIosScrollPauseHandlers/);

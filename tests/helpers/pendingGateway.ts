@@ -66,8 +66,11 @@ import { createTradingApiError } from '../../src/api/tradingErrors';
 // Production validator ensuring a trade side is `'buy'` or `'sell'`.
 import { assertTradeSide } from '../../src/domain/tradeSide';
 
-// Production helper computing Unix-seconds expiration timestamps for `'GTC'`, `'DAY'`, and `'GTD'` modes.
-import { pendingExpiry } from '../../src/domain/pendingOrders';
+// Production helper computing Unix-seconds expiration timestamps and time-in-force codes.
+import { ORDER_TIME_SPECIFIED_DAY, pendingExpiry, pendingTimeTypeCode } from '../../src/domain/pendingOrders';
+
+// Production fill-policy codes for binary TCP pending order placement.
+import { ORDER_FILL_POLICY_CODES } from '../../src/features/trade/fillPolicy';
 
 // Production validator that checks positive safe integers for URL path segments and numeric IDs.
 import { normalizePositiveSafeIntegerPathSegment } from '../../src/api/positions/modifyPositionWire';
@@ -295,7 +298,7 @@ export function makePendingGatewayHarness() {
 
     // Real idempotency, error, path-segment, type-normalization, expiry, and Zustand store helpers.
     createTradeIdempotencyKey, createUuidV4, createTradingApiError, normalizePositiveSafeIntegerPathSegment,
-    normalizePendingOrderReadType, pendingExpiry, ...store,
+    normalizePendingOrderReadType, ORDER_TIME_SPECIFIED_DAY, pendingExpiry, pendingTimeTypeCode, ORDER_FILL_POLICY_CODES, ...store,
 
     // Binary TCP action and flag constants required by `pendingOrders.ts` and `placePendingOrder.ts`.
     BIN_ACTION_PLACE_PENDING: 2, BIN_ACTION_MODIFY_PENDING: 5, BIN_ACTION_CANCEL_PENDING: 6,

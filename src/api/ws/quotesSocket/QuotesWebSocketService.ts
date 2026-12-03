@@ -595,7 +595,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   private lastRecordedFeedGapAt: number = 0;
 
   // The repeating watchdog timer, or null when it is not running.
-  private watchdogInterval: NodeJS.Timeout | null = null;
+  private watchdogInterval: ReturnType<typeof setInterval> | null = null;
 
   // Listeners that receive every tick of every symbol.
   private tickListeners: Set<GlobalTickListener> = new Set();

@@ -1123,7 +1123,7 @@ test('iOS WKWebView hold-drag SL/TP never shows both sides, preserves live Ask, 
   //    dedupes preview dragKeys, and keeps iOS live ticks flowing during SL/TP drag.
   const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
   assert.match(nativeChartSource, /const chartTradeLineDragActiveRef = useRef\(false\);/);
-  assert.match(nativeChartSource, /if \(Platform\.OS === 'ios' && isIosScrollPaused\(\) && !chartTradeLineDragActiveRef\.current\)/);
+  assert.match(nativeChartSource, /if\s*\(\s*Platform\.OS === 'ios' &&\s*isIosScrollPaused\(\) &&\s*!chartTradeLineDragActiveRef\.current/);
   assert.match(nativeChartSource, /const dedupedScopedPreviewLines = scopedPreviewLines\.filter/);
   assert.match(nativeChartSource, /delete next\[oppositePreviewKey\];/);
 });

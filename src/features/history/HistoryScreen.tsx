@@ -1369,8 +1369,8 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
           initialNumToRender={isScreenFocused ? 8 : 3}
-          maxToRenderPerBatch={8}
-          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 50}
+          maxToRenderPerBatch={Platform.OS === 'ios' ? 8 : 10}
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
           windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 7 : 5) : 2}
           removeClippedSubviews={Platform.OS === 'android'}
           {...iosScrollPauseHandlers}

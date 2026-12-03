@@ -222,7 +222,7 @@ test('chart quick trade buttons keep semantic side colors and terminal prices st
   assert.doesNotMatch(tradeButtonsSource, /ChartTradeButtonPriceFlash|Animated\.View/);
 
   // Price update interval, white text, a memoized price text that splits the price for styling.
-  assert.match(tradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16/);
+  assert.match(tradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = Platform\.OS === 'ios' \? 80 : 16/);
   assert.match(tradeButtonsSource, /const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF'/);
   assert.match(tradeButtonsSource, /const ChartTradeButtonPriceText = React\.memo/);
   assert.match(tradeButtonsSource, /splitFormattedChartTradePrice\(text\)/);

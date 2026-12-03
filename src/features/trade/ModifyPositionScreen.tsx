@@ -163,6 +163,18 @@ export type ModifyPositionScreenProps = Readonly<{
   onHostedBack?: () => void;
 }>;
 
+const VALID_POSITIVE_DECIMAL_INPUT_RE = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/** Validates raw SL/TP text input; empty or null represents blank/cleared, while non-numeric, lone ".", or negative text is rejected. */
+export function isValidModifyStopInputText(rawText: string | null): boolean {
+  if (rawText === null) return true;
+  const trimmed = rawText.trim();
+  if (trimmed === '') return true;
+  if (!VALID_POSITIVE_DECIMAL_INPUT_RE.test(trimmed)) return false;
+  const numeric = Number(trimmed);
+  return Number.isFinite(numeric) && numeric >= 0;
+}
+
 // Formats a broker price and splits off its emphasized pip digits (for example "1.08" + "45") for hero price displays.
 function formatModifyPrice(val: number, decimals: number) {
   if (!Number.isFinite(val) || val <= 0) {
@@ -977,7 +989,14 @@ export function ModifyPositionScreen({
   const validateStopTargets = useCallback((
     marketPrice = closingMarketPrice,
   ): string | null => {
-    if (!position || !(marketPrice > 0)) return null;
+    if (!position) return null;
+    if (!isValidModifyStopInputText(slInputText) || (stopLoss !== null && stopLoss < 0)) {
+      return t('Stop Loss must be a valid positive price.');
+    }
+    if (!isValidModifyStopInputText(tpInputText) || (takeProfit !== null && takeProfit < 0)) {
+      return t('Take Profit must be a valid positive price.');
+    }
+    if (!(marketPrice > 0)) return null;
     const snappedSl = stopLoss !== null && stopLoss > 0 ? snapStopTarget(stopLoss) : (stopLoss ?? 0);
     const snappedTp = takeProfit !== null && takeProfit > 0 ? snapStopTarget(takeProfit) : (takeProfit ?? 0);
     for (const role of ['sl', 'tp'] as const) {
@@ -1011,7 +1030,7 @@ export function ModifyPositionScreen({
     }
 
     return null;
-  }, [closingMarketPrice, decimals, position, snapStopTarget, stopLoss, t, takeProfit, tickSize, instrumentMeta]);
+  }, [closingMarketPrice, decimals, position, slInputText, snapStopTarget, stopLoss, t, takeProfit, tickSize, tpInputText, instrumentMeta]);
 
   const stopValidationError = useMemo(() => validateStopTargets(), [validateStopTargets]);
 
@@ -1022,19 +1041,44 @@ export function ModifyPositionScreen({
     }
   }, [stopValidationError]);
 
+  const requestedSl = snapStopTarget(stopLoss ?? 0);
+  const requestedTp = snapStopTarget(takeProfit ?? 0);
+  const previousSl = position && Number(position.sl) > 0 ? Number(position.sl) : 0;
+  const previousTp = position && Number(position.tp) > 0 ? Number(position.tp) : 0;
+  const hasStopChanges = Boolean(
+    position && (requestedSl !== previousSl || requestedTp !== previousTp),
+  );
+  const isSettingOrMovingNonZeroStop = Boolean(
+    position && (
+      (requestedSl > 0 && requestedSl !== previousSl)
+      || (requestedTp > 0 && requestedTp !== previousTp)
+    ),
+  );
+  const isClearingStopOnly = Boolean(
+    position
+    && !isSettingOrMovingNonZeroStop
+    && ((previousSl > 0 && requestedSl === 0) || (previousTp > 0 && requestedTp === 0)),
+  );
+
   // A retained price remains visible for context, but a stale/non-executable
-  // quote must disable the mutation affordance. In investor read-only mode,
-  // keep the button tappable so pressing it opens the "User Password Required" popup.
-  const canModifyPosition = Boolean(
+  // quote must disable setting/moving stops (zero-clearing remains allowed).
+  // In investor read-only mode, keep the button tappable so pressing it opens
+  // the "User Password Required" popup.
+  const canModifyBase = Boolean(
     investorReadOnly
     || (
       position
       && symbolsMatch
-      && hasUsableMarketPrice
+      && (hasUsableMarketPrice || isClearingStopOnly)
       && !existingPositionModifyLocked
       && !coordinatorBusy
       && !coordinatorRateLimited
     ),
+  );
+
+  const canModifyPosition = Boolean(
+    investorReadOnly
+    || (canModifyBase && !stopValidationError && hasStopChanges),
   );
 
   /**
@@ -1177,13 +1221,18 @@ export function ModifyPositionScreen({
    */
   const handleSlChange = (text: string) => {
     setSlInputText(text);
-    if (text.trim() === '') {
+    const trimmed = text.trim();
+    if (trimmed === '') {
       setStopLoss(null);
       return;
     }
 
-    const val = parseFloat(text);
-    if (!isNaN(val)) setStopLoss(val === 0 && !text.includes('.') ? null : val);
+    if (!isValidModifyStopInputText(text)) {
+      return;
+    }
+
+    const val = Number(trimmed);
+    if (Number.isFinite(val)) setStopLoss(val === 0 && !trimmed.includes('.') ? null : val);
   };
 
   /**
@@ -1191,13 +1240,18 @@ export function ModifyPositionScreen({
    */
   const handleTpChange = (text: string) => {
     setTpInputText(text);
-    if (text.trim() === '') {
+    const trimmed = text.trim();
+    if (trimmed === '') {
       setTakeProfit(null);
       return;
     }
 
-    const val = parseFloat(text);
-    if (!isNaN(val)) setTakeProfit(val === 0 && !text.includes('.') ? null : val);
+    if (!isValidModifyStopInputText(text)) {
+      return;
+    }
+
+    const val = Number(trimmed);
+    if (Number.isFinite(val)) setTakeProfit(val === 0 && !trimmed.includes('.') ? null : val);
   };
 
   // Leaving a field commits the typed text to a tick-snapped price and hands
@@ -1253,9 +1307,9 @@ export function ModifyPositionScreen({
       return;
     }
 
-    // Guard 2: Verify the symbol still has a fresh closing quote (Bid for BUY, Ask for SELL) and re-validate SL/TP sides & stop distance.
+    // Guard 2: Verify the symbol still has a fresh closing quote (Bid for BUY, Ask for SELL) when setting/moving non-zero stops (zero-clearing does not require a live quote), and re-validate SL/TP inputs, sides & stop distance.
     const currentMarket = getCurrentClosingMarketPrice();
-    if (!currentMarket.availability.allowed || currentMarket.price === null) {
+    if ((!currentMarket.availability.allowed || currentMarket.price === null) && !isClearingStopOnly) {
       recordBlockedPriceAction('modify_position', currentMarket.availability);
       const quoteBlockMessage = quoteActionBlockMessage(currentMarket.availability);
       setSubmitMessage(
@@ -1271,7 +1325,9 @@ export function ModifyPositionScreen({
     }
 
     // Typed values bypass the stepper, so re-validate before submitting.
-    const distanceError = validateStopTargets(currentMarket.price);
+    const distanceError = currentMarket.price !== null
+      ? validateStopTargets(currentMarket.price)
+      : validateStopTargets(0);
     if (distanceError) {
       setSubmitMessage(
         formatTradingErrorFeedback(
@@ -1296,7 +1352,7 @@ export function ModifyPositionScreen({
       return;
     }
 
-    if (((stopLoss ?? 0) > 0 || (takeProfit ?? 0) > 0) && !tickSize) {
+    if (isSettingOrMovingNonZeroStop && !tickSize) {
       setSubmitMessage(
         formatTradingErrorFeedback(
           createFrontendTradingError(
@@ -1308,11 +1364,6 @@ export function ModifyPositionScreen({
 
       return;
     }
-
-    const requestedSl = snapStopTarget(stopLoss ?? 0);
-    const requestedTp = snapStopTarget(takeProfit ?? 0);
-    const previousSl = Number(position.sl) > 0 ? Number(position.sl) : 0;
-    const previousTp = Number(position.tp) > 0 ? Number(position.tp) : 0;
 
     if (requestedSl === previousSl && requestedTp === previousTp) {
       // Closing silently here read as "Modify does nothing" when a typed edit
@@ -1507,18 +1558,13 @@ export function ModifyPositionScreen({
     ?? executableQuote?.lastReceivedAt
     ?? null;
 
-  const iosRequestedSl = snapStopTarget(stopLoss ?? 0);
-  const iosRequestedTp = snapStopTarget(takeProfit ?? 0);
-  const iosPreviousSl = Number(position.sl) > 0 ? Number(position.sl) : 0;
-  const iosPreviousTp = Number(position.tp) > 0 ? Number(position.tp) : 0;
-  const iosHasStopChanges = iosRequestedSl !== iosPreviousSl || iosRequestedTp !== iosPreviousTp;
   const iosWarningMessage = existingPositionModifyLocked
     ? t(getActiveSltpUnavailableMessage())
     : submitMessage
       ? submitMessage
       : stopValidationError
         ? stopValidationError
-        : !hasUsableMarketPrice
+        : (!hasUsableMarketPrice && !isClearingStopOnly)
           ? t(
               quoteActionBlockMessage(quoteAvailability)
               || 'Wait for a live bid/ask before modifying Stop Loss or Take Profit.',
@@ -1577,7 +1623,7 @@ export function ModifyPositionScreen({
             graphReady={isScreenFocused}
             warningMessage={iosWarningMessage}
             hasValidationError={Boolean(stopValidationError)}
-            hasChanges={iosHasStopChanges}
+            hasChanges={hasStopChanges}
             canModify={canModifyPosition}
             coordinatorSaving={coordinatorSaving}
             coordinatorReconciling={coordinatorReconciling}
@@ -2024,7 +2070,7 @@ export function ModifyPositionScreen({
               {stopValidationError}
             </Text>
           ) : null}
-          {!existingPositionModifyLocked && !submitMessage && !stopValidationError && !hasUsableMarketPrice && (
+          {!existingPositionModifyLocked && !submitMessage && !stopValidationError && !hasUsableMarketPrice && !isClearingStopOnly && (
             <Text style={styles.validationText} accessibilityRole="alert">
               {t(
                 quoteActionBlockMessage(quoteAvailability)

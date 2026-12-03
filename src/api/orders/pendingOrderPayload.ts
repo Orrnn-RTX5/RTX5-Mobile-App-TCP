@@ -31,9 +31,9 @@ import { createUuidV4 } from '../tradeIdempotency';
 // time, which side belongs to a type, and round a price to the symbol's price step.
 import {
   isStopLimitPendingType,
-  ORDER_TIME_SPECIFIED_DAY,
   pendingExpiry,
   pendingOrderSide,
+  pendingTimeTypeCode,
   roundPendingPrice,
 } from '../../domain/pendingOrders';
 
@@ -204,11 +204,8 @@ export function buildPendingOrderRequestBody(payload: PlacePendingOrderPayload):
 
     // How long the order stays active ("GTC", "DAY", "GTD", or "SPECIFIED_DAY").
     time_in_force: timeInForce,
+    time_type: pendingTimeTypeCode(timeInForce),
   };
-
-  if (timeInForce === 'SPECIFIED_DAY') {
-    body.time_type = ORDER_TIME_SPECIFIED_DAY;
-  }
 
   if (executionPolicy) {
     body.execution_policy = executionPolicy;

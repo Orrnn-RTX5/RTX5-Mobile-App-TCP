@@ -43,10 +43,10 @@ test('chart trade buttons keep buy and sell press handlers mapped to the matchin
   const handlerSource = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
   const actionSource = readSource('src/features/chart/chartTradeActions.ts');
 
-  assert.match(source, /onPress=\{tradeBlocked \? undefined : \(\) => handleTrade\('sell'\)\}/);
+  assert.match(source, /onPress=\{tradeButtonDisabled \? undefined : \(\) => handleTrade\('sell'\)\}/);
   assert.match(
     source,
-    /onPress=\{tradeBlocked \? undefined : \(\) => handleTrade\('sell'\)\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*accessibilityLabel=\{sellAction\.marketAccessibilityLabel\}[\s\S]*testID=\{sellAction\.marketTestID\}/,
+    /onPress=\{tradeButtonDisabled \? undefined : \(\) => handleTrade\('sell'\)\}[\s\S]*activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}[\s\S]*unstable_pressDelay=\{0\}[\s\S]*accessibilityLabel=\{sellAction\.marketAccessibilityLabel\}[\s\S]*testID=\{sellAction\.marketTestID\}/,
   );
 
   assert.equal(CHART_TRADE_ACTIONS.sell.side, 'sell');
@@ -55,10 +55,10 @@ test('chart trade buttons keep buy and sell press handlers mapped to the matchin
   assert.equal(CHART_TRADE_ACTIONS.sell.priceSource, 'bid');
   assert.match(actionSource, /marketTestID: 'chart-trade-sell-market-button'/);
 
-  assert.match(source, /onPress=\{tradeBlocked \? undefined : \(\) => handleTrade\('buy'\)\}/);
+  assert.match(source, /onPress=\{tradeButtonDisabled \? undefined : \(\) => handleTrade\('buy'\)\}/);
   assert.match(
     source,
-    /onPress=\{tradeBlocked \? undefined : \(\) => handleTrade\('buy'\)\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}[\s\S]*accessibilityLabel=\{buyAction\.marketAccessibilityLabel\}[\s\S]*testID=\{buyAction\.marketTestID\}/,
+    /onPress=\{tradeButtonDisabled \? undefined : \(\) => handleTrade\('buy'\)\}[\s\S]*activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*activateOnTouchStart=\{Platform\.OS !== 'ios'\}[\s\S]*unstable_pressDelay=\{0\}[\s\S]*accessibilityLabel=\{buyAction\.marketAccessibilityLabel\}[\s\S]*testID=\{buyAction\.marketTestID\}/,
   );
 
   assert.equal(CHART_TRADE_ACTIONS.buy.side, 'buy');
@@ -102,10 +102,10 @@ test('chart trade buttons keep buy and sell press handlers mapped to the matchin
 
   assert.match(
     source,
-    /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/,
+    /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid;[\s\S]*const tradeButtonDisabled = investorReadOnly \? !isCurrentChartSymbol : tradeBlocked/,
   );
 
-  assert.match(source, /disabled=\{tradeBlocked\}/);
+  assert.match(source, /disabled=\{tradeButtonDisabled\}/);
 });
 
 test('chart market order payload keeps the pressed side on first trades and symbol switches', () => {
@@ -294,7 +294,7 @@ test('compact footer buy and sell prices stay centered independently from labels
 
   // Price text is static white — per-tick color animation blinked the strip.
   assert.doesNotMatch(buttonSource, /ChartTradeButtonPriceFlash|Animated\.View|Animated\.timing/);
-  assert.match(buttonSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16/);
+  assert.match(buttonSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = Platform\.OS === 'ios' \? 80 : 16/);
   assert.match(buttonSource, /const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF'/);
   assert.doesNotMatch(buttonSource, /TRADE_BUTTON_PRICE_UP_FLASH|TRADE_BUTTON_PRICE_DOWN_FLASH|TRADE_BUTTON_PRICE_FLASH_MS/);
   assert.match(buttonSource, /const ChartTradeButtonPriceText = React\.memo/);
@@ -392,8 +392,8 @@ test('compact footer keeps Sell red and Buy blue while quotes update', () => {
   assert.match(buttonSource, /Sell is always[\s\S]*red and Buy is always blue/);
   assert.doesNotMatch(buttonSource, /previousBidRef|previousAskRef|sellTileVisual|buyTileVisual/);
   assert.doesNotMatch(quoteSource, /resolveChartTradeButtonPriceColor|direction = 'up'|direction = 'down'/);
-  assert.match(buttonSource, /const formattedBid = hasDisplayBid \? formatBackendPrice\(displayBid\) : '---'/);
-  assert.match(buttonSource, /const formattedAsk = hasDisplayAsk \? formatBackendPrice\(displayAsk\) : '---'/);
+  assert.match(buttonSource, /const formattedBid = hasDisplayBid \? formatBackendPrice\(displayBid, '---', displayDecimals\) : '---'/);
+  assert.match(buttonSource, /const formattedAsk = hasDisplayAsk \? formatBackendPrice\(displayAsk, '---', displayDecimals\) : '---'/);
   assert.doesNotMatch(buttonSource, /display(?:Bid|Ask)\.toFixed\(/);
   assert.match(buttonSource, /resolveChartTradeButtonDisplayQuote/);
   assert.match(
@@ -482,7 +482,7 @@ test('web chart trade buttons keep labels, prices, and payload side aligned', ()
   const source = readSource('src/features/chart/ChartScreen.web.tsx');
 
   assert.match(source, /const action = getChartTradeAction\(side\)/);
-  assert.match(source, /const payload = \{ \.\.\.buildChartMarketOrderPayload\(/);
+  assert.match(source, /const payload = \{\s*\.\.\.buildChartMarketOrderPayload\(/);
   assert.match(source, /side: action\.side/);
   assert.doesNotMatch(source, /showOrderTicketLaunch|scheduleOrderTicketLaunchNavigation/);
   assert.match(source, /onPress=\{\(\) => runCriticalTradeAction\('chart\.web\.trade\.sell', \(\) => handleTrade\('sell'\)\)\}[\s\S]*?activateOnPressIn[\s\S]*?activateOnTouchStart/);

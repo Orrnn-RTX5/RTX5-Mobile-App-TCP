@@ -136,4 +136,14 @@ test('contract v3 metrics and control frames match the captured session', () => 
     channel: 'positions.200074',
     data: { type: 'position_update', data: [{ ticket: 1 }] },
   }, identity), true);
+
+  // state.<login> channels are account-scoped like positions/metrics/orders.
+  assert.equal(payloadMatchesSocketIdentity({
+    channel: 'state.200074',
+    data: { type: 'state_changed', data: { entities: ['positions'] } },
+  }, identity), true);
+  assert.equal(payloadMatchesSocketIdentity({
+    channel: 'state.999999',
+    data: { type: 'state_changed', data: { entities: ['positions'] } },
+  }, identity), false);
 });

@@ -71,8 +71,14 @@ test('native bridge binds the exact selected timeframe and series context to the
 
   assertSourceContains(
     nativeSource,
-    /setCandleCountdownActive\(\$\{chartRuntimeActive && chartDisplay\.showLivePriceLine && !isChartMarketClosed && chartType !== 'renko'\}\)/,
-    'native must pause the DOM ticker while the retained chart, live-price line, or market is inactive, or Renko is selected',
+    /setCandleCountdownActive\(\$\{chartDisplay\.showLivePriceLine && chartType !== 'renko'\}\)/,
+    'native must disable the countdown display when the live-price line is hidden or Renko is selected',
+  );
+
+  assertSourceContains(
+    nativeSource,
+    /setCandleCountdownLiveDataActive\(\$\{chartRuntimeActive && chartDisplay\.showLivePriceLine && !isChartMarketClosed && hasLiveChartQuote && chartType !== 'renko'\}\)/,
+    'native must pause the live DOM ticker while the retained chart, live-price line, market, or quote stream is inactive, or Renko is selected',
   );
 });
 

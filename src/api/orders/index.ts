@@ -51,6 +51,12 @@ import {
   modifyPendingOrder,
 } from './pendingOrders';
 
+// Request Execution (two-step quote request and confirmation).
+import {
+  confirmRequestQuote,
+  requestQuote,
+} from './requestQuote';
+
 // Descriptions (types) of the two shapes an order-history row can have.
 import type { AccountOrder, LoginOrder } from './types';
 
@@ -142,6 +148,28 @@ export {
   normalizePendingOrderDto,
 } from './pendingOrders';
 
+// Pass on Request Execution helpers, constants, error class, and types.
+export {
+  REQUEST_QUOTE_DEFAULT_TIMEOUT_MS,
+  REQUEST_QUOTE_HTTP_TIMEOUT_MS,
+  REQUEST_QUOTE_MAX_TIMEOUT_MS,
+  REQUEST_QUOTE_MIN_TIMEOUT_MS,
+  RequestQuoteApiError,
+  clampRequestQuoteTimeoutMs,
+  confirmRequestQuote,
+  requestQuote,
+} from './requestQuote';
+export type {
+  ConfirmRequestQuotePayload,
+  ConfirmRequestQuoteResponse,
+  QuoteRequestRecord,
+  RequestQuoteClientOptions,
+  RequestQuotePayload,
+  RequestQuoteRequester,
+  RequestQuoteSide,
+  RequestQuoteState,
+} from './requestQuote';
+
 // -------------------------------------------------------------------------------------------------
 // ordersApi - every order action in one object
 // -------------------------------------------------------------------------------------------------
@@ -229,4 +257,10 @@ export const ordersApi = {
 
   // Cancel a pending order.
   cancelPendingOrder,
+
+  // Request a live executable quote for Request Execution symbols.
+  requestQuote,
+
+  // Confirm an active Request Execution quote.
+  confirmRequestQuote,
 };

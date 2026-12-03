@@ -141,7 +141,7 @@ test('pending-list normalization has deterministic decimal and exact-field prece
     comment: null,
     stateVersion: null,
     triggerPhase: null,
-    timeInForce: 'GTC',
+    timeInForce: 'GTD',
   });
 });
 

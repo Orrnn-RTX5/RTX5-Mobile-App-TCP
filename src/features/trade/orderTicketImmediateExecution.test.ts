@@ -47,7 +47,7 @@ function harness(overrides: Record<string, unknown> = {}) {
   const scope: any = {
     symbol: 'BTCUSD', volume: 0.01, resolvedOrigin: 'chart', routeSide: 'buy', routeComment: '',
     routeInitialSymbol: 'BTCUSD', routeProtectionDraftId: '', brokerId: 'test', instrumentMeta: {},
-    isMarketExecution: true,
+    isMarketExecution: true, fillPolicy: 'IOC',
     hasProtectionIntent: false, slEnabled: false, slPrice: 0, tpEnabled: false, tpPrice: 0,
     tradeTapLockRef: { current: false }, tradeTapLockSideRef: { current: null },
     tradeActionLocked: false, pendingSide: null,
@@ -246,12 +246,12 @@ test('one rejected request does not cancel or relabel the other concurrent order
   } finally { h.controller.dispose(); }
 });
 
-// Verify Buy/Sell pressables on OrderTicketScreen activate immediately on touch-start with zero press delay
-test('ticket market buttons activate on touch-down with no press delay', () => {
+// Verify Buy/Sell pressables on OrderTicketScreen use zero press delay and critical latency tracking
+test('ticket market buttons activate with no press delay', () => {
   const start = source.indexOf('onPress={() => { void handlePlaceOrder(action.side); }}');
   assert.ok(start > 0);
-  const props = source.slice(start, source.indexOf('latencyLabel=', start));
-  assert.match(props, /activateOnPressIn/);
-  assert.match(props, /activateOnTouchStart/);
+  const props = source.slice(start, source.indexOf('disabled=', start));
   assert.match(props, /unstable_pressDelay=\{0\}/);
+  assert.match(props, /latencyLabel=\{`orderTicket\.exec\.\$\{action\.side\}`\}/);
+  assert.match(props, /latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
 });

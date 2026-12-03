@@ -11548,6 +11548,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     });
   }, [chartSymbol]);
 
+  /**
+   * Action handler for opening the Level 2 Depth of Market (DOM) screen for the current symbol.
+   */
+  const handleOpenChartDom = useCallback(() => {
+    runImmediateAction('chart.dom.open', () => {
+      router.push({
+        pathname: '/chart/dom',
+        params: { symbol: chartSymbol },
+      });
+    });
+  }, [chartSymbol]);
+
   // Icon for the "Chart Type" row of the More menu; it matches the current chart style.
   // Keep the More-menu icon aligned with the currently selected visual type.
   const chartTypeIconName =
@@ -11664,6 +11676,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         onPress: handleOpenChartAnalytics,
       },
 
+      // Navigates to the Level 2 Depth of Market (DOM) screen
+      {
+        label: t('Depth of Market'),
+        icon: <Ionicons name="layers-outline" size={20} color={TEXT_MUTED} />,
+        activateOnPressIn: true,
+        onPress: handleOpenChartDom,
+      },
+
       // Navigates to the Contract Specification screen
       {
         label: t('Specification'),
@@ -11683,6 +11703,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartViewportShowDrawingToolbar,
       handleChartMoreRemoveFromFavorites,
       handleOpenChartAnalytics,
+      handleOpenChartDom,
       handleOpenChartSpecification,
       handleOpenChartTradingCalculator,
       handleOpenChartTypePicker,
@@ -12943,7 +12964,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const candlesRef = useRef(sanitizedCandles);
   const candlesRefContextSigRef = useRef(chartDataContextSig);
   const chartInitializedRef = useRef(false);
-  const watchdogRef = useRef<NodeJS.Timeout | null>(null);
+  const watchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInitSigRef = useRef('');
   const lastInitAttemptSigRef = useRef('');
 

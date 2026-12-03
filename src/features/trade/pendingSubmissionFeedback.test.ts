@@ -8,7 +8,7 @@ import { normalizePendingOrderType } from '../../api/orders/pendingOrderPayload'
 import { pendingEntryPrice, pendingExpiry, pendingPriceRulesReady, validatePendingOrder } from '../../domain/pendingOrders';
 import { resolveConfirmedTradeReceipt } from '../../ui/components/tradeFeedbackPresentation';
 import { createChartTradeReceiptStackController } from '../chart/components/chartTradeReceiptStackController';
-import { getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, validateChartTradeProtectionLevels } from '../chart/chartTradeOrderUtils';
+import { getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, supportsChartTradeFillPolicy, validateChartTradeProtectionLevels } from '../chart/chartTradeOrderUtils';
 import { createOrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
 
 // Execute the real screen callbacks with controlled broker and refresh promises.
@@ -62,7 +62,8 @@ function harness(surface: 'chart' | 'ticket', side: 'buy' | 'sell') {
     chartWindows: { activePane: { id: 'pane-a' } },
     nextPendingReceiptIdRef: { current: -1 }, nextReceiptIdRef: { current: 1 },
     chartTradeReceiptStackController: controller, orderTicketReceiptController: controller,
-    getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, validateChartTradeProtectionLevels,
+    getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, supportsChartTradeFillPolicy, validateChartTradeProtectionLevels,
+    fillPolicy: 'IOC',
     normalizePendingOrderType, pendingExpiry, pendingPriceRulesReady, validatePendingOrder,
 
     // Ticket has a local numeric variable with this name; Chart calls the domain helper.

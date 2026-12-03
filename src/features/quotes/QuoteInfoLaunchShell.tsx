@@ -696,7 +696,7 @@ function createQuoteInfoShellStyles(T: ThemeColors, isDark: boolean) {
     },
     propertiesSymbol: {
       color: T.text,
-      fontSize: 25,
+      fontSize: FONT_SIZE.hero,
       lineHeight: 29,
       fontWeight: FONT_WEIGHT.bold,
       letterSpacing: -0.6,

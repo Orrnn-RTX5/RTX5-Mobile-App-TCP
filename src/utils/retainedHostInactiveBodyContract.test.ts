@@ -51,20 +51,25 @@ test('retained launch shells keep their instant header but drop inactive preview
   const quoteShell = readSource('src/features/quotes/QuoteInfoLaunchShell.tsx');
 
   assert.match(chartHost, /<ChartActionLaunchShell\s+active=\{visualActive\}/);
-  assert.match(chartShell, /<View style=\{\[styles\.header/);
+  assert.match(chartShell, /<View\s+style=\{\[\s*styles\.header/);
 
   // Objects and Indicators are the exceptions: they keep a display-only copy of their real page
   // (see objectsLaunchPageSource.test.ts and radialMenuInstantSource.test.ts). The placeholder
   // bodies still drop. Comment lines may sit between the branch and its first destination.
   assert.match(chartShell, /\{active \? \(\s*(?:\/\/[^\n]*\n\s*)*destination === 'calculator' \? \(/);
-  assert.ok(chartShell.indexOf('<View style={[styles.header') < chartShell.indexOf('{active ? ('));
+  const chartHeaderIndex = chartShell.search(/<View\s+style=\{\[\s*styles\.header/);
+  const chartActiveIndex = chartShell.indexOf('{active ? (');
+  assert.ok(chartHeaderIndex >= 0 && chartActiveIndex > chartHeaderIndex);
 
-  assert.equal((quoteHost.match(/<QuoteInfoLaunchShell/g) ?? []).length, 2);
+  assert.equal((quoteHost.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
   assert.match(quoteHost, /active=\{propertiesActive\}/);
   assert.match(quoteHost, /active=\{statisticsActive\}/);
-  assert.match(quoteShell, /<View style=\{\[styles\.header/);
+  assert.match(quoteHost, /active=\{detailsActive\}/);
+  assert.match(quoteShell, /<View\s+style=\{\[\s*styles\.header/);
   assert.match(quoteShell, /\{active \? \(\s*<View style=\{styles\.body\}>/);
-  assert.ok(quoteShell.indexOf('<View style={[styles.header') < quoteShell.indexOf('{active ? ('));
+  const quoteHeaderIndex = quoteShell.search(/<View\s+style=\{\[\s*styles\.header/);
+  const quoteActiveIndex = quoteShell.indexOf('{active ? (');
+  assert.ok(quoteHeaderIndex >= 0 && quoteActiveIndex > quoteHeaderIndex);
 });
 
 // Test 2: Verify retained interactive hosts keep their outer native layer (`collapsable={false}`) but unmount inner screens when inactive.

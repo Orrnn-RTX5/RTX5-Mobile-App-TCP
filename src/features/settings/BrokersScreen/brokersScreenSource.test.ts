@@ -187,7 +187,7 @@ test('every broker picker entry waits for exact selected-server health before op
   assert.match(routeSelect, /onAvailable: \(\) => \{[\s\S]*selectGuestBrokerById\(broker\.brokerId/);
   assert.doesNotMatch(screen, /prepareBrokerDetailLaunch/);
   assert.match(
-    screen,
-    /serverUrl: selection\.brokerServerUrl,[\s\S]*Alert\.alert\(SELECTED_BROKER_UNAVAILABLE_MESSAGE\)/,
+    screenSelect,
+    /serverUrl: broker\.serverUrl,[\s\S]*Alert\.alert\(SELECTED_BROKER_UNAVAILABLE_MESSAGE\)/,
   );
 });

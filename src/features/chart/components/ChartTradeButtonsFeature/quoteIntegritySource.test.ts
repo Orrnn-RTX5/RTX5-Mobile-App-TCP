@@ -60,6 +60,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
   );
 
   assert.match(component, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
+  assert.match(component, /const tradeButtonDisabled = investorReadOnly \? !isCurrentChartSymbol : tradeBlocked/);
   assert.doesNotMatch(component, /tradeBlocked = isPublicDemoTradePrompt/);
   assert.doesNotMatch(handler, /chartTradeActionDisabled = isPublicDemoTradePrompt/);
 
@@ -73,7 +74,7 @@ test('native chart reactively disables Buy and Sell on the strict per-symbol quo
   );
 
   assert.match(availability, /quote\.degraded === true/);
-  assert.match(component, /tradeBlocked && baseStyles\.chartTradeActionButtonDisabled/);
+  assert.match(component, /tradeButtonDisabled && baseStyles\.chartTradeActionButtonDisabled/);
 
   // At tap time the handler reads the newest quote check. There is no trade queue any more.
   // Every immediate dispatch is authorized from the current per-symbol cache.

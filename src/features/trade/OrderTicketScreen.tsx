@@ -116,6 +116,7 @@ import {
 import {
   formatTradeVolume,
   incrementTradeVolume,
+  isValidTradeVolume,
   normalizeTradeVolume,
   sanitizeTradeVolumeDraft,
 } from '../../utils/tradeVolume';
@@ -132,13 +133,29 @@ import {
   ALL_ORDER_FILL_POLICIES,
   FILL_POLICY_LABELS,
   resolveDefaultFillPolicy,
-  resolveSupportedFillPolicies,
   type OrderFillPolicy,
 } from './fillPolicy';
+import {
+  clampDeviationPoints,
+  extractRequoteDetails,
+  isExecutionModeSupported,
+  isLocalBinaryBridgeUrl,
+  parseDeviationPoints,
+  resolveExecutionModeLabel,
+  resolveInstrumentExecutionMode,
+  resolveSupportedFillPoliciesForExecutionMode,
+} from './executionMode';
+import { useRequestQuoteFlow } from './useRequestQuoteFlow';
+import {
+  REQUOTE_PROMPT_INITIAL,
+  RequotePromptModal,
+  type RequotePromptState,
+} from './RequotePromptModal';
 import { DEFAULT_CHART_SYMBOLS, resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
 import { redactDiagnosticValue, redactSensitiveString } from '../../utils/securityRedaction';
 import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import {
+  captureActiveBrokerSession,
   captureActiveBrokerSessionProvenance,
   subscribeActiveBrokerSession,
   isActiveBrokerSessionProvenanceCurrent,
@@ -503,9 +520,15 @@ function OrderTicketInteractiveContent() {
     setOrderType(nextOrderType);
   }, [embeddedHost?.initialOrderType]);
   const { data: instrumentMeta } = useInstrumentMeta(symbol, routeQueriesActive);
+  const symbolExecutionMode = useMemo(
+    () => resolveInstrumentExecutionMode(instrumentMeta),
+    [instrumentMeta],
+  );
+  const executionModeLabel = resolveExecutionModeLabel(symbolExecutionMode);
+  const executionModeSupported = isExecutionModeSupported(symbolExecutionMode);
   const supportedFillPolicies = useMemo(
-    () => resolveSupportedFillPolicies(instrumentMeta, orderType),
-    [instrumentMeta, orderType],
+    () => resolveSupportedFillPoliciesForExecutionMode(instrumentMeta, orderType, symbolExecutionMode),
+    [instrumentMeta, orderType, symbolExecutionMode],
   );
   const [fillPolicy, setFillPolicy] = useState<OrderFillPolicy>(() =>
     resolveDefaultFillPolicy(instrumentMeta, 'Market Execution'),
@@ -631,6 +654,8 @@ function OrderTicketInteractiveContent() {
     title: '',
     message: '',
   });
+  const [requotePrompt, setRequotePrompt] = useState<RequotePromptState>(REQUOTE_PROMPT_INITIAL);
+  const [deviationInput, setDeviationInput] = useState('0');
 
   // Tracks the floating execution receipt stack and caches layout geometry so receipts appear cleanly above the action buttons.
   const [orderTicketReceiptController] = useState(createChartTradeReceiptStackController);
@@ -702,6 +727,9 @@ function OrderTicketInteractiveContent() {
         namespace = nextNamespace;
         orderTicketReceiptController.clear();
         setModalState(TRADE_MODAL_INITIAL);
+        if (typeof setRequotePrompt === 'function' && typeof REQUOTE_PROMPT_INITIAL !== 'undefined') {
+          setRequotePrompt(REQUOTE_PROMPT_INITIAL);
+        }
       }
     });
 
@@ -939,6 +967,8 @@ function OrderTicketInteractiveContent() {
     setTpPrice(0);
     setPendingEntryPrice(0);
     setPendingStopLimitPrice(0);
+    setDeviationInput('0');
+    setRequotePrompt(REQUOTE_PROMPT_INITIAL);
     lastConfiguredPendingOrderTypeRef.current = null;
   }, [symbol]);
 
@@ -1047,18 +1077,111 @@ function OrderTicketInteractiveContent() {
   // pressing them opens the "User Password Required" popup via blockInvestorTradeAction.
   const investorReadOnly = useInvestorReadOnlySession();
 
+  // Live pending-order criteria validation shared across Android and iOS so the Place button
+  // highlights Blue (Buy pending) or Red (Sell pending) only when criteria match.
+  const androidPendingValidationError = useMemo(() => {
+    if (isMarketExecution) return null;
+    try {
+      const normalizedType = normalizePendingOrderType(orderType);
+      if (!normalizedType) return 'Invalid pending order type.';
+      return validatePendingOrder({
+        type: normalizedType,
+        price: pendingEntryPrice,
+        priceLimit: pendingStopLimitPrice,
+        sl: slEnabled && slPrice > 0 ? slPrice : null,
+        tp: tpEnabled && tpPrice > 0 ? tpPrice : null,
+        bid: BID,
+        ask: ASK,
+        digits: priceDecimals,
+        tickSize: priceTickSize,
+        stopsLevel: instrumentMeta?.stopsLevel,
+      });
+    } catch {
+      return 'Invalid pending order type.';
+    }
+  }, [
+    isMarketExecution,
+    orderType,
+    pendingEntryPrice,
+    pendingStopLimitPrice,
+    slEnabled,
+    slPrice,
+    tpEnabled,
+    tpPrice,
+    BID,
+    ASK,
+    priceDecimals,
+    priceTickSize,
+    instrumentMeta?.stopsLevel,
+  ]);
+
+  const trimmedVolumeInput = volumeInput.trim();
+  const parsedLiveVolume =
+    trimmedVolumeInput === '' || trimmedVolumeInput === '.'
+      ? Number.NaN
+      : Number(trimmedVolumeInput);
+  const isLiveVolumeDraftValid =
+    isValidTradeVolume(trimmedVolumeInput, volumeBounds)
+    && Number.isFinite(parsedLiveVolume)
+    && parsedLiveVolume > 0;
+  const liveVolume = isLiveVolumeDraftValid ? parsedLiveVolume : volume;
+  const liveVolumePolicyError = !isLiveVolumeDraftValid
+    ? 'Enter a valid trade volume within the symbol limits.'
+    : null;
+
+  const isRequestExecutionMode = isMarketExecution && symbolExecutionMode === 'request';
+  const isInstantExecutionMode = isMarketExecution && symbolExecutionMode === 'instant';
+  const activeApiBase = captureActiveBrokerSession()?.session.apiBase;
+  const isBinaryBridgeConnected = isLocalBinaryBridgeUrl(activeApiBase);
+  const instantRestBridgeWarning = isInstantExecutionMode && !isBinaryBridgeConnected
+    ? t('Connected via REST only: slippage deviation tolerance requires the Binary TCP bridge.')
+    : '';
+  const instantDeviationPoints = useMemo(() => parseDeviationPoints(deviationInput), [deviationInput]);
+  const deviationError = isInstantExecutionMode && instantDeviationPoints === null
+    ? t('Enter an integer deviation between 0 and 10000 points.')
+    : null;
+  const handleDeviationInputChange = useCallback((text: string) => {
+    setDeviationInput(text.replace(/[^\d]/g, ''));
+  }, []);
+  const handleDeviationDelta = useCallback((delta: number) => {
+    setDeviationInput((current) => {
+      const parsed = parseDeviationPoints(current);
+      return String(clampDeviationPoints((parsed ?? 0) + delta));
+    });
+  }, []);
+
+  const requestQuoteFlow = useRequestQuoteFlow({
+    enabled: isRequestExecutionMode && routeQueriesActive,
+    symbol,
+    volume: liveVolume,
+    accountLogin: loginNum,
+    orderType,
+    executionMode: symbolExecutionMode,
+    sl: !newMarketOrderProtectionBackendLocked && slEnabled && slPrice > 0 ? slPrice : undefined,
+    tp: !newMarketOrderProtectionBackendLocked && tpEnabled && tpPrice > 0 ? tpPrice : undefined,
+    comment: typeof routeComment === 'string' ? routeComment.trim().slice(0, 31) : undefined,
+    executionPolicy: fillPolicy,
+  });
+
   // Match One-Click submission: local permissions and quotes guard the tap;
   // the order endpoint decides final market/margin acceptance. Calculator
   // previews load independently and never hold up an executable order.
   const tradePolicyErrors = useMemo(() => ({
-    buy: checkOrderPolicy(instrumentMeta, volume, 'buy', accountDetails),
-    sell: checkOrderPolicy(instrumentMeta, volume, 'sell', accountDetails),
-  }), [instrumentMeta, volume, accountDetails]);
+    buy: liveVolumePolicyError ?? checkOrderPolicy(instrumentMeta, liveVolume, 'buy', accountDetails),
+    sell: liveVolumePolicyError ?? checkOrderPolicy(instrumentMeta, liveVolume, 'sell', accountDetails),
+  }), [liveVolumePolicyError, instrumentMeta, liveVolume, accountDetails]);
 
   const tradeActionUnavailable = (!investorReadOnly && quoteIsUnavailable)
+    || (!investorReadOnly && !executionModeSupported)
+    || (!investorReadOnly && isInstantExecutionMode && instantDeviationPoints === null)
+    || (!investorReadOnly && !isLiveVolumeDraftValid)
     || (!investorReadOnly && Boolean(tradePolicyErrors.buy && tradePolicyErrors.sell));
   const tradeActionDisabled = tradeActionUnavailable
-    || (!isMarketExecution && (pendingSide !== null || tradeActionLocked));
+    || (!isMarketExecution && (
+      pendingSide !== null
+      || tradeActionLocked
+      || (typeof androidPendingValidationError !== 'undefined' && androidPendingValidationError !== null)
+    ));
   const isTradeActionPending = (side: TradeSide) => isMarketExecution
     ? marketPendingCounts[side] > 0 : pendingSide === side;
   const isSideActionDisabled = (side: TradeSide) => tradeActionDisabled || (!investorReadOnly && Boolean(tradePolicyErrors[side]));
@@ -1081,28 +1204,63 @@ function OrderTicketInteractiveContent() {
 
   // Submit a market order. This path validates account context, builds the API
   // payload, handles backend rejection, and updates the positions list.
-  const handlePlaceOrder = async (side: TradeSide) => {
+  const handlePlaceOrder = async (side: TradeSide, overrideOptions?: { overridePrice?: number }) => {
     // Guard 1: Record tap latency timestamp, check demo login, block read-only logins, enforce policy, and ensure market mode is active.
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
+    const submittedVolume = (() => {
+      if (typeof volumeInput !== 'string') {
+        return volume;
+      }
+      const draft = volumeInput.trim();
+      if (!draft || draft === '.' || (typeof isValidTradeVolume === 'function' && !isValidTradeVolume(draft, volumeBounds))) {
+        return Number.NaN;
+      }
+      const parsed = Number(draft);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : Number.NaN;
+    })();
     if (requestOrrnnDemoTradeAuth({
       kind: 'market-order',
       symbol,
       side,
-      volume,
+      volume: Number.isFinite(submittedVolume) && submittedVolume > 0 ? submittedVolume : volume,
       origin: resolvedOrigin,
     })) {
       return;
     }
 
     if (blockInvestorTradeAction(t)) return;
-    const policyError = checkOrderPolicy(instrumentMeta, volume, side, accountDetails);
+    if (!Number.isFinite(submittedVolume) || submittedVolume <= 0) {
+      showModal({
+        visible: true,
+        type: 'error',
+        title: 'Invalid Volume',
+        message: 'Enter a valid trade volume within the symbol limits.',
+        side,
+      });
+      return;
+    }
+    const policyError = checkOrderPolicy(instrumentMeta, submittedVolume, side, accountDetails);
     if (policyError) {
       showModal({ visible: true, type: 'error', title: 'Trading unavailable', message: policyError, side });
       return;
     }
 
     const requestedSide = assertTradeSide(side);
+    const activeExecutionMode = typeof symbolExecutionMode !== 'undefined' ? symbolExecutionMode : 'market';
+    const activeExecutionSupported =
+      typeof isExecutionModeSupported === 'function' ? isExecutionModeSupported(activeExecutionMode) : true;
+    if (!activeExecutionSupported) {
+      showModal({
+        visible: true,
+        type: 'error',
+        title: 'Execution Mode Unsupported',
+        message: 'This instrument execution mode is unsupported on this client.',
+        side: requestedSide,
+      });
+      return;
+    }
+
     if (!isMarketExecution) {
       logOrderTicketDiagnostic('[TRADE-BUTTON-PRESS]', {
         symbol,
@@ -1145,6 +1303,82 @@ function OrderTicketInteractiveContent() {
       });
 
       return;
+    }
+
+    // Client-side SL/TP validation (finite, positive, side-of-market vs bid/ask, stopsLevel) before network submit.
+    if (!marketProtectionLockedAtSubmit && (slEnabled || tpEnabled)) {
+      const refBid = Number.isFinite(currentQuoteAvailability.bid) && currentQuoteAvailability.bid > 0
+        ? currentQuoteAvailability.bid
+        : (typeof BID === 'number' && Number.isFinite(BID) && BID > 0 ? BID : 0);
+      const refAsk = Number.isFinite(currentQuoteAvailability.ask) && currentQuoteAvailability.ask > 0
+        ? currentQuoteAvailability.ask
+        : (typeof ASK === 'number' && Number.isFinite(ASK) && ASK > 0 ? ASK : 0);
+      const marketPrice = requestedSide === 'buy' ? refBid : refAsk;
+      const refDigits = typeof instrumentMeta?.digits === 'number' && Number.isFinite(instrumentMeta.digits)
+        ? instrumentMeta.digits
+        : (typeof priceDecimals === 'number' && Number.isFinite(priceDecimals) ? priceDecimals : 5);
+      const refPoint = typeof instrumentMeta?.point === 'number' && Number.isFinite(instrumentMeta.point) && instrumentMeta.point > 0
+        ? instrumentMeta.point
+        : Math.pow(10, -Math.max(0, Math.min(10, refDigits)));
+      const rawStopsLevel = Number(instrumentMeta?.stopsLevel);
+      const minStopDistance = Number.isFinite(rawStopsLevel) && rawStopsLevel > 0 ? rawStopsLevel * refPoint : 0;
+      const epsilon = Math.max(refPoint * 1e-5, Number.EPSILON * Math.max(marketPrice, 1) * 8);
+
+      if (slEnabled) {
+        if (!Number.isFinite(slPrice) || slPrice <= 0) {
+          showModal({
+            visible: true,
+            type: 'error',
+            title: 'Invalid Stop Loss',
+            message: 'Stop Loss must be a positive price.',
+            side: requestedSide,
+          });
+          return;
+        }
+        if (marketPrice > 0) {
+          const delta = requestedSide === 'buy' ? marketPrice - slPrice : slPrice - marketPrice;
+          if (delta <= epsilon || delta + epsilon < minStopDistance) {
+            showModal({
+              visible: true,
+              type: 'error',
+              title: 'Invalid Stop Loss',
+              message: requestedSide === 'buy'
+                ? `Stop Loss must be below the current Bid${minStopDistance > 0 ? ` by at least ${minStopDistance.toFixed(refDigits)}` : ''}.`
+                : `Stop Loss must be above the current Ask${minStopDistance > 0 ? ` by at least ${minStopDistance.toFixed(refDigits)}` : ''}.`,
+              side: requestedSide,
+            });
+            return;
+          }
+        }
+      }
+
+      if (tpEnabled) {
+        if (!Number.isFinite(tpPrice) || tpPrice <= 0) {
+          showModal({
+            visible: true,
+            type: 'error',
+            title: 'Invalid Take Profit',
+            message: 'Take Profit must be a positive price.',
+            side: requestedSide,
+          });
+          return;
+        }
+        if (marketPrice > 0) {
+          const delta = requestedSide === 'buy' ? tpPrice - marketPrice : marketPrice - tpPrice;
+          if (delta <= epsilon || delta + epsilon < minStopDistance) {
+            showModal({
+              visible: true,
+              type: 'error',
+              title: 'Invalid Take Profit',
+              message: requestedSide === 'buy'
+                ? `Take Profit must be above the current Bid${minStopDistance > 0 ? ` by at least ${minStopDistance.toFixed(refDigits)}` : ''}.`
+                : `Take Profit must be below the current Ask${minStopDistance > 0 ? ` by at least ${minStopDistance.toFixed(refDigits)}` : ''}.`,
+              side: requestedSide,
+            });
+            return;
+          }
+        }
+      }
     }
 
     logOrderTicketDiagnostic('[TRADE-BUTTON-PRESS]', {
@@ -1219,17 +1453,41 @@ function OrderTicketInteractiveContent() {
       // Only include SL/TP when explicitly enabled by the user. Sending 0
       // makes some MT5 bridges interpret it as "set price to zero" and the
       // backend rejects the insert. Same for trailing_stop/trailing_step/magic.
+      const refBidForOrder = Number.isFinite(currentQuoteAvailability.bid) && currentQuoteAvailability.bid > 0
+        ? currentQuoteAvailability.bid
+        : (typeof BID === 'number' && Number.isFinite(BID) && BID > 0 ? BID : 0);
+      const refAskForOrder = Number.isFinite(currentQuoteAvailability.ask) && currentQuoteAvailability.ask > 0
+        ? currentQuoteAvailability.ask
+        : (typeof ASK === 'number' && Number.isFinite(ASK) && ASK > 0 ? ASK : 0);
+      const instantReferencePrice =
+        activeExecutionMode === 'instant'
+          ? (typeof overrideOptions?.overridePrice === 'number' &&
+              Number.isFinite(overrideOptions.overridePrice) &&
+              overrideOptions.overridePrice > 0
+              ? overrideOptions.overridePrice
+              : requestedSide === 'buy'
+                ? refAskForOrder
+                : refBidForOrder)
+          : undefined;
+      const instantDeviation =
+        activeExecutionMode === 'instant' && typeof instantDeviationPoints === 'number'
+          ? instantDeviationPoints
+          : undefined;
+
       const payload = {
         frontendIntentId: createMarketOrderIntentId(),
         account_login: tradingLogin,
         broker_id: brokerIdForOrder,
         symbol: symbol,
         side: requestedSide,
-        volume: volume,
+        volume: submittedVolume,
         execution_policy: fillPolicy,
+        ...(activeExecutionMode !== 'market' ? { executionMode: activeExecutionMode } : {}),
+        ...(instantReferencePrice !== undefined && instantReferencePrice > 0 ? { price: instantReferencePrice } : {}),
+        ...(instantDeviation !== undefined ? { deviation: instantDeviation } : {}),
         ...(!marketProtectionLockedAtSubmit && slEnabled && slPrice > 0 ? { price_sl: slPrice } : {}),
         ...(!marketProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
-        comment: routeComment?.trim() || '',
+        comment: typeof routeComment === 'string' ? routeComment.trim().slice(0, 31) : '',
       };
 
       logOrderTicketDiagnostic('[TRADE-PAYLOAD]', {
@@ -1261,7 +1519,7 @@ function OrderTicketInteractiveContent() {
         status: 'pending',
         side: requestedSide,
         symbol: symbol.replace(/\//g, ''),
-        volume,
+        volume: submittedVolume,
       });
 
       setMarketPendingCounts(counts => ({ ...counts, [requestedSide]: counts[requestedSide] + 1 }));
@@ -1301,10 +1559,10 @@ function OrderTicketInteractiveContent() {
           type: 'success',
           executionConfirmed: true,
           title: 'Order Executed',
-          message: `Successfully placed ${requestedSide.toUpperCase()} ${formatTradeVolume(volume, volumeBounds)} lot(s) on ${displaySymbol}`,
+          message: `Successfully placed ${requestedSide.toUpperCase()} ${formatTradeVolume(submittedVolume, volumeBounds)} lot(s) on ${displaySymbol}`,
           side: requestedSide,
           symbol: displaySymbol,
-          volume,
+          volume: submittedVolume,
           executedAt: new Date().toLocaleTimeString(),
         }
         : {
@@ -1315,7 +1573,7 @@ function OrderTicketInteractiveContent() {
           message: 'The broker accepted the request but did not return both a ticket and execution price. Verify it in Positions or Orders before acting on it.',
           side: requestedSide,
           symbol: displaySymbol,
-          volume,
+          volume: submittedVolume,
         };
 
       if (positionTicket) {
@@ -1366,6 +1624,43 @@ function OrderTicketInteractiveContent() {
         rawResponse: error?.response?.data ?? error?.data ?? error,
       });
 
+      const requoteDetails =
+        activeExecutionMode === 'instant' && typeof extractRequoteDetails === 'function'
+          ? extractRequoteDetails(error)
+          : null;
+      if (requoteDetails && typeof setRequotePrompt === 'function') {
+        showModal(
+          {
+            visible: true,
+            type: 'error',
+            title: requoteDetails.code === 'PRICE_CHANGED' ? 'Price Changed' : 'Requote',
+            message: requoteDetails.message || displayMsg,
+            side: requestedSide,
+          },
+          submittedReceiptId,
+          'failed',
+        );
+        const origPrice =
+          typeof overrideOptions?.overridePrice === 'number' && overrideOptions.overridePrice > 0
+            ? overrideOptions.overridePrice
+            : requestedSide === 'buy'
+              ? (typeof ASK === 'number' && ASK > 0 ? ASK : 0)
+              : (typeof BID === 'number' && BID > 0 ? BID : 0);
+        setRequotePrompt({
+          visible: true,
+          symbol,
+          side: requestedSide,
+          volume: submittedVolume,
+          originalPrice: origPrice,
+          offeredBid: requoteDetails.bid,
+          offeredAsk: requoteDetails.ask,
+          offeredPrice: requoteDetails.price,
+          code: requoteDetails.code,
+          message: requoteDetails.message || displayMsg,
+        });
+        return;
+      }
+
       showModal(
         { visible: true, type: 'error', title: feedback.title, message: displayMsg, side: requestedSide },
         submittedReceiptId,
@@ -1391,6 +1686,172 @@ function OrderTicketInteractiveContent() {
 
   const queryClient = useQueryClient();
 
+  const handleDeclineRequote = useCallback(() => {
+    setRequotePrompt(REQUOTE_PROMPT_INITIAL);
+  }, []);
+
+  const handleAcceptRequote = useCallback(
+    (acceptedPrice: number | undefined) => {
+      const pending = requotePrompt;
+      setRequotePrompt(REQUOTE_PROMPT_INITIAL);
+      if (blockInvestorTradeAction(t)) {
+        return;
+      }
+      void handlePlaceOrder(
+        pending.side,
+        acceptedPrice !== undefined ? { overridePrice: acceptedPrice } : undefined,
+      );
+    },
+    [requotePrompt, t],
+  );
+
+  const handleRequestQuoteSide = async (side: TradeSide) => {
+    if (requestOrrnnDemoTradeAuth({
+      kind: 'market-order',
+      symbol,
+      side,
+      volume: liveVolume,
+      origin: resolvedOrigin,
+    })) {
+      return;
+    }
+
+    if (blockInvestorTradeAction(t)) return;
+    if (!executionModeSupported || !isRequestExecutionMode) return;
+
+    if (!isLiveVolumeDraftValid) {
+      showModal({
+        visible: true,
+        type: 'error',
+        title: 'Invalid Volume',
+        message: 'Enter a valid trade volume within the symbol limits.',
+        side,
+      });
+      return;
+    }
+
+    const policyError = checkOrderPolicy(instrumentMeta, liveVolume, side, accountDetails);
+    if (policyError) {
+      showModal({ visible: true, type: 'error', title: 'Trading unavailable', message: policyError, side });
+      return;
+    }
+
+    const currentQuoteAvailability = resolveCurrentQuoteAvailability();
+    if (!currentQuoteAvailability.allowed) {
+      recordBlockedPriceAction('order_ticket_request_quote', currentQuoteAvailability);
+      showModal({
+        visible: true,
+        type: 'error',
+        title: 'Market Data Unavailable',
+        message: quoteActionBlockMessage(currentQuoteAvailability),
+        side,
+      });
+      return;
+    }
+
+    if (!accountDetails?.id || !accountDetails?.credentials?.accessToken) {
+      const feedback = createFrontendTradingError(
+        'Authentication Error',
+        'The app does not have a valid local trading session. Log in again before requesting a quote.',
+      );
+      showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side });
+      return;
+    }
+
+    const tradingLogin = resolveTradingLogin();
+    const provenance = captureActiveBrokerSessionProvenance();
+    if (!tradingLogin || !provenance || provenance.identity.accountLogin !== String(tradingLogin)) {
+      const feedback = createFrontendTradingError(
+        'Account Session Changed',
+        'The active trading account changed before this quote could be requested.',
+      );
+      showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side });
+      return;
+    }
+
+    try {
+      await requestQuoteFlow.requestSideQuote(side, {
+        volume: liveVolume,
+        sl: !newMarketOrderProtectionBackendLocked && slEnabled && slPrice > 0 ? slPrice : undefined,
+        tp: !newMarketOrderProtectionBackendLocked && tpEnabled && tpPrice > 0 ? tpPrice : undefined,
+      });
+    } catch (error: unknown) {
+      if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+      const feedback = classifyTradingError(error, { action: 'place-order' });
+      showModal({
+        visible: true,
+        type: 'error',
+        title: feedback.title,
+        message: feedback.message,
+        side,
+      });
+    }
+  };
+
+  const handleConfirmRequestQuote = async () => {
+    const activeQuote = requestQuoteFlow.quote;
+    if (!activeQuote) return;
+    const requestedSide = assertTradeSide(activeQuote.side);
+
+    if (requestOrrnnDemoTradeAuth({
+      kind: 'market-order',
+      symbol,
+      side: requestedSide,
+      volume: activeQuote.volume,
+      origin: resolvedOrigin,
+    })) {
+      return;
+    }
+
+    if (blockInvestorTradeAction(t)) return;
+
+    const tradingLogin = resolveTradingLogin();
+    const provenance = captureActiveBrokerSessionProvenance();
+    if (!tradingLogin || !provenance || provenance.identity.accountLogin !== String(tradingLogin)) {
+      const feedback = createFrontendTradingError(
+        'Account Session Changed',
+        'The active trading account changed before this quote could be confirmed.',
+      );
+      showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: requestedSide });
+      return;
+    }
+
+    try {
+      const confirmed = await requestQuoteFlow.confirmActiveQuote();
+      if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+
+      const displaySymbol = symbol.replace(/\//g, '');
+      const ticket = confirmed.position_ticket || confirmed.order_ticket;
+      showModal({
+        visible: true,
+        type: 'success',
+        executionConfirmed: true,
+        title: 'Order Executed',
+        message: `Successfully placed ${requestedSide.toUpperCase()} ${formatTradeVolume(confirmed.volume || activeQuote.volume, volumeBounds)} lot(s) on ${displaySymbol}`,
+        side: requestedSide,
+        symbol: displaySymbol,
+        volume: confirmed.volume || activeQuote.volume,
+        ...(ticket ? { ticket: String(ticket) } : {}),
+        ...(Number.isFinite(confirmed.fill_price) && confirmed.fill_price > 0
+          ? { price: confirmed.fill_price }
+          : {}),
+        executedAt: new Date().toLocaleTimeString(),
+      });
+
+      scheduleMarketOrderSummaryRefresh(queryClient, provenance.cacheNamespace);
+    } catch (error: unknown) {
+      if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+      const feedback = classifyTradingError(error, { action: 'place-order' });
+      showModal({
+        visible: true,
+        type: 'error',
+        title: feedback.title,
+        message: feedback.message,
+        side: requestedSide,
+      });
+    }
+  };
+
   // All volume changes go through one helper so typed values, stepper presses,
   // quick presets, and persisted preferences stay consistent.
   const updateVolume = useCallback(
@@ -1399,6 +1860,21 @@ function OrderTicketInteractiveContent() {
       setVolume(normalized);
       setVolumeInput(formatTradeVolume(normalized, volumeBounds));
       setTradeVolume(normalized);
+    },
+    [setTradeVolume, volumeBounds],
+  );
+
+  const handleVolumeDraftChange = useCallback(
+    (text: string) => {
+      const sanitized = sanitizeTradeVolumeDraft(text);
+      setVolumeInput(sanitized);
+      if (sanitized !== '' && sanitized !== '.' && isValidTradeVolume(sanitized, volumeBounds)) {
+        const parsed = Number(sanitized);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          setVolume(parsed);
+          setTradeVolume(parsed);
+        }
+      }
     },
     [setTradeVolume, volumeBounds],
   );
@@ -1571,7 +2047,24 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
-    const pendingPolicyError = checkOrderPolicy(instrumentMeta, volume, pendingSideValue, accountDetails);
+    const submittedPendingVolume = (() => {
+      if (typeof volumeInput !== 'string') {
+        return volume;
+      }
+      const draft = volumeInput.trim();
+      if (!draft || draft === '.' || (typeof isValidTradeVolume === 'function' && !isValidTradeVolume(draft, volumeBounds))) {
+        return Number.NaN;
+      }
+      const parsed = Number(draft);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : Number.NaN;
+    })();
+    if (!Number.isFinite(submittedPendingVolume) || submittedPendingVolume <= 0) {
+      const feedback = createFrontendTradingError('Invalid Volume', 'Enter a valid trade volume within the symbol limits.');
+      showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue });
+      return;
+    }
+
+    const pendingPolicyError = checkOrderPolicy(instrumentMeta, submittedPendingVolume, pendingSideValue, accountDetails);
     if (pendingPolicyError) {
       const feedback = createFrontendTradingError('Order Not Allowed', pendingPolicyError);
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue });
@@ -1627,7 +2120,7 @@ function OrderTicketInteractiveContent() {
         broker_id: brokerIdForOrder,
         symbol,
         side: pendingSideValue,
-        volume,
+        volume: submittedPendingVolume,
         digits: priceDecimals,
         tickSize: priceTickSize,
         time_in_force: pendingTimeInForce,
@@ -1636,7 +2129,7 @@ function OrderTicketInteractiveContent() {
         ...(isStopLimitOrderType && pendingStopLimitPrice > 0 ? { stopLimitPrice: pendingStopLimitPrice } : {}),
         ...(!pendingProtectionLockedAtSubmit && slEnabled && slPrice > 0 ? { price_sl: slPrice } : {}),
         ...(!pendingProtectionLockedAtSubmit && tpEnabled && tpPrice > 0 ? { price_tp: tpPrice } : {}),
-        comment: routeComment?.trim() || '',
+        comment: typeof routeComment === 'string' ? routeComment.trim().slice(0, 31) : '',
         type: orderType.toLowerCase().replace(/\s+/g, '_'),
         ...(supportsChartTradeFillPolicy(orderType) ? { execution_policy: fillPolicy } : {}),
       };
@@ -1646,7 +2139,7 @@ function OrderTicketInteractiveContent() {
       const request = ordersApi.placePendingOrder(payload);
       pendingReceiptId = nextReceiptIdRef.current++;
       orderTicketReceiptController.applyEvent({
-        queueId: pendingReceiptId, status: 'pending', side: pendingSideValue, symbol, volume,
+        queueId: pendingReceiptId, status: 'pending', side: pendingSideValue, symbol, volume: submittedPendingVolume,
       });
 
       setTradeActionLocked(true);
@@ -1674,7 +2167,7 @@ function OrderTicketInteractiveContent() {
           status: 'placed',
           feedback: {
             visible: true, type: 'success', executionConfirmed: false,
-            title: 'Pending Order Placed', side: pendingSideValue, symbol, volume,
+            title: 'Pending Order Placed', side: pendingSideValue, symbol, volume: submittedPendingVolume,
             ticket: String(pendingOrderEvidence.ticket),
           },
         });
@@ -1687,7 +2180,7 @@ function OrderTicketInteractiveContent() {
           message: 'The broker accepted the request without returning an order ticket. Verify it in Orders before acting on it.',
           side: pendingSideValue,
           symbol: symbol.replace(/\//g, ''),
-          volume,
+          volume: submittedPendingVolume,
         }, pendingReceiptId);
       }
 
@@ -1726,43 +2219,6 @@ function OrderTicketInteractiveContent() {
 
   const spread = Math.max(0, rawSpreadPoints);
 
-  // Live pending-order criteria validation shared across Android and iOS so the Place button
-  // highlights Blue (Buy pending) or Red (Sell pending) only when criteria match.
-  const androidPendingValidationError = useMemo(() => {
-    if (isMarketExecution) return null;
-    try {
-      const normalizedType = normalizePendingOrderType(orderType);
-      if (!normalizedType) return 'Invalid pending order type.';
-      return validatePendingOrder({
-        type: normalizedType,
-        price: pendingEntryPrice,
-        priceLimit: pendingStopLimitPrice,
-        sl: slEnabled && slPrice > 0 ? slPrice : null,
-        tp: tpEnabled && tpPrice > 0 ? tpPrice : null,
-        bid: BID,
-        ask: ASK,
-        digits: priceDecimals,
-        tickSize: priceTickSize,
-        stopsLevel: instrumentMeta?.stopsLevel,
-      });
-    } catch {
-      return 'Invalid pending order type.';
-    }
-  }, [
-    isMarketExecution,
-    orderType,
-    pendingEntryPrice,
-    pendingStopLimitPrice,
-    slEnabled,
-    slPrice,
-    tpEnabled,
-    tpPrice,
-    BID,
-    ASK,
-    priceDecimals,
-    priceTickSize,
-    instrumentMeta?.stopsLevel,
-  ]);
   const androidPendingCriteriaMatched =
     !isMarketExecution &&
     !pendingOrderPlacementBackendLocked &&
@@ -1798,7 +2254,7 @@ function OrderTicketInteractiveContent() {
           onSelectModifyPosition={embeddedHost?.onSelectModifyPosition}
           volumeInput={volumeInput}
           volumePlaceholder={formatTradeVolume(volume, volumeBounds)}
-          onVolumeInputChange={(text) => setVolumeInput(sanitizeTradeVolumeDraft(text))}
+          onVolumeInputChange={handleVolumeDraftChange}
           onVolumeInputCommit={commitVolumeInput}
           onVolumeDelta={(delta) => updateVolume(volume + delta)}
           protectionLocked={protectionBackendLocked}
@@ -1839,6 +2295,24 @@ function OrderTicketInteractiveContent() {
           graphHeight={executionGraphHeight}
           receiptAnchor={orderTicketReceiptAnchor}
           scrollPauseHandlers={iosScrollPauseHandlers}
+          executionMode={symbolExecutionMode}
+          executionModeLabel={executionModeLabel}
+          executionModeUnsupported={!executionModeSupported}
+          deviationInput={deviationInput}
+          deviationError={deviationError}
+          onDeviationInputChange={handleDeviationInputChange}
+          onDeviationDelta={handleDeviationDelta}
+          instantRestBridgeWarning={instantRestBridgeWarning}
+          requestQuoteState={{
+            phase: requestQuoteFlow.phase,
+            quote: requestQuoteFlow.quote,
+            remainingMs: requestQuoteFlow.remainingMs,
+            isExpired: requestQuoteFlow.isExpired,
+            busy: requestQuoteFlow.busy,
+          }}
+          onRequestQuote={(side) => { void handleRequestQuoteSide(side); }}
+          onConfirmRequestQuote={() => { void handleConfirmRequestQuote(); }}
+          onResetRequestQuote={requestQuoteFlow.resetQuote}
         />
       ) : (
       <>
@@ -1971,6 +2445,27 @@ function OrderTicketInteractiveContent() {
           })}
         </ScrollView>
 
+        <View style={styles.executionModeRow} testID="order-ticket-execution-mode-row">
+          <Text style={styles.rowLabel}>{t('Execution')}</Text>
+          <Text
+            style={[
+              styles.rowValueWhite,
+              !executionModeSupported && { color: SELL_C },
+            ]}
+          >
+            {t(executionModeLabel)}
+          </Text>
+        </View>
+        {!executionModeSupported ? (
+          <View style={styles.marketDataGuard} accessibilityRole="alert" testID="order-ticket-unsupported-execution-banner">
+            <Ionicons name="warning-outline" size={18} color={T.trading.sell.primary} />
+            <Text style={styles.marketDataGuardText}>
+              {t('This instrument execution mode is unsupported on this client.')}
+            </Text>
+          </View>
+        ) : null}
+        <View style={styles.hairline} />
+
 
         {/* Volume controls: typed lot input, plus/minus stepper, and quick presets. */}
         <View style={styles.volSection}>
@@ -1984,7 +2479,7 @@ function OrderTicketInteractiveContent() {
                 style={styles.volInput}
                 accessibilityLabel={t('Volume')}
                 value={volumeInput}
-                onChangeText={(text) => setVolumeInput(sanitizeTradeVolumeDraft(text))}
+                onChangeText={handleVolumeDraftChange}
                 onBlur={commitVolumeInput}
                 onSubmitEditing={commitVolumeInput}
                 keyboardType="decimal-pad"
@@ -2109,6 +2604,61 @@ function OrderTicketInteractiveContent() {
           </Text>
         ) : null}
 
+        {/* Instant Execution: slippage deviation control (points) + optional REST-only note. */}
+        {isInstantExecutionMode ? (
+          <>
+            <View style={styles.volSection} testID="order-ticket-deviation-section">
+              <Text style={styles.rowLabel}>{t('Deviation (pts)')}</Text>
+              <View style={styles.volStepper}>
+                <FastPressable
+                  style={styles.volBtn}
+                  onPress={() => handleDeviationDelta(-5)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Decrease Deviation')}
+                  latencyLabel="orderTicket.deviation.decrement"
+                  hitSlop={8}
+                >
+                  <Ionicons name="remove" size={18} color={T.textSub} />
+                </FastPressable>
+                <View style={styles.volCenter}>
+                  <TextInput
+                    style={styles.volInput}
+                    accessibilityLabel={t('Deviation (pts)')}
+                    value={deviationInput}
+                    onChangeText={handleDeviationInputChange}
+                    keyboardType="number-pad"
+                    returnKeyType="done"
+                    placeholder="0"
+                    placeholderTextColor={T.textMuted}
+                    testID="order-ticket-deviation-input"
+                  />
+                </View>
+                <FastPressable
+                  style={styles.volBtn}
+                  onPress={() => handleDeviationDelta(5)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Increase Deviation')}
+                  latencyLabel="orderTicket.deviation.increment"
+                  hitSlop={8}
+                >
+                  <Ionicons name="add" size={18} color={T.textSub} />
+                </FastPressable>
+              </View>
+            </View>
+            {deviationError ? (
+              <Text style={styles.sltpUnavailableText} accessibilityRole="alert">
+                {deviationError}
+              </Text>
+            ) : null}
+            {instantRestBridgeWarning ? (
+              <Text style={styles.sltpUnavailableText}>
+                {instantRestBridgeWarning}
+              </Text>
+            ) : null}
+            <View style={styles.hairline} />
+          </>
+        ) : null}
+
         {/* Fill policy: mirrors MT5's compact order-ticket row before the graph and respects symbol fill_flags. */}
         {supportsChartTradeFillPolicy(orderType) ? (
           <>
@@ -2195,8 +2745,109 @@ function OrderTicketInteractiveContent() {
           ) : null}
         </View>
 
-        {/* Execution buttons: market orders submit immediately; pending orders show trigger controls first. */}
-        {isMarketExecution ? (
+        {/* Execution buttons: request quote, market orders, or pending order controls. */}
+        {isMarketExecution && isRequestExecutionMode ? (
+          <View
+            style={styles.requestQuoteSection}
+            onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ actionsTop: nativeEvent.layout.y })}
+            testID="order-ticket-request-quote-section"
+          >
+            {(requestQuoteFlow.phase === 'quoted' || requestQuoteFlow.phase === 'confirming') && requestQuoteFlow.quote ? (
+              <>
+                <View style={styles.requestQuoteCard}>
+                  <View style={styles.requestQuoteRow}>
+                    <Text style={styles.requestQuoteTitle}>
+                      {requestQuoteFlow.quote.side.toUpperCase()} {formatTradeVolume(requestQuoteFlow.quote.volume, volumeBounds)} {t('Lots')}
+                    </Text>
+                    <Text style={[styles.requestQuoteCountdown, requestQuoteFlow.isExpired && { color: SELL_C }]}>
+                      {requestQuoteFlow.isExpired
+                        ? t('Quote expired')
+                        : `${(requestQuoteFlow.remainingMs / 1000).toFixed(1)}s`}
+                    </Text>
+                  </View>
+                  <Text style={styles.requestQuotePrices}>
+                    {t('Bid')} {formatBackendPrice(requestQuoteFlow.quote.bid ?? 0, '--', priceDecimals)} / {t('Ask')} {formatBackendPrice(requestQuoteFlow.quote.ask ?? 0, '--', priceDecimals)}
+                  </Text>
+                </View>
+                <View style={styles.requestQuoteBtnRow}>
+                  <FastPressable
+                    style={[styles.execBtn, { backgroundColor: mutedPlaceBg }]}
+                    onPress={requestQuoteFlow.resetQuote}
+                    disabled={requestQuoteFlow.busy}
+                    latencyLabel="orderTicket.requestQuote.reset"
+                    accessibilityRole="button"
+                    accessibilityLabel={t('New Quote')}
+                    testID="order-ticket-request-reset-button"
+                  >
+                    <Text style={styles.execCta}>{t('New Quote')}</Text>
+                  </FastPressable>
+                  <FastPressable
+                    style={[
+                      styles.execBtn,
+                      requestQuoteFlow.quote.side === 'buy' ? styles.execBuy : styles.execSell,
+                      (requestQuoteFlow.isExpired || requestQuoteFlow.busy) && styles.execBtnDisabled,
+                    ]}
+                    onPress={() => { void handleConfirmRequestQuote(); }}
+                    disabled={requestQuoteFlow.isExpired || requestQuoteFlow.busy}
+                    latencyLabel="orderTicket.requestQuote.confirm"
+                    accessibilityRole="button"
+                    accessibilityLabel={requestQuoteFlow.quote.side === 'buy' ? t('Confirm Buy') : t('Confirm Sell')}
+                    testID="order-ticket-request-confirm-button"
+                  >
+                    {requestQuoteFlow.phase === 'confirming' ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.execCta}>
+                        {requestQuoteFlow.quote.side === 'buy' ? t('CONFIRM BUY') : t('CONFIRM SELL')}
+                      </Text>
+                    )}
+                  </FastPressable>
+                </View>
+              </>
+            ) : (
+              <View style={styles.requestQuoteBtnRow}>
+                <FastPressable
+                  style={[
+                    styles.execBtn,
+                    styles.execSell,
+                    (tradeActionUnavailable || requestQuoteFlow.busy) && styles.execBtnDisabled,
+                  ]}
+                  onPress={() => { void handleRequestQuoteSide(TRADE_SIDE.sell); }}
+                  disabled={isSideActionDisabled(TRADE_SIDE.sell) || requestQuoteFlow.busy}
+                  latencyLabel="orderTicket.requestQuote.sell"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Request Sell Quote')}
+                  testID="order-ticket-request-sell-button"
+                >
+                  {requestQuoteFlow.phase === 'requesting' ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.execCta}>{t('REQUEST SELL QUOTE')}</Text>
+                  )}
+                </FastPressable>
+                <FastPressable
+                  style={[
+                    styles.execBtn,
+                    styles.execBuy,
+                    (tradeActionUnavailable || requestQuoteFlow.busy) && styles.execBtnDisabled,
+                  ]}
+                  onPress={() => { void handleRequestQuoteSide(TRADE_SIDE.buy); }}
+                  disabled={isSideActionDisabled(TRADE_SIDE.buy) || requestQuoteFlow.busy}
+                  latencyLabel="orderTicket.requestQuote.buy"
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Request Buy Quote')}
+                  testID="order-ticket-request-buy-button"
+                >
+                  {requestQuoteFlow.phase === 'requesting' ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.execCta}>{t('REQUEST BUY QUOTE')}</Text>
+                  )}
+                </FastPressable>
+              </View>
+            )}
+          </View>
+        ) : isMarketExecution ? (
           <View
             style={styles.execRow}
             onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({ actionsTop: nativeEvent.layout.y })}
@@ -2324,6 +2975,17 @@ function OrderTicketInteractiveContent() {
         state={modalState}
         onClose={handleModalClose}
         isDark={isDark}
+      />
+
+      {/* Instant Execution requote confirmation modal. */}
+      <RequotePromptModal
+        state={requotePrompt}
+        priceDecimals={priceDecimals}
+        T={T}
+        isDark={isDark}
+        t={t}
+        onAccept={handleAcceptRequote}
+        onDecline={handleDeclineRequote}
       />
 
       {/* Isolated searchable symbol picker opened by the top-right "$" button. */}
@@ -2505,6 +3167,54 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     marketDataGuardText: { flex: 1, color: SUB, fontSize: FONT_SIZE.sm, lineHeight: 17 },
 
     // Primary SELL / BUY and Place Pending Order buttons, tick graph wrapper, and pending summary card.
+    executionModeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 8,
+      gap: 8,
+    },
+    requestQuoteSection: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      gap: 8,
+    },
+    requestQuoteCard: {
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: T.border,
+      backgroundColor: SURFACE,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 4,
+    },
+    requestQuoteRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    requestQuoteTitle: {
+      color: WHITE,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
+    requestQuoteCountdown: {
+      color: SUB,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+    },
+    requestQuotePrices: {
+      color: SUB,
+      fontSize: FONT_SIZE.sm,
+      fontVariant: ['tabular-nums'],
+    },
+    requestQuoteBtnRow: {
+      flexDirection: 'row',
+      direction: 'ltr',
+      gap: 8,
+    },
     execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
     execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: Platform.OS === 'ios' ? 0 : 0.3, shadowRadius: Platform.OS === 'ios' ? 0 : 8, elevation: 6 },
     execButtonContent: { alignItems: 'center' },

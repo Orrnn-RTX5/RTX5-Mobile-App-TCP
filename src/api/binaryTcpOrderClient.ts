@@ -82,8 +82,13 @@ export const BIN_FLAG_HAS_EXPIRATION = 0x0080;
 export const BIN_FLAG_HAS_EXTRAS = 0x0400;
 
 // Optional TLV extras tags appended after JWT token when BIN_FLAG_HAS_EXTRAS is set
+export const BIN_EXTRA_TAG_PRICE_DEVIATION = 0x13;
 export const BIN_EXTRA_TAG_FILL_POLICY = 0x18;
 export const BIN_EXTRA_TAG_TIME_TYPE = 0x19;
+export const BIN_RESP_TAG_RETCODE = 0x20;
+export const BIN_RESP_TAG_QUOTED_REQ_ID = 0x21;
+export const BIN_RESP_TAG_DEALER_BID = 0x22;
+export const BIN_RESP_TAG_DEALER_ASK = 0x23;
 
 // High-level input structure for encoding a 0x38 fast-lane order request
 export interface BinaryOrderFastRequestInput {
@@ -98,9 +103,12 @@ export interface BinaryOrderFastRequestInput {
   stopLimitPrice?: number | string;
   sl?: number | string | null;
   tp?: number | string | null;
+  hasExpiration?: boolean;
   expiration?: number | null;
   symbol?: string;
   clientOrderId?: string;
+  deviation?: number;
+  priceDeviation?: number;
   fillPolicyCode?: number;
   timeType?: number;
 }
@@ -124,6 +132,10 @@ export interface BinaryOrderFastResponseDecoded {
   clientOrderId: string;
   errorCode: string;
   message: string;
+  retcode?: number;
+  quotedReqId?: number;
+  dealerBid?: number;
+  dealerAsk?: number;
 }
 
 // Writes a zero-padded fixed-width ASCII string into `buf` at `[offset..offset+maxLen)`
@@ -235,6 +247,14 @@ const decodeUtf8 = (bytes: Uint8Array): string => {
   return out;
 };
 
+const resolveBinaryPriceDeviation = (req: BinaryOrderFastRequestInput): number | undefined => {
+  const raw = req.priceDeviation ?? req.deviation;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
+    return undefined;
+  }
+  return Math.min(10_000, Math.trunc(raw));
+};
+
 // Writes the 128-byte little-endian 0x38 header into `buf` starting at `headerOffset`.
 const writeBinaryOrderReqHeader = (
   buf: Uint8Array,
@@ -249,12 +269,18 @@ const writeBinaryOrderReqHeader = (
   const stopLimitNum = toFloat64(req.stopLimitPrice);
   const expNum = toBigInt64(req.expiration ?? 0);
 
+  const hasPriceDeviation = resolveBinaryPriceDeviation(req) !== undefined;
+  const hasFillPolicy = req.fillPolicyCode !== undefined && req.fillPolicyCode > 0 && req.fillPolicyCode <= 4;
+  const hasTimeType = req.timeType !== undefined && req.timeType >= 0 && req.timeType <= 3;
+
   if (slNum > 0) flags |= BIN_FLAG_HAS_SL;
   if (tpNum > 0) flags |= BIN_FLAG_HAS_TP;
   if (priceNum > 0) flags |= BIN_FLAG_HAS_PRICE;
   if (stopLimitNum > 0) flags |= BIN_FLAG_HAS_STOP_LIMIT;
-  if (expNum > 0n) flags |= BIN_FLAG_HAS_EXPIRATION;
-  if ((req.fillPolicyCode !== undefined && req.fillPolicyCode > 0) || (req.timeType !== undefined && req.timeType > 0)) {
+  if (req.hasExpiration === true || (req.hasExpiration !== false && expNum > 0n)) {
+    flags |= BIN_FLAG_HAS_EXPIRATION;
+  }
+  if (hasPriceDeviation || hasFillPolicy || hasTimeType) {
     flags |= BIN_FLAG_HAS_EXTRAS;
   }
 
@@ -280,10 +306,16 @@ const writeBinaryOrderReqHeader = (
 
 export function buildBinaryOrderExtrasTrailer(req: BinaryOrderFastRequestInput): Uint8Array {
   const entries: number[] = [];
+  const priceDeviation = resolveBinaryPriceDeviation(req);
+  if (priceDeviation !== undefined) {
+    const devBytes = new Uint8Array(8);
+    new DataView(devBytes.buffer).setBigUint64(0, BigInt(priceDeviation), true);
+    entries.push(BIN_EXTRA_TAG_PRICE_DEVIATION, 8, ...devBytes);
+  }
   if (req.fillPolicyCode !== undefined && req.fillPolicyCode > 0 && req.fillPolicyCode <= 4) {
     entries.push(BIN_EXTRA_TAG_FILL_POLICY, 1, req.fillPolicyCode & 0xff);
   }
-  if (req.timeType !== undefined && req.timeType > 0 && req.timeType <= 3) {
+  if (req.timeType !== undefined && req.timeType >= 0 && req.timeType <= 3) {
     entries.push(BIN_EXTRA_TAG_TIME_TYPE, 1, req.timeType & 0xff);
   }
   if (entries.length === 0) {
@@ -363,9 +395,14 @@ export function decodeBinaryOrderFastResp(
   const symbol = readAsciiFixed(u8, 80, 16);
   const clientOrderId = readAsciiFixed(u8, 96, 40);
 
-  // Unpack optional length-prefixed errorCode and message trailers after byte 136
+  // Unpack optional length-prefixed errorCode and message trailers after byte 136,
+  // followed by optional response TLV tags (e.g. 0x20 retcode).
   let errorCode = '';
   let message = '';
+  let retcode: number | undefined;
+  let quotedReqId: number | undefined;
+  let dealerBid: number | undefined;
+  let dealerAsk: number | undefined;
   if (u8.byteLength >= BINARY_ORDER_RESP_HEADER_SIZE + 2) {
     const errCodeLen = dv.getUint16(136, true);
     let offset = 138;
@@ -381,7 +418,31 @@ export function decodeBinaryOrderFastResp(
       offset += 2;
       if (msgLen > 0 && offset + msgLen <= u8.byteLength) {
         message = decodeUtf8(u8.subarray(offset, offset + msgLen));
+        offset += msgLen;
+      } else if (msgLen > 0) {
+        offset = u8.byteLength;
       }
+    }
+
+    while (offset + 2 <= u8.byteLength) {
+      const tag = u8[offset];
+      const valLen = u8[offset + 1];
+      offset += 2;
+      if (offset + valLen > u8.byteLength) {
+        break;
+      }
+      if (tag === BIN_RESP_TAG_RETCODE && valLen === 4) {
+        retcode = dv.getUint32(offset, true);
+      } else if (tag === BIN_RESP_TAG_QUOTED_REQ_ID && valLen === 8) {
+        quotedReqId = Number(dv.getBigUint64(offset, true));
+      } else if (tag === BIN_RESP_TAG_DEALER_BID && valLen === 8) {
+        const val = dv.getFloat64(offset, true);
+        if (Number.isFinite(val) && val > 0) dealerBid = val;
+      } else if (tag === BIN_RESP_TAG_DEALER_ASK && valLen === 8) {
+        const val = dv.getFloat64(offset, true);
+        if (Number.isFinite(val) && val > 0) dealerAsk = val;
+      }
+      offset += valLen;
     }
   }
 
@@ -403,6 +464,10 @@ export function decodeBinaryOrderFastResp(
     clientOrderId,
     errorCode,
     message,
+    ...(retcode !== undefined ? { retcode } : {}),
+    ...(quotedReqId !== undefined ? { quotedReqId } : {}),
+    ...(dealerBid !== undefined ? { dealerBid } : {}),
+    ...(dealerAsk !== undefined ? { dealerAsk } : {}),
   };
 }
 
@@ -999,6 +1064,10 @@ export function buildBinaryOrderResponseBody(
       error: resp.errorCode || 'ORDER_REJECTED',
       code: resp.errorCode || 'ORDER_REJECTED',
       message: resp.message || resp.errorCode || 'Order rejected by trading server.',
+      ...(resp.retcode !== undefined ? { retcode: resp.retcode } : {}),
+      ...(resp.quotedReqId !== undefined ? { quoted_req_id: resp.quotedReqId } : {}),
+      ...(resp.dealerBid !== undefined ? { dealer_bid: resp.dealerBid, bid: resp.dealerBid } : {}),
+      ...(resp.dealerAsk !== undefined ? { dealer_ask: resp.dealerAsk, ask: resp.dealerAsk } : {}),
     };
   }
 
@@ -1009,6 +1078,7 @@ export function buildBinaryOrderResponseBody(
       client_order_id: resp.clientOrderId || input.clientOrderId || '',
       order_ticket: resp.orderTicket || 0,
       ticket: resp.positionTicket || resp.orderTicket || Number(input.ticket) || 0,
+      ...(resp.retcode !== undefined ? { retcode: resp.retcode } : {}),
     };
   }
 

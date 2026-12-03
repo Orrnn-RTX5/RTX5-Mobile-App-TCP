@@ -42,6 +42,9 @@ import { createChartTradeSheetPortalController } from './chartTradeSheetPortalCo
 // Presentation helper functions used by `TradeFeedbackModal`.
 import * as feedbackPresentation from '../components/tradeFeedbackPresentation';
 
+// Shared typography tokens imported by `TradeFeedbackModal`.
+import * as typography from '../theme/typography';
+
 // Transpiles the TSX file at `path` into CommonJS and runs it inside an isolated VM with mocked `dependencies`.
 function loadComponent(path: string, dependencies: Record<string, unknown>) {
   // Object that collects the transpiled module's `exports`.
@@ -104,6 +107,7 @@ test('feedback releases the global host on blur even while the chart trade sheet
   // Load `ChartTradeFeedbackPortal` from `ChartTradeSheetPortal.tsx` with our mocked React and navigation hooks.
   const { ChartTradeFeedbackPortal } = loadComponent('src/ui/navigation/ChartTradeSheetPortal.tsx', {
     react, 'react-native': { StyleSheet: { create: (styles: unknown) => styles }, View: 'View' },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@react-navigation/native': { useIsFocused: () => focused },
     './chartTradeSheetPortalController': { createChartTradeSheetPortalController },
   });
@@ -161,6 +165,7 @@ test('Trade Failed backdrop, close icon and Dismiss invoke only the close callba
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     './FastPressable': { FastPressable: 'Pressable' },
     '../theme/glass': { GDark: palette, GLight: palette },
+    '../theme/typography': typography,
     './tradeFeedbackPresentation': feedbackPresentation,
   });
 

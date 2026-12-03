@@ -99,7 +99,10 @@ test('QuotesScreen keeps freshness safety while showing percentage change beside
 
   assert.match(source, /resolveQuoteRowFreshness\(/);
   assert.match(source, /getQuoteRowFreshnessRefreshDelayMs\(/);
-  assert.match(source, /setTimeout\(\(\) => setFreshnessEvaluationNow\(Date\.now\(\)\), refreshDelayMs\)/);
+  assert.match(
+    source,
+    /setTimeout\(\(\) => \{[\s\S]*?setFreshnessEvaluationNow\(Date\.now\(\)\);[\s\S]*?\}, refreshDelayMs\)/,
+  );
   assert.match(source, /const hasDelayedPrice = !noData && rowFreshness\.status !== 'live'/);
   assert.match(source, /const showBidCaret = !noData && !hasDelayedPrice/);
   assert.match(source, /\{!isSimpleMode \? \(/);

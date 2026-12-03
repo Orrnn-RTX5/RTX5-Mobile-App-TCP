@@ -119,6 +119,7 @@ test('a timeframe-only clear keeps price lines and the live price, and drops bar
   // Positions, orders and the live Bid line are never touched here.
   assert.doesNotMatch(body, /lastLivePrice|lastBidPrice|lastAskPrice|clearMarketPriceLineRefs\(|clearOverlayPriceLines\(|marketPriceLinesVisible/);
   const run = new Function('state', `
+    var volumeSeries = null;
     var frozenCandleCountdownRemainingSeconds = 42;
     var pendingHorizontalOverlayApply = true;
     var pendingVerticalOverlayApply = true;

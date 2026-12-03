@@ -18,6 +18,8 @@ import * as bulk from './pendingBulkCancel';
 import type { PendingOrderReadModel } from '../../api/orders/pendingOrders';
 import { classifyTradingError, createTradingApiError } from '../../api/tradingErrors';
 import { safeRouterBack } from '../../utils/navigation';
+import * as uiTheme from '../../ui/theme';
+import * as uiTypography from '../../ui/theme/typography';
 
 type Element = { type: unknown; props: Record<string, any>; children: unknown[] };
 
@@ -91,7 +93,8 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     '../../utils/actionLatency': { runImmediateAction: (_label: string, action: () => void) => action() },
     '../../hooks/useInvestorReadOnlySession': { useInvestorReadOnlySession: () => readOnly, blockInvestorTradeAction: () => readOnly, isActiveSessionInvestorReadOnly: () => readOnly },
     '../../ui/components/FastPressable': { FastPressable: 'Button' }, '../../ui/components/Screen': { Screen: 'Screen' },
-    '../../ui/theme': { spacing: { md: 16 } },
+    '../../ui/theme': uiTheme,
+    '../../ui/theme/typography': uiTypography,
     '../../ui/theme/useTheme': { useTheme: () => ({ text: '#fff', down: '#f00', border: '#333' }) },
     '../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
     '../../utils/navigation': { safeRouterBack }, './pendingBulkCancel': bulk,

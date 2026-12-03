@@ -317,15 +317,16 @@ test('close paths accept only positive broker ticket values', () => {
 });
 
 // Checks the form of a newly generated unique id.
-// KNOWN ISSUE: this test fails at the moment; see the note at the top of the file.
-test('generated close ids use close-<ticket>-<uuid> and match the server pattern', () => {
+test('generated close ids use cls-<ticketTail>-<hex> and match the server pattern', () => {
   // Check both a normal numeric ticket and a 64-bit string ticket.
   for (const ticket of [2002, '9223372036854775807']) {
     // Build a request WITHOUT a fixed id, so that a new id is generated.
     const descriptor = buildClosePositionRequestDescriptor(ticket, buildFullClosePositionRequestPayload());
+    const ticketTail = String(ticket).slice(-8);
 
-    // The expected form: close-<ticket>-<a version 4 UUID>.
-    assert.match(descriptor.clientOrderId, new RegExp(`^close-${ticket}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`));
+    // The expected form: cls-<last 8 digits of ticket>-<24 hex chars> (<= 40 bytes for binary TCP slot).
+    assert.match(descriptor.clientOrderId, new RegExp(`^cls-${ticketTail}-[0-9a-f]{24}$`));
+    assert.ok(descriptor.clientOrderId.length <= 40);
 
     // The id must also pass the server's own pattern.
     assert.match(descriptor.clientOrderId, CLIENT_ORDER_ID_PATTERN);

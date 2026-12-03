@@ -29,25 +29,25 @@ import assert from 'node:assert/strict';
 // Synchronous file reader used to inspect root `package.json` and `START.bat`.
 import { readFileSync } from 'node:fs';
 
-// Path utilities for locating the parent repository root (`../../..`).
+// Path utilities for locating the mobile repository root (`../..`).
 import path from 'node:path';
 
 // Node's built-in test runner.
 import test from 'node:test';
 
-// Resolve the outer workspace root directory above `rtx5-app`.
-const repositoryRoot = path.resolve(__dirname, '../../..');
+// Resolve the mobile repository root directory (`RTX5-Mobile-App-TCP`).
+const repositoryRoot = path.resolve(__dirname, '../..');
 
-// TEST 1: Root `package.json` scripts forward into `rtx5-app/scripts/android/start-dev-client-usb.js` with `--go`.
+// TEST 1: Root `package.json` scripts forward into `scripts/android/start-dev-client-usb.js` with `--go`.
 test('repository npm entry points start the actual mobile project with Expo Go', () => {
-  // Parse the `scripts` block from the outer repository's `package.json`.
+  // Parse the `scripts` block from `package.json`.
   const { scripts } = JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'));
 
   // `npm start` launches Expo Go in tunnel mode.
-  assert.equal(scripts.start, 'node ./rtx5-app/scripts/android/start-dev-client-usb.js --go --tunnel');
+  assert.equal(scripts.start, 'node ./scripts/android/start-dev-client-usb.js --go --tunnel');
 
-  // `npm run android` launches Expo Go and opens the connected Android device.
-  assert.match(scripts.android, /rtx5-app\/scripts\/android\/start-dev-client-usb\.js --go --android/);
+  // `npm run android` launches the native Android runner.
+  assert.match(scripts.android, /scripts\/android\/run-android\.js$/);
 
   // `npm run start:lan` launches Expo Go on the local Wi-Fi network.
   assert.match(scripts['start:lan'], /--go --lan$/);
@@ -56,21 +56,17 @@ test('repository npm entry points start the actual mobile project with Expo Go',
   assert.match(scripts['open:android'], /--go --reuse-only/);
 });
 
-// TEST 2: `START.bat` launches `start-dev-client-usb.js --go` relative to `%~dp0rtx5-app` without hardcoded user paths.
+// TEST 2: `start-dev-client-usb.js` supports Expo Go over Wi-Fi/tunnel without forcing an attached Android device.
 test('Windows launcher supports Wi-Fi without forcing an attached Android device', () => {
-  // Read the Windows batch launcher file from the outer repository root.
-  const batch = readFileSync(path.join(repositoryRoot, 'START.bat'), 'utf8');
+  const launcher = readFileSync(path.join(repositoryRoot, 'scripts/android/start-dev-client-usb.js'), 'utf8');
 
-  // Must change working directory to the `rtx5-app` folder relative to the `.bat` file location.
-  assert.ok(batch.includes('cd /d "%~dp0rtx5-app"'));
+  // Expo Go startup must not fail on missing Android SDK/Java when launching over Wi-Fi or tunnel.
+  assert.ok(launcher.includes('if (!startOptions.useExpoGo && state.issues.length)'));
 
-  // Must forward custom CLI arguments (`%*`) to `start-dev-client-usb.js --go`.
-  assert.ok(batch.includes('node scripts\\android\\start-dev-client-usb.js --go %*'));
+  // Only localhost mode forces `--android`; Wi-Fi (`--lan`) and tunnel do not require an attached USB device.
+  assert.ok(launcher.includes("if (connection.hostType === 'localhost' && (reverseSucceeded || usbDeviceAvailable) && !expoArgs.includes('--android'))"));
 
-  // Must default to `--go --tunnel` when invoked without custom arguments.
-  assert.ok(batch.includes('node scripts\\android\\start-dev-client-usb.js --go --tunnel'));
-
-  // Must not call raw `expo start` directly or contain machine-specific `C:\Users` paths.
-  assert.doesNotMatch(batch, /expo start|c:\\Users/i);
+  // Must not contain machine-specific `C:\Users` paths.
+  assert.doesNotMatch(launcher, /c:\\Users/i);
 });
 

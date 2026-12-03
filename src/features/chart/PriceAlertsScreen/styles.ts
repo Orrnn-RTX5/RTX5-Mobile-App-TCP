@@ -2,12 +2,11 @@
 // FILE: styles.ts
 //
 // Styles for the Price Alerts screen and its alert rows. They depend on the theme and dark mode,
-// so a function builds them. Groups in order: screen and top bar, section titles, cards, form
-// fields, the Above/Below buttons, form error, the "Set Alert" button, row separators, alert rows,
-// the "Triggered" badge, and the empty-state box.
+// so a function builds them. Groups in order: screen and top bar, banners, section titles, cards,
+// form fields, segmented pills, form error, the "Set Alert" button, filter tabs & summary, row
+// separators, alert rows, status badges, and the empty-state box.
 // =============================================================================
 
-// StyleSheet builds the style objects; the theme type gives the color names.
 import { StyleSheet } from 'react-native';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
@@ -16,8 +15,6 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
  * Builds the styles for the given theme colors and dark mode.
  */
 export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
-  // Shared colors: screen, card, raised background, border, divider, section text and badge
-  // background. Dark mode uses theme colors; light mode uses fixed light colors.
   const screenBg = T.bg;
   const cardBg = isDark ? T.glass2 : '#FFFFFF';
   const raisedBg = isDark ? T.glass1 : '#F8FAFC';
@@ -27,11 +24,9 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
   const triggeredBadgeBg = isDark ? raisedBg : '#F1F5F9';
 
   return StyleSheet.create({
-    // The whole screen, and a helper that fills the remaining space.
     screen: { flex: 1, backgroundColor: screenBg },
     flex1: { flex: 1 },
 
-    // Top bar: a 48-point row with a thin line under it.
     header: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -42,14 +37,45 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: screenBg,
     },
 
-    // Back button area and the centered title.
     headerBtn: { width: 40, height: 48, alignItems: 'center', justifyContent: 'center' },
     headerTitle: { flex: 1, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', letterSpacing: 0.2 },
 
-    // Small space at the top of the scrolling content.
     scrollContent: { paddingTop: 8 },
 
-    // Section title row ("NEW ALERT", "MY ALERTS") with its icon, and the small bold title text.
+    /* Banners */
+    alertBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginHorizontal: 16,
+      marginTop: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderRadius: 12,
+      borderWidth: 1,
+      backgroundColor: isDark ? 'rgba(245,158,11,0.14)' : 'rgba(245,158,11,0.10)',
+      borderColor: isDark ? 'rgba(245,158,11,0.45)' : 'rgba(217,119,6,0.35)',
+    },
+    alertBannerBody: { flex: 1, gap: 2 },
+    alertBannerTitle: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.semibold },
+    alertBannerText: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular },
+    alertBannerDismiss: { padding: 4 },
+
+    readOnlyBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginHorizontal: 16,
+      marginTop: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: border,
+      backgroundColor: raisedBg,
+    },
+    readOnlyBannerText: { flex: 1, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
+
     sectionHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -66,7 +92,6 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       color: sectionText,
     },
 
-    // Rounded card with a border, used for the form and the alert list.
     card: {
       backgroundColor: cardBg,
       borderRadius: 14,
@@ -76,7 +101,6 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       overflow: 'hidden',
     },
 
-    // One form row: label on the left, field on the right.
     /* Form fields */
     fieldRow: {
       flexDirection: 'row',
@@ -85,9 +109,15 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingVertical: 13,
       paddingHorizontal: 16,
       minHeight: 52,
+      gap: 10,
     },
 
-    // Field label, and the field text aligned right with even-width digits.
+    fieldColumnRow: {
+      paddingVertical: 12,
+      paddingHorizontal: 16,
+      gap: 8,
+    },
+
     fieldLabel: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium, minWidth: 80 },
     fieldInput: {
       flex: 1,
@@ -97,10 +127,17 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       fontVariant: ['tabular-nums'],
     },
 
-    // The Above / Below buttons and their text.
-    conditionToggle: { flexDirection: 'row', gap: 8 },
+    fieldInputSmall: {
+      flex: 1,
+      textAlign: 'right',
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+    },
+
+    conditionToggle: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', flex: 1 },
     conditionPill: {
-      paddingHorizontal: 14,
+      paddingHorizontal: 12,
       paddingVertical: 6,
       borderRadius: 8,
       borderWidth: 1,
@@ -110,7 +147,27 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
 
     conditionPillText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
 
-    // Form error row and its text.
+    pillWrapRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+
+    compactPill: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: divider,
+      backgroundColor: isDark ? raisedBg : '#F8FAFC',
+    },
+
+    compactPillText: {
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+    },
+
     errorRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -119,9 +176,8 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       paddingBottom: 10,
     },
 
-    errorText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular },
+    errorText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, flex: 1 },
 
-    // The "Set Alert" button (also used for Retry) and its white text.
     createBtn: {
       margin: 12,
       borderRadius: 10,
@@ -132,10 +188,46 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
 
     createBtnText: { color: '#FFFFFF', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.3 },
 
-    // Thin line between rows, starting a little in from the left.
     separator: { height: StyleSheet.hairlineWidth, backgroundColor: divider, marginLeft: 16 },
 
-    // One alert row: icon, details and trash button side by side.
+    /* Filter tabs & summary bar */
+    filterBar: {
+      marginHorizontal: 16,
+      marginBottom: 8,
+      gap: 6,
+    },
+    filterTabs: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    filterTab: {
+      flex: 1,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: border,
+      backgroundColor: cardBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    filterTabText: {
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.uiSemibold,
+      fontVariant: ['tabular-nums'],
+    },
+    summaryRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 12,
+      paddingHorizontal: 4,
+    },
+    summaryText: {
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+    },
+
     /* Alert list rows */
     alertRow: {
       flexDirection: 'row',
@@ -145,7 +237,6 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       gap: 12,
     },
 
-    // The rounded direction icon box.
     alertIcon: {
       width: 38,
       height: 38,
@@ -155,16 +246,30 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       flexShrink: 0,
     },
 
-    // Text part of a row: symbol line, condition, note, time and the trash button padding.
-    alertBody: { flex: 1, gap: 2 },
-    alertTopRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    alertBody: { flex: 1, gap: 3 },
+    alertTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
     alertSymbol: { fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.3 },
     alertCondition: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
     alertMessage: { fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular },
+    alertMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
+    alertMetaChip: {
+      backgroundColor: raisedBg,
+      borderRadius: 4,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: divider,
+    },
+    alertMetaChipText: {
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+    },
     alertTime: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'], marginTop: 2 },
+    rowActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    actionIconBtn: { padding: 6 },
     deleteBtn: { padding: 6 },
 
-    // The small "Triggered" badge and its upper-case text.
     triggeredBadge: {
       backgroundColor: triggeredBadgeBg,
       borderRadius: 4,
@@ -180,7 +285,6 @@ export function makePriceAlertsStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: 0.5,
     },
 
-    // Box shown when there are no alerts or an error, and its texts.
     /* Empty state */
     emptyCard: {
       marginHorizontal: 16,

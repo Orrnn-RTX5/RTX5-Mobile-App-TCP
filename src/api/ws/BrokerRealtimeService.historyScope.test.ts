@@ -591,3 +591,163 @@ test('a close that lands while an entry refresh is in flight gets its own full r
   assert.deepEqual(realtime.takeHistoryRoots(), ENTRY_DEAL_ROOTS);
   realtime.assertNoErrors();
 });
+
+test('position_opened and position_modified reconcile positions via REST even without terminal fields', async () => {
+  const timeouts: Array<() => void> = [];
+  let refreshCount = 0;
+  const sockets: Array<{
+    readyState: number;
+    onopen: (() => void) | null;
+    onmessage: ((event: { data: string }) => void) | null;
+    onclose: (() => void) | null;
+    onerror: (() => void) | null;
+    sent: string[];
+    close: () => void;
+  }> = [];
+  class FakeWebSocket {
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSING = 2;
+    static readonly CLOSED = 3;
+    readyState = FakeWebSocket.CONNECTING;
+    readonly sent: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor() { sockets.push(this); }
+    send(msg: string) { this.sent.push(msg); }
+    close() { this.readyState = FakeWebSocket.CLOSED; }
+  }
+  const session = {
+    brokerId: 'broker-a',
+    accountLogin: LOGIN,
+    apiBase: 'https://broker-a.example/api/v2',
+    tradeWsBase: 'wss://broker-a.example/ws/v2',
+    cacheNamespace: NAMESPACE,
+    sessionEpoch: 1,
+  };
+  const ownerStamp = {
+    brokerId: session.brokerId,
+    accountLogin: session.accountLogin,
+    apiBase: session.apiBase,
+    cacheNamespace: session.cacheNamespace,
+    sessionEpoch: session.sessionEpoch,
+    credentialGeneration: 1,
+    credentialIdentity: 'credential-1',
+  };
+  const positionsState = {
+    positions: [{ id: '5201234', volume: 0.01, side: 'buy' as const, sl: 0, tp: 0 }],
+    applyPositionsSnapshot() {},
+    upsertPosition() {},
+    finishOptimisticClose() {},
+    refreshPositions: async () => { refreshCount += 1; },
+  };
+  const modules: Record<string, unknown> = {
+    '../brokerApi': { brokerApi: { getWebSocketUrl: async () => `${session.tradeWsBase}?token=access-1` } },
+    './pendingOrderEvents': pendingOrderEvents,
+    '../orders/pendingOrders': { normalizePendingOrderDto: (row: unknown) => row },
+    '../../state/pendingOrdersState': {
+      removePendingOrder() {},
+      upsertPendingOrder() {},
+      usePendingOrdersState: { getState: () => ({ cacheNamespace: NAMESPACE, orders: [] }) },
+    },
+    '../../state/pendingOrderNotifications': { notifyPendingOrder() {} },
+    'react-native': { AppState: { currentState: 'active' }, Platform: { OS: 'ios' } },
+    './feedWebSocket': { createFeedWebSocket: () => new FakeWebSocket() },
+    '../../state/liveAccountState': {
+      useLiveAccountState: { getState: () => ({ applyMetricsSnapshot() {}, updateMetrics() {} }) },
+    },
+    '../../state/positionsState': { usePositionsState: { getState: () => positionsState } },
+    '../../state/providers/AppProviders': {
+      appQueryClient: { invalidateQueries: () => Promise.resolve() },
+    },
+    '../../state/activeBrokerSession': {
+      captureActiveBrokerSession: () => ({
+        session,
+        credentials: { accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: '2099-01-01T00:00:00.000Z' },
+      }),
+      captureActiveBrokerSessionOwnerStamp: () => ownerStamp,
+      getActiveBrokerSessionIdentity: (active: typeof session) => ({
+        brokerId: active.brokerId,
+        accountLogin: active.accountLogin,
+        sessionEpoch: active.sessionEpoch,
+      }),
+      isActiveBrokerSessionCurrent: () => true,
+      isActiveBrokerSessionOwnerStampCurrent: () => true,
+      subscribeActiveBrokerSession: () => () => {},
+    },
+    './socketClosePolicy': socketClosePolicy,
+    './socketPayloadIdentity': socketPayloadIdentity,
+    './reconnectBackoff': reconnectBackoff,
+    '../../utils/securityRedaction': { redactDiagnosticValue: (v: unknown) => v },
+    '../../query/authenticatedQueryScope': { invalidateSessionQueryRoots: async () => {} },
+    './realtimePositionPolicy': realtimePositionPolicy,
+    './accountSocket.helpers': accountSocketHelpers,
+    '../../features/trade/modifyPositionCoordinator': {
+      notifyModifyPositionSocketHint() {},
+      notifyModifyPositionSocketSubscription() {},
+    },
+    '../../state/positionsMutationBarrier': { hasProtectedPositionsMutation: () => false },
+    '../../state/positionsState.helpers': positionsStateHelpers,
+    '../../state/terminalJournalState': {
+      recordProtectionTriggeredJournalEvent() {},
+      recordTerminalExecutionEvent: () => false,
+    },
+    '../orders/orderCommands': { notifyOrderCommandRealtimeEvent: () => false },
+    './binaryTradeEvents': binaryTradeEvents,
+    './protectionTriggeredEvent': protectionTriggeredEvent,
+    './tradeSocketProtocol': tradeSocketProtocol,
+    '../../state/useConnectionTelemetryStore': {
+      useConnectionTelemetryStore: {
+        getState: () => ({
+          setConnectionState() {},
+          setAccountStreamState() {},
+          setTradeApiState() {},
+          resetWsLatency() {},
+          recordWsLatency() {},
+        }),
+      },
+    },
+    '../../utils/rttFormat': {
+      extractPongEchoId: () => null,
+      monotonicNow: () => Date.now(),
+      WS_PONG_TIMEOUT_MS: 15_000,
+    },
+  };
+  const exports = {} as { brokerRealtimeService: { connect: () => void } };
+  runInNewContext(compiled, {
+    exports,
+    WebSocket: FakeWebSocket,
+    console: { log() {}, warn() {}, error() {} },
+    setTimeout: (task: () => void) => { timeouts.push(task); return timeouts.length; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    require: (name: string) => modules[name],
+  });
+  exports.brokerRealtimeService.connect();
+  await flushMicrotasks();
+  const socket = sockets[0];
+  socket.readyState = FakeWebSocket.OPEN;
+  socket.onopen?.();
+  while (timeouts.length) timeouts.shift()?.();
+  await flushMicrotasks();
+  refreshCount = 0;
+
+  // Remote position_modified with updated SL triggers REST reconcile even though it is non-terminal.
+  socket.onmessage?.({
+    data: positionEvent('position_modified', { ticket: 5201234, price_sl: 4010.0, price_tp: 4100.0 }),
+  });
+  while (timeouts.length) timeouts.shift()?.();
+  await flushMicrotasks();
+  assert.equal(refreshCount, 1);
+
+  // Remote position_opened triggers REST reconcile to populate full protection/margin state.
+  socket.onmessage?.({
+    data: positionEvent('position_opened', { ticket: 5209999 }),
+  });
+  while (timeouts.length) timeouts.shift()?.();
+  await flushMicrotasks();
+  assert.equal(refreshCount, 2);
+});

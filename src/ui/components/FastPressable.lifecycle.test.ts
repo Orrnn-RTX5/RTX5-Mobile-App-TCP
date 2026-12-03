@@ -26,7 +26,7 @@ function mountButton(activateOnTouchStart: boolean, activateOnPressIn = !activat
     setTimeout: manualTimers ? (callback: () => void) => { const id = ++nextTimer; timers.set(id, callback); return id; } : setTimeout,
     clearTimeout: manualTimers ? (id: number) => { timers.delete(id); } : clearTimeout,
     require: (name: string) => {
-      if (name === 'react') return { default: react, memo: (component: unknown) => component, useCallback: (callback: unknown) => callback };
+      if (name === 'react') return { __esModule: true, default: react, memo: (component: unknown) => component, useCallback: (callback: unknown) => callback };
       if (name === 'react-native') return { Pressable: 'Pressable' };
       if (name.endsWith('interactionLifecycle')) return { interactionLifecycle: lifecycle, registerInteractionLifecycleHandler: lifecycle.register };
       if (name.endsWith('actionLatency')) return { getInteractionNow: () => 0, FAST_PRESS_GUARD_RESET_MS: 10, scheduleActionLatencyCheck() {} };

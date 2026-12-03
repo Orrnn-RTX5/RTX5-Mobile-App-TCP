@@ -1134,7 +1134,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 66ms quote-commit throttling.
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
-        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : undefined}>
+        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : 33}>
           {iosStickyHeroEnabled ? (
             <Animated.FlatList
               ref={flatListRef}

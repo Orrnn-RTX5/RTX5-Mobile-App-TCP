@@ -182,14 +182,19 @@ test('trade screen keeps its complete retained body mounted and never remounts F
   const source = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   const headerIndex = source.indexOf("<AppHeader title={t('Trade')} noBorder />");
   const summaryIndex = source.indexOf('<TradeSummaryHeader');
-  const listIndex = source.indexOf('<FlatList');
-  const emptyStateIndex = source.indexOf('ListEmptyComponent={');
+  const animatedListIndex = source.indexOf('<Animated.FlatList');
+  const plainListIndex = source.indexOf('<FlatList');
+  const animatedEmptyStateIndex = source.indexOf('ListEmptyComponent={', animatedListIndex);
+  const plainEmptyStateIndex = source.indexOf('ListEmptyComponent={', plainListIndex);
 
   // The parts are found and in the right order.
   assert.notEqual(headerIndex, -1);
+  assert.notEqual(animatedListIndex, -1);
+  assert.notEqual(plainListIndex, -1);
   assert.ok(headerIndex < summaryIndex);
-  assert.ok(summaryIndex < listIndex);
-  assert.ok(listIndex < emptyStateIndex);
+  assert.ok(summaryIndex < animatedListIndex);
+  assert.ok(animatedListIndex < animatedEmptyStateIndex);
+  assert.ok(plainListIndex < plainEmptyStateIndex);
 
   // No delayed body, the list data signature comes from the positions, and no focus counter key
   // that would remount the list.

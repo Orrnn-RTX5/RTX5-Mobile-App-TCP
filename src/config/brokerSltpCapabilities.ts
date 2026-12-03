@@ -131,21 +131,24 @@ export const NO_BROKER_SLTP_CAPABILITIES: BrokerSltpCapabilities = Object.freeze
 // SET B: "market + position". SL/TP on new market orders and on open
 // positions is ON. Everything else is OFF. Every known broker uses this set.
 /**
- * Exact scope enabled for the current broker runtimes:
- * - SL/TP attached to a new Market Execution order.
- * - SL/TP persisted on an existing open position, including server-managed
- *   trigger-close handling.
+ * Exact scope enabled for verified Gateway broker runtimes:
+ * - SL/TP attached to a new Market Execution order (`POST /api/v2/orders`).
+ * - SL/TP persisted on an existing open position (`PUT /api/v2/positions/{id}`),
+ *   including server-managed trigger-close handling.
+ * - Trailing stop (`trailing_stop` / `trailing_step`) on market orders and open
+ *   positions (`sltp_monitor` / `EvaluateRAMTickSLTP`); pending orders continue
+ *   to disallow trailing stops via `assertActivePendingProtectionAllowed`.
  *
- * Pending-order protection, trailing stops, and the advanced confirmation /
- * idempotency capabilities remain deliberately disabled.
+ * Dynamic constraints, venue broker confirmation, and revision idempotency
+ * capabilities remain disabled until verified on the backend.
  */
 export const MARKET_AND_POSITION_SLTP_CAPABILITIES: BrokerSltpCapabilities =
   Object.freeze({
     existingPositionPersistence: true, // ON: SL/TP on an open position
     serverManagedTriggerClose: true, // ON: the server closes the trade at SL/TP
     newMarketOrderProtection: true, // ON: SL/TP sent with a new market order
-    pendingOrderProtection: false, // OFF: SL/TP on pending orders
-    trailingStop: false, // OFF
+    pendingOrderProtection: false, // OFF: SL/TP on pending orders (overridden by PENDING_ORDER_PLACEMENT_AVAILABLE)
+    trailingStop: true, // ON: supported on live Gateway POST /orders & PUT /positions/{id}
     dynamicConstraints: false, // OFF
     venueBrokerConfirmation: false, // OFF
     revisionIdempotencySafety: false, // OFF

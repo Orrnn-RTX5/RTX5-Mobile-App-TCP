@@ -42,7 +42,7 @@ test('feed status is probed on demand only (60 s silence), never polled, and sus
   // Verify `checkMarketThenReconnectAfterSilence` triggers `void probeActiveFeedHealth(owner)`.
   assert.match(
     source,
-    /private checkMarketThenReconnectAfterSilence\(now: number\): void \{[\s\S]*void probeActiveFeedHealth\(owner\)/,
+    /private checkMarketThenReconnectAfterSilence\(\s*now: number[\s\S]*?\): void \{[\s\S]*void probeActiveFeedHealth\(owner\)/,
   );
 
   // Verify backgrounding (`!this.isAppActive`) cancels any active feed health probe.

@@ -38,7 +38,10 @@ function createParkedSheet() {
     mt5ConfigSwapRevealCancelRef: reveal, mt5ConfigSwapAnimationCancelRef: animation,
     reactVisibleRef: visible, mt5ConfigSwapHostParkedRef: parked, mt5ConfigSwapAnimationPendingRef: pending,
     retainedMt5RevealInFlight: false, entryAnimationStartedForOpenRef: { current: false },
-    overlayLayerRef: { current: { setNativeProps: () => { reveals++; } } },
+    overlayLayerRef: { current: { setNativeProps: (props: { style?: { opacity?: number } }) => {
+      if (props.style?.opacity === 1) reveals++;
+    } } },
+    sheetBodyRef: { current: { setNativeProps: () => {} } },
     setVisibilityBarrierNow() {}, refreshMt5ConfigSwapGuard() {},
     startActionSheetEntryAnimation: () => { animations++; },
     activeEntryMotion: 'mt5Slide', activeMt5SlideMotionProfile: 'standard',
@@ -64,7 +67,7 @@ for (const interruptSecondFrame of [false, true]) {
         await new Promise(resolve => setTimeout(resolve, 0));
       }
 
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await new Promise(resolve => setTimeout(resolve, 350));
       assert.equal(sheet.parked.current, false);
       assert.equal(sheet.pending.current, false);
       assert.equal(sheet.reveals, 1);

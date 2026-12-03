@@ -56,7 +56,37 @@ test('REST API calls are routed through the backend latency recorder', () => {
   const rawFetchPattern = /(^|[^\w.])fetch\s*\(/;
 
   for (const file of files) {
-    const source = stripComments(readSource(file));
+    let source = stripComments(readSource(file));
+
+    // Exempt only explicitly bounded non-REST transports (local Go bridge binary
+    // streams/IPC and Super Admin image asset downloads with explicit AbortController
+    // timeouts) while still failing on any other raw `fetch(...)` in these files.
+    if (file === 'src/api/depth.ts') {
+      assert.match(source, /await apiClient\(/);
+      assert.match(source, /await publicBrokerFetch\(/);
+      source = source.replace(
+        /fetch\(`\$\{bridgeOrigin\}\/__rtx5_binary_stream`,\s*\{/g,
+        'localBridgeBinaryStream(',
+      );
+    } else if (file === 'src/api/ws/binaryTradeEvents.ts') {
+      source = source
+        .replace(
+          /fetch\(`\$\{origin\}\/__rtx5_binary_account_sub`,\s*\{/g,
+          'localBridgeAccountSub(',
+        )
+        .replace(
+          /fetch\(`\$\{origin\}\/__rtx5_binary_stream\?only=trade`,\s*\{/g,
+          'localBridgeTradeStream(',
+        );
+    } else if (file === 'src/api/superAdminBrokerLogos.ts') {
+      assert.match(source, /SUPER_ADMIN_LOGO_FETCH_TIMEOUT_MS/);
+      assert.match(source, /controller\.abort\(\)/);
+      source = source.replace(
+        /fetch\(fetchUrl,\s*\{/g,
+        'imageAssetFetch(fetchUrl, {',
+      );
+    }
+
     assert.doesNotMatch(
       source,
       rawFetchPattern,

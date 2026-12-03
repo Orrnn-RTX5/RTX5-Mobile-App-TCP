@@ -74,7 +74,7 @@ test('LATENCY prefers the measured gateway round trip over whole-flow time', () 
 
   assert.match(
     positionsSource,
-    /replayAfterAuthRefresh: false,\s*\}\);\s*recordModifyPositionGatewayLatency\(normalizedTicket\.path, getApiLatencyNow\(\) - sentAtMs\)/,
+    /replayAfterAuthRefresh: false,\s*\}\)\)?;\s*recordModifyPositionGatewayLatency\(normalizedTicket\.path, getApiLatencyNow\(\) - sentAtMs\)/,
   );
 });
 
@@ -88,7 +88,7 @@ test('a filled market order writes the web-terminal Timing and Order filled pair
   assert.match(source, /Trade started: \$\{buildMarketOrderText\(payload\)\}/);
   assert.match(success, /message: `\$\{formatLoginPrefix\(login\)\}Timing \$\{tradeText\}`/);
   assert.match(success, /message: `\$\{formatLoginPrefix\(login\)\}Order \$\{tradeText\} filled\$\{priceText\}\$\{ticketText\}`/);
-  assert.equal((success.match(/latencyMs,\n/g) ?? []).length, 2, 'both rows carry the gateway latency');
+  assert.equal((success.match(/latencyMs,\r?\n/g) ?? []).length, 2, 'both rows carry the gateway latency');
   assert.equal((success.match(/origin: 'Gateway'/g) ?? []).length, 2);
 });
 

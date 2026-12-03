@@ -60,7 +60,11 @@ test('ChartScreen.native wires floating selection bar, in-place drawing updates,
   // iOS chart scroll / WebView IPC optimizations
   assert.match(
     chartSource,
-    /if \(Platform\.OS === 'ios' && chartViewportTouchActiveRef\.current\) \{\s*livePaintTimer = setTimeout\(flushCanonicalLivePaint, 120\);\s*return;\s*\}/,
+    /Platform\.OS === 'ios' &&\s*isIosScrollPaused\(\) &&\s*!chartTradeLineDragActiveRef\.current &&[\s\S]{0,120}livePaintTimer = setTimeout\(flushCanonicalLivePaint, 120\);\s*return;/,
+  );
+  assert.match(
+    chartSource,
+    /if \(Platform\.OS === 'ios'\) \{\s*if \(!chartTradeLineDragActiveRef\.current && \(chartViewportTouchActiveRef\.current \|\| isIosScrollPaused\(\)\)\) \{\s*livePaintTimer = setTimeout\(flushCanonicalLivePaint, 150\);\s*return;\s*\}/,
   );
   assert.match(
     chartSource,

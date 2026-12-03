@@ -102,7 +102,7 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
     symbolText: {
       flexShrink: 1,
       color: T.text,
-      fontSize: 25,
+      fontSize: FONT_SIZE.hero,
       lineHeight: 29,
       fontWeight: FONT_WEIGHT.bold,
       letterSpacing: -0.6,
@@ -198,7 +198,7 @@ export function makeMarketStatisticsStyles(T: ThemeColors, isDark: boolean) {
       letterSpacing: -0.2,
     },
     quotePriceBig: {
-      fontSize: 25,
+      fontSize: FONT_SIZE.hero,
       lineHeight: 28,
       fontWeight: FONT_WEIGHT.semibold,
       fontVariant: TABULAR_NUMS,

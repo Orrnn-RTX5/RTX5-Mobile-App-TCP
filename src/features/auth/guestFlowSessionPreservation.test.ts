@@ -9,7 +9,7 @@ import ts from 'typescript';
 import { demoRegistrationBody } from '../../api/guestAuthentication';
 
 const host = readFileSync(resolve(process.cwd(), 'src/features/auth/GuestFlowHost.tsx'), 'utf8');
-const directoryEffect = host.match(/useEffect\(\(\) => \{(\s+if \(!directory.data\)[\s\S]*?)\}, \[directory.data, brokerId, context, isLoggedIn, brokerPickerVisible\]\);/)![1];
+const directoryEffect = host.match(/useEffect\(\(\) => \{(\s+if \(!directory.data\)[\s\S]*?)\}, \[directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible\]\);/)![1];
 const closeBody = host.match(/const close = \(\) => \{([\s\S]*?)\n  \};\s+const submit/)![1];
 
 test('the host submits the latest investor password independently of Master Password', async () => {
@@ -30,7 +30,7 @@ test('the host submits the latest investor password independently of Master Pass
     nameValue: { current: ' Test Trader ' }, identityValue: { current: ' trader@example.com ' }, phoneValue: { current: '+919876543210' },
     investorPasswordValue: { current: ' Investor456! ' }, passwordValue: { current: ' Master123! ' }, confirmationValue: { current: ' Master123! ' },
     rememberValue: { current: true }, demoRegistrationBody, beginAuthSubmission: () => operation,
-    setLocalError: () => {}, Keyboard: { dismiss() {} }, authorization: { current: null }, authorizeBrokerSessionCommit: () => null,
+    setLocalError: () => {}, Keyboard: { dismiss() {} }, scheduleGuestAuthKeyboardDismiss: () => {}, authorization: { current: null }, authorizeBrokerSessionCommit: () => null,
     authenticateGuest: async (_context: unknown, action: string, request: unknown) => { assert.equal(action, 'register'); requests.push(request); return {}; },
     isAuthAttemptCurrent: () => false,
   });
@@ -45,9 +45,12 @@ test('directory refresh preserves a pending different broker and never logs out 
   const active = { session: { ...publicContext.createPublicBrokerContext(publicBrokerFixture('A')).endpoints, cacheNamespace: 'private-A' } };
   const selected = publicContext.setPublicBrokerContext(publicBrokerFixture('B'));
   const run = (servers: any[]) => runInNewContext(`(() => {${directoryEffect}})()`, {
-    directory: { data: { selectableServers: servers } }, brokerId: 'A', context: publicContext.getPublicBrokerContext(), isLoggedIn: true, brokerPickerVisible: false,
+    directory: { data: { selectableServers: servers } }, brokerId: 'A', context: publicContext.getPublicBrokerContext(), isLoggedIn: true, visible: false, brokerPickerVisible: false,
     captureActiveBrokerSession: () => active, ...publicContext,
     startupBrokerSelectionAttempted: { current: true },
+    failedGuestBrokersRef: { current: new Set<string>() },
+    getAuthFlowState: () => ({ screen: 'guest' }),
+    resolveStartupGuestBroker: () => null,
     logoutBrokerSession: () => assert.fail('directory refresh must not sign out a private session'),
     setLocalError: () => {},
   });
@@ -73,9 +76,13 @@ test('cancelling a broker form preserves prior/newer accounts but rolls back its
       // Real dismiss subscriptions clear this ref synchronously. Ownership
       // must therefore be captured before dismissal.
       dismissAuthFlow: () => { committedNamespace.current = null; },
+      setIdentity: (value: string) => { assert.equal(value, ''); cleared.push('identity'); },
       setPassword: (value: string) => { assert.equal(value, ''); cleared.push('master'); },
       setConfirmation: (value: string) => { assert.equal(value, ''); cleared.push('confirmation'); },
-      setInvestorPassword: (value: string) => { assert.equal(value, ''); cleared.push('investor'); }, authorization: { current: 'attempt' },
+      setInvestorPassword: (value: string) => { assert.equal(value, ''); cleared.push('investor'); },
+      userEditedIdentityRef: { current: false },
+      userEditedPasswordRef: { current: false },
+      authorization: { current: 'attempt' },
       cancelBrokerSessionCommitAuthorization: () => { cancelled = true; },
       captureActiveBrokerSession: () => ({ session: { cacheNamespace: active } }),
       logoutBrokerSession: () => { logouts++; },
@@ -83,7 +90,7 @@ test('cancelling a broker form preserves prior/newer accounts but rolls back its
 
     assert.equal(logouts, expected);
     assert.equal(cancelled, true);
-    assert.deepEqual(cleared, ['master', 'confirmation', 'investor']);
+    assert.deepEqual(cleared, ['identity', 'master', 'confirmation', 'investor']);
     assert.equal(committedNamespace.current, null);
   }
 });

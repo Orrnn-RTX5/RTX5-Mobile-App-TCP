@@ -88,8 +88,10 @@ test('Login responds on press-in and starts optional password storage only after
   const host = readSource('src/features/auth/GuestFlowHost.tsx');
   const reset = sourceBetween(host, 'setBrokerConfig(null);', 'const demoAllowed');
   assert.match(reset, /\}, \[context\]\);/);
+  assert.match(host, /const scheduleGuestAuthKeyboardDismiss = \(\) => \{\s*const dismissKeyboard = \(\) => Keyboard\.dismiss\(\);/);
   const submit = sourceBetween(host, 'const submit = async', 'const changeBroker');
-  assert.ok(submit.indexOf('Keyboard.dismiss()') < submit.indexOf('await authenticateGuest'));
+  assert.ok(submit.indexOf('const authRequestPromise = authenticateGuest(') < submit.indexOf('scheduleGuestAuthKeyboardDismiss()'));
+  assert.ok(submit.indexOf('scheduleGuestAuthKeyboardDismiss()') < submit.indexOf('await authRequestPromise'));
   assert.ok(submit.indexOf('await commitBrokerSession(') < submit.indexOf('setSavedAccountPassword('));
   assert.match(submit, /const submittedPassword = passwordValue\.current; const submittedRemember = rememberValue\.current/);
   assert.match(submit, /submitting.current \|\| \['submitting', 'hydrating'\]\.includes\(currentFlow.screen\)/);
@@ -124,7 +126,7 @@ test('primary trade entry points guard before navigation, prefetch, or execution
   const detailsTrade = sourceBetween(details, 'const handleTrade', 'const handleTradeNow');
   assertGuardBefore(detailsTrade, 'resolveSessionQuoteActionAvailability');
   assertGuardBefore(detailsTrade, 'placeOrder(');
-  const tradeNow = sourceBetween(details, 'const handleTradeNow', '\n\n  return (');
+  const tradeNow = sourceBetween(details, 'const handleTradeNow', '  return (');
   assertGuardBefore(tradeNow, 'prefetchOrderTicketData');
 
   const chart = readSource('src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts');
@@ -144,7 +146,8 @@ test('primary trade entry points guard before navigation, prefetch, or execution
   );
 
   assert.match(chartButtons, /const tradeBlocked = chartTradeActionDisabled \|\| lotInvalid/);
-  assert.match(details, /disabled=\{!isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability\.allowed\}/);
+  assert.match(details, /const tradeSideDisabled = !isPublicDemoTradePrompt && oneClickAccepted && !quoteActionAvailability\.allowed/);
+  assert.match(details, /disabled=\{tradeSideDisabled\}/);
 
   const webChart = readSource('src/features/chart/ChartScreen.web.tsx');
   const webTrade = sourceBetween(
@@ -174,7 +177,7 @@ test('order ticket and position mutations guard before validation or API calls',
   assertGuardBefore(closeHandler, 'positionsApi');
 
   const bulk = readSource('src/features/trade/BulkOperationScreen.tsx');
-  const bulkHandler = sourceBetween(bulk, 'const handleExecute', '\n\n  if (!isScreenFocused)');
+  const bulkHandler = sourceBetween(bulk, 'const handleExecute', '  if (!isScreenFocused)');
   assertGuardBefore(bulkHandler, 'resolveBulkQuoteBlock');
   assertGuardBefore(bulkHandler, 'positionsApi.closePosition');
 

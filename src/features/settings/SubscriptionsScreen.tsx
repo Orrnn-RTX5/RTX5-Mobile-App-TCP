@@ -348,7 +348,7 @@ function makeSubscriptionsStyles(
       paddingHorizontal: 8,
       paddingVertical: 3,
     },
-    statusBadgeText: { fontSize: 11, fontWeight: FONT_WEIGHT.uiSemibold },
+    statusBadgeText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold },
     divider: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: borderColor,

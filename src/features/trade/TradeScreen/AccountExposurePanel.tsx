@@ -262,7 +262,7 @@ const makeStyles = (T: ThemeColors, isDark: boolean) =>
       paddingHorizontal: 5,
       paddingVertical: 1,
     },
-    sidePillText: { fontSize: 10, fontWeight: FONT_WEIGHT.semibold },
+    sidePillText: { fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold },
     primaryNum: {
       color: T.text,
       fontSize: FONT_SIZE.sm,

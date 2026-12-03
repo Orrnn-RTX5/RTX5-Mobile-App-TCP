@@ -158,7 +158,7 @@ test('known brokers support pending placement and pending protection', () => {
     assert.equal(isExistingPositionModifyBackendLocked(capabilities), false);
     assert.equal(isNewMarketOrderProtectionBackendLocked(capabilities), false);
     assert.equal(isPendingOrderProtectionBackendLocked(capabilities), false);
-    assert.equal(isTrailingStopBackendLocked(capabilities), true);
+    assert.equal(isTrailingStopBackendLocked(capabilities), false);
     assert.equal(isDynamicSltpConstraintsBackendLocked(capabilities), true);
     assert.equal(isVenueBrokerConfirmationBackendLocked(capabilities), true);
     assert.equal(isRevisionedModifyBackendLocked(capabilities), true);
@@ -186,8 +186,14 @@ test('Gateway brokers Trivanta and Orrnn support pending protection alongside ex
     assert.equal(isNewMarketOrderProtectionBackendLocked(capabilities), false, brokerId);
     assert.equal(isExistingPositionModifyBackendLocked(capabilities), false, brokerId);
     assert.equal(isPendingOrderProtectionBackendLocked(capabilities), false, brokerId);
-    assert.equal(isTrailingStopBackendLocked(capabilities), true, brokerId);
+    assert.equal(isTrailingStopBackendLocked(capabilities), false, brokerId);
   }
+});
+
+test('unknown or empty broker stays fail-closed for trailingStop', () => {
+  const noBrokerCapabilities = resolveTradeBackendCapabilities({}, null);
+  assert.equal(noBrokerCapabilities.sltp.trailingStop, false);
+  assert.equal(isTrailingStopBackendLocked(noBrokerCapabilities), true);
 });
 
 test('existing-position SL/TP requires persistence and server trigger-close together', () => {
@@ -402,22 +408,34 @@ test('unavailable feedback is broker specific and fail closed for unknown identi
 });
 
 test('local and EAS build profiles contain no SL/TP activation', () => {
-  const dotenvSource = readFileSync(resolveAppFile('.env'), 'utf8');
-  const dotenvMatch = dotenvSource.match(
-    /^EXPO_PUBLIC_BROKER_SLTP_CAPABILITIES=(.+)$/m,
-  );
+  const optionalDotenvPath = [
+    resolve(process.cwd(), '.env'),
+    resolve(process.cwd(), 'rtx5-app', '.env'),
+  ].find((candidate) => existsSync(candidate));
 
-  assert.ok(dotenvMatch, 'local SL/TP capability configuration is missing');
-  const rawDotenvValue = dotenvMatch[1].trim();
-  const dotenvValue =
-    (
-      (rawDotenvValue.startsWith("'") && rawDotenvValue.endsWith("'")) ||
-      (rawDotenvValue.startsWith('"') && rawDotenvValue.endsWith('"'))
-    )
-      ? rawDotenvValue.slice(1, -1)
-      : rawDotenvValue;
+  const envFiles = [
+    resolveAppFile('.env.example'),
+    ...(optionalDotenvPath ? [optionalDotenvPath] : []),
+  ];
 
-  assert.deepEqual(JSON.parse(dotenvValue), {});
+  for (const envFile of envFiles) {
+    const dotenvSource = readFileSync(envFile, 'utf8');
+    const dotenvMatch = dotenvSource.match(
+      /^EXPO_PUBLIC_BROKER_SLTP_CAPABILITIES=(.+)$/m,
+    );
+
+    assert.ok(dotenvMatch, `SL/TP capability configuration is missing in ${envFile}`);
+    const rawDotenvValue = dotenvMatch[1].trim();
+    const dotenvValue =
+      (
+        (rawDotenvValue.startsWith("'") && rawDotenvValue.endsWith("'")) ||
+        (rawDotenvValue.startsWith('"') && rawDotenvValue.endsWith('"'))
+      )
+        ? rawDotenvValue.slice(1, -1)
+        : rawDotenvValue;
+
+    assert.deepEqual(JSON.parse(dotenvValue), {}, envFile);
+  }
 
   const easConfig = JSON.parse(readFileSync(resolveAppFile('eas.json'), 'utf8'));
   for (const [profileName, profile] of Object.entries(easConfig.build as Record<string, any>)) {

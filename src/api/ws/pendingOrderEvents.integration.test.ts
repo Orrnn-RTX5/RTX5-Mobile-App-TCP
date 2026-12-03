@@ -102,13 +102,22 @@ function realtime(h: ReturnType<typeof makePendingGatewayHarness>) {
 
     // and a fake cache refresh that records which lists were refreshed.
     appQueryClient: {}, invalidateSessionQueryRoots: (_client: unknown, _namespace: string, roots: string[]) => { invalidations.push([...roots]); return Promise.resolve(); },
+
+    // best-effort command correlation hook added to BrokerRealtimeService.handleMessage.
+    notifyOrderCommandRealtimeEvent: () => {},
   });
 
   // The current account of the harness.
   const owner = h.owner;
 
   // A tiny stand-in for the service object ("this" inside the handler).
-  const instance = { activeIdentity: owner, activeOwnerStamp: owner };
+  const instance = {
+    activeIdentity: owner,
+    activeOwnerStamp: owner,
+    resolveEventOwnerStamp(identity: unknown) {
+      return h.isCurrent(this.activeOwnerStamp) && this.activeIdentity === identity ? this.activeOwnerStamp : null;
+    },
+  };
 
   // Give the test a simple way to feed one message, plus the recorded lists.
   return { handle: (payload: unknown) => exports.handle!.call(instance, payload, owner), refreshes, invalidations };
@@ -222,13 +231,13 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
     const build = (positions: PositionItem[] = []) => buildChartOverlayPayload({ ...base, positions,
       orders: pendingOrdersToChartOrders(h.usePendingOrdersState.getState().orders) });
 
-    // Place both orders. Before the fill: side color, dashed, at the order price.
+    // Place both orders. Before the fill: side color, dotted, at the order price.
     ws.handle({ type: 'ORDER_PLACED', data: pending });
     ws.handle({ type: 'ORDER_PLACED', data: peer });
     const expectedSideColor = side === 'buy' ? '#2962FF' : '#F23645';
     const before = build().priceLines.find(line => line.id === `order-entry-${pending.ticket}`)!;
     assert.equal(before.color, expectedSideColor);
-    assert.equal(before.lineStyle, CHART_LINE_STYLE.Dashed);
+    assert.equal(before.lineStyle, CHART_LINE_STYLE.Dotted);
     assert.equal(before.price, pending.price, 'a crossed market quote cannot pretend the order has executed');
 
     // The server says the order is triggered. That is not a fill yet: the
@@ -265,7 +274,7 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
     assert.deepEqual(executed, normalMarket, 'filled orders use exactly the regular market-position style and controls');
     assert.equal(executed.price, fillPrice, 'use the broker fill price and position ID, not the pending price or ticket');
     assert.equal(executed.lineStyle, CHART_LINE_STYLE.Dashed);
-    assert.equal(executed.labelSideColor, expectedSideColor);
+    assert.equal(executed.labelSideColor, side === 'buy' ? '#5CA8FF' : '#FF5A5F');
     assert.equal(executed.pendingOrderControl, undefined);
 
     // The second pending order still has its own line in its side color.

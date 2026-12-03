@@ -32,7 +32,7 @@ test('TradePositionRow fixes right-swipe shrinking, close velocity, mid-drag mou
 
   // Prevent row movement and swipe drawer shrinking across both Android and iOS:
   // 1. iOS blocks native UIScrollView once horizontal swipe is claimed and snaps cleanly on terminate.
-  assert.match(rowSource, /onShouldBlockNativeResponder:\s*\(\)\s*=>\s*true/);
+  assert.match(rowSource, /onShouldBlockNativeResponder:\s*\(\)\s*=>\s*swipeActiveRef\.current/);
   assert.match(rowSource, /onPanResponderTerminate:[\s\S]*translateX\.value < TRADE_ROW_ACTIONS_WIDTH \/ 2/);
 
   // 2. Android pan settles interrupted/cancelled swipes in onFinalize and suppresses first-frame offset jump.

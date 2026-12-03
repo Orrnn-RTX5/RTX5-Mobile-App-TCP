@@ -23,8 +23,9 @@ const source = readFileSync(resolve(process.cwd(), 'src/features/chart/ChartScre
 const sliceCallback = (name: string) => {
   const start = source.indexOf(`const ${name} = useCallback(`);
   assert.ok(start >= 0, `${name} was not found`);
-  const end = source.indexOf('\n  }, [', start);
-  assert.ok(end > start, `${name} has no dependency list`);
+  const endMatch = /\r?\n[ \t]*\}, \[/.exec(source.slice(start));
+  assert.ok(endMatch && endMatch.index > 0, `${name} has no dependency list`);
+  const end = start + endMatch.index;
 
   return source.slice(start, source.indexOf(']);', end) + 3);
 };
@@ -32,7 +33,7 @@ const sliceCallback = (name: string) => {
 test('the timeframe switch asks the WebView for its cached chart in the tap itself', () => {
   assert.match(
     source,
-    /const runChartTimeframeTransitionStepNow = \(work: \(\) => void\) => \{\s*work\(\);\s*return \(\) => \{\};\s*\};/,
+    /const runChartTimeframeTransitionStepNow = \(work: \(\) => void\) => \{\s*work\(\);\s*return \(\) => \{\s*\};\s*\};/,
   );
 
   assert.match(
@@ -50,8 +51,8 @@ test('a cached timeframe swap closes the tap menu state together with its own up
   const select = sliceCallback('handleTimeframeSelect');
   assert.match(
     select,
-    /const tapMenuAnchorAtSelect = chartTapMenuAnchorRef\.current;\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);[\s\S]*chartWindows\.updateToolbarTargetContext\(\{ timeframe: nextTimeframe \}\);\s*const cachedSwitch = pendingChartContextActivationRef\.current;\s*if \(\s*tapMenuAnchorAtSelect !== null\s*&& cachedSwitch !== null\s*&& cachedSwitch\.timeframe === normalizeTimeframe\(nextTimeframe\)\s*\) \{\s*deferredChartTapMenuCloseRef\.current = tapMenuAnchorAtSelect;\s*\} else \{\s*closeChartTapMenu\(\);\s*\}/,
-    'the ring hides natively first; its state closes now unless a cached swap was just requested',
+    /const tapMenuAnchorAtSelect = chartTapMenuAnchorRef\.current;\s*if \(Platform\.OS !== 'ios'\) \{\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);\s*\}[\s\S]*chartWindows\.updateToolbarTargetContext\(\{ timeframe: nextTimeframe \}\);\s*const cachedSwitch = pendingChartContextActivationRef\.current;\s*if \(Platform\.OS === 'ios'\) \{[\s\S]*?\} else if \(\s*tapMenuAnchorAtSelect !== null\s*&& cachedSwitch !== null\s*&& cachedSwitch\.timeframe === normalizeTimeframe\(nextTimeframe\)\s*\) \{\s*deferredChartTapMenuCloseRef\.current = tapMenuAnchorAtSelect;\s*\} else \{\s*closeChartTapMenu\(\);\s*\}/,
+    'the ring hides natively first on non-iOS; its state closes now unless a cached swap was just requested',
   );
 
   const flush = sliceCallback('flushDeferredChartTapMenuClose');

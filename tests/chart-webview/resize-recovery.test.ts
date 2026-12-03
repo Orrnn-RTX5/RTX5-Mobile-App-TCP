@@ -52,7 +52,7 @@ test('native viewport layout schedules resize and frame sync', () => {
 test('inactive route layouts cannot overwrite the chart viewport size', () => {
   assertSourceContains(
     chartViewportLayoutSource,
-    /onLayout=\{\(event\) => \{[\s\S]*const \{ width, height \} = event\.nativeEvent\.layout;[\s\S]*if \(!isScreenFocused\) \{[\s\S]*return;[\s\S]*\}[\s\S]*setChartTapMenuBounds\(\{ width, height \}\)/,
+    /onLayout=\{\(event\) => \{[\s\S]*const \{ width, height \} = event\.nativeEvent\.layout;[\s\S]*if \(!isScreenFocused && !needsInitialBackgroundBounds\) \{[\s\S]*return;[\s\S]*\}[\s\S]*setChartTapMenuBounds\(\{ width, height \}\)/,
     'hidden/prewarmed chart layouts must not teach the WebView a compressed viewport before route entry',
   );
 });
@@ -178,7 +178,7 @@ test('chart viewport keeps scale controls in the radial menu, not price-scale do
   assert.doesNotMatch(source, /styles\.chartPriceScaleMenuButton/);
   assertSourceContains(
     source,
-    /label: t\(showChartVolumePane \? 'Hide Volume Bar' : 'Show Volume Bar'\)[\s\S]*label: t\('Reset Chart'\)/,
+    /label: t\(hasChartVolumeEnabled \? 'Hide Volume Bar' : 'Show Volume Bar'\)[\s\S]*label: t\('Reset Chart'\)/,
     'chart volume/reset actions must remain available from the toolbar options sheet',
   );
 });
@@ -217,7 +217,7 @@ test('zero-sized WebView init retry is single-flight and bounded', () => {
 
   assertSourceContains(
     initBody,
-    /if \(w === 0 \|\| h === 0\) \{[\s\S]*if \(_pendingInitRaf === null && _pendingInitRetryCount < MAX_PENDING_INIT_RAF_RETRIES\) \{[\s\S]*_pendingInitRetryCount \+= 1;[\s\S]*_pendingInitRaf = requestAnimationFrame\(function\(\) \{[\s\S]*_pendingInitRaf = null;[\s\S]*_doInitChart\(/,
+    /if \(w === 0 \|\| h === 0\) \{[\s\S]*if \(_pendingInitRaf === null && _pendingInitRetryCount < MAX_PENDING_INIT_RAF_RETRIES\) \{[\s\S]*_pendingInitRetryCount \+= 1;[\s\S]*var flushPendingInit = function\(\) \{[\s\S]*if \(_pendingInitRaf !== null\) \{[\s\S]*cancelAnimationFrame\(_pendingInitRaf\);[\s\S]*_pendingInitRaf = null;[\s\S]*\}[\s\S]*_doInitChart\([\s\S]*_pendingInitRaf = requestAnimationFrame\(flushPendingInit\)/,
     'zero-size init retries must be single-flight and stop at the configured limit',
   );
 
@@ -284,7 +284,7 @@ test('same-context full chart rebuild retains the exact manual price window', ()
 test('AppState foreground recovery refreshes overlay sources and chart surface', () => {
   assertSourceContains(
     source,
-    /AppState\.addEventListener\('change', \(state\) => \{[\s\S]*state === 'active' && isScreenFocused[\s\S]*refreshShowOnChartSources\(\)[\s\S]*requestChartViewportRecovery\(3\)/,
+    /AppState\.addEventListener\('change', \(state\) => \{[\s\S]*state !== 'active'[\s\S]*isScreenFocused[\s\S]*refreshShowOnChartSources\(\)[\s\S]*requestChartViewportRecovery\(Platform\.OS === 'ios' \? 1 : 3\)/,
     'foreground transition must refresh chart data sources and recover WebView surface',
   );
 });

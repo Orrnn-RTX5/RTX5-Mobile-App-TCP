@@ -104,6 +104,9 @@ test('capability failures use a stable error code and broker-specific message', 
   assert.match(source, /active\.capabilities\.newMarketOrderProtection/);
   assert.match(source, /PENDING_ORDER_PLACEMENT_AVAILABLE/);
   assert.match(source, /active\.capabilities\.trailingStop/);
+
+  const pendingGuard = source.slice(source.indexOf('export function assertActivePendingProtectionAllowed'));
+  assert.match(pendingGuard, /trailingIntent/);
 });
 
 // Verify `hasPendingOrderProtectionIntent` gates explicit `null` clears as mutations (by only skipping `undefined`).

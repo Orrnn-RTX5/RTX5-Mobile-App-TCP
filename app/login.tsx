@@ -68,8 +68,13 @@ import {
   saveSavedLoginCredentials,
 } from '../src/state/savedLoginCredentials';
 
-// Import login HTTP API caller and helper that checks whether a failed login was intentionally aborted.
-import { isLoginRequestAbortedError, loginAPI } from '../src/api/auth';
+// Import login HTTP API caller and helpers for abort/2FA challenge detection.
+import {
+  isLoginOtpChallengeError,
+  isLoginOtpRequiredResponse,
+  isLoginRequestAbortedError,
+  loginAPI,
+} from '../src/api/auth';
 
 // Import security redaction helpers so passwords or tokens are never printed in logs or error alerts.
 import { redactAuthPayload, redactSensitiveString } from '../src/api/authRedaction';
@@ -390,6 +395,9 @@ type LoginCredentialsSnapshot = {
   // Raw password string (not trimmed, because passwords can intentionally contain edge spaces).
   password: string;
 
+  // Trimmed 2FA/TOTP or recovery code when entered or requested by challenge.
+  otpCode: string;
+
   // Validated REST/WS endpoint set for the matched broker, or null if no directory broker matched.
   endpoints: ValidatedBrokerEndpointSet | null;
 };
@@ -424,6 +432,12 @@ export function AccountLoginScreen() {
 
   // State controlling whether the password text is visible (true) or masked with dots (false).
   const [showPassword, setShowPassword] = useState(false);
+
+  // State controlling optional/challenge-triggered 2FA TOTP / recovery code entry during login.
+  const [otpCode, setOtpCode] = useState('');
+  const [showOtpField, setShowOtpField] = useState(false);
+  const [otpRequired, setOtpRequired] = useState(false);
+  const [otpErrorMessage, setOtpErrorMessage] = useState('');
 
   // State controlling the "Remember me" checkbox (defaults to true so credentials save securely).
   const [savePassword, setSavePassword] = useState(true);
@@ -512,6 +526,11 @@ export function AccountLoginScreen() {
 
   // Synchronous mirror of the latest typed Password text.
   const passwordValueRef = useRef<string | null>(null);
+
+  // Synchronous mirror and refs for the optional/challenged 2FA OTP input.
+  const otpCodeValueRef = useRef<string | null>(null);
+  const otpFieldRef = useRef<View>(null);
+  const otpInputRef = useRef<TextInput>(null);
 
   // Ref to the main form ScrollView so we can programmatically scroll focused inputs above the keyboard.
   const loginScrollRef = useRef<ScrollView>(null);
@@ -765,6 +784,7 @@ export function AccountLoginScreen() {
       activeAttempt?.controller.abort();
       cancelBrokerSessionCommitAuthorization(activeAttempt?.authorization);
       activeLoginAttemptRef.current = null;
+      otpCodeValueRef.current = null;
 
       // Clear the double-tap press guard timer if active.
       if (loginSubmitPressGuardTimerRef.current) {
@@ -932,6 +952,14 @@ export function AccountLoginScreen() {
     }, delayMs);
   }
 
+  const resetOtpChallengeState = useCallback(() => {
+    otpCodeValueRef.current = null;
+    setOtpCode('');
+    setOtpRequired(false);
+    setShowOtpField(false);
+    setOtpErrorMessage('');
+  }, []);
+
   // Updates the Broker ID field when the user types directly into the Broker Server TextInput.
   const updateBrokerId = (value: string) => {
     hasResolvedLoggedOutBrokerDefaultRef.current = true;
@@ -948,6 +976,7 @@ export function AccountLoginScreen() {
     }
 
     // Because the user typed a different Broker ID, invalidate previous health checks and clear old server/logo URLs.
+    resetOtpChallengeState();
     brokerHealthProbeRef.current += 1;
     clearBrokerHealthReprobe(true);
     clearBrokerHealthVerification();
@@ -962,6 +991,11 @@ export function AccountLoginScreen() {
 
   // Applies a complete broker option (ID, server URL, logo URL) and starts its "/health" check immediately.
   const selectBrokerOption = useCallback((option: LoginBrokerOption) => {
+    const previousBrokerKey = normalizeBrokerKey(brokerIdValueRef.current ?? '');
+    if (previousBrokerKey && previousBrokerKey !== normalizeBrokerKey(option.brokerId)) {
+      resetOtpChallengeState();
+    }
+
     // Normalize the chosen broker's server URL and store ID/URL/logo in both synchronous refs and state.
     const nextServerUrl = normalizeBrokerServerUrl(option.serverUrl);
     brokerIdValueRef.current = option.brokerId;
@@ -987,7 +1021,7 @@ export function AccountLoginScreen() {
     clearBrokerHealthVerification();
     warmedBrokerServerUrlRef.current = option.serverUrl;
     void probeBrokerHealth(option.serverUrl);
-  }, [clearBrokerHealthReprobe, clearBrokerHealthVerification, probeBrokerHealth]);
+  }, [clearBrokerHealthReprobe, clearBrokerHealthVerification, probeBrokerHealth, resetOtpChallengeState]);
 
   // Wrapper called when the user picks a broker row from the dropdown sheet (also locks out initial guest defaults
   // and pre-fills saved credentials for that broker when available).
@@ -1016,10 +1050,20 @@ export function AccountLoginScreen() {
   const updateAccountId = (value: string) => {
     if (value.trim() !== (accountIdValueRef.current ?? accountId).trim()) {
       userEditedPasswordRef.current = false;
+      resetOtpChallengeState();
     }
     accountIdValueRef.current = value;
     setAccountId(value);
     autofillReset.handleFieldChange('accountId', value);
+  };
+
+  // Updates both the synchronous ref and React state for the 2FA OTP / recovery code input.
+  const updateOtpCode = (value: string) => {
+    otpCodeValueRef.current = value;
+    setOtpCode(value);
+    if (otpErrorMessage) {
+      setOtpErrorMessage('');
+    }
   };
 
   // Updates both the synchronous ref and React state whenever the Password TextInput changes.
@@ -1488,6 +1532,7 @@ export function AccountLoginScreen() {
       logoUrl: brokerLogoUrlValueRef.current ?? selectedBrokerLogoUrl,
       accountId: (accountIdValueRef.current ?? accountId).trim(),
       password: passwordValueRef.current ?? password,
+      otpCode: (otpCodeValueRef.current ?? otpCode).trim(),
       endpoints: matchedOption?.endpoints ?? null,
     };
   };
@@ -1515,6 +1560,7 @@ export function AccountLoginScreen() {
     const selectedLogoUrl = snapshot.logoUrl;
     const normalizedAccountId = snapshot.accountId;
     const currentPassword = snapshot.password;
+    const currentOtpCode = snapshot.otpCode;
 
     // Step 1: Ensure a Broker ID was provided; otherwise log to Journal and show an error popup.
     if (!normalizedBrokerId) {
@@ -1635,6 +1681,20 @@ export function AccountLoginScreen() {
       return;
     }
 
+    if (otpRequired && !currentOtpCode) {
+      const challengePrompt = t('Enter the 6-digit verification code from your authenticator app or a 12-character recovery code.');
+      setIsLoading(false);
+      setOtpErrorMessage(challengePrompt);
+      setModalState({
+        visible: true,
+        type: 'error',
+        title: t('Two-Factor Authentication'),
+        message: challengePrompt,
+      });
+      setTimeout(() => otpInputRef.current?.focus(), 0);
+      return;
+    }
+
     // Lock in-flight state, reserve an atomic session-commit authorization ticket, and create an AbortController.
     loginRequestInFlightRef.current = true;
     const commitAuthorization = authorizeBrokerSessionCommit();
@@ -1649,12 +1709,20 @@ export function AccountLoginScreen() {
 
     // Kick the POST before React loading-state re-render work so the network
     // RTT starts in this same touch turn.
+    const otpRequestFields = currentOtpCode
+      ? {
+        otp_code: currentOtpCode,
+        totp_code: currentOtpCode,
+        code: currentOtpCode,
+      }
+      : {};
     const loginRequestPromise = loginAPI(
       isOrrnnDemoLogin
         ? {
           login: Number(numericDemoLogin),
           password: currentPassword,
           broker_id: ORRNN_DEMO_PUBLIC_BROKER_ID,
+          ...otpRequestFields,
         }
         : {
           username: normalizedAccountId,
@@ -1663,6 +1731,7 @@ export function AccountLoginScreen() {
           // broker_id is case-sensitive on the server: send the exact
           // directory value, never the typed/normalized text.
           broker_id: selectedEndpoints.brokerId,
+          ...otpRequestFields,
         },
       { serverUrl: normalizedServerUrl, signal: loginAbortController.signal },
     );
@@ -1676,6 +1745,24 @@ export function AccountLoginScreen() {
     try {
       // Wait for the backend login HTTP response.
       const response: any = await loginRequestPromise;
+
+      if (isLoginOtpRequiredResponse(response)) {
+        const challengeMessage = t('Two-factor authentication code is required. Enter your authenticator or recovery code and tap LOGIN again.');
+        setOtpRequired(true);
+        setShowOtpField(true);
+        setOtpErrorMessage(challengeMessage);
+        recordAccountJournalEvent(`login 2FA challenge required for broker ${normalizedBrokerId}`, {
+          accountLogin: normalizedAccountId,
+        });
+        setModalState({
+          visible: true,
+          type: 'error',
+          title: t('Two-Factor Authentication'),
+          message: challengeMessage,
+        });
+        setTimeout(() => otpInputRef.current?.focus(), 0);
+        return;
+      }
 
       // ── Defensive response parsing ──
       // The V2 server's spec (AuthTokenResponse) returns `token` + nested
@@ -1842,6 +1929,7 @@ export function AccountLoginScreen() {
 
       // Mark navigation started so `finally` keeps the button in its loading state while the screen transitions away.
       didStartSuccessNavigation = true;
+      resetOtpChallengeState();
 
       // Defer non-blocking post-login persistence and profile fetches until after the route transition frame paints.
       schedulePostLoginWork(() => {
@@ -1934,6 +2022,24 @@ export function AccountLoginScreen() {
           ? error.message
           : t('Invalid credentials'),
       );
+
+      if (isLoginOtpChallengeError(error)) {
+        setOtpRequired(true);
+        setShowOtpField(true);
+        setOtpErrorMessage(safeErrorMessage);
+        recordAccountJournalEvent(`login 2FA challenge/verification failed: ${safeErrorMessage}`, {
+          level: 'error',
+          accountLogin: normalizedAccountId,
+        });
+        setModalState({
+          visible: true,
+          type: 'error',
+          title: t('Two-Factor Authentication'),
+          message: safeErrorMessage,
+        });
+        setTimeout(() => otpInputRef.current?.focus(), 0);
+        return;
+      }
 
       // Record the login failure in the Terminal Journal and show the error modal to the user.
       recordAccountJournalEvent(`login failed: ${safeErrorMessage}`, {
@@ -2312,6 +2418,81 @@ export function AccountLoginScreen() {
 
             {/* Spacer/divider element below the Password block. */}
             <View style={styles.fieldDivider} />
+
+            {/* Optional / Challenge-Triggered 2FA Authenticator Code */}
+            {showOtpField || otpRequired ? (
+              <View ref={otpFieldRef} collapsable={false} style={styles.fieldBlock}>
+                <View style={styles.otpLabelRow}>
+                  <Text style={[styles.inputLabel, { marginBottom: 0 }]}>{t('Authenticator Code (2FA)')}</Text>
+                  {otpRequired ? (
+                    <Text style={styles.otpRequiredBadge}>{t('Required')}</Text>
+                  ) : null}
+                </View>
+
+                <View style={[styles.inputRow, otpErrorMessage ? styles.otpInputRowError : null]}>
+                  <Ionicons name="shield-checkmark-outline" size={21} color={T.textSub} style={styles.inputLeadingIcon} />
+                  <TextInput
+                    ref={otpInputRef}
+                    style={[styles.input, styles.stackedInput, { backgroundColor: 'transparent', outlineStyle: 'none', outlineWidth: 0, borderWidth: 0 } as any]}
+                    value={otpCode}
+                    onFocus={() => focusLoginField(otpFieldRef.current)}
+                    onChangeText={updateOtpCode}
+                    placeholder={t('6-digit or recovery code')}
+                    placeholderTextColor={T.textSub}
+                    autoCapitalize="characters"
+                    keyboardType="default"
+                    maxLength={16}
+                    selectionColor={T.accent}
+                    cursorColor={T.accent}
+                    underlineColorAndroid="transparent"
+                    autoComplete="one-time-code"
+                    textContentType="oneTimeCode"
+                    spellCheck={false}
+                    autoCorrect={false}
+                    editable={!isLoading}
+                    accessibilityLabel={t('Authenticator Code (2FA)')}
+                    testID="login-otp-input"
+                  />
+                  {!otpRequired ? (
+                    <Pressable
+                      onPress={() => {
+                        otpCodeValueRef.current = null;
+                        setOtpCode('');
+                        setShowOtpField(false);
+                        setOtpErrorMessage('');
+                      }}
+                      hitSlop={LOGIN_TOUCH_HIT_SLOP}
+                      style={styles.eyeIconBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('Hide 2FA code field')}
+                    >
+                      <Ionicons name="close-outline" size={21} color={T.textSub} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {otpErrorMessage ? (
+                  <Text style={styles.otpErrorText} testID="login-otp-error">
+                    {otpErrorMessage}
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.otpToggleRow}>
+                <Pressable
+                  onPress={() => {
+                    setShowOtpField(true);
+                    setTimeout(() => otpInputRef.current?.focus(), 0);
+                  }}
+                  hitSlop={LOGIN_TOUCH_HIT_SLOP}
+                  disabled={isLoading}
+                  accessibilityRole="button"
+                  testID="login-toggle-otp-button"
+                >
+                  <Text style={styles.otpToggleText}>{t('Have a 2FA code?')}</Text>
+                </Pressable>
+              </View>
+            )}
 
             {/* Save Password Checkbox */}
             {/* Touchable row toggling whether credentials should be remembered in SecureStore after login. */}
@@ -2838,6 +3019,43 @@ function makeStyles(T: ThemeColors, isDark: boolean, insets: EdgeInsets, width: 
       color: secondaryText,
       fontSize: FONT_SIZE.md,
       fontWeight: FONT_WEIGHT.uiSemibold,
+    },
+
+    otpLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+    },
+
+    otpRequiredBadge: {
+      color: '#F59E0B',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
+
+    otpInputRowError: {
+      borderColor: T.trading.sell.primary,
+    },
+
+    otpErrorText: {
+      color: T.trading.sell.primary,
+      fontSize: FONT_SIZE.sm,
+      lineHeight: 16,
+      marginTop: 6,
+    },
+
+    otpToggleRow: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      marginTop: -4,
+      marginBottom: 8,
+    },
+
+    otpToggleText: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
     /* Success / Error Modal */

@@ -58,10 +58,10 @@ test('backgrounding an opening/closing sheet cancels delayed actions and removes
     setVisibilityBarrierNow: (value: boolean) => { barrier = value; }, hostHiddenImperativelyRef: hostHidden,
     searchInputRef: ref({ blur: () => { blurred++; } }), setKeyboardHeight: (value: number) => { keyboardHeight = value; },
     hasMeasuredOverlayRef: ref(true), onClose: () => { closes++; },
-  }) as () => void;
+  }) as (phase: 'suspend' | 'resume') => void;
 
   try {
-    reset();
+    reset('suspend');
     assert.equal(visible.current, false); assert.equal(parked.current, false); assert.equal(closing.current, false);
     assert.equal(owner.current, null); assert.equal(pending.current, null);
     assert.equal(overlay.pointerEvents, 'none'); assert.equal(body.pointerEvents, 'none'); assert.equal(barrier, false);
@@ -72,7 +72,7 @@ test('backgrounding an opening/closing sheet cancels delayed actions and removes
     await new Promise(resolve => setTimeout(resolve, 130));
     assert.equal(actions, 0, 'a deferred action from an interrupted gesture cannot execute after resume');
     assert.equal(reveals, 0, 'cancelled opening frames cannot recreate an invisible touch blocker');
-    reset(); assert.equal(closes, 1, 'foreground recovery must not close the underlying page a second time');
+    reset('suspend'); assert.equal(closes, 1, 'foreground recovery must not close the underlying page a second time');
   } finally {
     actionCancel.current?.(); revealCancel.current?.(); animationCancel.current?.();
     globalThis.requestAnimationFrame = originalFrame;

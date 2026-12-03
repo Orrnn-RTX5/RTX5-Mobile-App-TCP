@@ -56,7 +56,7 @@ import { useExecutableQuote } from '../quotes/useExecutableQuote';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { cancelPendingOrder, modifyPendingOrder } from '../../api/orders/pendingOrders';
-import { pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
+import { isStopLimitPendingType, pendingExpiry, pendingPriceRulesReady, roundPendingPrice, validatePendingOrder, type PendingTimeInForce } from '../../domain/pendingOrders';
 import { PendingOrderFields } from './PendingOrderFields';
 import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import { useTheme } from '../../ui/theme/useTheme';
@@ -262,8 +262,8 @@ export function PendingOrderScreen() {
     seeded.current = true;
     setSelectedType(order.type);
     setTradeVolume(Number(order.volume) > 0 ? Number(order.volume) : 0.01);
-    setPrice(Number(order.price)); setPriceLimit(Number(order.priceLimit));
-    setTimeInForce(order.timeInForce ?? 'GTC'); setExpiry(order.expiry);
+    setPrice(Number(order.price)); setPriceLimit(Number(order.priceLimit ?? 0));
+    setTimeInForce(order.timeInForce ?? 'GTC'); setExpiry(order.expiry ?? null);
 
     // Editing an existing order must preserve its saved protection levels.
     // An absent level stays blank; market quotes never seed protection.
@@ -281,6 +281,62 @@ export function PendingOrderScreen() {
     setTimeInForce(mode);
     setExpiry(timestamp);
   }, []);
+
+  const initialPrice = order ? Number(order.price) : 0;
+  const initialPriceLimit = order && isStopLimitPendingType(order.type) ? Number(order.priceLimit ?? 0) : 0;
+  const initialSl = order ? Number(order.sl ?? 0) : 0;
+  const initialTp = order ? Number(order.tp ?? 0) : 0;
+  const initialTimeInForce: PendingTimeInForce = order?.timeInForce ?? 'GTC';
+  const initialExpiry = order?.expiry ?? null;
+  const expirationDirty = Boolean(
+    order && (timeInForce !== initialTimeInForce || expiry !== initialExpiry),
+  );
+  const isDirty = Boolean(
+    order && (
+      price !== initialPrice
+      || (isStopLimitPendingType(order.type) && priceLimit !== initialPriceLimit)
+      || sl !== initialSl
+      || tp !== initialTp
+      || expirationDirty
+    ),
+  );
+
+  const formValidationError = useMemo((): string | null => {
+    if (!order || !isDirty) return null;
+    if (!pendingPriceRulesReady(rules)) {
+      return 'Wait for the symbol price precision and stop distance to load.';
+    }
+    const roundedPrice = roundPendingPrice(price, rules);
+    const roundedLimit = priceLimit > 0 ? roundPendingPrice(priceLimit, rules) : 0;
+    const roundedSl = sl > 0 ? roundPendingPrice(sl, rules) : null;
+    const roundedTp = tp > 0 ? roundPendingPrice(tp, rules) : null;
+    const changesTrigger = roundedPrice !== Number(order.price);
+    const quoteState = getCurrentAvailability();
+    if (changesTrigger && !quoteState.allowed) {
+      return 'Wait for a fresh live Bid/Ask quote before changing the trigger price.';
+    }
+    const priceError = validatePendingOrder({
+      ...rules,
+      type: order.type,
+      price: roundedPrice,
+      priceLimit: roundedLimit,
+      sl: roundedSl,
+      tp: roundedTp,
+      bid: quoteState.allowed ? quoteState.bid : undefined,
+      ask: quoteState.allowed ? quoteState.ask : undefined,
+      validateTrigger: changesTrigger,
+    });
+    if (priceError) return priceError;
+    if (expirationDirty) {
+      try {
+        pendingExpiry(timeInForce, expiry);
+      } catch (err) {
+        return (err as Error).message;
+      }
+    }
+    return null;
+  }, [order, isDirty, rules, price, priceLimit, sl, tp, getCurrentAvailability, displayBid, displayAsk, expirationDirty, timeInForce, expiry]);
+
   const submit = async (cancel: boolean) => {
     // Guard 1: Ensure screen is still active, no duplicate submission is running, account matches, and login is not read-only.
     if (!navigation.isFocused() || backNavigationStarted.current || !order || busy || submitLock.current || !scopeCurrent || blockInvestorTradeAction()) return;
@@ -294,6 +350,7 @@ export function PendingOrderScreen() {
     const roundedLimit = priceLimit > 0 ? roundPendingPrice(priceLimit, rules) : 0;
     const roundedSl = sl > 0 ? roundPendingPrice(sl, rules) : null;
     const roundedTp = tp > 0 ? roundPendingPrice(tp, rules) : null;
+    let resolvedExpiry: number | null | undefined;
     if (!cancel) {
       if (!pendingPriceRulesReady(rules)) { setError('Wait for the symbol price precision and stop distance to load.'); return; }
       const quoteState = getCurrentAvailability();
@@ -306,6 +363,14 @@ export function PendingOrderScreen() {
       });
 
       if (validation) { setError(validation); return; }
+      if (expirationDirty) {
+        try {
+          resolvedExpiry = pendingExpiry(timeInForce, expiry);
+        } catch (err) {
+          setError((err as Error).message);
+          return;
+        }
+      }
     }
 
     // Step 3: Send the broker request, invalidate cached pending-order queries on success, and pop back to Trade.
@@ -314,8 +379,11 @@ export function PendingOrderScreen() {
     try {
       if (cancel) await cancelPendingOrder(order.ticket);
       else await modifyPendingOrder(order.ticket, {
-        price: roundedPrice, ...(order.type.endsWith('_stop_limit') ? { price_limit: roundedLimit } : {}),
-        sl: roundedSl, tp: roundedTp, time_in_force: timeInForce, expiry: pendingExpiry(timeInForce, expiry),
+        price: roundedPrice,
+        ...(isStopLimitPendingType(order.type) ? { price_limit: roundedLimit } : {}),
+        sl: roundedSl,
+        tp: roundedTp,
+        ...(expirationDirty ? { time_in_force: timeInForce, expiry: resolvedExpiry } : {}),
       });
 
       if (!isActiveBrokerSessionOwnerStampCurrent(owner)) return;
@@ -573,13 +641,14 @@ export function PendingOrderScreen() {
             return (
               <FastPressable
                 key={tab.key}
-                disabled={busy || investorReadOnly}
-                onPress={() => setSelectedType(tab.key)}
+                disabled={true}
+                accessibilityState={{ selected: active, disabled: true }}
                 style={[
                   styles.orderTypeTab,
                   {
                     borderColor: active ? activeBorder : borderColor,
                     backgroundColor: active ? activeBg : panelColor,
+                    opacity: active ? 1 : 0.45,
                   },
                 ]}
               >
@@ -598,7 +667,7 @@ export function PendingOrderScreen() {
           })}
         </ScrollView>
 
-        {/* Spaced Volume, Slider & Account Telemetry Cards */}
+        {/* Spaced Volume, Slider & Account Telemetry Cards (type & volume are immutable on PUT /orders/pending/{ticket}) */}
         <View style={{ gap: 8 }}>
           <View style={[styles.volumeContainer, { backgroundColor: panelColor, borderColor: borderColor, minHeight: 46 }]}>
             <View style={[styles.volumeTopRow, { minHeight: 46 }]}>
@@ -607,11 +676,10 @@ export function PendingOrderScreen() {
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor }]}>
                     <FastPressable
-                      disabled={busy || investorReadOnly}
-                      onPressIn={() => startVolumeHold(-1)}
-                      onPressOut={stopVolumeHold}
+                      disabled={true}
+                      accessibilityState={{ disabled: true }}
                       accessibilityLabel="Decrease Volume"
-                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor }]}
+                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor, opacity: 0.4 }]}
                     >
                       <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
                     </FastPressable>
@@ -621,11 +689,10 @@ export function PendingOrderScreen() {
                       </Text>
                     </View>
                     <FastPressable
-                      disabled={busy || investorReadOnly}
-                      onPressIn={() => startVolumeHold(1)}
-                      onPressOut={stopVolumeHold}
+                      disabled={true}
+                      accessibilityState={{ disabled: true }}
                       accessibilityLabel="Increase Volume"
-                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor }]}
+                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor, opacity: 0.4 }]}
                     >
                       <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
                     </FastPressable>
@@ -650,7 +717,7 @@ export function PendingOrderScreen() {
             </View>
           </View>
 
-          {/* Interactive drag slider for quickly dialing lot volume between 0.01 and 1.00 lots. */}
+          {/* Read-only volume progress bar while editing an existing pending order. */}
           <View
             style={{
               height: 36,
@@ -660,23 +727,15 @@ export function PendingOrderScreen() {
               backgroundColor: panelColor,
               justifyContent: 'center',
               paddingHorizontal: 14,
+              opacity: 0.5,
             }}
             onLayout={event => {
               const nextWidth = event.nativeEvent.layout.width;
               sliderWidthRef.current = nextWidth;
               setSliderTrackWidth(nextWidth);
             }}
-            onStartShouldSetResponder={() => !(busy || investorReadOnly)}
-            onMoveShouldSetResponder={() => !(busy || investorReadOnly)}
-            onResponderTerminationRequest={() => false}
-            onResponderGrant={event => {
-              setSliderDragging(true);
-              updateVolumeFromSliderX(event.nativeEvent.locationX, true);
-            }}
-            onResponderMove={event => {
-              updateVolumeFromSliderX(event.nativeEvent.locationX, false);
-            }}
-            onResponderRelease={resetSliderDrag}
+            onStartShouldSetResponder={() => false}
+            onMoveShouldSetResponder={() => false}
             onResponderTerminate={resetSliderDrag}
             onResponderReject={resetSliderDrag}
           >
@@ -767,9 +826,9 @@ export function PendingOrderScreen() {
         />
 
         {/* Inline validation/broker error banner, busy spinner, and Delete Order / Save Changes action buttons. */}
-        {error ? (
+        {(error || formValidationError) ? (
           <View style={styles.errorBanner}>
-            <Text accessibilityRole="alert" style={[styles.errorText, { color: sellColor }]}>{error}</Text>
+            <Text accessibilityRole="alert" style={[styles.errorText, { color: sellColor }]}>{error || formValidationError}</Text>
           </View>
         ) : null}
 
@@ -814,21 +873,27 @@ export function PendingOrderScreen() {
             </FastPressable>
 
             {/* Primary button to submit modified trigger price, SL/TP, and expiration to the broker. */}
-            <FastPressable
-              disabled={busy}
-              onPress={() => { void submit(false); }}
-              accessibilityRole="button"
-              accessibilityLabel="Save pending order"
-              style={[
-                styles.placeLikeBtn,
-                {
-                  backgroundColor: '#3B82F6',
-                  opacity: busy ? 0.5 : 1,
-                },
-              ]}
-            >
-              <Text style={styles.placeLikeBtnText} numberOfLines={1}>Save Changes</Text>
-            </FastPressable>
+            {(() => {
+              const saveDisabled = busy || !isDirty || Boolean(formValidationError);
+              return (
+                <FastPressable
+                  disabled={saveDisabled}
+                  onPress={() => { void submit(false); }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save pending order"
+                  accessibilityState={{ disabled: saveDisabled }}
+                  style={[
+                    styles.placeLikeBtn,
+                    {
+                      backgroundColor: '#3B82F6',
+                      opacity: saveDisabled ? 0.5 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={styles.placeLikeBtnText} numberOfLines={1}>Save Changes</Text>
+                </FastPressable>
+              );
+            })()}
           </View>
         )}
 

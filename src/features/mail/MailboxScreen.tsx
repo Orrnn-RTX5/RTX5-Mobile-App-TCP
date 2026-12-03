@@ -15,8 +15,10 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
   KeyboardAvoidingView,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -526,68 +528,165 @@ export const MailboxScreenInner = memo(function MailboxScreenInner({
             </FastPressable>
           </View>
         ) : (
-          <ScrollView
-            style={styles.flex}
-            contentContainerStyle={styles.listContent}
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={styles.listCard}>
-              {viewState.messages.map((item, index) => (
-                <View key={item.id}>
-                  <FastPressable
-                    onPress={() => handleOpenMessage(item)}
-                    style={({ pressed }) => [styles.mailRow, pressed && styles.mailRowPressed]}
-                    latencyLabel="mailbox.message.open"
-                    accessibilityRole="button"
-                  >
-                    <View style={styles.unreadSlot}>
-                      {!item.read ? <View style={styles.unreadDot} /> : null}
-                    </View>
-                    <View style={styles.mailRowMain}>
-                      <View style={styles.mailRowHeader}>
-                        <Text
-                          style={[styles.mailFrom, !item.read && styles.mailUnreadText]}
-                          numberOfLines={1}
-                        >
-                          {item.from}
-                        </Text>
-                        <Text style={styles.mailTime} numberOfLines={1}>
-                          {formatMailTimestamp(item.timestamp)}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[styles.mailSubject, !item.read && styles.mailUnreadText]}
-                        numberOfLines={1}
-                      >
-                        {item.subject}
-                      </Text>
-                      {item.body ? (
-                        <Text style={styles.mailPreview} numberOfLines={2}>
-                          {item.body}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <FastPressable
-                      onPress={() => handleDeleteMessage(item)}
-                      hitSlop={10}
-                      latencyLabel="mailbox.row.delete"
-                      style={styles.rowDeleteBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('Delete')}
-                    >
-                      <Ionicons name="trash-outline" size={17} color={T.textMuted} />
-                    </FastPressable>
-                  </FastPressable>
-                  {index < viewState.messages.length - 1 ? <View style={styles.divider} /> : null}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
+          <MailboxVirtualList
+            messages={viewState.messages}
+            onOpenMessage={handleOpenMessage}
+            onDeleteMessage={handleDeleteMessage}
+            onRefreshInbox={() => loadInbox(false)}
+            styles={styles}
+            T={T}
+            isDark={isDark}
+          />
         )}
       </KeyboardAvoidingView>
     </Screen>
+  );
+});
+
+const MailboxListRow = memo(function MailboxListRow({
+  item,
+  isFirst,
+  isLast,
+  onOpenMessage,
+  onDeleteMessage,
+  styles,
+  mutedColor,
+  deleteLabel,
+}: {
+  item: MailMessage;
+  isFirst: boolean;
+  isLast: boolean;
+  onOpenMessage: (message: MailMessage) => void;
+  onDeleteMessage: (message: MailMessage) => void;
+  styles: ReturnType<typeof makeMailboxStyles>;
+  mutedColor: string;
+  deleteLabel: string;
+}) {
+  return (
+    <View
+      style={[
+        styles.rowCardItem,
+        isFirst && styles.rowCardItemFirst,
+        isLast && styles.rowCardItemLast,
+      ]}
+    >
+      <FastPressable
+        onPress={() => onOpenMessage(item)}
+        style={({ pressed }) => [styles.mailRow, pressed && styles.mailRowPressed]}
+        latencyLabel="mailbox.message.open"
+        accessibilityRole="button"
+      >
+        <View style={styles.unreadSlot}>
+          {!item.read ? <View style={styles.unreadDot} /> : null}
+        </View>
+        <View style={styles.mailRowMain}>
+          <View style={styles.mailRowHeader}>
+            <Text
+              style={[styles.mailFrom, !item.read && styles.mailUnreadText]}
+              numberOfLines={1}
+            >
+              {item.from}
+            </Text>
+            <Text style={styles.mailTime} numberOfLines={1}>
+              {formatMailTimestamp(item.timestamp)}
+            </Text>
+          </View>
+          <Text
+            style={[styles.mailSubject, !item.read && styles.mailUnreadText]}
+            numberOfLines={1}
+          >
+            {item.subject}
+          </Text>
+          {item.body ? (
+            <Text style={styles.mailPreview} numberOfLines={2}>
+              {item.body}
+            </Text>
+          ) : null}
+        </View>
+        <FastPressable
+          onPress={() => onDeleteMessage(item)}
+          hitSlop={10}
+          latencyLabel="mailbox.row.delete"
+          style={styles.rowDeleteBtn}
+          accessibilityRole="button"
+          accessibilityLabel={deleteLabel}
+        >
+          <Ionicons name="trash-outline" size={17} color={mutedColor} />
+        </FastPressable>
+      </FastPressable>
+      {!isLast ? <View style={styles.divider} /> : null}
+    </View>
+  );
+});
+
+const MailboxVirtualList = memo(function MailboxVirtualList({
+  messages,
+  onOpenMessage,
+  onDeleteMessage,
+  onRefreshInbox,
+  styles,
+  T,
+  isDark,
+}: {
+  messages: MailMessage[];
+  onOpenMessage: (message: MailMessage) => void;
+  onDeleteMessage: (message: MailMessage) => void;
+  onRefreshInbox: () => Promise<void>;
+  styles: ReturnType<typeof makeMailboxStyles>;
+  T: ThemeColors;
+  isDark: boolean;
+}) {
+  const { t } = useTranslation();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    void onRefreshInbox().finally(() => setRefreshing(false));
+  }, [onRefreshInbox]);
+
+  const keyExtractor = useCallback((item: MailMessage) => String(item.id), []);
+  const deleteLabel = t('Delete');
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: MailMessage; index: number }) => (
+      <MailboxListRow
+        item={item}
+        isFirst={index === 0}
+        isLast={index === messages.length - 1}
+        onOpenMessage={onOpenMessage}
+        onDeleteMessage={onDeleteMessage}
+        styles={styles}
+        mutedColor={T.textMuted}
+        deleteLabel={deleteLabel}
+      />
+    ),
+    [T.textMuted, deleteLabel, messages.length, onDeleteMessage, onOpenMessage, styles],
+  );
+
+  return (
+    <FlatList
+      data={messages}
+      keyExtractor={keyExtractor}
+      renderItem={renderItem}
+      style={styles.flex}
+      contentContainerStyle={styles.listContent}
+      keyboardShouldPersistTaps="always"
+      canCancelContentTouches={Platform.OS === 'ios'}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={12}
+      maxToRenderPerBatch={10}
+      updateCellsBatchingPeriod={16}
+      windowSize={7}
+      removeClippedSubviews={Platform.OS === 'android'}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          tintColor={isDark ? T.textSub : '#131722'}
+          colors={[T.accent]}
+        />
+      }
+    />
   );
 });
 
@@ -680,6 +779,24 @@ function makeMailboxStyles(
       borderRadius: 14,
       borderWidth: 1,
       borderColor,
+      overflow: 'hidden',
+    },
+    rowCardItem: {
+      backgroundColor: cardBg,
+      borderLeftWidth: 1,
+      borderRightWidth: 1,
+      borderColor,
+    },
+    rowCardItemFirst: {
+      borderTopWidth: 1,
+      borderTopLeftRadius: 14,
+      borderTopRightRadius: 14,
+      overflow: 'hidden',
+    },
+    rowCardItemLast: {
+      borderBottomWidth: 1,
+      borderBottomLeftRadius: 14,
+      borderBottomRightRadius: 14,
       overflow: 'hidden',
     },
     mailRow: {

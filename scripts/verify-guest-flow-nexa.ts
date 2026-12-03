@@ -16,15 +16,33 @@
  *   node ./scripts/run-tsx-cli.js scripts/verify-guest-flow-nexa.ts
  */
 
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { config } from 'dotenv';
+
+function loadEnvFile(filePath: string): void {
+  const fullPath = resolve(process.cwd(), filePath);
+  if (!existsSync(fullPath)) return;
+  for (const rawLine of readFileSync(fullPath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIndex = line.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = line.slice(0, eqIndex).trim();
+    if (!key || process.env[key] !== undefined) continue;
+    let value = line.slice(eqIndex + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  }
+}
 
 // Runs read-only broker discovery and anonymous REST endpoint checks for Nexa, then writes a JSON evidence file.
 async function main() {
   // Step 1: Load `.env` files before importing app modules so directory URLs are populated.
-  config({ path: '.env.local' }); config({ path: '.env' });
+  loadEnvFile('.env.local');
+  loadEnvFile('.env');
   const { getBrokerDirectory } = await import('../src/api/broker');
   const { createPublicBrokerContext } = await import('../src/state/publicBrokerContext');
 

@@ -101,7 +101,7 @@ export function makeSymbolPropertiesStyles(T: ThemeColors, isDark: boolean) {
     symbolText: {
       flexShrink: 1,
       color: T.text,
-      fontSize: 25,
+      fontSize: FONT_SIZE.hero,
       lineHeight: 29,
       fontWeight: FONT_WEIGHT.bold,
       letterSpacing: -0.6,

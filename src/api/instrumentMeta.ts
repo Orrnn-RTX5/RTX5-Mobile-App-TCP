@@ -27,6 +27,11 @@ import { derivePointFromDigits } from '../utils/pricePoint';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 /**
+ * Normalized symbol execution mode (`request`, `instant`, `market`, `exchange`, or `unsupported`).
+ */
+export type SymbolExecutionMode = 'request' | 'instant' | 'market' | 'exchange' | 'unsupported';
+
+/**
  * Normalized metadata DTO for a single trading instrument.
  * Consumed by quote formatters, order ticket validators, profit/margin calculators,
  * and the Symbol Specification screen.
@@ -35,7 +40,10 @@ export interface InstrumentMetaDTO {
   // Canonical broker symbol identifier (e.g., "EURUSD", "BTCUSDm").
   symbol: string;
 
-  // Broker trade mode (e.g., Full, CloseOnly, Disabled, or numeric MT5 enum).
+  // Normalized execution mode (request, instant, market, exchange, or unsupported).
+  executionMode?: SymbolExecutionMode;
+
+  // Broker trade mode (e.g., Full, CloseOnly, Disabled, or numeric server enum).
   tradeMode?: string | number;
 
   // Whether the symbol is marked visible in the broker's Market Watch.
@@ -386,6 +394,81 @@ const CHART_MODE_FIELD_KEYS = [
   'chart_mode',
 ] as const;
 
+// Candidate property names for symbol execution mode on a raw instrument record.
+const EXECUTION_MODE_FIELD_KEYS = [
+  'execution_mode',
+  'executionMode',
+  'trade_exemode',
+  'tradeExeMode',
+  'trade_execution',
+  'tradeExecution',
+] as const;
+
+/**
+ * Normalizes a raw symbol execution mode value across numeric (`0..3`) and string aliases.
+ * Empty/omitted values default to `'market'`; non-empty unknown values map to `'unsupported'`.
+ */
+export const normalizeInstrumentExecutionModeValue = (value: unknown): SymbolExecutionMode => {
+  if (value === undefined || value === null) {
+    return 'market';
+  }
+
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      return 'unsupported';
+    }
+    const code = Math.trunc(value);
+    if (code === 0) return 'request';
+    if (code === 1) return 'instant';
+    if (code === 2) return 'market';
+    if (code === 3) return 'exchange';
+    return 'unsupported';
+  }
+
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) {
+      return 'market';
+    }
+    if (
+      normalized === '0' ||
+      normalized === 'request' ||
+      normalized === 'request_execution' ||
+      normalized === 'execution_request'
+    ) {
+      return 'request';
+    }
+    if (
+      normalized === '1' ||
+      normalized === 'instant' ||
+      normalized === 'instant_execution' ||
+      normalized === 'execution_instant'
+    ) {
+      return 'instant';
+    }
+    if (
+      normalized === '2' ||
+      normalized === 'market' ||
+      normalized === 'market_override' ||
+      normalized === 'market_execution' ||
+      normalized === 'execution_market'
+    ) {
+      return 'market';
+    }
+    if (
+      normalized === '3' ||
+      normalized === 'exchange' ||
+      normalized === 'exchange_execution' ||
+      normalized === 'execution_exchange'
+    ) {
+      return 'exchange';
+    }
+    return 'unsupported';
+  }
+
+  return 'unsupported';
+};
+
 // Narrow an unknown value to a plain non-array object record, or return null.
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -629,6 +712,19 @@ export const normalizeInstrumentMetaPayload = (
   const calculation = pickStringField(record, CALCULATION_FIELD_KEYS);
   const chartMode = pickStringField(record, CHART_MODE_FIELD_KEYS);
 
+  let hasExecutionModeField = false;
+  let rawExecutionMode: unknown;
+  for (const key of EXECUTION_MODE_FIELD_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(record, key) && record[key] !== undefined) {
+      hasExecutionModeField = true;
+      rawExecutionMode = record[key];
+      break;
+    }
+  }
+  const executionMode = hasExecutionModeField
+    ? normalizeInstrumentExecutionModeValue(rawExecutionMode)
+    : undefined;
+
   // Construct the base DTO while preserving extra properties from `record`.
   const meta: InstrumentMetaDTO = {
     ...(typeof record.trade_mode === 'string' || typeof record.trade_mode === 'number' ? { tradeMode: record.trade_mode } : {}),
@@ -715,6 +811,10 @@ export const normalizeInstrumentMetaPayload = (
 
   if (chartMode !== undefined) {
     meta.chartMode = chartMode;
+  }
+
+  if (executionMode !== undefined) {
+    meta.executionMode = executionMode;
   }
 
   // Resolve decimal digits from explicit fields first, falling back to point/tickSize step decimals.

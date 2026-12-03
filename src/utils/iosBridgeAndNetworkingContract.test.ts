@@ -149,10 +149,12 @@ test('withRtx5BinaryTcpBridge avoids Go calls in ObjC +load, targets iOS 16.4, t
   assert.match(pluginSource, /withAppDelegate/);
   assert.match(pluginSource, /withIosAppDelegateBridgeLauncher/);
   assert.match(pluginSource, /NSClassFromString\("Rtx5BinaryTcpBridgeLoader"\)/);
+  assert.match(pluginSource, /UIApplicationDidFinishLaunchingNotification/);
+  assert.match(pluginSource, /UIApplicationDidEnterBackgroundNotification/);
   assert.match(pluginSource, /UIApplicationWillEnterForegroundNotification/);
-  assert.match(pluginSource, /UIApplicationDidBecomeActiveNotification/);
+  assert.match(pluginSource, /UIApplicationDidReceiveMemoryWarningNotification/);
   assert.match(pluginSource, /Rtx5EnsureMobileBridgeActive/);
-  assert.match(pluginSource, /HTTPMaximumConnectionsPerHost = 64/);
+  assert.match(pluginSource, /HTTPMaximumConnectionsPerHost = 16/);
   assert.match(pluginSource, /config\.URLCache = nil;/);
   assert.match(pluginSource, /NSURLRequestReloadIgnoringLocalCacheData/);
   assert.match(pluginSource, /config\.waitsForConnectivity = NO;/);
@@ -248,7 +250,7 @@ test('iOS live feed, rapid burst trading, and trade close pipelines stay warm ac
 
   const quotesWs = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
   assert.match(quotesWs, /Platform\.OS === 'ios' && nextAppState === 'inactive'/);
-  assert.match(quotesWs, /wasAppActive && this\.ws\?\.readyState === WebSocket\.OPEN/);
+  assert.match(quotesWs, /wasAppActive &&\s+this\.ws\?\.readyState === WebSocket\.OPEN/);
 
   const publicMarketWs = readSource('src/api/ws/orrnnDemoPublicMarketSocket.ts');
   assert.match(publicMarketWs, /Platform\.OS === 'ios' \? state !== 'background' : state === 'active'/);

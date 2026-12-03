@@ -63,7 +63,7 @@ test('ChartScreen WebView disables stale cache and ActionSheet respects live iOS
   const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
   const sheetSource = readSource('src/ui/components/ActionSheet/ActionSheet.tsx');
 
-  assert.match(chartSource, /cacheEnabled=\{false\}/);
+  assert.match(chartSource, /cacheEnabled=\{!__DEV__\}/);
   assert.match(
     sheetSource,
     /keepFullHeightSheet[\s\S]*?Platform\.OS === 'android'[\s\S]*?screenHeight[\s\S]*?windowHeight \|\| currentOverlayHeight \|\| screenHeight/,

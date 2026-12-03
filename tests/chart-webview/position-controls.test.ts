@@ -54,6 +54,8 @@ function harness(width=330,height=300){
     series:{priceToCoordinate:(price:number)=>price},_appliedOverlayPayload:null,_overlayPayload:null,_overlayLabelLayer:layer,
     ensureOverlayLabelLayer:()=>layer,renderTradeHistorySegmentDom(){},renderPendingOrderDraftAdornment(){},
     resolveAnchoredOverlayLabelLane:()=>({}),applyAnchoredOverlayLabelLane(){},applyPendingOrderDraftLabelLayout(){},
+    hasTradeHistoryArrowMarkers:()=>false,applyOpenPositionLabelBadgeChrome(){},
+    resolveOpenPositionOverlapClusters:(items:any[])=>items.map(()=>({isCluster:false,occludedLabel:false,occludedLine:false,lineOpacity:'1'})),
     isTradeOverlayYInsidePane:(y:number,bounds:any)=>y>=bounds.top&&y<=bounds.bottom,
     upsertOverlayDomNode:(_:Node,key:string)=>nodes[key]??(nodes[key]=layer.appendChild(new Node())),
     window:{addEventListener:(type:string,fn:Function)=>{windowListeners[type]=fn;},ReactNativeWebView:{postMessage:(raw:string)=>messages.push(JSON.parse(raw))}},

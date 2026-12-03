@@ -125,6 +125,7 @@ function harness() {
     lastChartBackgroundColor: '#121212',
     lastChartAxisBackgroundColor: '#121212',
     lastChartTextColor: '#FFFFFF',
+    lastVolumeCustomColors: {},
     lastInitHostOptions: {
       layout: { background: { color: '#121212' }, textColor: '#FFFFFF' },
       customColors: { grid: DARK_GRID, axisDivider: 'rgba(148,163,184,0.38)' },
@@ -174,6 +175,7 @@ function harness() {
     resolveReadableRightPriceScaleFallbackTextColor: (color: string) => color,
     applyChartAxisDividerColor: (color: string) => { context.chartAxisDividerColor = color; },
     applyPeriodSeparatorOptions() {},
+    syncVolumeSeriesPresentation() {},
     updateChartPaneBackgroundLayer() {},
     getChartAxisDividerLayer: () => null,
     getPeriodSeparatorLayer: () => null,
@@ -308,7 +310,7 @@ test('Chart 3-dot menu offers Hide Grid / Show Grid through the shared display p
 
   assert.match(
     moreSource,
-    /\[\s*TEXT_MUTED,[\s\S]*chartDisplay\.showGrid,[\s\S]*\],\s*\);\s*$/,
+    /\[\s*TEXT_MUTED,[\s\S]*chartDisplay\.showGrid,[\s\S]*\],\s*\);/,
     'the menu label must refresh when grid visibility changes',
   );
 

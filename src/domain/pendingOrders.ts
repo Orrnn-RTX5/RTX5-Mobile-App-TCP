@@ -102,8 +102,16 @@ export function validatePendingOrder(input: PendingPriceRules & {
   const distance = pendingMinimumDistance(input);
   const epsilon = Math.max(pendingPoint(input) * 1e-5, Number.EPSILON * Math.max(price, 1) * 8);
   if (!Number.isFinite(price) || price <= 0) return 'Trigger price must be greater than 0.';
-  if (isStopLimitPendingType(type) && (!Number.isFinite(priceLimit) || Number(priceLimit) <= 0)) {
-    return 'Stop Limit price must be greater than 0.';
+  if (isStopLimitPendingType(type)) {
+    if (!Number.isFinite(priceLimit) || Number(priceLimit) <= 0) {
+      return 'Stop Limit price must be greater than 0.';
+    }
+    if (type === 'buy_stop_limit' && Number(priceLimit) >= price) {
+      return 'Stop Limit price must be below Trigger price for Buy Stop Limit.';
+    }
+    if (type === 'sell_stop_limit' && Number(priceLimit) <= price) {
+      return 'Stop Limit price must be above Trigger price for Sell Stop Limit.';
+    }
   }
 
   if (input.validateTrigger !== false) {
@@ -148,16 +156,17 @@ export const endOfUtcDaySeconds = (tsOrDate: number | Date = new Date()): number
 };
 
 // Resolves the order expiration timestamp in Unix seconds (`null` for GTC,
-// end of today for DAY, 23:59:59 UTC of the chosen UTC day for SPECIFIED_DAY,
-// or a validated future timestamp for GTD).
+// 23:59:59 UTC of today for DAY, 23:59:59 UTC of the chosen UTC day for SPECIFIED_DAY,
+// or a validated future timestamp at least 60s ahead for GTD).
 export function pendingExpiry(
   timeInForce: PendingTimeInForce, value?: number | null, nowMs = Date.now(),
 ): number | null {
   if (timeInForce === 'GTC') return null;
 
+  const nowSec = Math.floor(nowMs / 1000);
   let expiry: number | null | undefined;
   if (timeInForce === 'DAY') {
-    expiry = endOfLocalDaySeconds(new Date(nowMs));
+    expiry = endOfUtcDaySeconds(nowSec);
   } else if (timeInForce === 'SPECIFIED_DAY') {
     if (!Number.isSafeInteger(value) || Number(value) <= 0 || Number(value) >= 1e11) {
       throw new Error('Expiration must be a future date and time in Unix seconds.');
@@ -167,8 +176,13 @@ export function pendingExpiry(
     expiry = value;
   }
 
-  if (!Number.isSafeInteger(expiry) || Number(expiry) <= Math.floor(nowMs / 1000) || Number(expiry) >= 1e11) {
-    throw new Error('Expiration must be a future date and time in Unix seconds.');
+  const minExpirySec = timeInForce === 'DAY' ? nowSec + 1 : nowSec + 60;
+  if (!Number.isSafeInteger(expiry) || Number(expiry) < minExpirySec || Number(expiry) >= 1e11) {
+    throw new Error(
+      timeInForce === 'DAY'
+        ? 'Expiration must be a future date and time in Unix seconds.'
+        : 'Expiration must be at least 1 minute in the future in Unix seconds.',
+    );
   }
 
   return Number(expiry);

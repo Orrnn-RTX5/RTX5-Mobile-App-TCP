@@ -189,6 +189,9 @@ async function mountRealtimeServiceHarness() {
 
   const closedTickets: string[] = [];
   let refreshCount = 0;
+  let capturedBinaryTarget: binaryTradeEvents.BinaryTradeEventStreamTarget | null = null;
+  const invalidatedHistoryRoots: string[] = [];
+  const invalidatedLifecycleRoots: string[] = [];
   let openPositions: Array<{ id: string; symbol: string; volume: number; side: 'buy' | 'sell'; pnl: number }> = [
     { id: '70190', symbol: 'XAUUSD', volume: 0.1, side: 'buy', pnl: 15 },
     { id: '70191', symbol: 'EURUSD', volume: 0.2, side: 'sell', pnl: -5 },
@@ -262,7 +265,12 @@ async function mountRealtimeServiceHarness() {
     },
     '../../state/positionsState': { usePositionsState: { getState: () => positionsState } },
     '../../state/providers/AppProviders': {
-      appQueryClient: { invalidateQueries: () => Promise.resolve() },
+      appQueryClient: {
+        invalidateQueries: (filter: { queryKey: readonly unknown[] }) => {
+          invalidatedHistoryRoots.push(String(filter.queryKey[0]));
+          return Promise.resolve();
+        },
+      },
     },
     '../../state/activeBrokerSession': {
       captureActiveBrokerSession: () => ({
@@ -283,7 +291,11 @@ async function mountRealtimeServiceHarness() {
     './socketPayloadIdentity': socketPayloadIdentity,
     './reconnectBackoff': reconnectBackoff,
     '../../utils/securityRedaction': { redactDiagnosticValue: (value: unknown) => value },
-    '../../query/authenticatedQueryScope': { invalidateSessionQueryRoots: async () => {} },
+    '../../query/authenticatedQueryScope': {
+      invalidateSessionQueryRoots: async (_client: unknown, _ns: string, roots: readonly string[]) => {
+        invalidatedLifecycleRoots.push(...roots);
+      },
+    },
     './realtimePositionPolicy': realtimePositionPolicy,
     './accountSocket.helpers': accountSocketHelpers,
     '../../features/trade/modifyPositionCoordinator': {
@@ -297,7 +309,15 @@ async function mountRealtimeServiceHarness() {
       recordTerminalExecutionEvent: () => false,
     },
     '../orders/orderCommands': { notifyOrderCommandRealtimeEvent: () => false },
-    './binaryTradeEvents': binaryTradeEvents,
+    './binaryTradeEvents': {
+      ...binaryTradeEvents,
+      BinaryTradeEventSubscriber: class extends binaryTradeEvents.BinaryTradeEventSubscriber {
+        public override start(target: binaryTradeEvents.BinaryTradeEventStreamTarget): void {
+          capturedBinaryTarget = target;
+          super.start(target);
+        }
+      },
+    },
     './protectionTriggeredEvent': protectionTriggeredEvent,
     './tradeSocketProtocol': tradeSocketProtocol,
     '../../state/useConnectionTelemetryStore': {
@@ -368,6 +388,17 @@ async function mountRealtimeServiceHarness() {
     deliver(message: Record<string, unknown>) {
       socket.onmessage?.({ data: JSON.stringify(message) });
     },
+    deliverBinary(payload: Record<string, unknown>) {
+      assert.ok(capturedBinaryTarget, 'BinaryTradeEventSubscriber must be bound');
+      capturedBinaryTarget.onPayload(payload);
+    },
+    setSocketConnecting() {
+      socket.readyState = FakeWebSocket.CONNECTING;
+    },
+    closeSocket() {
+      socket.readyState = FakeWebSocket.CLOSED;
+      socket.onclose?.({ code: 1006 });
+    },
     runTimersUpTo(maxDelayMs: number) {
       const due = timeouts.filter((entry) => entry.delayMs <= maxDelayMs);
       for (const timer of due) {
@@ -379,6 +410,8 @@ async function mountRealtimeServiceHarness() {
     getClosedTickets: () => [...closedTickets],
     getOpenIds: () => openPositions.map((p) => p.id),
     getRefreshCount: () => refreshCount,
+    takeInvalidatedHistoryRoots: () => invalidatedHistoryRoots.splice(0).sort(),
+    takeInvalidatedLifecycleRoots: () => invalidatedLifecycleRoots.splice(0).sort(),
   };
 }
 
@@ -487,7 +520,7 @@ test('BinaryTradeEventSubscriber stands down cleanly on HTTP 404 without infinit
     // Only one probe each for account-sub and binary-stream.
     assert.deepEqual(calls.sort(), [
       'http://127.0.0.1:18404/__rtx5_binary_account_sub',
-      'http://127.0.0.1:18404/__rtx5_binary_stream',
+      'http://127.0.0.1:18404/__rtx5_binary_stream?only=trade',
     ]);
 
     // Subsequent start / stop(unbind=true) must NOT spam unsupported 404 endpoints.
@@ -502,6 +535,127 @@ test('BinaryTradeEventSubscriber stands down cleanly on HTTP 404 without infinit
 
     assert.equal(calls.length, 2);
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('0x3A binary trade events reconcile positions and invalidate history/lifecycle caches while /ws/v2 is connecting or closed', async () => {
+  const harness = await mountRealtimeServiceHarness();
+  harness.takeInvalidatedHistoryRoots();
+  harness.takeInvalidatedLifecycleRoots();
+
+  // Case 1: /ws/v2 is currently CONNECTING when 0x3A pushes a remote position_modified (SL/TP edit).
+  harness.setSocketConnecting();
+  harness.deliverBinary({
+    channel: `positions.${LOGIN}`,
+    account_login: Number(LOGIN),
+    data: {
+      type: 'position_modified',
+      data: {
+        ticket: 70190,
+        account_login: Number(LOGIN),
+        symbol: 'XAUUSD',
+        price_sl: 2500.5,
+        price_tp: 2700.0,
+      },
+    },
+  });
+
+  harness.runTimersUpTo(5000);
+  await flushMicrotasks();
+  assert.equal(harness.getRefreshCount(), 1, '0x3A remote SL/TP update while WS is CONNECTING must reconcile positions');
+  assert.ok(
+    harness.takeInvalidatedLifecycleRoots().includes('accountSummary'),
+    '0x3A event while WS is CONNECTING must invalidate accountSummary',
+  );
+  harness.takeInvalidatedHistoryRoots();
+
+  // Case 2: /ws/v2 has closed (reconnecting), then 0x3A delivers a remote close -> must still invalidate history/lifecycle and remove + reconcile position.
+  harness.closeSocket();
+  harness.deliverBinary({
+    channel: `positions.${LOGIN}`,
+    account_login: Number(LOGIN),
+    data: {
+      type: 'position_closed',
+      data: {
+        ticket: 70191,
+        account_login: Number(LOGIN),
+        symbol: 'EURUSD',
+        closed_at: 1792658101,
+      },
+    },
+  });
+
+  assert.deepEqual(harness.getOpenIds(), ['70190', '70192']);
+  harness.runTimersUpTo(250);
+  await flushMicrotasks();
+  assert.ok(harness.getRefreshCount() >= 2, '0x3A remote close while WS is CLOSED must still urgently reconcile positions');
+  assert.deepEqual(harness.takeInvalidatedHistoryRoots(), ['accountDeals', 'deals', 'positionHistory']);
+  assert.ok(harness.takeInvalidatedLifecycleRoots().includes('pendingOrders'));
+});
+
+test('BinaryTradeEventSubscriber retries transient missing-body / read drops when ReadableStream is supported', async () => {
+  const originalFetch = globalThis.fetch;
+  let streamCalls = 0;
+  const receivedPayloads: Array<Record<string, unknown>> = [];
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/__rtx5_binary_account_sub')) {
+      return new Response(null, { status: 204 });
+    }
+
+    streamCalls += 1;
+    if (streamCalls === 1) {
+      // Simulate a transient empty 200 without ReadableStream body before bridge stream initializes.
+      return { ok: true, status: 200, body: null } as unknown as Response;
+    }
+
+    const tradePayload = encodeBinaryTradeEventPayload({
+      eventKind: 1,
+      accountLogin: 200025,
+      timestampMs: 1792658102000,
+      channel: 'positions.200025',
+      dataObj: { type: 'position_opened', data: { ticket: 99100, account_login: 200025 } },
+    });
+    const frame = encodeBinaryStreamFrame(binaryTradeEvents.FRAME_BINARY_TRADE_EVENT, tradePayload);
+    let delivered = false;
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader() {
+          return {
+            async read() {
+              if (!delivered) {
+                delivered = true;
+                return { done: false, value: frame };
+              }
+              return { done: true, value: undefined };
+            },
+          };
+        },
+      },
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  const subscriber = new binaryTradeEvents.BinaryTradeEventSubscriber();
+  try {
+    subscriber.start({
+      apiBase: 'http://127.0.0.1:18404/api/v2',
+      accountLogin: '200025',
+      accessToken: 'jwt-token-1',
+      onPayload: (payload) => {
+        receivedPayloads.push(payload);
+      },
+    });
+
+    await new Promise((done) => setTimeout(done, 550));
+    assert.ok(streamCalls >= 2, 'subscriber must retry after transient non-stream 200 response');
+    assert.equal(receivedPayloads.length, 1);
+    assert.equal(receivedPayloads[0].channel, 'positions.200025');
+  } finally {
+    subscriber.stop(false);
     globalThis.fetch = originalFetch;
   }
 });

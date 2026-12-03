@@ -4,6 +4,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import * as pendingRules from '../../domain/pendingOrders';
+import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { safeRouterBack } from '../../utils/navigation';
 
 type Element = { type: string; props: Record<string, any>; children: unknown[] };
@@ -107,6 +108,7 @@ function mount(options: { canGoBack?: boolean; backThrows?: boolean; platform?: 
     '../../query/websocket': { useLiveSymbolQuote: () => ({ bid: 99, ask: 101 }) },
     '../quotes/useExecutableQuote': { useExecutableQuote: () => ({ quote: { bid: 99, ask: 101 }, getCurrentAvailability: () => ({ allowed: true, bid: 99, ask: 101 }) }) },
     '../../utils/iosScrollPauseState': { useIosScrollPauseHandlers: () => ({}) },
+    '../../utils/interactionLifecycle': { registerInteractionLifecycleHandler },
     '../../state/themeMode': { useIsDarkTheme: () => true },
     '../../api/orders/pendingOrders': {
       modifyPendingOrder: (ticket: number, body: Record<string, unknown>) => { commands.push('modify'); modifications.push({ ticket, body }); return request; },

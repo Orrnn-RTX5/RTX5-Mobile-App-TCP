@@ -11,16 +11,15 @@
 // - A trading signal card, upcoming economic events and latest news.
 // The High Margin, events and news cards show three rows and can be opened to show all rows.
 //
-// Where the data comes from: the live price comes from the quotes WebSocket (live price feed) and
-// the candles (price bars with open, high, low and close) come from the live candle stream. The
-// High Margin, signal, events and news cards use fixed sample data written in this file; they do
-// not load anything from the server.
+// Where the data comes from: the live price comes from the quotes WebSocket, candles come from
+// the live candle stream, Order Book L2 depth comes from `/api/v2/depth/{symbol}` + WebSocket/TCP
+// binary `0x24` streams, and market news comes from `GET /api/v1/news`. Zero mock sample data is
+// stored or rendered in this file.
 //
 // Main pieces, in order:
-// 1. Sample data lists and small helpers (time text, decimals, smooth curve path). Some of them
-//    (the curve path and the signal detail list) are not used by the page now.
-// 2. ChartAnalyticsScreen: reads the route, removes the instant-open cover when drawn, loads the
-//    live price and candles, and works out the daily range and the performance values.
+// 1. Small formatting helpers (time text, news age, decimal precision).
+// 2. ChartAnalyticsScreen: reads the route, removes the instant-open cover when drawn, loads live
+//    prices/candles/news, renders L2 Depth of Market, and works out daily range & performance.
 // 3. The JSX: header, Performance card, Daily Range card, High Margin card, signal card, events
 //    card and news card.
 // 4. Styles.
@@ -553,7 +552,17 @@ export function ChartAnalyticsScreen() {
 
         {/* Latest news card — live GET /api/v1/news */}
         <View style={[styles.card, { marginBottom: 40 }]}>
-          <Text style={styles.cardHeader}>{t('Latest News')}</Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[styles.cardHeader, { marginBottom: 0 }]}>{t('Latest News')}</Text>
+            <Pressable
+              onPress={() => router.push('/news')}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel={t('View All')}
+            >
+              <Text style={styles.linkText}>{t('View All')}</Text>
+            </Pressable>
+          </View>
           {newsLoading && !newsLoaded ? (
             <View style={styles.emptyFeedBox}>
               <Text style={styles.emptyFeedText}>{t('Loading news…')}</Text>

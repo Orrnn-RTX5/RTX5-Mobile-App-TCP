@@ -77,10 +77,13 @@ test('price-axis touches choose scaling except when the trader explicitly grabs 
   const context: any = {
     rememberPointerDown() {}, cancelFreshSeriesVerticalCenter() {}, stopVerticalPanGlide() {}, postChartTouchState() {},
     horizontalScrollMotionActive: false, activeHorizontalScrollGesture: false, activeHorizontalScrollGestureUntil: 0,
-    rightPriceScaleGestureActive: false, isCrosshairInteractionActive: () => false, isScaleGestureEvent: () => false,
-    getClientPoint: () => ({ x: 350, y: 200 }),
+    rightPriceScaleGestureActive: false, isDrawingToolInteractionActive: () => false,
+    shouldYieldPointerDownToDrawingManager: () => false, isCrosshairInteractionActive: () => false, isScaleGestureEvent: () => false,
+    getClientPoint: () => ({ x: 350, y: 200 }), getClampedRelativePoint: () => ({ x: 350, y: 200 }),
+    lastVertPanClientX: null, pendingPointerTap: null, vertPanPending: null,
     resolveTradeLineDragHitFromEvent: () => ({ handle, hit: { dragKey: 'sl' } }),
-    beginTradeLineDragFromHit: () => actions.push('stop-drag'), clearCompletedChartTap() {}, stopChartEvent() {},
+    beginTradeLineDragFromHit: () => actions.push('stop-drag'), clearCompletedChartTap() {}, clearCompletedRightPriceScaleTap() {}, stopChartEvent() {},
+    pickOpenPositionOverlayLineAtY: () => null,
     isRightPriceScaleGesturePoint: () => true, isVerticalChartMovementBlocked: () => false,
     beginRightPriceScaleGesture: () => { actions.push('axis-scale'); return true; },
   };
@@ -116,7 +119,7 @@ test('SL and TP prices update locally and survive older native payloads without 
     const context: any = {
       _overlayPayload: { priceLines: [{ dragKey, price: 100, labelSideText: 'SL', labelValueText: 'old' }, peer] },
       _appliedOverlayPayload: null, _overlayPriceLinesByDragKey: {}, formatChartBrokerPrice: formatPrice,
-      activeTradeLineDrag: { dragKey, lastPrice: 102.25 },
+      activeTradeLineDrag: { dragKey, lastPrice: 102.25 }, activeOpenPositionHold: null,
     };
 
     const runtime = runInNewContext(`${priceFunctions}
@@ -163,8 +166,10 @@ test('cancelling either a draft or executed stop restores its starting price and
       el: { style: {} }, restoreChartTouchInteractions: () => { resumed++; },
       updateDraggedOverlayLinePreview: (_key: string, price: number) => prices.push(price),
       cancelChartTradeLineDragMove() {}, keepTradeLineDragPriceScaleLocked() {}, isValidPriceRange: () => false,
-      enableRightPriceAutoScale() {}, roundOverlayDragPrice: (price: number) => price,
+      chartAutoScaleEnabled: true, enableRightPriceAutoScale() {}, disableRightPriceAutoScaleForCurrentRange() {},
+      roundOverlayDragPrice: (price: number) => price,
       postChartTradeLineDrag: (phase: string, key: string, price: number) => messages.push({ phase, key, price }),
+      pendingPointerTap: null, suppressNextChartClickUntil: 0,
       scheduleTradeLineDragDomRefresh() {}, stopChartEvent() {}, Date,
     };
 
@@ -188,7 +193,7 @@ test('draft and position drag messages carry the current chart context and exact
     window: { ReactNativeWebView: { postMessage: (value: string) => messages.push(JSON.parse(value)) } },
   };
 
-  const post = runInNewContext(`(function(phase,dragKey,price){${extractFunctionBody(CH_HTML, 'postChartTradeLineDrag')}})`, context);
+  const post = runInNewContext(`(function(phase,dragKey,price,controlOverride){${extractFunctionBody(CH_HTML, 'postChartTradeLineDrag')}})`, context);
   post('start', 'position-stop:sl:81', 100); post('end', 'position-stop:sl:81', 102.25); post('cancel', 'tp', 120);
   assert.equal(messages[0].positionId, '81'); assert.equal(messages[0].requestId, messages[1].requestId);
   assert.equal(messages[1].levelRole, 'sl'); assert.equal(messages[1].price, 102.25);

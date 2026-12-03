@@ -89,12 +89,12 @@ test('socket suspension preserves demand and caches while disconnect keeps logou
     readSource('src/domain/candles/ws/candlesSocket/CandlesWebSocketService.ts'),
   ];
 
-  // Every socket has a pause and a continue method, and starts paused when
-  // the app is not on screen at the moment the socket object is created.
+  // Every socket has a pause and a continue method, and starts paused only when
+  // the app is explicitly in the background at the moment the socket object is created.
   for (const source of sources) {
     assert.match(source, /suspend\(\): void/);
     assert.match(source, /resume\(\): void/);
-    assert.match(source, /private isSuspended = AppState\.currentState !== 'active'/);
+    assert.match(source, /private isSuspended = AppState\.currentState === 'background'/);
   }
 
   // Candle socket: the pause method (the text from its start up to the

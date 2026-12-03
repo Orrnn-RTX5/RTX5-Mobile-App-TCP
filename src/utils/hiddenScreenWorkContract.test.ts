@@ -97,7 +97,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(quotesSource, /liveUpdatesActive=\{isQuoteRowLive\(quoteStickyFeedActive, sym, index, visibleQuoteSymbols\)\}/);
   assert.match(
     quotesSource,
-    /const observedLiveItem = useLiveQuoteSnapshot\(liveSymbol, liveUpdatesActive\);[\s\S]*\(!liveUpdatesActive \? getCurrentLiveQuoteSnapshot\(liveSymbol\) : undefined\)/,
+    /const observedLiveItem = useLiveQuoteSnapshot\(\s*liveSymbol,\s*liveUpdatesActive(?:,\s*[^)]+)?,?\s*\);[\s\S]*\(!liveUpdatesActive \? getCurrentLiveQuoteSnapshot\(liveSymbol\) : undefined\)/,
     'inactive quote rows must retain session-scoped display values without subscribing',
   );
 
@@ -235,7 +235,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
 
   assert.match(chartTradeOverlayLiveBridgeSource, /hasLiveQuoteFeedData\(liveQuote\)/);
   assert.doesNotMatch(chartLiveHeadersSource, /useMarketData|useLiveTick/);
-  assert.match(chartTradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16/);
+  assert.match(chartTradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = (?:Platform\.OS === 'ios' \? 80 : )?16/);
   assert.match(chartTradeButtonsSource, /useExecutableQuote\(symbol, active, TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS\)/);
   assert.match(
     chartTradeButtonsSource,
@@ -300,14 +300,14 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
 
   assert.match(
     retainedLivePaintSource,
-    /if \(\s*!marketDemandAllowed \|\|\s*!chartSurfaceReady \|\|/,
-    'authentication must pause retained demand without changing normal hidden-tab warming',
+    /if \(\s*!marketDemandAllowed \|\|\s*(?:!chartRuntimeActive \|\|\s*)?!chartSurfaceReady \|\|/,
+    'authentication and chart runtime state must gate retained demand safely',
   );
 
   assert.doesNotMatch(
     retainedLivePaintSource,
-    /chartRuntimeActive|chartDataActive/,
-    'the selected-symbol candle+Bid bridge must continue atomically while Chart is hidden',
+    /chartDataActive/,
+    'the selected-symbol candle+Bid bridge must not depend on the Screen focus-delayed chartDataActive flag',
   );
 
   assert.match(

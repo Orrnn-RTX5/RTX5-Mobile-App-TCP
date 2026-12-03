@@ -668,10 +668,25 @@ test('end-to-end: REST history with gap, plus backend live forward, plus live ba
     { historyCutoffTime: cutoff },
   );
 
-  // Same-bucket replay for 10:04 with newer OHLC — must update in place.
-  const replay = applyLiveCandleToCandleMap(
+  // Same-bucket replay for 10:04 after 10:05 rolled over: a non-closing
+  // snapshot cannot reopen the closed 10:04 bucket, whereas a closing
+  // backfill snapshot (`closed: true`) updates it in place.
+  const nonClosingReplay = applyLiveCandleToCandleMap(
     map,
     makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 4, 0), { open: 106, high: 107.5, low: 104.5, close: 107 }),
+    'M1',
+    { historyCutoffTime: cutoff },
+  );
+
+  assert.equal(nonClosingReplay.ignored, true);
+  assert.equal(nonClosingReplay.reason, 'closed_live_candle');
+
+  const replay = applyLiveCandleToCandleMap(
+    map,
+    {
+      ...makeBackendLiveCandle(secondsUtc(2024, 3, 22, 10, 4, 0), { open: 106, high: 107.5, low: 104.5, close: 107 }),
+      closed: true,
+    },
     'M1',
     { historyCutoffTime: cutoff },
   );

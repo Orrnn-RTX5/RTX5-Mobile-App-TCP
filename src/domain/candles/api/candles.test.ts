@@ -103,15 +103,23 @@ test('getCandleHistoryRequestTimeframes requests only the selected backend timef
 });
 
 test('candle history uses one explicit release contract and fails closed otherwise', () => {
-  // Explicit empty override must fail closed (do not fall through to ambient process.env).
-  assert.equal(resolveCandleHistoryRouteContract({
+  // Empty overrides fall back to the default candles / timeframeLimit contract.
+  assert.deepEqual(resolveCandleHistoryRouteContract({
     EXPO_PUBLIC_CANDLE_HISTORY_PATH: '',
     EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE: '',
-  }), null);
+  }), {
+    pathPrefix: 'candles',
+    queryStyle: 'timeframeLimit',
+  });
 
   assert.equal(resolveCandleHistoryRouteContract({
     EXPO_PUBLIC_CANDLE_HISTORY_PATH: '../candles',
     EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE: 'timeframeLimit',
+  }), null);
+
+  assert.equal(resolveCandleHistoryRouteContract({
+    EXPO_PUBLIC_CANDLE_HISTORY_PATH: '/candles',
+    EXPO_PUBLIC_CANDLE_HISTORY_QUERY_STYLE: 'invalidStyle',
   }), null);
 
   assert.deepEqual(resolveCandleHistoryRouteContract({

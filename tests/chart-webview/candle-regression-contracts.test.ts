@@ -184,7 +184,7 @@ test('candle websocket uses the authenticated broker session and selected broker
 
   assertSourceContains(
     socketServiceSource,
-    /nextUrl = await brokerApi\.getWebSocketUrl\(\)[\s\S]*!isActiveBrokerSessionCurrent\(identity\)[\s\S]*const wsUrl = this\.url;[\s\S]*const socket = new WebSocket\(wsUrl\)/,
+    /nextUrl = await brokerApi\.getWebSocketUrl\(\)[\s\S]*!isActiveBrokerSessionCurrent\(identity\)[\s\S]*const wsUrl = this\.url;[\s\S]*const socket = createFeedWebSocket\(wsUrl, Platform\.OS\)/,
     'candle WS must discard stale session URL resolution before opening the authenticated socket',
   );
 
@@ -290,8 +290,8 @@ test('zoom/data-density path does not convert candlesticks into line data', () =
 
   assertSourceContains(
     chartSource,
-    /const buildChartTickPayload = \([\s\S]*if \(chartType === 'line' \|\| chartType === 'area'\) \{[\s\S]*return \{ time: candle\.time, value: candle\.close \}/,
-    'line and area chart modes must emit close-value series points',
+    /const buildChartTickPayload = \([\s\S]*if \(chartType === 'line' \|\| chartType === 'area'\) \{[\s\S]*return \{[\s\S]*time: candle\.time,[\s\S]*value: candle\.close,[\s\S]*open: candle\.open,[\s\S]*high: candle\.high,[\s\S]*low: candle\.low,[\s\S]*close: candle\.close,[\s\S]*\.\.\.volumeFields,/,
+    'line and area chart modes must emit close-value series points while preserving OHLC and volume fields',
   );
 
   assertSourceContains(
@@ -383,7 +383,7 @@ test('broker-neutral projected candle and exact backend Bid update through one r
 
   assertSourceContains(
     chartSource,
-    /const exactQuote = readExactChartQuoteForScope\([\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*const projection = projectChartLiveTickCandles\([\s\S]*const canonicalLastCandle = renderableCandles\[renderableCandles\.length - 1\][\s\S]*const lastCandle = mappedRenkoData[\s\S]*canonicalLastCandle[\s\S]*const exactBidLine = exactQuote \? canonicalLastCandle\.close : null[\s\S]*candle: buildChartTickPayload\(lastCandle, chartType\),[\s\S]*livePrice: exactBidLine,[\s\S]*showLivePriceLine: shouldShowExactBidLine,[\s\S]*revision,[\s\S]*updateLiveTick\(/,
+    /const exactQuote = readExactChartQuoteForScope\([\s\S]*accumulateCurrentChartBid\(exactQuote, canonicalCandles\)[\s\S]*const projection = projectChartLiveTickCandles\([\s\S]*const canonicalLastCandle = renderableCandles\[renderableCandles\.length - 1\][\s\S]*const lastCandle = mappedRenkoData[\s\S]*canonicalLastCandle[\s\S]*const exactBidLine = exactQuote[\s\S]*projection\.usedAccumulator \? canonicalLastCandle\.close : exactQuote\.bid[\s\S]*candle: buildChartTickPayload\(lastCandle, chartType\),[\s\S]*livePrice: exactBidLine,[\s\S]*showLivePriceLine: shouldShowExactBidLine,[\s\S]*revision,[\s\S]*updateLiveTick\(/,
     'ChartScreen must project exact Bid into forming OHLC before candle and line cross one revisioned bridge call',
   );
 

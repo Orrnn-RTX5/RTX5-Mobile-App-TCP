@@ -72,21 +72,24 @@ test('client_order_id pattern is the contract regex', () => {
 });
 
 // Verify `createMarketOrderClientOrderId` and `createClosePositionClientOrderId` conform to `CLIENT_ORDER_ID_PATTERN`
-// and reject non-numeric tickets.
-test('market ids are order-<uuidv4> and close ids are close-<ticket>-<uuidv4>', () => {
+// and the 40-byte binary TCP slot limit, and reject non-numeric tickets.
+test('market ids are ord-<uuidv4> and close ids are cls-<ticketTail>-<hex>', () => {
   const order = createMarketOrderClientOrderId();
-  assert.match(order, /^order-/);
-  assert.match(order.slice('order-'.length), UUID_V4);
+  assert.match(order, /^ord-/);
+  assert.match(order.slice('ord-'.length), UUID_V4);
+  assert.ok(order.length <= 40);
   assert.match(order, CLIENT_ORDER_ID_PATTERN);
 
   const close = createClosePositionClientOrderId(2002);
-  assert.match(close, /^close-2002-/);
-  assert.match(close.slice('close-2002-'.length), UUID_V4);
+  assert.match(close, /^cls-2002-[0-9a-f]{24}$/);
+  assert.ok(close.length <= 40);
   assert.match(close, CLIENT_ORDER_ID_PATTERN);
 
-  // A full int64 ticket still fits the 64-character limit.
-  const longClose = createClosePositionClientOrderId('9223372036854775807');
-  assert.match(longClose, /^close-9223372036854775807-/);
+  // A full int64 ticket uses its last 8 digits to still fit within the 40-byte TCP slot.
+  const longTicket = '9223372036854775807';
+  const longClose = createClosePositionClientOrderId(longTicket);
+  assert.match(longClose, new RegExp(`^cls-${longTicket.slice(-8)}-[0-9a-f]{24}$`));
+  assert.ok(longClose.length <= 40);
   assert.match(longClose, CLIENT_ORDER_ID_PATTERN);
 
   assert.throws(() => createClosePositionClientOrderId('row-1'), TypeError);

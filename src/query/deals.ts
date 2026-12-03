@@ -29,6 +29,9 @@ import { getChartDealsRefreshFrom, mergeChartDealHistory } from './chartDealRefr
  * a fallback when /account/deals fails. The two sources are no longer merged.
  */
 
+// Import React hooks to keep `placeholderData` callback and derived result referentially stable across renders.
+import { useCallback, useRef } from 'react';
+
 // Import TanStack Query hooks for query execution and direct cache access.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -205,6 +208,57 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
   // Build the session- and range-scoped query key.
   const queryKey = buildAccountDealsQueryKey(cacheNamespace, login, from, to);
 
+  // Cache the derived placeholder snapshot by `(source, from, toExclusive)` and keep the
+  // `placeholderData` callback identity stable via `useCallback`. Because this query sets
+  // `structuralSharing: false`, returning a freshly allocated `{ ...cachedChartDeals, deals }`
+  // object on every call causes TanStack Query `observer.updateResult()` / React 19
+  // `useSyncExternalStore` (`updateStoreInstance`) to loop infinitely (`Maximum update depth
+  // exceeded`) when `subscribed` flips `true -> false` on app backgrounding (`RTX5-MOBILE-2`).
+  const placeholderCacheRef = useRef<{
+    source: DealHistoryResult;
+    from: number | undefined;
+    toExclusive: number | undefined;
+    result: DealHistoryResult;
+  } | null>(null);
+
+  const resolvePlaceholderData = useCallback(
+    (previousData: DealHistoryResult | undefined): DealHistoryResult | undefined => {
+      if (previousData) return previousData;
+      const cachedChartDeals = queryClient.getQueryData?.<DealHistoryResult>(
+        getChartDealsQueryKey(cacheNamespace, login),
+      );
+
+      if (!cachedChartDeals) return undefined;
+
+      const cached = placeholderCacheRef.current;
+      if (
+        cached &&
+        cached.source === cachedChartDeals &&
+        cached.from === from &&
+        cached.toExclusive === toExclusive
+      ) {
+        return cached.result;
+      }
+
+      const filteredDeals = filterDealsByTimeRange(cachedChartDeals.deals, from, toExclusive);
+      const nextResult: DealHistoryResult =
+        filteredDeals === cachedChartDeals.deals
+          ? cachedChartDeals
+          : {
+            ...cachedChartDeals,
+            deals: filteredDeals,
+          };
+      placeholderCacheRef.current = {
+        source: cachedChartDeals,
+        from,
+        toExclusive,
+        result: nextResult,
+      };
+      return nextResult;
+    },
+    [cacheNamespace, from, login, queryClient, toExclusive],
+  );
+
   // Register the TanStack Query observer for account deals.
   const query = useQuery({
     queryKey,
@@ -248,20 +302,8 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
       },
     ),
 
-    // Seed placeholder data from `previousData` or by filtering the already-cached chart deals.
-    placeholderData: (previousData) => {
-      if (previousData) return previousData;
-      const cachedChartDeals = queryClient.getQueryData?.<DealHistoryResult>(
-        getChartDealsQueryKey(cacheNamespace, login),
-      );
-
-      if (!cachedChartDeals) return undefined;
-
-      return {
-        ...cachedChartDeals,
-        deals: filterDealsByTimeRange(cachedChartDeals.deals, from, toExclusive),
-      };
-    },
+    // Seed placeholder data from `previousData` or by memoized filtering of cached chart deals.
+    placeholderData: resolvePlaceholderData,
     enabled,
     structuralSharing: false,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),

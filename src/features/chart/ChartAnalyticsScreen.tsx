@@ -213,11 +213,17 @@ export function ChartAnalyticsScreen() {
     if (candles.length === 0) return { low: 0, high: 0, open: 0, current: 0, points: [] as { time: string; price: number }[] };
 
     // Find the date (in UTC) of the newest candle and keep only candles of that same date.
+    const toUtcDayKey = (epochSec: number): string => {
+      const ms = Number(epochSec) * 1000;
+      if (!Number.isFinite(ms)) return '';
+      const d = new Date(ms);
+      return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : '';
+    };
     const latestCandle = candles[candles.length - 1];
-    const latestDayKey = new Date(latestCandle.time * 1000).toISOString().slice(0, 10);
-    const dayCandles = candles.filter(
-      (c) => new Date(c.time * 1000).toISOString().slice(0, 10) === latestDayKey,
-    );
+    const latestDayKey = toUtcDayKey(latestCandle.time);
+    const dayCandles = latestDayKey
+      ? candles.filter((c) => toUtcDayKey(c.time) === latestDayKey)
+      : [];
 
     // If none match (should not happen), use all candles.
     const activeRangeCandles = dayCandles.length > 0 ? dayCandles : candles;

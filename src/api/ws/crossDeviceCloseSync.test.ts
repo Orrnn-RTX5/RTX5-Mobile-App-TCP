@@ -659,3 +659,125 @@ test('BinaryTradeEventSubscriber retries transient missing-body / read drops whe
     globalThis.fetch = originalFetch;
   }
 });
+
+test('BinaryTradeEventSubscriber stands down and aborts when legacy bridge ignores ?only=trade and floods market frames', async () => {
+  const originalFetch = globalThis.fetch;
+  let streamCalls = 0;
+  let signalAborted = false;
+  let readerCancelled = false;
+  let readerReleased = false;
+
+  // Build 10 consecutive 0x21 tick-batch frames (exceeds MAX_UNFILTERED_MARKET_FRAMES = 8)
+  const tickFrames: Uint8Array[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    tickFrames.push(encodeBinaryStreamFrame(binaryTradeEvents.FRAME_BINARY_TICK_BATCH, new Uint8Array([1, 2, 3, 4])));
+  }
+  const combinedTicks = new Uint8Array(tickFrames.reduce((sum, f) => sum + f.byteLength, 0));
+  let offset = 0;
+  for (const frame of tickFrames) {
+    combinedTicks.set(frame, offset);
+    offset += frame.byteLength;
+  }
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/__rtx5_binary_account_sub')) {
+      return new Response(null, { status: 204 });
+    }
+
+    streamCalls += 1;
+    init?.signal?.addEventListener('abort', () => {
+      signalAborted = true;
+    });
+
+    let delivered = false;
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader() {
+          return {
+            async read() {
+              if (!delivered) {
+                delivered = true;
+                return { done: false, value: combinedTicks };
+              }
+              return { done: true, value: undefined };
+            },
+            async cancel() {
+              readerCancelled = true;
+            },
+            releaseLock() {
+              readerReleased = true;
+            },
+          };
+        },
+      },
+    } as unknown as Response;
+  }) as typeof fetch;
+
+  const subscriber = new binaryTradeEvents.BinaryTradeEventSubscriber();
+  try {
+    subscriber.start({
+      apiBase: 'http://127.0.0.1:18404/api/v2',
+      accountLogin: '200025',
+      accessToken: 'jwt-token-flood',
+      onPayload: () => {},
+    });
+
+    await new Promise((done) => setTimeout(done, 150));
+    assert.equal(streamCalls, 1, 'subscriber must open stream once before tripping unfiltered-bridge circuit breaker');
+    assert.equal(signalAborted, true, 'circuit breaker must abort active fetch stream immediately');
+    assert.equal(readerCancelled, true, 'circuit breaker must cancel active reader to release native URLSession stream');
+    assert.equal(readerReleased, true, 'circuit breaker must release reader lock');
+
+    // Calling start() again on the same legacy bridge origin must stay stood down.
+    subscriber.start({
+      apiBase: 'http://127.0.0.1:18404/api/v2',
+      accountLogin: '200025',
+      accessToken: 'jwt-token-flood-2',
+      onPayload: () => {},
+    });
+    await new Promise((done) => setTimeout(done, 500));
+    assert.equal(streamCalls, 1, 'subscriber must remain permanently stood down for unfiltered legacy bridge origin');
+  } finally {
+    subscriber.stop(false);
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('BinaryTradeEventSubscriber stands down permanently after consecutive missing-body 200 responses', async () => {
+  const originalFetch = globalThis.fetch;
+  let streamCalls = 0;
+
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.endsWith('/__rtx5_binary_account_sub')) {
+      return new Response(null, { status: 204 });
+    }
+
+    streamCalls += 1;
+    return { ok: true, status: 200, body: null } as unknown as Response;
+  }) as typeof fetch;
+
+  const subscriber = new binaryTradeEvents.BinaryTradeEventSubscriber();
+  try {
+    subscriber.start({
+      apiBase: 'http://127.0.0.1:18404/api/v2',
+      accountLogin: '200025',
+      accessToken: 'jwt-token-nobody',
+      onPayload: () => {},
+    });
+
+    // 1st attempt immediate -> 400ms -> 2nd attempt -> 800ms -> 3rd attempt (stands down)
+    await new Promise((done) => setTimeout(done, 1450));
+    assert.equal(streamCalls, 3, 'subscriber must stop retrying after MAX_CONSECUTIVE_MISSING_BODY_RETRIES (3)');
+
+    // Confirm no further retries occur after standing down.
+    await new Promise((done) => setTimeout(done, 600));
+    assert.equal(streamCalls, 3, 'subscriber must not continue polling after standing down');
+  } finally {
+    subscriber.stop(false);
+    globalThis.fetch = originalFetch;
+  }
+});

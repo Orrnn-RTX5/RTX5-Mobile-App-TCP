@@ -40,6 +40,13 @@ export type ExpoLocalAuthLoader = () => ExpoLocalAuthenticationModule | null;
 
 const defaultLoadExpoLocalAuth: ExpoLocalAuthLoader = () => {
   try {
+    // OTA safety for shipped binaries (Play Store #102 / App Store #43) that do not
+    // statically link ExpoLocalAuthentication: probe optionally before requiring the JS package.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require('expo-modules-core') as { requireOptionalNativeModule?: (name: string) => unknown } | undefined;
+    if (typeof expoCore?.requireOptionalNativeModule === 'function' && !expoCore.requireOptionalNativeModule('ExpoLocalAuthentication')) {
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('expo-local-authentication') as ExpoLocalAuthenticationModule | undefined;
     if (

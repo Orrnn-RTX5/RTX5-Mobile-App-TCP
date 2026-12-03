@@ -38,6 +38,9 @@ import { logStartupError } from '../../utils/startupDiagnostics';
 
 // Import Sentry error reporter to upload the exception and React component stack trace.
 import { captureErrorBoundaryException } from '../../services/sentry';
+
+// Import boot crash recorder so startup ErrorBoundary crashes engage Safe Recovery on next launch.
+import { recordOtaBootCrash } from '../../utils/otaCrashRecovery';
 import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
 // Props accepted by `ErrorBoundary` (wraps the application's child component tree).
@@ -95,7 +98,84 @@ export class ErrorBoundary extends Component<Props, State> {
 
     // Forward the exception and React component stack trace to Sentry.
     captureErrorBoundaryException(error, errorInfo);
+
+    // Record the crash in the OTA boot watchdog so a crashing startup bundle enters Safe Recovery
+    // automatically on next tap if the user exits before an update is downloaded.
+    void recordOtaBootCrash('error-boundary', error);
+
+    // Immediately probe XPrem in the background so if a fixed OTA bundle is already live,
+    // the app downloads and restarts into the fix automatically without waiting for manual taps.
+    this.autoCheckAndApplyOtaFix();
   }
+
+  // Track whether an automatic post-crash OTA check is already running for this error instance.
+  private autoCheckInFlight = false;
+  private isBoundaryMounted = false;
+
+  public componentDidMount() {
+    this.isBoundaryMounted = true;
+  }
+
+  public componentWillUnmount() {
+    this.isBoundaryMounted = false;
+  }
+
+  // Automatically checks XPrem for a newer OTA fix or rollback right after a render crash.
+  private autoCheckAndApplyOtaFix = () => {
+    if (!canInstallOtaFromBoundary() || this.autoCheckInFlight || this.state.installStatus === 'working') {
+      return;
+    }
+    this.autoCheckInFlight = true;
+
+    void (async () => {
+      try {
+        const reloadWithTimeout = async () => {
+          await Promise.race([
+            import('../../utils/otaSessionQuiesce')
+              .then(({ prepareForOtaReload }) => prepareForOtaReload())
+              .catch(() => undefined),
+            new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+          ]);
+          await Promise.race([
+            Updates.reloadAsync(),
+            new Promise<void>((_, reject) =>
+              setTimeout(() => reject(new Error('Reload timed out')), 9000),
+            ),
+          ]);
+        };
+
+        if (Updates.latestContext.isUpdatePending) {
+          if (this.isBoundaryMounted) {
+            this.setState({ installStatus: 'working', installError: null });
+          }
+          await reloadWithTimeout();
+          return;
+        }
+
+        const check = await Updates.checkForUpdateAsync();
+        if (check.isAvailable || check.isRollBackToEmbedded) {
+          if (this.isBoundaryMounted) {
+            this.setState({ installStatus: 'working', installError: null });
+          }
+          const fetchResult = await Updates.fetchUpdateAsync();
+          if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
+            await reloadWithTimeout();
+            return;
+          }
+          if (this.isBoundaryMounted) {
+            this.setState({ installStatus: 'idle', installError: null });
+          }
+        }
+      } catch {
+        // Stay calmly on the ErrorBoundary recovery UI with manual retry buttons ready.
+        if (this.isBoundaryMounted && this.state.installStatus === 'working') {
+          this.setState({ installStatus: 'idle', installError: null });
+        }
+      } finally {
+        this.autoCheckInFlight = false;
+      }
+    })();
+  };
 
   // Handler for the "Tap to Reload" button: clears the error state and increments `resetKey` to remount children.
   private handleRestart = () => {

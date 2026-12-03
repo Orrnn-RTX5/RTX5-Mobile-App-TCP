@@ -53,8 +53,8 @@ test('open-to-close trade history connector renders as a clear solid line (never
   const webViewSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
   const tradeHistorySource = readSource('src/features/chart/chartOverlays/tradeHistory.ts');
 
-  // Clear readable solid stroke width preserved in tradeHistory.ts
-  assert.match(tradeHistorySource, /const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 1\.5;/);
+  // Open-to-close connector thickness matches the open trade line (`scaleY(0.55)` = 0.55 CSS px)
+  assert.match(tradeHistorySource, /const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0\.55;/);
 
   // Segment renderer uses solid colored bar (no dotted repeating-linear-gradient)
   const renderFnStart = webViewSource.indexOf('function renderTradeHistorySegmentDom(');
@@ -96,7 +96,8 @@ test('open/close trade arrows and solid connectors render directly on the LWC ca
   assert.match(drawBody, /target\.useBitmapCoordinateSpace\(/);
   assert.match(drawBody, /ctx\.setLineDash\(\[\]\)/);
   assert.doesNotMatch(drawBody, /ctx\.setLineDash\(\[dotPx/);
-  assert.match(drawBody, /ctx\.lineWidth = Math\.max\(1\.25, lineWidth \* vpr\)/);
+  assert.match(drawBody, /ctx\.lineWidth = Math\.max\(0\.85, lineWidth \* vpr\)/);
+  assert.doesNotMatch(drawBody, /connectorHaloColor/);
   assert.match(drawBody, /ctx\.arc\(tipX, tipY, pinRadius, 0, Math\.PI \* 2\)/);
   assert.match(drawBody, /ctx\.fillStyle = arrowColor/);
   assert.match(drawBody, /isTradeHistoryArrowMarker\(arrowMarker\)/);

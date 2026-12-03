@@ -65,7 +65,7 @@ test('trade history connectors use exact chart time and price coordinates', () =
   assert.match(source, /line\.style\.backgroundImage = 'none'/);
   assert.match(source, /line\.style\.backgroundColor = color/);
   assert.match(source, /line\.style\.transformOrigin = '0 50%'/);
-  assert.match(source, /line\.style\.transform = 'rotate\(' \+ angle \+ 'rad\)'/);
+  assert.match(source, /var segTransform = verticalScale < 1[\s\S]*scaleY\(/);
   assert.match(source, /line\.style\.pointerEvents = 'none'/);
 });
 
@@ -122,7 +122,7 @@ test('trade history connectors render as a crisp solid rotated line', () => {
         toTime: 200,
         toPrice: 1.2,
         color: '#2962FF',
-        lineWidth: 1.5,
+        lineWidth: 0.55,
       }],
     },
   );
@@ -131,14 +131,14 @@ test('trade history connectors render as a crisp solid rotated line', () => {
   assert.ok(line, 'connector DOM node must be created');
   assert.equal(line.attributes['data-rtx5-line-style'], 'solid');
   assert.equal(line.style.left, '10px');
-  assert.equal(line.style.top, '79.25px');
+  assert.equal(line.style.top, '79.5px');
   assert.equal(line.style.width, '50px');
-  assert.equal(line.style.height, '1.5px');
+  assert.equal(line.style.height, '1px');
   assert.equal(line.style.borderTopStyle, 'none');
   assert.equal(line.style.backgroundImage, 'none');
   assert.equal(line.style.backgroundColor, '#2962FF');
   assert.equal(line.style.transformOrigin, '0 50%');
-  assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad)`);
+  assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad) scaleY(0.55)`);
   assert.equal(line.style.pointerEvents, 'none');
 });
 

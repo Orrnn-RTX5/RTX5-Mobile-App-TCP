@@ -13090,8 +13090,10 @@ export const CH_HTML = `
 
             var lineWidth =
               typeof segment.lineWidth === 'number' && isFinite(segment.lineWidth)
-                ? Math.max(1, Math.min(4, segment.lineWidth))
-                : 1.5;
+                ? Math.max(0.4, Math.min(4, segment.lineWidth))
+                : 0.55;
+            var baseLineHeight = lineWidth < 1 ? 1 : lineWidth;
+            var verticalScale = lineWidth < 1 ? lineWidth : 1;
             var color = typeof segment.color === 'string' && segment.color
               ? segment.color
               : '#2962FF';
@@ -13105,18 +13107,20 @@ export const CH_HTML = `
               line.style.borderTopStyle = 'none';
               line.style.borderTopWidth = '0px';
               line.style.backgroundImage = 'none';
-              line.style.borderRadius = '1px';
+              line.style.borderRadius = '0px';
               line.style.transformOrigin = '0 50%';
-              line.style.opacity = '0.95';
+              line.style.opacity = '0.9';
               line.style.pointerEvents = 'none';
               line.style.zIndex = '7';
               line.style.visibility = 'visible';
             }
             var segLeft = fromX + 'px';
-            var segTop = (fromY - lineWidth / 2) + 'px';
+            var segTop = (fromY - baseLineHeight / 2) + 'px';
             var segWidth = length + 'px';
-            var segHeight = lineWidth + 'px';
-            var segTransform = 'rotate(' + angle + 'rad)';
+            var segHeight = baseLineHeight + 'px';
+            var segTransform = verticalScale < 1
+              ? 'rotate(' + angle + 'rad) scaleY(' + verticalScale + ')'
+              : 'rotate(' + angle + 'rad)';
             if (line._rtx5Left !== segLeft) { line._rtx5Left = segLeft; line.style.left = segLeft; }
             if (line._rtx5Top !== segTop) { line._rtx5Top = segTop; line.style.top = segTop; }
             if (line._rtx5Width !== segWidth) { line._rtx5Width = segWidth; line.style.width = length + 'px'; }
@@ -13127,7 +13131,7 @@ export const CH_HTML = `
             }
             if (line._rtx5Transform !== segTransform) {
               line._rtx5Transform = segTransform;
-              line.style.transform = 'rotate(' + angle + 'rad)';
+              line.style.transform = segTransform;
             }
           }
 
@@ -13253,15 +13257,10 @@ export const CH_HTML = `
           var maxX = isFinite(mediaWidth) ? mediaWidth + 24 : Infinity;
           var MAX_RENDERED_HISTORY_SEGMENTS = 80;
           var MAX_RENDERED_HISTORY_ARROWS = 160;
-          var bgRgb = typeof parseCanvasRgbColor === 'function'
-            ? parseCanvasRgbColor(lastChartBackgroundColor || '#121212')
-            : null;
-          var isDarkChart = !bgRgb || ((bgRgb.r * 299 + bgRgb.g * 587 + bgRgb.b * 114) / 1000) < 128;
-          var connectorHaloColor = isDarkChart ? 'rgba(10, 12, 16, 0.58)' : 'rgba(255, 255, 255, 0.78)';
 
           ctx.save();
           try {
-            // 1. Crisp SOLID connector lines joining exact open deal -> close deal coordinates.
+            // 1. Crisp SOLID connector lines matching the open trade line thickness (0.55 CSS px, opacity 0.9).
             ctx.setLineDash([]);
             var renderedSegments = 0;
             for (var i = segments.length - 1; i >= 0 && renderedSegments < MAX_RENDERED_HISTORY_SEGMENTS; i--) {
@@ -13297,27 +13296,18 @@ export const CH_HTML = `
               renderedSegments += 1;
               var lineWidth =
                 typeof segment.lineWidth === 'number' && isFinite(segment.lineWidth)
-                  ? Math.max(1, Math.min(4, segment.lineWidth))
-                  : 1.5;
+                  ? Math.max(0.4, Math.min(4, segment.lineWidth))
+                  : 0.55;
               var color = typeof segment.color === 'string' && segment.color ? segment.color : '#2962FF';
-              var x1 = Math.round(fromX * hpr);
-              var y1 = Math.round(fromY * vpr);
-              var x2 = Math.round(toX * hpr);
-              var y2 = Math.round(toY * vpr);
-              // Subtle contrast halo under the solid line so it remains crystal-clear over candles.
-              ctx.beginPath();
-              ctx.strokeStyle = connectorHaloColor;
-              ctx.globalAlpha = 1;
-              ctx.lineWidth = Math.max(2.6, (lineWidth + 1.4) * vpr);
-              ctx.lineCap = 'round';
-              ctx.moveTo(x1, y1);
-              ctx.lineTo(x2, y2);
-              ctx.stroke();
-              // Solid main connecting line between entry and close arrows.
+              var x1 = fromX * hpr;
+              var y1 = fromY * vpr;
+              var x2 = toX * hpr;
+              var y2 = toY * vpr;
+              // Crisp thin solid connecting line matching the open trade line thickness (no bulky outer halo).
               ctx.beginPath();
               ctx.strokeStyle = color;
-              ctx.globalAlpha = 0.95;
-              ctx.lineWidth = Math.max(1.25, lineWidth * vpr);
+              ctx.globalAlpha = 0.9;
+              ctx.lineWidth = Math.max(0.85, lineWidth * vpr);
               ctx.lineCap = 'round';
               ctx.moveTo(x1, y1);
               ctx.lineTo(x2, y2);

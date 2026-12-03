@@ -141,7 +141,7 @@ test('the boot logo is lifted by the first real screen, not by the redirect hop'
     root.indexOf('}, [hasHydrated, sessionRestoreComplete, fontsReady]);'),
   );
 
-  assert.match(readyEffect, /return scheduleAfterVisualFrame\(\(\) => \{\s*void SplashScreen\.hideAsync\(\);\s*\}\);/);
+  assert.match(readyEffect, /return scheduleAfterVisualFrame\(\(\) => \{\s*void SplashScreen\.hideAsync\(\)(?:\.catch\(\(\) => undefined\))?;\s*\}\);/);
   assert.doesNotMatch(readyEffect, /__rtx5NotifyAppReady|notifyBootLogoReady/);
 
   // The hard safety net still exists for a wedged startup.

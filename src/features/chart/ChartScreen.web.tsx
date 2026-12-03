@@ -2355,7 +2355,6 @@ export function ChartScreen() {
                 const h = Math.max(10, Math.min(16, Math.round(spacing * 0.45 + 9)));
                 const w = Math.max(9, Math.round(h * 0.88));
                 const stroke = h >= 14 ? 1.4 : 1.15;
-                const halo = darkBg ? 'rgba(10, 12, 16, 0.58)' : 'rgba(255, 255, 255, 0.78)';
 
                 ctx.save();
                 try {
@@ -2366,24 +2365,16 @@ export function ChartScreen() {
                     const fromY = seriesApi.priceToCoordinate(segment.fromPrice);
                     const toY = seriesApi.priceToCoordinate(segment.toPrice);
                     if (fromX == null || toX == null || fromY == null || toY == null) continue;
-                    const lw = Math.max(1, Math.min(4, Number(segment.lineWidth) || 1.5));
-                    const x1 = Math.round(fromX * hpr);
-                    const y1 = Math.round(fromY * vpr);
-                    const x2 = Math.round(toX * hpr);
-                    const y2 = Math.round(toY * vpr);
-                    ctx.beginPath();
-                    ctx.strokeStyle = halo;
-                    ctx.globalAlpha = 1;
-                    ctx.lineWidth = Math.max(2.6, (lw + 1.4) * vpr);
-                    ctx.lineCap = 'round';
-                    ctx.moveTo(x1, y1);
-                    ctx.lineTo(x2, y2);
-                    ctx.stroke();
+                    const lw = Math.max(0.4, Math.min(4, Number(segment.lineWidth) || 0.55));
+                    const x1 = fromX * hpr;
+                    const y1 = fromY * vpr;
+                    const x2 = toX * hpr;
+                    const y2 = toY * vpr;
 
                     ctx.beginPath();
                     ctx.strokeStyle = segment.color || '#2962FF';
-                    ctx.globalAlpha = 0.95;
-                    ctx.lineWidth = Math.max(1.25, lw * vpr);
+                    ctx.globalAlpha = 0.9;
+                    ctx.lineWidth = Math.max(0.85, lw * vpr);
                     ctx.lineCap = 'round';
                     ctx.moveTo(x1, y1);
                     ctx.lineTo(x2, y2);

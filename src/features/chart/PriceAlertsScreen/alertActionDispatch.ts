@@ -92,6 +92,16 @@ export interface AlertDispatchDeps {
 
 function defaultLoadHaptics() {
   try {
+    // OTA safety for shipped Store binaries (Play Store #102 / App Store #43) that do not
+    // statically link ExpoHaptics: probe optionally before requiring `expo-haptics`.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require('expo-modules-core') as { requireOptionalNativeModule?: (name: string) => unknown } | undefined;
+    if (
+      typeof expoCore?.requireOptionalNativeModule === 'function' &&
+      !expoCore.requireOptionalNativeModule('ExpoHaptics')
+    ) {
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('expo-haptics') as {
       ImpactFeedbackStyle?: Record<string, unknown>;
@@ -104,6 +114,17 @@ function defaultLoadHaptics() {
 
 function defaultLoadNotifications() {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require('expo-modules-core') as { requireOptionalNativeModule?: (name: string) => unknown } | undefined;
+    if (
+      typeof expoCore?.requireOptionalNativeModule === 'function' &&
+      (
+        !expoCore.requireOptionalNativeModule('ExpoNotificationsHandlerModule') ||
+        !expoCore.requireOptionalNativeModule('ExpoNotificationScheduler')
+      )
+    ) {
+      return null;
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('expo-notifications') as {
       scheduleNotificationAsync?: (request: {

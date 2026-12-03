@@ -80,7 +80,7 @@ User Submits an Order
 | File | Responsibility | UI Impact |
 |---|---|---|
 | `orderLatencyTelemetry.ts` | Re-exports order latency buffer/Journal helpers and computes session-scoped latency keys (`getOrderLatencySessionScope`). | Supplies formatted millisecond strings and session-isolated rows to the Settings -> Journal screen. |
-| `sentry.ts` | Disabled no-op Sentry wrapper (`isSentryEnabled = false`, `wrapWithSentry`, `captureErrorBoundaryException`) for Binary TCP builds. | Passes the root component through unchanged (`wrapWithSentry`). |
+| `sentry.ts` | Sentry crash reporting wrapper (`isSentryEnabled`, `wrapWithSentry`, `captureErrorBoundaryException`, `captureSentryException`) wired to `yoforex` / `rtx5-mobile` with secret redaction and Expo Go / OTA fallback. | Wraps the root component (`wrapWithSentry`) and reports ErrorBoundary crashes without exposing credentials. |
 
 ---
 

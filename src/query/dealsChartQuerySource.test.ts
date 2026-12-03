@@ -60,3 +60,16 @@ test('deals use paged /account/deals first and /deals/{login} only as a fallback
   const journalHook = sliceBetween('export function useDealsQuery', '\n}');
   assert.match(journalHook, /fetchAccountDealsWithLoginFallback\(login, from, to\)/);
 });
+
+// Verify `useAccountDealsQuery` stabilizes `placeholderData` callback and derived result
+// so `structuralSharing: false` + `subscribed: false` (app backgrounding) never triggers
+// React 19 `useSyncExternalStore` (`updateStoreInstance`) Maximum update depth exceeded.
+test('useAccountDealsQuery memoizes placeholderData to prevent React 19 updateStoreInstance infinite loop', () => {
+  const accountDealsHook = sliceBetween(
+    'export function useAccountDealsQuery',
+    'export function useChartDealsQuery',
+  );
+  assert.match(accountDealsHook, /const placeholderCacheRef = useRef</);
+  assert.match(accountDealsHook, /const resolvePlaceholderData = useCallback\(/);
+  assert.match(accountDealsHook, /placeholderData:\s*resolvePlaceholderData,/);
+});

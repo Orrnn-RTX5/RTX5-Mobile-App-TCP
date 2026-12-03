@@ -8,6 +8,7 @@ node_modules/
 .codex-tmp/
 .g*/
 dist/
+.xprem-snapshots/
 web-build/
 expo-env.d.ts
 

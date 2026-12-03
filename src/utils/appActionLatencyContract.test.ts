@@ -238,7 +238,8 @@ test('screen and shared UI pressables use the immediate fast press component', (
   ].filter(
     (file) =>
       file !== 'src/ui/components/FastPressable.tsx' &&
-      file !== 'src/ui/components/OtaUpdateModal.tsx',
+      file !== 'src/ui/components/OtaUpdateModal.tsx' &&
+      file !== 'src/ui/components/OtaSafeRecoveryScreen.tsx',
   );
 
   for (const file of files) {

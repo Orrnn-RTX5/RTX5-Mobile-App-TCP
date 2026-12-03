@@ -51,7 +51,7 @@ import { Stack, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 // Import core React hooks and types for memoization, state, refs, side effects, and child elements.
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 // Import AppState (to detect foreground/background transitions), Platform, and View (basic layout box) from React Native.
 import { AppState, Platform, View } from 'react-native';
@@ -197,7 +197,7 @@ function StartupLogoScreen() {
     // Schedule one more hideAsync call after the visual frame paints, and return its cancel function for cleanup.
     return scheduleAfterVisualFrame(() => {
       // Ensure the native OS splash is definitely dismissed once the React view has painted.
-      void SplashScreen.hideAsync();
+      void SplashScreen.hideAsync().catch(() => undefined);
     });
   }, []);
 
@@ -767,15 +767,35 @@ function NotificationResponseBridge() {
   const router = useRouter();
 
   useEffect(() => {
-    installExpoBiometricAdapter();
-    installExpoPushTokenAdapter();
-    return subscribeExpoNotificationResponses((pathname, params) => {
+    try {
+      installExpoBiometricAdapter();
+    } catch {
+      // Optional native module may be absent in older Store binaries.
+    }
+    try {
+      installExpoPushTokenAdapter();
+    } catch {
+      // Optional native module may be absent in older Store binaries.
+    }
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribeExpoNotificationResponses((pathname, params) => {
+        try {
+          router.push({ pathname: pathname as never, params });
+        } catch {
+          // Ignore stale deep-links before route tree readiness.
+        }
+      });
+    } catch {
+      unsubscribe = undefined;
+    }
+    return () => {
       try {
-        router.push({ pathname: pathname as never, params });
+        unsubscribe?.();
       } catch {
-        // Ignore stale deep-links before route tree readiness.
+        // Ignore cleanup errors during OTA reload or unmount.
       }
-    });
+    };
   }, [router]);
 
   return null;
@@ -937,6 +957,17 @@ import { useDataAnalyzer } from '../src/features/chart/DataAnalyzer';
 // Import the modal popup UI that lets the user download/apply an available OTA update.
 import { OtaUpdateModal } from '../src/ui/components/OtaUpdateModal';
 
+// Import the self-contained Safe Recovery screen and boot-health watchdog hooks.
+import { OtaSafeRecoveryScreen } from '../src/ui/components/OtaSafeRecoveryScreen';
+import {
+  getOtaRecoverySnapshot,
+  markOtaBootHealthy,
+  markOtaInnerLayoutMounted,
+  OTA_BOOT_HEALTHY_SETTLE_MS,
+  setOtaRecoveryHostMounted,
+  subscribeOtaRecovery,
+} from '../src/utils/otaCrashRecovery';
+
 // Import startup scheduling helpers that defer non-urgent work until after the first UI frame has painted.
 import { scheduleAfterFirstFrame, scheduleIdleWork } from '../src/utils/startupScheduler';
 
@@ -990,6 +1021,13 @@ let initialSessionRestoreDone = false;
 
 // Top-level Expo Router layout component wrapping providers, startup splash gating, lifecycle hooks, and OTA modal.
 function RootLayout() {
+  // Subscribe to Safe OTA Recovery state (also protects direct RootLayout mounts outside entry-classic.js).
+  const otaRecoveryState = useSyncExternalStore(
+    subscribeOtaRecovery,
+    getOtaRecoverySnapshot,
+    getOtaRecoverySnapshot,
+  );
+
   // Check for over-the-air updates at launch and get the state/handlers needed by <OtaUpdateModal>.
   const otaUpdatePrompt = useOtaUpdateOnLaunch();
 
@@ -1345,7 +1383,7 @@ function RootLayout() {
       // logo overlay is lifted separately by StartupFirstScreenReveal, once
       // the first real screen has painted underneath it.
       return scheduleAfterVisualFrame(() => {
-        void SplashScreen.hideAsync();
+        void SplashScreen.hideAsync().catch(() => undefined);
       });
     }
   }, [hasHydrated, sessionRestoreComplete, fontsReady]);
@@ -1356,7 +1394,7 @@ function RootLayout() {
   useEffect(() => {
     // Force-hide both the native OS splash and the boot logo overlay if startup somehow takes longer than 8 seconds.
     const fallback = setTimeout(() => {
-      void SplashScreen.hideAsync();
+      void SplashScreen.hideAsync().catch(() => undefined);
       const notifyReady = (globalThis as Record<string, unknown>).__rtx5NotifyAppReady;
       if (typeof notifyReady === 'function') {
         notifyReady();
@@ -1366,6 +1404,30 @@ function RootLayout() {
     // Clear the 8-second emergency timer when RootLayout unmounts.
     return () => clearTimeout(fallback);
   }, []);
+
+  // Register this layout as capable of displaying `<OtaSafeRecoveryScreen />` if entry-classic.js wasn't used.
+  useEffect(() => {
+    setOtaRecoveryHostMounted(true);
+  }, []);
+
+  // Once the real app UI (`InnerLayout`) has rendered and survived cleanly for 6 seconds,
+  // mark this OTA launch healthy so boot crash-loop counters reset to 0.
+  useEffect(() => {
+    if (!hasHydrated || !sessionRestoreComplete || !fontsReady || otaRecoveryState.active) {
+      return;
+    }
+    markOtaInnerLayoutMounted();
+    const healthyTimer = setTimeout(() => {
+      markOtaBootHealthy();
+    }, OTA_BOOT_HEALTHY_SETTLE_MS);
+    return () => clearTimeout(healthyTimer);
+  }, [hasHydrated, sessionRestoreComplete, fontsReady, otaRecoveryState.active]);
+
+  // If Safe OTA Recovery Mode is active (startup crash loop or fatal JS error), render the
+  // isolated recovery bunker so the user receives the fixed OTA without mounting broken UI.
+  if (otaRecoveryState.active) {
+    return <OtaSafeRecoveryScreen />;
+  }
 
   // OtaUpdateModal MUST sit outside ErrorBoundary. When the trading UI crashes
   // (e.g. 1.1.28 quote-destructure bug), ErrorBoundary replaces its children —

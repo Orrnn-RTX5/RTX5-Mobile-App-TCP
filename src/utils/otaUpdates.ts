@@ -69,6 +69,11 @@ const OTA_FOREGROUND_CHECK_COOLDOWN_MS = 30 * 60_000;
 // Safety watchdog timeout (9s) after `Updates.reloadAsync()` so the modal can never stall forever in 'restarting'.
 const OTA_RELOAD_TIMEOUT_MS = 9000;
 
+// Short UIKit/Fabric modal dismissal settle delay before `Updates.reloadAsync()` so native
+// `RCTFabricModalHostViewController` finishes detaching before `RCTHost` teardown and
+// `ReloadScreenManager.show()` present the reload overlay window.
+const OTA_MODAL_DISMISS_SETTLE_MS = 90;
+
 // Allowlisted EAS update channels where OTA updates are enabled.
 const EAS_UPDATE_CHANNELS = new Set(['preview', 'staging', 'production', 'yoforex-rtx5']);
 
@@ -258,6 +263,8 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         timeoutMs: OTA_RELOAD_TIMEOUT_MS,
       });
       isInstallingRef.current = false;
+      visibleRef.current = true;
+      setVisible(true);
       setStatus('error');
       setErrorMessage('Restart did not complete automatically. Please try again or reopen the app.');
     }, OTA_RELOAD_TIMEOUT_MS);
@@ -266,9 +273,20 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       // Flush in-flight token refreshes, SecureStore writes, and preferences before restarting the JS runtime
       // so logged-in users remain signed in seamlessly after installing an OTA update.
       await prepareForOtaReload();
+      // Dismiss the native modal cleanly before `Updates.reloadAsync()` so Fabric/UIKit never tears down
+      // an actively presented `RCTFabricModalHostViewController` mid-relaunch while `ReloadScreenManager`
+      // creates its reload `UIWindow`.
+      modalShownRef.current = false;
+      visibleRef.current = false;
+      setVisible(false);
+      await delayMs(OTA_MODAL_DISMISS_SETTLE_MS);
       await reloadRef.current!();
     } catch (error) {
       clearReloadTimeout();
+      if (isMountedRef.current) {
+        visibleRef.current = true;
+        setVisible(true);
+      }
       throw error;
     }
   }, [clearReloadTimeout]);

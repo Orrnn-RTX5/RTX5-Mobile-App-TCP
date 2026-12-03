@@ -162,6 +162,10 @@ const resolvePollingRefetchInterval = (
  * Centralizes the DTO → UI transformation so all consumers get consistent data.
  */
 function mapPositionToItem(dto: Position): PositionItem {
+  const openTimeMs = Number(dto.time_create) * 1000;
+  const openDate = Number.isFinite(openTimeMs) ? new Date(openTimeMs) : null;
+  const openTime = openDate && Number.isFinite(openDate.getTime()) ? openDate.toISOString() : '';
+
   return {
     id: String(dto.ticket),
     symbol: dto.symbol,
@@ -176,7 +180,7 @@ function mapPositionToItem(dto: Position): PositionItem {
     pnl: dto.profit + (dto.swap || 0) + (dto.commission || 0),
     swap: dto.swap || 0,
     commission: dto.commission || 0,
-    openTime: new Date(dto.time_create * 1000).toISOString(),
+    openTime,
     sl: dto.price_sl || 0,
     tp: dto.price_tp || 0,
   };

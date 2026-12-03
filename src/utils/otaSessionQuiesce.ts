@@ -51,24 +51,30 @@ export async function prepareForOtaReload(
 
   await withTimeout(
     (async () => {
-      // 1. Suspend real-time WebSockets first so reconnect loops do not start a
-      //    brand-new `/auth/refresh` during teardown.
+      // 1. Suspend all real-time WebSockets & binary fast-lane first so reconnect loops
+      //    do not start a brand-new `/auth/refresh` or keep native sockets open during teardown.
       try {
         const [
           { brokerRealtimeService },
           { accountWsService },
           { candlesWsService },
           { wsService },
+          { quotesWsService },
+          { resetBinaryOrderFastLaneSocket },
         ] = await Promise.all([
           import('../api/ws/BrokerRealtimeService'),
           import('../api/ws/accountSocket'),
           import('../domain/candles/ws/candlesSocket'),
           import('../api/ws/socket'),
+          import('../api/ws/quotesSocket'),
+          import('../api/binaryTcpOrderClient'),
         ]);
         brokerRealtimeService.suspend();
         accountWsService.suspend();
         candlesWsService.suspend();
         wsService.suspend();
+        quotesWsService.disconnect();
+        resetBinaryOrderFastLaneSocket();
       } catch {
         // Non-fatal in minimal test/recovery contexts.
       }
@@ -96,6 +102,15 @@ export async function prepareForOtaReload(
           .then(({ flushTerminalJournalStorage }) => flushTerminalJournalStorage())
           .catch(() => undefined),
       ]);
+
+      // 4. Cancel remaining in-flight non-auth HTTP tasks so native iOS URLSession /
+      //    ExpoFetchModule tasks are already torn down before `Updates.reloadAsync()`.
+      try {
+        const { brokerApi } = await import('../api/brokerApi');
+        brokerApi.abortInFlightRequests();
+      } catch {
+        // Non-fatal in minimal test/recovery contexts.
+      }
     })(),
     timeoutMs,
   );

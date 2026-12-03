@@ -10,9 +10,10 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import type { TradeSide } from '../../domain/tradeSide';
 import { FastPressable } from '../../ui/components/FastPressable';
+import { MODAL_SUPPORTED_ORIENTATIONS } from '../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 import type { ThemeColors } from '../../ui/theme/useTheme';
 import { formatBackendPrice } from '../../utils/backendPrice';
@@ -86,7 +87,9 @@ export function RequotePromptModal({
     <Modal
       visible={state.visible}
       transparent
-      animationType="fade"
+      animationType={Platform.OS === 'ios' ? 'none' : 'fade'}
+      presentationStyle="overFullScreen"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       onRequestClose={onDecline}
       testID="requote-prompt-modal"
     >

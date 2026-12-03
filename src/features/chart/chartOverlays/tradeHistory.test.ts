@@ -151,7 +151,7 @@ test('atomic buy deal uses exact prices, execution-side arrows, and opening-side
     toTime: BASE + 120,
     toPrice: 1.10222,
     color: BUY_COLOR,
-    lineWidth: 1.5,
+    lineWidth: 0.55,
   }]);
 });
 
@@ -206,7 +206,7 @@ test('an entry arrow appears before close, then remains while close arrow and co
   assert.equal(closed.markers.length, 2);
   assert.equal(closed.markers.find((marker) => marker.id.endsWith('14'))?.price, 1.1028);
   assert.equal(closed.tradeHistorySegments.length, 1);
-  assert.equal(closed.tradeHistorySegments[0].lineWidth, 1.5);
+  assert.equal(closed.tradeHistorySegments[0].lineWidth, 0.55);
 });
 
 // For every timeframe (M1 to MN), an open trade gives one arrow on its candle, and a closed one

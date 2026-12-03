@@ -102,7 +102,11 @@ module.exports = ({ config }) => {
     extra: {
       ...(config.extra ?? {}),
       ...(appJson.expo.extra ?? {}),
-      sentryDsn: '',
+      sentryDsn:
+        process.env.EXPO_PUBLIC_SENTRY_DSN ??
+        config.extra?.sentryDsn ??
+        appJson.expo.extra?.sentryDsn ??
+        '',
       appEnv: process.env.EXPO_PUBLIC_APP_ENV ?? config.extra?.appEnv ?? 'production',
       apiBaseUrl:
         process.env.EXPO_PUBLIC_API_BASE_URL ??

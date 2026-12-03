@@ -24,6 +24,8 @@
 // is unavailable on an older runtime.
 // ============================================================================
 
+export const FRAME_BINARY_TICK_BATCH = 0x21;
+export const FRAME_BINARY_CANDLE_BATCH = 0x22;
 export const FRAME_BINARY_TRADE_EVENT = 0x3A;
 export const BINARY_TRADE_EVENT_MIN_SIZE = 22;
 
@@ -31,6 +33,8 @@ const LOCAL_BRIDGE_HOSTS = new Set(['127.0.0.1', 'localhost', '10.0.2.2']);
 const INITIAL_ACCUM_CAPACITY = 65_536;
 const RECONNECT_MIN_DELAY_MS = 400;
 const RECONNECT_MAX_DELAY_MS = 5_000;
+const MAX_CONSECUTIVE_MISSING_BODY_RETRIES = 3;
+const MAX_UNFILTERED_MARKET_FRAMES = 8;
 
 export interface DecodedBinaryTradeEvent {
   readonly eventKind: number; // 1=positions, 2=orders, 3=account, 4=metrics, 5=deals, 6=state
@@ -44,6 +48,7 @@ export interface DecodedBinaryTradeEvent {
 export interface BinaryStreamAccumulator {
   buf: Uint8Array;
   len: number;
+  nonTradeMarketFrames?: number;
 }
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
@@ -251,6 +256,8 @@ export function parseBinaryStreamTradeEvents(
       if (decoded) {
         events.push(decoded);
       }
+    } else if (frameType === FRAME_BINARY_TICK_BATCH || frameType === FRAME_BINARY_CANDLE_BATCH) {
+      state.nonTradeMarketFrames = (state.nonTradeMarketFrames ?? 0) + 1;
     }
 
     offset = frameEnd;
@@ -367,6 +374,7 @@ export class BinaryTradeEventSubscriber {
   private accountSubControllers = new Set<AbortController>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
+  private consecutiveMissingBodyCount = 0;
   private running = false;
   private streamUnsupported = false;
   private accountSubUnsupported = false;
@@ -396,6 +404,7 @@ export class BinaryTradeEventSubscriber {
     if (originChanged) {
       this.streamUnsupported = false;
       this.accountSubUnsupported = false;
+      this.consecutiveMissingBodyCount = 0;
     }
 
     this.target = target;
@@ -543,6 +552,7 @@ export class BinaryTradeEventSubscriber {
     const origin = this.activeOrigin;
     const accum = createBinaryStreamAccumulator();
 
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const resp = await fetch(`${origin}/__rtx5_binary_stream?only=trade`, {
         method: 'GET',
@@ -554,11 +564,14 @@ export class BinaryTradeEventSubscriber {
       });
 
       if (!resp.ok || !resp.body || typeof resp.body.getReader !== 'function') {
-        // Only lock streamUnsupported on permanent endpoint 404/405/501 or true lack of
-        // Web Streams support in the JS runtime; transient header/body drops retry cleanly.
+        if (resp.ok) {
+          this.consecutiveMissingBodyCount += 1;
+        }
+        // Permanently stand down on 404/405/501, lack of Web Streams support, or repeated
+        // missing-body 200 responses so older runtimes never spin in a reconnect loop.
         if (
           isEndpointUnsupportedStatus(resp.status) ||
-          (resp.ok && !hasReadableStreamCapability())
+          (resp.ok && (!hasReadableStreamCapability() || this.consecutiveMissingBodyCount >= MAX_CONSECUTIVE_MISSING_BODY_RETRIES))
         ) {
           this.streamUnsupported = true;
           this.running = false;
@@ -568,6 +581,7 @@ export class BinaryTradeEventSubscriber {
         throw new Error(resp.ok ? 'Binary stream body unavailable' : `HTTP ${resp.status}`);
       }
 
+      this.consecutiveMissingBodyCount = 0;
       const wasReconnect = this.reconnectAttempts > 0;
       this.reconnectAttempts = 0;
 
@@ -580,6 +594,7 @@ export class BinaryTradeEventSubscriber {
       }
 
       const reader = resp.body.getReader();
+      activeReader = reader;
       while (this.running && this.generation === runGen && !controller.signal.aborted) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -596,11 +611,40 @@ export class BinaryTradeEventSubscriber {
               }
             }
           }
+
+          // Guard against legacy native Store bridges (e.g., iOS Build #43 / Android #102)
+          // whose `binary_stream.go` ignores `?only=trade` and blasts all 198-symbol ticks
+          // through ExpoFetchModule `didReceiveResponseData` continuously on boot.
+          // `/ws/v2` delivers all trade/position/order events cleanly without JSI flooding.
+          if ((accum.nonTradeMarketFrames ?? 0) >= MAX_UNFILTERED_MARKET_FRAMES) {
+            this.streamUnsupported = true;
+            this.running = false;
+            try {
+              controller.abort();
+            } catch {
+              // Ignore abort cleanup errors.
+            }
+            break;
+          }
         }
       }
     } catch {
       // Transient drop or abort; reconnect below if still active.
     } finally {
+      if (activeReader) {
+        try {
+          void activeReader.cancel?.().catch(() => undefined);
+        } catch {
+          // Ignore stream cancel errors.
+        }
+        try {
+          activeReader.releaseLock?.();
+        } catch {
+          // Ignore lock release errors.
+        }
+        activeReader = null;
+      }
+
       if (this.abortController === controller) {
         this.abortController = null;
       }

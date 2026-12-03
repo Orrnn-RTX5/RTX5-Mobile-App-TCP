@@ -64,8 +64,6 @@ import { positionControlKey } from './chartPositionControls';
 import { validatePositionLevelChange } from '../trade/positionLevelValidation';
 import { allowLocalChartNavigation, parseChartBridgeMessage } from './chartWebViewBoundary';
 import {
-  formatVolumeValue,
-  getDisplayVolume,
   shouldShowChartVolume,
 } from '../../domain/candles/rendering/chartVolume';
 import { GDark, GLight } from '../../ui/theme/glass';
@@ -790,7 +788,7 @@ type ChartLiveOhlcCandle = Readonly<{
 type ChartLiveOhlcListener = (candle: ChartLiveOhlcCandle | null) => void;
 
 /**
- * The small "O: H: L: C: V:" text row under the symbol name. It listens to live candle and
+ * The small "O: H: L: C:" text row under the symbol name. It listens to live candle and
  * crosshair scrub updates by itself, so new prices or crosshair movement redraw only this row
  * and not the whole chart screen. React.memo = skip redrawing when the props did not change.
  */
@@ -799,9 +797,6 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   fallbackCandle,
   subscribe,
   subscribeCrosshair,
-  showVolume = false,
-  showTickVolumes = false,
-  showRealVolumes = false,
   displayDecimals,
   neutralColor,
   isDark,
@@ -814,9 +809,6 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   fallbackCandle: ChartLiveOhlcCandle | null;
   subscribe: (listener: ChartLiveOhlcListener) => () => void;
   subscribeCrosshair?: (listener: ChartLiveOhlcListener) => () => void;
-  showVolume?: boolean;
-  showTickVolumes?: boolean;
-  showRealVolumes?: boolean;
   displayDecimals: number;
   neutralColor: string;
   isDark: boolean;
@@ -850,16 +842,11 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   const formatValue = (value: number | null | undefined) =>
     formatBackendPrice(value, '--', displayDecimals);
 
-  const formattedVolume = candle
-    ? formatVolumeValue(getDisplayVolume(candle, { showTickVolumes, showRealVolumes }))
-    : '--';
-
   const items = [
     { label: 'O', value: formatValue(candle?.open), color: neutralColor },
     { label: 'H', value: formatValue(candle?.high), color: isDark ? CHART_OHLC_HIGH_COLOR : GLight.trading.profit },
     { label: 'L', value: formatValue(candle?.low), color: CHART_OHLC_LOW_COLOR },
     { label: 'C', value: formatValue(candle?.close), color: neutralColor },
-    ...(showVolume ? [{ label: 'V', value: formattedVolume, color: neutralColor }] : []),
   ];
 
   // A soft shadow so the text stays readable over the chart lines.
@@ -870,12 +857,12 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
     textShadowRadius: 2,
   };
 
-  // One label and value pair per price (plus volume when active).
+  // One label and value pair per price (O, H, L, C only — no V readout under OHLC).
   return (
     <View
       style={rowStyle}
       accessible
-      accessibilityLabel={`Open ${formatValue(candle?.open)}, High ${formatValue(candle?.high)}, Low ${formatValue(candle?.low)}, Close ${formatValue(candle?.close)}${showVolume ? `, Volume ${formattedVolume}` : ''}`}
+      accessibilityLabel={`Open ${formatValue(candle?.open)}, High ${formatValue(candle?.high)}, Low ${formatValue(candle?.low)}, Close ${formatValue(candle?.close)}`}
     >
       {items.map((item) => (
         <View key={item.label} style={pairStyle}>
@@ -19412,9 +19399,6 @@ return (
                             labelStyle={styles.symbolOhlcLabel}
                             valueStyle={styles.symbolOhlcValue}
                             subscribeCrosshair={subscribeChartCrosshairOhlc}
-                            showVolume={showChartVolumePane}
-                            showTickVolumes={showTickVolumes}
-                            showRealVolumes={showRealVolumes}
                           />
                         )}
                       </View>

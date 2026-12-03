@@ -2,7 +2,7 @@
   "expo": {
     "name": "RTX5",
     "slug": "rtx5-app",
-    "version": "1.4.2",
+    "version": "1.4.47",
     "platforms": [
       "ios",
       "android"
@@ -17,7 +17,7 @@
     "scheme": "rtx5",
     "updates": {
       "enabled": true,
-      "checkAutomatically": "NEVER",
+      "checkAutomatically": "ON_ERROR_RECOVERY",
       "fallbackToCacheTimeout": 0,
       "url": "https://otadeploy.yopips.com/manifest",
       "requestHeaders": {
@@ -139,13 +139,21 @@
             "useLegacyPackaging": false
           }
         }
+      ],
+      [
+        "@sentry/react-native/expo",
+        {
+          "url": "https://sentry.io/",
+          "project": "rtx5-mobile",
+          "organization": "yoforex"
+        }
       ]
     ],
     "extra": {
       "router": {
         "origin": false
       },
-      "sentryDsn": "",
+      "sentryDsn": "https://4cd53b863427ea42ee42517b16918c71@o4511392466993152.ingest.us.sentry.io/4511568777052160",
       "eas": {
         "projectId": "092a58db-dea9-469a-a383-f27300598812"
       }

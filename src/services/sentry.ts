@@ -2,29 +2,164 @@
 // FILE: src/services/sentry.ts
 //
 // WHAT THIS FILE DOES:
-//   Provides safe no-op stubs for Sentry crash reporting in Binary TCP builds
-//   where Sentry is intentionally disabled:
-//     - `isSentryEnabled`: Constant `false` flag.
-//     - `wrapWithSentry(Component)`: Identity higher-order component that
-//       returns `Component` unchanged.
-//     - `captureErrorBoundaryException(_error, _errorInfo)`: No-op function
-//       called by the root React ErrorBoundary.
+//   Initializes `@sentry/react-native` for the `yoforex` / `rtx5-mobile`
+//   Sentry project with strict secret redaction and crash-safe fallbacks:
+//     - `isSentryEnabled`: `true` whenever a non-empty Sentry DSN is configured
+//       via `EXPO_PUBLIC_SENTRY_DSN` or `Constants.expoConfig.extra.sentryDsn`.
+//     - `wrapWithSentry(Component)`: Wraps the root component with `Sentry.wrap`
+//       when Sentry is enabled (or returns `Component` unchanged when disabled).
+//     - `captureErrorBoundaryException(error, errorInfo)`: Reports React render
+//       crashes caught by `ErrorBoundary` with redacted messages, stacks, and
+//       component stacks.
+//     - `captureSentryException(error, context)`: Captures non-boundary errors
+//       with full secret redaction.
+//
+// OTA & EXPO GO COMPATIBILITY:
+//   `@sentry/react-native` automatically checks `NATIVE.isNativeAvailable()`
+//   and falls back to JS fetch transport when the `RNSentry` native module is
+//   not linked (e.g. Expo Go or older store binaries receiving OTA updates).
+//   `enableNativeNagger: false` suppresses noisy warnings in those runtimes
+//   while full native crash reporting activates automatically on rebuilt
+//   native binaries.
 // =============================================================================
 
-// React component type used to type the `wrapWithSentry` identity wrapper.
-import type { ComponentType } from 'react';
+import Constants from 'expo-constants';
+import type { ComponentType, ErrorInfo } from 'react';
+import { Dimensions, Platform } from 'react-native';
+import * as Sentry from '@sentry/react-native';
+import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
+import { isLowEndDeviceTier } from '../utils/devicePerformanceTier';
+import {
+  redactDiagnosticValue,
+  redactSensitiveString,
+} from '../utils/securityRedaction';
 
-// React error-boundary metadata type accepted by `captureErrorBoundaryException`.
-import type { ErrorInfo } from 'react';
+type SentryExpoExtra = {
+  sentryDsn?: unknown;
+  appEnv?: unknown;
+};
 
-// Indicates whether Sentry telemetry is active in this build (always `false` in Binary TCP builds).
-export const isSentryEnabled = false;
+const expoExtra = Constants.expoConfig?.extra as SentryExpoExtra | undefined;
 
-// Identity wrapper that returns the given React `Component` unchanged when Sentry is disabled.
-export const wrapWithSentry = <P extends object>(Component: ComponentType<P>): ComponentType<P> =>
-  Component;
+const resolveSentryDsn = (): string => {
+  const value = process.env.EXPO_PUBLIC_SENTRY_DSN ?? expoExtra?.sentryDsn;
+  return typeof value === 'string' ? value.trim() : '';
+};
 
-// No-op error boundary reporter invoked when a React render error is caught.
-export const captureErrorBoundaryException = (_error: Error, _errorInfo: ErrorInfo) => {
-  // Sentry disabled in Binary TCP builds.
+const resolveSentryEnvironment = (): string => {
+  const value = process.env.EXPO_PUBLIC_APP_ENV ?? expoExtra?.appEnv;
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+  return typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production';
+};
+
+const sentryDsn = resolveSentryDsn();
+const sentryEnvironment = resolveSentryEnvironment();
+
+// Indicates whether Sentry crash reporting is active in this build.
+export const isSentryEnabled = sentryDsn.length > 0;
+
+if (isSentryEnabled) {
+  try {
+    Sentry.init({
+      dsn: sentryDsn,
+      enabled: true,
+      environment: sentryEnvironment,
+      enableNativeNagger: false,
+      enableLogs: false,
+      maxBreadcrumbs: 25,
+      sendDefaultPii: false,
+      beforeSend: (event) => redactDiagnosticValue(event) as typeof event,
+      beforeBreadcrumb: (breadcrumb) =>
+        redactDiagnosticValue(breadcrumb) as typeof breadcrumb,
+    });
+    Sentry.setTag('ota_version', APP_DISPLAY_VERSION);
+    try {
+      const lowEnd = isLowEndDeviceTier();
+      const win = Dimensions.get('window');
+      const platformConstants = (Platform.constants ?? {}) as Record<string, unknown>;
+      Sentry.setTag('device_tier', lowEnd ? 'low' : 'standard');
+      Sentry.setContext('rtx5_device', {
+        platform: Platform.OS,
+        osVersion:
+          Platform.OS === 'android'
+            ? String(platformConstants.Release ?? Platform.Version ?? '')
+            : String(platformConstants.osVersion ?? Platform.Version ?? ''),
+        apiLevel: Platform.OS === 'android' ? Number(Platform.Version) || null : null,
+        brand: typeof platformConstants.Brand === 'string' ? platformConstants.Brand : null,
+        manufacturer:
+          typeof platformConstants.Manufacturer === 'string'
+            ? platformConstants.Manufacturer
+            : null,
+        model: typeof platformConstants.Model === 'string' ? platformConstants.Model : null,
+        interfaceIdiom:
+          typeof platformConstants.interfaceIdiom === 'string'
+            ? platformConstants.interfaceIdiom
+            : null,
+        windowWidth: Number.isFinite(win?.width) ? Math.round(win.width) : null,
+        windowHeight: Number.isFinite(win?.height) ? Math.round(win.height) : null,
+        screenScale: Number.isFinite(win?.scale) ? win.scale : null,
+        fontScale: Number.isFinite(win?.fontScale) ? win.fontScale : null,
+        deviceTier: lowEnd ? 'low' : 'standard',
+        otaVersion: APP_DISPLAY_VERSION,
+      });
+    } catch {
+      // Never let optional device context enrichment disrupt startup.
+    }
+  } catch {
+    // Never let telemetry initialization break app startup.
+  }
+}
+
+// Wraps the root React component with Sentry instrumentation when enabled.
+export const wrapWithSentry = <P extends Record<string, unknown>>(
+  Component: ComponentType<P>,
+): ComponentType<P> => (isSentryEnabled ? Sentry.wrap(Component) : Component);
+
+const createRedactedError = (error: Error): Error => {
+  const redacted = new Error(redactSensitiveString(error.message));
+  redacted.name = redactSensitiveString(error.name);
+  redacted.stack = error.stack ? redactSensitiveString(error.stack) : undefined;
+  return redacted;
+};
+
+// Reports a React ErrorBoundary crash and redacted component stack to Sentry.
+export const captureErrorBoundaryException = (error: Error, errorInfo: ErrorInfo) => {
+  if (!isSentryEnabled) {
+    return;
+  }
+
+  Sentry.withScope((scope) => {
+    scope.setContext('react', {
+      componentStack: errorInfo.componentStack
+        ? redactSensitiveString(errorInfo.componentStack)
+        : null,
+    });
+    Sentry.captureException(createRedactedError(error));
+  });
+};
+
+// Reports an arbitrary caught error with redacted context metadata to Sentry.
+export const captureSentryException = (
+  error: unknown,
+  context?: Record<string, unknown>,
+) => {
+  if (!isSentryEnabled) {
+    return;
+  }
+
+  Sentry.withScope((scope) => {
+    if (context && Object.keys(context).length > 0) {
+      scope.setContext(
+        'rtx5',
+        redactDiagnosticValue(context) as Record<string, unknown>,
+      );
+    }
+    const normalizedError =
+      error instanceof Error
+        ? createRedactedError(error)
+        : new Error(redactSensitiveString(String(error)));
+    Sentry.captureException(normalizedError);
+  });
 };

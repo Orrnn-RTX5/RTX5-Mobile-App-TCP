@@ -127,8 +127,9 @@ export type ChartTradeHistoryOverlay = {
 // A tiny amount: volumes smaller than this count as zero (avoids rounding noise).
 const VOLUME_EPSILON = 1e-9;
 
-// Clear solid connector stroke linking exact entry and exit arrow points.
-const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 1.5;
+// Match the open trade line thickness (`1px * scaleY(0.55)` = 0.55 CSS px)
+// so open-to-close history connectors have the exact same sleek size as open trade lines.
+const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0.55;
 
 // A number above zero, or null.
 const toFinitePositiveNumber = (value: unknown): number | null => {

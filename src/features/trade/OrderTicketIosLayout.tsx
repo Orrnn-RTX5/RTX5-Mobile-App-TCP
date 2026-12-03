@@ -158,7 +158,9 @@ function expirationLabel(mode: PendingTimeInForce, expirySeconds: number | null)
   if (mode === 'DAY') return 'Today';
   if (mode === 'SPECIFIED_DAY') {
     if (!expirySeconds || expirySeconds <= 0) return 'Specified day';
-    return `${new Date(expirySeconds * 1000).toISOString().slice(0, 10)} (UTC)`;
+    const dayDate = new Date(expirySeconds * 1000);
+    if (!Number.isFinite(dayDate.getTime())) return 'Specified day';
+    return `${dayDate.toISOString().slice(0, 10)} (UTC)`;
   }
   if (!expirySeconds || expirySeconds <= 0) return 'Specified';
   const date = new Date(expirySeconds * 1000);

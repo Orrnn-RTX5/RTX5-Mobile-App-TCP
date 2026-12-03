@@ -41,6 +41,9 @@ import { serializeStartupError } from './errorSerialization';
 // Import secret redaction helpers so no sensitive values can leak into startup logs.
 import { redactDiagnosticValue, redactSensitiveString } from './securityRedaction';
 
+// Import OTA boot crash recorder so fatal JS crashes persist immediately before Sentry flush.
+import { recordOtaBootCrash } from './otaCrashRecovery';
+
 // Re-export `serializeStartupError` for callers that import it from `startupDiagnostics`.
 export { serializeStartupError } from './errorSerialization';
 
@@ -59,10 +62,12 @@ type GlobalWithReactNativeHandlers = typeof globalThis & {
 // Module-level guard ensuring global error handlers are installed at most once.
 let globalHandlersInstalled = false;
 
-// Converts a `Date` or truthy value into an ISO-8601 string (or `null` if empty).
+// Converts a `Date` or truthy value into an ISO-8601 string (or `null` if empty or invalid Date).
 const toIsoString = (value: unknown): string | null => {
   if (!value) return null;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
   return String(value);
 };
 
@@ -100,7 +105,7 @@ export const getStartupDiagnostics = () => ({
   easBuildProfile: extra().easBuildProfile ?? null,
   gitCommitSha: extra().gitCommitSha ?? null,
   gitDirty: extra().gitDirty ?? null,
-  otaReleaseChannel: 'yoforex-rtx5-1.4.2',
+  otaReleaseChannel: 'yoforex-rtx5-1.4.47',
 });
 
 // The full build/runtime context is identical for every startup event, so it
@@ -110,11 +115,15 @@ let startupContextLogged = false;
 
 // Logs an informational `[Startup]` event with redacted event name and details.
 export function logStartupDiagnostic(event: string, details: Record<string, unknown> = {}) {
-  const includeContext = !startupContextLogged;
-  startupContextLogged = true;
-  console.info(`[Startup] ${redactSensitiveString(event)}`, redactDiagnosticValue(
-    includeContext ? { ...getStartupDiagnostics(), ...details } : details,
-  ));
+  try {
+    const includeContext = !startupContextLogged;
+    startupContextLogged = true;
+    console.info(`[Startup] ${redactSensitiveString(event)}`, redactDiagnosticValue(
+      includeContext ? { ...getStartupDiagnostics(), ...details } : details,
+    ));
+  } catch {
+    // Telemetry must never throw outside ErrorBoundary during startup or OTA reload.
+  }
 }
 
 // Logs a `[Startup]` error event with full build context, redacted details, and serialized error.
@@ -123,11 +132,15 @@ export function logStartupError(
   error: unknown,
   details: Record<string, unknown> = {},
 ) {
-  console.error(`[Startup] ${redactSensitiveString(event)}`, redactDiagnosticValue({
-    ...getStartupDiagnostics(),
-    ...details,
-    error: serializeStartupError(error),
-  }));
+  try {
+    console.error(`[Startup] ${redactSensitiveString(event)}`, redactDiagnosticValue({
+      ...getStartupDiagnostics(),
+      ...details,
+      error: serializeStartupError(error),
+    }));
+  } catch {
+    // Telemetry must never throw recursively inside global error handlers.
+  }
 }
 
 // Hooks `globalThis.ErrorUtils` and `globalThis.onunhandledrejection` to log uncaught startup errors.
@@ -141,6 +154,9 @@ export function installGlobalStartupErrorHandlers() {
   const previousGlobalHandler = globalRef.ErrorUtils?.getGlobalHandler?.();
   globalRef.ErrorUtils?.setGlobalHandler?.((error, isFatal) => {
     logStartupError('global-js-error', error, { isFatal: Boolean(isFatal) });
+    if (isFatal) {
+      void recordOtaBootCrash('fatal-js-error', error);
+    }
     previousGlobalHandler?.(error, isFatal);
   });
 

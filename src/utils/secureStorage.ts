@@ -46,9 +46,12 @@ export const __resetKnownAbsentSecureKeysForTests = (): void => {
   knownAbsentSecureKeys.clear();
 };
 
+// Returns `true` on native platforms (iOS/Android) where hardware-backed SecureStore is active.
+export const isNativeSecureStoragePlatform = (): boolean => Platform.OS !== 'web';
+
 // Guards against calling secure credential storage on web where hardware keystore is unavailable.
 const assertNativeSecureStorage = (): void => {
-  if (Platform.OS === 'web') {
+  if (!isNativeSecureStoragePlatform()) {
     throw new Error('Secure credential storage is unavailable on web.');
   }
 };

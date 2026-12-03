@@ -6,6 +6,7 @@
 // ============================================================================
 
 import {
+  getPushTokenAdapter,
   registerPushDevice,
   registerPushTokenAdapter,
   type PushProvider,
@@ -62,8 +63,27 @@ export interface PushAdapterEnvironmentDeps {
   getPlatform?: () => 'ios' | 'android' | 'web';
 }
 
+const REQUIRED_EXPO_NOTIFICATION_NATIVE_MODULES = [
+  'ExpoNotificationsHandlerModule',
+  'ExpoNotificationsEmitter',
+  'ExpoNotificationPermissionsModule',
+  'ExpoPushTokenManager',
+] as const;
+
 const defaultLoadNotifications = (): ExpoNotificationsModule | null => {
   try {
+    // OTA safety for shipped binaries (Play Store #102 / App Store #43) that do not
+    // statically link ExpoNotifications: verify all required native modules optionally
+    // before evaluating `expo-notifications` side-effect imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoCore = require('expo-modules-core') as { requireOptionalNativeModule?: (name: string) => unknown } | undefined;
+    if (typeof expoCore?.requireOptionalNativeModule === 'function') {
+      for (const moduleName of REQUIRED_EXPO_NOTIFICATION_NATIVE_MODULES) {
+        if (!expoCore.requireOptionalNativeModule(moduleName)) {
+          return null;
+        }
+      }
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require('expo-notifications') as ExpoNotificationsModule | undefined;
     if (
@@ -240,16 +260,20 @@ export function installExpoPushTokenAdapter(deps: PushAdapterEnvironmentDeps = {
 
   registerPushTokenAdapter(adapter);
   if (!foregroundHandlerConfigured && typeof notifications.setNotificationHandler === 'function') {
-    notifications.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowAlert: true,
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-        shouldShowBanner: true,
-        shouldShowList: true,
-      }),
-    });
-    foregroundHandlerConfigured = true;
+    try {
+      notifications.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowAlert: true,
+          shouldPlaySound: true,
+          shouldSetBadge: false,
+          shouldShowBanner: true,
+          shouldShowList: true,
+        }),
+      });
+      foregroundHandlerConfigured = true;
+    } catch {
+      // Non-fatal if native notification handler module is absent in an older Store binary.
+    }
   }
 
   nativePushInstalled = true;
@@ -265,31 +289,39 @@ export function subscribeExpoNotificationResponses(
     return () => {};
   }
 
-  const subscription = notifications.addNotificationResponseReceivedListener((response) => {
-    const data = response?.notification?.request?.content?.data;
-    if (!data || typeof data !== 'object') {
-      return;
-    }
-    const route = typeof data.route === 'string' ? data.route.trim() : '';
-    const kind = typeof data.type === 'string' ? data.type.trim().toLowerCase() : '';
-    const symbol = typeof data.symbol === 'string' ? data.symbol.trim() : '';
+  try {
+    const subscription = notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response?.notification?.request?.content?.data;
+      if (!data || typeof data !== 'object') {
+        return;
+      }
+      const route = typeof data.route === 'string' ? data.route.trim() : '';
+      const kind = typeof data.type === 'string' ? data.type.trim().toLowerCase() : '';
+      const symbol = typeof data.symbol === 'string' ? data.symbol.trim() : '';
 
-    if (route === '/mail' || kind === 'mail' || kind === 'mailbox') {
-      onNavigate('/mail');
-      return;
-    }
-    if (route === '/chart/alerts' || kind === 'price_alert' || kind === 'alert') {
-      onNavigate('/chart/alerts', symbol ? { symbol } : undefined);
-      return;
-    }
-    if (route && route.startsWith('/')) {
-      onNavigate(route, symbol ? { symbol } : undefined);
-    }
-  });
+      if (route === '/mail' || kind === 'mail' || kind === 'mailbox') {
+        onNavigate('/mail');
+        return;
+      }
+      if (route === '/chart/alerts' || kind === 'price_alert' || kind === 'alert') {
+        onNavigate('/chart/alerts', symbol ? { symbol } : undefined);
+        return;
+      }
+      if (route && route.startsWith('/')) {
+        onNavigate(route, symbol ? { symbol } : undefined);
+      }
+    });
 
-  return () => {
-    subscription?.remove?.();
-  };
+    return () => {
+      try {
+        subscription?.remove?.();
+      } catch {
+        // Ignore teardown errors during reload/unmount.
+      }
+    };
+  } catch {
+    return () => {};
+  }
 }
 
 /**
@@ -307,6 +339,14 @@ export async function syncAuthenticatedPushDeviceRegistration(
   const trimmedKey = sessionKey.trim();
   if (!trimmedKey) {
     return { status: 'skipped', deviceId: '', reason: 'unauthenticated' };
+  }
+  if (!options.force && getPushTokenAdapter().id === 'unavailable') {
+    return {
+      status: 'skipped',
+      deviceId: '',
+      reason: 'native_push_adapter_not_registered',
+      message: 'Push notification token adapter is not registered on this build.',
+    };
   }
   if (!options.force && syncedSessionKeys.has(trimmedKey)) {
     const existing = inFlightSyncBySessionKey.get(trimmedKey);

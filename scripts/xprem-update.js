@@ -412,6 +412,8 @@ const exportBundle = () => {
       'export',
       '--output-dir',
       outputDir,
+      '--source-maps',
+      'external',
       ...requestedPlatforms.flatMap((p) => ['--platform', p]),
     ];
     console.log(`[XPrem OTA] Exporting bundles (${requestedPlatforms.join(', ')})...`);
@@ -544,6 +546,64 @@ const runWithConcurrency = async (items, limit, worker) => {
   await Promise.all(runners);
 };
 
+// Best-effort upload of Metro/Hermes bundles + external source maps (with embedded Debug IDs)
+// using Sentry's official `@sentry/expo-upload-sourcemaps` CLI, which writes `debug_id` and
+// uploads BOTH `.hbc` and `.hbc.map` with `--debug-id-reference` so Sentry fully symbolicates
+// OTA JS stack traces in `yoforex / rtx5-mobile` without `js_no_source` warnings.
+// `.map` files are never listed in `metadata.json` and are never uploaded to XPrem or user phones.
+const uploadSentrySourceMaps = (distAbs, _platforms) => {
+  const authToken = String(env.SENTRY_AUTH_TOKEN || '').trim();
+  if (!authToken) {
+    console.log('[XPrem OTA] Skipping Sentry source map upload (SENTRY_AUTH_TOKEN not set).');
+    return;
+  }
+
+  let uploaderCliPath;
+  try {
+    uploaderCliPath = require.resolve('@sentry/expo-upload-sourcemaps/cli.js', {
+      paths: [projectRoot],
+    });
+  } catch {
+    console.warn('[XPrem OTA] Skipping Sentry source map upload (@sentry/expo-upload-sourcemaps not found).');
+    return;
+  }
+
+  const sentryOrg = String(env.SENTRY_ORG || 'yoforex').trim();
+  const sentryProject = String(env.SENTRY_PROJECT || 'rtx5-mobile').trim();
+  const sentryUrl = String(env.SENTRY_URL || 'https://sentry.io/').trim();
+  let sentryCliExecutable = String(env.SENTRY_CLI_EXECUTABLE || '').trim();
+  if (!sentryCliExecutable) {
+    try {
+      const sentryCliHelper = require('@sentry/cli/js/helper');
+      if (typeof sentryCliHelper?.getPath === 'function') {
+        sentryCliExecutable = sentryCliHelper.getPath();
+      }
+    } catch {
+      // Fall back to @sentry/expo-upload-sourcemaps default resolution on POSIX.
+    }
+  }
+
+  console.log(`[XPrem OTA] Uploading Hermes bundles + Debug ID source maps to Sentry (${sentryOrg}/${sentryProject})...`);
+  const result = spawnSync(process.execPath, [uploaderCliPath, distAbs], {
+    cwd: projectRoot,
+    env: {
+      ...env,
+      SENTRY_ORG: sentryOrg,
+      SENTRY_PROJECT: sentryProject,
+      SENTRY_URL: sentryUrl,
+      ...(sentryCliExecutable ? { SENTRY_CLI_EXECUTABLE: sentryCliExecutable } : {}),
+    },
+    stdio: 'inherit',
+  });
+  if ((result.status ?? 1) !== 0) {
+    console.warn(
+      `[XPrem OTA] ⚠️ Sentry source map upload exited with code ${result.status ?? 1} (continuing OTA publish).`,
+    );
+  } else {
+    console.log(`[XPrem OTA] ✅ Uploaded Hermes bundles & source maps to Sentry (${sentryOrg}/${sentryProject}).`);
+  }
+};
+
 // Main publish pipeline: preflight -> resolve runtimes -> export bundles -> upload -> mark live -> verify/pre-warm.
 const main = async () => {
   // Step 2b: Abort early on disabled OTA flag or version skew; warn loudly on non-prod branch or missing Store binary.
@@ -579,6 +639,7 @@ const main = async () => {
   // Step 4: Export JS bundles and assets once into `dist/` and generate a shared UUID grouping all platform deploys.
   const metadata = exportBundle();
   const distAbs = path.join(projectRoot, outputDir);
+  uploadSentrySourceMaps(distAbs, requestedPlatforms);
   const publishGroupId = crypto.randomUUID();
   const deployedSummary = [];
 
@@ -721,6 +782,26 @@ const main = async () => {
   if (failedEntries.length > 0) {
     console.warn(
       `[XPrem OTA] ⚠️ ${failedEntries.length} non-required runtime(s) failed, but all required live Store runtimes succeeded.`,
+    );
+  }
+
+  // Archive this verified release snapshot locally so `npm run rollback:xprem` can restore it in seconds without re-bundling.
+  try {
+    const { saveReleaseSnapshot } = require('./xprem-rollback.js');
+    const saved = saveReleaseSnapshot({
+      rootDir: projectRoot,
+      distDir: distAbs,
+      version: expectedVersion,
+      commitHash,
+      platforms: requestedPlatforms,
+      publishGroupId,
+    });
+    console.log(
+      `[XPrem OTA] 💾 Saved instant rollback snapshot v${saved.version} (${saved.filesCount} files, ${(saved.totalBytes / 1024 / 1024).toFixed(2)} MB) in .xprem-snapshots/${saved.version}`,
+    );
+  } catch (snapshotErr) {
+    console.warn(
+      `[XPrem OTA] ⚠️ Could not save local rollback snapshot (${snapshotErr?.message || snapshotErr}); live publish succeeded.`,
     );
   }
 };

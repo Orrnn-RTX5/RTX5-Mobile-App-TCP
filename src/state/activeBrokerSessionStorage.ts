@@ -210,15 +210,21 @@ export const clearLegacyActiveBrokerSessionManifest = async (): Promise<void> =>
 
 // Reads and validates the v2 manifest from SecureStore, scrubbing v1 and any corrupt v2 blob.
 export const readActiveBrokerSessionManifest = async (): Promise<ActiveBrokerSessionManifest | null> => {
-  const [{ Platform }, { getSecureItemAsync, removeSecureItemAsync }] = await Promise.all([
-    import('react-native'),
-    import('../utils/secureStorage'),
-  ]);
+  // NEVER dynamically import react-native here: in Metro/Hermes production bundles,
+  // a dynamic ES import of react-native compiles to `metroImportAll`, which evaluates ALL 96
+  // lazy getters on `react-native/index.js` — including `PushNotificationIOS` ->
+  // `new NativeEventEmitter(null)` — throwing a fatal iOS Invariant Violation inside
+  // `guardedLoadModule` (`ErrorUtils.reportFatalError`) that bypasses `try/catch`.
+  const {
+    getSecureItemAsync,
+    isNativeSecureStoragePlatform,
+    removeSecureItemAsync,
+  } = await import('../utils/secureStorage');
   // Throw on transient native Keychain/Keystore read errors so callers never mistake a
   // momentary OTA-reload lock error for `null` ("logged out") and delete valid credentials.
   const rawValue = await getSecureItemAsync(
     ACTIVE_BROKER_SESSION_MANIFEST_KEY,
-    Platform.OS !== 'web',
+    isNativeSecureStoragePlatform(),
   );
   const manifest = parseActiveBrokerSessionManifest(rawValue);
 

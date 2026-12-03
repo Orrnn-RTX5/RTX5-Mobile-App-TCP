@@ -87,4 +87,11 @@ test('Android chart top-left symbol dropdown header avoids adjustsFontSizeToFit 
   // Split-chart auxiliary header also pins symbolText and fullNameText with flexShrink:0 + numeric maxWidth.
   assert.match(auxHeaderCode, /symbolText:\s*\{[\s\S]*flexShrink:\s*0[\s\S]*maxWidth:\s*\d+/);
   assert.match(auxHeaderCode, /fullNameText:\s*\{[\s\S]*flexShrink:\s*0[\s\S]*maxWidth:\s*\d+/);
+
+  // OHLC row under the symbol dropdown shows only O/H/L/C (never a V: volume readout line below OHLC).
+  const ohlcRowStart = chartNative.indexOf('const ChartLiveOhlcRow =');
+  const ohlcRowEnd = chartNative.indexOf('type ChartManualPriceScaleSnapshot', ohlcRowStart);
+  assert.ok(ohlcRowStart > 0 && ohlcRowEnd > ohlcRowStart, 'ChartLiveOhlcRow must exist');
+  const ohlcRowBlock = stripComments(chartNative.slice(ohlcRowStart, ohlcRowEnd));
+  assert.doesNotMatch(ohlcRowBlock, /label:\s*'V'/, 'ChartLiveOhlcRow must not render V: volume below OHLC');
 });

@@ -299,9 +299,9 @@ test('Native Go bridge, Expo plugin, package.json, and app.json enforce mobile R
   assert.match(plugin, /function maybeBuildAndroidGoBridgeLibs\(/);
   assert.match(plugin, /GOOS: 'android'/);
 
-  // Dead native SDKs and duplicate unused 1.31 MB font removed
+  // Unused Skia native SDK and duplicate unused 1.31 MB font removed (`@sentry/react-native` is actively wired for `yoforex` / `rtx5-mobile`)
   assert.equal(pkg.dependencies['@shopify/react-native-skia'], undefined);
-  assert.equal(pkg.dependencies['@sentry/react-native'], undefined);
+  assert.ok(pkg.dependencies['@sentry/react-native'], '@sentry/react-native must be installed for crash reporting');
   const fontPlugin = appJson.expo.plugins.find((p: any) => Array.isArray(p) && p[0] === 'expo-font');
   assert.ok(fontPlugin);
   assert.equal(

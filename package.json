@@ -1,6 +1,6 @@
 {
   "name": "rtx5-mobile-app-tcp",
-  "version": "1.4.2",
+  "version": "1.4.47",
   "main": "expo-router/entry",
   "scripts": {
     "start": "node ./scripts/android/start-dev-client-usb.js --go --tunnel",
@@ -35,6 +35,7 @@
     "update:staging": "node ./scripts/eas-update.js staging",
     "update:prod": "node ./scripts/eas-update.js production",
     "update:xprem": "node ./scripts/xprem-update.js",
+    "rollback:xprem": "node ./scripts/xprem-rollback.js",
     "ota:context": "node ./scripts/ota/print-update-context.js",
     "ota:check-env": "node ./scripts/ota/check-eas-env.js",
     "ota:check-safe": "node ./scripts/ota/check-ota-safety.js",
@@ -54,6 +55,7 @@
     "@react-navigation/elements": "^2.9.45",
     "@react-navigation/native": "^7.5.1",
     "@react-navigation/routers": "^7.6.5",
+    "@sentry/react-native": "~8.28.1",
     "@tanstack/react-query": "^5.108.0",
     "expo": "~58.0.26",
     "expo-application": "~58.1.2",

@@ -1270,12 +1270,23 @@ import '@expo/metro-runtime';
 // \`expo/winter/runtime.native.js\` installs its lazy \`globalThis.fetch\` getter
 // first and cannot overwrite our wrapped \`fetch\` when \`renderRootComponent\` runs.
 import 'expo';
-import React, { memo, useEffect, useState } from 'react';
+import React, { memo, useEffect, useState, useSyncExternalStore } from 'react';
 import { NativeModules, StyleSheet, TurboModuleRegistry, View } from 'react-native';
 import Constants from 'expo-constants';
 import * as SplashScreen from 'expo-splash-screen';
 import { renderRootComponent } from 'expo-router/build/renderRootComponent';
 import { X5StartupSplash } from '../../src/components/X5StartupSplash';
+import {
+  activateOtaSafeRecovery,
+  beginOtaBootWatch,
+  getOtaRecoverySnapshot,
+  installOtaFatalErrorInterceptor,
+  reportBootstrapCrashToSentry,
+  setOtaRecoveryHostMounted,
+  subscribeOtaRecovery,
+  waitForOtaBootWatch,
+} from '../../src/utils/otaCrashRecovery';
+import { OtaSafeRecoveryScreen } from '../../src/ui/components/OtaSafeRecoveryScreen';
 
 let activeDevBridgeRewriteHttp = null;
 
@@ -1461,6 +1472,10 @@ function installBridgelessRctEventEmitterCompat() {
 
 installRtx5DevBridgeProxy();
 installBridgelessRctEventEmitterCompat();
+try {
+  installOtaFatalErrorInterceptor();
+  void beginOtaBootWatch();
+} catch {}
 
 try {
   SplashScreen.hide();
@@ -1470,23 +1485,45 @@ const DeferredAppHost = memo(function DeferredAppHost() {
   const [AppComp, setAppComp] = useState(null);
 
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(() => {
-      // Re-verify the Expo Go fetch proxy right before startup warmup in case
-      // any polyfill replaced globalThis.fetch lazily during bootstrap.
-      wrapGlobalFetchForDevBridge();
-      // Start the reads the first screen waits on BEFORE evaluating the app.
-      // Evaluating the route tree blocks this thread far longer than they
-      // take, so they complete underneath it instead of after it.
-      try {
-        require('../../src/services/startupWarmup').startStartupWarmup();
-      } catch (error) {
-        // Never block the launch on an optional head start.
-        console.warn('[Startup] warmup skipped', String(error && error.message));
-      }
-      const mod = require('expo-router/build/qualified-entry');
-      setAppComp(() => mod.App);
+      void (async () => {
+        try {
+          const decision = await waitForOtaBootWatch();
+          if (cancelled || decision === 'recover') {
+            return;
+          }
+        } catch {}
+        if (cancelled) return;
+        // Re-verify the Expo Go fetch proxy right before startup warmup in case
+        // any polyfill replaced globalThis.fetch lazily during bootstrap.
+        wrapGlobalFetchForDevBridge();
+        // Start the reads the first screen waits on BEFORE evaluating the app.
+        // Evaluating the route tree blocks this thread far longer than they
+        // take, so they complete underneath it instead of after it.
+        try {
+          require('../../src/services/startupWarmup').startStartupWarmup();
+        } catch (error) {
+          // Never block the launch on an optional head start.
+          console.warn('[Startup] warmup skipped', String(error && error.message));
+        }
+        try {
+          const mod = require('expo-router/build/qualified-entry');
+          if (!cancelled) {
+            setAppComp(() => mod.App);
+          }
+        } catch (error) {
+          try {
+            reportBootstrapCrashToSentry('module-load-error', error);
+          } catch {}
+          activateOtaSafeRecovery('module-load-error', error);
+        }
+      })();
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, []);
 
   return AppComp ? React.createElement(AppComp) : null;
@@ -1531,11 +1568,32 @@ function StartupSplashOverlay() {
 }
 
 function BootstrapApp() {
+  const recovery = useSyncExternalStore(
+    subscribeOtaRecovery,
+    getOtaRecoverySnapshot,
+    getOtaRecoverySnapshot,
+  );
+
+  useEffect(() => {
+    setOtaRecoveryHostMounted(true);
+    return () => {
+      setOtaRecoveryHostMounted(false);
+    };
+  }, []);
+
+  if (recovery.active) {
+    return React.createElement(
+      View,
+      { style: styles.root },
+      React.createElement(OtaSafeRecoveryScreen),
+    );
+  }
+
   return React.createElement(
     View,
     { style: styles.root },
-    React.createElement(DeferredAppHost),
-    React.createElement(StartupSplashOverlay),
+    React.createElement(DeferredAppHost, { key: 'rtx5-app-host-' + recovery.retryNonce }),
+    React.createElement(StartupSplashOverlay, { key: 'rtx5-splash-' + recovery.retryNonce }),
   );
 }
 

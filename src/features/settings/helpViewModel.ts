@@ -8,7 +8,7 @@
 // summary counts, and a pre-filled support `mailto:` link builder.
 // =============================================================================
 
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 import { DEFAULT_APP_LEGAL_LINKS } from '../../config/legalLinks';
 
 // Shared data shapes for FAQ categories, entries, counts, and email links.

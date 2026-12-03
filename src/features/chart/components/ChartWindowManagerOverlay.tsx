@@ -15,7 +15,7 @@
 // =============================================================================
 
 // Imports: icons, React, React Native parts, the fast button, theme colors, and the window rules.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useCallback, useEffect, useMemo } from 'react';
 import { BackHandler, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

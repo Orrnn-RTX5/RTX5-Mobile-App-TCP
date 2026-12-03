@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';

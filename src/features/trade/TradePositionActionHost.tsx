@@ -113,50 +113,52 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
         style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
         testID="trade-position-action-host-layer"
       >
-        <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
-          {active && destination === 'close' ? (
-            <View
-              pointerEvents="auto"
-              style={styles.panelVisible}
-            >
-              <ClosePositionScreen
-                hosted
-                hostedActive
-                hostedPositionId={positionId}
-                onHostedBack={closeHost}
-              />
-            </View>
-          ) : null}
+        {active ? (
+          <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
+            {destination === 'close' ? (
+              <View
+                pointerEvents="auto"
+                style={styles.panelVisible}
+              >
+                <ClosePositionScreen
+                  hosted
+                  hostedActive
+                  hostedPositionId={positionId}
+                  onHostedBack={closeHost}
+                />
+              </View>
+            ) : null}
 
-          {active && destination === 'close-by' ? (
-            <View
-              pointerEvents="auto"
-              style={styles.panelVisible}
-            >
-              <CloseByScreen
-                hosted
-                hostedActive
-                hostedPositionId={positionId}
-                onHostedBack={closeHost}
-              />
-            </View>
-          ) : null}
+            {destination === 'close-by' ? (
+              <View
+                pointerEvents="auto"
+                style={styles.panelVisible}
+              >
+                <CloseByScreen
+                  hosted
+                  hostedActive
+                  hostedPositionId={positionId}
+                  onHostedBack={closeHost}
+                />
+              </View>
+            ) : null}
 
-          {active && destination === 'modify' ? (
-            <View
-              pointerEvents="auto"
-              style={styles.panelVisible}
-            >
-              <ModifyPositionScreen
-                hosted
-                hostedActive
-                hostedPositionId={positionId}
-                hostedProtectionLevel={snapshot.protectionLevel}
-                onHostedBack={closeHost}
-              />
-            </View>
-          ) : null}
-        </IosRetainedSlideLayer>
+            {destination === 'modify' ? (
+              <View
+                pointerEvents="auto"
+                style={styles.panelVisible}
+              >
+                <ModifyPositionScreen
+                  hosted
+                  hostedActive
+                  hostedPositionId={positionId}
+                  hostedProtectionLevel={snapshot.protectionLevel}
+                  onHostedBack={closeHost}
+                />
+              </View>
+            ) : null}
+          </IosRetainedSlideLayer>
+        ) : null}
       </View>
     </View>
   );

@@ -5,9 +5,10 @@
  * required to render the initial state of the Lightweight Charts.
  */
 
-import { apiJsonClient, commitApiJson } from '../../../api/apiClient';
+import { apiClient, apiJsonClient, commitApiJson } from '../../../api/apiClient';
 import { StaleBrokerSessionError } from '../../../api/brokerApi';
 import { toBrokerServiceRoot } from '../../../api/brokerRouting';
+import { resolveLocalBridgeOrigin } from '../../../api/ws/binaryTradeEvents';
 import { fetchFeedCandleRows } from './feedCandleHistory';
 import {
   buildCandleHistorySearchParams,
@@ -27,6 +28,7 @@ import {
   aggregateCandlesToTimeframe,
   canAggregateTimeframe,
   computeBaseAggregationFetchCount,
+  decodeRtx5RawBinaryCandles,
   DEFAULT_CANDLE_HISTORY_LIMIT,
   getBaseAggregationTimeframe,
   getExpectedNextCandleTime,
@@ -263,6 +265,103 @@ export const readCandleHistoryPayload = (
   };
 };
 
+const binaryCandlesUnsupportedOrigins = new Set<string>();
+
+/**
+ * Zero-JSON binary candle fast path (`GET /api/v2/binary-candles/{symbol}`) when
+ * talking to the local Binary TCP bridge (`127.0.0.1` / `10.0.2.2`). Cuts wire
+ * payload size ~3x and eliminates JSON.parse overhead on low-RAM / 2G-3G phones.
+ * Automatically falls back to JSON `/api/v2/candles/{symbol}` if unsupported.
+ */
+const tryFetchLoopbackBinaryCandleHistory = async (
+  requestedSymbol: string,
+  requestTimeframe: string,
+  params: URLSearchParams,
+  requestOptions: CandleHistoryRequestOptions | undefined,
+  currentPriceBasis: CandlePriceBasis,
+  route: CandleHistoryRoute,
+  cacheNamespace: string,
+  targetTimeframe: string,
+  targetCount: number,
+): Promise<CandleHistoryAttempt | null> => {
+  if (route.pathPrefix !== 'candles') {
+    return null;
+  }
+
+  const capture = captureActiveBrokerSession();
+  if (!capture || capture.session.cacheNamespace !== cacheNamespace) {
+    throw new StaleBrokerSessionError();
+  }
+
+  const bridgeOrigin = resolveLocalBridgeOrigin(capture.session.apiBase);
+  if (!bridgeOrigin || binaryCandlesUnsupportedOrigins.has(bridgeOrigin)) {
+    return null;
+  }
+
+  const pathSymbol = encodeURIComponent(requestedSymbol);
+  try {
+    const response = await apiClient(`/binary-candles/${pathSymbol}?${params.toString()}`, {
+      signal: requestOptions?.signal,
+      headers: { Accept: 'application/octet-stream' },
+      timeoutMs: 30_000,
+    });
+
+    const afterCapture = captureActiveBrokerSession();
+    if (!afterCapture || afterCapture.session.cacheNamespace !== cacheNamespace) {
+      throw new StaleBrokerSessionError();
+    }
+
+    const contentType = response.headers?.get?.('content-type')?.toLowerCase() ?? '';
+    if (!response.ok || !contentType.includes('application/octet-stream')) {
+      if (response.status === 404 || response.status === 405 || response.status === 501) {
+        binaryCandlesUnsupportedOrigins.add(bridgeOrigin);
+      }
+      return null;
+    }
+
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength < 4) {
+      return null;
+    }
+
+    const decoded = decodeRtx5RawBinaryCandles(buffer);
+    const requestNormalizedTimeframe = normalizeTimeframeStrict(requestTimeframe);
+    if (!requestNormalizedTimeframe) {
+      return null;
+    }
+    const normalizedTargetTimeframe =
+      normalizeTimeframeStrict(targetTimeframe) ?? requestNormalizedTimeframe;
+    const series = normalizeCandleSeries(decoded, requestNormalizedTimeframe);
+    const normalizedCandles =
+      requestNormalizedTimeframe !== normalizedTargetTimeframe &&
+      canAggregateTimeframe(requestNormalizedTimeframe, normalizedTargetTimeframe)
+        ? aggregateBaseBarsForTargetTimeframe(
+            series,
+            requestNormalizedTimeframe,
+            normalizedTargetTimeframe,
+            targetCount,
+          )
+        : series.slice(-targetCount);
+
+    return {
+      extractedPayload: {
+        candles: normalizedCandles,
+        symbol: requestedSymbol,
+        timeframe: normalizedTargetTimeframe,
+        priceBasis: currentPriceBasis,
+      },
+      resolvedTimeframe: normalizedTargetTimeframe,
+      normalizedCandles,
+      resolvedPriceBasis: currentPriceBasis,
+    };
+  } catch (error) {
+    if (isAbortError(error) || error instanceof StaleBrokerSessionError) {
+      throw error;
+    }
+    return null;
+  }
+};
+
 /**
  * Attempts to fetch history using the authenticated API client.
  * Relies on the standard `apiClient` wrapper which handles auth headers automatically.
@@ -285,16 +384,28 @@ const fetchAuthenticatedCandleHistory = async (
     route.queryStyle,
   );
 
+  const binaryAttempt = await tryFetchLoopbackBinaryCandleHistory(
+    requestedSymbol,
+    requestTimeframe,
+    params,
+    requestOptions,
+    currentPriceBasis,
+    route,
+    cacheNamespace,
+    targetTimeframe,
+    targetCount,
+  );
+  if (binaryAttempt) {
+    return binaryAttempt;
+  }
+
   const pathSymbol = encodeURIComponent(requestedSymbol);
   const result = await apiJsonClient<unknown>(`/${route.pathPrefix}/${pathSymbol}?${params.toString()}`, {
     signal: requestOptions?.signal,
 
-    // No client-side timeout for chart history: the backend regularly needs
-    // more than the shared 7s budget, and aborting surfaced as a false
-    // "Unable to load chart / Request timed out" while data was still coming.
-    // The chart keeps its loading state; symbol/timeframe switches still
-    // cancel through the engine's AbortSignal above.
-    timeoutMs: 0,
+    // Allow generous 30s timeout for heavy chart history on 2G/3G while
+    // ensuring dropped half-open mobile sockets never hang loading spinners forever.
+    timeoutMs: 30_000,
   });
 
   return commitApiJson(result, cacheNamespace, (payload) =>

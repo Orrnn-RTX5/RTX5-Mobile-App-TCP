@@ -194,8 +194,14 @@ test('the chart screen connects the reload to the app state, live prices and can
   assert.ok(start >= 0, 'the chart screen must create the resume reload helper');
   const effect = source.slice(start, source.indexOf('\n  }, [', start) + 60);
 
-  assert.match(effect, /waitForFirstLiveTick: \(onTick\) => quotesWsService\.subscribeToSymbol\(chartSymbol, onTick\)/);
-  assert.match(effect, /refreshHistory: \(\) => liveCandlesEngine\.refreshHistoryForContext\(chartSymbol, chartTimeframe\)/);
+  assert.match(
+    effect,
+    /waitForFirstLiveTick: \(onTick\) => \{[\s\S]*if \(!isScreenFocusedRef\.current\) \{[\s\S]*return \(\) => \{\};[\s\S]*\}[\s\S]*return quotesWsService\.subscribeToSymbol\(chartSymbol, onTick\);[\s\S]*\}/,
+  );
+  assert.match(
+    effect,
+    /refreshHistory: \(\) => \{[\s\S]*if \(!isScreenFocusedRef\.current\) return Promise\.resolve\(\);[\s\S]*return liveCandlesEngine\.refreshHistoryForContext\(chartSymbol, chartTimeframe\);[\s\S]*\}/,
+  );
   assert.match(effect, /resumeHistoryRefresh\.handleAppState\(AppState\.currentState\);/);
   assert.match(effect, /AppState\.addEventListener\('change', resumeHistoryRefresh\.handleAppState\)/);
   assert.match(effect, /subscription\.remove\(\);\s*resumeHistoryRefresh\.dispose\(\);/);

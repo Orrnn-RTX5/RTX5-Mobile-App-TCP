@@ -40,7 +40,7 @@ const FEED_CANDLE_TIMEFRAMES = Object.freeze({
 
 /** The feed service caps one read at 500 bars. */
 export const FEED_CANDLE_HISTORY_LIMIT = 500;
-const FEED_CANDLE_HISTORY_TIMEOUT_MS = 10_000;
+const FEED_CANDLE_HISTORY_TIMEOUT_MS = 20_000;
 
 /** W1/MN (and anything else) have no feed equivalent. */
 export const resolveFeedCandleTimeframe = (timeframe: string): string | null =>

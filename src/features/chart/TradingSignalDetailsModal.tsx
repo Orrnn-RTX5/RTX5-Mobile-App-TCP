@@ -27,7 +27,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  */
 
 // Icons, React, React Native parts, safe area insets (space for system bars), dark mode and theme.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Image, ScrollView, StyleSheet, Text, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

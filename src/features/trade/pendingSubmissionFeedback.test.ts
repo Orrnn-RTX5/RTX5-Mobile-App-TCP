@@ -58,12 +58,13 @@ function harness(surface: 'chart' | 'ticket', side: 'buy' | 'sell') {
     accountDetails: { id: '123', credentials: { accessToken: 'test-only' } },
     chartPendingSubmitLockRef: { current: false }, tradeTapLockRef: { current: false }, tradeTapLockSideRef: { current: null },
     tradeActionLocked: false, pendingSide: null, isMarketExecution: false,
+    fillPolicy: 'IOC', fillPolicyExplicitlySelected: false,
+    supportsChartTradeFillPolicy: () => true,
     hasProtectionIntent: true, resolvedOrigin: 'chart',
     chartWindows: { activePane: { id: 'pane-a' } },
     nextPendingReceiptIdRef: { current: -1 }, nextReceiptIdRef: { current: 1 },
     chartTradeReceiptStackController: controller, orderTicketReceiptController: controller,
-    getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, supportsChartTradeFillPolicy, validateChartTradeProtectionLevels,
-    fillPolicy: 'IOC',
+    getChartOrderSide, isPendingChartOrderType, isPendingChartTradeValid, isStopLimitChartOrderType, validateChartTradeProtectionLevels,
     normalizePendingOrderType, pendingExpiry, pendingPriceRulesReady, validatePendingOrder,
 
     // Ticket has a local numeric variable with this name; Chart calls the domain helper.

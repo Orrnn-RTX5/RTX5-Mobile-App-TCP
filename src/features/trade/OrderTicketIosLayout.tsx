@@ -17,14 +17,14 @@
 //   means there is none.
 // - Fill Policy (market order) or Expiration (pending order; tap to choose).
 // - The big live sell and buy prices. Blue after the price went up, red after it went down.
-// - Market order: "Sell by Market" and "Buy by Market". Pending order: one "Place" button.
+// - Market order: "Sell" and "Buy". Pending order: one button showing the chosen order type (e.g. "Buy Limit").
 // - The live price graph.
 //
 // Parts: small helpers, the rows, the screen layout, and the still preview shown for a moment
 // while the real screen loads.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -967,7 +967,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               unstable_pressDelay={0}
               disabled={placeButtonDisabled}
               accessibilityRole="button"
-              accessibilityLabel={`Place ${orderType}`}
+              accessibilityLabel={t(orderType)}
               accessibilityState={{ disabled: placeButtonDisabled, busy: props.pendingBusy }}
               testID="order-ticket-pending-submit"
               style={[
@@ -979,7 +979,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               {props.pendingBusy ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
-                <Text style={styles.actionText}>{t('Place')}</Text>
+                <Text style={styles.actionText}>{t(orderType)}</Text>
               )}
             </FastPressable>
           ) : isRequestExecution && props.onRequestQuote && props.onConfirmRequestQuote ? (
@@ -1079,6 +1079,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
             <>
               <FastPressable
                 onPress={() => props.onPlaceMarket(TRADE_SIDE.sell)}
+                activateOnPressIn
                 unstable_pressDelay={0}
                 latencyLabel="orderTicket.exec.sell"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1093,11 +1094,12 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                   props.tradeUnavailable && styles.actionButtonDisabled,
                 ]}
               >
-                <Text style={styles.actionText}>{t('Sell by Market')}</Text>
+                <Text style={styles.actionText}>{t('Sell')}</Text>
               </FastPressable>
 
               <FastPressable
                 onPress={() => props.onPlaceMarket(TRADE_SIDE.buy)}
+                activateOnPressIn
                 unstable_pressDelay={0}
                 latencyLabel="orderTicket.exec.buy"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1112,7 +1114,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
                   props.tradeUnavailable && styles.actionButtonDisabled,
                 ]}
               >
-                <Text style={styles.actionText}>{t('Buy by Market')}</Text>
+                <Text style={styles.actionText}>{t('Buy')}</Text>
               </FastPressable>
             </>
           )}
@@ -1317,10 +1319,10 @@ export function OrderTicketIosLaunchPreview({
 
       <View style={styles.actions} pointerEvents="none">
         <View style={[styles.actionButton, { backgroundColor: colors.sell }]}>
-          <Text style={styles.actionText}>{t('Sell by Market')}</Text>
+          <Text style={styles.actionText}>{t('Sell')}</Text>
         </View>
         <View style={[styles.actionButton, { backgroundColor: colors.buy }]}>
-          <Text style={styles.actionText}>{t('Buy by Market')}</Text>
+          <Text style={styles.actionText}>{t('Buy')}</Text>
         </View>
       </View>
     </>

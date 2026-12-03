@@ -61,7 +61,7 @@ const WS_TIMEFRAME_TOKEN: Record<string, string> = {
   H4: '4h',
   D1: '1d',
   W1: '1w',
-  MN: '1M',
+  MN: 'MN',
 };
 
 const getBasePrice = (symbol: string, symbolIndex: number, timeframeIndex: number): number => {

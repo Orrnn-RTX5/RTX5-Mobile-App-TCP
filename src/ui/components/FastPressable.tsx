@@ -113,6 +113,43 @@ type FastPressableProps = Omit<
 // Alias `GestureResponderEvent` as `FastPressEvent` for internal handler typing.
 type FastPressEvent = GestureResponderEvent;
 
+// Consolidated per-button controller shape stored in a single `useRef` (7 Fiber hooks total instead of 43).
+type FastPressableController = {
+  touchActive: boolean;
+  rawTouchActive: boolean;
+  activeTouchId: string | number | null;
+  sawTouchStart: boolean;
+  sawPressIn: boolean;
+  sawPressOut: boolean;
+  resetTimer: ReturnType<typeof setTimeout> | null;
+  lifecycleUnsubscribe: (() => void) | null;
+  onPress: null | FastPressCallback | undefined;
+  onPressIn: null | FastPressCallback | undefined;
+  onPressOut: null | FastPressCallback | undefined;
+  onResponderGrant: null | FastPressCallback | undefined;
+  onStartShouldSetResponder: null | ((event: FastPressEvent) => boolean) | undefined;
+  onTouchStart: null | FastPressCallback | undefined;
+  onTouchEnd: PressableProps['onTouchEnd'];
+  onTouchCancel: PressableProps['onTouchCancel'];
+  activateOnPressIn: boolean;
+  activateOnTouchStart: boolean;
+  latencyLabel: string;
+  latencyBudgetMs: number | undefined;
+  journalActionLabel: string | undefined;
+  journalActionSource: TerminalJournalSource;
+  journalActionLevel: TerminalJournalLevel;
+  clearPressGuardTimer: () => void;
+  unregisterLifecycleHandler: () => void;
+  beginPressGesture: () => void;
+  runPressAction: (action: null | FastPressCallback | undefined, event: FastPressEvent) => void;
+  handleResponderGrant: (event: FastPressEvent) => void;
+  handleTouchEnd: (event: FastPressEvent) => void;
+  handleTouchCancel: (event: FastPressEvent) => void;
+  handlePressIn: (event: FastPressEvent) => void;
+  handlePress: (event: FastPressEvent) => void;
+  handlePressOut: (event: FastPressEvent) => void;
+};
+
 // Default 6px invisible touch target expansion on all four sides when the caller does not specify `hitSlop`.
 const DEFAULT_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 } as const;
 
@@ -247,53 +284,10 @@ export const FastPressable = memo(function FastPressable({
   // activateOnPressIn already ran it during onPressIn.
   const handledOnPressInRef = React.useRef(false);
 
-  // Tracks whether a logical press gesture is currently open on this button.
-  const touchActiveRef = React.useRef(false);
-
-  // Tracks whether one or more physical fingers are still touching the target according to raw touch events.
-  const rawTouchActiveRef = React.useRef(false);
-
-  // Tracks the originating touch identifier for the active gesture so a second
-  // finger resting elsewhere (e.g. iPad two-handed grip) cannot lock this button.
-  const activeTouchIdRef = React.useRef<string | number | null>(null);
-
-  // Tracks whether `onTouchStart` has fired during the current gesture cycle.
-  const sawTouchStartRef = React.useRef(false);
-
-  // Tracks whether `onPressIn` has fired during the current gesture cycle.
-  const sawPressInRef = React.useRef(false);
-
-  // Tracks whether `onPressOut` has fired during the current gesture cycle.
-  const sawPressOutRef = React.useRef(false);
-
   // Tracks whether a caller-supplied `onPressIn` callback was already invoked during this gesture.
   const deliveredExplicitPressInRef = React.useRef(false);
 
-  // Holds the timeout ID for the post-release deduplication guard cleanup timer.
-  const resetTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Lazy interaction-lifecycle subscription handle (only registered while a touch
-  // gesture or post-release guard is active, avoiding O(N) mount/unmount Set churn
-  // across idle FlatList rows during scrolling).
-  const lifecycleUnsubscribeRef = React.useRef<(() => void) | null>(null);
-
-  // Callbacks change on every parent render whenever the parent passes an
-  // inline arrow function (e.g. `onPressIn={() => doX(sym)}`). If the
-  // underlying Pressable's `onPressIn` prop is re-bound on the same frame as a
-  // touchdown, the touch event can land between the unbind and the rebind and
-  // get dropped — that's the "tap sometimes does nothing" failure mode. We
-  // hold every callback in a ref so the handlers passed to Pressable can stay
-  // stable across renders.
-  const onPressRef = React.useRef(onPress);
-  const onPressInRef = React.useRef(onPressIn);
-  const onPressOutRef = React.useRef(onPressOut);
-  const onResponderGrantRef = React.useRef(onResponderGrant);
-  const onStartShouldSetResponderRef = React.useRef(onStartShouldSetResponder);
-  const onTouchStartRef = React.useRef(onTouchStart);
-  const onTouchEndRef = React.useRef(onTouchEnd);
-  const onTouchCancelRef = React.useRef(onTouchCancel);
-  const activateOnPressInRef = React.useRef(activateOnPressIn);
-  const activateOnTouchStartRef = React.useRef(activateOnTouchStart);
+  // Ref mirroring `disabled` so raw `onTouchStart` honors disabled synchronously.
   const disabledRef = React.useRef(disabled);
 
   // Unlabelled presses used to all report as `fastPress`, which made a slow
@@ -304,189 +298,305 @@ export const FastPressable = memo(function FastPressable({
       ? `fastPress:${props.accessibilityLabel}`
       : 'fastPress');
 
-  // Refs holding the latest telemetry and journal metadata so `runPressAction` remains a zero-dependency stable callback.
-  const latencyLabelRef = React.useRef(latencyLabel);
-  const latencyBudgetMsRef = React.useRef(latencyBudgetMs);
-  const journalActionLabelRef = React.useRef(journalActionLabel);
-  const journalActionSourceRef = React.useRef(journalActionSource);
-  const journalActionLevelRef = React.useRef(journalActionLevel);
+  // Consolidate all mutable gesture state, latest prop mirrors, and stable event
+  // handlers into ONE ref-backed controller (drops 43 React Fiber hooks -> 7 hooks
+  // per button across Quotes/Trade/History/Chart lists while keeping every native
+  // Pressable handler reference 100% stable across parent renders).
+  const controllerRef = React.useRef<FastPressableController | null>(null);
 
-  // Synchronize all mutable refs with the latest props on every render.
-  onPressRef.current = onPress;
-  onPressInRef.current = onPressIn;
-  onPressOutRef.current = onPressOut;
-  onResponderGrantRef.current = onResponderGrant;
-  onStartShouldSetResponderRef.current = onStartShouldSetResponder;
-  onTouchStartRef.current = onTouchStart;
-  onTouchEndRef.current = onTouchEnd;
-  onTouchCancelRef.current = onTouchCancel;
-  activateOnPressInRef.current = activateOnPressIn;
-  activateOnTouchStartRef.current = activateOnTouchStart;
+  if (controllerRef.current === null) {
+    const c: FastPressableController = {
+      touchActive: false,
+      rawTouchActive: false,
+      activeTouchId: null,
+      sawTouchStart: false,
+      sawPressIn: false,
+      sawPressOut: false,
+      resetTimer: null,
+      lifecycleUnsubscribe: null,
+      onPress,
+      onPressIn,
+      onPressOut,
+      onResponderGrant,
+      onStartShouldSetResponder,
+      onTouchStart,
+      onTouchEnd,
+      onTouchCancel,
+      activateOnPressIn,
+      activateOnTouchStart,
+      latencyLabel,
+      latencyBudgetMs,
+      journalActionLabel,
+      journalActionSource,
+      journalActionLevel,
+      clearPressGuardTimer: () => {
+        if (c.resetTimer) {
+          clearTimeout(c.resetTimer);
+          c.resetTimer = null;
+        }
+      },
+      unregisterLifecycleHandler: () => {
+        if (c.lifecycleUnsubscribe) {
+          c.lifecycleUnsubscribe();
+          c.lifecycleUnsubscribe = null;
+        }
+      },
+      beginPressGesture: () => {
+        if (!c.touchActive) {
+          c.clearPressGuardTimer();
+          handledOnPressInRef.current = false;
+          deliveredExplicitPressInRef.current = false;
+          c.activeTouchId = null;
+          c.sawTouchStart = false;
+          c.sawPressIn = false;
+          c.sawPressOut = false;
+        }
+        c.touchActive = true;
+        if (!c.lifecycleUnsubscribe) {
+          c.lifecycleUnsubscribe = registerInteractionLifecycleHandler(resetGestureOnLifecycleInterruption);
+        }
+      },
+      runPressAction: (action, event) => {
+        if (!action || !interactionLifecycle.isForeground()) return;
+        const startedAtMs = getInteractionNow();
+        const latencyLabel = c.latencyLabel;
+        const latencyBudgetMs = c.latencyBudgetMs;
+        const journalActionLabel = c.journalActionLabel;
+        if (journalActionLabel) {
+          recordAppActionJournalEvent({
+            message: journalActionLabel,
+            source: c.journalActionSource,
+            level: c.journalActionLevel,
+          });
+        }
+        action(normalizePressEvent(event));
+        scheduleActionLatencyCheck(latencyLabel, startedAtMs, latencyBudgetMs);
+      },
+      handleResponderGrant: (event) => {
+        if (c.onResponderGrant) {
+          c.runPressAction(c.onResponderGrant, event);
+        }
+      },
+      handleTouchEnd: (event) => {
+        const stillActive = isTrackedTouchStillActive(event, c.activeTouchId);
+        c.touchActive = stillActive;
+        c.rawTouchActive = stillActive;
+        if (!stillActive) {
+          c.activeTouchId = null;
+        }
+        if (!c.touchActive && handledOnPressInRef.current) {
+          c.touchActive = !c.sawPressIn;
+          resetPressGuard();
+        } else if (!stillActive && !c.resetTimer) {
+          c.unregisterLifecycleHandler();
+        }
+        c.onTouchEnd?.(event);
+      },
+      handleTouchCancel: (event) => {
+        c.clearPressGuardTimer();
+        c.unregisterLifecycleHandler();
+        c.activeTouchId = null;
+        c.rawTouchActive = false;
+        c.touchActive = false;
+        handledOnPressInRef.current = false;
+        deliveredExplicitPressInRef.current = false;
+        c.sawTouchStart = false;
+        c.sawPressIn = false;
+        c.sawPressOut = false;
+        c.onTouchCancel?.(event);
+      },
+      handlePressIn: (event) => {
+        const runPressAction = c.runPressAction;
+        if (!c.rawTouchActive && !c.sawPressIn && handledOnPressInRef.current) {
+          c.sawPressIn = true;
+          c.touchActive = false;
+          const onPressIn = c.onPressIn;
+          const onPress = c.onPress;
+          if (onPressIn && onPressIn !== onPress) {
+            deliveredExplicitPressInRef.current = true;
+            runPressAction(onPressIn, event);
+          }
+          resetPressGuard();
+          return;
+        }
+        if (!c.rawTouchActive && c.sawPressIn) {
+          c.touchActive = false;
+        }
+        c.beginPressGesture();
+        c.sawPressIn = true;
+        const onPressIn = c.onPressIn;
+        const onPress = c.onPress;
+        const activateOnPressIn = c.activateOnPressIn;
+        const pressAlreadyHandled = handledOnPressInRef.current;
+
+        if (onPressIn && (!pressAlreadyHandled || onPressIn !== onPress)) {
+          deliveredExplicitPressInRef.current = true;
+          runPressAction(onPressIn, event);
+        }
+
+        if (activateOnPressIn && onPress && !pressAlreadyHandled) {
+          c.clearPressGuardTimer();
+          handledOnPressInRef.current = true;
+          if (onPress !== onPressIn) {
+            runPressAction(onPress, event);
+          }
+        }
+      },
+      handlePress: (event) => {
+        const runPressAction = c.runPressAction;
+        c.touchActive = false;
+        c.rawTouchActive = false;
+        c.activeTouchId = null;
+        c.sawTouchStart = false;
+        c.sawPressIn = false;
+        c.sawPressOut = false;
+
+        if (handledOnPressInRef.current) {
+          handledOnPressInRef.current = false;
+          deliveredExplicitPressInRef.current = false;
+          c.clearPressGuardTimer();
+          c.unregisterLifecycleHandler();
+          return;
+        }
+
+        c.clearPressGuardTimer();
+        c.unregisterLifecycleHandler();
+        const onPress = c.onPress;
+        const onPressIn = c.onPressIn;
+
+        if (onPress) {
+          runPressAction(onPress, event);
+          deliveredExplicitPressInRef.current = false;
+          return;
+        }
+
+        if (onPressIn && !deliveredExplicitPressInRef.current) {
+          runPressAction(onPressIn, event);
+        }
+
+        deliveredExplicitPressInRef.current = false;
+      },
+      handlePressOut: (event) => {
+        c.sawPressOut = true;
+        if (c.onPressOut) {
+          c.onPressOut(event);
+        }
+
+        if ((c.activateOnPressIn || c.activateOnTouchStart) && handledOnPressInRef.current) {
+          // Keep the guard briefly for successful taps where onPressOut precedes
+          // onPress, then clear it for cancelled gestures that never emit onPress.
+          resetPressGuard();
+          return;
+        }
+
+        if (c.onPressIn && !c.onPress) {
+          resetPressGuard();
+          return;
+        }
+
+        if (!c.rawTouchActive && !c.resetTimer) {
+          c.unregisterLifecycleHandler();
+        }
+      },
+    };
+
+    function resetGestureOnLifecycleInterruption() {
+      c.clearPressGuardTimer();
+      c.unregisterLifecycleHandler();
+      handledOnPressInRef.current = false;
+      c.touchActive = false;
+      c.rawTouchActive = false;
+      c.activeTouchId = null;
+      c.sawTouchStart = false;
+      c.sawPressIn = false;
+      c.sawPressOut = false;
+      deliveredExplicitPressInRef.current = false;
+    }
+
+    function resetPressGuard() {
+      c.clearPressGuardTimer();
+      c.resetTimer = setTimeout(() => {
+        c.resetTimer = null;
+        if (c.rawTouchActive) return;
+        handledOnPressInRef.current = false;
+        deliveredExplicitPressInRef.current = false;
+        c.touchActive = false;
+        c.activeTouchId = null;
+        c.sawTouchStart = false;
+        c.sawPressIn = false;
+        c.sawPressOut = false;
+        c.unregisterLifecycleHandler();
+      }, FAST_PRESS_GUARD_RESET_MS);
+    }
+
+    controllerRef.current = c;
+  }
+
+  // Synchronize mutable prop mirrors on every render.
+  const ctrl = controllerRef.current;
   disabledRef.current = disabled;
-  latencyLabelRef.current = latencyLabel;
-  latencyBudgetMsRef.current = latencyBudgetMs;
-  journalActionLabelRef.current = journalActionLabel;
-  journalActionSourceRef.current = journalActionSource;
-  journalActionLevelRef.current = journalActionLevel;
-
-  // Cancel any pending post-release guard reset timeout.
-  const clearPressGuardTimer = useCallback(() => {
-    if (resetTimerRef.current) {
-      clearTimeout(resetTimerRef.current);
-      resetTimerRef.current = null;
-    }
-  }, []);
-
-  // Unsubscribe from global foreground/resume resets once this pressable is idle.
-  const unregisterLifecycleHandler = useCallback(() => {
-    if (lifecycleUnsubscribeRef.current) {
-      lifecycleUnsubscribeRef.current();
-      lifecycleUnsubscribeRef.current = null;
-    }
-  }, []);
-
-  // Reset all touch and deduplication flags if the OS backgrounds/resumes the app mid-gesture.
-  const resetGestureOnLifecycleInterruption = useCallback(() => {
-    // App switching can terminate a touch without onPressOut/onPress. Its
-    // deduplication guard must not swallow the first new gesture after resume.
-    clearPressGuardTimer();
-    unregisterLifecycleHandler();
-    handledOnPressInRef.current = false;
-    touchActiveRef.current = false;
-    rawTouchActiveRef.current = false;
-    activeTouchIdRef.current = null;
-    sawTouchStartRef.current = false;
-    sawPressInRef.current = false;
-    sawPressOutRef.current = false;
-    deliveredExplicitPressInRef.current = false;
-  }, [clearPressGuardTimer, unregisterLifecycleHandler]);
-
-  // Lazily register for foreground/resume resets only when a touch gesture begins.
-  const ensureLifecycleRegistered = useCallback(() => {
-    if (!lifecycleUnsubscribeRef.current) {
-      lifecycleUnsubscribeRef.current = registerInteractionLifecycleHandler(
-        resetGestureOnLifecycleInterruption,
-      );
-    }
-  }, [resetGestureOnLifecycleInterruption]);
+  ctrl.onPress = onPress;
+  ctrl.onPressIn = onPressIn;
+  ctrl.onPressOut = onPressOut;
+  ctrl.onResponderGrant = onResponderGrant;
+  ctrl.onStartShouldSetResponder = onStartShouldSetResponder;
+  ctrl.onTouchStart = onTouchStart;
+  ctrl.onTouchEnd = onTouchEnd;
+  ctrl.onTouchCancel = onTouchCancel;
+  ctrl.activateOnPressIn = activateOnPressIn;
+  ctrl.activateOnTouchStart = activateOnTouchStart;
+  ctrl.latencyLabel = latencyLabel;
+  ctrl.latencyBudgetMs = latencyBudgetMs;
+  ctrl.journalActionLabel = journalActionLabel;
+  ctrl.journalActionSource = journalActionSource;
+  ctrl.journalActionLevel = journalActionLevel;
 
   // Ensure any active guard timer and lifecycle subscription are cleared on unmount.
   React.useEffect(() => () => {
-    clearPressGuardTimer();
-    unregisterLifecycleHandler();
-  }, [clearPressGuardTimer, unregisterLifecycleHandler]);
-
-  // Execute a press/touch callback while recording journal audit events and scheduling a frame-latency measurement.
-  const runPressAction = useCallback((action: null | FastPressCallback | undefined, event: FastPressEvent) => {
-    // Do not fire UI actions if no callback exists or the app is not in the foreground.
-    if (!action || !interactionLifecycle.isForeground()) return;
-
-    // Capture high-resolution start timestamp before invoking the callback.
-    const startedAtMs = getInteractionNow();
-    const latencyLabel = latencyLabelRef.current;
-    const latencyBudgetMs = latencyBudgetMsRef.current;
-    const journalActionLabel = journalActionLabelRef.current;
-
-    // Optionally log the user interaction in the Terminal Journal state store.
-    if (journalActionLabel) {
-      recordAppActionJournalEvent({
-        message: journalActionLabel,
-        source: journalActionSourceRef.current,
-        level: journalActionLevelRef.current,
-      });
+    const activeCtrl = controllerRef.current;
+    if (activeCtrl) {
+      activeCtrl.clearPressGuardTimer();
+      activeCtrl.unregisterLifecycleHandler();
     }
-
-    // Invoke the caller's handler with a normalized event object.
-    action(normalizePressEvent(event));
-
-    // Measure how long the resulting visual frame takes against the latency budget.
-    scheduleActionLatencyCheck(latencyLabel, startedAtMs, latencyBudgetMs);
   }, []);
 
-  // Schedule a short timer (`FAST_PRESS_GUARD_RESET_MS`) to clear gesture guards after touch release or cancellation.
-  const resetPressGuard = useCallback(() => {
-    clearPressGuardTimer();
-    resetTimerRef.current = setTimeout(() => {
-      resetTimerRef.current = null;
-
-      // Press-out can mean leaving the hit rectangle while still touching.
-      // The same finger returning must not start another action.
-      if (rawTouchActiveRef.current) return;
-      handledOnPressInRef.current = false;
-      deliveredExplicitPressInRef.current = false;
-      touchActiveRef.current = false;
-      activeTouchIdRef.current = null;
-      sawTouchStartRef.current = false;
-      sawPressInRef.current = false;
-      sawPressOutRef.current = false;
-      unregisterLifecycleHandler();
-    }, FAST_PRESS_GUARD_RESET_MS);
-  }, [clearPressGuardTimer, unregisterLifecycleHandler]);
-
-  // Stable wrapper for `onStartShouldSetResponder` reading the latest callback ref.
+  // Stable wrapper for `onStartShouldSetResponder` reading the latest callback mirror.
   const handleStartShouldSetResponder = useCallback((event: FastPressEvent) => {
-    const onStartShouldSetResponder = onStartShouldSetResponderRef.current;
+    const onStartShouldSetResponder = controllerRef.current?.onStartShouldSetResponder;
     return Boolean(onStartShouldSetResponder?.(event));
   }, []);
 
-  // Stable wrapper for `onResponderGrant` reading the latest callback ref.
-  const handleResponderGrant = useCallback((event: FastPressEvent) => {
-    if (onResponderGrantRef.current) {
-      runPressAction(onResponderGrantRef.current, event);
-    }
-  }, [runPressAction]);
-
-  // Open a fresh press gesture cycle if one is not already active, clearing stale state from any prior tap.
-  const beginPressGesture = useCallback(() => {
-    // Native responder grant can fire press-in BEFORE raw touch-start.
-    // Whichever arrives first opens the gesture; the other shares its guard.
-    if (!touchActiveRef.current) {
-      clearPressGuardTimer();
-      handledOnPressInRef.current = false;
-      deliveredExplicitPressInRef.current = false;
-      activeTouchIdRef.current = null;
-      sawTouchStartRef.current = false;
-      sawPressInRef.current = false;
-      sawPressOutRef.current = false;
-    }
-
-    touchActiveRef.current = true;
-    ensureLifecycleRegistered();
-  }, [clearPressGuardTimer, ensureLifecycleRegistered]);
-
   // Raw touch-start handler supporting immediate `activateOnTouchStart` execution for non-scrollable controls.
   const handleTouchStart = useCallback((event: FastPressEvent) => {
+    const c = controllerRef.current;
+    if (!c) return;
     const incomingTouchId = getTouchIdentifier(event);
     const isDistinctTouchIdentifier =
       incomingTouchId !== null &&
-      activeTouchIdRef.current !== null &&
-      incomingTouchId !== activeTouchIdRef.current;
+      c.activeTouchId !== null &&
+      incomingTouchId !== c.activeTouchId;
 
-    // If a new touch-start arrives with a distinct touch identifier, or after a
-    // previous gesture already saw press-in/out or finished raw touch, reset
-    // touch flags cleanly so `beginPressGesture` starts fresh.
     if (
       isDistinctTouchIdentifier ||
-      (sawTouchStartRef.current &&
-        (!rawTouchActiveRef.current || sawPressInRef.current || sawPressOutRef.current))
+      (c.sawTouchStart &&
+        (!c.rawTouchActive || c.sawPressIn || c.sawPressOut))
     ) {
-      touchActiveRef.current = false;
-      rawTouchActiveRef.current = false;
+      c.touchActive = false;
+      c.rawTouchActive = false;
       handledOnPressInRef.current = false;
-      activeTouchIdRef.current = null;
+      c.activeTouchId = null;
     }
 
-    // Open the gesture cycle and mark raw touch-start as active.
-    beginPressGesture();
+    c.beginPressGesture();
     if (incomingTouchId !== null) {
-      activeTouchIdRef.current = incomingTouchId;
+      c.activeTouchId = incomingTouchId;
     }
 
-    sawTouchStartRef.current = true;
-    rawTouchActiveRef.current = true;
-    const onTouchStart = onTouchStartRef.current;
-    const onPress = onPressRef.current;
-    const activateOnTouchStart = activateOnTouchStartRef.current;
+    c.sawTouchStart = true;
+    c.rawTouchActive = true;
+    const onTouchStart = c.onTouchStart;
+    const onPress = c.onPress;
+    const activateOnTouchStart = c.activateOnTouchStart;
     const pressAlreadyHandled = handledOnPressInRef.current;
 
     // Pressable withholds its press callbacks while disabled, but onTouchStart
@@ -494,179 +604,33 @@ export const FastPressable = memo(function FastPressable({
     // `disabled` itself (a disabled LOGIN otherwise still submits).
     if (disabledRef.current) {
       if (onTouchStart && onTouchStart !== onPress) {
-        runPressAction(onTouchStart, event);
+        c.runPressAction(onTouchStart, event);
       }
 
       return;
     }
 
-    // Run any explicit `onTouchStart` listener supplied by the caller.
     if (onTouchStart) {
-      runPressAction(onTouchStart, event);
+      c.runPressAction(onTouchStart, event);
     }
 
-    // When `activateOnTouchStart` is enabled, fire `onPress` immediately on touch-down and latch `handledOnPressInRef`.
     if (activateOnTouchStart && onPress && !pressAlreadyHandled) {
-      clearPressGuardTimer();
+      c.clearPressGuardTimer();
       handledOnPressInRef.current = true;
       if (onPress !== onTouchStart) {
-        runPressAction(onPress, event);
+        c.runPressAction(onPress, event);
       }
     }
-  }, [beginPressGesture, clearPressGuardTimer, runPressAction]);
+  }, []);
 
-  // Shared helper for `onTouchEnd` that updates active touch tracking and schedules guard cleanup.
-  const finishTouch = useCallback((event: FastPressEvent) => {
-    // Check whether the originating touch is still down on the surface rather
-    // than inspecting global multi-touch `touches.length`.
-    const stillActive = isTrackedTouchStillActive(event, activeTouchIdRef.current);
-    touchActiveRef.current = stillActive;
-    rawTouchActiveRef.current = stillActive;
-    if (!stillActive) {
-      activeTouchIdRef.current = null;
-    }
-
-    // Once the tracked touch lifts after an early-activated tap, schedule the deduplication guard reset.
-    if (!touchActiveRef.current && handledOnPressInRef.current) {
-      touchActiveRef.current = !sawPressInRef.current;
-
-      // Keep the release's trailing onPress suppressed. A new touch resets
-      // this guard synchronously, without waiting for the cleanup timer.
-      resetPressGuard();
-    } else if (!stillActive && !resetTimerRef.current) {
-      unregisterLifecycleHandler();
-    }
-  }, [resetPressGuard, unregisterLifecycleHandler]);
-
-  // Raw touch-end handler that finalizes touch tracking and forwards to any caller `onTouchEnd`.
-  const handleTouchEnd = useCallback((event: FastPressEvent) => {
-    finishTouch(event);
-    onTouchEndRef.current?.(event);
-  }, [finishTouch]);
-
-  // Raw touch-cancel handler that cleanly resets touch state when the OS or a parent ScrollView steals the gesture.
-  const handleTouchCancel = useCallback((event: FastPressEvent) => {
-    clearPressGuardTimer();
-    unregisterLifecycleHandler();
-    activeTouchIdRef.current = null;
-    rawTouchActiveRef.current = false;
-    touchActiveRef.current = false;
-    handledOnPressInRef.current = false;
-    deliveredExplicitPressInRef.current = false;
-    sawTouchStartRef.current = false;
-    sawPressInRef.current = false;
-    sawPressOutRef.current = false;
-    onTouchCancelRef.current?.(event);
-  }, [clearPressGuardTimer, unregisterLifecycleHandler]);
-
-  // Pressability `onPressIn` handler supporting `activateOnPressIn` early action firing and deduplication.
-  const handlePressIn = useCallback((event: FastPressEvent) => {
-    // Handle late `onPressIn` arriving after a very fast `activateOnTouchStart` tap already released.
-    if (!rawTouchActiveRef.current && !sawPressInRef.current && handledOnPressInRef.current) {
-      sawPressInRef.current = true;
-      touchActiveRef.current = false;
-      const onPressIn = onPressInRef.current;
-      const onPress = onPressRef.current;
-      if (onPressIn && onPressIn !== onPress) {
-        deliveredExplicitPressInRef.current = true;
-        runPressAction(onPressIn, event);
-      }
-
-      resetPressGuard();
-
-      return;
-    }
-
-    if (!rawTouchActiveRef.current && sawPressInRef.current) {
-      touchActiveRef.current = false;
-    }
-
-    // Ensure gesture state is open and record that `onPressIn` has occurred.
-    beginPressGesture();
-    sawPressInRef.current = true;
-    const onPressIn = onPressInRef.current;
-    const onPress = onPressRef.current;
-    const activateOnPressIn = activateOnPressInRef.current;
-    const pressAlreadyHandled = handledOnPressInRef.current;
-
-    // Deliver explicit `onPressIn` if provided and not already run as an early `onPress`.
-    if (onPressIn && (!pressAlreadyHandled || onPressIn !== onPress)) {
-      deliveredExplicitPressInRef.current = true;
-      runPressAction(onPressIn, event);
-    }
-
-    // When `activateOnPressIn` is enabled, fire `onPress` right now on press-in and latch `handledOnPressInRef` so the trailing `onPress` is skipped.
-    if (activateOnPressIn && onPress && !pressAlreadyHandled) {
-      clearPressGuardTimer();
-      handledOnPressInRef.current = true;
-      if (onPress !== onPressIn) {
-        runPressAction(onPress, event);
-      }
-    }
-  }, [beginPressGesture, clearPressGuardTimer, resetPressGuard, runPressAction]);
-
-  // Pressability `onPress` handler fired on tap completion; deduplicates if `activateOnPressIn`/`activateOnTouchStart` already executed `onPress`.
-  const handlePress = useCallback((event: FastPressEvent) => {
-    touchActiveRef.current = false;
-    rawTouchActiveRef.current = false;
-    activeTouchIdRef.current = null;
-    sawTouchStartRef.current = false;
-    sawPressInRef.current = false;
-    sawPressOutRef.current = false;
-
-    // Skip if already fired during onPressIn
-    if (handledOnPressInRef.current) {
-      handledOnPressInRef.current = false;
-      deliveredExplicitPressInRef.current = false;
-      clearPressGuardTimer();
-      unregisterLifecycleHandler();
-
-      return;
-    }
-
-    clearPressGuardTimer();
-    unregisterLifecycleHandler();
-    const onPress = onPressRef.current;
-    const onPressIn = onPressInRef.current;
-
-    // Standard tap path: run `onPress` when the user releases inside the target.
-    if (onPress) {
-      runPressAction(onPress, event);
-      deliveredExplicitPressInRef.current = false;
-      return;
-    }
-
-    // Fallback for controls that only pass `onPressIn` and whose press-in was coalesced into `onPress`.
-    if (onPressIn && !deliveredExplicitPressInRef.current) {
-      runPressAction(onPressIn, event);
-    }
-
-    deliveredExplicitPressInRef.current = false;
-  }, [clearPressGuardTimer, runPressAction, unregisterLifecycleHandler]);
-
-  // Pressability `onPressOut` handler that forwards to caller `onPressOut` and schedules guard cleanup.
-  const handlePressOut = useCallback((event: FastPressEvent) => {
-    sawPressOutRef.current = true;
-    if (onPressOutRef.current) {
-      onPressOutRef.current(event);
-    }
-
-    if ((activateOnPressInRef.current || activateOnTouchStartRef.current) && handledOnPressInRef.current) {
-      // Keep the guard briefly for successful taps where onPressOut precedes
-      // onPress, then clear it for cancelled gestures that never emit onPress.
-      resetPressGuard();
-      return;
-    }
-
-    if (onPressInRef.current && !onPressRef.current) {
-      resetPressGuard();
-      return;
-    }
-
-    if (!rawTouchActiveRef.current && !resetTimerRef.current) {
-      unregisterLifecycleHandler();
-    }
-  }, [resetPressGuard, unregisterLifecycleHandler]);
+  const {
+    handleResponderGrant,
+    handleTouchEnd,
+    handleTouchCancel,
+    handlePressIn,
+    handlePress,
+    handlePressOut,
+  } = ctrl;
 
   // Only attach the underlying Pressable handlers that are needed for the active prop combination.
   const needsPressInHandler = activateOnPressIn || Boolean(onPressIn);

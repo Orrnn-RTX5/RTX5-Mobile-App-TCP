@@ -198,27 +198,42 @@ export function useWatchlistCandleVolumeBackfill(
             let latestVolume: { volume?: number; tickVolume?: number; realVolume?: number } | null = null;
 
             if (isPublicDemoMarket) {
+              // Fetch 2 daily bars so if the newly opened UTC day bar has synthetic volume=0,
+              // we still pick the most recent bar with positive volume.
               const res = await getOrrnnDemoPublicCandles(
                 targetSymbol,
                 '1d',
-                1,
+                2,
                 abortController.signal,
               );
-              const rawLatest = res.candles[res.candles.length - 1];
-              const normalized = rawLatest ? normalizeHistoryCandle(rawLatest) : null;
-              latestVolume = extractLatestCandleVolume(normalized);
+              for (let i = res.candles.length - 1; i >= 0; i -= 1) {
+                const normalized = normalizeHistoryCandle(res.candles[i]);
+                const candidate = extractLatestCandleVolume(normalized);
+                if (candidate) {
+                  latestVolume = candidate;
+                  break;
+                }
+              }
             } else if (authCapture) {
               const res = await getCandleHistory(
                 targetSymbol,
                 'D1',
-                1,
+                2,
                 {
                   cacheNamespace: authCapture.session.cacheNamespace,
                   signal: abortController.signal,
                 },
               );
-              const latest = res.currentCandle ?? res.candles[res.candles.length - 1] ?? null;
-              latestVolume = extractLatestCandleVolume(latest);
+              latestVolume = extractLatestCandleVolume(res.currentCandle ?? null);
+              if (!latestVolume) {
+                for (let i = res.candles.length - 1; i >= 0; i -= 1) {
+                  const candidate = extractLatestCandleVolume(res.candles[i]);
+                  if (candidate) {
+                    latestVolume = candidate;
+                    break;
+                  }
+                }
+              }
             }
 
             if (latestVolume && isScopeStillCurrent()) {

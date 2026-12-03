@@ -13,8 +13,16 @@
 //     swap rates, and trading sessions for any Watchlist instrument.
 // ============================================================================
 
-// Import the authenticated broker HTTP client.
+// Import the authenticated broker HTTP client and single-flight catalog fetcher.
 import { apiClient } from './apiClient';
+import { fetchInstrumentCatalogResponse } from './instruments';
+import { captureActiveBrokerSessionProvenance } from '../state/activeBrokerSession';
+
+// Short-lived per-session cache of the full `/instruments` catalog so opening
+// Specification on multiple symbols avoids guaranteed 404 probes and repeated
+// uncached full-catalog downloads.
+const SPEC_CATALOG_CACHE_TTL_MS = 60_000;
+let cachedSpecCatalog: { cacheNamespace: string; payload: unknown; expiresAt: number } | null = null;
 
 /**
  * Unwraps a single specification record from optional `{ data: {...} }` or `{ result: {...} }` envelopes.
@@ -127,6 +135,39 @@ export const getInstrumentSpecification = async (
   // Normalize the requested symbol to uppercase and return null if empty.
   const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
   if (!normalizedSymbol) return null;
+
+  // Fast path: resolve directly from the active session's cached `/api/v2/instruments`
+  // catalog (`broker-backend-v2-tcp-new` has no `/instruments/{symbol}/specification` route
+  // and ignores `?symbol=`/`?include=specification`, always returning the full catalog).
+  const activeProvenance = captureActiveBrokerSessionProvenance();
+  if (activeProvenance) {
+    const now = Date.now();
+    if (
+      cachedSpecCatalog &&
+      cachedSpecCatalog.cacheNamespace === activeProvenance.cacheNamespace &&
+      now < cachedSpecCatalog.expiresAt
+    ) {
+      const cachedRow = findExactSymbolRow(cachedSpecCatalog.payload, normalizedSymbol);
+      if (cachedRow) return cachedRow;
+    }
+
+    try {
+      const catalogResp = await fetchInstrumentCatalogResponse(activeProvenance.cacheNamespace);
+      if (signal?.aborted) throw new Error('Aborted');
+      if (catalogResp.ok && catalogResp.data !== undefined) {
+        cachedSpecCatalog = {
+          cacheNamespace: activeProvenance.cacheNamespace,
+          payload: catalogResp.data,
+          expiresAt: Date.now() + SPEC_CATALOG_CACHE_TTL_MS,
+        };
+        const row = findExactSymbolRow(catalogResp.data, normalizedSymbol);
+        if (row) return row;
+      }
+    } catch (error: unknown) {
+      if (signal?.aborted) throw error;
+      // Fall through to legacy endpoint tier fallback below if catalog request fails.
+    }
+  }
 
   // Include optional `account_login` query parameter when provided by the caller.
   const loginParam =

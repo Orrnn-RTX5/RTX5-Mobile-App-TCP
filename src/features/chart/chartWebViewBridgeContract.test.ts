@@ -1301,7 +1301,7 @@ test('webview bridge: open-position trade labels stay in one vertical column whi
 
   assertSourceContains(
     repositionBody,
-    /anchoredLabelRecords\.sort\(function\(left, right\) \{ return left\.y - right\.y \|\| String\(left\.id \|\| ''\)\.localeCompare\(String\(right\.id \|\| ''\)\); \}\)[\s\S]*resolveAnchoredOverlayLabelTops\(anchoredLabelRecords\)[\s\S]*record\.node\.style\.top = labelTop[\s\S]*var rowY = record\.y[\s\S]*record\.lineNode\.style\.top = rowY[\s\S]*record\.boxNode\.style\.top = Math\.round\(rowY - OVERLAY_POSITION_BOX_HEIGHT \/ 2\)/,
+    /anchoredLabelRecords\.sort\(function\(left, right\) \{[\s\S]*?left\.y - right\.y[\s\S]*?\}\)[\s\S]*resolveAnchoredOverlayLabelTops\(anchoredLabelRecords\)[\s\S]*record\.node\.style\.top = labelTop[\s\S]*var rowY = record\.y[\s\S]*record\.lineNode\.style\.top = rowY[\s\S]*record\.boxNode\.style\.top = Math\.round\(rowY - OVERLAY_POSITION_BOX_HEIGHT \/ 2\)/,
     'pan and zoom must retain the exact entry line and price box while controls use their collision layout',
   );
 
@@ -2058,10 +2058,10 @@ test('native chart tap radial menu opens with a native-driven smooth entrance', 
   const openingLayoutBranch = chartTapRadialMenuSource.slice(visibleReopenStart, hiddenResetEffectStart);
   const hiddenResetEffect = chartTapRadialMenuSource.slice(hiddenResetEffectStart, hiddenResetEffectEnd);
 
-  // Hiding only marks the menu hidden. Opening resets the animation once and starts it once.
+  // Hiding only marks the menu hidden (and clears any stale native showNow layer). Opening resets the animation once and starts it once.
   assertSourceContains(
     hiddenLayoutBranch,
-    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';\s*return;\s*\}/,
+    /if \(!visible\) \{\s*wasVisibleRef\.current = false;\s*lastAnchorKeyRef\.current = 'hidden';(?:\s*if \(nativeOpenedAnchorRef\.current !== null\) \{[\s\S]*?pointerEvents:\s*'none'[\s\S]*?\})?\s*return;\s*\}/,
     'the layout-critical close branch must only mark the retained radial hidden',
   );
 
@@ -2748,7 +2748,7 @@ test('area chart uses close-value data with period direction colors on native an
   // rebuild.
   assertSourceContains(
     source,
-    /areaQuoteDirectionActive = chartRuntimeActive && chartVisualType === 'area'[\s\S]*useWatchlistLiveQuotes\([\s\S]*\[chartSymbol\],[\s\S]*areaQuoteDirectionActive,[\s\S]*restFallbackActive: areaQuoteDirectionActive[\s\S]*useLiveQuoteSnapshot\([\s\S]*chartSymbol,[\s\S]*areaQuoteDirectionActive,[\s\S]*dailyChangePct: chartDailyDirectionQuote\?\.changePct \?\? chartLiveQuote\?\.changePct[\s\S]*__rtx5SetAreaDirectionOverride[\s\S]*JSON\.stringify\(areaDirectionRangeKey\)[\s\S]*JSON\.stringify\(areaChartDirection\)/,
+    /areaQuoteDirectionActive = chartRuntimeActive && chartVisualType === 'area'[\s\S]*useWatchlistLiveQuotes\([\s\S]*(?:\[chartSymbol\]|chartAreaDirectionSymbols),[\s\S]*areaQuoteDirectionActive,[\s\S]*restFallbackActive: areaQuoteDirectionActive[\s\S]*useLiveQuoteSnapshot\([\s\S]*chartSymbol,[\s\S]*areaQuoteDirectionActive,[\s\S]*dailyChangePct: chartDailyDirectionQuote\?\.changePct \?\? chartLiveQuote\?\.changePct[\s\S]*__rtx5SetAreaDirectionOverride[\s\S]*JSON\.stringify\(areaDirectionRangeKey\)[\s\S]*JSON\.stringify\(areaChartDirection\)/,
     'native Area must bridge the same Quotes daily snapshot or the explicit candle-range direction without chart reinitialization',
   );
 

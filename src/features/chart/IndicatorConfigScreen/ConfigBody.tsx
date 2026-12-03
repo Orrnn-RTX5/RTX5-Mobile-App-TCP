@@ -30,7 +30,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * levels, and visualization controls. Extracted from the screen wrapper so
  * the screen file stays under the 500-line ceiling.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import {

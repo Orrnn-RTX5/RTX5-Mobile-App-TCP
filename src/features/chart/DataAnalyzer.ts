@@ -15,14 +15,11 @@
 // useDataAnalyzer; it shows nothing on screen.
 // =============================================================================
 
-// React effect hook, the candle history download, timeframe helpers, the login token reader and
-// the live candle WebSocket service.
+// React effect hook and type-only import. Heavy candle/WebSocket runtime modules
+// are lazily required strictly inside `if (isDataAnalyzerEnabled())` so
+// production builds never evaluate or pay for dev-only analyzer dependencies.
 import { useEffect } from 'react';
-import { getCandleHistory } from '../../domain/candles/api/candles';
-import { CANDLE_HISTORY_TIMEFRAMES, getBucketGapCount, normalizeTimeframeStrict } from '../../domain/candles/core/timeframeUtils';
 import type { CandleStreamEvent } from '../../domain/candles/core/candles';
-import { getStoredAccessToken } from '../../domain/candles/ws/candlesSocket/authToken';
-import { CandlesWebSocketService } from '../../domain/candles/ws/candlesSocket/CandlesWebSocketService';
 
 // The symbols to test (two currency pairs, gold and bitcoin), and the text the switch must have.
 const TEST_SYMBOLS = ['EURUSD', 'GBPUSD', 'XAUUSD', 'BTCUSD'];
@@ -50,6 +47,15 @@ export function useDataAnalyzer() {
 
     // The whole check: download, analyse and print, then listen to live candles.
     const runAnalysis = async () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getCandleHistory } = require('../../domain/candles/api/candles') as typeof import('../../domain/candles/api/candles');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { CANDLE_HISTORY_TIMEFRAMES, getBucketGapCount, normalizeTimeframeStrict } = require('../../domain/candles/core/timeframeUtils') as typeof import('../../domain/candles/core/timeframeUtils');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { getStoredAccessToken } = require('../../domain/candles/ws/candlesSocket/authToken') as typeof import('../../domain/candles/ws/candlesSocket/authToken');
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { CandlesWebSocketService } = require('../../domain/candles/ws/candlesSocket/CandlesWebSocketService') as typeof import('../../domain/candles/ws/candlesSocket/CandlesWebSocketService');
+
       // The download needs the user's login token.
       const token = getStoredAccessToken();
 

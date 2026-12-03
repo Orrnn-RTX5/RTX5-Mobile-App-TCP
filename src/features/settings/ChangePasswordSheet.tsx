@@ -7,7 +7,7 @@
 // for the selected account.
 //
 // HOW IT WORKS:
-// - Uses react-hook-form + Zod (a schema validation library) to enforce password
+// - Uses lightweight pure TypeScript password validation to enforce password
 //   rules (8-15 characters, uppercase, lowercase, number, and special character)
 //   and shows a live green/red checklist as the user types.
 // - Sends the update to changePasswordAPI and, when changing a Master password
@@ -17,8 +17,6 @@
 // - Master vs. Investor password: In trading platforms like MT5/RTX5, the Master
 //   password allows placing trades, while the Investor password only allows
 //   viewing balances, charts, and trade history.
-// - Zod schema: A set of validation rules declared once in code so both the form
-//   errors and submit button obey the exact same rules.
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
@@ -30,18 +28,22 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
  * (read-only) account passwords directly coordinating with the trading server.
  */
 
-import { z } from 'zod';
-import { useForm, Controller } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
 import { View, Text, StyleSheet, TextInput, ActivityIndicator, Platform, ScrollView, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
 import { useTheme } from '../../ui/theme/useTheme';
 import { ThemeColors } from '../../ui/theme/glass';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useMemo, useRef, useState } from 'react';
-import { changePasswordAPI } from '../../api/auth';
+import { changePasswordAPI, setInvestorPasswordAPI } from '../../api/auth';
+import { signInWithCredentials } from '../../api/authSession';
+import {
+  captureActiveBrokerSession,
+  getActiveBrokerSessionIdentity,
+  updateActiveBrokerSessionCredentials,
+} from '../../state/activeBrokerSession';
+import { replaceAuthSessionCredentials } from '../../state/brokerSessionStorage';
 import { getSavedAccountPassword, setSavedAccountPassword, useSavedAccounts } from '../../state/savedAccounts';
 import { updateSavedLoginPasswordIfMatching } from '../../state/savedLoginCredentials';
 import { getSecureItemAsync, setSecureItemAsync } from '../../utils/secureStorage';
@@ -49,32 +51,49 @@ import { buildAccountEnvironmentKey } from '../../domain/accountType';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useAutofillHighlightReset } from '../auth/autofillHighlightReset';
 
-// Maximum allowed password length enforced by the trading server.
-const MAX_PASSWORD_LENGTH = 15;
+// Maximum allowed UTF-8 password byte length enforced by the backend bcrypt check (`user_mgmt.go`).
+const MAX_PASSWORD_BYTES = 72;
 
-// Validation rules for the current and new password fields (must match PASSWORD_REQUIREMENTS below).
-const passwordSchema = z.object({
-  oldPassword: z.string().min(1, 'Current password is required'),
-  newPassword: z.string()
-    .min(8, 'Must be at least 8 characters')
-    .max(MAX_PASSWORD_LENGTH, `Must be at most ${MAX_PASSWORD_LENGTH} characters`)
-    .regex(/[A-Z]/, 'Must contain at least 1 uppercase letter')
-    .regex(/[a-z]/, 'Must contain at least 1 lowercase letter')
-    .regex(/[0-9]/, 'Must contain at least 1 number')
-    .regex(/[^A-Za-z0-9]/, 'Must contain at least 1 special character'),
-});
+function getUtf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
 
-// TypeScript form shape inferred directly from the Zod schema above.
-type PasswordFormValues = z.infer<typeof passwordSchema>;
+interface PasswordFormValues {
+  oldPassword: string;
+  newPassword: string;
+}
 
-// Live UI checklist — each rule MUST mirror the zod schema above so the visible
-// requirements and the submit-time validation never disagree.
+function validateOldPassword(value: string): string | null {
+  return value.length >= 1 ? null : 'Current password is required';
+}
+
+export function validateNewPassword(value: string): string | null {
+  if (value.length < 8) return 'Must be at least 8 characters';
+  if (getUtf8ByteLength(value) > MAX_PASSWORD_BYTES) return `Must be at most ${MAX_PASSWORD_BYTES} bytes`;
+  if (!/[A-Za-z]/.test(value)) return 'Must contain at least 1 letter (A–Z or a–z)';
+  if (!/[0-9]/.test(value)) return 'Must contain at least 1 number (0–9)';
+  return null;
+}
+
+// Live UI checklist — each rule mirrors `validatePasswordComplexity` in `broker-backend-v2-tcp-new/user_mgmt.go`.
 const PASSWORD_REQUIREMENTS: { key: string; label: string; test: (value: string) => boolean }[] = [
-  { key: 'length', label: 'Between 8 and 15 characters', test: (v) => v.length >= 8 && v.length <= MAX_PASSWORD_LENGTH },
-  { key: 'uppercase', label: 'At least 1 uppercase letter (A–Z)', test: (v) => /[A-Z]/.test(v) },
-  { key: 'lowercase', label: 'At least 1 lowercase letter (a–z)', test: (v) => /[a-z]/.test(v) },
+  { key: 'length', label: 'Between 8 and 72 bytes', test: (v) => v.length >= 8 && getUtf8ByteLength(v) <= MAX_PASSWORD_BYTES },
+  { key: 'letter', label: 'At least 1 letter (A–Z or a–z)', test: (v) => /[A-Za-z]/.test(v) },
   { key: 'number', label: 'At least 1 number (0–9)', test: (v) => /[0-9]/.test(v) },
-  { key: 'special', label: 'At least 1 special character (e.g. !@#$%)', test: (v) => /[^A-Za-z0-9]/.test(v) },
 ];
 
 // Props specifying which account and password role (Master vs. Investor) is being changed.
@@ -86,20 +105,61 @@ interface Props {
 }
 
 /**
+ * Re-authenticates the active session silently right after a password change.
+ * Both `POST /auth/change-password` and `POST /accounts/{login}/investor-password`
+ * immediately revoke prior refresh tokens and drop open WebSockets on the gateway;
+ * rotating credentials here keeps the trader signed in without a 401 SESSION_REVOKED flash.
+ */
+async function silentlyRotateSessionAfterPasswordChange(login: string, masterPassword: string): Promise<void> {
+  if (!login || !masterPassword) return;
+  const active = captureActiveBrokerSession();
+  if (!active || active.session.accountLogin.trim() !== login.trim()) return;
+
+  try {
+    const refreshed = await signInWithCredentials({
+      username: active.session.accountLogin,
+      password: masterPassword,
+      brokerId: active.session.brokerId,
+      serverUrl: active.session.apiBase,
+    });
+    const nextCredentials = {
+      accessToken: refreshed.accessToken,
+      refreshToken: refreshed.refreshToken,
+      expiresAt: refreshed.expiresAtIso,
+    };
+    await replaceAuthSessionCredentials({
+      brokerId: active.session.brokerId,
+      accountLogin: active.session.accountLogin,
+      accessToken: nextCredentials.accessToken,
+      refreshToken: nextCredentials.refreshToken,
+      expiresAt: nextCredentials.expiresAt,
+    }).catch(() => undefined);
+    updateActiveBrokerSessionCredentials(
+      getActiveBrokerSessionIdentity(active.session),
+      nextCredentials,
+      { investor: refreshed.investor },
+    );
+  } catch {
+    // Non-fatal: the password change itself already succeeded on the server;
+    // the standard 401 session handler will prompt re-login if needed.
+  }
+}
+
+/**
  * A bottom sheet modal allowing the user to securely change their account password.
  */
 export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props) {
-  // Initialize react-hook-form with live onChange validation powered by the Zod schema.
-  const { control, handleSubmit, setError, watch, formState: { errors } } = useForm<PasswordFormValues>({
-    resolver: zodResolver(passwordSchema),
-    mode: 'onChange',
-  });
+  const isInvestorChange = type === 'investor';
 
-  // Watch both password inputs so the live checklist and submit button enable state update on every keystroke.
-  const newPasswordValue = watch('newPassword') ?? '';
-  const oldPasswordValue = watch('oldPassword') ?? '';
+  // Lightweight local form state with live onChange validation (zero form-library overhead).
+  const [oldPasswordValue, setOldPasswordValue] = useState('');
+  const [newPasswordValue, setNewPasswordValue] = useState('');
+  const [oldPasswordError, setOldPasswordError] = useState<string | null>(null);
+  const [newPasswordError, setNewPasswordError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+
   const allRequirementsMet = PASSWORD_REQUIREMENTS.every((req) => req.test(newPasswordValue));
-  const canSubmit = allRequirementsMet && oldPasswordValue.length > 0;
+  const canSubmit = allRequirementsMet && (isInvestorChange || oldPasswordValue.length > 0);
 
   // In-flight submission guard, theme styles, password eye-toggle flags, and safe-area sizing.
   const [isPending, setIsPending] = useState(false);
@@ -123,36 +183,50 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
 
-  // Sends the password rotation request to the server and updates saved device credentials for Master passwords.
+  // Sends the password rotation request to the matching backend endpoint and rotates active tokens.
   const onSubmit = async (data: PasswordFormValues) => {
     if (passwordChangeInFlightRef.current) {
       return;
     }
 
     passwordChangeInFlightRef.current = true;
+    setServerError(null);
     setIsPending(true);
     try {
-      await changePasswordAPI({
-        current_password: data.oldPassword,
-        new_password: data.newPassword,
-      });
+      const activeBrokerId = useUserPreferences.getState().brokerId;
+      const normalizedLogin = String(loginId).trim();
+      const expectedKey = activeBrokerId && normalizedLogin
+        ? buildAccountEnvironmentKey(activeBrokerId, normalizedLogin)
+        : '';
+      const savedAccount = normalizedLogin
+        ? useSavedAccounts.getState().accounts.find((acc) => (
+            expectedKey
+              ? buildAccountEnvironmentKey(acc.brokerId, acc.login) === expectedKey
+              : acc.login.trim() === normalizedLogin
+          ))
+        : undefined;
+      const targetBrokerId = savedAccount?.brokerId || activeBrokerId;
+      const targetLogin = savedAccount?.login || normalizedLogin;
 
-      // Keep both quick-switch and remembered-login credentials in sync when Master password rotates.
-      if (type === 'master' && loginId) {
-        const activeBrokerId = useUserPreferences.getState().brokerId;
-        const normalizedLogin = String(loginId).trim();
-        const expectedKey = activeBrokerId
-          ? buildAccountEnvironmentKey(activeBrokerId, normalizedLogin)
-          : '';
-        const savedAccount = useSavedAccounts.getState().accounts.find((acc) => (
-          expectedKey
-            ? buildAccountEnvironmentKey(acc.brokerId, acc.login) === expectedKey
-            : acc.login.trim() === normalizedLogin
-        ));
-        const targetBrokerId = savedAccount?.brokerId || activeBrokerId;
-        const targetLogin = savedAccount?.login || normalizedLogin;
+      if (type === 'investor') {
+        await setInvestorPasswordAPI(targetLogin || loginId, data.newPassword);
 
+        // `SetInvestorPassword` revokes linked user tokens/WS on the gateway (`AUTH-F1`).
+        // Re-authenticate silently if the master password is stored locally; never overwrite it.
         if (targetBrokerId && targetLogin) {
+          const savedMasterPassword = await getSavedAccountPassword(targetBrokerId, targetLogin).catch(() => null);
+          if (savedMasterPassword) {
+            await silentlyRotateSessionAfterPasswordChange(targetLogin, savedMasterPassword);
+          }
+        }
+      } else {
+        await changePasswordAPI({
+          current_password: data.oldPassword,
+          new_password: data.newPassword,
+        });
+
+        // Keep both quick-switch and remembered-login credentials in sync when Master password rotates.
+        if (type === 'master' && loginId && targetBrokerId && targetLogin) {
           const hadStoredPassword = Boolean(
             savedAccount?.hasCredentials
             || await getSavedAccountPassword(targetBrokerId, targetLogin).catch(() => null),
@@ -165,18 +239,34 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
             setItem: setSecureItemAsync,
           }).catch(() => undefined);
         }
+
+        // Backend immediately revokes old tokens/WS after master password change; re-sign-in now.
+        if (targetLogin) {
+          await silentlyRotateSessionAfterPasswordChange(targetLogin, data.newPassword);
+        }
       }
 
       onSuccess();
     } catch (err: any) {
-      setError('root.serverError', {
-        type: 'manual',
-        message: err.message || 'Failed to change password',
-      });
+      setServerError(err?.message || 'Failed to change password');
     } finally {
       passwordChangeInFlightRef.current = false;
       setIsPending(false);
     }
+  };
+
+  const handleFormSubmit = () => {
+    const nextOldError = isInvestorChange ? null : validateOldPassword(oldPasswordValue);
+    const nextNewError = validateNewPassword(newPasswordValue);
+    setOldPasswordError(nextOldError);
+    setNewPasswordError(nextNewError);
+    if (nextOldError || nextNewError) {
+      return;
+    }
+    void onSubmit({
+      oldPassword: oldPasswordValue,
+      newPassword: newPasswordValue,
+    });
   };
 
   return (
@@ -206,114 +296,112 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
         </View>
 
         <Text style={styles.subtitle}>
-          For account #{loginId}. After a successful change, your old {type} password will stop working immediately.
+          {isInvestorChange
+            ? `For account #${loginId}. Sets a new read-only investor password (must differ from your master password).`
+            : `For account #${loginId}. After a successful change, your old master password will stop working immediately.`}
         </Text>
 
-        {errors.root?.serverError && (
+        {serverError && (
           <View style={styles.errorBox}>
             <Ionicons name="alert-circle" size={16} color={T.down} />
-            <Text style={styles.errorText}>{errors.root.serverError.message}</Text>
+            <Text style={styles.errorText}>{serverError}</Text>
           </View>
         )}
 
-        {/* Password rotation form: current password, new password + live checklist, and submit button */}
+        {/* Password rotation form: current password (master only), new password + live checklist, and submit button */}
         <View style={styles.form}>
-          <View style={styles.field}>
-            <Text style={styles.label}>Current password</Text>
-            <View style={styles.inputWrapper}>
-              <Controller
-                control={control}
-                name="oldPassword"
-                render={({ field: { onChange, onBlur, value } }) => (
-                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
-                    {autofillReset.isFieldShielded('oldPassword') ? (
-                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: FONT_SIZE.lg }}>
-                        Enter current password
-                      </Text>
-                    ) : null}
-                    {autofillReset.showFieldFallbackCaret('oldPassword') ? (
-                      <View pointerEvents="none" style={{ position: 'absolute', left: 17, width: 2, height: 20, borderRadius: 1, backgroundColor: T.accent }} />
-                    ) : null}
-                    <TextInput
-                      key={autofillReset.getFieldKey('oldPassword')}
-                      ref={oldPasswordInputRef}
-                      style={[styles.input, errors.oldPassword && styles.inputError, autofillReset.getFieldShieldStyle('oldPassword')]}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      importantForAutofill="no"
-                      autoComplete="off"
-                      textContentType="none"
-                      underlineColorAndroid="transparent"
-                      secureTextEntry={!showOldPassword}
-                      placeholder="Enter current password"
-                      placeholderTextColor={T.textMuted}
-                      onFocus={() => autofillReset.handleFieldFocus('oldPassword')}
-                      onBlur={() => {
-                        onBlur();
-                        autofillReset.handleFieldBlur('oldPassword');
-                      }}
-                      onChangeText={(next) => {
-                        onChange(next);
-                        autofillReset.handleFieldChange('oldPassword', next);
-                      }}
-                      value={value}
-                    />
-                  </View>
-                )}
-              />
-              <Pressable onPress={() => setShowOldPassword(!showOldPassword)} hitSlop={15} style={styles.eyeBtn}>
-                <Ionicons name={showOldPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
-              </Pressable>
+          {!isInvestorChange && (
+            <View style={styles.field}>
+              <Text style={styles.label}>Current password</Text>
+              <View style={styles.inputWrapper}>
+                <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                  {autofillReset.isFieldShielded('oldPassword') ? (
+                    <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: FONT_SIZE.lg }}>
+                      Enter current password
+                    </Text>
+                  ) : null}
+                  {autofillReset.showFieldFallbackCaret('oldPassword') ? (
+                    <View pointerEvents="none" style={{ position: 'absolute', left: 17, width: 2, height: 20, borderRadius: 1, backgroundColor: T.accent }} />
+                  ) : null}
+                  <TextInput
+                    key={autofillReset.getFieldKey('oldPassword')}
+                    ref={oldPasswordInputRef}
+                    style={[styles.input, oldPasswordError && styles.inputError, autofillReset.getFieldShieldStyle('oldPassword')]}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    importantForAutofill="no"
+                    autoComplete="off"
+                    textContentType="none"
+                    underlineColorAndroid="transparent"
+                    secureTextEntry={!showOldPassword}
+                    placeholder="Enter current password"
+                    placeholderTextColor={T.textMuted}
+                    onFocus={() => autofillReset.handleFieldFocus('oldPassword')}
+                    onBlur={() => {
+                      setOldPasswordError(validateOldPassword(oldPasswordValue));
+                      autofillReset.handleFieldBlur('oldPassword');
+                    }}
+                    onChangeText={(next) => {
+                      setOldPasswordValue(next);
+                      setOldPasswordError(validateOldPassword(next));
+                      if (serverError) setServerError(null);
+                      autofillReset.handleFieldChange('oldPassword', next);
+                    }}
+                    value={oldPasswordValue}
+                  />
+                </View>
+                <Pressable onPress={() => setShowOldPassword(!showOldPassword)} hitSlop={15} style={styles.eyeBtn}>
+                  <Ionicons name={showOldPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
+                </Pressable>
+              </View>
+              {oldPasswordError && <Text style={styles.fieldError}>{oldPasswordError}</Text>}
             </View>
-            {errors.oldPassword && <Text style={styles.fieldError}>{errors.oldPassword.message}</Text>}
-          </View>
+          )}
 
           <View style={styles.field}>
-            <Text style={styles.label}>New password</Text>
+            <Text style={styles.label}>New {isInvestorChange ? 'investor ' : ''}password</Text>
             <View style={styles.inputWrapper}>
-              <Controller
-                control={control}
-                name="newPassword"
-                render={({ field: { onChange, onBlur, value } }) => (
-                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
-                    {autofillReset.isFieldShielded('newPassword') ? (
-                      <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: FONT_SIZE.lg }}>
-                        Enter new password
-                      </Text>
-                    ) : null}
-                    {autofillReset.showFieldFallbackCaret('newPassword') ? (
-                      <View pointerEvents="none" style={{ position: 'absolute', left: 17, width: 2, height: 20, borderRadius: 1, backgroundColor: T.accent }} />
-                    ) : null}
-                    <TextInput
-                      key={autofillReset.getFieldKey('newPassword')}
-                      ref={newPasswordInputRef}
-                      style={[styles.input, errors.newPassword && styles.inputError, autofillReset.getFieldShieldStyle('newPassword')]}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      spellCheck={false}
-                      importantForAutofill="no"
-                      autoComplete="off"
-                      textContentType="none"
-                      underlineColorAndroid="transparent"
-                      secureTextEntry={!showNewPassword}
-                      maxLength={MAX_PASSWORD_LENGTH}
-                      placeholder="Enter new password"
-                      placeholderTextColor={T.textMuted}
-                      onFocus={() => autofillReset.handleFieldFocus('newPassword')}
-                      onBlur={() => {
-                        onBlur();
-                        autofillReset.handleFieldBlur('newPassword');
-                      }}
-                      onChangeText={(next) => {
-                        onChange(next);
-                        autofillReset.handleFieldChange('newPassword', next);
-                      }}
-                      value={value}
-                    />
-                  </View>
-                )}
-              />
+              <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+                {autofillReset.isFieldShielded('newPassword') ? (
+                  <Text pointerEvents="none" numberOfLines={1} style={{ position: 'absolute', left: 16, right: 16, color: T.textMuted, fontSize: FONT_SIZE.lg }}>
+                    Enter new password
+                  </Text>
+                ) : null}
+                {autofillReset.showFieldFallbackCaret('newPassword') ? (
+                  <View pointerEvents="none" style={{ position: 'absolute', left: 17, width: 2, height: 20, borderRadius: 1, backgroundColor: T.accent }} />
+                ) : null}
+                <TextInput
+                  key={autofillReset.getFieldKey('newPassword')}
+                  ref={newPasswordInputRef}
+                  style={[styles.input, newPasswordError && styles.inputError, autofillReset.getFieldShieldStyle('newPassword')]}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  spellCheck={false}
+                  importantForAutofill="no"
+                  autoComplete="off"
+                  textContentType="none"
+                  underlineColorAndroid="transparent"
+                  secureTextEntry={!showNewPassword}
+                  maxLength={MAX_PASSWORD_BYTES}
+                  placeholder="Enter new password"
+                  placeholderTextColor={T.textMuted}
+                  onFocus={() => autofillReset.handleFieldFocus('newPassword')}
+                  onBlur={() => {
+                    if (newPasswordValue.length > 0) {
+                      setNewPasswordError(validateNewPassword(newPasswordValue));
+                    }
+                    autofillReset.handleFieldBlur('newPassword');
+                  }}
+                  onChangeText={(next) => {
+                    setNewPasswordValue(next);
+                    setNewPasswordError(next.length > 0 ? validateNewPassword(next) : null);
+                    if (serverError) setServerError(null);
+                    autofillReset.handleFieldChange('newPassword', next);
+                  }}
+                  value={newPasswordValue}
+                />
+              </View>
               <Pressable onPress={() => setShowNewPassword(!showNewPassword)} hitSlop={15} style={styles.eyeBtn}>
                 <Ionicons name={showNewPassword ? "eye-off-outline" : "eye-outline"} size={20} color={T.textMuted} />
               </Pressable>
@@ -326,7 +414,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
 
                 // Highlight unmet rules in red once the user has typed something (or
                 // tried to submit), neutral grey before they start.
-                const showFailed = !met && (newPasswordValue.length > 0 || !!errors.newPassword);
+                const showFailed = !met && (newPasswordValue.length > 0 || !!newPasswordError);
                 const color = met ? T.up : showFailed ? T.down : T.textMuted;
 
                 return (
@@ -346,7 +434,7 @@ export function ChangePasswordSheet({ loginId, type, onClose, onSuccess }: Props
           {/* Primary submit button (disabled until all requirements and current password are satisfied) */}
           <Pressable
             style={[styles.submitBtn, (isPending || !canSubmit) && styles.submitBtnDisabled]}
-            onPress={handleSubmit(onSubmit)}
+            onPress={handleFormSubmit}
             disabled={isPending || !canSubmit}
           >
             {isPending ? (

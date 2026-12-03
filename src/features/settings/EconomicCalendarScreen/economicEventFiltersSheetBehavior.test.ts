@@ -225,6 +225,7 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
   const helpers = loadModule('eventHelpers.ts', {
     '../../../ui/theme/glass': { GDark: theme },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
   });
   const module = loadModule('EconomicEventFiltersSheet.tsx', {
     react: { ...react, default: react, __esModule: true },
@@ -233,6 +234,7 @@ function mountSheet(options: { dark?: boolean; reduceMotion?: boolean } = {}) {
       useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
     '../../../i18n/useTranslation': { useTranslation: () => ({ t: (value: string) => value }) },
     '../../../state/themeMode': {

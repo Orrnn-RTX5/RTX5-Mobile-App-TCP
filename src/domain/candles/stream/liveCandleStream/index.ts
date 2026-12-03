@@ -20,6 +20,7 @@
 // =============================================================================
 
 import { LiveCandleStreamManager } from './manager';
+import { registerMemoryPressureListener } from '../../../../utils/memoryPressure';
 
 // Re-export the stream manager class for direct instantiation in unit tests.
 export { LiveCandleStreamManager } from './manager';
@@ -48,6 +49,7 @@ export type {
 // Augment globalThis with a private slot holding the app-wide stream manager.
 type GlobalLiveCandleStreamRegistry = typeof globalThis & {
   __RTX5_LIVE_CANDLE_STREAM__?: LiveCandleStreamManager;
+  __RTX5_LIVE_CANDLE_STREAM_MEMORY_WIRED__?: boolean;
 };
 
 const liveCandleStreamRegistry = globalThis as GlobalLiveCandleStreamRegistry;
@@ -56,3 +58,10 @@ const liveCandleStreamRegistry = globalThis as GlobalLiveCandleStreamRegistry;
 export const liveCandleStream =
   liveCandleStreamRegistry.__RTX5_LIVE_CANDLE_STREAM__ ??
   (liveCandleStreamRegistry.__RTX5_LIVE_CANDLE_STREAM__ = new LiveCandleStreamManager());
+
+if (!liveCandleStreamRegistry.__RTX5_LIVE_CANDLE_STREAM_MEMORY_WIRED__) {
+  liveCandleStreamRegistry.__RTX5_LIVE_CANDLE_STREAM_MEMORY_WIRED__ = true;
+  registerMemoryPressureListener((reason) => {
+    liveCandleStream.trimMemoryForPressure(reason);
+  });
+}

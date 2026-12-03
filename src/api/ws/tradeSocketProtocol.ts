@@ -433,6 +433,9 @@ const POSITION_EVENT_KINDS: Readonly<Record<string, PositionEventKind>> = Object
   // The stop loss or the take profit of a position was changed.
   'position.modified': 'upsert',
 
+  // A position was updated (e.g. SL/TP/trailing/swap update on RAM engine).
+  'position.updated': 'upsert',
+
   // A swap (the overnight fee) was charged or paid on a position.
   'swap.applied': 'upsert',
 

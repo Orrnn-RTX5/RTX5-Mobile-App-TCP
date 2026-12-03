@@ -26,7 +26,7 @@
 
 import { memo, useEffect, useState } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
-import { Calendar } from 'react-native-calendars';
+import { LightweightCalendar as Calendar } from '../../ui/components/LightweightCalendar';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { useTheme } from '../../ui/theme/useTheme';
 import { endOfUtcDaySeconds, isStopLimitPendingType, pendingMinimumDistance, pendingPoint, roundPendingPrice, type PendingPriceRules, type PendingTimeInForce } from '../../domain/pendingOrders';

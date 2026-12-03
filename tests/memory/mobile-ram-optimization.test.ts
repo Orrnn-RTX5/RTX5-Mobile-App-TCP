@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import vm from 'node:vm';
 
 import {
@@ -21,6 +21,20 @@ import {
 import { CandleMemoryCache } from '../../src/domain/candles/stream/candleMemoryCache';
 import { MAX_CANDLE_CACHE_ENTRIES } from '../../src/domain/candles/core/candles';
 import { CH_HTML } from '../../src/features/chart/rendering/ChartWebViewHtml';
+import { compactWebViewHtml } from '../../src/features/chart/rendering/compactWebViewHtml';
+import {
+  buildCalendarMonthGrid,
+  formatIsoDate,
+  isIsoDateDisabled,
+  parseIsoDateParts,
+  shiftCalendarMonth,
+} from '../../src/ui/components/lightweightCalendarUtils';
+import {
+  evictUnusedTranslationDictionaries,
+  getCachedTranslationDictionaryCount,
+  translate,
+} from '../../src/i18n/translations';
+import { mergeClosedPositionSources } from '../../src/features/history/derivedClosedPositions';
 import { VALUE_BASED_PRICE_WEBVIEW_JS } from '../../src/utils/backendPrice';
 import { LIGHTWEIGHT_CHARTS_JS } from '../../src/features/chart/rendering/lightweightChartsBundle';
 import { RTX5_CUSTOM_CANDLESTICK_SERIES_WEBVIEW_JS } from '../../src/domain/candles/rendering/customCandlestickSeriesWebView';
@@ -295,4 +309,247 @@ test('Native Go bridge, Expo plugin, package.json, and app.json enforce mobile R
     false,
     'unused 1.31 MB MaterialCommunityIcons.ttf must not be bundled',
   );
+});
+
+test('Lightweight app bundle optimizations remove heavy JS deps, compact WebView HTML, keep i18n/modals lazy, and remove 1Hz RTT intervals', () => {
+  // 1. Verify heavy replaced JS libraries (~7.3 MB combined) are NOT imported anywhere in src/ or app/.
+  const forbiddenPackages = [
+    'react-native-calendars',
+    'zod',
+    'react-hook-form',
+    '@hookform/resolvers',
+    'lodash',
+  ];
+  const runtimeFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name) && !/\.(test|spec)\./.test(entry.name)) {
+        runtimeFiles.push(full);
+      }
+    }
+  };
+  walk(resolve(process.cwd(), 'src'));
+  walk(resolve(process.cwd(), 'app'));
+
+  for (const filePath of runtimeFiles) {
+    const src = readFileSync(filePath, 'utf8');
+    for (const pkgName of forbiddenPackages) {
+      const importRegex = new RegExp(`(?:from|require\\()\\s*['"]${pkgName}(?:['"/])`);
+      assert.doesNotMatch(src, importRegex, `${filePath} must not import heavy replaced package "${pkgName}"`);
+    }
+  }
+
+  // 2. LightweightCalendar pure date math & UTC midnight timestamp parity (leap year, rollover, bounds).
+  assert.deepEqual(parseIsoDateParts('2026-03-15'), { year: 2026, month: 3, day: 15 });
+  assert.equal(formatIsoDate(2026, 3, 5), '2026-03-05');
+  assert.deepEqual(shiftCalendarMonth(2026, 1, -1), { year: 2025, month: 12 });
+  assert.deepEqual(shiftCalendarMonth(2026, 12, 1), { year: 2027, month: 1 });
+  assert.equal(isIsoDateDisabled('2026-03-01', '2026-03-02', '2026-03-31'), true);
+  assert.equal(isIsoDateDisabled('2026-03-02', '2026-03-02', '2026-03-31'), false);
+  assert.equal(isIsoDateDisabled('2026-04-01', '2026-03-02', '2026-03-31'), true);
+
+  const febLeap = buildCalendarMonthGrid(2024, 2);
+  const leapInMonth = febLeap.flat().filter((cell) => cell.inCurrentMonth);
+  assert.equal(leapInMonth.length, 29, 'leap year Feb 2024 must have 29 days');
+  assert.equal(leapInMonth[28].dateString, '2024-02-29');
+  assert.equal(leapInMonth[28].timestamp, Date.UTC(2024, 1, 29));
+
+  const febRegular = buildCalendarMonthGrid(2026, 2);
+  assert.equal(febRegular.flat().filter((cell) => cell.inCurrentMonth).length, 28);
+
+  // 3. compactWebViewHtml cuts >250 KB off CH_HTML and every compacted <script> compiles cleanly in vm.Script.
+  const compactedChHtml = compactWebViewHtml(CH_HTML);
+  assert.ok(
+    CH_HTML.length - compactedChHtml.length > 250_000,
+    `expected compactWebViewHtml to save >250 KB on CH_HTML, saved ${CH_HTML.length - compactedChHtml.length} bytes`,
+  );
+  const compactedScripts = [...compactedChHtml.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)];
+  assert.ok(compactedScripts.length >= 6);
+  compactedScripts.forEach((match, idx) => {
+    assert.doesNotThrow(
+      () => new vm.Script(match[1], { filename: `compacted_CH_HTML_script_${idx}.js` }),
+      `Compacted CH_HTML script #${idx} must compile with zero syntax errors`,
+    );
+  });
+
+  // 4. WebView hosts wire compactWebViewHtml; heavy optional modules stay lazy; RTT badges avoid 1Hz setInterval.
+  const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
+  const previewSource = readSource('src/features/chart/preview/LiveChartPreview.native.tsx');
+  const chartPropsSource = readSource('src/features/settings/ChartPropertiesScreen.tsx');
+  const dataAnalyzerSource = readSource('src/features/chart/DataAnalyzer.ts');
+  const pingBadgeSource = readSource('src/ui/components/HeaderGatewayPingBadge.tsx');
+  const connBadgeSource = readSource('src/ui/components/ChartConnectionBadge.tsx');
+  const translationsSource = readSource('src/i18n/translations.ts');
+
+  assert.match(chartSource, /compactWebViewHtml\(CH_HTML\)/);
+  assert.match(previewSource, /compactWebViewHtml\(buildPreviewHtml\(true\)\)/);
+  assert.match(previewSource, /compactWebViewHtml\(buildPreviewHtml\(false\)\)/);
+  assert.match(previewSource, /if \(reason === 'memoryWarning'\) \{\s*cachedPreviewHtml = null;\s*cachedLightweightPreviewHtml = null;/);
+  assert.doesNotMatch(chartPropsSource, /^import\s+.*from\s+['"]reanimated-color-picker['"]/m);
+  assert.match(chartPropsSource, /require\('reanimated-color-picker'\)/);
+  assert.doesNotMatch(dataAnalyzerSource, /^import\s+\{\s*getCandleHistory/m);
+  assert.doesNotMatch(pingBadgeSource, /setInterval\(/);
+  assert.match(pingBadgeSource, /computeNextRttExpiryDelayMs\(/);
+  assert.doesNotMatch(connBadgeSource, /setInterval\(/);
+  assert.match(connBadgeSource, /computeNextRttExpiryDelayMs\(/);
+  assert.doesNotMatch(translationsSource, /^import\s+.*from\s+['"]\.\/surfaces\//m);
+
+  // 5. Lazy i18n: English fast-path caches zero non-English dictionaries; memory-pressure eviction drops inactive ones.
+  evictUnusedTranslationDictionaries(null);
+  assert.equal(getCachedTranslationDictionaryCount(), 0);
+  assert.equal(translate('Economic Calender', 'en'), 'Economic Calendar');
+  assert.equal(translate('Settings', 'en'), 'Settings');
+  assert.equal(getCachedTranslationDictionaryCount(), 0, 'English fast-path must not allocate non-English dicts');
+
+  assert.equal(translate('Settings', 'es'), 'Ajustes');
+  assert.equal(translate('Settings', 'de'), 'Einstellungen');
+  assert.equal(getCachedTranslationDictionaryCount(), 2);
+  evictUnusedTranslationDictionaries('de');
+  assert.equal(getCachedTranslationDictionaryCount(), 1, 'eviction must keep only the active non-English language');
+});
+
+test('4GB RAM, background hang, low-internet, ROM/SQLite, GPU, and huge-account hardware optimizations hold', () => {
+  // 1. P0 unbounded RAM leaks & background hangs fixed.
+  const themeModeSource = readSource('src/state/themeMode.ts');
+  const deferredMountSource = readSource('src/ui/components/DeferredRouteMount.tsx');
+  const appProvidersSource = readSource('src/state/providers/AppProviders.tsx');
+  const rootLayoutSource = readSource('app/_layout.tsx');
+  const shakeHostSource = readSource('src/features/settings/shakeToReport/ShakeToReportBugHost.tsx');
+  const shakeFallbackSource = readSource('src/features/settings/shakeToReport/ReanimatedShakeMotionSensor.tsx');
+  const accountsSource = readSource('src/features/settings/AccountsScreen.tsx');
+  const demoAccountSource = readSource('src/features/auth/DemoAccountScreen.tsx');
+  const candleMgrSource = readSource('src/domain/candles/stream/liveCandleStream/manager.ts');
+
+  assert.match(themeModeSource, /const THEME_BENCH_ENABLED = false;/);
+  assert.match(themeModeSource, /const MAX_THEME_BENCH_EVENTS = 50;/);
+  assert.match(deferredMountSource, /const bodyMounted = focused \? ready : \(!releasedForMemory && ready\);/);
+  assert.match(appProvidersSource, /refetchOnReconnect: false/);
+  assert.match(appProvidersSource, /stopForegroundIdleSweep/);
+  assert.match(rootLayoutSource, /brokerApi\.abortInFlightRequests\(\)/);
+  assert.match(rootLayoutSource, /state === 'background'/);
+  assert.match(shakeHostSource, /useTheme\(\{ active: visible \}\)/);
+  assert.match(shakeFallbackSource, /dx \* dx \+ dy \* dy \+ dz \* dz < 0\.2/);
+  assert.match(accountsSource, /appForeground,\s+brokerLogoFailed,/);
+  assert.match(demoAccountSource, /phoneNumberRef/);
+  assert.match(candleMgrSource, /const isIosRuntime: boolean = \(\(\) => \{/);
+
+  // 2. Huge-account O(N+M) closed-position merge runs 5,000 deals in <250ms (was ~5-8s O(N*M)).
+  const serverPositions = Array.from({ length: 5_000 }, (_, i) => ({
+    id: 100_000 + i,
+    position_id: 100_000 + i,
+    symbol: 'EURUSD',
+    side: 'buy' as const,
+    volume: 0.1,
+    price_open: 1.1,
+    price_close: 1.101,
+    profit: 10,
+    swap: 0,
+    commission: 0,
+    time_open: 1_700_000_000 + i,
+    time_close: 1_700_000_100 + i,
+  }));
+  const derivedPositions = Array.from({ length: 5_000 }, (_, i) => ({
+    id: 100_000 + i,
+    position_id: 100_000 + i,
+    symbol: 'EURUSD',
+    side: 'buy' as const,
+    volume: 0.1,
+    price_open: 1.1,
+    price_close: 1.101,
+    profit: 10,
+    swap: 0,
+    commission: 0,
+    time_open: 1_700_000_000 + i,
+    time_close: 1_700_000_100 + i,
+  }));
+  const t0 = performance.now();
+  const merged = mergeClosedPositionSources(serverPositions as any, derivedPositions as any);
+  const mergeElapsedMs = performance.now() - t0;
+  assert.equal(merged.length, 5_000);
+  assert.ok(mergeElapsedMs < 250, `Expected O(N+M) 5,000-row merge <250ms, got ${mergeElapsedMs.toFixed(1)}ms`);
+
+  // 3. GPU, animations, retained hosts, and FastPressable fiber hook budget.
+  const fastPressSource = readSource('src/ui/components/FastPressable.tsx');
+  const glassSource = readSource('src/ui/components/IosGlassSurface.tsx');
+  const sidebarSource = readSource('src/ui/components/SidebarDrawer.tsx');
+  const tradeRowStyles = readSource('src/ui/components/TradePositionRow/styles.ts');
+  const historySource = readSource('src/features/history/HistoryScreen.tsx');
+  const chartHtmlSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  const drawingToolsSource = readSource('src/features/chart/plugins/enhancedDrawingToolsString.ts');
+  const bugReportSource = readSource('src/features/settings/BugReportScreen.tsx');
+  const tabsLayoutSource = readSource('app/(tabs)/_layout.tsx');
+
+  const fastPressHookCount =
+    (fastPressSource.match(/\b(?:React\.)?use(?:Ref|Callback|Effect|State|Memo)\(/g) ?? []).length;
+  assert.ok(
+    fastPressHookCount <= 7,
+    `FastPressable must stay <=7 hooks per button (was 43), found ${fastPressHookCount}`,
+  );
+  assert.match(glassSource, /if \(!GlassView && active\)/);
+  assert.doesNotMatch(sidebarSource, /renderToHardwareTextureAndroid=\{interactive\}/);
+  assert.match(tradeRowStyles, /overlayMenu:[\s\S]*elevation: 0/);
+  assert.match(tradeRowStyles, /actionBtn:[\s\S]*elevation: 0/);
+  assert.doesNotMatch(historySource, /key=\{tab\}/);
+  assert.match(historySource, /function compareAscii\(/);
+  assert.match(chartHtmlSource, /mapForSeries\(lastRawSeriesData, true\)/);
+  assert.match(chartHtmlSource, /syncVolumeSeriesPresentation\(true\)/);
+  assert.match(drawingToolsSource, /var lo = 0;\s*var hi = data\.length - 1;/);
+  assert.doesNotMatch(bugReportSource, /FontAwesome6/);
+  assert.match(tabsLayoutSource, /Platform\.OS === 'android'/);
+
+  // 4. ROM/SQLite write amplification & duplicate serialization eliminated.
+  const persistedCandleSource = readSource('src/domain/candles/state/persistedCandleCache.ts');
+  const prewarmSource = readSource('src/services/tradeHistoryPrewarm.ts');
+  const journalStateSource = readSource('src/state/journalState.ts');
+  const terminalJournalSource = readSource('src/state/terminalJournalState.ts');
+  const prefsStoreSource = readSource('src/state/userPreferences/store.ts');
+  const authPersistSource = readSource('src/state/userPreferences/authPersistence.ts');
+
+  assert.match(persistedCandleSource, /const PERSIST_THROTTLE_MS = 60_000;/);
+  assert.match(prewarmSource, /MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS = 3/);
+  assert.match(prewarmSource, /TRADE_HISTORY_WRITE_COALESCE_MS = 300/);
+  assert.match(journalStateSource, /MAX_MANUAL_JOURNAL_ENTRIES = 300/);
+  assert.match(terminalJournalSource, /TERMINAL_JOURNAL_IDLE_FLUSH_DEBOUNCE_MS = 2_000/);
+  assert.match(prefsStoreSource, /CHART_DRAWING_PERSIST_DEBOUNCE_MS = 500/);
+  assert.match(prefsStoreSource, /chartDrawingRecordsBySymbol: \{\},/);
+  assert.doesNotMatch(authPersistSource, /JSON\.stringify\(storageValue\)/);
+
+  // 5. Low-internet network polling, reconnect guards, and embedded Go TCP bridge hardening.
+  const brokerQuerySource = readSource('src/query/broker.ts');
+  const logoSource = readSource('src/api/superAdminBrokerLogos.ts');
+  const rttSource = readSource('src/utils/rttFormat.ts');
+  const candleApiSource = readSource('src/domain/candles/api/candles.ts');
+  const otaSource = readSource('src/utils/otaUpdates.ts');
+  const brokersScreenSource = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
+  const accountQuerySource = readSource('src/query/account.ts');
+  const brokerRtSource = readSource('src/api/ws/BrokerRealtimeService.ts');
+  const quotesWsSource = readSource('src/api/ws/quotesSocket/QuotesWebSocketService.ts');
+  const candlesWsSource = readSource('src/domain/candles/ws/candlesSocket/CandlesWebSocketService.ts');
+  const binTradeSource = readSource('src/api/ws/binaryTradeEvents.ts');
+  const muxPkg = readSource('native/rtx5-mobile-bridge/pkg/rtx5-tcp-protocol/mux_session.go');
+  const muxVendor = readSource('native/rtx5-mobile-bridge/desktop-clients/vendor/rtx5-tcp-protocol/mux_session.go');
+  const streamGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/binary_stream.go');
+  const clientGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/client.go');
+
+  assert.match(brokerQuerySource, /refetchInterval: false/);
+  assert.match(logoSource, /SUPER_ADMIN_LOGO_SUCCESS_TTL_MS = 10 \* 60 \* 1000/);
+  assert.match(rttSource, /TCP_STATUS_POLL_INTERVAL_MS = 10_000/);
+  assert.match(candleApiSource, /timeoutMs: 30_000/);
+  assert.match(otaSource, /OTA_FOREGROUND_CHECK_COOLDOWN_MS = 30 \* 60_000/);
+  assert.match(brokersScreenSource, /MAX_CONCURRENT_BROKER_HEALTH_PROBES = 4/);
+  assert.match(accountQuerySource, /options\.refetchInterval \?\? 5_000/);
+  assert.match(brokerRtSource, /AppState\.currentState === 'background'/);
+  assert.match(quotesWsSource, /AppState\.currentState === 'background'/);
+  assert.match(candlesWsSource, /AppState\.currentState === 'background'/);
+  assert.match(binTradeSource, /accountSubControllers/);
+  assert.equal(muxPkg, muxVendor, 'pkg and vendor mux_session.go must stay byte-identical');
+  assert.doesNotMatch(muxPkg, /case <-time\.After\(90 \* time\.Second\):/);
+  assert.match(muxPkg, /hdrTimer := time\.NewTimer\(90 \* time\.Second\)/);
+  assert.match(streamGo, /func \(h \*clientBinaryMarketHub\) hasMarketDataSubscribers\(\) bool/);
+  assert.match(clientGo, /func \(c \*DesktopClient\) sleepOrSuspend\(/);
+  assert.match(clientGo, /mainPingTimeout = 8 \* time\.Second/);
+  assert.match(clientGo, /idleSleep = 12 \* time\.Second/);
 });

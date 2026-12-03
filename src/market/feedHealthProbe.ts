@@ -178,7 +178,11 @@ export const probeActiveFeedHealth = async (
     // Issue the GET request to `statusUrl` with a 10-second timeout and latency tracking.
     const response = await timedFetch(statusUrl, {
       method: 'GET',
-      headers: { accept: 'application/json' },
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json',
+        'Cache-Control': 'no-store',
+      },
       signal: controller.signal,
     }, {
       label: 'market.feedHealth',

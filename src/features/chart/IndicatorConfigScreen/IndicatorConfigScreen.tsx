@@ -26,7 +26,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * and Visualization sections — each style line and level opens its own
  * dedicated editor screen, mirroring MT5's mobile flow.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo } from 'react';
 import { Text, View } from 'react-native';

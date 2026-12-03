@@ -114,6 +114,7 @@ import {
   installBurstCoalescedSubscribe,
   type BurstCoalescedSubscribeController,
 } from './storeBurstCoalescer';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 // Optional execution details supplied when recording a newly closed position locally.
 export type ClosedPositionRecordDetails = Readonly<{
@@ -2125,4 +2126,39 @@ subscribeActiveBrokerSession((event) => {
   if (event.type === 'transition') {
     resetPositionsSessionState();
   }
+});
+
+// Trim historical snapshots and locally synthesized closed-trade caches under OS memory pressure
+// or backgrounding while leaving every currently open position intact.
+registerMemoryPressureListener((reason) => {
+  const maxRecentClosed = reason === 'memoryWarning' ? 30 : 80;
+  usePositionsState.setState((state) => {
+    const openIds = new Set(state.positions.map((pos) => String(pos.id)));
+    const snapshotKeys = Object.keys(state.positionSnapshots);
+    const hasStaleSnapshots = snapshotKeys.some((id) => !openIds.has(id));
+    const hasExcessKnownOpen = state.knownOpenPositions.length > state.positions.length + 20;
+    const hasExcessRecentPositions = state.recentlyClosedPositions.length > maxRecentClosed;
+    const hasExcessRecentDeals = state.recentlyClosedDeals.length > maxRecentClosed;
+
+    if (!hasStaleSnapshots && !hasExcessKnownOpen && !hasExcessRecentPositions && !hasExcessRecentDeals) {
+      return state;
+    }
+
+    const nextSnapshots = hasStaleSnapshots
+      ? Object.fromEntries(
+          Object.entries(state.positionSnapshots).filter(([id]) => openIds.has(id)),
+        )
+      : state.positionSnapshots;
+
+    return {
+      positionSnapshots: nextSnapshots,
+      knownOpenPositions: hasExcessKnownOpen ? state.positions : state.knownOpenPositions,
+      recentlyClosedPositions: hasExcessRecentPositions
+        ? state.recentlyClosedPositions.slice(0, maxRecentClosed)
+        : state.recentlyClosedPositions,
+      recentlyClosedDeals: hasExcessRecentDeals
+        ? state.recentlyClosedDeals.slice(0, maxRecentClosed)
+        : state.recentlyClosedDeals,
+    };
+  });
 });

@@ -237,7 +237,7 @@ export type BrokerApiJsonResponse<T> = Readonly<{
 }>;
 
 // Internal normalized shape of a `/auth/refresh` response payload
-type NormalizedAuthResponse = {
+export type NormalizedAuthResponse = {
   // Newly issued JWT access credential
   accessToken: string;
 
@@ -432,18 +432,18 @@ const accountLoginsMatch = (a: string | number, b: string | number): boolean => 
 };
 
 /**
- * Refresh identity checks: broker_id is compared with exact case and
- * account_login numerically or as a string. A field the response omits is not
- * a mismatch.
+ * Refresh identity checks: broker_id is compared case-insensitively (matching
+ * SuperAdmin v1.4.16 case-insensitive IDs) and account_login numerically or as
+ * a string. A field the response omits is not a mismatch.
  */
 export const resolveRefreshIdentityMismatch = (
   normalized: Readonly<{ brokerId?: string; accountLogin?: string }>,
   session: Readonly<{ brokerId: string; accountLogin: string | number }>,
 ): 'broker_identity_mismatch' | 'account_identity_mismatch' | null => {
-  // Check if the refresh response returned a different broker_id
+  // Check if the refresh response returned a different broker_id (case-insensitive)
   if (
     normalized.brokerId &&
-    normalized.brokerId.trim() !== String(session.brokerId).trim()
+    normalized.brokerId.trim().toLowerCase() !== String(session.brokerId).trim().toLowerCase()
   ) {
     return 'broker_identity_mismatch';
   }
@@ -881,6 +881,12 @@ export class BrokerAPI {
     return this.refreshToken(capture, identity);
   }
 
+  // Awaits any in-flight `/auth/refresh` token rotations so OTA reload never kills a mid-flight single-use rotation
+  public async waitForPendingRefreshes(): Promise<void> {
+    if (this.refreshPromises.size === 0) return;
+    await Promise.allSettled(Array.from(this.refreshPromises.values()));
+  }
+
   // Deduplicates concurrent credential refresh calls per session `cacheNamespace`
   private refreshToken(
     capture: ActiveBrokerSessionCapture,
@@ -922,48 +928,11 @@ export class BrokerAPI {
       });
     };
 
-    if (!credentials.refreshToken) {
-      recordRefreshOutcome('missing_refresh_credential');
-      await this.invalidateAuthSession(identity);
-      throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
-    }
-
-    const request = this.createInFlightRequest(capture);
-    try {
-      const response = await timedFetch(`${session.apiBase}/auth/refresh`, createBrokerRefreshRequestInit(
-        credentials.refreshToken,
-        request.controller.signal,
-      ), {
-        label: 'apiClient.refresh',
-        method: 'POST',
-        endpoint: '/auth/refresh',
-        source: 'auth',
-        timeoutMs: AUTH_REFRESH_TIMEOUT_MS,
-      });
-
-      this.assertOwnerCurrent(refreshOwner);
-
-      if (!response.ok) {
-        recordRefreshOutcome('rejected', { status: response.status });
-        if (isAuthFailureStatus(response.status)) {
-          await this.invalidateAuthSession(identity);
-          throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
-        }
-
-        throw new Error(`Token refresh failed with status ${response.status}.`);
-      }
-
-      const payload = await response.json() as Record<string, unknown>;
-      this.assertOwnerCurrent(refreshOwner);
-      let normalized: NormalizedAuthResponse;
-      try {
-        normalized = normalizeBrokerRefreshResponse(payload);
-      } catch {
-        recordRefreshOutcome('invalid_rotation_payload');
-        await this.invalidateAuthSession(identity);
-        throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
-      }
-
+    const commitRotatedCredentials = async (
+      normalized: NormalizedAuthResponse,
+      outcome: string,
+      status?: number,
+    ): Promise<CredentialLease> => {
       const identityMismatch = resolveRefreshIdentityMismatch(normalized, session);
       if (identityMismatch) {
         recordRefreshOutcome(identityMismatch);
@@ -1014,16 +983,95 @@ export class BrokerAPI {
         throw new StaleBrokerSessionError();
       }
 
+      // Note: `userPreferences` and `binaryTcpOrderClient` synchronize rotated tokens
+      // automatically via `subscribeActiveBrokerSession` on `credentials_updated`.
+
       const { rebindActiveBrokerFeedHealthSession } =
         await import('../services/brokerSessionCoordinator');
       this.assertOwnerCurrent(owner);
       rebindActiveBrokerFeedHealthSession(this.requireCurrentCapture(identity));
-      recordRefreshOutcome('accepted', { status: response.status });
+      recordRefreshOutcome(outcome, status !== undefined ? { status } : {});
 
       return Object.freeze({
         accessToken: normalized.accessToken,
         owner,
       });
+    };
+
+    const trySilentSavedReauth = async (
+      signal?: AbortSignal,
+    ): Promise<CredentialLease | null> => {
+      try {
+        const { attemptSilentSavedCredentialReauth } =
+          await import('../services/silentSessionReauth');
+        const reauthed = await attemptSilentSavedCredentialReauth(
+          {
+            brokerId: session.brokerId,
+            accountLogin: session.accountLogin,
+            apiBase: session.apiBase,
+          },
+          signal,
+        );
+        if (!reauthed) return null;
+        this.assertOwnerCurrent(refreshOwner);
+        return await commitRotatedCredentials(reauthed, 'silent_saved_reauth_accepted', 200);
+      } catch (reauthError) {
+        if (reauthError instanceof StaleBrokerSessionError) {
+          throw reauthError;
+        }
+        return null;
+      }
+    };
+
+    if (!credentials.refreshToken) {
+      const recovered = await trySilentSavedReauth();
+      if (recovered) return recovered;
+      recordRefreshOutcome('missing_refresh_credential');
+      await this.invalidateAuthSession(identity);
+      throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
+    }
+
+    const request = this.createInFlightRequest(capture);
+    try {
+      const response = await timedFetch(`${session.apiBase}/auth/refresh`, createBrokerRefreshRequestInit(
+        credentials.refreshToken,
+        request.controller.signal,
+      ), {
+        label: 'apiClient.refresh',
+        method: 'POST',
+        endpoint: '/auth/refresh',
+        source: 'auth',
+        timeoutMs: AUTH_REFRESH_TIMEOUT_MS,
+      });
+
+      this.assertOwnerCurrent(refreshOwner);
+
+      if (!response.ok) {
+        recordRefreshOutcome('rejected', { status: response.status });
+        if (isAuthFailureStatus(response.status)) {
+          const recovered = await trySilentSavedReauth(request.controller.signal);
+          if (recovered) return recovered;
+          await this.invalidateAuthSession(identity);
+          throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
+        }
+
+        throw new Error(`Token refresh failed with status ${response.status}.`);
+      }
+
+      const payload = await response.json() as Record<string, unknown>;
+      this.assertOwnerCurrent(refreshOwner);
+      let normalized: NormalizedAuthResponse;
+      try {
+        normalized = normalizeBrokerRefreshResponse(payload);
+      } catch {
+        const recovered = await trySilentSavedReauth(request.controller.signal);
+        if (recovered) return recovered;
+        recordRefreshOutcome('invalid_rotation_payload');
+        await this.invalidateAuthSession(identity);
+        throw new Error(AUTH_SESSION_EXPIRED_MESSAGE);
+      }
+
+      return await commitRotatedCredentials(normalized, 'accepted', response.status);
     } catch (error) {
       if (!refreshOutcomeRecorded) {
         recordRefreshOutcome(

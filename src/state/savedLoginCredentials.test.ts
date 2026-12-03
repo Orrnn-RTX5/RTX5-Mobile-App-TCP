@@ -177,11 +177,13 @@ test('updateSavedLoginPasswordIfMatching rotates password only for matching brok
   assert.equal(saved.read().pass, 'new-master');
 });
 
-// Test 7: SecureStore retries once on transient native Keychain/Keystore errors without swallowing persistent errors.
-test('secureStorage retries transient native read/write errors once', () => {
+// Test 7: SecureStore retries on transient native Keychain/Keystore errors with backoff without swallowing persistent errors.
+test('secureStorage retries transient native read/write errors with backoff', () => {
   const secureStorageSource = readSource('src/utils/secureStorage.ts');
-  assert.match(secureStorageSource, /await SecureStore\.setItemAsync\(key, value, options\);[\s\S]*catch \(firstError\)[\s\S]*await SecureStore\.setItemAsync\(key, value, options\);/);
-  assert.match(secureStorageSource, /value = await SecureStore\.getItemAsync\(key\);[\s\S]*catch \(firstError\)[\s\S]*value = await SecureStore\.getItemAsync\(key\);/);
+  assert.match(secureStorageSource, /SECURE_STORAGE_RETRY_DELAYS_MS\s*=\s*\[60,\s*150,\s*320\]/);
+  assert.match(secureStorageSource, /for \(let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS\.length; attempt \+= 1\)[\s\S]*await SecureStore\.setItemAsync\(key, value, options\);[\s\S]*await sleepRetry\(SECURE_STORAGE_RETRY_DELAYS_MS\[attempt\]\)/);
+  assert.match(secureStorageSource, /for \(let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS\.length; attempt \+= 1\)[\s\S]*value = await SecureStore\.getItemAsync\(key\);[\s\S]*await sleepRetry\(SECURE_STORAGE_RETRY_DELAYS_MS\[attempt\]\)/);
+  assert.match(secureStorageSource, /for \(let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS\.length; attempt \+= 1\)[\s\S]*await SecureStore\.deleteItemAsync\(key\);[\s\S]*await sleepRetry\(SECURE_STORAGE_RETRY_DELAYS_MS\[attempt\]\)/);
   assert.match(secureStorageSource, /keychainAccessible:\s*SecureStore\.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY/);
 });
 
@@ -203,7 +205,7 @@ test('all auth and account screens reliably preload, persist, update, and clear 
   assert.match(guestHost, /resolveSavedCredentialsForBroker\(activeLoginBrokerId\)/);
   assert.match(guestHost, /getSavedAccountPassword\(activeLoginBrokerId, trimmedLogin\)/);
   assert.match(guestHost, /const persistAuthenticatedCredentials = \(\) => \{/);
-  assert.match(guestHost, /setTimeout\(persistAuthenticatedCredentials, 0\)/);
+  assert.match(guestHost, /persistAuthenticatedCredentials\(\);/);
   assert.match(guestHost, /useSavedAccounts\.getState\(\)\.upsertAccount\(/);
   assert.match(guestHost, /saveSavedLoginCredentials\(/);
   assert.match(guestHost, /clearSavedLoginPassword\(/);

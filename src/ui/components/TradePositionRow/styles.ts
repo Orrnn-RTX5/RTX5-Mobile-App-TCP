@@ -464,20 +464,13 @@ export const tradePositionRowStyles = StyleSheet.create({
     // 1px vertical border on the left edge of the swipe drawer.
     borderLeftWidth: 1,
 
-    // Zero iOS CoreAnimation shadow rasterization overhead while keeping Android elevation intact.
+    // Zero shadow overhead on both iOS and Android (drawer has borderLeftWidth: 1);
+    // avoids 7 hardware shadow casters per open position row on Android RenderThread.
     shadowColor: '#000',
-
-    // Zero shadow offset on iOS.
     shadowOffset: { width: -4, height: 0 },
-
-    // Zero shadow opacity on iOS so scrolling active rows avoids CoreAnimation shadow passes.
     shadowOpacity: 0,
-
-    // Zero shadow blur radius on iOS.
     shadowRadius: 0,
-
-    // 4dp elevation on Android.
-    elevation: 4,
+    elevation: 0,
 
     // Stack above the card body and expanded details section.
     zIndex: 100,
@@ -515,12 +508,12 @@ export const tradePositionRowStyles = StyleSheet.create({
     // 1px circular border around the button.
     borderWidth: 1,
 
-    // Zero iOS CoreAnimation shadow rasterization overhead while keeping Android elevation intact.
+    // Zero shadow rasterization overhead on both iOS and Android (button has borderWidth: 1).
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0,
     shadowRadius: 0,
-    elevation: 2,
+    elevation: 0,
   },
 
   // Visual press feedback applied to a drawer button while the user's finger is down.

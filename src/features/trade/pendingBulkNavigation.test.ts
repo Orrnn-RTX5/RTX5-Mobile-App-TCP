@@ -80,6 +80,7 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 20, left: 0, right: 0 }) },
     'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
     '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Icon' },
     '../../api/orders/pendingOrders': { cancelPendingOrder: async (ticket: number) => { attempted.push(ticket); if (options.deferFirst && attempted.length === 1) await pending;
       if (ticket === options.rejectTicket) throw createTradingApiError(409, { error: 'ORDER_STATE_CHANGED' }); rows = rows.filter(row => row.ticket !== ticket); } },
     '../../api/brokerApi': { StaleBrokerSessionError: class extends Error { name = 'StaleBrokerSessionError'; } },

@@ -13,7 +13,7 @@
 // module keeps the About screen UI clean and makes this logic easy to unit test.
 // =============================================================================
 
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 import { DEFAULT_APP_LEGAL_LINKS } from '../../config/legalLinks';
 
 // Data types describing About rows, support categories, app-store targets, and email builder inputs.

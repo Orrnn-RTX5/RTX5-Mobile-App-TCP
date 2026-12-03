@@ -559,16 +559,16 @@ const resolveActiveTcpStatusRequest = (options?: GatewayProbeOptions): {
   }
 
   // When the mobile app connects via its local loopback Binary TCP bridge
-  // (`127.0.0.1:18404`), poll the deployed web terminal's `/api/tcp-client/status`
-  // first so the Ping readout matches `https://webterminal.orrnn.com/`'s
-  // server-to-broker wire RTT (`avg_rtt_ms` > `rtt_ms`), falling back to the
-  // local bridge only if the deployed status endpoint is unavailable.
+  // (`127.0.0.1:18404`), poll the local bridge's `/api/tcp-client/status` FIRST
+  // (<1 ms loopback read of the phone's true Binary TCP RTT with zero external
+  // internet bandwidth), falling back to the remote web terminal status endpoint
+  // only if the local bridge status endpoint is unavailable.
   const bridgeOrigin = resolveBridgeOriginFromApiBase(effectiveBase);
   if (bridgeOrigin) {
     const webTerminalOrigin = resolveConfiguredWebTerminalStatusOrigin();
     return {
-      statusUrl: `${webTerminalOrigin}/api/tcp-client/status`,
-      fallbackStatusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
+      statusUrl: rewriteBridgeHttpUrl(`${bridgeOrigin}/api/tcp-client/status`),
+      fallbackStatusUrl: `${webTerminalOrigin}/api/tcp-client/status`,
       headers,
     };
   }
@@ -659,13 +659,30 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
     }
   };
 
-  const hasPositiveWireRtt = (status: TcpWireStatus | null): boolean =>
-    Boolean(
-      status &&
-      status.connected !== false &&
-      ((typeof status.avg_rtt_ms === 'number' && status.avg_rtt_ms > 0) ||
-        (typeof status.rtt_ms === 'number' && status.rtt_ms > 0)),
-    );
+  const expectedBrokerId = String(headers['X-Broker-ID'] ?? '').trim().toLowerCase();
+  const hasPositiveWireRtt = (status: TcpWireStatus | null): boolean => {
+    if (
+      !status ||
+      status.connected === false ||
+      !((typeof status.avg_rtt_ms === 'number' && status.avg_rtt_ms > 0) ||
+        (typeof status.rtt_ms === 'number' && status.rtt_ms > 0))
+    ) {
+      return false;
+    }
+
+    // If the remote status endpoint explicitly identifies a different broker than the
+    // active session, reject it so we fall back to the local bridge's actual broker RTT.
+    if (
+      expectedBrokerId &&
+      typeof status.broker_id === 'string' &&
+      status.broker_id.trim().length > 0 &&
+      status.broker_id.trim().toLowerCase() !== expectedBrokerId
+    ) {
+      return false;
+    }
+
+    return true;
+  };
 
   const runProbe = async (): Promise<void> => {
     try {

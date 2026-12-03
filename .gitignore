@@ -69,3 +69,6 @@ rtx5_measure_frames/
 *.log
 *.bak
 .env.*
+
+# Cloned read-only reference repositories
+reference-repos/

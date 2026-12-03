@@ -49,7 +49,7 @@ const extractEmbeddedFunction = (functionName: string): string => {
 };
 
 // A connector turns its start and end (time, price) into screen points with the chart library,
-// then draws one ultra-thin dotted line of the right length, rotated to the right angle. It ignores touches.
+// then draws one crisp solid line of the right length, rotated to the right angle. It ignores touches.
 test('trade history connectors use exact chart time and price coordinates', () => {
   assert.match(
     source,
@@ -60,20 +60,18 @@ test('trade history connectors use exact chart time and price coordinates', () =
   assert.match(source, /var angle = Math\.atan2\(deltaY, deltaX\)/);
   assert.match(source, /line\.style\.position = 'absolute'/);
   assert.match(source, /line\.style\.width = length \+ 'px'/);
-  assert.match(source, /line\.setAttribute\('data-rtx5-line-style', 'dotted'\)/);
+  assert.match(source, /line\.setAttribute\('data-rtx5-line-style', 'solid'\)/);
   assert.match(source, /line\.style\.borderTopStyle = 'none'/);
-  assert.match(source, /repeating-linear-gradient\(to right,/);
-  assert.match(source, /line\.style\.transformOrigin = '0 0'/);
-  assert.match(
-    source,
-    /line\.style\.transform = verticalScale < 1\s*\?\s*'rotate\(' \+ angle \+ 'rad\) scaleY\(' \+ verticalScale \+ '\)'\s*:\s*'rotate\(' \+ angle \+ 'rad\)'/,
-  );
+  assert.match(source, /line\.style\.backgroundImage = 'none'/);
+  assert.match(source, /line\.style\.backgroundColor = color/);
+  assert.match(source, /line\.style\.transformOrigin = '0 50%'/);
+  assert.match(source, /line\.style\.transform = 'rotate\(' \+ angle \+ 'rad\)'/);
   assert.match(source, /line\.style\.pointerEvents = 'none'/);
 });
 
-// Runs the real connector renderer with a sub-pixel segment width to confirm it renders as a crisp
-// ultra-thin dotted hairline and scales perpendicular thickness via scaleY after rotation so endpoints remain exact.
-test('trade history connectors render as an ultra-thin dotted rotated hairline', () => {
+// Runs the real connector renderer to confirm it renders as a crisp solid rotated line
+// connecting exact open and close coordinates.
+test('trade history connectors render as a crisp solid rotated line', () => {
   const nodes = new Map<string, { attributes: Record<string, string>; style: Record<string, string> }>();
   const evaluate = new Function(
     'chart',
@@ -124,25 +122,23 @@ test('trade history connectors render as an ultra-thin dotted rotated hairline',
         toTime: 200,
         toPrice: 1.2,
         color: '#2962FF',
-        lineWidth: 0.4,
+        lineWidth: 1.5,
       }],
     },
   );
 
   const line = nodes.get('history-segment:seg-1');
   assert.ok(line, 'connector DOM node must be created');
-  assert.equal(line.attributes['data-rtx5-line-style'], 'dotted');
+  assert.equal(line.attributes['data-rtx5-line-style'], 'solid');
   assert.equal(line.style.left, '10px');
-  assert.equal(line.style.top, '80px');
+  assert.equal(line.style.top, '79.25px');
   assert.equal(line.style.width, '50px');
-  assert.equal(line.style.height, '1px');
+  assert.equal(line.style.height, '1.5px');
   assert.equal(line.style.borderTopStyle, 'none');
-  assert.equal(
-    line.style.backgroundImage,
-    'repeating-linear-gradient(to right, #2962FF 0px, #2962FF 1.6px, transparent 1.6px, transparent 4.6px)',
-  );
-  assert.equal(line.style.transformOrigin, '0 0');
-  assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad) scaleY(0.4)`);
+  assert.equal(line.style.backgroundImage, 'none');
+  assert.equal(line.style.backgroundColor, '#2962FF');
+  assert.equal(line.style.transformOrigin, '0 50%');
+  assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad)`);
   assert.equal(line.style.pointerEvents, 'none');
 });
 
@@ -234,7 +230,7 @@ test('trade history deals render as thin DOM arrows whose tip sits on the exact 
 
   assert.match(
     source,
-    /arrowNode\.style\.top = \(arrowUp\s*\? arrowY - arrowInset\s*: arrowY - arrowSize\.height \+ arrowInset\) \+ 'px'/,
+    /arrowNode\.style\.top = \(arrowUp\s*\? arrowY - pinR\s*: arrowY - totalArrowHeight \+ pinR\) \+ 'px'/,
     'buy tips point up at the price from below; sell tips point down at it from above',
   );
 
@@ -259,9 +255,10 @@ test('trade history deals render as thin DOM arrows whose tip sits on the exact 
     /function repositionTradeOverlayDomNodes\(\)[\s\S]*hasTradeHistoryArrowMarkers\(_appliedOverlayPayload\)/,
   );
 
-  // The arrow is a thin line (not filled); a down arrow is the up arrow flipped.
-  // A thin single arrow: an unfilled stroked stem plus an open head.
-  assert.match(source, /path\.setAttribute\('fill', 'none'\)/);
+  // Professional filled MT5-style execution arrow with crisp white outline & pinpoint anchor; down arrow mirrors up arrow.
+  assert.match(source, /path\.setAttribute\('fill', color\)/);
+  assert.match(source, /path\.setAttribute\('stroke', '#FFFFFF'\)/);
+  assert.match(source, /path\.setAttribute\('paint-order', 'stroke fill'\)/);
   assert.match(source, /if \(!up\) svg\.style\.transform = 'scaleY\(-1\)'/);
 });
 
@@ -321,7 +318,7 @@ test('only trade history arrow markers are drawn as DOM arrows', () => {
 
 // Runs the real arrow size function: narrow candles give a small arrow, wide candles a larger one,
 // with a size limit. Without chart data the size is still within the limits.
-test('trade history arrow size follows candle width inside a thin-pointer band', () => {
+test('trade history arrow size follows candle width inside a crisp institutional band', () => {
   // Build a function that calls the cut-out size function with a fake chart spacing.
   const evaluate = new Function(
     'spacing',
@@ -329,11 +326,11 @@ test('trade history arrow size follows candle width inside a thin-pointer band',
      return resolveTradeHistoryArrowSize(spacing === null ? null : { options: () => ({ barSpacing: spacing }) });`,
   ) as (spacing: number | null) => { width: number; height: number; stroke: number };
 
-  assert.deepEqual(evaluate(2), { width: 9, height: 14, stroke: 1.6 });
-  assert.deepEqual(evaluate(9), { width: 11, height: 17, stroke: 1.6 });
-  assert.deepEqual(evaluate(40), { width: 15, height: 24, stroke: 2 });
+  assert.deepEqual(evaluate(2), { width: 9, height: 10, stroke: 1.15 });
+  assert.deepEqual(evaluate(9), { width: 11, height: 13, stroke: 1.15 });
+  assert.deepEqual(evaluate(40), { width: 14, height: 16, stroke: 1.4 });
   const fallback = evaluate(null);
-  assert.ok(fallback.height >= 14 && fallback.height <= 24);
+  assert.ok(fallback.height >= 10 && fallback.height <= 16);
 });
 
 // Runs the real marker scale function. It must match how the Lightweight Charts library (the chart

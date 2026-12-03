@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import {
+  computeNextRttExpiryDelayMs,
   extractPongEchoId,
   formatDetailedRtt,
   formatWireLatency,
@@ -138,6 +139,41 @@ test('resolveDisplayedRttMs enforces TCP wire priority, WS fallback, and strict 
   });
   assert.equal(offline.latencyMs, null);
   assert.equal(offline.source, 'none');
+
+  // Exact expiry delay scheduler avoids 1Hz polling while waking right at 15s TCP / 60s WS boundaries.
+  assert.equal(
+    computeNextRttExpiryDelayMs({
+      connectionState: 'connected',
+      now,
+      tcpStatus: { connected: true, rtt_ms: 0.12, avg_rtt_ms: 0.14 },
+      tcpStatusFetchedAt: now - 1_000,
+      wsLastLatencyMs: 38.2,
+      wsLatencyMeasuredAt: now - 5_000,
+    }),
+    TCP_STATUS_MAX_AGE_MS - 1_000 + 50,
+  );
+  assert.equal(
+    computeNextRttExpiryDelayMs({
+      connectionState: 'connected',
+      now,
+      tcpStatus: { connected: true, rtt_ms: 0.12, avg_rtt_ms: 0.14 },
+      tcpStatusFetchedAt: now - TCP_STATUS_MAX_AGE_MS - 1,
+      wsLastLatencyMs: 42.5,
+      wsLatencyMeasuredAt: now - 10_000,
+    }),
+    WS_LATENCY_MAX_AGE_MS - 10_000 + 50,
+  );
+  assert.equal(
+    computeNextRttExpiryDelayMs({
+      connectionState: 'offline',
+      now,
+      tcpStatus: { connected: true, rtt_ms: 0.12, avg_rtt_ms: 0.14 },
+      tcpStatusFetchedAt: now - 500,
+      wsLastLatencyMs: 30,
+      wsLatencyMeasuredAt: now - 500,
+    }),
+    null,
+  );
 });
 
 test('extractPongEchoId resolves echoed ping IDs in exact web terminal fallback order', () => {

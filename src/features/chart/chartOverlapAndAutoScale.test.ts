@@ -704,10 +704,13 @@ test('closing positions (Close All / Profit / Loss / single) removes chart lines
   assert.ok(!removedDomNodes.includes('line:open-103'));
 
   // Verify ChartScreen.native.tsx imperatively pushes removeClosedPositionOverlays even when hidden,
-  // and bypasses the 120ms coalesce delay when open-position count drops.
+  // and bypasses the 120ms coalesce delay when open-position line count or trade history changes.
   const nativeChartSource = readSource('src/features/chart/ChartScreen.native.tsx');
   assert.match(nativeChartSource, /usePositionsState\.subscribe\(\(state\) => \{[\s\S]*removeClosedPositionOverlays/);
-  assert.match(nativeChartSource, /const openLinesDecreased =[\s\S]*!openLinesDecreased &&/);
+  assert.match(
+    nativeChartSource,
+    /const openLinesChanged = nextOpenLineCount !== lastInjectedOpenPositionLineCountRef\.current;[\s\S]*!openLinesChanged &&/,
+  );
   assert.match(CH_HTML, /window\.removeClosedPositionOverlays = removeClosedPositionOverlays;/);
 
   // Verify bulk close flows use single-batch atomic removal.

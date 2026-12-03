@@ -43,7 +43,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 // Icons, routing, screen focus, React, React Native views, safe-area insets, theme and settings,
 // SVG drawing (for the curve), live price and candle hooks, and price formatting helpers.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, Stack, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';

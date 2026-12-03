@@ -47,7 +47,11 @@ function harness(overrides: Record<string, unknown> = {}) {
   const scope: any = {
     symbol: 'BTCUSD', volume: 0.01, resolvedOrigin: 'chart', routeSide: 'buy', routeComment: '',
     routeInitialSymbol: 'BTCUSD', routeProtectionDraftId: '', brokerId: 'test', instrumentMeta: {},
-    isMarketExecution: true, fillPolicy: 'IOC',
+    isMarketExecution: true,
+    fillPolicy: 'IOC',
+    fillPolicyExplicitlySelected: false,
+    pricePointSize: 0.01,
+    validateChartTradeProtectionLevels: () => ({ valid: true, message: '' }),
     hasProtectionIntent: false, slEnabled: false, slPrice: 0, tpEnabled: false, tpPrice: 0,
     tradeTapLockRef: { current: false }, tradeTapLockSideRef: { current: null },
     tradeActionLocked: false, pendingSide: null,
@@ -254,4 +258,41 @@ test('ticket market buttons activate with no press delay', () => {
   assert.match(props, /unstable_pressDelay=\{0\}/);
   assert.match(props, /latencyLabel=\{`orderTicket\.exec\.\$\{action\.side\}`\}/);
   assert.match(props, /latencyBudgetMs=\{CRITICAL_TRADE_ACTION_MAX_LATENCY_MS\}/);
+});
+
+// Verify default market execution matches One-Click Buy/Sell: no guessed execution_policy, works before instrumentMeta hydrates, and honors explicit Fill Policy
+test('ticket market execution matches One-Click Buy/Sell payload and works before instrumentMeta loads', async () => {
+  const defaultTap = harness({ instrumentMeta: undefined, fillPolicyExplicitlySelected: false });
+  const defaultPending = defaultTap.press('buy');
+  assert.equal(defaultTap.requests.length, 1);
+  assert.equal('execution_policy' in defaultTap.requests[0], false);
+  defaultTap.complete({ status: 'filled', position_ticket: '7001', price: 81621.85 });
+  await defaultPending;
+  assert.equal(defaultTap.feedback[0].executionConfirmed, true);
+
+  const explicitPolicyTap = harness({ fillPolicy: 'FOK', fillPolicyExplicitlySelected: true });
+  const explicitPending = explicitPolicyTap.press('sell');
+  assert.equal(explicitPolicyTap.requests.length, 1);
+  assert.equal(explicitPolicyTap.requests[0].execution_policy, 'FOK');
+  explicitPolicyTap.complete({ status: 'filled', position_ticket: '7002', price: 81620.15 });
+  await explicitPending;
+  assert.equal(explicitPolicyTap.feedback[0].executionConfirmed, true);
+});
+
+// Verify Buy/Sell pressables on OrderTicketScreen and OrderTicketIosLayout activate immediately on press-in with zero press delay
+test('ticket market buttons activate on press-in with no press delay', () => {
+  const start = source.indexOf('onPress={() => { void handlePlaceOrder(action.side); }}');
+  assert.ok(start > 0);
+  const props = source.slice(start, source.indexOf('latencyLabel=', start));
+  assert.match(props, /activateOnPressIn/);
+  assert.match(props, /unstable_pressDelay=\{0\}/);
+
+  const iosSource = readFileSync('src/features/trade/OrderTicketIosLayout.tsx', 'utf8');
+  for (const sideExpr of ['TRADE_SIDE.sell', 'TRADE_SIDE.buy']) {
+    const iosStart = iosSource.indexOf(`onPress={() => props.onPlaceMarket(${sideExpr})}`);
+    assert.ok(iosStart > 0, `missing iOS market handler for ${sideExpr}`);
+    const iosProps = iosSource.slice(iosStart, iosSource.indexOf('latencyLabel=', iosStart));
+    assert.match(iosProps, /activateOnPressIn/);
+    assert.match(iosProps, /unstable_pressDelay=\{0\}/);
+  }
 });

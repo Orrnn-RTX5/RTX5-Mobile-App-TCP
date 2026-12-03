@@ -27,7 +27,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 
 // Icons, navigation, React hooks, React Native parts, safe area insets (space for the notch and
 // system bars), theme, translation, the shared edit store and the indicator line style list.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {

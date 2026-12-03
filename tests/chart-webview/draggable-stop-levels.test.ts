@@ -76,6 +76,10 @@ test('price-axis touches choose scaling except when the trader explicitly grabs 
   let handle = false;
   const context: any = {
     rememberPointerDown() {}, cancelFreshSeriesVerticalCenter() {}, stopVerticalPanGlide() {}, postChartTouchState() {},
+    lastRealPointerEventAt: 0, cancelTouchEndOrphanRecovery() {},
+    supportsPointerEvents: false, getTouchCount: () => 1, activePointerIds: {},
+    activeOpenPositionHold: null, activeTradeLineDrag: null, vertPanState: null,
+    chartTouchInteractionSuspendDepth: 0, openPositionHoldAutoScaleActive: false,
     horizontalScrollMotionActive: false, activeHorizontalScrollGesture: false, activeHorizontalScrollGestureUntil: 0,
     rightPriceScaleGestureActive: false, isDrawingToolInteractionActive: () => false,
     shouldYieldPointerDownToDrawingManager: () => false, isCrosshairInteractionActive: () => false, isScaleGestureEvent: () => false,

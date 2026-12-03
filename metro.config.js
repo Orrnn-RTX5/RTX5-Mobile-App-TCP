@@ -19,7 +19,7 @@ config.resolver = {
   ...config.resolver,
   blockList: [
     ...baseBlockList,
-    new RegExp(`^${rootPattern}[\\\\/](?:android|dist|native|tests|scripts)[\\\\/]`),
+    new RegExp(`^${rootPattern}[\\\\/](?:android|dist|native|tests|scripts|reference-repos)[\\\\/]`),
     new RegExp(`^${rootPattern}[\\\\/](?:src|app)[\\\\/].*\\.(?:test|spec)\\.[jt]sx?$`),
     new RegExp(`^${rootPattern}[\\\\/][^\\\\/]+\\.(?:aab|apk|ipa|mp4|AAB|APK|IPA|MP4)$`),
   ],

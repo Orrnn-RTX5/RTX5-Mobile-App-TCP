@@ -196,6 +196,15 @@ export const isMarketOpenForSymbols = (
 
   // Look at each matching row, one after the other.
   for (const row of matched) {
+    // Unverified backend fallback (`"instrument unavailable"` / `"schedule unavailable"` with no
+    // `session_close`) must fail open so missing schedules never suppress WS reconnects.
+    const rowRecord = row as { message?: unknown; session_close?: unknown };
+    const isUnavailableFallback =
+      typeof rowRecord.message === 'string' &&
+      /^\s*(?:instrument|schedule)\s+unavailable\s*$/i.test(rowRecord.message) &&
+      !(typeof rowRecord.session_close === 'number' && Number.isFinite(rowRecord.session_close) && rowRecord.session_close > 0);
+    if (isUnavailableFallback) return true;
+
     // Any clear sign of "open" (prices open, trading open, or status open)
     // for ANY one symbol is enough: the market is open, reconnect is allowed.
     if (row.quote_open === true || row.trade_open === true || row.status === 'open') return true;

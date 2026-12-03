@@ -192,11 +192,12 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
   // Compute the effective `[fromMs, toMs]` window from the preset or custom dates.
   const { fromMs, toMs } = resolveEffectiveHistoryDateRange(historyRange, historyFromMs, historyToMs);
 
-  // Convert ms to Unix seconds for the API (null means omit the param)
+  // Convert ms to Unix seconds for the API (null means omit the param).
+  // Gateway `GET /account/deals` applies inclusive `time <= to`, whereas local
+  // `filterDealsByTimeRange` uses an exclusive upper bound (`time < toExclusive`).
   const from = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
-
-  // Deal ranges use an exclusive upper bound; include the entire final day.
-  const to = toMs != null ? Math.ceil((toMs + 1) / 1000) : undefined;
+  const to = toMs != null ? Math.floor(toMs / 1000) : undefined;
+  const toExclusive = to != null ? to + 1 : undefined;
 
   // Enable only when a broker session is active and the caller has not disabled the hook.
   const enabled = Boolean(session) && (options.enabled ?? true);
@@ -233,7 +234,7 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
           if (partial.deals.length > 0) {
             queryClient.setQueryData?.(queryKey, {
               ...partial,
-              deals: filterDealsByTimeRange(partial.deals, from, to),
+              deals: filterDealsByTimeRange(partial.deals, from, toExclusive),
             });
           }
         });
@@ -258,7 +259,7 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
 
       return {
         ...cachedChartDeals,
-        deals: filterDealsByTimeRange(cachedChartDeals.deals, from, to),
+        deals: filterDealsByTimeRange(cachedChartDeals.deals, from, toExclusive),
       };
     },
     enabled,

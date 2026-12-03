@@ -94,6 +94,36 @@ const buildStorageKey = (brokerId: string, accountLogin: string): string =>
 // Tracks session keys (`${cacheNamespace}:${credentialGeneration}`) that already have an active prewarm job.
 const inFlightPrewarmBySession = new Set<string>();
 
+// Keep at most 3 account trade-history snapshots on disk so multi-account switching never triggers Android SQLITE_FULL.
+const MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS = 3;
+const TRADE_HISTORY_WRITE_COALESCE_MS = 300;
+
+type PendingTradeHistoryPatch = {
+  brokerId: string;
+  accountLogin: string;
+  provenance: ActiveBrokerSessionProvenance;
+  patch: Partial<Pick<PersistedTradeHistorySnapshot, 'closedPositions' | 'deals' | 'dealsComplete' | 'orders'>>;
+  timer: ReturnType<typeof setTimeout> | null;
+};
+
+const pendingTradeHistoryWrites = new Map<string, PendingTradeHistoryPatch>();
+let tradeHistoryWriteQueue: Promise<void> = Promise.resolve();
+
+// Prunes older account snapshots beyond `MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS`, preserving `keepKey`.
+async function pruneExcessTradeHistorySnapshots(keepKey: string): Promise<void> {
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const historyKeys = allKeys.filter((k) => k.startsWith(`${PERSISTED_TRADE_HISTORY_PREFIX}:`));
+    if (historyKeys.length <= MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS) return;
+    const removable = historyKeys.filter((k) => k !== keepKey);
+    const excessCount = historyKeys.length - MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS;
+    if (excessCount <= 0 || removable.length === 0) return;
+    await AsyncStorage.multiRemove(removable.slice(0, excessCount));
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
 // Reads the persisted trade history snapshot from `AsyncStorage` and seeds empty query cache entries for the UI.
 async function hydratePersistedTradeHistory(
   brokerId: string,
@@ -194,40 +224,64 @@ async function hydratePersistedTradeHistory(
   }
 }
 
-// Merges `patch` with any existing `AsyncStorage` trade history snapshot for `(brokerId, accountLogin)` and writes it back.
-async function persistTradeHistorySnapshot(
+// Coalesces and serializes `patch` writes per `(brokerId, accountLogin)` so parallel deals/positions/orders
+// fetches merge into one atomic `AsyncStorage` write instead of 3 racing read-modify-writes.
+function persistTradeHistorySnapshot(
   brokerId: string,
   accountLogin: string,
   provenance: ActiveBrokerSessionProvenance,
   patch: Partial<Pick<PersistedTradeHistorySnapshot, 'closedPositions' | 'deals' | 'dealsComplete' | 'orders'>>,
 ): Promise<void> {
-  // Abort if the session provenance changed before persistence started.
-  if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-  try {
-    // Read the existing snapshot so unpatched arrays are preserved.
-    const key = buildStorageKey(brokerId, accountLogin);
-    const existingRaw = await AsyncStorage.getItem(key);
-    if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-    const existing = existingRaw
-      ? (JSON.parse(existingRaw) as Partial<PersistedTradeHistorySnapshot>)
-      : null;
+  if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return Promise.resolve();
+  const key = buildStorageKey(brokerId, accountLogin);
+  const existingPending = pendingTradeHistoryWrites.get(key);
+  if (existingPending) {
+    existingPending.provenance = provenance;
+    existingPending.patch = { ...existingPending.patch, ...patch };
+    return tradeHistoryWriteQueue;
+  }
 
-    // Build the capped v1 snapshot and write it to `AsyncStorage`.
-    const next: PersistedTradeHistorySnapshot = {
-      version: 1,
+  return new Promise<void>((resolve) => {
+    const entry: PendingTradeHistoryPatch = {
       brokerId,
       accountLogin,
-      savedAt: Date.now(),
-      closedPositions: (patch.closedPositions ?? existing?.closedPositions ?? []).slice(0, MAX_PERSISTED_POSITIONS),
-      deals: (patch.deals ?? existing?.deals ?? []).slice(0, MAX_PERSISTED_DEALS),
-      dealsComplete: patch.dealsComplete ?? existing?.dealsComplete ?? true,
-      orders: (patch.orders ?? existing?.orders ?? []).slice(0, MAX_PERSISTED_ORDERS),
+      provenance,
+      patch: { ...patch },
+      timer: null,
     };
+    entry.timer = setTimeout(() => {
+      pendingTradeHistoryWrites.delete(key);
+      tradeHistoryWriteQueue = tradeHistoryWriteQueue
+        .then(async () => {
+          if (!isActiveBrokerSessionProvenanceCurrent(entry.provenance)) return;
+          const existingRaw = await AsyncStorage.getItem(key);
+          if (!isActiveBrokerSessionProvenanceCurrent(entry.provenance)) return;
+          const existing = existingRaw
+            ? (JSON.parse(existingRaw) as Partial<PersistedTradeHistorySnapshot>)
+            : null;
 
-    await AsyncStorage.setItem(key, JSON.stringify(next));
-  } catch {
-    // Best-effort persistence only.
-  }
+          const next: PersistedTradeHistorySnapshot = {
+            version: 1,
+            brokerId: entry.brokerId,
+            accountLogin: entry.accountLogin,
+            savedAt: Date.now(),
+            closedPositions: (entry.patch.closedPositions ?? existing?.closedPositions ?? []).slice(0, MAX_PERSISTED_POSITIONS),
+            deals: (entry.patch.deals ?? existing?.deals ?? []).slice(0, MAX_PERSISTED_DEALS),
+            dealsComplete: entry.patch.dealsComplete ?? existing?.dealsComplete ?? true,
+            orders: (entry.patch.orders ?? existing?.orders ?? []).slice(0, MAX_PERSISTED_ORDERS),
+          };
+
+          await AsyncStorage.setItem(key, JSON.stringify(next));
+          await pruneExcessTradeHistorySnapshots(key);
+        })
+        .catch(() => {
+          // Best-effort persistence only.
+        })
+        .finally(resolve);
+    }, TRADE_HISTORY_WRITE_COALESCE_MS);
+    (entry.timer as { unref?: () => void }).unref?.();
+    pendingTradeHistoryWrites.set(key, entry);
+  });
 }
 
 // Immediately hydrates the persisted trade history snapshot from `AsyncStorage` without starting network fetches.

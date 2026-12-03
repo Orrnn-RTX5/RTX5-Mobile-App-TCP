@@ -86,8 +86,8 @@ test('inactive retained hosts keep native layers but unmount full interactive sc
     assert.match(source, /collapsable=\{false\}/);
   }
 
-  assert.match(historyHost, /\{active \? \(\s*<HistoryFilterScreen[\s\S]*hostedActive/);
-  assert.match(chartSettingsHost, /\{active \? \(\s*<ChartSettingsScreen[\s\S]*hostedActive/);
+  assert.match(historyHost, /\{active \? \(\s*<IosRetainedSlideLayer[\s\S]*<HistoryFilterScreen[\s\S]*hostedActive/);
+  assert.match(chartSettingsHost, /\{active \? \(\s*<IosRetainedSlideLayer[\s\S]*<ChartSettingsScreen[\s\S]*hostedActive/);
 
   assert.match(
     chartConfigHost,
@@ -100,12 +100,15 @@ test('inactive retained hosts keep native layers but unmount full interactive sc
     assert.match(chartConfigHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
 
+  assert.match(aboutHost, /const active = snapshot\.visible && snapshot\.destination === destination;/);
+  assert.match(aboutHost, /\{active \? \(\s*<IosRetainedSlideLayer/);
   for (const destination of ['privacy-policy', 'account-deletion', 'contact-developer']) {
-    assert.match(aboutHost, new RegExp(`\\{active && destination === '${destination}' \\? \\(`));
+    assert.match(aboutHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
 
+  assert.match(tradeHost, /\{active \? \(\s*<IosRetainedSlideLayer/);
   for (const destination of ['close', 'close-by', 'modify']) {
-    assert.match(tradeHost, new RegExp(`\\{active && destination === '${destination}' \\? \\(`));
+    assert.match(tradeHost, new RegExp(`\\{destination === '${destination}' \\? \\(`));
   }
 
   assert.doesNotMatch(tradeHost, /useState|latched|panelHidden/);

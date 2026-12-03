@@ -46,7 +46,7 @@ import { markTradeIntent } from '../../utils/tradeIntent';
  * - Micro-Components: Isolated components (like LivePriceHeader) to prevent full DOM tree re-renders on every price tick.
  * - Drawing Manager: Bridges native interaction onto the chart canvas.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
@@ -173,7 +173,7 @@ import {
 } from './timeRangePresets';
 import { useShallow } from 'zustand/shallow';
 import { calculateMarketSentiment } from '../../domain/marketSentiment';
-import { SUPPORTED_TIMEFRAMES, normalizeSymbol, normalizeTimeframeStrict } from '../../domain/candles/core/candles';
+import { CANDLE_HISTORY_TIMEFRAMES, normalizeSymbol, normalizeTimeframeStrict } from '../../domain/candles/core/candles';
 import { sanitizeCandlesForChart } from '../../domain/candles/normalization/chartAdapter';
 import {
   formatTradeVolume,
@@ -209,8 +209,8 @@ import {
 } from './ChartScreen.constants';
 import { useAreaChartHistoryExpansion } from './useAreaChartHistoryExpansion';
 
-// All 21 standard timeframes the user can pick (M = minutes, H = hours, D1 = day, W1 = week, MN = month).
-const timeframes = [...SUPPORTED_TIMEFRAMES];
+// Timeframes the user can pick (M = minutes, H = hours, D1 = day, W1 = week, MN = month).
+const timeframes = [...CANDLE_HISTORY_TIMEFRAMES];
 
 // Colors of the O / H / L / C values (open, high, low, close of the last candle) at the top left:
 // open and close use a neutral color (white in dark mode, near-black in light mode), high is green
@@ -1014,6 +1014,12 @@ export function ChartScreen() {
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<any>(null);
   const overlayMarkersRef = useRef<{ detach: () => void } | null>(null);
+  const tradeHistoryPrimitiveRef = useRef<{
+    series: any;
+    primitive: any;
+    requestUpdate: (() => void) | null;
+    payload: { markers: any[]; tradeHistorySegments: any[]; isDark: boolean };
+  } | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<any> | null>(null);
   const lastVolumePointRef = useRef<{ time: number; value: number } | null>(null);
   const lastCandleLengthRef = useRef(0);
@@ -1563,6 +1569,10 @@ export function ChartScreen() {
       drawingToolsRef.current = null;
       try { overlayMarkersRef.current?.detach(); } catch (e) { }
       overlayMarkersRef.current = null;
+      if (tradeHistoryPrimitiveRef.current?.series && tradeHistoryPrimitiveRef.current?.primitive) {
+        try { tradeHistoryPrimitiveRef.current.series.detachPrimitive(tradeHistoryPrimitiveRef.current.primitive); } catch (e) { }
+      }
+      tradeHistoryPrimitiveRef.current = null;
 
       // Remove the price series before removing the whole chart.
       if (seriesRef.current) {
@@ -1611,6 +1621,10 @@ export function ChartScreen() {
     if (seriesRef.current) {
       try { overlayMarkersRef.current?.detach(); } catch (e) { }
       overlayMarkersRef.current = null;
+      if (tradeHistoryPrimitiveRef.current?.series && tradeHistoryPrimitiveRef.current?.primitive) {
+        try { tradeHistoryPrimitiveRef.current.series.detachPrimitive(tradeHistoryPrimitiveRef.current.primitive); } catch (e) { }
+      }
+      tradeHistoryPrimitiveRef.current = null;
       try { chart.removeSeries(seriesRef.current); } catch (e) { }
       seriesRef.current = null;
     }
@@ -2213,7 +2227,7 @@ export function ChartScreen() {
       // Canonical candle-time markers cannot be attached safely to synthetic
       // Renko brick times, so keep price lines but omit those markers.
       return chartType === 'renko'
-        ? { ...nextPayload, markers: [] }
+        ? { ...nextPayload, markers: [], tradeHistorySegments: [] }
         : nextPayload;
     },
 
@@ -2281,18 +2295,186 @@ export function ChartScreen() {
       }
     });
 
-    // Add all markers in one go.
-    if (overlayPayload.markers.length > 0) {
+    // Separate trade-history execution arrows (drawn on canvas with pinpoint anchors & solid connectors)
+    // from library markers (patterns/alerts).
+    const isTradeArrow = (marker: any) =>
+      Boolean(
+        marker &&
+        typeof marker.id === 'string' &&
+        marker.id.startsWith('trade-history-') &&
+        (marker.shape === 'arrowUp' || marker.shape === 'arrowDown'),
+      );
+    const nativeMarkers = overlayPayload.markers.filter((marker) => !isTradeArrow(marker));
+    const tradeArrowMarkers = overlayPayload.markers.filter((marker) => isTradeArrow(marker));
+
+    // Attach/update canvas primitive for solid trade connectors + filled institutional execution arrows.
+    const activeSeries = seriesRef.current;
+    const activeChart = chartRef.current;
+    if (activeSeries && activeChart && typeof activeSeries.attachPrimitive === 'function') {
+      if (
+        tradeHistoryPrimitiveRef.current &&
+        tradeHistoryPrimitiveRef.current.series !== activeSeries
+      ) {
+        try {
+          tradeHistoryPrimitiveRef.current.series.detachPrimitive(
+            tradeHistoryPrimitiveRef.current.primitive,
+          );
+        } catch (e) { }
+        tradeHistoryPrimitiveRef.current = null;
+      }
+
+      if (!tradeHistoryPrimitiveRef.current) {
+        const holder = {
+          series: activeSeries,
+          primitive: null as any,
+          requestUpdate: null as (() => void) | null,
+          payload: {
+            markers: tradeArrowMarkers,
+            tradeHistorySegments: overlayPayload.tradeHistorySegments ?? [],
+            isDark,
+          },
+        };
+        const paneView = {
+          zOrder: () => 'top' as const,
+          renderer: () => ({
+            draw: (target: any) => {
+              if (!target || typeof target.useBitmapCoordinateSpace !== 'function') return;
+              const chartApi = chartRef.current;
+              const seriesApi = seriesRef.current;
+              if (!chartApi || !seriesApi) return;
+              const timeScale = chartApi.timeScale();
+              const { markers: drawArrows, tradeHistorySegments: drawSegments, isDark: darkBg } = holder.payload;
+              if (drawSegments.length === 0 && drawArrows.length === 0) return;
+
+              target.useBitmapCoordinateSpace((scope: any) => {
+                const ctx = scope?.context;
+                if (!ctx) return;
+                const hpr = scope.horizontalPixelRatio || 1;
+                const vpr = scope.verticalPixelRatio || 1;
+                const spacing = Number(timeScale.options()?.barSpacing) || 9;
+                const h = Math.max(10, Math.min(16, Math.round(spacing * 0.45 + 9)));
+                const w = Math.max(9, Math.round(h * 0.88));
+                const stroke = h >= 14 ? 1.4 : 1.15;
+                const halo = darkBg ? 'rgba(10, 12, 16, 0.58)' : 'rgba(255, 255, 255, 0.78)';
+
+                ctx.save();
+                try {
+                  ctx.setLineDash([]);
+                  for (const segment of drawSegments) {
+                    const fromX = timeScale.timeToCoordinate(segment.fromTime as any);
+                    const toX = timeScale.timeToCoordinate(segment.toTime as any);
+                    const fromY = seriesApi.priceToCoordinate(segment.fromPrice);
+                    const toY = seriesApi.priceToCoordinate(segment.toPrice);
+                    if (fromX == null || toX == null || fromY == null || toY == null) continue;
+                    const lw = Math.max(1, Math.min(4, Number(segment.lineWidth) || 1.5));
+                    const x1 = Math.round(fromX * hpr);
+                    const y1 = Math.round(fromY * vpr);
+                    const x2 = Math.round(toX * hpr);
+                    const y2 = Math.round(toY * vpr);
+                    ctx.beginPath();
+                    ctx.strokeStyle = halo;
+                    ctx.globalAlpha = 1;
+                    ctx.lineWidth = Math.max(2.6, (lw + 1.4) * vpr);
+                    ctx.lineCap = 'round';
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x2, y2);
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.strokeStyle = segment.color || '#2962FF';
+                    ctx.globalAlpha = 0.95;
+                    ctx.lineWidth = Math.max(1.25, lw * vpr);
+                    ctx.lineCap = 'round';
+                    ctx.moveTo(x1, y1);
+                    ctx.lineTo(x2, y2);
+                    ctx.stroke();
+                  }
+
+                  for (const marker of drawArrows) {
+                    const arrowX = timeScale.timeToCoordinate(marker.time as any);
+                    const arrowY = seriesApi.priceToCoordinate(marker.price);
+                    if (arrowX == null || arrowY == null) continue;
+                    const dir = marker.shape === 'arrowUp' ? 1 : -1;
+                    const color = marker.color || '#2962FF';
+                    const tipX = Math.round(arrowX * hpr);
+                    const tipY = Math.round(arrowY * vpr);
+                    const pinR = Math.max(2, Math.round(2.1 * hpr));
+                    const arrowTipY = tipY + dir * Math.max(2, Math.round(3.4 * vpr));
+                    const headY = arrowTipY + dir * Math.round(h * 0.54 * vpr);
+                    const baseY = arrowTipY + dir * Math.round(h * vpr);
+                    const halfW = Math.max(3, Math.round(w * 0.48 * hpr));
+                    const stemHalfW = Math.max(1.5, Math.round(w * 0.21 * hpr));
+
+                    ctx.beginPath();
+                    ctx.globalAlpha = 1;
+                    ctx.arc(tipX, tipY, pinR, 0, Math.PI * 2);
+                    ctx.fillStyle = color;
+                    ctx.strokeStyle = '#FFFFFF';
+                    ctx.lineWidth = Math.max(1.2, 1.15 * hpr);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.moveTo(tipX, arrowTipY);
+                    ctx.lineTo(tipX - halfW, headY);
+                    ctx.lineTo(tipX - stemHalfW, headY);
+                    ctx.lineTo(tipX - stemHalfW, baseY);
+                    ctx.lineTo(tipX + stemHalfW, baseY);
+                    ctx.lineTo(tipX + stemHalfW, headY);
+                    ctx.lineTo(tipX + halfW, headY);
+                    ctx.closePath();
+                    ctx.strokeStyle = '#FFFFFF';
+                    ctx.lineWidth = Math.max(1.6, stroke * 2 * hpr);
+                    ctx.lineJoin = 'round';
+                    ctx.miterLimit = 2;
+                    ctx.stroke();
+                    ctx.fillStyle = color;
+                    ctx.fill();
+                  }
+                } finally {
+                  ctx.restore();
+                }
+              });
+            },
+          }),
+        };
+        const primitive = {
+          attached: (param: any) => {
+            holder.requestUpdate = typeof param?.requestUpdate === 'function' ? param.requestUpdate : null;
+          },
+          detached: () => {
+            holder.requestUpdate = null;
+          },
+          updateAllViews: () => {},
+          paneViews: () => [paneView],
+        };
+        holder.primitive = primitive;
+        try {
+          activeSeries.attachPrimitive(primitive);
+          tradeHistoryPrimitiveRef.current = holder;
+        } catch (e) { }
+      } else {
+        tradeHistoryPrimitiveRef.current.payload = {
+          markers: tradeArrowMarkers,
+          tradeHistorySegments: overlayPayload.tradeHistorySegments ?? [],
+          isDark,
+        };
+      }
+      try { tradeHistoryPrimitiveRef.current?.requestUpdate?.(); } catch (e) { }
+    }
+
+    // Add non-trade-history markers (patterns/alerts) via LWC series markers.
+    if (nativeMarkers.length > 0) {
       try {
         overlayMarkersRef.current = createSeriesMarkers(
           seriesRef.current as any,
-          overlayPayload.markers as any,
+          nativeMarkers as any,
         ) as any;
       } catch (e) {
         console.error('[ChartOverlay] Error creating overlay markers:', e);
       }
     }
-  }, [overlayPayloadSignature, overlayRevision, overlaySyncRevision]);
+  }, [isDark, overlayPayloadSignature, overlayRevision, overlaySyncRevision]);
 
   const CHART_HEIGHT = chartLayout.height;
 

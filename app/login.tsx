@@ -47,7 +47,7 @@ import {
 } from 'react-native';
 
 // Import Ionicons vector icons for back arrows, user/lock icons, eye toggle, checkboxes, and status badges.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import safe-area inset hook and type so content stays clear of notches, status bars, and home indicators.
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
@@ -1239,10 +1239,8 @@ export function AccountLoginScreen() {
   const selectedBrokerServerUrl = brokerServerUrl || selectedBrokerOption?.serverUrl || '';
   const selectedBrokerLogoUrl = brokerLogoUrl || selectedBrokerOption?.logoUrl || '';
 
-  // Choose direct logo URL first, or fall back to Clearbit using the broker's verified services domain.
-  const selectedBrokerLogoUri = selectedBrokerLogoUrl || (
-    selectedBrokerOption?.domain ? `https://logo.clearbit.com/${selectedBrokerOption.domain}` : ''
-  );
+  // Use the verified broker logo URL directly (Clearbit Logo API was permanently sunset).
+  const selectedBrokerLogoUri = selectedBrokerLogoUrl || '';
 
   // Check whether the resolved logo image URL previously errored when loading.
   const selectedBrokerLogoFailed = selectedBrokerLogoUri ? Boolean(brokerLogoFailed[selectedBrokerLogoUri]) : false;

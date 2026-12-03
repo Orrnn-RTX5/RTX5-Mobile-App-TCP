@@ -70,7 +70,7 @@ function loadHomeView(): HomeView {
   // two tool descriptions and a builder for the text of old-style ("legacy") drawings.
   const modules: Record<string, unknown> = {
     '../../../ui/components/FastPressable': {},
-    '@expo/vector-icons': {},
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     react: {},
     'react-native': {},
     '../components/ChartToolbarIcons': {},

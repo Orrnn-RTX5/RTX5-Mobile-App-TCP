@@ -30,14 +30,13 @@
 // =============================================================================
 
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, Stack } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import ColorPicker, { HueSlider, Panel1, Preview, colorKit } from 'reanimated-color-picker';
 import { Screen } from '../../ui/components/Screen';
 import { useDeferredRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -45,7 +44,7 @@ import {
   safeRouterBack,
   scheduleBackNavigationAfterVisualFrame,
 } from '../../utils/navigation';
-import { SUPPORTED_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
+import { CANDLE_HISTORY_TIMEFRAMES } from '../../domain/candles/core/timeframeUtils';
 import { useLiveCandles } from '../../domain/candles/hooks/useLiveCandles';
 import { useLiveSymbolQuote } from '../../query/websocket';
 import { calculateQuoteSpreadPoints } from '../../utils/quoteSpread';
@@ -72,6 +71,19 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /** Keep the chrome instant; only mount the WebView preview after this settle. */
 const SCHEMA_COLORS_PREVIEW_DELAY_MS = 120;
+
+// Lazily load `reanimated-color-picker` (~587 KB) only when the user actually
+// opens the custom color editor modal, avoiding eager evaluation in the hosted
+// Chart Preferences / Schema & Colors shell.
+type ReanimatedColorPickerModule = typeof import('reanimated-color-picker');
+let cachedReanimatedColorPicker: ReanimatedColorPickerModule | null = null;
+function getReanimatedColorPicker(): ReanimatedColorPickerModule {
+  if (!cachedReanimatedColorPicker) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedReanimatedColorPicker = require('reanimated-color-picker') as ReanimatedColorPickerModule;
+  }
+  return cachedReanimatedColorPicker;
+}
 
 // Match the app dark palette for the chart preferences shell and cards.
 const SETTINGS_DARK_BACKGROUND = '#121212';
@@ -212,7 +224,7 @@ const ChartPropertiesTimeframePickerHost = React.memo(React.forwardRef<
     <ChartTimeframePickerOverlay
       controller={controller}
       activeTimeframe={activeTimeframe}
-      supportedTimeframes={SUPPORTED_TIMEFRAMES}
+      supportedTimeframes={CANDLE_HISTORY_TIMEFRAMES}
       accentColor={accentColor}
       isDark={isDark}
       textColor={textColor}
@@ -481,31 +493,31 @@ export function ChartPropertiesScreen({
 
   // Convert the current draft color into RGB, HSV, and HSL numeric breakdowns for the color editor cards.
   const colorRgb = useMemo(() => {
-    if (!isValidDraftColor) return { r: 0, g: 0, b: 0, a: 1 };
+    if (!colorEditorOpen || !isValidDraftColor) return { r: 0, g: 0, b: 0, a: 1 };
     try {
-      return colorKit.RGB(draftColor).object();
+      return getReanimatedColorPicker().colorKit.RGB(draftColor).object();
     } catch {
       return { r: 0, g: 0, b: 0, a: 1 };
     }
-  }, [draftColor, isValidDraftColor]);
+  }, [colorEditorOpen, draftColor, isValidDraftColor]);
 
   const colorHsv = useMemo(() => {
-    if (!isValidDraftColor) return { h: 0, s: 0, v: 0, a: 1 };
+    if (!colorEditorOpen || !isValidDraftColor) return { h: 0, s: 0, v: 0, a: 1 };
     try {
-      return colorKit.HSV(draftColor).object();
+      return getReanimatedColorPicker().colorKit.HSV(draftColor).object();
     } catch {
       return { h: 0, s: 0, v: 0, a: 1 };
     }
-  }, [draftColor, isValidDraftColor]);
+  }, [colorEditorOpen, draftColor, isValidDraftColor]);
 
   const colorHsl = useMemo(() => {
-    if (!isValidDraftColor) return { h: 0, s: 0, l: 0, a: 1 };
+    if (!colorEditorOpen || !isValidDraftColor) return { h: 0, s: 0, l: 0, a: 1 };
     try {
-      return colorKit.HSL(draftColor).object();
+      return getReanimatedColorPicker().colorKit.HSL(draftColor).object();
     } catch {
       return { h: 0, s: 0, l: 0, a: 1 };
     }
-  }, [draftColor, isValidDraftColor]);
+  }, [colorEditorOpen, draftColor, isValidDraftColor]);
 
   // Picks a safe hex value to feed into the native ColorPicker while the user is mid-typing a hex code.
   const pickerColorValue = useMemo(() => {
@@ -723,6 +735,12 @@ export function ChartPropertiesScreen({
     }
   };
 
+  const colorPickerModule = activeColorKey !== null ? getReanimatedColorPicker() : null;
+  const ColorPicker = colorPickerModule?.default;
+  const HueSlider = colorPickerModule?.HueSlider;
+  const Panel1 = colorPickerModule?.Panel1;
+  const Preview = colorPickerModule?.Preview;
+
   return (
     <Screen style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -831,6 +849,8 @@ export function ChartPropertiesScreen({
                 symbol={chartSymbol} timeframe={chartTimeframe} chartType={chartVisualType}
                 priceSource={priceSource} colors={resolvedChartColors} display={previewDisplay}
                 isDark={isDark} active={previewActive}
+                maxCandles={100}
+                commitIntervalMs={1000}
                 viewportCommand={previewViewportCommand}
                 onVisibleCandleCountChange={setVisibleCandleCount}
               />
@@ -1085,31 +1105,33 @@ export function ChartPropertiesScreen({
                 <Text style={styles.sheetTitle}>{t(COLOR_GROUPS.flatMap((g) => g.fields).find((item) => item.key === activeColorKey)?.label ?? 'Color')}</Text>
 
                 {/* Keep drag gestures on Reanimated's UI thread; commit to JS/Zustand only after release for smooth Android hue sliding. */}
-                <ColorPicker
-                  style={{ width: '100%' }}
-                  value={pickerColorValue}
-                  onChangeJS={(color) => handlePickerColorChange(color.hex.toUpperCase())}
-                  onCompleteJS={(color) => handlePickerColorComplete(color.hex.toUpperCase())}
-                >
-                  <View style={styles.colorPickerRow}>
-                    <Preview hideText disableOpacityTexture style={styles.previewPanel} />
-                    <Panel1 
-                      style={styles.panel1} 
+                {ColorPicker && HueSlider && Panel1 && Preview ? (
+                  <ColorPicker
+                    style={{ width: '100%' }}
+                    value={pickerColorValue}
+                    onChangeJS={(color) => handlePickerColorChange(color.hex.toUpperCase())}
+                    onCompleteJS={(color) => handlePickerColorComplete(color.hex.toUpperCase())}
+                  >
+                    <View style={styles.colorPickerRow}>
+                      <Preview hideText disableOpacityTexture style={styles.previewPanel} />
+                      <Panel1 
+                        style={styles.panel1} 
+                        thumbShape="circle" 
+                        thumbSize={24}
+                        thumbColor="transparent"
+                        thumbInnerStyle={{ borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: 'transparent' }} 
+                      />
+                    </View>
+                    <HueSlider 
+                      sliderThickness={12} 
+                      boundedThumb 
+                      style={styles.slider} 
                       thumbShape="circle" 
-                      thumbSize={24}
-                      thumbColor="transparent"
-                      thumbInnerStyle={{ borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: 'transparent' }} 
+                      thumbSize={24} 
+                      thumbInnerStyle={{ borderWidth: 2, borderColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 }} 
                     />
-                  </View>
-                  <HueSlider 
-                    sliderThickness={12} 
-                    boundedThumb 
-                    style={styles.slider} 
-                    thumbShape="circle" 
-                    thumbSize={24} 
-                    thumbInnerStyle={{ borderWidth: 2, borderColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 1, elevation: 1 }} 
-                  />
-                </ColorPicker>
+                  </ColorPicker>
+                ) : null}
 
                 <View style={styles.infoCard}>
                   <Text style={styles.infoLabel}>HEX</Text>

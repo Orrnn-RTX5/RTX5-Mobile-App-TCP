@@ -28,7 +28,7 @@
 // - Submission gate: A single-flight lock preventing accidental double-submits.
 // =============================================================================
 
-import { FontAwesome6, Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import NetInfo from '@react-native-community/netinfo';
 import { useNavigation, usePathname, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -352,7 +352,7 @@ export function BugReportScreen({ active = true, insetsTop, insetsBottom, onClos
             </FastPressable>
             <FastPressable disabled={submitting || picking} onPress={() => { releaseBugReportAttachment(file); updateDraft({ attachments: files.filter((_, i) => i !== index) }); }} style={styles.removeFile} accessibilityRole="button" accessibilityLabel={`${t('Remove')} ${file.name}`}><Ionicons name="close" size={20} color={styles.help.color} /></FastPressable>
           </View>)}
-          <FastPressable disabled={!options?.enabled || submitting || picking || files.length >= (options?.maxAttachments ?? 0)} onPress={() => void chooseFiles()} style={styles.attach} accessibilityRole="button"><FontAwesome6 name="cloud-arrow-up" solid size={22} color={styles.accent.color} /><Text style={styles.attachTitle}>{t('Upload files')}</Text></FastPressable>
+          <FastPressable disabled={!options?.enabled || submitting || picking || files.length >= (options?.maxAttachments ?? 0)} onPress={() => void chooseFiles()} style={styles.attach} accessibilityRole="button"><Ionicons name="cloud-upload-outline" size={22} color={styles.accent.color} /><Text style={styles.attachTitle}>{t('Upload files')}</Text></FastPressable>
           {picking ? <ActivityIndicator color={styles.accent.color} /> : null}
           {errors.attachments ? <Text style={styles.error}>{t(errors.attachments)}</Text> : null}
         </View>

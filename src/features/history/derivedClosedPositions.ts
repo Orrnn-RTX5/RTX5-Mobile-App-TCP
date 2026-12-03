@@ -60,8 +60,14 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
     return [];
   }
 
-  // Keep only the deals that closed (all or part of) a trade.
-  const entryOutDeals = deals.filter((deal) => deal.entry === 'entry_out');
+  // Exclude admin-canceled deals before deriving closed positions.
+  const activeDeals = deals.filter((deal) => deal.canceled !== true);
+
+  // Keep deals that closed (all or part of) a position, including close-by (`entry_out_by`) and netting `entry_inout` reversals.
+  const entryOutDeals = activeDeals.filter((deal) => {
+    const entry = String(deal.entry ?? '').trim().toLowerCase();
+    return entry === 'entry_out' || entry === 'entry_inout' || entry === 'entry_out_by' || entry === 'out_by';
+  });
 
   // The user has not closed anything yet: no closed rows.
   if (entryOutDeals.length === 0) {
@@ -79,7 +85,7 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
 
   // Keep only the opening deals for those symbols; other opening deals belong to trades that are
   // still open and are not needed here.
-  const entryInDeals = deals.filter(
+  const entryInDeals = activeDeals.filter(
     (deal) => deal.entry === 'entry_in' && closedSymbols.has(deal.symbol),
   );
 
@@ -178,6 +184,28 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
       ? deal.position_ticket
       : (open && hasUsablePositionTicket(open) ? open.position_ticket : deal.ticket);
 
+    // For netting `entry_inout` reversals, `volume_closed` is the closed portion of the prior
+    // position and `price_position` is the prior position's open price.
+    const closedVolume =
+      deal.entry === 'entry_inout' &&
+      typeof deal.volume_closed === 'number' &&
+      Number.isFinite(deal.volume_closed) &&
+      deal.volume_closed > 0
+        ? deal.volume_closed
+        : deal.volume;
+    const openPrice =
+      typeof deal.price_position === 'number' && Number.isFinite(deal.price_position) && deal.price_position > 0
+        ? deal.price_position
+        : (open?.price ?? 0);
+
+    // Include entry_in commission proportionally when the backend records entry commission
+    // on the opening deal (`ram_mt5_engine.go:4294-4297`) instead of duplicating it on close.
+    const openCommissionShare =
+      open && typeof open.commission === 'number' && Number.isFinite(open.commission) && open.commission !== 0
+        ? (open.volume > 0 ? open.commission * Math.min(1, closedVolume / open.volume) : open.commission)
+        : 0;
+    const combinedCommission = deal.commission + openCommissionShare;
+
     // Build the closed-trade row. Open price and open time come from the opening deal; close
     // price, profit, swap, commission and fee come from the closing deal. If there is no opening
     // deal, the open price is 0 and the open time is the close time.
@@ -189,12 +217,12 @@ export function deriveClosedPositionsFromDeals(deals: Deal[] | undefined | null)
       account_login: deal.account_login,
       symbol: deal.symbol,
       side,
-      volume: deal.volume,
-      price_open: open?.price ?? 0,
+      volume: closedVolume,
+      price_open: openPrice,
       price_close: deal.price,
       profit: deal.profit,
       swap: deal.swap,
-      commission: deal.commission,
+      commission: combinedCommission,
       fee: deal.fee,
 
       // An empty or space-only comment is stored as "no comment".
@@ -239,14 +267,16 @@ function normalizeTimestampToSeconds(value: unknown): number | null {
  * the two sources from leaking through as duplicate rows.
  */
 function closedPositionDedupKey(record: ClosedPosition): string {
+  const source = record as unknown as Record<string, unknown>;
   const ticket = record.ticket ?? '';
+  const closeDeal = source.close_deal ?? source.closeDeal ?? '';
   const rawCloseTime = record.time_close ?? record.time_update ?? '';
 
   // Use seconds when the time can be read; otherwise keep the raw value so the key is still
-  // unique.
+  // unique. Include close_deal when present so two same-second partial closes never collide.
   const closeTime = normalizeTimestampToSeconds(rawCloseTime) ?? rawCloseTime;
 
-  return `${ticket}|${closeTime}`;
+  return closeDeal ? `${ticket}|${closeTime}|${closeDeal}` : `${ticket}|${closeTime}`;
 }
 
 // Joins the server's closed-history rows with the rows rebuilt from deals, without duplicates.
@@ -271,38 +301,79 @@ export function mergeClosedPositionSources(
   // open price, and open time within one second).
   // Each history close can absorb at most one derived close, so two same-size
   // closes in the same second are not collapsed into one.
-  const historyPool = historyRecords.map((record) => {
+  type PoolEntry = {
+    index: number;
+    dedupKey: string;
+    execKey: string | undefined;
+    openKey: string | undefined;
+    consumed: boolean;
+  };
+
+  // Pre-index history rows into hash maps so merging 5,000+ server rows with
+  // 5,000+ derived rows runs in O(N + M) instead of O(N * M) linear scans,
+  // while preserving exact earliest-index 1-to-1 consumption priority.
+  const byDedupKey = new Map<string, PoolEntry[]>();
+  const byExecKey = new Map<string, PoolEntry[]>();
+  const byOpenKey = new Map<string, PoolEntry[]>();
+  const historyTicketKeys = new Set<string>();
+
+  const pushToBucket = (map: Map<string, PoolEntry[]>, key: string | undefined, entry: PoolEntry) => {
+    if (!key) return;
+    let bucket = map.get(key);
+    if (!bucket) {
+      bucket = [];
+      map.set(key, bucket);
+    }
+    bucket.push(entry);
+  };
+
+  for (let i = 0; i < historyRecords.length; i += 1) {
+    const record = historyRecords[i];
     const [execKey] = closedPositionExecutionKeys(record);
     const [openKey] = closedPositionOpeningKeys(record);
-
-    return {
-      dedupKey: closedPositionDedupKey(record),
+    const dedupKey = closedPositionDedupKey(record);
+    const entry: PoolEntry = {
+      index: i,
+      dedupKey,
       execKey,
       openKey,
       consumed: false,
     };
-  });
+    historyTicketKeys.add(dedupKey);
+    pushToBucket(byDedupKey, dedupKey, entry);
+    pushToBucket(byExecKey, execKey, entry);
+    pushToBucket(byOpenKey, openKey, entry);
+  }
 
-  // Fast set of all ticket keys from the server list.
-  const historyTicketKeys = new Set(historyPool.map((item) => item.dedupKey));
+  const findEarliestUnconsumed = (bucket: PoolEntry[] | undefined, currentBest: PoolEntry | null): PoolEntry | null => {
+    if (!bucket) return currentBest;
+    for (let i = 0; i < bucket.length; i += 1) {
+      const candidate = bucket[i];
+      if (!candidate.consumed) {
+        if (!currentBest || candidate.index < currentBest.index) {
+          return candidate;
+        }
+        return currentBest;
+      }
+    }
+    return currentBest;
+  };
 
   // The merged result, one row per key.
   const byKey = new Map<string, ClosedPosition>();
   for (const record of derivedRecords) {
-    // Work out every matching key for this rebuilt row.
     const dedupKey = closedPositionDedupKey(record);
-    const execKeys = new Set(closedPositionExecutionKeys(record));
-    const openKeys = new Set(closedPositionOpeningKeys(record));
+    const execKeys = closedPositionExecutionKeys(record);
+    const openKeys = closedPositionOpeningKeys(record);
 
-    // Look for a server row, not yet used, that matches by ticket, by close execution or by
-    // opening execution.
-    const matchedEntry = historyPool.find(
-      (item) =>
-        !item.consumed &&
-        (item.dedupKey === dedupKey ||
-          (item.execKey !== undefined && execKeys.has(item.execKey)) ||
-          (item.openKey !== undefined && openKeys.has(item.openKey))),
-    );
+    // Pick the earliest unconsumed server row matching by ticket, close execution, or opening execution.
+    let matchedEntry = findEarliestUnconsumed(byDedupKey.get(dedupKey), null);
+    for (let i = 0; i < execKeys.length; i += 1) {
+      matchedEntry = findEarliestUnconsumed(byExecKey.get(execKeys[i]), matchedEntry);
+    }
+    for (let i = 0; i < openKeys.length; i += 1) {
+      matchedEntry = findEarliestUnconsumed(byOpenKey.get(openKeys[i]), matchedEntry);
+    }
 
     // Mark that server row as used, so it cannot swallow a second rebuilt row (two equal closes in
     // the same second must stay two rows).
@@ -494,6 +565,7 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
   const tradingDeals = deals
     .filter((d) => {
       if (!d || typeof d !== 'object') return false;
+      if (d.canceled === true || d.cancelled === true) return false;
       const vol = readBackendNumber(d.volume ?? d.volume_lots ?? d.quantity);
       if (vol === undefined || vol <= 0) return false;
       const sym = String(d.symbol ?? '').trim();
@@ -630,11 +702,22 @@ export function collapseDealHistory(deals: readonly any[] | null | undefined): C
 
     // Add up every closing deal in the same way, for the average close price.
     for (const exit of group.exits) {
-      const vol = readBackendNumber(exit.volume ?? exit.volume_lots ?? exit.quantity) ?? 0;
+      const closedVol = readBackendNumber(exit.volume_closed ?? exit.volumeClosed);
+      const vol = (closedVol !== undefined && closedVol > 0
+        ? closedVol
+        : readBackendNumber(exit.volume ?? exit.volume_lots ?? exit.quantity)) ?? 0;
       const price = readBackendNumber(exit.price ?? exit.close_price ?? exit.closePrice) ?? 0;
       if (vol > 0 && price > 0) {
         exitVolSum += vol;
         exitWeightedPriceSum += price * vol;
+      }
+
+      if (entryVolSum === 0) {
+        const positionPrice = readBackendNumber(exit.price_position ?? exit.pricePosition);
+        if (positionPrice !== undefined && positionPrice > 0 && vol > 0) {
+          entryVolSum += vol;
+          entryWeightedPriceSum += positionPrice * vol;
+        }
       }
 
       profitSum += readBackendNumber(exit.profit) ?? 0;

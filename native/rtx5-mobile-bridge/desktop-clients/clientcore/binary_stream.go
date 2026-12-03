@@ -40,6 +40,21 @@ func (h *clientBinaryMarketHub) hasSubscribers() bool {
 	return n > 0
 }
 
+// hasMarketDataSubscribers reports whether at least one non-tradeOnly subscriber
+// is actively listening for binary tick/candle frames. Mobile connects with `?only=trade`,
+// so skipping wrapLocalBinaryFrame + broadcastPacket avoids per-tick Go heap churn.
+func (h *clientBinaryMarketHub) hasMarketDataSubscribers() bool {
+	h.mu.RLock()
+	for s := range h.subs {
+		if !s.tradeOnly && !s.closed.Load() {
+			h.mu.RUnlock()
+			return true
+		}
+	}
+	h.mu.RUnlock()
+	return false
+}
+
 func wrapLocalBinaryFrame(frameType uint8, payload []byte) []byte {
 	n := len(payload)
 	if n > 65535 {
@@ -75,13 +90,13 @@ func (h *clientBinaryMarketHub) handleControlFrame(frameType uint8, payload []by
 			}
 		}
 		h.framesRx.Add(1)
-		if h.hasSubscribers() {
+		if h.hasMarketDataSubscribers() {
 			h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryTickBatch, payload))
 		}
 
 	case rtx5tcp.FrameBinaryCandleBatch:
 		h.framesRx.Add(1)
-		if h.hasSubscribers() {
+		if h.hasMarketDataSubscribers() {
 			h.broadcastPacket(wrapLocalBinaryFrame(rtx5tcp.FrameBinaryCandleBatch, payload))
 		}
 

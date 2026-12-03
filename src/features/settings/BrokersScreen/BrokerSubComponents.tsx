@@ -11,7 +11,7 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import React, { useMemo } from 'react';
 import { Image, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useTheme } from '../../../ui/theme/useTheme';
 import { makeBrokersStyles } from './styles';
 import type { BrokerRecord } from './brokerData';
@@ -86,14 +86,10 @@ export function BrokerLogo({
     );
   }
 
+  // Clearbit Logo API was permanently sunset; avoid hanging dead external image requests on slow networks.
   return (
-    <View style={styles.logoImageWrap}>
-      <Image
-        source={{ uri: `https://logo.clearbit.com/${broker.domain}` }}
-        style={styles.logoImage}
-        resizeMode='contain'
-        onError={() => onError(broker.domain as string)}
-      />
+    <View style={styles.logoFallback}>
+      <Ionicons name='business-outline' size={20} color='#dbe9ff' />
     </View>
   );
 }

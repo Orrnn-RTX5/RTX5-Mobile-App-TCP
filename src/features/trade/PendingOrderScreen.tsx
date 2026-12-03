@@ -667,19 +667,19 @@ export function PendingOrderScreen() {
           })}
         </ScrollView>
 
-        {/* Spaced Volume, Slider & Account Telemetry Cards (type & volume are immutable on PUT /orders/pending/{ticket}) */}
+        {/* Spaced Volume, Slider & Account Telemetry Cards (type & volume are immutable on PUT /orders/pending/{ticket}). */}
         <View style={{ gap: 8 }}>
           <View style={[styles.volumeContainer, { backgroundColor: panelColor, borderColor: borderColor, minHeight: 46 }]}>
             <View style={[styles.volumeTopRow, { minHeight: 46 }]}>
               <View style={styles.volumeLeftSide}>
                 <Text style={[styles.volumeLabel, { color: textMuted }]}>Volume</Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor }]}>
+                  <View style={[styles.volumeStepperCapsule, { backgroundColor: softColor, borderColor: borderColor, opacity: 0.7 }]}>
                     <FastPressable
                       disabled={true}
                       accessibilityState={{ disabled: true }}
                       accessibilityLabel="Decrease Volume"
-                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor, opacity: 0.4 }]}
+                      style={[styles.volumeStepBtn, { borderRightWidth: 1, borderRightColor: borderColor, opacity: 0.45 }]}
                     >
                       <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>−</Text>
                     </FastPressable>
@@ -692,7 +692,7 @@ export function PendingOrderScreen() {
                       disabled={true}
                       accessibilityState={{ disabled: true }}
                       accessibilityLabel="Increase Volume"
-                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor, opacity: 0.4 }]}
+                      style={[styles.volumeStepBtn, { borderLeftWidth: 1, borderLeftColor: borderColor, opacity: 0.45 }]}
                     >
                       <Text style={{ color: textSub, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 }}>+</Text>
                     </FastPressable>
@@ -717,7 +717,7 @@ export function PendingOrderScreen() {
             </View>
           </View>
 
-          {/* Read-only volume progress bar while editing an existing pending order. */}
+          {/* Read-only volume progress bar on existing pending orders (broker forbids changing volume after placement). */}
           <View
             style={{
               height: 36,

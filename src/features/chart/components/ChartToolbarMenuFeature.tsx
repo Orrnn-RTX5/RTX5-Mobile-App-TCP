@@ -12,7 +12,7 @@
 
 // Imports: the fast button, icons, the shared bottom sheet and the layers icon.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ActionSheet } from '../../../ui/components/ActionSheet';

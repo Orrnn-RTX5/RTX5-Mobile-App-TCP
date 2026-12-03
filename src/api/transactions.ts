@@ -212,7 +212,7 @@ export async function getTransactions(request: TransactionsRequest): Promise<Tra
 /**
  * Canonical balance ledger operation types used when aggregating deposits, withdrawals, and credits in the History UI.
  */
-export type BalanceLedgerOperationType = 'deposit' | 'withdrawal' | 'credit';
+export type BalanceLedgerOperationType = 'deposit' | 'withdrawal' | 'credit' | 'correction';
 
 /**
  * Normalized balance ledger entry used by History summary cards and equity/balance analytics.
@@ -251,6 +251,7 @@ const VALID_BALANCE_OPERATION_TYPES = new Set<BalanceLedgerOperationType>([
   'deposit',
   'withdrawal',
   'credit',
+  'correction',
 ]);
 
 // Convert Unix seconds, Unix milliseconds, or ISO date strings into Unix milliseconds.

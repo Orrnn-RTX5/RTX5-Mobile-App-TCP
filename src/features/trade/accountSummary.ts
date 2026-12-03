@@ -43,6 +43,7 @@ import {
 import {
   readBackendPositionMargin,
   resolveTradeProfit,
+  sumLivePositionEquityPnl,
   sumLivePositionMargin,
   sumLivePositionPnl,
 } from './livePositionMetrics.ts';
@@ -141,7 +142,7 @@ export function buildTradeAccountSummary(
 
   return {
     balance: pickAccountMetric(liveAccount, 'balance', liveAccount.balance, tradingAccount?.balance),
-    credit: toFiniteNumber(tradingAccount?.credit) ?? 0,
+    credit: toFiniteNumber(liveAccount.credit) ?? toFiniteNumber(tradingAccount?.credit) ?? 0,
     floating: pickAccountMetric(liveAccount, 'floating', liveAccount.floating, tradingAccount?.floating),
     equity: pickAccountMetric(liveAccount, 'equity', liveAccount.equity, tradingAccount?.equity),
     margin: pickAccountMetric(liveAccount, 'margin', liveAccount.margin, tradingAccount?.margin),
@@ -170,6 +171,26 @@ export function resolveTradeFloatingPnl(
   }
 
   return sumLivePositionPnl(positions, quotesBySymbol);
+}
+
+// Returns equity-basis floating P/L (`profit + swap`, excluding entry commission
+// already debited from settled `balance` on open) matching backend `CalcEquity`.
+export function resolveTradeEquityFloatingPnl(
+  summaryFloating: number,
+  positions: PositionItem[],
+  hydratedLogin: string | null,
+  activeLogin: number | string | null | undefined,
+  quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
+): number {
+  if (activeLogin === null || activeLogin === undefined) {
+    return summaryFloating;
+  }
+
+  if (hydratedLogin !== String(activeLogin)) {
+    return summaryFloating;
+  }
+
+  return sumLivePositionEquityPnl(positions, quotesBySymbol);
 }
 
 // Determines total used margin: prefers positive summary margin, then fallback
@@ -221,6 +242,7 @@ export function resolveRenderableTradeAccountSummary(
   summary: TradeAccountSummary,
   floating: number,
   resolvedMargin = summary.margin,
+  equityFloating = floating,
 ): TradeAccountSummary {
   if (!Number.isFinite(floating)) {
     return summary;
@@ -231,14 +253,15 @@ export function resolveRenderableTradeAccountSummary(
       ? resolvedMargin
       : summary.margin;
 
-  // Balance is settled cash. Equity/free margin move live because
-  // they include current floating P/L while positions are still open.
+  // Balance is settled cash (entry commissions already debited at open).
+  // Equity = Balance + Credit + equityFloating (`profit + swap`), matching backend `CalcEquity`.
+  const effectiveEquityFloating = Number.isFinite(equityFloating) ? equityFloating : floating;
   const floatingChanged = Math.abs(floating - summary.floating) > Number.EPSILON;
   const marginChanged =
     Number.isFinite(margin) &&
     (!Number.isFinite(summary.margin) || Math.abs(margin - summary.margin) >= 0.005);
 
-  const equity = summary.balance + summary.credit + floating;
+  const equity = summary.balance + summary.credit + effectiveEquityFloating;
   const freeMargin = equity - margin;
 
   // Margin Level comes from the backend; quote/position estimates must not

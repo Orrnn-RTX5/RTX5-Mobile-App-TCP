@@ -32,6 +32,14 @@ export function ReanimatedShakeMotionSensor({ generation, onSample }: Props) {
     (sample, previous) => {
       // Ignore the hook's initial zero value before the first hardware event.
       if (previous === null) return;
+      // Filter stationary noise directly on the UI worklet thread so an idle phone
+      // produces 0 UI->JS bridge crossings instead of 20Hz continuous wakeups.
+      // Threshold 0.20 (squared magnitude ~0.45 in either g or m/s^2) sits far below
+      // the 1.2g shake impulse threshold while suppressing desk/hand micro-jitter.
+      const dx = sample.x - previous.x;
+      const dy = sample.y - previous.y;
+      const dz = sample.z - previous.z;
+      if (dx * dx + dy * dy + dz * dz < 0.2) return;
       runOnJS(onSample)(generation, sample.x, sample.y, sample.z, sample.timeMs);
     },
     [generation, onSample, sensor],

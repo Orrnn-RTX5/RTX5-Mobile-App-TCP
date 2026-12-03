@@ -34,6 +34,12 @@ import { normalizeTradeSide } from '../../domain/tradeSide';
 
 // Builds the normal app error from an HTTP status and an error body.
 import { createTradingApiError } from '../tradingErrors';
+import { captureActiveBrokerSessionProvenance } from '../../state/activeBrokerSession';
+
+// Remember broker API bases where `GET /orders/history/{login}` returned 404/405
+// (`broker-backend-v2-tcp-new` exposes `/account/orders` and `/orders/{login}` instead)
+// so 10-second History polls never emit a guaranteed 404 on every single poll.
+const orderHistoryUnsupportedBases = new Set<string>();
 
 // One page of the account-orders endpoint has 1000 rows.
 /** Contract 6.4: /account/orders pages with limit=1000&offset=N. */
@@ -153,43 +159,55 @@ export async function fetchPendingOrderHistory(
     throw new Error('Order-history dates must be Unix seconds in ascending order.');
   }
 
-  // WAY 1: ask the main history endpoint.
+  const activeApiBase = captureActiveBrokerSessionProvenance()?.apiBase ?? '';
+  const skipLegacyHistoryProbe = Boolean(activeApiBase && orderHistoryUnsupportedBases.has(activeApiBase));
+
+  const fetchViaAccountOrdersFallback = async (): Promise<LoginOrder[] | null> => {
+    try {
+      // WAY 2: read all pages of the account-orders endpoint (`/api/v2/account/orders`)...
+      const accountOrders = await fetchAllAccountOrders();
+
+      // ...and keep only the rows of this account (a row without an account number is kept too).
+      return accountOrders.filter(
+        (order) => order.account_login == null || Number(order.account_login) === login,
+      );
+    } catch {
+      // WAY 2 failed. WAY 3: ask `/orders/{login}?limit=1000` (includes RAM overlay on gateway).
+      const fallbackResp = await apiClient(`/orders/${login}?limit=1000`);
+
+      if (fallbackResp.ok) {
+        const fallbackJson = await fallbackResp.json().catch(() => []);
+        const fallbackRows = Array.isArray(fallbackJson)
+          ? fallbackJson
+          : Array.isArray(fallbackJson?.data)
+            ? fallbackJson.data
+            : [];
+        return fallbackRows.map((row: UnknownRecord) =>
+          normalizeOrderHistoryRow({ ...row, account_login: login }),
+        );
+      }
+      return null;
+    }
+  };
+
+  if (skipLegacyHistoryProbe) {
+    const fallbackOrders = await fetchViaAccountOrdersFallback();
+    if (fallbackOrders !== null) return fallbackOrders;
+  }
+
+  // WAY 1: ask the main history endpoint (skipped on subsequent polls once 404/405 is observed).
   const response = await apiClient(`/orders/history/${login}?from=${from}&to=${to}`);
 
   // The request failed...
   if (!response.ok) {
-    // ...because the endpoint is not supported. Then try the other ways:
+    // ...because the endpoint is not supported. Remember for this broker base and use fallback:
     if (isOrderHistoryFallbackStatus(response.status)) {
-      try {
-        // WAY 2: read all pages of the account-orders endpoint...
-        const accountOrders = await fetchAllAccountOrders();
-
-        // ...and keep only the rows of this account (a row without an account number is kept too).
-        return accountOrders.filter(
-          (order) => order.account_login == null || Number(order.account_login) === login,
-        );
-      } catch {
-        // WAY 2 failed. WAY 3: ask the old endpoint (at most 500 rows).
-        const fallbackResp = await apiClient(`/orders/${login}?limit=500`);
-
-        // It worked:
-        if (fallbackResp.ok) {
-          // read the body (an empty list when it is not valid JSON)...
-          const fallbackJson = await fallbackResp.json().catch(() => []);
-
-          // ...accept a plain list or a list inside "data"...
-          const fallbackRows = Array.isArray(fallbackJson)
-            ? fallbackJson
-            : Array.isArray(fallbackJson?.data)
-              ? fallbackJson.data
-              : [];
-
-          // ...and normalize every row. Each row gets this account number.
-          return fallbackRows.map((row: UnknownRecord) =>
-            normalizeOrderHistoryRow({ ...row, account_login: login }),
-          );
-        }
+      if (activeApiBase) {
+        if (orderHistoryUnsupportedBases.size >= 16) orderHistoryUnsupportedBases.clear();
+        orderHistoryUnsupportedBases.add(activeApiBase);
       }
+      const fallbackOrders = await fetchViaAccountOrdersFallback();
+      if (fallbackOrders !== null) return fallbackOrders;
     }
 
     // Every way failed, or the error was a real error: throw the server error.

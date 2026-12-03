@@ -54,7 +54,7 @@ import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import React from 'react';
 
 // Ionicons = the icon set (arrows, plus and so on).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // useIsFocused = tells if this screen is the one the user is looking at now.
 import { useIsFocused } from '@react-navigation/native';
@@ -193,6 +193,9 @@ import {
   // picks the floating profit/loss,
   resolveRenderableTradeAccountSummary,
 
+  // picks equity-basis floating P/L (excludes already-debited entry commission),
+  resolveTradeEquityFloatingPnl,
+
   // makes the final numbers ready to show.
   resolveTradeFloatingPnl,
 } from '../trade/accountSummary';
@@ -206,6 +209,7 @@ import { translateAccountCardName } from '../../i18n/translations';
 // useDeferredActiveFlag = a true/false flag that turns on after a short wait.
 import { useDeferredActiveFlag } from '../../hooks/useDeferredActiveFlag';
 import { useAppForeground } from '../../hooks/useAppForeground';
+import { isActiveSessionInvestorReadOnly, useInvestorReadOnlySession } from '../../hooks/useInvestorReadOnlySession';
 
 // runImmediateAction = runs a tap action at once and measures how fast it was.
 import { runImmediateAction } from '../../utils/actionLatency';
@@ -628,15 +632,26 @@ const buildBrokerLogoIndex = (brokerServers?: readonly BrokerServer[]): BrokerLo
       // clean it,
       const normalizedServerUrl = normalizeBrokerServerUrl(candidate);
 
+      // Skip shared loopback bridge URLs (`127.0.0.1` / `localhost`) so multiple brokers
+      // routed through the local Binary TCP bridge never collide onto the first broker's logo.
+      const isLoopbackUrl = (url: string): boolean => {
+        try {
+          const host = new URL(url).hostname.toLowerCase();
+          return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+        } catch {
+          return /(^|\/\/)(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url);
+        }
+      };
+
       // and store the logo under the cleaned address (the first one wins).
-      if (normalizedServerUrl && !byServerUrl.has(normalizedServerUrl)) {
+      if (normalizedServerUrl && !isLoopbackUrl(normalizedServerUrl) && !byServerUrl.has(normalizedServerUrl)) {
         byServerUrl.set(normalizedServerUrl, logoUrl);
       }
 
       // Also store it under the server's main (root) address.
       // Index both service root and REST base so saved accounts match either form.
       const serviceRoot = toBrokerServiceRoot(normalizedServerUrl || candidate);
-      if (serviceRoot && !byServerUrl.has(serviceRoot)) {
+      if (serviceRoot && !isLoopbackUrl(serviceRoot) && !byServerUrl.has(serviceRoot)) {
         byServerUrl.set(serviceRoot, logoUrl);
       }
     }
@@ -2187,8 +2202,13 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     );
   };
 
+  const isInvestorReadOnly = useInvestorReadOnlySession();
+
   // openPasswordSheet: opens the change-password sheet for the master or the investor password.
   const openPasswordSheet = React.useCallback((type: 'master' | 'investor') => {
+    if (isActiveSessionInvestorReadOnly()) {
+      return;
+    }
     setPasswordType(type);
     setPasswordSheetVisible(true);
   }, []);
@@ -2309,15 +2329,19 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     runActionAfterClose: false,
 
     // a key that tells when the look of the menu changed,
-    visualKey: `accounts.options|${t('Change master password')}|${t('Delete account')}`,
+    visualKey: `accounts.options|${isInvestorReadOnly ? 'investor' : 'master'}|${t('Change master password')}|${t('Delete account')}`,
 
-    // and the four buttons:
+    // and the available menu actions (investor read-only sessions cannot rotate account passwords):
     actions: [
-      // change the master password,
-      { label: t('Change master password'), onPress: () => openPasswordSheet('master') },
+      ...(!isInvestorReadOnly
+        ? [
+            // change the master password,
+            { label: t('Change master password'), onPress: () => openPasswordSheet('master') },
 
-      // change the investor (read-only) password,
-      { label: t('Change investor password'), onPress: () => openPasswordSheet('investor') },
+            // change the investor (read-only) password,
+            { label: t('Change investor password'), onPress: () => openPasswordSheet('investor') },
+          ]
+        : []),
 
       // clear the saved password,
       { label: t('Clear saved password'), onPress: () => { void handleClearSavedPassword(); } },
@@ -2325,7 +2349,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
       // delete the current account (red).
       { label: t('Delete account'), danger: true, onPress: () => setDeleteTarget({ type: 'current' }) },
     ],
-  }), [handleClearSavedPassword, openPasswordSheet, showAccountsActionSheet, t]);
+  }), [handleClearSavedPassword, isInvestorReadOnly, openPasswordSheet, showAccountsActionSheet, t]);
 
   // A function that prepares a menu in the background.
   const preloadAccountsActionSheet = useUIState((s) => s.preloadScopedActionSheet);
@@ -2486,6 +2510,7 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
     activeEnvironmentBadge.borderColor,
     activeEnvironmentBadge.color,
     activeRibbonLabel,
+    appForeground,
     brokerLogoFailed,
     displayBrokerName,
     displayCurrency,
@@ -3029,8 +3054,15 @@ const ActiveAccountLiveMetrics = React.memo(function ActiveAccountLiveMetrics({
       resolvedAccountLogin,
       liveQuotes,
     );
+    const equityFloating = resolveTradeEquityFloatingPnl(
+      summary.floating,
+      livePositions,
+      liveHydratedLogin,
+      resolvedAccountLogin,
+      liveQuotes,
+    );
 
-    return resolveRenderableTradeAccountSummary(summary, floating);
+    return resolveRenderableTradeAccountSummary(summary, floating, summary.margin, equityFloating);
   }, [liveLogin, liveBalance, liveEquity, liveMargin, liveMarginFree, liveMarginLevel, liveFloating, liveMetricFlags, liveTradingAccount, livePositions, liveHydratedLogin, resolvedAccountLogin, liveQuotes]);
 
   const displayBalance = liveMetricFlags.balance && liveMatchesActiveAccount ? fmt.price(liveBalance) : activeAccount ? fmt.price(activeAccount.balance) : '---';

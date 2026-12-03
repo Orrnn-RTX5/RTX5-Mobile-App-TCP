@@ -58,6 +58,9 @@ type JournalState = {
   pruneExpiredEntries: (nowMs?: number) => void;
 };
 
+// Cap persisted manual journal notes so AsyncStorage never grows unbounded over months of trading.
+const MAX_MANUAL_JOURNAL_ENTRIES = 300;
+
 // Persisted Zustand store for manual trading journal entries.
 export const useJournalState = create<JournalState>()(
   persist(
@@ -65,9 +68,11 @@ export const useJournalState = create<JournalState>()(
       // Start with an empty list before AsyncStorage rehydration.
       manualEntries: [],
 
-      // Prepend `entry` so the newest manual note appears first.
+      // Prepend `entry` so the newest manual note appears first (bounded to 300 entries).
       addEntry: (entry) =>
-        set((state) => ({ manualEntries: [entry, ...state.manualEntries] })),
+        set((state) => ({
+          manualEntries: [entry, ...state.manualEntries].slice(0, MAX_MANUAL_JOURNAL_ENTRIES),
+        })),
 
       // Filter out the entry matching `id`.
       removeEntry: (id) =>

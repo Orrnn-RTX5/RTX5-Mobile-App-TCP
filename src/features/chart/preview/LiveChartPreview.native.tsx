@@ -100,6 +100,7 @@ import {
   resolveAreaChartDirection,
 } from '../areaChartDirection';
 import { LIGHTWEIGHT_CHARTS_JS } from '../rendering/lightweightChartsBundle';
+import { compactWebViewHtml } from '../rendering/compactWebViewHtml';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import {
   useActiveBrokerCredentialScopeKey,
@@ -162,7 +163,12 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
 // string in RAM before a split chart or settings preview is ever opened.
 let cachedPreviewHtml: string | null = null;
 let cachedLightweightPreviewHtml: string | null = null;
-registerMemoryPressureListener(() => {
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning') {
+    cachedPreviewHtml = null;
+    cachedLightweightPreviewHtml = null;
+    return;
+  }
   cachedPreviewHtml = null;
   cachedLightweightPreviewHtml = null;
 });
@@ -375,15 +381,15 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
         return { showTickVolumes: showTick, showRealVolumes: showReal };
       }
 
-      function buildVolumeDatum(item) {
-        var volConfig = getPreviewVolumeConfig();
+      function buildVolumeDatum(item, cachedVolConfig, cachedPresentation) {
+        var volConfig = cachedVolConfig || getPreviewVolumeConfig();
         var rawValue = window.RTX5VolumeUtils && typeof window.RTX5VolumeUtils.getDisplayVolume === 'function'
           ? window.RTX5VolumeUtils.getDisplayVolume(item, volConfig)
           : Math.max(Number(item && item.volume ? item.volume : 0), 0);
         if (!isFinite(rawValue) || rawValue <= 0) {
           return { time: item.time };
         }
-        var presentation = resolvePreviewVolumePresentation();
+        var presentation = cachedPresentation || resolvePreviewVolumePresentation();
         var open = typeof item.open === 'number' && isFinite(item.open) ? item.open : item.close;
         var close = typeof item.close === 'number' && isFinite(item.close) ? item.close : item.value;
         return {
@@ -429,6 +435,7 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
       function setVolumeSeriesData(data) {
         if (!volumeSeries) return;
         var source = Array.isArray(data) ? data : [];
+        var volConfig = getPreviewVolumeConfig();
         var presentation = resolvePreviewVolumePresentation();
         try {
           volumeSeries.applyOptions({
@@ -438,9 +445,10 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
             color: presentation.upColor,
           });
         } catch (_volOptErr) {}
-        var volData = source.map(function(item) {
-          return buildVolumeDatum(item);
-        });
+        var volData = new Array(source.length);
+        for (var i = 0; i < source.length; i += 1) {
+          volData[i] = buildVolumeDatum(source[i], volConfig, presentation);
+        }
         volumeSeries.setData(volData);
         syncLastVolumePoint(volData.length > 0 ? volData[volData.length - 1] : null);
       }
@@ -1238,7 +1246,7 @@ function getPreviewHtml(): string {
   if (cachedPreviewHtml !== null) {
     return cachedPreviewHtml;
   }
-  cachedPreviewHtml = buildPreviewHtml(true);
+  cachedPreviewHtml = compactWebViewHtml(buildPreviewHtml(true));
   return cachedPreviewHtml;
 }
 
@@ -1246,7 +1254,7 @@ function getLightweightPreviewHtml(): string {
   if (cachedLightweightPreviewHtml !== null) {
     return cachedLightweightPreviewHtml;
   }
-  cachedLightweightPreviewHtml = buildPreviewHtml(false);
+  cachedLightweightPreviewHtml = compactWebViewHtml(buildPreviewHtml(false));
   return cachedLightweightPreviewHtml;
 }
 
@@ -1584,6 +1592,7 @@ export default function LiveChartPreviewNative({
       pinch: true,
       axisPressedMouseMove: { time: true, price: false },
     } : undefined,
+    trackingMode: fullChartParity ? { exitMode: 0 } : undefined,
     leftPriceScale: fullChartParity ? {
       visible: false,
     } : undefined,
@@ -2135,8 +2144,19 @@ export default function LiveChartPreviewNative({
   // line) and send it with the countdown settings. Runs on every new bid / ask, throttled on iOS
   // so high-frequency live ticks do not saturate WKWebView XPC IPC.
   useEffect(() => {
-    // The page is not ready yet or the app is backgrounded: wait.
-    if (!runtimeActive || !webViewReady || !webViewRef.current) return;
+    if (!webViewReady || !webViewRef.current) return;
+
+    // When hidden while app is foregrounded, explicitly stop the WebView's 1Hz
+    // countdown timer so backgrounded/hidden previews do not tick forever.
+    // (Skip injecting during true background so iOS WKWebView XPC is not woken.)
+    if (!runtimeActive) {
+      if (appForeground) {
+        webViewRef.current.injectJavaScript(
+          'window.setPreviewCandleCountdown && window.setPreviewCandleCountdown(null, false); true;',
+        );
+      }
+      return;
+    }
 
     const flushPriceLinesScript = () => {
       if (!runtimeActiveRef.current || !webViewRef.current) return;
@@ -2376,8 +2396,14 @@ export default function LiveChartPreviewNative({
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
 
-        // Avoid stale WebView cache; iOS also uses nonPersistentDataStore via IOS_ONLY_PREVIEW_WEBVIEW_PROPS.
+        // Avoid stale WebView cache and 15-45 MB Android Chromium disk bloat (all HTML is local inline);
+        // iOS also uses nonPersistentDataStore via IOS_ONLY_PREVIEW_WEBVIEW_PROPS.
         cacheEnabled={false}
+        cacheMode={Platform.OS === 'android' ? 'LOAD_NO_CACHE' : undefined}
+        domStorageEnabled={false}
+        thirdPartyCookiesEnabled={false}
+        sharedCookiesEnabled={false}
+        saveFormDataDisabled={true}
         androidLayerType="hardware"
         textZoom={Platform.OS === 'android' ? 100 : undefined}
       />

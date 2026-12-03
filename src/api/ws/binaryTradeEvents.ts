@@ -287,6 +287,8 @@ const channelPrefixForEventKind = (eventKind: number): string => {
       return 'deals';
     case 6:
       return 'state';
+    case 7:
+      return 'dealing';
     default:
       return 'positions';
   }
@@ -362,6 +364,7 @@ export interface BinaryTradeEventStreamTarget {
  */
 export class BinaryTradeEventSubscriber {
   private abortController: AbortController | null = null;
+  private accountSubControllers = new Set<AbortController>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private running = false;
@@ -439,6 +442,15 @@ export class BinaryTradeEventSubscriber {
       this.abortController = null;
     }
 
+    for (const subController of Array.from(this.accountSubControllers)) {
+      try {
+        subController.abort();
+      } catch {
+        // Ignore abort cleanup errors.
+      }
+    }
+    this.accountSubControllers.clear();
+
     if (unbindAccount && previousOrigin && !this.accountSubUnsupported && typeof fetch === 'function') {
       void this.postAccountSub(previousOrigin, 0, '');
     }
@@ -476,6 +488,9 @@ export class BinaryTradeEventSubscriber {
     }
 
     const timeoutController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (timeoutController) {
+      this.accountSubControllers.add(timeoutController);
+    }
     const timeoutId = timeoutController
       ? setTimeout(() => {
         try {
@@ -503,6 +518,9 @@ export class BinaryTradeEventSubscriber {
     } catch {
       // Best-effort acceleration; /ws/v2 remains active in parallel.
     } finally {
+      if (timeoutController) {
+        this.accountSubControllers.delete(timeoutController);
+      }
       if (timeoutId !== null) {
         clearTimeout(timeoutId);
       }
@@ -550,10 +568,11 @@ export class BinaryTradeEventSubscriber {
         throw new Error(resp.ok ? 'Binary stream body unavailable' : `HTTP ${resp.status}`);
       }
 
+      const wasReconnect = this.reconnectAttempts > 0;
       this.reconnectAttempts = 0;
 
-      // Re-bind account on fresh stream connection so Go bridge replays/binds immediately.
-      if (this.target && this.generation === runGen) {
+      // Only re-bind account on reconnect (`start()` already posted the initial 0x3B binding).
+      if (wasReconnect && this.target && this.generation === runGen) {
         const loginNum = Number(String(this.target.accountLogin ?? '').trim());
         if (Number.isSafeInteger(loginNum) && loginNum > 0 && this.target.accessToken) {
           void this.postAccountSub(origin, loginNum, this.target.accessToken);

@@ -248,15 +248,17 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(source, /if \(!animatedVisibleRef\.current\) return false;\s*handleClose\(\);/);
   assert.match(source, /handleClose\(\);\s*return true;/);
   assert.match(source, /pointerEvents="box-none"[\s\S]*style=\{\[[\s\S]*ds\.overlay/);
-  const overlaySurfaceStart = source.indexOf('{/* Overlay */}');
+  const overlayCommentStart = source.indexOf('{/* Overlay');
+  const overlaySurfaceStart = source.indexOf('<Animated.View', overlayCommentStart);
   const drawerSurfaceStart = source.indexOf('{/* Drawer */}', overlaySurfaceStart);
   const drawerSurfaceEnd = source.indexOf('{/*', drawerSurfaceStart + '{/* Drawer */}'.length);
+  assert.notEqual(overlayCommentStart, -1);
   assert.notEqual(overlaySurfaceStart, -1);
   assert.notEqual(drawerSurfaceStart, -1);
   assert.notEqual(drawerSurfaceEnd, -1);
   const overlaySurfaceSource = source.slice(overlaySurfaceStart, drawerSurfaceStart);
   const drawerSurfaceSource = source.slice(drawerSurfaceStart, drawerSurfaceEnd);
-  assert.match(overlaySurfaceSource, /renderToHardwareTextureAndroid/);
+  assert.doesNotMatch(overlaySurfaceSource, /renderToHardwareTextureAndroid/);
   assert.match(overlaySurfaceSource, /needsOffscreenAlphaCompositing/);
   assert.doesNotMatch(
     drawerSurfaceSource,

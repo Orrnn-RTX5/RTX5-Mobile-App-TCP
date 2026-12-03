@@ -9,7 +9,7 @@
 // and `buildGuideSummary` for counting sections and tips.
 // =============================================================================
 
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 
 // Data shapes for each manual chapter card and the top overview statistics strip.
 export type GuideManualSection = {

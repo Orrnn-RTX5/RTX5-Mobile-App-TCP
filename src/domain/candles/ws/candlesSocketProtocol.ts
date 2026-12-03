@@ -127,8 +127,9 @@ const CANDLE_WS_TIMEFRAME_BY_CANONICAL: Partial<Record<Timeframe, string>> = Obj
   D1: '1d',
   W1: '1w',
 
-  // One month. Note the CAPITAL M: a small m would mean one minute.
-  MN: '1M',
+  // One month. Gateway `candle_history_snapshot.go:109` explicitly rejects `'1M'`
+  // as ambiguous between 1 minute and 1 month; `'MN'` is the accepted canonical token.
+  MN: 'MN',
 });
 
 // Gives the server spelling of a timeframe, or null when there is none.

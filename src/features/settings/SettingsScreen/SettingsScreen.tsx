@@ -43,7 +43,8 @@
 // ---- A. IMPORTS ------------------------------------------------------------
 
 // Ionicons and MaterialIcons provide vector glyphs (including the candlestick Charts icon).
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 
 // useIsFocused tells us whether the Settings screen is currently visible to the user.
 import { useIsFocused } from '@react-navigation/native';

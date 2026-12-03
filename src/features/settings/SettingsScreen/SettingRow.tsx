@@ -11,7 +11,7 @@
 
 import React from 'react';
 import { Platform, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import type { ThemeColors } from '../../../ui/theme/glass';
 import type { SettingsStyles } from './styles';

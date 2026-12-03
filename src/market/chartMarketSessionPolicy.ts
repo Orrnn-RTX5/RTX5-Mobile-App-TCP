@@ -78,10 +78,11 @@ export const resolveChartMarketSessionPolicy = (
   // Extract a valid positive `session_close` timestamp if present.
   const sessionClose = finiteTimestampOrNull(status?.session_close);
 
-  // Detect the backend's synthetic `"instrument unavailable"` fallback payload (which has no `session_close`).
-  const isInstrumentUnavailableFallback =
+  // Detect the backend's synthetic `"instrument unavailable"` or `"schedule unavailable"`
+  // fallback payloads (which carry no `session_close`) so missing schedules fail open.
+  const isUnavailableScheduleFallback =
     typeof status?.message === 'string' &&
-    /^\s*instrument\s+unavailable\s*$/i.test(status.message) &&
+    /^\s*(?:instrument|schedule)\s+unavailable\s*$/i.test(status.message) &&
     sessionClose === null;
 
   // Priority 1: Explicit `quote_open === true` confirms quotes are open.
@@ -89,8 +90,8 @@ export const resolveChartMarketSessionPolicy = (
     quotePhase = 'open';
     reason = 'quote_open';
 
-  // Priority 2: Explicit `quote_open === false` (unless it is an unverified "instrument unavailable" fallback) confirms quotes are closed.
-  } else if (status?.quote_open === false && !isInstrumentUnavailableFallback) {
+  // Priority 2: Explicit `quote_open === false` (unless it is an unverified unavailable fallback) confirms quotes are closed.
+  } else if (status?.quote_open === false && !isUnavailableScheduleFallback) {
     quotePhase = 'closed';
     reason = 'quote_closed';
 
@@ -99,8 +100,8 @@ export const resolveChartMarketSessionPolicy = (
     quotePhase = 'open';
     reason = 'status_open';
 
-  // Priority 4: Fallback to `status === 'closed'` (when not an "instrument unavailable" fallback).
-  } else if (status?.status === 'closed' && !isInstrumentUnavailableFallback) {
+  // Priority 4: Fallback to `status === 'closed'` (when not an unverified unavailable fallback).
+  } else if (status?.status === 'closed' && !isUnavailableScheduleFallback) {
     quotePhase = 'closed';
     reason = 'status_closed';
   }

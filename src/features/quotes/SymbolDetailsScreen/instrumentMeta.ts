@@ -19,7 +19,7 @@
  * Static instrument metadata, flag mappings, and asset-icon fallbacks for the
  * symbol details screen.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 /**
  * Color for a change value: green when up, red when down, grey when zero.

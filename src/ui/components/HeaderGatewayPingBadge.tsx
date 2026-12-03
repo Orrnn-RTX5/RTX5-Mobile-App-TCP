@@ -27,7 +27,12 @@ import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
-import { formatWireLatency, isHealthyRtt, resolveDisplayedRttMs } from '../../utils/rttFormat';
+import {
+  computeNextRttExpiryDelayMs,
+  formatWireLatency,
+  isHealthyRtt,
+  resolveDisplayedRttMs,
+} from '../../utils/rttFormat';
 import { useTheme } from '../theme/useTheme';
 import { FONT_SIZE, FONT_WEIGHT } from '../theme/typography';
 
@@ -94,17 +99,42 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
   const wsLastLatencyMs = useConnectionTelemetryStore((s) => s.wsLastLatencyMs);
   const wsLatencyMeasuredAt = useConnectionTelemetryStore((s) => s.wsLatencyMeasuredAt);
 
-  // 1-second local expiry clock strictly inside this tiny memoized badge while focused and foregrounded.
-  // Skips ticks during active iOS scrolling so ScrollView/Chart gestures see zero background renders.
+  // Sync clock on activation or fresh sample arrival without running a 1Hz polling timer.
   useEffect(() => {
     if (!isLiveActive) return;
     setNow(Date.now());
-    const id = setInterval(() => {
-      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
-      setNow(Date.now());
-    }, 1_000);
-    return () => clearInterval(id);
-  }, [isLiveActive]);
+  }, [isLiveActive, connectionState, tcpStatusFetchedAt, wsLatencyMeasuredAt]);
+
+  // Schedule a single exact-expiry timeout only when a fresh RTT sample could age out.
+  // Defers briefly during active iOS scrolling so ScrollView/Chart gestures see zero renders.
+  useEffect(() => {
+    if (!isLiveActive) return;
+    const delayMs = computeNextRttExpiryDelayMs({
+      connectionState,
+      now,
+      tcpStatus,
+      tcpStatusFetchedAt,
+      wsLastLatencyMs,
+      wsLatencyMeasuredAt,
+    });
+    if (delayMs === null) return;
+
+    let retryId: ReturnType<typeof setTimeout> | null = null;
+    const scheduleTick = (waitMs: number) => {
+      retryId = setTimeout(() => {
+        if (Platform.OS === 'ios' && isIosScrollPaused()) {
+          scheduleTick(1_000);
+          return;
+        }
+        setNow(Date.now());
+      }, waitMs);
+    };
+
+    scheduleTick(delayMs);
+    return () => {
+      if (retryId !== null) clearTimeout(retryId);
+    };
+  }, [isLiveActive, connectionState, now, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt]);
 
   const { latencyMs } = useMemo(
     () =>

@@ -134,31 +134,59 @@ export async function fetchAccountMetricsSnapshotResponse(
   return commitApiJson(result, provenance.cacheNamespace, () => result);
 }
 
-// Fetches both `/account/{login}` and `/account/{login}/metrics` in parallel and merges them safely
+// Checks whether `/account/{login}` already returned complete live financial metrics
+// (`broker-backend-v2-tcp-new/accounts.go:392` computes the exact same metrics as `/metrics`).
+const hasCompleteAccountMetricsPayload = (data: unknown): boolean => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  const record = data as Record<string, unknown>;
+  const hasBalance = record.balance !== undefined || record.balance_amount !== undefined;
+  const hasEquity = record.equity !== undefined || record.equity_amount !== undefined;
+  const hasMargin =
+    record.used_margin !== undefined ||
+    record.margin !== undefined ||
+    record.margin_used !== undefined;
+  const hasFreeMargin =
+    record.free_margin !== undefined ||
+    record.margin_free !== undefined ||
+    record.free_margin_amount !== undefined;
+  return hasBalance && hasEquity && hasMargin && hasFreeMargin;
+};
+
+// Fetches `/account/{login}` and only falls back to `/account/{login}/metrics` when needed,
+// halving REST polling overhead on gateways whose `/account/{login}` already runs `computeAccountMetrics`.
 export async function fetchAccountWithMetricsSnapshot(
   login: number | string,
   options?: AccountSnapshotRequestOptions,
 ): Promise<BrokerApiJsonResponse<unknown>> {
-  // Run both single-flight requests concurrently and wait for both to settle
-  const [accountSettled, metricsSettled] = await Promise.allSettled([
-    fetchAccountSnapshotResponse(login, options),
-    fetchAccountMetricsSnapshotResponse(login, options),
-  ]);
+  let accountResponse: BrokerApiJsonResponse<unknown> | null = null;
+  let accountError: unknown = null;
 
-  // If both requests rejected (e.g. network error or stale session), rethrow the primary error
-  if (accountSettled.status === 'rejected' && metricsSettled.status === 'rejected') {
-    throw accountSettled.reason;
+  try {
+    accountResponse = await fetchAccountSnapshotResponse(login, options);
+  } catch (error) {
+    accountError = error;
   }
 
-  // Extract fulfilled responses (or null if one of them rejected)
-  const accountResponse =
-    accountSettled.status === 'fulfilled' ? accountSettled.value : null;
-  const metricsResponse =
-    metricsSettled.status === 'fulfilled' ? metricsSettled.value : null;
+  // Fast path: `/account/{login}` succeeded and already includes complete live metrics.
+  if (accountResponse?.ok && hasCompleteAccountMetricsPayload(accountResponse.data)) {
+    return accountResponse;
+  }
+
+  // Fallback path: `/account/{login}` failed or omitted calculated metrics (legacy/degraded gateway).
+  let metricsResponse: BrokerApiJsonResponse<unknown> | null = null;
+  let metricsError: unknown = null;
+  try {
+    metricsResponse = await fetchAccountMetricsSnapshotResponse(login, options);
+  } catch (error) {
+    metricsError = error;
+  }
+
+  if (accountError && metricsError) {
+    throw accountError;
+  }
 
   // When both endpoints succeeded with 2xx, merge their payloads using the Publication Token Guard
   if (accountResponse?.ok && metricsResponse?.ok) {
-    // Merge /account/{login} and /account/{login}/metrics using the Publication Token Guard.
     const mergedFirst = mergeAccountMetricsSnapshots(
       null,
       accountResponse.data,
@@ -177,12 +205,10 @@ export async function fetchAccountWithMetricsSnapshot(
     };
   }
 
-  // If only `/account/{login}` succeeded, return it
   if (accountResponse?.ok) return accountResponse;
-
-  // If only `/account/{login}/metrics` succeeded, return it
   if (metricsResponse?.ok) return metricsResponse;
 
-  // Otherwise return whichever non-ok response is available so the caller can surface its HTTP status
-  return (accountResponse ?? metricsResponse)!;
+  if (accountResponse) return accountResponse;
+  if (metricsResponse) return metricsResponse;
+  throw accountError ?? metricsError;
 }

@@ -18,7 +18,7 @@
 // =============================================================================
 
 // Import Ionicons for status checkmarks, warning/error icons, and the close button glyph.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import React for component definition and `React.memo`.
 import React from 'react';

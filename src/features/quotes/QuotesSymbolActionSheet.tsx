@@ -35,7 +35,7 @@
 // cannot slow this one down.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { BlurView, type BlurTint } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, {
@@ -563,7 +563,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   const [reduceTransparency, setReduceTransparency] = useState(false);
 
   // On Android, ExpoBlurView resolves `blurTargetId` inside BlurView.componentDidMount
-  // via setState. Switching `blurMethod` from 'none' -> 'dimezisBlurView' on the next
+  // via setState. Switching `blurMethod` from 'none' -> 'dimezisBlurViewSdk31Plus' on the next
   // animation frame guarantees native `setBlurMethod` runs with a non-null `blurTarget`,
   // clearing the fallback backgroundColor to TRANSPARENT and enabling live optical glass blur.
   const [androidBlurActive, setAndroidBlurActive] = useState(false);
@@ -1301,7 +1301,7 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                 blurReductionFactor={glass.blurReductionFactor}
                 blurMethod={
                   Platform.OS === 'android'
-                    ? (androidBlurActive ? 'dimezisBlurView' : 'none')
+                    ? (androidBlurActive ? 'dimezisBlurViewSdk31Plus' : 'none')
                     : undefined
                 }
                 blurTarget={

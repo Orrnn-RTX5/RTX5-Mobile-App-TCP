@@ -531,3 +531,29 @@ test('Pending expiration offers all 4 types (GTC, Today, Specified, Specified da
   assert.match(orderScreen, /embeddedHost\?\.modifyPositionLabel && embeddedHost\?\.onSelectModifyPosition/);
   assert.match(modifyScreen, /\) : iosOrderMode !== 'modify' \? \(\s*<EmbeddedOrderTicketScreen/);
 });
+
+test('Order screen market buttons show only Sell/Buy (one-click style) and pending button shows the selected pending order type', () => {
+  const iosOrder = readSource('src/features/trade/OrderTicketIosLayout.tsx');
+  const orderScreen = readSource('src/features/trade/OrderTicketScreen.tsx');
+  const launchShell = readSource('src/features/trade/OrderTicketLaunchShell.tsx');
+
+  // iOS Market Execution buttons: only Sell and Buy (no "Sell by Market" / "Buy by Market"), instant press-in.
+  assert.doesNotMatch(iosOrder, /Sell by Market|Buy by Market/);
+  assert.match(iosOrder, /testID="order-ticket-sell-market-button"[\s\S]*?<Text style=\{styles\.actionText\}>\{t\('Sell'\)\}<\/Text>/);
+  assert.match(iosOrder, /testID="order-ticket-buy-market-button"[\s\S]*?<Text style=\{styles\.actionText\}>\{t\('Buy'\)\}<\/Text>/);
+  assert.match(iosOrder, /onPress=\{\(\) => props\.onPlaceMarket\(TRADE_SIDE\.sell\)\}\s*activateOnPressIn/);
+  assert.match(iosOrder, /onPress=\{\(\) => props\.onPlaceMarket\(TRADE_SIDE\.buy\)\}\s*activateOnPressIn/);
+
+  // iOS Pending Order button shows the exact selected order type (e.g., Buy Limit, Sell Limit, Buy Stop, ...), not generic "Place".
+  assert.match(iosOrder, /testID="order-ticket-pending-submit"[\s\S]*?<Text style=\{styles\.actionText\}>\{t\(orderType\)\}<\/Text>/);
+  assert.doesNotMatch(iosOrder, /<Text style=\{styles\.actionText\}>\{t\('Place'\)\}<\/Text>/);
+
+  // Android Market Execution buttons: only SELL and BUY (no Lots sublabel), instant press-in.
+  assert.match(orderScreen, /onPress=\{\(\) => \{ void handlePlaceOrder\(action\.side\); \}\}\s*activateOnPressIn/);
+  assert.doesNotMatch(orderScreen, /styles\.execLots/);
+  assert.doesNotMatch(launchShell, /styles\.execLots/);
+
+  // Android Pending Order button shows the exact selected order type (no "PLACE " prefix).
+  assert.match(orderScreen, /testID="order-ticket-pending-submit"[\s\S]*?<Text style=\{styles\.execCta\}>\{t\(orderType\)\.toUpperCase\(\)\}<\/Text>/);
+  assert.doesNotMatch(orderScreen, />PLACE \{orderType\.toUpperCase\(\)\}</);
+});

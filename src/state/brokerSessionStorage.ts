@@ -67,8 +67,10 @@ export const EXPIRES_AT_KEY = LEGACY_EXPIRES_AT_KEY;
 export { AUTH_CREDENTIAL_BUNDLE_KEY };
 
 // Singleton credential bundle store wired to hardware-backed `secureStorage`.
+// Throw on transient native read errors so callers never mistake a busy Keychain/Keystore
+// during rapid OTA reload for missing credentials and wipe the session manifest.
 const secureCredentialBundleStore = new SecureCredentialBundleStore({
-  getItem: getSecureItemAsync,
+  getItem: (key) => getSecureItemAsync(key, Platform.OS !== 'web'),
   setItem: setSecureItemAsync,
   removeItem: removeSecureItemAsync,
 });

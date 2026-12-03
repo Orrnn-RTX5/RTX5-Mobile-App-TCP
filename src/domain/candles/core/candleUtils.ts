@@ -393,6 +393,67 @@ export const decodeBinaryCandles64 = (
   return candles;
 };
 
+// Decodes RTX5 Gateway `GET /api/v2/binary-candles/{symbol}` raw octet-stream payloads
+// encoded by `rtx5tcp.EncodeRawBinaryCandles`:
+//   [0..3]         count (Uint32LE)
+//   Per 64-byte record starting at offset `4 + i * 64`:
+//     [+0..+15]    symbol (16-byte ASCII null-padded)
+//     [+16..+23]   openTimeSec (Int64LE)
+//     [+24..+31]   open (Float64LE)
+//     [+32..+39]   high (Float64LE)
+//     [+40..+47]   low (Float64LE)
+//     [+48..+55]   close (Float64LE)
+//     [+56..+59]   tickVolume (Uint32LE)
+//     [+60]        flags (bit 0 = closed)
+//     [+61]        timeframeCode
+export const decodeRtx5RawBinaryCandles = (
+  buffer: ArrayBuffer | Uint8Array,
+): Candle[] => {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (bytes.byteLength < 4) {
+    return [];
+  }
+
+  const headerView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const declaredCount = headerView.getUint32(0, true);
+  const available = Math.min(
+    declaredCount,
+    Math.floor((bytes.byteLength - 4) / BINARY_CANDLE_RECORD_BYTES),
+  );
+  if (available <= 0) {
+    return [];
+  }
+
+  const candles: Candle[] = [];
+  for (let index = 0; index < available; index += 1) {
+    const off = 4 + index * BINARY_CANDLE_RECORD_BYTES;
+    const rawTime = readBinaryInt64LE(headerView, off + 16);
+    const time = normalizeTimestampToSeconds(rawTime);
+    const open = headerView.getFloat64(off + 24, true);
+    const high = headerView.getFloat64(off + 32, true);
+    const low = headerView.getFloat64(off + 40, true);
+    const close = headerView.getFloat64(off + 48, true);
+    const tickVolume = headerView.getUint32(off + 56, true);
+    const closed = (bytes[off + 60] & 0x01) !== 0;
+
+    const candle = createSanitizedCandle({
+      time,
+      open: Number.isFinite(open) ? open : null,
+      high: Number.isFinite(high) ? high : null,
+      low: Number.isFinite(low) ? low : null,
+      close: Number.isFinite(close) ? close : null,
+      volume: tickVolume,
+      tickVolume,
+      closed,
+    });
+    if (candle) {
+      candles.push(candle);
+    }
+  }
+
+  return candles;
+};
+
 // Aggregates lower-timeframe candles (e.g. M1) into a target higher timeframe (e.g. M5, M15, H1),
 // summing `volume`, `tickVolume`, and `realVolume` across all source candles in each bucket.
 export const aggregateCandlesToTimeframe = (

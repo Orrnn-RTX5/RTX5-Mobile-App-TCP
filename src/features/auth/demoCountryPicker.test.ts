@@ -46,6 +46,7 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
       Linking: { openURL() { } }, Platform: { OS: platform }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'react-native-svg': { __esModule: true, default: 'Svg', Path: 'Path' },
     'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 }) },

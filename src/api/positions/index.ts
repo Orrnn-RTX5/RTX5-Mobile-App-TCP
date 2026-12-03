@@ -316,6 +316,9 @@ const submitClosePositionRequest = async (
   // Prepared full or partial close payload from `closePayload.ts`.
   request: PreparedClosePositionRequest,
 
+  // Optional pre-submit baseline snapshot for partial-close 202 timeout reconciliation.
+  baselinePosition?: Readonly<{ volume?: number; stateVersion?: number }>,
+
 // Resolves to the normalized `ClosePositionResponse` or throws on failure.
 ): Promise<ClosePositionResponse> => {
   // One client_order_id per user close action (cls-<ticket tail>-<random hex>,
@@ -478,6 +481,20 @@ const submitClosePositionRequest = async (
 
       // End of `readOpenTickets` helper.
       },
+
+      // Richer open-positions snapshot so partial-close 202 timeouts can confirm reduced volume.
+      readOpenPositions: async () => {
+        const positions = await positionsApi.getPositionsForReconciliation(owner.accountLogin);
+        return positions.map((position) => ({
+          ticket: String(position.ticket),
+          volume: Number(position.volume),
+          stateVersion: typeof (position as { state_version?: unknown }).state_version === 'number'
+            ? (position as { state_version?: number }).state_version
+            : undefined,
+        }));
+      },
+
+      baselinePosition,
 
     // End of `executeClosePositionRequest` call.
     });
@@ -826,10 +843,13 @@ export const positionsApi = {
     // Lot size to close (positive number or decimal string).
     volume: ClosePositionVolume,
 
+    // Optional baseline snapshot (`volume`, `stateVersion`) for 202 reconciliation.
+    baseline?: Readonly<{ volume?: number; stateVersion?: number }>,
+
   // Resolves to the normalized `ClosePositionResponse`.
   ): Promise<ClosePositionResponse> =>
     // Build a partial-close payload with `volume` and submit it through the shared close pipeline.
-    submitClosePositionRequest(ticketId, buildPartialClosePositionRequestPayload(volume)),
+    submitClosePositionRequest(ticketId, buildPartialClosePositionRequestPayload(volume), baseline),
 
   /**
    * Modify an open position's SL/TP values.

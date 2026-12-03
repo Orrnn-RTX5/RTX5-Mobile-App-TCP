@@ -64,6 +64,7 @@ function mount({ foreground = true, authenticated = true, active = true, prewarm
       }),
     },
     '../../../../utils/interactionLifecycle': { interactionLifecycle: lifecycle },
+    '../../../../utils/devicePerformanceTier': { shouldConserveDeviceMemory: () => false },
     './journalResultCache': { createJournalResultCache },
   };
 

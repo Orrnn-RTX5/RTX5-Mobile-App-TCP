@@ -47,6 +47,10 @@ import { persist } from 'zustand/middleware';
 
 // TypeScript contracts for custom Zustand `PersistStorage` adapters and `{ state, version }` envelopes.
 import type { PersistStorage, StorageValue } from 'zustand/middleware';
+import {
+  captureActiveBrokerSession,
+  subscribeActiveBrokerSession,
+} from '../activeBrokerSession';
 
 // Defaults and migration helpers for the Chart "Show on chart" overlay settings.
 import {
@@ -476,11 +480,36 @@ const normalizeDrawingRecordsBySymbol = (value: unknown): PersistedChartDrawings
   );
 };
 
-// Asynchronously persists the entire per-symbol chart drawings map to its dedicated AsyncStorage key.
-function persistChartDrawingRecordsBySymbol(recordsBySymbol: PersistedChartDrawingsBySymbol): void {
-  void AsyncStorage.setItem(CHART_DRAWING_RECORDS_STORAGE_KEY, JSON.stringify(recordsBySymbol)).catch((error) => {
+// Coalesced timer for chart drawing disk writes so drag/move bursts write once.
+const CHART_DRAWING_PERSIST_DEBOUNCE_MS = 500;
+let pendingChartDrawingRecords: PersistedChartDrawingsBySymbol | null = null;
+let chartDrawingPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushPendingChartDrawingPersist(): Promise<void> {
+  if (chartDrawingPersistTimer !== null) {
+    clearTimeout(chartDrawingPersistTimer);
+    chartDrawingPersistTimer = null;
+  }
+  if (!pendingChartDrawingRecords) {
+    return Promise.resolve();
+  }
+  const recordsToWrite = pendingChartDrawingRecords;
+  pendingChartDrawingRecords = null;
+  return AsyncStorage.setItem(CHART_DRAWING_RECORDS_STORAGE_KEY, JSON.stringify(recordsToWrite)).catch((error) => {
     console.error('[UserPreferences] Failed to persist chart drawings', error);
   });
+}
+
+// Asynchronously persists the entire per-symbol chart drawings map to its dedicated AsyncStorage key.
+function persistChartDrawingRecordsBySymbol(recordsBySymbol: PersistedChartDrawingsBySymbol): void {
+  pendingChartDrawingRecords = recordsBySymbol;
+  if (chartDrawingPersistTimer !== null) {
+    clearTimeout(chartDrawingPersistTimer);
+  }
+  chartDrawingPersistTimer = setTimeout(() => {
+    void flushPendingChartDrawingPersist();
+  }, CHART_DRAWING_PERSIST_DEBOUNCE_MS);
+  (chartDrawingPersistTimer as { unref?: () => void }).unref?.();
 }
 
 // Reads and sanitizes the per-symbol chart drawings map from AsyncStorage, clearing corrupted data if parsing fails.
@@ -791,9 +820,9 @@ function flushPendingPreferenceWrites() {
   return lastOperation;
 }
 
-/** Waits until the current preference snapshot has reached AsyncStorage. */
+/** Waits until the current preference snapshot and any debounced chart drawings have reached AsyncStorage. */
 export const flushUserPreferencesPersistence = (): Promise<void> =>
-  flushPendingPreferenceWrites();
+  Promise.all([flushPendingPreferenceWrites(), flushPendingChartDrawingPersist()]).then(() => undefined);
 
 // Schedules `flushPendingPreferenceWrites` to run after the current UI animation frame (plus a 100 ms background timer).
 function schedulePreferenceWriteFlush() {
@@ -849,12 +878,14 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
         authSnapshot.accountIdentity &&
         authSnapshot.brokerId
       ) {
+        let secureReadFailedTransiently = false;
         const bundle = await migrateLegacyAuthSessionCredentials({
           brokerId: authSnapshot.brokerId,
           accountLogin: authSnapshot.accountIdentity.id,
           credentials: authSnapshot.legacyCredentials,
         }).catch(async (error) => {
-          console.error('[UserPreferences] Secure auth restore failed closed', error);
+          secureReadFailedTransiently = true;
+          console.error('[UserPreferences] Secure auth restore failed transiently', error);
           return null;
         });
 
@@ -865,8 +896,12 @@ const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void
             bundle,
             authSnapshot.accountIdentity,
           );
+        } else if (secureReadFailedTransiently) {
+          // Keep persisted non-secret profile metadata intact on transient Keychain/Keystore
+          // errors during rapid OTA reload; `restoreBrokerSession()` remains the sole session authority.
+          runtimeStorageValue = failClosedPersistedAuthState(persistedStorageValue);
         } else {
-          // Secure credential restore failed: reset persisted and runtime auth/environment fields to logged-out defaults.
+          // Secure credential restore found no bundle: reset persisted and runtime auth/environment fields to logged-out defaults.
           persistedStorageValue = failClosedPersistedAuthState(persistedStorageValue);
           runtimeStorageValue = persistedStorageValue;
           didFailClosedRewrite = true;
@@ -947,8 +982,11 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     chartOneClickPanelAtBottom: state.chartOneClickPanelAtBottom,
     chartVerticalScrollingLocked: state.chartVerticalScrollingLocked,
     chartAutoScaleEnabled: state.chartAutoScaleEnabled,
-    chartDrawings: state.chartDrawings,
-    chartDrawingRecordsBySymbol: state.chartDrawingRecordsBySymbol,
+    // Chart drawings are already stored in `CHART_DRAWING_RECORDS_STORAGE_KEY` and hydrated via
+    // `readChartDrawingRecordsBySymbol()` + `completeChartDrawingHydration()`. Avoid duplicating
+    // potentially multi-MB drawing arrays inside the main user-preferences JSON blob.
+    chartDrawings: [],
+    chartDrawingRecordsBySymbol: {},
     chartLockAll: state.chartLockAll,
     chartHideAll: state.chartHideAll,
     chartShowOnChart: state.chartShowOnChart,
@@ -1561,3 +1599,28 @@ export const useUserPreferences = create<UserPreferencesState>()(
     }
   )
 );
+
+// Keep UI preferences synchronized whenever `brokerApi` rotates access/refresh tokens.
+subscribeActiveBrokerSession((event) => {
+  if (event.type !== 'credentials_updated') {
+    return;
+  }
+  const capture = captureActiveBrokerSession();
+  if (!capture || !capture.credentials.accessToken) {
+    return;
+  }
+  const current = useUserPreferences.getState();
+  const currentCreds = current.accountDetails?.credentials;
+  if (
+    current.isLoggedIn &&
+    (currentCreds?.accessToken !== capture.credentials.accessToken ||
+      currentCreds?.refreshToken !== capture.credentials.refreshToken ||
+      currentCreds?.expiresAt !== capture.credentials.expiresAt)
+  ) {
+    current.updateTokens(
+      capture.credentials.accessToken,
+      capture.credentials.refreshToken,
+      capture.credentials.expiresAt,
+    );
+  }
+});

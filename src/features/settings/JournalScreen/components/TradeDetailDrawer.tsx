@@ -28,7 +28,7 @@ import { GDark, GLight } from '../../../../ui/theme/glass';
 import { FastPressable as Pressable } from '../../../../ui/components/FastPressable';
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { TradeJournalEntry } from '../types';
 import { formatBackendPrice } from '../../../../utils/backendPrice';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';

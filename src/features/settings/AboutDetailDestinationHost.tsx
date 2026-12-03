@@ -131,40 +131,42 @@ export const AboutDetailDestinationHost = memo(function AboutDetailDestinationHo
             style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
             testID={`about-detail-destination-${destination}`}
           >
-            <IosRetainedSlideLayer
-              active={active}
-              onSwipeBack={destination === 'contact-developer' ? closeContactDeveloperHost : closeHost}
-            >
-              {/* Privacy Policy legal reader */}
-              {active && destination === 'privacy-policy' ? (
-                <LegalDocumentScreen
-                  document="privacy"
-                  hosted
-                  hostedActive
-                  onHostedBack={closeHost}
-                />
-              ) : null}
+            {active ? (
+              <IosRetainedSlideLayer
+                active={active}
+                onSwipeBack={destination === 'contact-developer' ? closeContactDeveloperHost : closeHost}
+              >
+                {/* Privacy Policy legal reader */}
+                {destination === 'privacy-policy' ? (
+                  <LegalDocumentScreen
+                    document="privacy"
+                    hosted
+                    hostedActive
+                    onHostedBack={closeHost}
+                  />
+                ) : null}
 
-              {/* Account Deletion request form */}
-              {active && destination === 'account-deletion' ? (
-                <DeveloperContactRequestScreen
-                  mode="account-deletion"
-                  hosted
-                  hostedActive
-                  onHostedBack={closeHost}
-                />
-              ) : null}
+                {/* Account Deletion request form */}
+                {destination === 'account-deletion' ? (
+                  <DeveloperContactRequestScreen
+                    mode="account-deletion"
+                    hosted
+                    hostedActive
+                    onHostedBack={closeHost}
+                  />
+                ) : null}
 
-              {/* Contact Developer / Bug Report form */}
-              {active && destination === 'contact-developer' ? (
-                <DeveloperContactRequestScreen
-                  mode="contact-developer"
-                  hosted
-                  hostedActive
-                  onHostedBack={closeHost}
-                />
-              ) : null}
-            </IosRetainedSlideLayer>
+                {/* Contact Developer / Bug Report form */}
+                {destination === 'contact-developer' ? (
+                  <DeveloperContactRequestScreen
+                    mode="contact-developer"
+                    hosted
+                    hostedActive
+                    onHostedBack={closeHost}
+                  />
+                ) : null}
+              </IosRetainedSlideLayer>
+            ) : null}
           </View>
         );
       })}

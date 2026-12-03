@@ -1821,6 +1821,11 @@ export interface GetBrokerDirectoryForBrokerOptions {
    * (warming the logo cache asynchronously in the background instead).
    */
   skipAdditionalLogos?: boolean;
+  /**
+   * When true, invalidates the 30s primary directory cache before fetching so
+   * session restore can bypass a stale cold-start fallback directory.
+   */
+  forceRefresh?: boolean;
 }
 
 /** Revalidates one broker without waiting for an unrelated optional directory. */
@@ -1832,7 +1837,11 @@ export async function getBrokerDirectoryForBroker(
     throw new BrokerConfigError(0, 'Broker directory is not configured for this release.');
   }
 
-  // Read primary directory (using 30s cache if available)
+  if (options?.forceRefresh) {
+    brokerDirectoryReadCache.clear();
+  }
+
+  // Read primary directory (using 30s cache unless force-refreshed)
   const primary = await brokerDirectoryReadCache.read(
     PUBLIC_BROKER_DIRECTORY_BASE_URL,
     () => fetchBrokerDirectoryFromBase(PUBLIC_BROKER_DIRECTORY_BASE_URL),
@@ -1962,7 +1971,9 @@ async function isTcpBridgeOnBroker(brokerId: string, tcpAddr: string, signal?: A
     if (typeof currentTcpAddr !== 'string' || !currentTcpAddr.trim()) return false;
 
     // Verify both broker_id and target_tcp match the desired broker
-    if (brokerId && (typeof currentBrokerId !== 'string' || currentBrokerId.trim() !== brokerId)) return false;
+    if (brokerId && (typeof currentBrokerId !== 'string' || currentBrokerId.trim() !== brokerId)) {
+      return false;
+    }
 
     return !tcpAddr || currentTcpAddr.trim() === tcpAddr;
   } catch {
@@ -1998,9 +2009,9 @@ export async function switchTcpBroker(
   const brokerId = String(broker.broker_id ?? broker.brokerId ?? '').trim();
   const brokerName = String(broker.broker_name ?? broker.name ?? brokerId).trim();
   const tcpAddr = String(
-    broker.tcp_addr ??
-    broker.tcpAddr ??
-    (broker.server && /^\d+\.\d+\.\d+\.\d+:\d+$/.test(broker.server) ? broker.server : '') ??
+    broker.tcp_addr ||
+    broker.tcpAddr ||
+    (broker.server && /^\d+\.\d+\.\d+\.\d+:\d+$/.test(broker.server) ? broker.server : '') ||
     (broker.server_ip ? `${broker.server_ip}:${broker.server_port || 4443}` : ''),
   ).trim();
 
@@ -2009,26 +2020,35 @@ export async function switchTcpBroker(
 
   // Skip switching if aborted or if the local bridge is already connected to this exact broker/address
   if (signal?.aborted || await isTcpBridgeOnBroker(brokerId, tcpAddr, signal) || signal?.aborted) return;
-  try {
-    // Instruct the local clientcore TCP bridge to switch to the selected broker
-    await timedFetch('http://127.0.0.1:18404/api/tcp-client/switch-broker', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        broker_id: brokerId,
-        name: brokerName,
-        tcp_addr: tcpAddr,
-      }),
-      signal,
-    }, {
-      label: 'tcp.switchBroker',
-      method: 'POST',
-      endpoint: '/api/tcp-client/switch-broker',
-      source: 'broker',
-      timeoutMs: 4000,
-    });
-  } catch {
-    // Best-effort bridge switch; local clientcore already falls back to broker_id lookup from :9100 cache.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted) return;
+    try {
+      // Instruct the local clientcore TCP bridge to switch to the selected broker
+      const response = await timedFetch('http://127.0.0.1:18404/api/tcp-client/switch-broker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          broker_id: brokerId,
+          name: brokerName,
+          tcp_addr: tcpAddr,
+        }),
+        signal,
+      }, {
+        label: 'tcp.switchBroker',
+        method: 'POST',
+        endpoint: '/api/tcp-client/switch-broker',
+        source: 'broker',
+        timeoutMs: 4000,
+      });
+      if (response.ok) {
+        return;
+      }
+    } catch {
+      // Retry once after a brief backoff in case the loopback bridge is still waking up after OTA reload.
+    }
+    if (attempt === 0 && !signal?.aborted) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 180));
+    }
   }
 }
 
@@ -2095,7 +2115,7 @@ export type PublicBrokerSignUpConfig = Readonly<{
 export type BrokerSignUpAvailability = 'enabled' | 'disabled' | 'unknown';
 
 // 5-second timeout for unauthenticated pre-login `/broker/config` reads
-const PUBLIC_BROKER_CONFIG_TIMEOUT_MS = 5000;
+const PUBLIC_BROKER_CONFIG_TIMEOUT_MS = 10_000;
 
 /**
  * Unauthenticated read of `/broker/config` on the selected broker's validated

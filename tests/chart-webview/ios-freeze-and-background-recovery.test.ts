@@ -167,9 +167,9 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
   assert.match(publicMarketSource, /private stageTradingStateQuote\(/);
   assert.match(publicMarketSource, /this\.stageTradingStateQuote\(raw,/);
 
-  // 4. GPU & CoreText wins: no offscreen alpha compositing on iOS drawer, no nested BlurView in scrolling hero, memoized OverlayActions
+  // 4. GPU & CoreText wins: no offscreen alpha compositing on iOS drawer, zero <BlurView> in SymbolDetailsScreen, memoized OverlayActions
   assert.match(sidebarSource, /needsOffscreenAlphaCompositing=\{Platform\.OS !== 'ios'\}/);
-  assert.match(symbolDetailsSource, /isDark && Platform\.OS !== 'ios' && <BlurView/);
+  assert.doesNotMatch(symbolDetailsSource, /<BlurView\b/);
   assert.match(overlayActionsSource, /export const OverlayActions = memo\(function OverlayActions/);
   assert.match(tradeRowSource, /const overlayActionCtxRef = useRef\(/);
   assert.match(tradeScreenSource, /const tradeListHeaderComponent = useMemo\(/);

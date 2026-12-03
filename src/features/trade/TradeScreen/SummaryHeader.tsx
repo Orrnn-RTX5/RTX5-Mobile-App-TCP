@@ -27,6 +27,7 @@ import { useLiveSymbolQuotes } from '../../../query/websocket';
 import {
   buildTradeAccountSummary,
   resolveRenderableTradeAccountSummary,
+  resolveTradeEquityFloatingPnl,
   resolveTradeFloatingPnl,
   resolveTradeUsedMargin,
 } from '../accountSummary';
@@ -633,6 +634,7 @@ export const useTradeLiveAccountSummary = ({
     }
 
     const floating = resolveTradeFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
+    const equityFloating = resolveTradeEquityFloatingPnl(normalizedSummary.floating, livePositions, hydratedLogin, resolvedLogin, liveQuotes);
     const margin = resolveTradeUsedMargin(
       normalizedSummary.margin,
       tradingAccount?.margin,
@@ -643,7 +645,7 @@ export const useTradeLiveAccountSummary = ({
       accountLeverage,
     );
 
-    return resolveRenderableTradeAccountSummary(normalizedSummary, floating, margin);
+    return resolveRenderableTradeAccountSummary(normalizedSummary, floating, margin, equityFloating);
   }, [accountLeverage, hydratedLogin, liveAcc, livePositions, liveQuotes, resolvedLogin, restTradingAccount, selectedTradingAccount, tradingAccount]);
 
   return account;

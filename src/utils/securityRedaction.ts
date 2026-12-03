@@ -87,6 +87,13 @@ export const isSensitiveAuthKey = (key: string): boolean =>
     ].some((suffix) => normalized.endsWith(suffix));
   };
 
+// Hoist compiled RegExp once at module load so production log scrubbing does not
+// re-compile a RegExp on every logged string.
+const SENSITIVE_KEY_VALUE_REGEX = new RegExp(
+  `(["']?${SENSITIVE_STRING_KEY_PATTERN}["']?\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;&#}]+)`,
+  'gi',
+);
+
 // Scrubs URL query parameters, auth headers, `key=value` secret pairs, and `Bearer` tokens from `value`.
 export function redactSensitiveString(value: string): string {
   let redacted = value;
@@ -110,10 +117,7 @@ export function redactSensitiveString(value: string): string {
   // Covers URL query parameters, JSON-ish diagnostics, form bodies, and
   // key=value fragments without depending on the string being a valid URL.
   redacted = redacted.replace(
-    new RegExp(
-      `(["']?${SENSITIVE_STRING_KEY_PATTERN}["']?\\s*[:=]\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;&#}]+)`,
-      'gi',
-    ),
+    SENSITIVE_KEY_VALUE_REGEX,
     `$1${REDACTED_SECRET}`,
   );
 

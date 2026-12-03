@@ -173,6 +173,9 @@ func setBinaryOrderCORSHeaders(w http.ResponseWriter) {
 // tick/candle bursts on activeMux. Automatically falls back to getOrDialSession() if
 // the remote server does not yet support RoleTraderOrderFastLane.
 func (c *DesktopClient) getOrDialOrderSession() (*rtx5tcp.MuxSession, error) {
+	if c.suspended.Load() {
+		return nil, fmt.Errorf("mobile bridge suspended")
+	}
 	if c.cfg.Kind == KindSuperAdmin || c.orderFastLaneUnsupported.Load() {
 		return c.getOrDialSession()
 	}
@@ -213,6 +216,10 @@ func (c *DesktopClient) getOrDialOrderSession() (*rtx5tcp.MuxSession, error) {
 	tc, err := rtx5tcp.DialTunnel(target, rtx5tcp.RoleTraderOrderFastLane, 5*time.Second)
 	if err != nil {
 		return c.getOrDialSession()
+	}
+	if c.suspended.Load() {
+		_ = tc.Close()
+		return nil, fmt.Errorf("mobile bridge suspended")
 	}
 	newSess := rtx5tcp.NewMuxSession(tc, false, nil, nil)
 	go func(s *rtx5tcp.MuxSession) {

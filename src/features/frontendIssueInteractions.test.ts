@@ -13,7 +13,7 @@ const alertsPath = 'src/features/chart/PriceAlertsScreen/PriceAlertsScreen.tsx';
 
 function source(path: string) {
   return ts.createSourceFile(path, readFileSync(resolve(process.cwd(), path), 'utf8'),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    ts.ScriptTarget.Latest, true, path.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
 }
 
 function evaluate(code: string, scope: Record<string, unknown>) {
@@ -148,6 +148,9 @@ test('secure reader propagates errors when clearing passwords while retaining ex
   const file = source('src/utils/secureStorage.ts');
   const storageRead = handler('src/utils/secureStorage.ts', 'getSecureItemAsync', {
     assertNativeSecureStorage: () => {}, Platform: { OS: 'ios' },
+    SECURE_STORAGE_RETRY_DELAYS_MS: [60, 150, 320],
+    sleepRetry: async () => {},
+    knownAbsentSecureKeys: new Set(),
     SecureStore: { getItemAsync: async () => { throw new Error('keychain locked'); } },
     console: { error: () => {} },
   });

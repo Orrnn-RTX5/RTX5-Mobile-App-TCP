@@ -5,7 +5,7 @@
 // after genuine background transitions while signed into a broker account.
 // ============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from '../../i18n/useTranslation';

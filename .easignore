@@ -50,6 +50,8 @@ coverage/**
 *.ipa
 native/host-bridge/
 native/host-bridge/**
+reference-repos/
+reference-repos/**
 .DS_Store
 Thumbs.db
 .gemini_*.png

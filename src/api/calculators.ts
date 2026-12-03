@@ -70,8 +70,14 @@ export interface MarginCalcResult {
   /** Total value of the position in account currency */
   contract_value: number;
 
-  /** Available margin remaining after this trade */
+  /** Current account free margin before opening the trade */
   free_margin: number;
+
+  /** Available free margin remaining after opening this trade */
+  free_margin_after?: number;
+
+  /** Whether current free margin covers `required_margin` */
+  affordable?: boolean;
 
   /** Maximum volume tradeable given current free margin */
   max_lots: number;
@@ -81,6 +87,11 @@ export interface MarginCalcResult {
 
   /** Margin the broker will lock for this trade */
   required_margin: number;
+
+  /** Optional account deposit currency code and precision returned by `/account/{login}/calc/margin` */
+  currency?: string;
+  currency_digits?: number;
+  commission?: number;
 }
 
 /** Payload for POST /api/v2/calculate/profit */
@@ -155,8 +166,9 @@ export const calculatorsApi = {
    *
    * POST /api/v2/calculate/profit
    *
-   * Pass open_price = 0 and close_price = 0 to get a base reference result.
-   * The server applies the correct contract size and currency conversion.
+   * Requires positive `open_price` and `close_price` (the gateway rejects <= 0
+   * with `400 INVALID_INPUT`). The server applies the correct contract size and
+   * currency conversion.
    *
    * @param payload - symbol, volume, side, open_price, close_price
    * @returns profit (account currency), pips, pip_value

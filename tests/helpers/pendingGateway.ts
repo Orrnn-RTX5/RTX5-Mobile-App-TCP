@@ -332,8 +332,10 @@ export function makePendingGatewayHarness() {
 
   // Load the real `src/api/orders/orderHistory.ts` module wired to the simulated `apiClient`.
   const historyApi = loadProductionModule<typeof import('../../src/api/orders/orderHistory')>('src/api/orders/orderHistory.ts', {
-    // Inject `apiClient`, error factory, and trade-side normalizer.
-    apiClient, createTradingApiError, normalizeTradeSide: (value: unknown) => String(value).toLowerCase() === 'sell' ? 'sell' : 'buy',
+    // Inject `apiClient`, error factory, session provenance stub, and trade-side normalizer.
+    apiClient, createTradingApiError,
+    captureActiveBrokerSessionProvenance: () => ({ apiBase: '' }),
+    normalizeTradeSide: (value: unknown) => String(value).toLowerCase() === 'sell' ? 'sell' : 'buy',
   });
 
   // Return all loaded production functions, stores, in-memory Gateway tables, and test control helpers.

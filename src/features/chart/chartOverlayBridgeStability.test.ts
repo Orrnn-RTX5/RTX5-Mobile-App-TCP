@@ -184,7 +184,7 @@ test('overlay bridge: overlays reapply after chart init and CHART_READY', () => 
 
 // A message to the WebView can be lost. Two safety nets repair that: the WebView regularly
 // compares the number of drawn price lines with what it should have, and the app re-sends the
-// overlays every 5 seconds.
+// overlays every 30 seconds.
 test('overlay bridge: overlay resync timer repairs missed injection', () => {
   const body = extractFunctionBody(source, 'startOverlayResync');
 
@@ -193,7 +193,7 @@ test('overlay bridge: overlay resync timer repairs missed injection', () => {
   assertSourceContains(body, /applyOverlayPayload\(_overlayPayload\)/, 'resync must recreate missing overlays');
   assertSourceContains(
     source,
-    /const startResyncInterval = [\s\S]*return setInterval\(\(\) => \{[\s\S]*setChartOverlays\(\s*\$\{JSON\.stringify\(payload\)\},\s*\$\{JSON\.stringify\(chartDataContextSig\)\}\s*\)[\s\S]*\}, Platform\.OS === 'ios' \? 15000 : 5000\);[\s\S]*const resyncInterval = startResyncInterval\(latestPayload\);/,
+    /const startResyncInterval = [\s\S]*return setInterval\(\(\) => \{[\s\S]*setChartOverlays\(\s*\$\{JSON\.stringify\(payload\)\},\s*\$\{JSON\.stringify\(chartDataContextSig\)\}\s*\)[\s\S]*\}, 30000\);[\s\S]*const resyncInterval = startResyncInterval\(latestPayload\);/,
     'native overlay bridge must periodically re-push overlays on the geometry path',
   );
 });

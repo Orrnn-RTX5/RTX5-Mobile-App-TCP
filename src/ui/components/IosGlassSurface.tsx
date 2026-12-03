@@ -97,8 +97,10 @@ export const IosGlassSurface = React.memo(function IosGlassSurface({
       );
     }
 
-    // Older iPhones: a frosted blur with a thin light edge.
-    if (!GlassView) {
+    // Older iPhones (iOS 16-18): a frosted blur with a thin light edge. Gate by
+    // `active` just like GlassView above so hidden tabs/hosts drop live offscreen
+    // CABackdropLayer blur compositors and fall through to the solid fill below.
+    if (!GlassView && active) {
       return (
         <View
           pointerEvents="none"

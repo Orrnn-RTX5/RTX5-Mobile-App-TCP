@@ -23,7 +23,7 @@
 
 // React hooks, phone alerts and share sheet, trading types and APIs, app state stores (account
 // session, positions, settings, UI), trading rules, and chart position helpers.
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, Share } from 'react-native';
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import { ordersApi } from '../../api/orders';
@@ -89,14 +89,27 @@ export function useChartPositionControls(inputs: Inputs) {
   latest.current = inputs;
 
   // The "gate" allows only one running action per position and ignores repeated requests.
-  const gate = useRef(createPositionActionGate()).current;
+  // Lazily initialized once so re-renders of ChartScreenInner never allocate throwaway gates.
+  const gateRef = useRef<ReturnType<typeof createPositionActionGate> | null>(null);
+  if (!gateRef.current) {
+    gateRef.current = createPositionActionGate();
+  }
+  const gate = gateRef.current;
 
   // The id of the SL/TP edit screen this hook opened, so it can close it later.
   const modifyHostRevision = useRef<number | null>(null);
 
-  // Text forms of the scope and of the position list (id and symbol), used to notice changes.
-  const scopeKey = JSON.stringify(inputs.scope);
-  const ticketSignature = JSON.stringify((inputs.positions ?? []).map(row => [row.id, row.symbol]));
+  // Compact structural keys avoiding per-render JSON.stringify allocations.
+  const scopeKey = `${inputs.scope.sessionScope}|${inputs.scope.dataContextSig}|${inputs.scope.chartGeneration}|${inputs.scope.symbol}`;
+  const ticketSignature = useMemo(() => {
+    const rows = inputs.positions;
+    if (!rows || rows.length === 0) return '';
+    let sig = '';
+    for (let i = 0; i < rows.length; i += 1) {
+      sig += `${rows[i].id}:${rows[i].symbol}|`;
+    }
+    return sig;
+  }, [inputs.positions]);
 
   // useEffect runs after the screen is drawn; the function it returns cleans up. When the account
   // or chart changes (or the screen closes), hide the position menu and close the SL/TP edit

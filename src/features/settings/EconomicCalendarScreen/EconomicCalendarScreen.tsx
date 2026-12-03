@@ -36,7 +36,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * animated impact indicators, expandable event detail panels,
  * multi-dimension filtering, and live countdown timers.
  */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useMemo, useState, useCallback, useDeferredValue, useEffect, useRef } from 'react';
@@ -177,7 +177,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const [cachedAt, setCachedAt] = useState(getEconomicCalendarCacheTime);
   const dataEventsCountRef = useRef(initialEvents.length);
   const prewarmCompletedRef = useRef(false);
-  const refreshRef = useRef<() => void>(() => { });
+  const refreshRef = useRef<(forceRefresh?: boolean) => void>(() => { });
 
   // Keep the latest event count accessible to refs without recreating fetch callbacks.
   useEffect(() => {
@@ -215,9 +215,9 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   }, [appForeground, routeBodyReady]);
 
   // Fetches fresh economic events from the API and updates state only if the caller is still active.
-  const loadData = useCallback((isCurrent: () => boolean) => {
+  const loadData = useCallback((isCurrent: () => boolean, forceRefresh = false) => {
     setLoading(true);
-    fetchEconomicCalendarData().then((data) => {
+    fetchEconomicCalendarData(forceRefresh ? { forceRefresh: true } : undefined).then((data) => {
       if (!isCurrent()) return;
       dataEventsCountRef.current = data.length;
       setDataEvents(data);
@@ -237,10 +237,10 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     }
 
     let disposed = false;
-    const refresh = () => loadData(() => !disposed);
+    const refresh = (forceRefresh = false) => loadData(() => !disposed, forceRefresh);
     refreshRef.current = refresh;
-    refresh();
-    const interval = setInterval(refresh, 5 * 60 * 1000);
+    refresh(false);
+    const interval = setInterval(() => refresh(false), 5 * 60 * 1000);
 
     return () => {
       disposed = true;
@@ -319,11 +319,11 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
 
   const handlePullRefresh = useCallback(() => {
     setIsPullRefreshing(true);
-    refreshRef.current();
+    refreshRef.current(true);
   }, []);
 
   const handleRetryRefresh = useCallback(() => {
-    refreshRef.current();
+    refreshRef.current(true);
   }, []);
 
   const handleResetFilters = useCallback(() => {

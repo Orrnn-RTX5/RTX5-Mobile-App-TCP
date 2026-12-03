@@ -29,7 +29,7 @@
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import * as React from 'react';
 import { useCallback, useEffect, useRef } from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { usePendingOrdersQuery } from '../../query/pendingOrders';
 import { useActiveBrokerQuerySession } from '../../query/authenticatedQueryScope';

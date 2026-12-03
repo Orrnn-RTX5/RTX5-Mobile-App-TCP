@@ -66,10 +66,16 @@ export type JournalQuery = {
 
   // Optional free-text search string entered in the Journal search bar.
   filter?: string;
+
+  // Optional Unix-seconds lower bound (`from`) to avoid downloading stale rows.
+  from?: number;
+
+  // Optional max row cap (`limit`, server defaults to 1000 when omitted).
+  limit?: number;
 };
 
 /**
- * Builds the URL query string (`mode=...&type=...&filter=...`) for `GET /api/v2/journal`.
+ * Builds the URL query string (`mode=...&type=...&filter=...[&from=...][&limit=...]`) for `GET /api/v2/journal`.
  * Uses `JOURNAL_MATCH_ALL_FILTER` (`' '`, encoded as `%20`) when the user's search input is empty.
  */
 export function buildJournalQuery(params: JournalQuery = {}): string {
@@ -82,12 +88,22 @@ export function buildJournalQuery(params: JournalQuery = {}): string {
   // Trim user search text or default to the single-space match-all wildcard.
   const filter = params.filter?.trim() || JOURNAL_MATCH_ALL_FILTER;
 
-  // Return the URL-encoded query parameter string.
-  return [
+  const parts = [
     `mode=${encodeURIComponent(String(mode))}`,
     `type=${encodeURIComponent(String(type))}`,
     `filter=${encodeURIComponent(filter)}`,
-  ].join('&');
+  ];
+
+  if (typeof params.from === 'number' && Number.isFinite(params.from) && params.from > 0) {
+    parts.push(`from=${encodeURIComponent(String(Math.floor(params.from)))}`);
+  }
+
+  if (typeof params.limit === 'number' && Number.isFinite(params.limit) && params.limit > 0) {
+    parts.push(`limit=${encodeURIComponent(String(Math.min(1000, Math.floor(params.limit))))}`);
+  }
+
+  // Return the URL-encoded query parameter string.
+  return parts.join('&');
 }
 
 // Extract a human-readable error message from a non-2xx journal HTTP response body or status code.

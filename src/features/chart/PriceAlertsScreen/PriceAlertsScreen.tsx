@@ -19,7 +19,7 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  *  DELETE /api/v2/alerts/{id}  — delete alert
  */
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -689,8 +689,15 @@ export function PriceAlertsScreen({
           setMessage('');
         },
 
-        onError: () => {
-          setFormError('Failed to create alert. Please try again.');
+        // Failed: show an investor-read-only or generic error under the form.
+        onError: (err: unknown) => {
+          const rec = (err as { response?: { status?: number; data?: { error?: string; message?: string } } })?.response;
+          const translate = typeof t === 'function' ? t : (value: string) => value;
+          if (rec?.status === 403 || rec?.data?.error === 'INVESTOR_READ_ONLY') {
+            setFormError(translate('Investor sessions are read-only and cannot modify price alerts.'));
+          } else {
+            setFormError(rec?.data?.message || 'Failed to create alert. Please try again.');
+          }
         },
 
         onSettled: () => {
@@ -728,8 +735,15 @@ export function PriceAlertsScreen({
         }
       },
 
-      onError: () => {
-        setDeleteError('Failed to delete alert. Please try again.');
+      // Failed: show an investor-read-only or generic error above the list.
+      onError: (err: unknown) => {
+        const rec = (err as { response?: { status?: number; data?: { error?: string; message?: string } } })?.response;
+        const translate = typeof t === 'function' ? t : (value: string) => value;
+        if (rec?.status === 403 || rec?.data?.error === 'INVESTOR_READ_ONLY') {
+          setDeleteError(translate('Investor sessions are read-only and cannot modify price alerts.'));
+        } else {
+          setDeleteError(rec?.data?.message || 'Failed to delete alert. Please try again.');
+        }
       },
 
       onSettled: () => {
@@ -1105,7 +1119,7 @@ export function PriceAlertsScreen({
             </View>
             <View style={styles.separator} />
 
-            {/* Condition toggle */}
+            {/* Condition toggle (`above`, `below`, and `cross` supported by backend `/api/v2/alerts`) */}
             <View style={[styles.fieldRow, typeof isTimeSource !== 'undefined' && isTimeSource && { opacity: 0.45 }]}>
               <Text style={[styles.fieldLabel, { color: T.textMuted }]}>{t('Condition')}</Text>
               <View style={styles.conditionToggle}>

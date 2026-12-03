@@ -361,26 +361,34 @@ export const placePendingOrder = async (
           String(fieldsRecord.type ?? ''),
         );
 
+        // Bypass compact 128B binary fast-lane when REST-only extras (`comment`, `trailing_stop`) are present.
+        const hasBinaryUnsupportedExtras = Boolean(
+          (typeof fieldsRecord.comment === 'string' && fieldsRecord.comment.trim().length > 0) ||
+          (fieldsRecord.trailing_stop !== undefined && fieldsRecord.trailing_stop !== null && Number(fieldsRecord.trailing_stop) > 0),
+        );
+
         // STEP 3: try the fast binary TCP connection first...
         response =
-          (await executeBinaryOrderAsHttpResponse({
-            action: BIN_ACTION_PLACE_PENDING,
-            side: binSide,
-            subType: binSubType,
-            login: fieldsRecord.account_login as number | string,
-            volume: fieldsRecord.volume as number | string,
-            price: fieldsRecord.price as number | string,
-            stopLimitPrice: fieldsRecord.price_limit as number | string | undefined,
-            sl: fieldsRecord.sl as number | string | null | undefined,
-            tp: fieldsRecord.tp as number | string | null | undefined,
-            expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
-            symbol: canonicalSymbol,
-            clientOrderId,
-            timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
-            ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
-              ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
-              : {}),
-          })) ??
+          (!hasBinaryUnsupportedExtras
+            ? await executeBinaryOrderAsHttpResponse({
+                action: BIN_ACTION_PLACE_PENDING,
+                side: binSide,
+                subType: binSubType,
+                login: fieldsRecord.account_login as number | string,
+                volume: fieldsRecord.volume as number | string,
+                price: fieldsRecord.price as number | string,
+                stopLimitPrice: fieldsRecord.price_limit as number | string | undefined,
+                sl: fieldsRecord.sl as number | string | null | undefined,
+                tp: fieldsRecord.tp as number | string | null | undefined,
+                expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
+                symbol: canonicalSymbol,
+                clientOrderId,
+                timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
+                ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
+                  ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
+                  : {}),
+              })
+            : null) ??
           // ...when it is not available (null), send the normal HTTPS request. The
           // "Idempotency-Key" header holds the same request ID. The request is not sent again
           // automatically after a token refresh, because the order may already have been placed.

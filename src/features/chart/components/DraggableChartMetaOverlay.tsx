@@ -162,13 +162,11 @@ export function DraggableChartMetaOverlay({
 
   return (
     // The card's outer box, placed at the current position. It catches all touches for dragging.
+    // Avoid permanent Android hardware FBO / saveLayer here because OHLC text ticks continuously
+    // and would invalidate and re-upload an offscreen texture on every price tick.
     <View
       collapsable={false}
       pointerEvents="box-only"
-
-      // On Android, draw the card as one picture so moving it is smooth.
-      renderToHardwareTextureAndroid
-      needsOffscreenAlphaCompositing
       style={[
         styles.chartMetaOverlay,
         {

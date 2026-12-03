@@ -231,13 +231,6 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
   // Compute whether the retained route's heavy content should be mounted now.
   const ready = useGatedRouteContentReady(focused, prewarmDelayMs, prewarmAllowed);
 
-  // Latch `bodyBuiltRef.current = true` as soon as `ready` becomes `true` for the first time.
-  useEffect(() => {
-    if (ready) {
-      bodyBuiltRef.current = true;
-    }
-  }, [ready]);
-
   // Release hidden retained bodies on backgrounding or OS memory warnings so off-screen
   // sidebar screens drop their view trees, FlatLists, and query observers. Re-focusing
   // immediately remounts the body because `ready` remains latched.
@@ -251,6 +244,17 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
     }
   }, [focused, releasedForMemory]);
 
+  const bodyMounted = focused ? ready : (!releasedForMemory && ready);
+
+  // Re-arm `bodyBuiltRef.current = true` whenever the body is mounted (including
+  // after a previous memory-pressure eviction + revisit) so future memory warnings
+  // and background transitions reliably reclaim hidden sidebar trees every time.
+  useEffect(() => {
+    if (bodyMounted) {
+      bodyBuiltRef.current = true;
+    }
+  }, [bodyMounted]);
+
   useEffect(() => registerMemoryPressureListener(() => {
     if (!focusedRef.current && bodyBuiltRef.current) {
       bodyBuiltRef.current = false;
@@ -259,7 +263,7 @@ export function useRetainedRouteContentReady(focused: boolean, prewarmDelayMs = 
   }), []);
 
   // Return whether the retained screen's heavy body content should be mounted in the UI.
-  return focused ? ready : (!releasedForMemory && ready);
+  return bodyMounted;
 }
 
 /**

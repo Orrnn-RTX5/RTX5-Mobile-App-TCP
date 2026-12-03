@@ -89,5 +89,5 @@ test('the prewarm gate cannot re-render retained screens when authentication ope
     /const prewarmAllowed = useSyncExternalStore\(\s*prewarmGate\.subscribe,\s*readPrewarmAllowed,\s*readPrewarmAllowed,\s*\)/,
   );
 
-  assert.match(route, /if \(ready\) \{\s*bodyBuiltRef\.current = true;\s*\}/);
+  assert.match(route, /const bodyMounted = focused \? ready : \(!releasedForMemory && ready\);[\s\S]*if \(bodyMounted\) \{\s*bodyBuiltRef\.current = true;\s*\}/);
 });

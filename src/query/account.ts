@@ -72,7 +72,7 @@ export function useAccountSummary(
 
   // Construct the session-bound query key for this login.
   const queryKey = getAccountSummaryQueryKey(cacheNamespace, login);
-  const configuredRefetchInterval = enabled ? (options.refetchInterval ?? 2_000) : false;
+  const configuredRefetchInterval = enabled ? (options.refetchInterval ?? 5_000) : false;
 
   // Register and return the TanStack Query observer.
   return useQuery<AccountSummary, Error>({
@@ -119,16 +119,7 @@ export function useAccountSummary(
             : configuredRefetchInterval
         ),
 
-    // Treat summary data as fresh for 1 second to deduplicate rapid mounts.
-    staleTime: 1_000,
+    // Treat summary data as fresh for 2.5 seconds to cut redundant REST polls on 2G/3G.
+    staleTime: 2_500,
   });
-}
-
-// Mock hook to fix compilation error for ChangePasswordSheet which references this
-export function useChangeMt5Password() {
-  // Return a no-op mutation-like object that immediately invokes onSuccess when called.
-  return {
-    mutate: (data: any, options: any) => { options?.onSuccess?.(); },
-    isPending: false,
-  };
 }

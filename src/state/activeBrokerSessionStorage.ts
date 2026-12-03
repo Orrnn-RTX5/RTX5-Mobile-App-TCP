@@ -210,17 +210,25 @@ export const clearLegacyActiveBrokerSessionManifest = async (): Promise<void> =>
 
 // Reads and validates the v2 manifest from SecureStore, scrubbing v1 and any corrupt v2 blob.
 export const readActiveBrokerSessionManifest = async (): Promise<ActiveBrokerSessionManifest | null> => {
-  const { getSecureItemAsync, removeSecureItemAsync } = await import('../utils/secureStorage');
-  const rawValue = await getSecureItemAsync(ACTIVE_BROKER_SESSION_MANIFEST_KEY);
+  const [{ Platform }, { getSecureItemAsync, removeSecureItemAsync }] = await Promise.all([
+    import('react-native'),
+    import('../utils/secureStorage'),
+  ]);
+  // Throw on transient native Keychain/Keystore read errors so callers never mistake a
+  // momentary OTA-reload lock error for `null` ("logged out") and delete valid credentials.
+  const rawValue = await getSecureItemAsync(
+    ACTIVE_BROKER_SESSION_MANIFEST_KEY,
+    Platform.OS !== 'web',
+  );
   const manifest = parseActiveBrokerSessionManifest(rawValue);
 
   // V1 lacked services-domain provenance, so it cannot be migrated safely.
-  // Remove it instead of trusting persisted endpoints that cannot be rebound.
-  await removeSecureItemAsync(LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY);
+  // Remove it on a best-effort basis without breaking a valid v2 manifest read.
+  await removeSecureItemAsync(LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY).catch(() => undefined);
 
   // If a v2 blob was present on disk but failed validation, delete the corrupt/tampered key.
   if (rawValue && !manifest) {
-    await removeSecureItemAsync(ACTIVE_BROKER_SESSION_MANIFEST_KEY);
+    await removeSecureItemAsync(ACTIVE_BROKER_SESSION_MANIFEST_KEY).catch(() => undefined);
   }
 
   return manifest;

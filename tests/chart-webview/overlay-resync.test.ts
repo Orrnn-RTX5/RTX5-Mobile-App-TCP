@@ -45,6 +45,13 @@ test('retained chart clocks stop while hidden and resume once without losing ove
     clearTimeout: (id: number) => timeouts.delete(id),
     scheduleMarketPriceScaleDomOnly: () => { countdownPaints += 1; },
     lastPostedChartTouchActive: false,
+    lastRealPointerEventAt: 0,
+    isChartPointerLockStrandedHook: null,
+    openPositionHoldAutoScaleActive: false,
+    vertPanGlideActive: false,
+    lastOverlayGestureDeferralActivityAt: 0,
+    chartTouchInteractionSuspendDepth: 0,
+    OVERLAY_GESTURE_DEFERRAL_STALL_MS: 8000,
     activeTradeLineDrag: null,
     activeHorizontalScrollGesture: false,
     horizontalScrollMotionActive: false,
@@ -219,7 +226,7 @@ test('overlay injection before series exists self-heals through init, native res
 
   assertSourceContains(
     source,
-    /const startResyncInterval = \(fallbackPayload: typeof overlayPayload\) => \{[\s\S]*return setInterval\(\(\) => \{[\s\S]*setChartOverlays\([\s\S]*\$\{JSON\.stringify\(payload\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\}, Platform\.OS === 'ios' \? 15000 : 5000\);[\s\S]*const resyncInterval = startResyncInterval\(latestPayload\)/,
+    /const startResyncInterval = \(fallbackPayload: typeof overlayPayload\) => \{[\s\S]*return setInterval\(\(\) => \{[\s\S]*setChartOverlays\([\s\S]*\$\{JSON\.stringify\(payload\)\},[\s\S]*\$\{JSON\.stringify\(chartDataContextSig\)\}[\s\S]*\}, 30000\);[\s\S]*const resyncInterval = startResyncInterval\(latestPayload\)/,
     'native side must periodically re-push overlays on the geometry path',
   );
 

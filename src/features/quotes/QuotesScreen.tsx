@@ -38,7 +38,7 @@
 
 // Imports. First: icons, navigation, safe-area sizes, React hooks and the basic React Native
 // building blocks (views, text, lists, animation, modal, keyboard and back-button handling).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { useAuthMarketDemandAllowed } from '../trade/useAuthMarketVisibility';
 import { useRouter } from 'expo-router';
@@ -224,6 +224,8 @@ import {
 // Runs a job later, when the app is not busy.
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -1297,7 +1299,6 @@ const QuoteCard = React.memo(function QuoteCard({
   // via cardBackground + normal border). Quote freshness remains an execution and
   // tick-direction concern, but the row always presents the daily percentage change.
   const cardBorder = isDark ? QUOTES_DARK_BORDER : T.border;
-  const cardHighlight = isDark ? QUOTES_DARK_CARD_HIGHLIGHT : QUOTES_LIGHT_CARD_HIGHLIGHT;
   const primaryText = isDark ? QUOTES_DARK_PRIMARY_TEXT : T.text;
   const mutedText = isDark ? QUOTES_DARK_MUTED_TEXT : T.textMuted;
   const secondaryText = isDark ? QUOTES_DARK_SUBTLE_TEXT : T.textSub;
@@ -1362,6 +1363,16 @@ const QuoteCard = React.memo(function QuoteCard({
   const bidCaret = bidDirection !== 'neutral' ? bidDirection : isUp ? 'up' : 'down';
   const askCaret = askDirection !== 'neutral' ? askDirection : isUp ? 'up' : 'down';
 
+  // Pre-format bid/ask/low/high strings once per tick (halves `formatBackendPrice` calls per row).
+  const bidText = noData ? '--' : formatBackendPrice(item.bid, '--', quotePriceDigits);
+  const askText = noData ? '--' : formatBackendPrice(item.ask, '--', quotePriceDigits);
+  const lowText = !isSimpleMode && !noData && item.low > 0
+    ? formatBackendPrice(item.low, '--', quotePriceDigits)
+    : null;
+  const highText = !isSimpleMode && !noData && item.high > 0
+    ? formatBackendPrice(item.high, '--', quotePriceDigits)
+    : null;
+
   return (
     // The whole card is a button.
     <Pressable
@@ -1399,17 +1410,6 @@ const QuoteCard = React.memo(function QuoteCard({
             sc.cardFill,
             { backgroundColor: cardBackground },
           ]}
-        />
-      ) : null}
-
-      {/* The faint shine over the card (skipped in dark mode and on iOS where per-row CAGradientLayer hurts 120Hz scroll). */}
-      {!isDark && Platform.OS !== 'ios' ? (
-        <LinearGradient
-          pointerEvents="none"
-          colors={cardHighlight}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
         />
       ) : null}
 
@@ -1494,23 +1494,23 @@ const QuoteCard = React.memo(function QuoteCard({
               numberOfLines={1}
               adjustsFontSizeToFit={
                 shouldAdjustFontSize ||
-                (!noData && formatBackendPrice(item.bid, '--', quotePriceDigits).length > 8)
+                (!noData && bidText.length > 8)
               }
             >
-              {noData ? '--' : formatBackendPrice(item.bid, '--', quotePriceDigits)}
+              {bidText}
             </Text>
 
             {/* Today's lowest price, shown under the bid. */}
-            {!isSimpleMode && !noData && item.low > 0 && (
+            {lowText !== null && (
               <Text
                 style={[sc.lowHighText, { color: mutedText }]}
                 numberOfLines={1}
                 adjustsFontSizeToFit={
                   shouldAdjustFontSize ||
-                  formatBackendPrice(item.low, '--', quotePriceDigits).length > 8
+                  lowText.length > 8
                 }
               >
-                L: {formatBackendPrice(item.low, '--', quotePriceDigits)}
+                L: {lowText}
               </Text>
             )}
           </View>
@@ -1535,23 +1535,23 @@ const QuoteCard = React.memo(function QuoteCard({
               numberOfLines={1}
               adjustsFontSizeToFit={
                 shouldAdjustFontSize ||
-                (!noData && formatBackendPrice(item.ask, '--', quotePriceDigits).length > 8)
+                (!noData && askText.length > 8)
               }
             >
-              {noData ? '--' : formatBackendPrice(item.ask, '--', quotePriceDigits)}
+              {askText}
             </Text>
 
             {/* Today's highest price, shown under the ask. */}
-            {!isSimpleMode && !noData && item.high > 0 && (
+            {highText !== null && (
               <Text
                 style={[sc.lowHighText, { color: mutedText }]}
                 numberOfLines={1}
                 adjustsFontSizeToFit={
                   shouldAdjustFontSize ||
-                  formatBackendPrice(item.high, '--', quotePriceDigits).length > 8
+                  highText.length > 8
                 }
               >
-                H: {formatBackendPrice(item.high, '--', quotePriceDigits)}
+                H: {highText}
               </Text>
             )}
           </View>
@@ -1593,7 +1593,6 @@ function EditQuoteRow({
 }) {
   // Colors for the current theme.
   const cardBorder = isDark ? QUOTES_DARK_BORDER : T.border;
-  const cardHighlight = isDark ? QUOTES_DARK_CARD_HIGHLIGHT : QUOTES_LIGHT_CARD_HIGHLIGHT;
   const primaryText = isDark ? QUOTES_DARK_PRIMARY_TEXT : T.text;
   const mutedText = isDark ? QUOTES_DARK_MUTED_TEXT : T.textSub;
 
@@ -1621,17 +1620,6 @@ function EditQuoteRow({
           { backgroundColor: cardBackground },
         ]}
       />
-
-      {/* The faint shine over the card (not in the iPhone look, which has no card surface). */}
-      {QUOTES_IOS_PLAIN_ROWS ? null : (
-        <LinearGradient
-          pointerEvents="none"
-          colors={cardHighlight}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[StyleSheet.absoluteFillObject, { borderRadius: 16 }]}
-        />
-      )}
 
       {/* Left group: the remove button and the symbol name. */}
       <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, marginRight: 8 }}>
@@ -3164,13 +3152,24 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
   const { mutate: serverAdd } = useAddToWatchlistMutation();
 
   // Draw the hidden screen once, in a quiet moment about 320 ms after start, so it is ready.
+  // On 2 GB-class / low-memory devices, defer mounting until the user opens Add Symbol.
   useEffect(() => {
-    if (prewarmed) return undefined;
+    if (prewarmed || shouldConserveDeviceMemory()) return undefined;
 
     return scheduleIdleWork(() => {
       setPrewarmed(true);
     }, { delayMs: 320 });
   }, [prewarmed]);
+
+  // Release the hidden AddSymbolModal React tree under OS memory pressure or backgrounding.
+  useEffect(() => registerMemoryPressureListener((reason) => {
+    if (
+      (reason === 'memoryWarning' || reason === 'background') &&
+      !quotesAddSymbolHostController.getSnapshot().visible
+    ) {
+      setPrewarmed(false);
+    }
+  }), []);
 
   // Shows or hides the layer by changing the native view directly, without waiting for React. It
   // also hides the layer from screen readers and from touches while hidden.
@@ -4746,12 +4745,21 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     ],
   );
 
+  // O(1) index map for watchlist edit mode (avoids O(N^2) indexOf scans with 1,000+ symbols).
+  const quoteSymbolIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < quoteSymbols.length; i += 1) {
+      map.set(quoteSymbols[i], i);
+    }
+    return map;
+  }, [quoteSymbols]);
+
   // Draws one list row: an edit row in edit mode, otherwise a live quote card.
   const renderQuoteItem = useCallback(({ item: sym, index }: { item: string; index: number }) => {
     // Edit mode.
     if (isEditing) {
       // The place in the full watchlist (the shown list may be filtered by the search).
-      const globalIndex = quoteSymbols.indexOf(sym);
+      const globalIndex = quoteSymbolIndexMap.get(sym) ?? -1;
 
       return (
         <EditQuoteRow
@@ -4808,7 +4816,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     rowIsDark,
     isEditing,
     moveQuote,
-    quoteSymbols,
+    quoteSymbolIndexMap,
+    quoteSymbols.length,
     quoteFeedSymbolByDisplay,
     quoteViewMode,
     quoteStickyFeedActive,

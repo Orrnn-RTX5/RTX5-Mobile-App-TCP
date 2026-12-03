@@ -710,7 +710,7 @@ export const buildModifyPendingOrderRequestBody = (
     // ...and send the expiry (null for GTC).
     body.expiry = resolvedExpiry;
   } else if (hasOwn(source, 'expiry')) {
-    // Only an expiry was given (no mode): it must be null or a future time in Unix seconds.
+    // Only an expiry was given (no mode): it must be null or at least one minute in the future (Unix seconds).
     const expiry = input.expiry;
     if (expiry === null) {
       body.expiry = null;
@@ -722,7 +722,7 @@ export const buildModifyPendingOrderRequestBody = (
     ) {
       throw createTradingApiError(400, {
         error: 'INVALID_INPUT',
-        message: 'Pending expiry must be a future Unix-seconds value or null.',
+        message: 'Pending expiry must be at least one minute in the future (Unix seconds) or null.',
       });
     } else {
       body.expiry = expiry;
@@ -959,6 +959,8 @@ export const modifyPendingOrder = async (
         stopLimitPrice: fields.price_limit as number | string | undefined,
         sl: fields.sl as number | string | null | undefined,
         tp: fields.tp as number | string | null | undefined,
+        // Set `BIN_FLAG_HAS_EXPIRATION` whenever `expiry` is explicitly present (including `null` -> 0)
+        // so the RAM engine clears `TimeExpiry` when changing GTD back to GTC (`ram_mt5_engine.go:5329-5339`).
         hasExpiration: hasExpiryField ? true : undefined,
         expiration: clearingExpiry ? 0 : ((fields.expiry as number | null | undefined) ?? 0),
         timeType: modifyTimeType,

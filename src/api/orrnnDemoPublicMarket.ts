@@ -239,16 +239,28 @@ export async function getOrrnnDemoPublicCandles(symbol: string, timeframe: strin
   if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
 
   // Guard against backend responses returning a different symbol or timeframe than requested.
-  if (payload.symbol !== undefined && payload.symbol !== wire || payload.timeframe !== undefined && payload.timeframe !== canonical) throw new Error('Candle history selection mismatch.');
+  // Normalize symbol case (`EURUSD.pro` vs `EURUSD.PRO`) and timeframe aliases (`MN` vs `MN1`).
+  const matchesWireSymbol = (returned: unknown): boolean =>
+    returned === undefined || String(returned).trim().toUpperCase() === wire.trim().toUpperCase();
+  const matchesCanonicalTf = (returned: unknown): boolean => {
+    if (returned === undefined) return true;
+    const raw = String(returned).trim();
+    const mapped = resolveOrrnnDemoPublicCandleTimeframe(raw);
+    return raw.toUpperCase() === canonical || (mapped !== null && mapped === tf);
+  };
+  if (!matchesWireSymbol(payload.symbol) || !matchesCanonicalTf(payload.timeframe)) {
+    throw new Error('Candle history selection mismatch.');
+  }
   const byTime = new Map<number, unknown>();
   let rows = publicRows(payload, 'candles');
 
   // Fall back to `/api/v1/candles` when `/api/v2/candles` returns an empty list (e.g., weekend crypto feeds).
-  if (!rows.length) {
+  // Bridge `/api/v1/candles` does not support W1/MN (`1w`/`1M` returns 400); skip those to avoid wasted calls.
+  if (!rows.length && canonical !== 'W1' && canonical !== 'MN') {
     try {
       const feedPayload: any = await json(await publicBrokerFetch('/api/v1/candles?symbol=' + encodeURIComponent(wire) + '&tf=' + encodeURIComponent(tf) + '&limit=' + safeLimit, signal), 'Candle history');
       if (!isPublicBrokerContextCurrent(context)) throw new Error('Broker selection changed.');
-      if ((feedPayload.symbol === undefined || feedPayload.symbol === wire) && (feedPayload.tf === undefined || feedPayload.tf === tf) && (feedPayload.timeframe === undefined || feedPayload.timeframe === canonical)) {
+      if (matchesWireSymbol(feedPayload.symbol) && (feedPayload.tf === undefined || feedPayload.tf === tf) && matchesCanonicalTf(feedPayload.timeframe)) {
         rows = publicRows(feedPayload, 'candles');
       }
     } catch (error) {

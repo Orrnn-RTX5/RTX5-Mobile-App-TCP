@@ -7,7 +7,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import type { PersistedChartDrawing } from '../drawingPersistence';
 import { DRAWING_TOOL_META } from '../ObjectsScreen/drawingMeta';

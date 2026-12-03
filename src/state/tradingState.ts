@@ -387,16 +387,32 @@ export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
 };
 
 // Under memory pressure or backgrounding, retain only the most recently accessed candle context(s)
-// in Zustand RAM (disk + REST reload seamlessly if older symbols are revisited).
+// and cap the live quote dictionary so 198-symbol broker feeds do not bloat RAM on 2 GB devices
+// (disk + REST + live WS repopulate seamlessly as symbols are revisited).
 registerMemoryPressureListener((reason) => {
-  const maxKeep = reason === 'memoryWarning' ? 1 : 2;
+  const maxKeepCandles = reason === 'memoryWarning' ? 1 : 2;
+  const maxKeepQuotes = reason === 'memoryWarning' ? 60 : 80;
   useTradingState.setState((state) => {
-    const entries = Object.entries(state.candles);
-    if (entries.length <= maxKeep) {
+    const candleEntries = Object.entries(state.candles);
+    const quoteEntries = Object.entries(state.quotes);
+    const trimCandles = candleEntries.length > maxKeepCandles;
+    const trimQuotes = quoteEntries.length > maxKeepQuotes;
+    if (!trimCandles && !trimQuotes) {
       return state;
     }
-    return {
-      candles: Object.fromEntries(entries.slice(-maxKeep)),
-    };
+
+    const nextPatch: Partial<TradingState> = {};
+    if (trimCandles) {
+      nextPatch.candles = Object.fromEntries(candleEntries.slice(-maxKeepCandles));
+    }
+    if (trimQuotes) {
+      quoteEntries.sort(([, a], [, b]) => {
+        const tsA = Number(a?.lastReceivedAt ?? a?.lastTickAt ?? 0);
+        const tsB = Number(b?.lastReceivedAt ?? b?.lastTickAt ?? 0);
+        return tsB - tsA;
+      });
+      nextPatch.quotes = Object.fromEntries(quoteEntries.slice(0, maxKeepQuotes));
+    }
+    return nextPatch;
   });
 });

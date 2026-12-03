@@ -118,17 +118,16 @@ export const HistoryFilterHost = memo(function HistoryFilterHost() {
         style={[styles.layer, active ? styles.layerVisible : styles.layerHidden]}
         testID="history-filter-host-layer"
       >
-        {/* Build the filter screen only while open, in "hosted" mode; its back button closes the
-            layer. */}
-        <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
-          {active ? (
+        {/* Build the filter screen and iOS slide layer only while open, avoiding idle SharedValues/GestureDetectors. */}
+        {active ? (
+          <IosRetainedSlideLayer active={active} onSwipeBack={closeHost}>
             <HistoryFilterScreen
               hosted
               hostedActive
               onHostedBack={closeHost}
             />
-          ) : null}
-        </IosRetainedSlideLayer>
+          </IosRetainedSlideLayer>
+        ) : null}
       </View>
     </View>
   );

@@ -15,6 +15,7 @@
 import { useEffect, useState } from 'react';
 import { useUserPreferences } from '../../state/userPreferences';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 
 // Wait at least 1 second; if the phone never becomes idle, run anyway after at most 3 seconds.
 /**
@@ -65,6 +66,13 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
     // Nothing to schedule: already started, the user already opened Chart, or settings not loaded
     // yet.
     if (startupBooted || surfaceAlreadyActivated || !preferencesHydrated) {
+      return undefined;
+    }
+
+    // On 2 GB-class / older devices (or after an OS memoryWarning), skip spinning up
+    // an invisible background Chart WebView (~80-120 MB) during idle startup; the Chart
+    // WebView still boots cleanly on demand when the user opens the Chart tab.
+    if (shouldConserveDeviceMemory()) {
       return undefined;
     }
 

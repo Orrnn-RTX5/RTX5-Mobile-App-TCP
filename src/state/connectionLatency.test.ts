@@ -191,17 +191,17 @@ test('probeGatewayLatencyOnce reads /api/tcp-client/status with X-Broker-ID and 
   t.after(unsubscribe);
 
   await probeGatewayLatencyOnce();
-  assert.equal(requestedUrl, 'https://webterminal.orrnn.com/api/tcp-client/status');
+  assert.equal(requestedUrl, 'http://127.0.0.1:18404/api/tcp-client/status');
   assert.equal(requestedBrokerHeader, 'broker-a');
   assert.equal(getConnectionLatencySnapshot().gatewayLatencyMs, 0.14);
   assert.equal(getConnectionLatencySnapshot().gatewayConnected, true);
 
-  // If the deployed web terminal status endpoint fails, fall back cleanly to the local bridge.
+  // If the local bridge status endpoint fails, fall back cleanly to the remote web terminal status endpoint.
   const requestedUrls: string[] = [];
   globalThis.fetch = (async (url) => {
     const target = String(url);
     requestedUrls.push(target);
-    if (target.startsWith('https://webterminal.orrnn.com')) {
+    if (target.startsWith('http://127.0.0.1:18404')) {
       return new Response('unavailable', { status: 503 });
     }
     return new Response(JSON.stringify({ connected: true, rtt_ms: 14.2, avg_rtt_ms: 15.6 }), {
@@ -212,8 +212,8 @@ test('probeGatewayLatencyOnce reads /api/tcp-client/status with X-Broker-ID and 
 
   await probeGatewayLatencyOnce();
   assert.deepEqual(requestedUrls, [
-    'https://webterminal.orrnn.com/api/tcp-client/status',
     'http://127.0.0.1:18404/api/tcp-client/status',
+    'https://webterminal.orrnn.com/api/tcp-client/status',
   ]);
   assert.equal(getConnectionLatencySnapshot().gatewayLatencyMs, 15.6);
 

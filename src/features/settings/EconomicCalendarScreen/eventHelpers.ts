@@ -10,7 +10,7 @@
 // =============================================================================
 
 import { GDark } from '../../../ui/theme/glass';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { EconomicEvent, ImpactLevel } from '../../../api/economicCalendar';
 
 // Static tab labels, selectable impact severities, and currency filter chips shown on the calendar.

@@ -54,8 +54,8 @@ const STORAGE_KEY_PREFIX = CANDLE_SESSION_CACHE_STORAGE_PREFIX;
 /** Schema version. Bump this if `PersistedCandleCacheEntry` structure changes. */
 const STORAGE_VERSION = 4;
 
-/** Minimum delay between writing to device storage to prevent IO thrashing. */
-const PERSIST_THROTTLE_MS = 5000;
+/** Minimum delay between writing to device storage to prevent flash wear and SQLite IO thrashing. */
+const PERSIST_THROTTLE_MS = 60_000;
 
 /** Represents a single cached candle series on disk. */
 type PersistedCandleCacheEntry = {

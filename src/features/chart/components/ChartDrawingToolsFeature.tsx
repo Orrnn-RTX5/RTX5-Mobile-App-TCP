@@ -19,7 +19,7 @@
 // Imports: a fast-reacting button, icons, the bottom sheet, translations, the "+" icon, and the
 // drawing tool lists and command helpers.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { ScrollView, StyleSheet, View, Platform } from 'react-native';
 import { ActionSheet } from '../../../ui/components/ActionSheet';

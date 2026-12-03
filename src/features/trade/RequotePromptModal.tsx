@@ -8,7 +8,7 @@
 //   the new price or decline.
 // =============================================================================
 
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
 import type { TradeSide } from '../../domain/tradeSide';

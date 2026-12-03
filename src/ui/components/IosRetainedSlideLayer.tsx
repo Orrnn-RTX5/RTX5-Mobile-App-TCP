@@ -54,9 +54,9 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   onSwipeBack,
   children,
 }: IosRetainedSlideLayerProps) {
-  const translateX = useSharedValue(active ? 0 : resolveSlideStartOffset());
-  const opacity = useSharedValue(active ? 1 : 0.94);
-  const wasActiveRef = useRef(active);
+  const translateX = useSharedValue(resolveSlideStartOffset());
+  const opacity = useSharedValue(0.94);
+  const wasActiveRef = useRef(false);
   const activeRef = useRef(active);
   activeRef.current = active;
   const swipeBackSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -238,6 +238,11 @@ export const IosRetainedSlideLayer = memo(function IosRetainedSlideLayer(
 ) {
   if (Platform.OS !== 'ios') {
     return <>{props.children}</>;
+  }
+  // Avoid allocating Reanimated SharedValues, Pan GestureDetectors, and lifecycle listeners
+  // for hidden retained hosts that currently unmount their children while inactive.
+  if (!props.active && React.Children.toArray(props.children).length === 0) {
+    return null;
   }
   return <IosRetainedSlideLayerImpl {...props} />;
 });

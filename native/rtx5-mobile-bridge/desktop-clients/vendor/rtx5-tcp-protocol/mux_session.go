@@ -342,7 +342,8 @@ func (s *MuxSession) ServeLoop() error {
 			}
 
 		case FrameRPCRespChunk:
-			chunkCopy := append([]byte(nil), payload...)
+			// ReadMuxFrame already allocates a fresh per-frame buffer for payload; cap-reslice zero-copy.
+			chunkCopy := payload[:len(payload):len(payload)]
 			fin := (flags & FlagFIN) != 0
 			var chunkErr error
 			if (flags & FlagERR) != 0 {
@@ -367,8 +368,7 @@ func (s *MuxSession) ServeLoop() error {
 			}
 
 		case FrameWSOpen:
-			openCopy := append([]byte(nil), payload...)
-			go s.handleInboundWSOpen(sid, openCopy)
+			go s.handleInboundWSOpen(sid, payload[:len(payload):len(payload)])
 
 		case FrameWSOpenAck:
 			var ack WSOpenAckMeta
@@ -385,7 +385,7 @@ func (s *MuxSession) ServeLoop() error {
 			}
 
 		case FrameWSMsgText, FrameWSMsgBinary, FrameWSPing, FrameWSPong:
-			msgCopy := append([]byte(nil), payload...)
+			msgCopy := payload[:len(payload):len(payload)]
 			s.wsMu.Lock()
 			ws := s.wsStreams[sid]
 			s.wsMu.Unlock()
@@ -434,8 +434,7 @@ func (s *MuxSession) ServeLoop() error {
 
 		default:
 			if s.onControl != nil {
-				cp := append([]byte(nil), payload...)
-				s.onControl(s, ft, sid, flags, cp)
+				s.onControl(s, ft, sid, flags, payload[:len(payload):len(payload)])
 			}
 		}
 	}
@@ -507,8 +506,10 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 		return
 	}
 
-	// Wait for response header
+	// Wait for response header using an explicitly stopped Timer so completed RPCs do not leak 90s timers.
 	var respMeta RPCResponseMeta
+	hdrTimer := time.NewTimer(90 * time.Second)
+	defer hdrTimer.Stop()
 	select {
 	case respMeta = <-waiter.hdrCh:
 	case <-r.Context().Done():
@@ -517,7 +518,7 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 	case <-s.doneCh:
 		http.Error(w, "encrypted binary TCP session closed", http.StatusBadGateway)
 		return
-	case <-time.After(90 * time.Second):
+	case <-hdrTimer.C:
 		http.Error(w, "upstream service timeout over binary TCP", http.StatusGatewayTimeout)
 		return
 	}

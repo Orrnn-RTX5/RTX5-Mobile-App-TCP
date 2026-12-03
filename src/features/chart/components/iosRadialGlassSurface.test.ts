@@ -40,75 +40,58 @@ import {
 
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-test('resolveIosRadialGlassMode gates Liquid Glass to iOS and waits for 1:1 settle before mounting NativeGlassView', () => {
+test('resolveIosRadialGlassMode gates smooth circular hollow glass ring to iOS', () => {
   for (const platform of ['android', 'web']) {
     assert.equal(
       resolveIosRadialGlassMode({
         platform,
         visible: true,
-        hasNativeGlass: true,
-        nativeGlassReady: true,
+        hasMaskedView: true,
         reduceTransparency: false,
       }),
       'none',
     );
   }
 
-  // Hidden iOS menu unmounts live blur/glass to avoid idle WKWebView GPU work and opacity: 0 UIGlassEffect drop.
+  // Hidden iOS menu unmounts live blur for zero idle GPU cost.
   assert.equal(
     resolveIosRadialGlassMode({
       platform: 'ios',
       visible: false,
-      hasNativeGlass: true,
-      nativeGlassReady: true,
+      hasMaskedView: true,
       reduceTransparency: false,
     }),
     'instant-backing',
   );
 
-  // During the 165ms spin-in (`nativeGlassReady === false`), crystal BlurView renders seamlessly.
+  // Visible iOS menu uses exact menubar BlurView + LinearGradient masked to a smooth normal circular 36pt ring.
   assert.equal(
     resolveIosRadialGlassMode({
       platform: 'ios',
       visible: true,
-      hasNativeGlass: true,
-      nativeGlassReady: false,
+      hasMaskedView: true,
       reduceTransparency: false,
     }),
-    'blur-fallback',
+    'masked-blur-ring',
   );
 
-  // Once `opacity: 1` & 1:1 geometry have settled on iOS 26+, native UIGlassEffect activates.
+  // Safe hollow SVG fallback if RNCMaskedView is not linked.
   assert.equal(
     resolveIosRadialGlassMode({
       platform: 'ios',
       visible: true,
-      hasNativeGlass: true,
-      nativeGlassReady: true,
+      hasMaskedView: false,
       reduceTransparency: false,
     }),
-    'native-liquid-glass',
+    'hollow-ring-fallback',
   );
 
-  // iOS 16–18 (no ExpoGlassEffect) stays on crystal BlurView fallback.
+  // Reduce Transparency overrides live blur with a solid smooth hollow ring.
   assert.equal(
     resolveIosRadialGlassMode({
       platform: 'ios',
       visible: true,
-      hasNativeGlass: false,
-      nativeGlassReady: true,
-      reduceTransparency: false,
-    }),
-    'blur-fallback',
-  );
-
-  // Reduce Transparency overrides live glass/blur on iOS.
-  assert.equal(
-    resolveIosRadialGlassMode({
-      platform: 'ios',
-      visible: true,
-      hasNativeGlass: true,
-      nativeGlassReady: true,
+      hasMaskedView: true,
       reduceTransparency: true,
     }),
     'reduced-transparency',
@@ -124,7 +107,6 @@ test('buildIosRadialGlassPalette matches IosLiquidGlassTabBar crystal tokens ide
   assert.equal(dark.blurTint, 'systemThinMaterialDark');
   assert.equal(dark.blurIntensity, 48);
   assert.deepEqual([...dark.bodyGradient], ['rgba(255, 255, 255, 0.03)', 'rgba(14, 17, 23, 0.16)']);
-  assert.equal(dark.outerBorderColor, 'rgba(255, 255, 255, 0.16)');
   assert.equal(dark.activePillBg, 'rgba(255, 255, 255, 0.16)');
   assert.equal(dark.lensEdgeBorder, 'rgba(255, 255, 255, 0.34)');
   assert.equal(dark.reducedTransparencyBg, 'rgba(22, 24, 29, 0.94)');
@@ -133,7 +115,6 @@ test('buildIosRadialGlassPalette matches IosLiquidGlassTabBar crystal tokens ide
   assert.equal(light.blurTint, 'systemThinMaterialLight');
   assert.equal(light.blurIntensity, 56);
   assert.deepEqual([...light.bodyGradient], ['rgba(255, 255, 255, 0.24)', 'rgba(248, 250, 252, 0.18)']);
-  assert.equal(light.outerBorderColor, 'rgba(15, 23, 42, 0.08)');
   assert.equal(light.activePillBg, 'rgba(15, 23, 42, 0.065)');
   assert.equal(light.lensEdgeBorder, 'rgba(15, 23, 42, 0.14)');
   assert.equal(light.reducedTransparencyBg, 'rgba(248, 250, 252, 0.96)');
@@ -175,10 +156,11 @@ test('polar angle math, continuous unwrapping across 0°/360°, and 15-slot reso
   }
 });
 
-test('touch zone classification dismisses outside circular dial and keeps active scrubs locked smoothly', () => {
+test('touch zone classification dismisses outside ring & hollow center taps and keeps active scrubs locked smoothly', () => {
   const menuSize = 224;
   assert.equal(resolveRadialTouchZone(140, menuSize, false), 'outside');
   assert.equal(resolveRadialTouchZone(94, menuSize, false), 'ring');
+  assert.equal(resolveRadialTouchZone(50, menuSize, false), 'center');
   assert.equal(resolveRadialTouchZone(12, menuSize, false), 'center');
 
   assert.equal(resolveRadialTouchZone(150, menuSize, true), 'ring');
@@ -208,22 +190,25 @@ test('iOS radial menu matches menubar clean Liquid Glass with zero shadow smudge
     /\{isIOS \? \(\s*<IosLiquidGlassRadialMenu[\s\S]*?onSelectTimeframe=\{onSelectTimeframe\}[\s\S]*?onOutsideTap=\{handleBackdropPress\}[\s\S]*?\/>[\s\S]*?\) : \(\s*<>[\s\S]*?<View style=\{\[styles\.ring, \{ borderColor: accentColor \}\]\} \/>[\s\S]*?TIMEFRAME_ITEMS\.map[\s\S]*?actionItems\.map[\s\S]*?<\/>\s*\)\}/,
   );
 
-  // 2. Exact menubar Liquid Glass purity: single bare NativeGlassView, zero shadowOpacity/shadowRadius smudge,
-  //    zero thick rimGradient, 100% transparent crystal dropletShell with 0.75pt lensEdgeBorder.
+  // 2. Smooth normal circular hollow glass ring (exact menubar BlurView + LinearGradient via RNCMaskedView;
+  //    hollow SVG fallback; zero wavy multi-circle GlassContainer edges, zero middle layer, zero circumference
+  //    border lines, zero vertical divider ticks).
   assert.match(iosRadialSource, /if \(!isIOS\) \{\s*return null;\s*\}/);
-  assert.match(iosRadialSource, /loadNativeIosGlassRuntime\(Platform\.OS\)/);
+  assert.match(iosRadialSource, /loadOptionalIosMaskedView\(Platform\.OS\)/);
   assert.match(iosRadialSource, /createIphoneMenubarHapticsController/);
   assert.match(iosRadialSource, /registerInteractionLifecycleHandler/);
-  assert.equal((iosRadialSource.match(/<NativeGlassView\b/g) ?? []).length, 1);
-  assert.match(
-    iosRadialSource,
-    /<NativeGlassView[\s\S]*?testID="ios-radial-native-glass"[\s\S]*?glassEffectStyle="regular"[\s\S]*?colorScheme=\{glassColorScheme\}[\s\S]*?borderCurve:\s*'continuous'/,
-  );
+  assert.match(iosRadialSource, /<NativeMaskedView[\s\S]*?testID="ios-radial-masked-blur-ring"[\s\S]*?maskElement=\{hollowRingMaskElement\}/);
+  assert.match(iosRadialSource, /<BlurView[\s\S]*?tint=\{palette\.blurTint\}[\s\S]*?intensity=\{palette\.blurIntensity\}/);
+  assert.match(iosRadialSource, /borderWidth:\s*ringWidth,\s*borderColor:\s*'#000000',\s*backgroundColor:\s*'transparent'/);
+  assert.equal((iosRadialSource.match(/<Circle\b/g) ?? []).length, 1);
+  assert.match(iosRadialSource, /<Circle[\s\S]*?r=\{trackRadius\}[\s\S]*?strokeWidth=\{ringWidth\}[\s\S]*?fill="none"/);
+  assert.doesNotMatch(radialSource, /ringOuterBorder|ringInnerBorder/);
+  assert.match(iosRadialSource, /if \(zone === 'outside' \|\| zone === 'center'\) \{\s*dismissedOnGrantRef\.current = true;\s*callbacksRef\.current\.onOutsideTap\(\);/);
   assert.match(iosRadialSource, /dropletShell:\s*\{[\s\S]*?backgroundColor:\s*'transparent'/);
   assert.match(iosRadialSource, /borderWidth:\s*0\.75,\s*borderColor:\s*palette\.lensEdgeBorder/);
   assert.doesNotMatch(
     iosRadialSource,
-    /shadowOpacity|shadowRadius|glassEffectStyle="clear"|dimezisBlurView|GlassContainer|rimGradient/,
+    /NativeGlassContainer|NativeGlassView|centerReadoutPill|dividerTick|shadowOpacity|shadowRadius|glassEffectStyle="clear"|dimezisBlurView|rimGradient/,
   );
 
   // 3. ChartScreen keeps the iOS radial menu open on timeframe switches until the user taps outside it.

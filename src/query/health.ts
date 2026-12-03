@@ -22,6 +22,9 @@ import {
   useActiveBrokerQuerySession,
 } from './authenticatedQueryScope';
 
+// Import foreground lifecycle hook so backgrounded apps never poll `/health`.
+import { useAppForeground } from '../hooks/useAppForeground';
+
 // Root query key identifier for gateway health cache entries.
 export const HEALTH_KEY = 'health';
 
@@ -31,17 +34,19 @@ export const getHealthQueryKey = (cacheNamespace: string) =>
 
 /**
  * TanStack Query hook for gateway health check.
- * Polls every 30 seconds to monitor connectivity.
+ * Polls every 30 seconds while the app is in the foreground to monitor connectivity.
  */
 export function useHealth(enabled = true) {
   // Read the active authenticated broker session snapshot.
   const session = useActiveBrokerQuerySession();
+  const appForeground = useAppForeground();
 
   // Resolve the session's immutable cache namespace.
   const cacheNamespace = getSessionQueryCacheNamespace(session);
 
-  // Enable the query only when the caller allows it and an authenticated session is active.
-  const isEnabled = enabled && Boolean(session);
+  // Enable the query only when the caller allows it, an authenticated session is active,
+  // and the app is in the foreground (never poll `/health` while backgrounded).
+  const isEnabled = enabled && Boolean(session) && appForeground;
 
   // Register and return the TanStack Query observer.
   return useQuery<HealthResponse, Error>({
@@ -54,7 +59,7 @@ export function useHealth(enabled = true) {
     // Gate execution and polling on `isEnabled`.
     enabled: isEnabled,
     staleTime: 15000,       // 15s before stale
-    refetchInterval: isEnabled ? 30000 : false, // Poll every 30s
+    refetchInterval: isEnabled ? 30000 : false, // Poll every 30s in foreground only
     retry: 1,               // Only 1 retry for health checks
   });
 }

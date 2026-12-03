@@ -56,16 +56,30 @@ function harness() {
   const feedback:any[]=[]; const scripts:string[]=[]; const shared:unknown[]=[]; const modified:unknown[]=[];
   const state = {get positions(){return positions;}};
 
-  // Fake React refs. A ref is a box that keeps a value between redraws. They are kept by call
-  // order, so a second "render" gets the same boxes back.
+  // Fake React refs & memos. Refs keep values between redraws; memos recompute when deps change.
   const refs: any[]=[]; let refIndex=0;
+  const memos: { value: unknown; deps?: readonly unknown[] }[] = []; let memoIndex = 0;
 
   // Fake modules for every import of the hook: React, alerts and share, the orders API, error
   // text, the active broker session, positions, preferences, the action sheet, read-only mode, the
   // close flow, the TP/SL editor host, broker capabilities and quote freshness. Real modules are
   // used where the logic itself matters.
   const imports: Record<string,unknown> = {
-    react:{useCallback:(fn:unknown)=>fn,useEffect:()=>{},useRef:(value:unknown)=>refs[refIndex++] ?? (refs[refIndex-1]={current:value})},
+    react:{
+      useCallback:(fn:unknown)=>fn,
+      useEffect:()=>{},
+      useMemo:(factory:()=>unknown,deps?:readonly unknown[])=>{
+        const idx=memoIndex++;
+        const prev=memos[idx];
+        if (prev && deps && prev.deps && deps.length===prev.deps.length && deps.every((v,i)=>Object.is(v,prev.deps![i]))) {
+          return prev.value;
+        }
+        const value=factory();
+        memos[idx]={value,deps};
+        return value;
+      },
+      useRef:(value:unknown)=>refs[refIndex++] ?? (refs[refIndex-1]={current:value}),
+    },
     'react-native':{Alert:{alert:(title:string,message:string,buttons:unknown[],options:unknown)=>alerts.push({title,message,buttons,options})},Share:{share:async(value:unknown)=>{shared.push(value);}}},
     '../../api/orders':{ordersApi:{placeMarketOrder:async(payload:unknown)=>{submissions.push(payload); return orderWork();}}},
     '../../api/tradingErrors':{classifyTradingError:(e:any)=>({title:'Broker Error',message:e.message || e.response?.data?.message || 'Rejected'})},
@@ -109,8 +123,8 @@ function harness() {
     setPositions:(rows:any[])=>{positions=rows;},setSession:(value:string)=>{activeSession=value;},setLocked:(value:boolean)=>{locked=value;},
     setReadonly:(value:boolean)=>{readonly=value;},setOneClick:(value:boolean)=>{oneClick=value;},
 
-    // Runs the hook again, like a redraw, with the same refs.
-    render:()=>{refIndex=0;handle=exports.useChartPositionControls(input).handle;}};
+    // Runs the hook again, like a redraw, with the same refs and memo slots.
+    render:()=>{refIndex=0;memoIndex=0;handle=exports.useChartPositionControls(input).handle;}};
 }
 
 // Two close taps while the first close is still running close the position only once, and the

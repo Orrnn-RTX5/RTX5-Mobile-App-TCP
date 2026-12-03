@@ -106,7 +106,7 @@ import { TYPE } from '../src/ui/theme/typography';
 import { useTranslation } from '../src/i18n/useTranslation';
 
 // Import Ionicons vector icons (used here for the custom left Back arrow in Stack headers).
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import safeRouterBack so tapping Back pops history when available or safely falls back to "/" without crashing.
 import { safeRouterBack } from '../src/utils/navigation';
@@ -1038,8 +1038,9 @@ function RootLayout() {
   useEffect(() => {
     // Listen for OS app-state changes ('active', 'background', 'inactive').
     const subscription = AppState.addEventListener('change', state => {
-      // Whenever the app is no longer active in the foreground, flush pending journal logs to disk.
-      if (state !== 'active') void flushTerminalJournalStorage();
+      // Flush pending journal logs only on true backgrounding (skip transient iOS
+      // 'inactive' banners/Control Center to avoid SQLite WAL lock contention).
+      if (state === 'background') void flushTerminalJournalStorage();
     });
 
     // On unmount, remove the AppState listener and perform one final journal flush.
@@ -1193,9 +1194,10 @@ function RootLayout() {
       },
     });
 
-    // Helper that pauses recovery work and suspends all live WebSockets while backgrounded or switching accounts.
+    // Helper that pauses recovery work, aborts in-flight HTTP calls, and suspends all live WebSockets while backgrounded or switching accounts.
     const suspendSocketDemand = () => {
       recovery.suspend();
+      brokerApi.abortInFlightRequests();
       resetBinaryOrderFastLaneSocket();
       brokerRealtimeService.suspend();
       accountWsService.suspend();

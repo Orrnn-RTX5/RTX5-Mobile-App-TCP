@@ -53,44 +53,61 @@ const assertNativeSecureStorage = (): void => {
   }
 };
 
-// Encrypts and writes `value` under `key` in native SecureStore (retrying once on transient native error).
+// Backoff schedule (ms) for transient iOS Keychain (`securityd` XPC) / Android Keystore
+// lock contention during rapid OTA reload, cold boot, or foreground unlock transitions.
+const SECURE_STORAGE_RETRY_DELAYS_MS = [60, 150, 320] as const;
+
+const sleepRetry = (ms: number): Promise<void> =>
+  typeof setTimeout === 'function'
+    ? new Promise<void>((resolve) => setTimeout(resolve, ms))
+    : Promise.resolve();
+
+// Encrypts and writes `value` under `key` in native SecureStore (retrying on transient native errors).
 export const setSecureItemAsync = async (key: string, value: string): Promise<void> => {
   assertNativeSecureStorage();
   knownAbsentSecureKeys.delete(key);
   const options = Platform.OS === 'ios' ? IOS_SECURE_STORE_WRITE_OPTIONS : undefined;
-  try {
-    await SecureStore.setItemAsync(key, value, options);
-  } catch (firstError) {
-    // Retry once after a short backoff in case Android Keystore or iOS Keychain
-    // was momentarily busy during foreground/unlock transitions.
-    if (typeof setTimeout === 'function') {
-      await new Promise<void>((resolve) => setTimeout(resolve, 60));
-    }
-    knownAbsentSecureKeys.delete(key);
+  let firstError: unknown = null;
+  for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       await SecureStore.setItemAsync(key, value, options);
-    } catch {
-      throw firstError;
+      knownAbsentSecureKeys.delete(key);
+      return;
+    } catch (error) {
+      if (firstError === null) firstError = error;
+      if (attempt < SECURE_STORAGE_RETRY_DELAYS_MS.length) {
+        await sleepRetry(SECURE_STORAGE_RETRY_DELAYS_MS[attempt]);
+        knownAbsentSecureKeys.delete(key);
+      }
     }
   }
+  throw firstError;
 };
 
 // Reads and decrypts the string stored under `key` from native SecureStore (or returns `null`).
 export const getSecureItemAsync = async (key: string, throwOnError = false): Promise<string | null> => {
   try {
     assertNativeSecureStorage();
-    let value: string | null;
-    try {
-      value = await SecureStore.getItemAsync(key);
-    } catch (firstError) {
-      if (Platform.OS === 'web') {
-        throw firstError;
+    let value: string | null = null;
+    let lastError: unknown = null;
+    let succeeded = false;
+    for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        value = await SecureStore.getItemAsync(key);
+        succeeded = true;
+        break;
+      } catch (error) {
+        if (Platform.OS === 'web') {
+          throw error;
+        }
+        lastError = error;
+        if (attempt < SECURE_STORAGE_RETRY_DELAYS_MS.length) {
+          await sleepRetry(SECURE_STORAGE_RETRY_DELAYS_MS[attempt]);
+        }
       }
-      // Retry once after a short backoff to survive transient Keychain / Keystore lock contention.
-      if (typeof setTimeout === 'function') {
-        await new Promise<void>((resolve) => setTimeout(resolve, 60));
-      }
-      value = await SecureStore.getItemAsync(key);
+    }
+    if (!succeeded) {
+      throw lastError;
     }
     if (value === null) {
       knownAbsentSecureKeys.add(key);
@@ -109,12 +126,24 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
   }
 };
 
-// Deletes the secret stored under `key` from native SecureStore.
+// Deletes the secret stored under `key` from native SecureStore (retrying on transient native errors).
 export const removeSecureItemAsync = async (key: string): Promise<void> => {
   assertNativeSecureStorage();
   if (knownAbsentSecureKeys.has(key)) {
     return;
   }
-  await SecureStore.deleteItemAsync(key);
-  knownAbsentSecureKeys.add(key);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await SecureStore.deleteItemAsync(key);
+      knownAbsentSecureKeys.add(key);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attempt < SECURE_STORAGE_RETRY_DELAYS_MS.length) {
+        await sleepRetry(SECURE_STORAGE_RETRY_DELAYS_MS[attempt]);
+      }
+    }
+  }
+  throw lastError;
 };

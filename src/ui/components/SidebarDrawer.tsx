@@ -22,7 +22,7 @@ import { FastPressable as Pressable } from './FastPressable';
 
 
 // Import Ionicons vector icon set for menu row and theme selector icons.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 // Import Expo Constants to read the app display name and native build version for support mailto links.
 import Constants from 'expo-constants';
@@ -970,10 +970,10 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         {/* Null-rendering child that keeps `pathnameRef.current` synced with Expo Router without re-rendering the drawer */}
         <SidebarPathnameSync pathnameRef={pathnameRef} />
 
-        {/* Overlay */}
+        {/* Overlay: avoid renderToHardwareTextureAndroid on an empty full-screen
+            single-color backdrop so Android HWUI does not allocate a 10-18 MB offscreen FBO. */}
         <Animated.View
           pointerEvents="box-none"
-          renderToHardwareTextureAndroid={interactive}
           needsOffscreenAlphaCompositing={Platform.OS !== 'ios'}
           style={[
             ds.overlay,

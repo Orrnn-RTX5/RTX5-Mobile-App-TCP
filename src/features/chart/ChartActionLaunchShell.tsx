@@ -29,7 +29,7 @@
 // Icons, React hooks, React Native views, safe-area insets (space for the phone's status bar), the
 // symbol cleaner, translations, theme helpers, a fast-reacting button, glass theme colours, an
 // idle-time scheduler, the Objects scope store and the Objects page copy.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

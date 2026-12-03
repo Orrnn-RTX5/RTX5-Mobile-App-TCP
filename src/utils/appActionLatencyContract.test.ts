@@ -915,7 +915,7 @@ test('chart properties color picker keeps readouts live and commits chart colors
   assert.match(timeframeHostSource, /const open = useCallback\(\(\) => \{\s*if \(!active\) return;\s*controller\.show\(\)/);
   assert.match(timeframeHostSource, /useEffect\(\(\) => \{\s*if \(!active\) \{\s*controller\.hide\(\)/);
   assert.match(timeframeHostSource, /const handleSelect = useCallback\(\(timeframe: string\) => \{\s*controller\.hide\(\);\s*onSelect\(timeframe\)/);
-  assert.match(timeframeHostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*supportedTimeframes=\{SUPPORTED_TIMEFRAMES\}[\s\S]*onSelect=\{handleSelect\}/);
+  assert.match(timeframeHostSource, /<ChartTimeframePickerOverlay[\s\S]*controller=\{controller\}[\s\S]*supportedTimeframes=\{CANDLE_HISTORY_TIMEFRAMES\}[\s\S]*onSelect=\{handleSelect\}/);
   assert.match(source, /const handleOpenTimeframePicker = useCallback\(\(\) => \{\s*timeframePickerHostRef\.current\?\.open\(\);/);
   assert.doesNotMatch(timeframeHostSource, /\bhostReady\b|\bsetHostReady\b|return null/);
   assert.doesNotMatch(timeframeHostSource, /<Modal|animationType=|<ActionSheet/);

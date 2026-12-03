@@ -162,7 +162,7 @@ test('Trade Failed backdrop, close icon and Dismiss invoke only the close callba
     react: { createElement, memo: (component: unknown) => component },
     'react-native': { Platform: { OS: 'android' }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', StyleSheet: { create: (styles: unknown) => styles } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
-    '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     './FastPressable': { FastPressable: 'Pressable' },
     '../theme/glass': { GDark: palette, GLight: palette },
     '../theme/typography': typography,

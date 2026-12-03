@@ -221,6 +221,12 @@ type LiveAccountState = LiveAccountData & {
 // Default TTL (10 seconds) for shielding optimistic close metrics from stale WS/REST payloads.
 const OPTIMISTIC_CLOSE_SHIELD_TTL_MS = 10_000;
 
+// If no tokenized WebSocket metrics frame arrives within this window (e.g. WS disconnected),
+// allow untokenized REST snapshots (`GET /account/{login}`, which never emit `publication_token`)
+// to refresh live financial metrics instead of permanently locking out REST fallback.
+const TOKENIZED_STREAM_FALLBACK_STALE_MS = 15_000;
+let lastTokenizedMetricUpdateAtMs = 0;
+
 // Map of optimistically closing ticket IDs -> shield expiration epoch ms.
 const pendingOptimisticCloses = new Map<string, number>();
 
@@ -471,26 +477,36 @@ function mergeMetrics(
   }
 
   // Publication token monotonicity guard (Section 4.4)
+  if (loginChanged) {
+    lastTokenizedMetricUpdateAtMs = 0;
+  }
+
   const currentToken = !loginChanged && isValidPublicationToken(state.publication_token)
     ? state.publication_token
     : undefined;
 
   const incomingTokenRaw = data.publication_token;
   const incomingToken = isValidPublicationToken(incomingTokenRaw) ? incomingTokenRaw : undefined;
+  const tokenizedStreamRecentlyActive =
+    lastTokenizedMetricUpdateAtMs > 0 &&
+    Date.now() - lastTokenizedMetricUpdateAtMs <= TOKENIZED_STREAM_FALLBACK_STALE_MS;
 
   if (currentToken && !forceAuthoritative) {
     if (incomingTokenRaw === undefined) {
-      // Untokenized response after a tokenized snapshot:
-      // Do NOT overwrite any financial metric; only merge profile metadata if present.
-      const profilePatch: Partial<LiveAccountData> = {};
-      if (data.currency !== undefined) profilePatch.currency = data.currency;
-      if (data.currency_digits !== undefined) profilePatch.currency_digits = data.currency_digits;
-      if (data.leverage !== undefined) profilePatch.leverage = data.leverage;
-      if (Object.keys(profilePatch).length === 0) {
-        return state;
-      }
+      if (tokenizedStreamRecentlyActive) {
+        // Active tokenized WS stream: ignore untokenized REST financial metrics so older
+        // REST polls cannot roll back fresher WS ticks; merge profile metadata only.
+        const profilePatch: Partial<LiveAccountData> = {};
+        if (data.currency !== undefined) profilePatch.currency = data.currency;
+        if (data.currency_digits !== undefined) profilePatch.currency_digits = data.currency_digits;
+        if (data.leverage !== undefined) profilePatch.leverage = data.leverage;
+        if (Object.keys(profilePatch).length === 0) {
+          return state;
+        }
 
-      return { ...state, ...profilePatch };
+        return { ...state, ...profilePatch };
+      }
+      // WS stream silent/disconnected beyond TOKENIZED_STREAM_FALLBACK_STALE_MS: allow REST snapshot through.
     }
 
     if (incomingToken) {
@@ -500,6 +516,8 @@ function mergeMetrics(
       if (cmp < 0) {
         return state;
       }
+
+      lastTokenizedMetricUpdateAtMs = Date.now();
 
       // For an identical publication token, only backfill missing profile metadata (`currency`, `currency_digits`, `leverage`).
       if (cmp === 0) {
@@ -523,6 +541,10 @@ function mergeMetrics(
         return { ...state, ...profilePatch };
       }
     }
+  }
+
+  if (incomingToken) {
+    lastTokenizedMetricUpdateAtMs = Date.now();
   }
 
   // Clamp negative margin sentinels to `0` and set `metricsStatus = 'ok'` when validity fields were present.
@@ -666,6 +688,7 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
 
     // Resets all financial numbers and flags back to initial zero/false defaults.
     resetMetrics: () => {
+      lastTokenizedMetricUpdateAtMs = 0;
       clearAllOptimisticCloseShields();
       liveAccountBurstCoalescer?.reset();
       set({

@@ -440,10 +440,24 @@ function getErrorMessage(error: unknown): string {
   return typeof message === 'string' && message.trim() ? message.trim() : 'request failed';
 }
 
+// Coalesce foreground terminal journal writes into a 2s window (app backgrounding
+// still calls `flushTerminalJournalStorage()` immediately) to prevent 150 KB
+// AsyncStorage rewrites on every tap or trade log event.
+const TERMINAL_JOURNAL_IDLE_FLUSH_DEBOUNCE_MS = 2_000;
+
 // Defers AsyncStorage JSON serialization while an order burst is actively running.
 const scheduleTerminalJournalFlush = (action: () => void): (() => void) => {
   if (!isMarketOrderBurstActive()) {
-    return scheduleAfterVisualFrame(action);
+    let cancelFrame: (() => void) | null = null;
+    const debounceTimer = setTimeout(() => {
+      cancelFrame = scheduleAfterVisualFrame(action);
+    }, TERMINAL_JOURNAL_IDLE_FLUSH_DEBOUNCE_MS);
+    (debounceTimer as { unref?: () => void }).unref?.();
+    return () => {
+      clearTimeout(debounceTimer);
+      cancelFrame?.();
+      cancelFrame = null;
+    };
   }
 
   let done = false;

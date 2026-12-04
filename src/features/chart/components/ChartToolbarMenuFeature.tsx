@@ -35,6 +35,8 @@ type ChartToolbarMoreButtonProps = {
 type ChartToolbarMoreActionSheetProps = {
   onClose: () => void;
   onOpenAnalytics: () => void;
+  onOpenBarReplay?: () => void;
+  isReplayActive?: boolean;
   onOpenSpecification: () => void;
   onOpenTradingCalculator: () => void;
   onRemoveFromFavorites: () => void;
@@ -132,6 +134,8 @@ export function ChartToolbarMoreButton({
 export function ChartToolbarMoreActionSheet({
   onClose,
   onOpenAnalytics,
+  onOpenBarReplay,
+  isReplayActive = false,
   onOpenSpecification,
   onOpenTradingCalculator,
   onRemoveFromFavorites,
@@ -149,6 +153,15 @@ export function ChartToolbarMoreActionSheet({
 
       // The menu rows: each has a label, an icon and the action to run.
       actions={[
+        ...(onOpenBarReplay
+          ? [
+              {
+                label: isReplayActive ? 'Exit Bar Replay' : 'Bar Replay',
+                icon: <Ionicons name="play-back-outline" size={20} color={textMutedColor} />,
+                onPress: onOpenBarReplay,
+              },
+            ]
+          : []),
         // Remove the current symbol from the favorites list.
         {
           label: 'Remove from favorites',

@@ -1,4 +1,5 @@
 import { apiClient } from '../apiClient';
+import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 import { createClosePositionClientOrderId, isValidClientOrderId } from '../tradeIdempotency';
 import { createTradingApiError } from '../tradingErrors';
 import type {
@@ -150,6 +151,7 @@ export async function executeCloseBy(
   payload: CloseByPayload,
   options: { requestFn?: CloseByRequester; signal?: AbortSignal } = {},
 ): Promise<CloseByResponse> {
+  assertLiveOrdersAllowed('positions:closeBy');
   const body = buildCloseByRequestBody(payload);
   const requestFn = options.requestFn ?? apiClient;
   const response = await requestFn('/positions/close-by', {
@@ -177,6 +179,7 @@ export async function executeCloseByMultiple(
   payload: CloseByMultiplePayload,
   options: { requestFn?: CloseByRequester; signal?: AbortSignal } = {},
 ): Promise<CloseByMultipleResponse> {
+  assertLiveOrdersAllowed('positions:closeByMultiple');
   const body = buildCloseByMultipleRequestBody(payload);
   const requestFn = options.requestFn ?? apiClient;
   const response = await requestFn('/positions/close-by-multiple', {

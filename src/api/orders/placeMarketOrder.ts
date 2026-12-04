@@ -56,6 +56,7 @@
 // apiClient sends a normal HTTPS request to the trading server. It adds the server address and the
 // login token for us.
 import { apiClient } from '../apiClient';
+import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 
 // The fast binary TCP order connection: the action number for "place market order", the numbers for
 // buy / sell and for "market", and the function that sends the order and returns an HTTP-like
@@ -424,6 +425,8 @@ const placeMarketOrderAttempt = async (
   payload: PlaceOrderPayload,
   trace: MarketOrderAttemptTrace,
 ): Promise<PlaceOrderResponse> => {
+  assertLiveOrdersAllowed('orders:placeMarketOrder');
+
   // STEP 1: take a snapshot of who is logged in. Stop when nobody is.
   const initialOwner = captureActiveBrokerSessionOwnerStamp();
   if (!initialOwner) throw new StaleBrokerSessionError();

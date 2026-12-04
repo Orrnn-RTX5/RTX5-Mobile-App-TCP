@@ -28,6 +28,7 @@
 // apiClient sends a normal HTTPS request to the trading server. It adds the server address and the
 // login token for us.
 import { apiClient } from '../apiClient';
+import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 
 // The fast binary TCP order connection: the action number for "place pending order", a helper that
 // turns the order type into the two numbers the binary format uses, and the function that sends the
@@ -199,6 +200,8 @@ const normalizePendingOrderSymbolCandidate = (value: unknown): string => {
 export const placePendingOrder = async (
   payload: PlacePendingOrderPayload,
 ): Promise<PlacePendingOrderResponse> => {
+  assertLiveOrdersAllowed('orders:placePendingOrder');
+
   // STEP 1: safety checks. First: stop at once when pending order placement is switched off.
   // Guard the shared boundary as well as the UI. Drafts must never reach the
   // network or reconciliation through a retained or programmatic caller.

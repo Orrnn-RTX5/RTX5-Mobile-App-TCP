@@ -60,10 +60,10 @@ test('trade history connectors use exact chart time and price coordinates', () =
   assert.match(source, /var angle = Math\.atan2\(deltaY, deltaX\)/);
   assert.match(source, /line\.style\.position = 'absolute'/);
   assert.match(source, /line\.style\.width = length \+ 'px'/);
-  assert.match(source, /line\.setAttribute\('data-rtx5-line-style', 'solid'\)/);
+  assert.match(source, /line\.setAttribute\('data-rtx5-line-style', 'dashed'\)/);
   assert.match(source, /line\.style\.borderTopStyle = 'none'/);
-  assert.match(source, /line\.style\.backgroundImage = 'none'/);
-  assert.match(source, /line\.style\.backgroundColor = color/);
+  assert.match(source, /line\.style\.backgroundColor = 'transparent'/);
+  assert.match(source, /repeating-linear-gradient\(to right, ' \+ color \+ ' 0px, ' \+ color \+ ' 4px, transparent 4px, transparent 8px\)/);
   assert.match(source, /line\.style\.transformOrigin = '0 50%'/);
   assert.match(source, /var segTransform = verticalScale < 1[\s\S]*scaleY\(/);
   assert.match(source, /line\.style\.pointerEvents = 'none'/);
@@ -129,14 +129,17 @@ test('trade history connectors render as a crisp solid rotated line', () => {
 
   const line = nodes.get('history-segment:seg-1');
   assert.ok(line, 'connector DOM node must be created');
-  assert.equal(line.attributes['data-rtx5-line-style'], 'solid');
+  assert.equal(line.attributes['data-rtx5-line-style'], 'dashed');
   assert.equal(line.style.left, '10px');
   assert.equal(line.style.top, '79.5px');
   assert.equal(line.style.width, '50px');
   assert.equal(line.style.height, '1px');
   assert.equal(line.style.borderTopStyle, 'none');
-  assert.equal(line.style.backgroundImage, 'none');
-  assert.equal(line.style.backgroundColor, '#2962FF');
+  assert.equal(line.style.backgroundColor, 'transparent');
+  assert.equal(
+    line.style.backgroundImage,
+    'repeating-linear-gradient(to right, #2962FF 0px, #2962FF 4px, transparent 4px, transparent 8px)',
+  );
   assert.equal(line.style.transformOrigin, '0 50%');
   assert.equal(line.style.transform, `rotate(${Math.atan2(-30, 40)}rad) scaleY(0.55)`);
   assert.equal(line.style.pointerEvents, 'none');
@@ -230,8 +233,8 @@ test('trade history deals render as thin DOM arrows whose tip sits on the exact 
 
   assert.match(
     source,
-    /arrowNode\.style\.top = \(arrowUp\s*\? arrowY - pinR\s*: arrowY - totalArrowHeight \+ pinR\) \+ 'px'/,
-    'buy tips point up at the price from below; sell tips point down at it from above',
+    /arrowNode\.style\.top = \(arrowUp\s*\? arrowY\s*: arrowY - arrowSize\.height\) \+ 'px'/,
+    'buy tips point up at the exact price from below; sell tips point down at it from above (no dot offset)',
   );
 
   // Arrows are centred on the candle and ignore touches.

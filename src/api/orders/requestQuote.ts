@@ -12,6 +12,7 @@
 // ============================================================================
 
 import { apiClient } from '../apiClient';
+import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 import { createTradeIdempotencyKey, isValidClientOrderId } from '../tradeIdempotency';
 import { TradingApiError } from '../tradingErrors';
 import { normalizeOrderFillPolicy, type OrderFillPolicy } from '../../features/trade/fillPolicy';
@@ -246,6 +247,7 @@ export async function requestQuote(
   payload: RequestQuotePayload,
   options: RequestQuoteClientOptions = {},
 ): Promise<QuoteRequestRecord> {
+  assertLiveOrdersAllowed('orders:requestQuote');
   const symbol = typeof payload.symbol === 'string' ? payload.symbol.trim() : '';
   if (!symbol) {
     throw new RequestQuoteApiError(400, 'INVALID_INPUT', 'symbol is required.', {
@@ -367,6 +369,7 @@ export async function confirmRequestQuote(
   payload: ConfirmRequestQuotePayload,
   options: RequestQuoteClientOptions = {},
 ): Promise<ConfirmRequestQuoteResponse> {
+  assertLiveOrdersAllowed('orders:confirmRequestQuote');
   const requestId = typeof payload.request_id === 'string' ? payload.request_id.trim() : '';
   if (!requestId) {
     throw new RequestQuoteApiError(400, 'INVALID_INPUT', 'request_id is required.', {

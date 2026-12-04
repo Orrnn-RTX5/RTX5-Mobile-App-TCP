@@ -83,6 +83,7 @@
 // apiClient sends a normal HTTPS request to the trading server. It adds the
 // login token, and renews the login when the server answers 401.
 import { apiClient } from '../apiClient';
+import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 
 // The binary "fast lane" for trade actions (see the file header).
 import {
@@ -321,6 +322,8 @@ const submitClosePositionRequest = async (
 
 // Resolves to the normalized `ClosePositionResponse` or throws on failure.
 ): Promise<ClosePositionResponse> => {
+  assertLiveOrdersAllowed('positions:closePosition');
+
   // One client_order_id per user close action (cls-<ticket tail>-<random hex>,
   // made in ../tradeIdempotency.ts). The only resend of these exact bytes is
   // brokerApi's replay after a 401 refresh, which the gateway deduplicates by
@@ -908,6 +911,8 @@ export const positionsApi = {
 
   // Resolves to the validated `ModifyPositionAckWire` acknowledgement.
   ): Promise<ModifyPositionAckWire> => {
+    assertLiveOrdersAllowed('positions:modifyPosition');
+
     // Defense in depth: direct/programmatic callers must not bypass the UI
     // capability gate. This throws before journaling or any network request.
     // (Simple words: the screen already blocks SL/TP changes for brokers that

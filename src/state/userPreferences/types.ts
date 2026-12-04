@@ -316,8 +316,14 @@ export type UserPreferencesState = {
   // UI: Whether biometric app lock is enabled in local user preferences.
   biometricLockEnabled: boolean;
 
+  // UI: Whether the Market News feed is enabled in Settings/Options (default true).
+  enableNews: boolean;
+
   // UI Action: Enables or disables the local biometric lock preference.
   setBiometricLockEnabled: (enabled: boolean) => void;
+
+  // UI Action: Enables or disables the Market News feed across the app.
+  setEnableNews: (enabled: boolean) => void;
 
   // UI Action: Updates the active UI language across all screens using `t(...)`.
   setLanguage: (lang: LanguageCode) => void;

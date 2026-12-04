@@ -72,6 +72,9 @@ import {
 // Import helper to parse the `investor` read-only flag from auth payloads
 import { readInvestorSessionFlag } from './investorSession';
 
+// Tier-1 Bar Replay kill-switch: synchronously blocks all live order/position HTTP mutations during replay
+import { assertLiveOrdersAllowed } from '../features/bar-replay/liveOrderGuard';
+
 // Import trade idempotency key generator and route classifier
 import { createTradeIdempotencyKey, getTradeIdempotencyAction } from './tradeIdempotency';
 
@@ -728,10 +731,14 @@ export class BrokerAPI {
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
 
-    // Enforce trading session and order readiness checks on `/orders` and `/positions` mutations
+    // Enforce trading session and order readiness checks on `/orders`, `/positions`, and `/accounts/.../close-all` mutations
     const mutationPath = /^https?:\/\//i.test(endpoint) ? new URL(endpoint).pathname : endpoint.split('?')[0];
-    const tradingMutation = method !== 'GET' && method !== 'HEAD' && /^\/(?:api\/v2\/)?(?:orders|positions)(?:\/|$)/.test(mutationPath);
+    const isAccountCloseAll = method === 'POST' && /^\/(?:api\/v2\/)?accounts\/[^/]+\/close-all\/?$/i.test(mutationPath);
+    const tradingMutation = method !== 'GET' && method !== 'HEAD' && (
+      /^\/(?:api\/v2\/)?(?:orders|positions)(?:\/|$)/.test(mutationPath) || isAccountCloseAll
+    );
     if (tradingMutation) {
+      assertLiveOrdersAllowed(`http-rest:${method}:${mutationPath}`);
       assertTradingSession(capture.session.cacheNamespace);
       if (method === 'POST' && /^\/(?:api\/v2\/)?orders\/?$/.test(mutationPath)) {
         const body = typeof options.body === 'string' ? JSON.parse(options.body) : null;

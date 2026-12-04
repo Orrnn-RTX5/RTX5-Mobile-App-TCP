@@ -79,6 +79,45 @@ export const TvTradeClock = ({
 export const TvSlTpIcon = TvTradeClock;
 
 /**
+ * Bar Replay rewind (`<<`) icon in the chart header. Blue when replay is active;
+ * displays a small accent indicator dot while playback is running.
+ */
+export const TvReplay = ({
+  color = '#0F172A',
+  size = CHART_HEADER_ICON_SIZE,
+  active = false,
+  playing = false,
+}: {
+  color?: string;
+  size?: number;
+  active?: boolean;
+  playing?: boolean;
+}) => {
+  const iconColor = active ? '#2962FF' : color;
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M11.6 6.2L5.2 12L11.6 17.8V6.2Z"
+        stroke={iconColor}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill={active ? iconColor : 'none'}
+      />
+      <Path
+        d="M18.8 6.2L12.4 12L18.8 17.8V6.2Z"
+        stroke={iconColor}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill={active ? iconColor : 'none'}
+      />
+      {playing ? <Circle cx="19.5" cy="4.5" r="2.6" fill="#22C55E" /> : null}
+    </Svg>
+  );
+};
+
+/**
  * Lightning icon for one-click trading in the chart header. Blue when one-click trading is on.
  */
 export const TvOneClick = ({

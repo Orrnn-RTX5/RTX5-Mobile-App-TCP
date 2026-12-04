@@ -1,0 +1,358 @@
+/**
+ * Market News API client, defensive response normalizer, strict URL validator,
+ * error classifier, and symbol-to-currency extractor (`GET /api/v1/news`).
+ *
+ * Parity & security guarantees:
+ * - Public / unauthenticated endpoint (`GET {API_ROOT_BASE_URL}/api/v1/news`) with
+ *   `Accept: application/json` (strips any trailing `/api/v2` from broker API base).
+ * - Combined 15s request timeout + caller `AbortSignal` cancellation (Hermes-safe).
+ * - HTTP 404/502/503 -> `NewsServiceError('unavailable')` ("News is not available");
+ *   all other HTTP errors, network failures, JSON parse errors, or timeouts -> `'failed'`.
+ * - Strictly allows only absolute `http:` and `https:` URLs; drops items with blank
+ *   titles or unsafe/invalid URLs; caps at 200 unique items; ignores unknown fields.
+ */
+
+import { captureActiveBrokerSession } from '../../state/activeBrokerSession';
+import { getPublicBrokerContext } from '../../state/publicBrokerContext';
+import { formatNewsText } from './newsTextFormatter';
+import type { NewsErrorKind, NewsItem, NewsQuery } from './types';
+
+export const NEWS_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+export const NEWS_READ_STORAGE_KEY = 'rtx.news.read.v1';
+export const NEWS_MAX_ITEMS = 200;
+export const NEWS_DEFAULT_LIMIT = 200;
+export const NEWS_REQUEST_TIMEOUT_MS = 15_000;
+
+export const MAX_TITLE_LENGTH = 500;
+export const MAX_BODY_LENGTH = 20_000;
+export const MAX_SHORT_FIELD_LENGTH = 80;
+export const MAX_URL_LENGTH = 2048;
+
+const UNAVAILABLE_STATUSES = new Set([404, 502, 503]);
+
+export class NewsServiceError extends Error {
+  constructor(
+    public readonly kind: NewsErrorKind,
+    public readonly status?: number,
+  ) {
+    super(kind === 'unavailable' ? 'News is not available' : 'News request failed');
+    this.name = 'NewsServiceError';
+  }
+}
+
+export function isNewsAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; message?: unknown };
+  return (
+    err.name === 'AbortError' ||
+    (typeof err.message === 'string' && /\babort(ed)?\b/i.test(err.message))
+  );
+}
+
+function createAbortError(): Error {
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+export function mapNewsError(error: unknown): NewsServiceError {
+  if (error instanceof NewsServiceError) return error;
+  if (error && typeof error === 'object' && 'status' in error) {
+    const rawStatus = (error as { status?: unknown }).status;
+    if (typeof rawStatus === 'number' && Number.isFinite(rawStatus)) {
+      return new NewsServiceError(
+        UNAVAILABLE_STATUSES.has(rawStatus) ? 'unavailable' : 'failed',
+        rawStatus,
+      );
+    }
+  }
+  return new NewsServiceError('failed');
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function toText(value: unknown, maxLength: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+}
+
+/**
+ * Strictly validates that `value` is an absolute `http:` or `https:` URL
+ * within `MAX_URL_LENGTH` characters. Explicitly rejects `javascript:`, `data:`,
+ * `vbscript:`, `file:`, `ftp:`, relative paths, and protocol-relative URLs.
+ */
+export function sanitizeNewsUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH) return null;
+  if (trimmed.startsWith('//') || trimmed.startsWith('/')) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (!parsed.hostname) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Deterministic negative fallback ID via DJB2 hash (never collides with positive server IDs). */
+function fallbackNewsId(url: string): number {
+  let hash = 5381;
+  for (let i = 0; i < url.length; i += 1) {
+    hash = ((hash << 5) + hash + url.charCodeAt(i)) | 0;
+  }
+  return -(Math.abs(hash) + 1);
+}
+
+/**
+ * Defensive normalization of the `/api/v1/news` payload.
+ * Accepts `{ count?: number, items: unknown[] }` or bare `unknown[]`.
+ * Drops items without a clean non-empty title or valid http(s) URL, deduplicates
+ * by `id`, caps at `NEWS_MAX_ITEMS` (200), and ignores unknown fields.
+ */
+export function normalizeNewsResponse(payload: unknown): NewsItem[] {
+  const rawItems = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? (payload as { items?: unknown }).items
+      : undefined;
+  if (!Array.isArray(rawItems)) return [];
+
+  const seen = new Set<number>();
+  const items: NewsItem[] = [];
+
+  for (let i = 0; i < rawItems.length; i += 1) {
+    if (items.length >= NEWS_MAX_ITEMS) break;
+    const raw = rawItems[i];
+    if (!raw || typeof raw !== 'object') continue;
+
+    const record = raw as Record<string, unknown>;
+    const title = formatNewsText(toText(record.title, MAX_TITLE_LENGTH), { singleLine: true });
+    const url = sanitizeNewsUrl(record.url);
+    if (!title || !url) continue;
+
+    const id = toFiniteNumber(record.id) ?? fallbackNewsId(url);
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const rawPriority = toFiniteNumber(record.priority);
+    const rawPublishedAt = toFiniteNumber(record.published_at);
+    const rawFetchedAt = toFiniteNumber(record.fetched_at);
+
+    items.push({
+      id,
+      title,
+      body: formatNewsText(toText(record.body, MAX_BODY_LENGTH)).slice(0, MAX_BODY_LENGTH),
+      source: toText(record.source, MAX_SHORT_FIELD_LENGTH),
+      category: toText(record.category, MAX_SHORT_FIELD_LENGTH).toLowerCase(),
+      currency: toText(record.currency, MAX_SHORT_FIELD_LENGTH).toUpperCase(),
+      priority: rawPriority === null ? 0 : Math.max(0, Math.trunc(rawPriority)),
+      publishedAt: rawPublishedAt !== null && rawPublishedAt > 0 ? rawPublishedAt : 0,
+      fetchedAt: rawFetchedAt !== null && rawFetchedAt > 0 ? rawFetchedAt : 0,
+      url,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * Derives `[base, quote]` 3-letter currency codes from a trading symbol.
+ * - `EURUSD` -> `['EUR', 'USD']`
+ * - `EUR/USD` -> `['EUR', 'USD']`
+ * - `XAUUSD.m` -> `['XAU', 'USD']`
+ * - `GBPJPY-F` -> `['GBP', 'JPY']`
+ * - `BTCUSD` -> `['BTC', 'USD']`
+ * - `eurusd#` -> `['EUR', 'USD']`
+ * - `US30`, `123456`, `''`, `null` -> `[]`
+ */
+export function deriveSymbolCurrencies(symbol: string | null | undefined): string[] {
+  if (!symbol) return [];
+  const upper = symbol.trim().toUpperCase();
+  if (!upper) return [];
+
+  // Support slash-delimited FX pairs (e.g. `EUR/USD` or `EUR/USD.m`) as well as direct 6-letter pairs.
+  const slashMatch = /^([A-Z]{3})\/([A-Z]{3})(?:[^A-Z0-9].*)?$/.exec(upper);
+  if (slashMatch) {
+    return [slashMatch[1], slashMatch[2]];
+  }
+
+  const head = upper.split(/[^A-Z0-9]/, 1)[0] ?? '';
+  if (head.length < 6) return [];
+  const base = head.slice(0, 3);
+  const quote = head.slice(3, 6);
+  if (!/^[A-Z]{3}$/.test(base) || !/^[A-Z]{3}$/.test(quote)) return [];
+  return [base, quote];
+}
+
+export function clampNewsLimit(limit: number | undefined): number {
+  if (limit === undefined) return NEWS_DEFAULT_LIMIT;
+  const value = Math.trunc(limit);
+  if (!Number.isFinite(value) || value < 1) return NEWS_DEFAULT_LIMIT;
+  return Math.min(value, NEWS_MAX_ITEMS);
+}
+
+/**
+ * Strips any trailing `/api/v2` (or `/api/v1`) suffix so `/api/v1/news` resolves cleanly
+ * against the broker API root URL.
+ */
+export function resolveNewsApiRootBaseUrl(rawApiBase: string): string {
+  return rawApiBase
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api\/v[12]$/i, '');
+}
+
+export function buildNewsRequestUrl(apiRootBaseUrl: string, query: NewsQuery = {}): string {
+  const root = resolveNewsApiRootBaseUrl(apiRootBaseUrl);
+  const params = new URLSearchParams({
+    limit: String(clampNewsLimit(query.limit)),
+  });
+  if (query.currency) params.set('currency', query.currency);
+  if (query.category) params.set('category', query.category);
+  if (query.source) params.set('source', query.source);
+  return `${root}/api/v1/news?${params.toString()}`;
+}
+
+export interface FetchNewsEndpointContext {
+  apiRootBaseUrl: string;
+  brokerId?: string;
+}
+
+export function resolveActiveNewsEndpointContext(): FetchNewsEndpointContext | null {
+  const active = captureActiveBrokerSession();
+  if (active?.session?.apiBase) {
+    const apiRootBaseUrl = resolveNewsApiRootBaseUrl(active.session.apiBase);
+    if (apiRootBaseUrl) {
+      return {
+        apiRootBaseUrl,
+        brokerId: active.session.brokerId || undefined,
+      };
+    }
+  }
+
+  const pub = getPublicBrokerContext();
+  if (pub?.apiBase) {
+    const apiRootBaseUrl = resolveNewsApiRootBaseUrl(pub.apiBase);
+    if (apiRootBaseUrl) {
+      return {
+        apiRootBaseUrl,
+        brokerId: pub.feedBrokerId || pub.brokerId || undefined,
+      };
+    }
+  }
+
+  return null;
+}
+
+export interface FetchNewsRuntimeOptions {
+  apiRootBaseUrl?: string;
+  brokerId?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+/**
+ * Public / unauthenticated fetch against `GET {API_ROOT_BASE_URL}/api/v1/news`.
+ * Honors both the caller's `AbortSignal` and a 15-second request timeout.
+ */
+export async function fetchNews(
+  query: NewsQuery = {},
+  runtime?: FetchNewsRuntimeOptions,
+): Promise<NewsItem[]> {
+  if (query.signal?.aborted) {
+    throw createAbortError();
+  }
+
+  const resolvedCtx = runtime?.apiRootBaseUrl
+    ? {
+        apiRootBaseUrl: resolveNewsApiRootBaseUrl(runtime.apiRootBaseUrl),
+        brokerId: runtime.brokerId,
+      }
+    : resolveActiveNewsEndpointContext();
+
+  if (!resolvedCtx || !resolvedCtx.apiRootBaseUrl) {
+    throw new NewsServiceError('unavailable');
+  }
+
+  const fetchImpl = runtime?.fetchImpl ?? fetch;
+  const timeoutMs = runtime?.timeoutMs ?? NEWS_REQUEST_TIMEOUT_MS;
+  const url = buildNewsRequestUrl(resolvedCtx.apiRootBaseUrl, query);
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (resolvedCtx.brokerId) {
+    headers['X-Broker-ID'] = resolvedCtx.brokerId;
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    controller.abort();
+  };
+  if (query.signal) {
+    query.signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  const timeoutHandle = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      throw new NewsServiceError(
+        UNAVAILABLE_STATUSES.has(response.status) ? 'unavailable' : 'failed',
+        response.status,
+      );
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new NewsServiceError('failed', response.status);
+    }
+
+    return normalizeNewsResponse(payload);
+  } catch (error) {
+    if (query.signal?.aborted) {
+      throw createAbortError();
+    }
+    if (timedOut) {
+      throw new NewsServiceError('failed');
+    }
+    if (error instanceof NewsServiceError) {
+      throw error;
+    }
+    if (isNewsAbortError(error)) {
+      throw createAbortError();
+    }
+    throw mapNewsError(error);
+  } finally {
+    clearTimeout(timeoutHandle);
+    if (query.signal) {
+      query.signal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+}

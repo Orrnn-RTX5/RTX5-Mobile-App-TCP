@@ -372,6 +372,7 @@ type SettingsReadyRoute = (typeof SETTINGS_READY_ROUTE_PATHS)[number];
 const SETTINGS_HOSTED_ROUTE_DESTINATIONS: Partial<Record<SettingsReadyRoute, SidebarHostDestination>> = {
   '/settings/accounts': 'accounts',
   '/settings/economic-calendar': 'economic-calendar',
+  '/news': 'news',
   '/settings/journal': 'journal',
   '/settings/help': 'help',
   '/settings/interface': 'interface',
@@ -395,7 +396,7 @@ type SearchableSettingsItem = {
   iconKind?: SettingsCustomIconKind;
   keywords?: readonly string[];
   routePath?: SettingsReadyRoute;
-  action?: 'support-email' | 'report-bug' | 'charts';
+  action?: 'support-email' | 'report-bug' | 'charts' | 'toggle-enable-news';
 };
 
 // ---- C. MAIN SETTINGS SCREEN COMPONENT (MEMOISED) --------------------------
@@ -411,6 +412,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const {
     oneClickAccepted,
     setOneClickAccepted,
+    enableNews,
+    setEnableNews,
     accountType,
     accountEnvironmentSource,
     setThemeMode,
@@ -420,6 +423,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     useShallow((state) => ({
       oneClickAccepted: state.oneClickAccepted,
       setOneClickAccepted: state.setOneClickAccepted,
+      enableNews: state.enableNews,
+      setEnableNews: state.setEnableNews,
       accountType: state.accountType,
       accountEnvironmentSource: state.accountEnvironmentSource,
       setThemeMode: state.setThemeMode,
@@ -990,6 +995,10 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     openReadySettingsRoute('/news');
   }, [openReadySettingsRoute]);
 
+  const handleToggleEnableNews = useCallback(() => {
+    setEnableNews(!enableNews);
+  }, [enableNews, setEnableNews]);
+
   const handlePrepareSecurity = useCallback(() => {
     prepareReadySettingsRoute('/settings/security');
   }, [prepareReadySettingsRoute]);
@@ -1077,6 +1086,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Subscriptions', sub: 'Active plans', icon: 'card-outline', tone: 'primary', keywords: ['Billing', 'Plans', 'Market Data'], routePath: '/settings/subscriptions' },
       { title: 'Mailbox', sub: 'Broker messages', icon: 'mail-outline', tone: 'primary', keywords: ['Mail', 'Inbox', 'Messages'], routePath: '/mail' },
       { title: 'News', sub: 'Market news', icon: 'newspaper-outline', tone: 'primary', keywords: ['Market News', 'Headlines', 'Feed'], routePath: '/news' },
+      { title: 'Enable News', sub: enableNews ? 'On' : 'Off', icon: 'notifications-outline', tone: 'primary', keywords: ['Market News', 'News Feed', 'Disable News'], action: 'toggle-enable-news' },
       { title: 'Journal', sub: 'Activity log', icon: 'document-text-outline', tone: 'primary', routePath: '/settings/journal' },
       { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline', tone: 'primary' },
       { title: 'Support', sub: supportEmail, icon: 'headset-outline', tone: 'secondary', action: 'support-email' },
@@ -1084,7 +1094,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Help', sub: 'FAQ', icon: 'help-circle-outline', tone: 'secondary', routePath: '/settings/help' },
       { title: 'About', sub: `v${appVersion}`, icon: 'information-circle-outline', tone: 'brand', iconKind: 'about', routePath: '/settings/about' },
     ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry');
-  }, [appVersion, currentLanguageNative, isSearching, securitySubtitle, showNewAccountEntry, supportEmail, themeMode]);
+  }, [appVersion, currentLanguageNative, enableNews, isSearching, securitySubtitle, showNewAccountEntry, supportEmail, themeMode]);
 
   const searchResults = useMemo(() => {
     if (!searchQuery) return SEARCHABLE_ITEMS;
@@ -1105,6 +1115,11 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
    */
   const handleSearchResultPress = useCallback((item: SearchableSettingsItem) => {
     if (!item.routePath && !item.action) {
+      return;
+    }
+
+    if (item.action === 'toggle-enable-news') {
+      handleToggleEnableNews();
       return;
     }
 
@@ -1131,7 +1146,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     if (item.routePath) {
       openReadySettingsRoute(item.routePath);
     }
-  }, [handleEmailSupport, handleOpenCharts, handleReportBug, openReadySettingsRoute, setSearchActive]);
+  }, [handleEmailSupport, handleOpenCharts, handleReportBug, handleToggleEnableNews, openReadySettingsRoute, setSearchActive]);
 
   const searchBarStyle: any = themeMode === 'dark' ? {
     backgroundColor: '#1E1E1E',
@@ -1215,6 +1230,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
             <View style={[styles.groupCard, styles.cardShadow, { marginTop: 8, marginHorizontal: 0 }]}>
               {searchResults.length > 0 ? searchResults.map((item, index) => {
                 const isThemeItem = item.title === 'Theme';
+                const isEnableNewsItem = item.title === 'Enable News';
                 const routePath = item.routePath;
                 const itemIconPalette = iconPalettes[item.tone];
 
@@ -1237,6 +1253,17 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                           <AnimatedSlideToggle
                             testID="settings-search-theme-toggle"
                             value={themeMode === 'light'}
+                            onTrackColor={settingsSwitchTrack}
+                            offTrackColor={settingsSwitchOffTrack}
+                            onThumbColor="#3b82f6"
+                            offThumbColor={settingsSwitchThumbInactive}
+                          />
+                        </View>
+                      ) : isEnableNewsItem ? (
+                        <View pointerEvents="none">
+                          <AnimatedSlideToggle
+                            testID="settings-search-enable-news-toggle"
+                            value={enableNews}
                             onTrackColor={settingsSwitchTrack}
                             offTrackColor={settingsSwitchOffTrack}
                             onThumbColor="#3b82f6"
@@ -1488,6 +1515,35 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
               title={t('News')}
               sub={t('Market news')}
               onPress={handleOpenNews}
+            />
+
+            <View style={styles.dividerInner} />
+
+            <SettingRow
+              T={T}
+              styles={styles}
+              icon="notifications-outline"
+              color={iconPalettes.primary.glyph}
+              iconBg={iconPalettes.primary.bg}
+              iconBorderColor={iconPalettes.primary.border}
+              chevronColor={rowChevronColor}
+              title={t('Enable News')}
+              sub={enableNews ? t('On') : t('Off')}
+              onPress={handleToggleEnableNews}
+              activateOnPressIn={Platform.OS !== 'ios'}
+              activateOnTouchStart={Platform.OS !== 'ios'}
+              rightElement={
+                <View pointerEvents="none">
+                  <AnimatedSlideToggle
+                    testID="settings-enable-news-toggle"
+                    value={enableNews}
+                    onTrackColor={settingsSwitchTrack}
+                    offTrackColor={settingsSwitchOffTrack}
+                    onThumbColor="#3b82f6"
+                    offThumbColor={settingsSwitchThumbInactive}
+                  />
+                </View>
+              }
             />
 
             <View style={styles.dividerInner} />

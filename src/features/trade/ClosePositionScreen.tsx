@@ -53,6 +53,10 @@ import { usePositionsState } from '../../state/positionsState';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
 import { positionsApi } from '../../api/positions';
+import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../bar-replay/liveOrderGuard';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import type { PositionItem } from '../../domain/tradingModels';
 import { spacing , FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/index';
@@ -394,6 +398,19 @@ export function ClosePositionScreen({
         ),
       );
 
+      releaseActionLock();
+      return;
+    }
+
+    if (isLiveTradingBlockedByReplay()) {
+      setCloseError(
+        formatTradingErrorFeedback(
+          createFrontendTradingError(
+            t('Bar Replay Active'),
+            t(REPLAY_TRADING_DISABLED_TOOLTIP),
+          ),
+        ),
+      );
       releaseActionLock();
       return;
     }

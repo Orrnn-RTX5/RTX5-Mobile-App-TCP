@@ -41,6 +41,7 @@ export type ChartTapMenuAnchor = {
   x: number;
   y: number;
   price?: number | null;
+  time?: number | null;
 };
 
 /**

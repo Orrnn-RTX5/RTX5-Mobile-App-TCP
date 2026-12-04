@@ -532,7 +532,24 @@ import { LiveQuotePairHeader } from "./components/ChartLiveHeaders";
 import { ChartStepperModal, ChartFooterLotPicker, ChartTradeVolumeSlider } from "./components/ChartTradeControls";
 import { PriceDragControl } from '../trade/PriceDragControl';
 import { resolveChartTradeButtonQuote } from "./components/ChartTradeButtonsFeature/quoteFallback";
-import { CHART_HEADER_GLYPH_SIZE, CHART_HEADER_ICON_SIZE, TvCrosshair, TvLayers, TvOneClick, TvTradeClock } from "./components/ChartToolbarIcons";
+import { CHART_HEADER_GLYPH_SIZE, CHART_HEADER_ICON_SIZE, TvCrosshair, TvLayers, TvOneClick, TvReplay, TvTradeClock } from "./components/ChartToolbarIcons";
+import {
+  ChartBarReplayHost,
+  REPLAY_INLINE_TRADE_ROW_HEIGHT,
+  ReplayDockLayoutSpacer,
+  resolveReplayBottomInsetOffset,
+} from '../bar-replay/components/ChartBarReplayHost';
+import { ReplayQuickTradeOverlay } from '../bar-replay/components/ReplayQuickTradeOverlay';
+import {
+  isBarReplayEnabled,
+  isReplayTradingEnabled,
+  normalizeReplayTimeframe,
+  selectIsReplayDataFrozen,
+  useChartScreenReplayBridge,
+  useReplayStore,
+  type ReplayCandle,
+  type ReplayDrawingRecordLike,
+} from '../bar-replay';
 import { ChartWindowManagerOverlay } from './components/ChartWindowManagerOverlay';
 import {
   OneClickRiskDisclaimerOverlay,
@@ -3930,7 +3947,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Candle data for this symbol and timeframe: history from the server plus live updates. It also
   // gives functions to load older candles (paginate) and to reload, and loading/error flags.
   // Updates reach this screen at most every 400 ms.
-  const chartDataActive = chartRuntimeActive;
+  // Freeze live candle subscriptions and live rollovers while Bar Replay owns the chart.
+  const replayDataFrozenForMainPanel = useReplayStore((s) =>
+    selectIsReplayDataFrozen(s, chartWindows.activePane.id),
+  );
+  const chartDataActive = chartRuntimeActive && !replayDataFrozenForMainPanel;
   const {
     candles,
     hasHistoryCandles: chartHasHistoryCandles,
@@ -9875,6 +9896,59 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const [lastPaintedChartDataContextSig, setLastPaintedChartDataContextSig] = useState('');
   const [lastPaintedChartDataContextEpoch, setLastPaintedChartDataContextEpoch] = useState(-1);
 
+  // Bar Replay bridge: isolates WebView streaming, simulated overlays, ephemeral drawings,
+  // mid-replay timeframe switching, and clean live-chart restoration on exit.
+  const injectReplayBridgeJs = useCallback((script: string) => {
+    try {
+      webViewRef.current?.injectJavaScript(script);
+    } catch {
+      // WebView may be unmounted or reloading.
+    }
+  }, []);
+
+  const syncTimeframeFromReplay = useCallback(
+    (nextTf: string) => {
+      chartWindows.updateToolbarTargetContext({ timeframe: nextTf });
+    },
+    [chartWindows.updateToolbarTargetContext],
+  );
+
+  const publishReplayOhlcRef = useRef<((candle: ChartLiveOhlcCandle | null) => void) | null>(null);
+  const handleReplayOhlcUpdate = useCallback((candle: ReplayCandle | null) => {
+    publishReplayOhlcRef.current?.(
+      candle
+        ? {
+            time: candle.time,
+            open: candle.open,
+            high: candle.high,
+            low: candle.low,
+            close: candle.close,
+            volume: candle.volume,
+          }
+        : null,
+    );
+  }, []);
+
+  // Bar Replay is available only when the feature flag is enabled AND the user is logged in.
+  const isBarReplayAllowed = isBarReplayEnabled() && isLoggedIn;
+
+  const replayBridge = useChartScreenReplayBridge({
+    panelId: chartWindows.activePane.id,
+    isAuthenticated: isLoggedIn,
+    chartSymbol,
+    chartTimeframe,
+    chartVisualType,
+    liveCandles: candles as unknown as readonly ReplayCandle[],
+    liveDrawings: persistedChartDrawingRecords as unknown as readonly ReplayDrawingRecordLike[],
+    dataContextSig: chartDataContextSig,
+    webViewReady,
+    chartCanvasReady,
+    injectJavaScript: injectReplayBridgeJs,
+    onSyncTimeframeAfterReplay: syncTimeframeFromReplay,
+    onRefreshLiveHistory: refreshChartHistory,
+    onUpdateReplayOhlc: handleReplayOhlcUpdate,
+  });
+
   // Which context the WebView last confirmed it painted.
   const lastConfirmedChartSurfaceRef = useRef<PaintedChartSurfaceScope | null>(null);
 
@@ -10778,6 +10852,15 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // The user picked a timeframe (M1, M5, H1, D1...). It applies to the toolbar target pane, or to
   // all panes when there is no target.
   const handleTimeframeSelect = useCallback((nextTimeframe: string) => {
+    // Mid-replay timeframe switch: re-aggregate at exact cursor (0 network on same base TF; rollback on cross-base miss).
+    if (replayBridge.handleReplayTimeframeSwitch(nextTimeframe)) {
+      hideChartTimeframePicker();
+      if (Platform.OS !== 'ios') {
+        closeChartTapMenu();
+      }
+      hideActionSheet();
+      return;
+    }
     runImmediateAction(`chart.timeframe.${nextTimeframe}`, () => {
       // Stop any switch still running and close the timeframe picker.
       cancelPendingChartContextActivation();
@@ -11602,6 +11685,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
    */
   const chartMoreActions = useMemo(
     () => [
+      // Bar Replay entry point inside More actions sheet (hidden when not logged in).
+      ...(isBarReplayAllowed
+        ? [{
+          label: t(replayBridge.isReplayActive ? 'Exit Bar Replay' : 'Bar Replay'),
+          icon: <Ionicons name="play-back-outline" size={20} color={replayBridge.isReplayActive ? BLUE : TEXT_MUTED} />,
+          onPress: () => {
+            hideChartActionSheet();
+            replayBridge.openReplayFromToolbar();
+          },
+        }]
+        : []),
+
       // Enters or leaves full screen mode.
       {
         label: t(isChartExpanded ? 'Exit fullscreen' : 'Fullscreen'),
@@ -11738,6 +11833,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       setChartViewportShowDrawingToolbar,
       setChartViewportShowVolumePane,
       hasChartVolumeEnabled,
+      isBarReplayAllowed,
+      replayBridge.isReplayActive,
+      replayBridge.openReplayFromToolbar,
+      BLUE,
       t,
     ],
   );
@@ -11748,6 +11847,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // is currently on.
   const chartScaleActions = useMemo(
     () => [
+      // Instant cut at the tapped candle timestamp ("Replay from here", hidden when not logged in).
+      ...(isBarReplayAllowed
+        ? [{
+          label: t('Replay from here'),
+          icon: <Ionicons name="cut-outline" size={20} color={BLUE} />,
+          onPress: () => {
+            hideChartActionSheet();
+            replayBridge.openReplayFromHere(chartTapMenuAnchorRef.current?.time ?? null);
+          },
+        }]
+        : []),
+
       // Jump to the newest candle.
       {
         label: t('Scroll to last bar'),
@@ -11824,6 +11935,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       handleToggleVerticalScrollingLock,
       isChartAutoScaleEnabled,
       isVerticalScrollingLocked,
+      hideChartActionSheet,
+      isBarReplayAllowed,
+      replayBridge.openReplayFromHere,
+      BLUE,
       t,
     ],
   );
@@ -11902,6 +12017,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     {
       crosshair: handleToggleChartCrosshair,
       timeframe: handleOpenTimeframePicker,
+      replay: () => {
+        if (!isBarReplayAllowed) return;
+        replayBridge.openReplayFromToolbar();
+      },
       sltp: handleActivateDirectChartProtection,
 
       // One Click trading button (trade with one tap, no confirmation screen).
@@ -13167,6 +13286,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       listener(candle);
     });
   }, [chartDataContextSig]);
+  publishReplayOhlcRef.current = publishChartLiveOhlc;
 
   // Lets a component listen to the live candle of the current context. It gets the current value
   // at once. The returned function stops listening.
@@ -14770,6 +14890,7 @@ useEffect(() => {
     !marketDemandAllowed ||
     !chartRuntimeActive ||
     !chartSurfaceReady ||
+    replayBridge.isReplayDataFrozen ||
     (!isPublicDemoMarket && (!isLoggedIn || !activeChartSessionCacheNamespace))
   ) {
     return;
@@ -15285,6 +15406,7 @@ useEffect(() => {
   publishChartLiveOhlc,
   readRenderableCanonicalCandles,
   resolveHasCanonicalHistoryCandles,
+  replayBridge.isReplayDataFrozen,
 
   shouldDeferOutgoingChartContextFullReplacement,
 ]);
@@ -15292,7 +15414,7 @@ useEffect(() => {
 // Another price source (an observer that also gets snapshots from the server) may know a newer
 // price. When it is strictly newer than the kept one, use it and repaint.
 useEffect(() => {
-  if (!observedExactChartQuote) return;
+  if (!observedExactChartQuote || replayBridge.isReplayDataFrozen) return;
   const current = retainedChartTradeDisplayQuoteRef.current;
   const selected = selectNewestExactChartQuote(current, observedExactChartQuote);
   if (selected === current) return;
@@ -15310,8 +15432,8 @@ useEffect(() => {
 // or a new symbol/timeframe, by sending the whole candle list. Small live changes are left to
 // the live price painter above.
 useEffect(() => {
-  // Chart not built yet: the init sends the candles.
-  if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady) {
+  // Chart not built yet (or frozen in Bar Replay): skip live full data sync.
+  if (!webViewRef.current || !chartInitializedRef.current || !chartCanvasReady || replayBridge.isReplayDataFrozen) {
     return;
   }
 
@@ -15630,6 +15752,7 @@ useEffect(() => {
   resolveHasCanonicalHistoryCandles,
   retainChartDataPaintRetryScript, retainCurrentChartCandles,
   retainPreviousChartSurface,
+  replayBridge.isReplayDataFrozen,
   shouldDeferOutgoingChartContextFullReplacement,
 ]);
 
@@ -16364,6 +16487,7 @@ const overlayGeometrySignature = useMemo(
 // Keep the ref in sync so the onMessage CHART_READY handler can
 // immediately push the latest overlay without waiting for the effect.
 const applyLiveChartTradeOverlayQuote = useCallback((quote: ChartTradeOverlayLiveQuote) => {
+  if (replayBridge.isReplayActiveRef.current) return;
   // Work out the new label texts from the newest positions and the new Bid/Ask.
   const latestPositions = usePositionsState.getState().positions;
   const patches = buildChartOpenPositionLabelPatches({
@@ -16557,6 +16681,10 @@ useEffect(() => {
   lastTrackedChartPositionIdsRef.current = seedIds;
 
   const unsubscribe = usePositionsState.subscribe((state) => {
+    // Do not let live account position removals erase simulated Bar Replay overlays.
+    if (replayBridge.isReplayActiveRef.current) {
+      return;
+    }
     const currentIds = new Set<string>();
     for (const pos of state.positions) {
       if (pos && pos.id != null) {
@@ -16621,8 +16749,8 @@ useEffect(() => {
 }, [chartCanvasReady, webViewReady]);
 
 useEffect(() => {
-  // Chart not in use, backgrounded, or not ready yet.
-  if (!chartRuntimeActive || !isAppForeground || !webViewReady || !chartCanvasReady || !webViewRef.current) {
+  // Chart not in use, backgrounded, frozen in Bar Replay, or not ready yet.
+  if (!chartRuntimeActive || !isAppForeground || !webViewReady || !chartCanvasReady || !webViewRef.current || replayBridge.isReplayDataFrozen) {
     return;
   }
 
@@ -16783,6 +16911,7 @@ useEffect(() => {
   chartModifyTicketState.phase,
   chartSymbol,
   overlaySyncRevision,
+  replayBridge.isReplayDataFrozen,
   selectedChartPositionTicket,
 ]);
 
@@ -16791,8 +16920,8 @@ useEffect(() => {
 // Structural/fallback label sync. Live open-position P/L bypasses this
 // parent effect through ChartTradeOverlayLiveBridge at zero-delay cadence.
 useEffect(() => {
-  // Chart not in use, backgrounded, or not ready yet.
-  if (!chartRuntimeActive || !isAppForeground || !webViewReady || !chartCanvasReady || !webViewRef.current) {
+  // Chart not in use, backgrounded, frozen in Bar Replay, or not ready yet.
+  if (!chartRuntimeActive || !isAppForeground || !webViewReady || !chartCanvasReady || !webViewRef.current || replayBridge.isReplayDataFrozen) {
     return;
   }
 
@@ -16822,6 +16951,7 @@ useEffect(() => {
   chartReadyEpoch,
   chartRuntimeActive,
   overlayLabelSignature,
+  replayBridge.isReplayDataFrozen,
   webViewReady,
 ]);
 
@@ -16919,7 +17049,7 @@ const renderChartTradeReceiptBar = (receipt: NonNullable<typeof chartTradeReceip
 // the uniform columnGap to the measured viewport width so an exact whole number of icons is
 // visible at rest (zero icons half-cut at the right edge on any iPhone or Android screen) and
 // scrolling horizontally smoothly reveals the remaining options.
-const COMPACT_HEADER_TOOLBAR_SLOT_COUNT = 7;
+const COMPACT_HEADER_TOOLBAR_SLOT_COUNT = isBarReplayAllowed ? 8 : 7;
 const COMPACT_HEADER_TOOLBAR_SLOT_WIDTH = 44;
 const COMPACT_HEADER_TOOLBAR_PAD_LEFT = 6;
 const COMPACT_HEADER_TOOLBAR_PAD_RIGHT = 14;
@@ -16998,6 +17128,30 @@ const renderCompactHeaderToolbar = () => (
         </Text>
       </Pressable>
     </View>
+
+    {/* Bar Replay button: opens/exits historical Bar Replay & simulated paper trading (logged-in only). */}
+    {isBarReplayAllowed ? (
+      <View style={styles.compactHeaderToolbarSlot}>
+        <Pressable
+          testID="chart-bar-replay-toggle"
+          accessibilityRole="button"
+          accessibilityLabel={t('Bar Replay')}
+          accessibilityState={{ selected: replayBridge.isReplayActive }}
+          style={styles.toolbarIconButton}
+          onPress={() => routeChartWindowToolbarAction('replay')}
+          latencyLabel="chart.replay.toggle"
+          hitSlop={8}
+          unstable_pressDelay={0}
+        >
+          <TvReplay
+            size={CHART_HEADER_ICON_SIZE}
+            color={replayBridge.isReplayActive ? BLUE : HEADER_CONTROL_COLOR}
+            active={replayBridge.isReplayActive}
+            playing={replayBridge.isReplayPlaying}
+          />
+        </Pressable>
+      </View>
+    ) : null}
 
     {/* SL/TP button: opens the panel to place a market trade with stop loss / take profit. It
           shows a small lock and is disabled when SL/TP is not allowed. It reacts as soon as the
@@ -17697,8 +17851,8 @@ return (
         style={styles.card}
         contentContainerStyle={[
           styles.chartScrollContent,
-          !isChartExpanded && styles.chartScrollContentCompactLocked,
-          isChartExpanded && { minHeight: fullscreenChartMinHeight },
+          (!isChartExpanded || replayBridge.isReplayActive) && styles.chartScrollContentCompactLocked,
+          isChartExpanded && !replayBridge.isReplayActive && { minHeight: fullscreenChartMinHeight },
         ]}
 
         // Settings that stop this container from scrolling, bouncing or stealing touches from
@@ -17716,8 +17870,20 @@ return (
       >
         {/* Sell / lot / Buy row ABOVE the chart. Shown only with a single chart window, not in
               full screen, when quick trading is on and the user did not move the panel to the
-              bottom. */}
-        {!chartWindows.isSplit && !isChartExpanded && showChartMarketExecutionFooter && !chartOneClickPanelAtBottom && (
+              bottom. During Bar Replay, preserves the exact same Top slot routed to the
+              in-memory paper-trading engine. */}
+        {isBarReplayAllowed && replayBridge.isReplayActive && isReplayTradingEnabled() && !chartWindows.isSplit && !isChartExpanded && showChartMarketExecutionFooter && !chartOneClickPanelAtBottom && (
+          <ReplayQuickTradeOverlay
+            panelId={chartWindows.activePane.id}
+            placement="top"
+            displayDecimals={displayDecimals}
+            fallbackBid={chartTradeFooterFallbackBid}
+            fallbackAsk={chartTradeFooterFallbackAsk}
+            buyColor={BLUE}
+            sellColor={T.trading.sell.primary}
+          />
+        )}
+        {!replayBridge.isReplayActive && !chartWindows.isSplit && !isChartExpanded && showChartMarketExecutionFooter && !chartOneClickPanelAtBottom && (
           // Live Sell and Buy buttons with the lot size between them. It sends market orders
           // (with the SL/TP from the SL/TP panel when it is open) and lets the user type or step
           // the lot size.
@@ -17808,8 +17974,8 @@ return (
           lotSize={tradeVolume}
 
           // Show the small Sell / Buy row in each pane when quick trading is on and not in full
-          // screen.
-          showTradeRow={!isChartExpanded && showChartMarketExecutionFooter}
+          // screen (hidden during Bar Replay so simulated orders route through the Replay Buy/Sell bar).
+          showTradeRow={!replayBridge.isReplayActive && !isChartExpanded && showChartMarketExecutionFooter}
           executionDisabled={chartPendingPreviewActive}
           lotInvalid={footerLotInvalid}
           invalidLotDisplay={footerLotInvalidDisplay}
@@ -17842,7 +18008,7 @@ return (
           <View
             style={[
               styles.chartContainer,
-              isChartExpanded && { minHeight: fullscreenChartMinHeight },
+              isChartExpanded && !replayBridge.isReplayActive && { minHeight: fullscreenChartMinHeight },
               focusedLotChartViewportHeight > 0 && {
                 flex: 0,
                 height: focusedLotChartViewportHeight,
@@ -18138,6 +18304,11 @@ return (
                         // Read and check the message; unknown or broken messages are ignored.
                         const msg = parseChartBridgeMessage(event.nativeEvent.data);
                         if (!msg) return;
+
+                        // Route Bar Replay bar-pick, ephemeral drawing, pagination, and simulated trade actions first.
+                        if (replayBridge.handleReplayWebViewMessage(msg)) {
+                          return;
+                        }
 
                         // Answer to a warm symbol/timeframe switch.
                         if (msg.type === 'CHART_CONTEXT_ACTIVATED') {
@@ -19014,6 +19185,7 @@ return (
                             x,
                             y,
                             price: typeof msg.price === 'number' && Number.isFinite(msg.price) ? msg.price : null,
+                            time: typeof msg.time === 'number' && Number.isFinite(msg.time) ? Math.floor(msg.time) : null,
                           };
 
                           // Remember when the menu opened. Below: if the menu is closed, first
@@ -20128,8 +20300,8 @@ return (
           )}
 
           {/* Sell / lot / Buy row BELOW the chart. Used with split windows, or when the user
-                moved the one-click panel to the bottom. Not in full screen. */}
-          {!isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom) && (
+                moved the one-click panel to the bottom. Not in full screen or during Bar Replay. */}
+          {!replayBridge.isReplayActive && !isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom) && (
             <ChartTradeInlineFooter
               LiveTradeButtons={ChartTradeButtons}
               executionDisabled={chartPendingPreviewActive}
@@ -20200,7 +20372,7 @@ return (
           {/* Bottom Sell / lot / Buy row kept visible while the trade sheet is open (panel at the
                 bottom, quick trading on, and this layout asks for it). It has no floating keyboard
                 copy. */}
-          {!isChartExpanded && chartDisplay.showQuickTradingButtons && chartOneClickPanelAtBottom && showChartTradeSheet && showInlineFooterWhileChartTradeSheetOpen ? (
+          {!replayBridge.isReplayActive && !isChartExpanded && chartDisplay.showQuickTradingButtons && chartOneClickPanelAtBottom && showChartTradeSheet && showInlineFooterWhileChartTradeSheetOpen ? (
             <ChartTradeInlineFooter
               LiveTradeButtons={ChartTradeButtons}
               executionDisabled={chartPendingPreviewActive}
@@ -20258,6 +20430,34 @@ return (
             />
           ) : null}
         </ChartWindowsLayout>
+
+        {/* Reserve the exact solid Bar Replay dock footprint directly above the bottom Buy/Sell bar
+            (or above the bottom menubar when Buy/Sell is at top/hidden) so the chart's x-axis
+            timestamps stay visible right above the docked Replay toolbar. */}
+        {isBarReplayAllowed ? (
+          <ReplayDockLayoutSpacer
+            panelId={chartWindows.activePane.id}
+            bottomInsetOffset={resolveReplayBottomInsetOffset({
+              isChartExpanded,
+              safeAreaBottom: safeInsets.bottom,
+            })}
+          />
+        ) : null}
+
+        {/* Bottom Sell / lot / Buy row during Bar Replay: stays pinned in its EXACT default
+            position directly above the bottom menubar (never pushed up by the Replay dock),
+            with Replay Toolbar + Paper Trading sheet stacked directly above it. */}
+        {isBarReplayAllowed && replayBridge.isReplayActive && isReplayTradingEnabled() && !isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom) ? (
+          <ReplayQuickTradeOverlay
+            panelId={chartWindows.activePane.id}
+            placement="bottom"
+            displayDecimals={displayDecimals}
+            fallbackBid={chartTradeFooterFallbackBid}
+            fallbackAsk={chartTradeFooterFallbackAsk}
+            buyColor={BLUE}
+            sellColor={T.trading.sell.primary}
+          />
+        ) : null}
       </ScrollView>
 
       {/* Small stacked cards over the main chart, one per recent trade (a spinner while the order
@@ -20570,6 +20770,36 @@ return (
         />
       </>
     </ChartTradeFeedbackPortal>
+
+    {/* Bar Replay Host: renders touch-scissors selector, status badge, notices, quick sim trade,
+        docked replay toolbar, expandable paper trading sheet, and replay modals above bottom tab bar. */}
+    {isBarReplayAllowed ? (
+      <ChartBarReplayHost
+        panelId={chartWindows.activePane.id}
+        chartSymbol={chartSymbol}
+        chartTimeframe={normalizeReplayTimeframe(chartTimeframe) ?? 'M1'}
+        chartWidth={chartTapMenuBounds.width || screenWidth}
+        chartHeight={chartTapMenuBounds.height || 480}
+        topInsetOffset={
+          (isChartExpanded ? safeInsets.top : Math.max(chartTradeCompactHeaderHeight, safeInsets.top + 52)) +
+          (replayBridge.isReplayActive && isReplayTradingEnabled() && !chartWindows.isSplit && !isChartExpanded && showChartMarketExecutionFooter && !chartOneClickPanelAtBottom
+            ? REPLAY_INLINE_TRADE_ROW_HEIGHT
+            : 0)
+        }
+        bottomInsetOffset={resolveReplayBottomInsetOffset({
+          isChartExpanded,
+          safeAreaBottom: safeInsets.bottom,
+        })}
+        bottomQuickTradeHeight={
+          replayBridge.isReplayActive && isReplayTradingEnabled() && !isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom)
+            ? REPLAY_INLINE_TRADE_ROW_HEIGHT
+            : 0
+        }
+        showSyncAllCharts={chartWindows.isSplit}
+        onQueryTimeAtX={replayBridge.queryTimeAtX}
+        onCommitCutTime={replayBridge.commitCutTime}
+      />
+    ) : null}
   </Screen>
 );
 });

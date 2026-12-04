@@ -19,6 +19,10 @@ import { StaleBrokerSessionError } from '../../api/brokerApi';
 import { cancelPendingOrder, type PendingOrderReadModel } from '../../api/orders/pendingOrders';
 import { classifyTradingError } from '../../api/tradingErrors';
 import { blockInvestorTradeAction } from '../../hooks/useInvestorReadOnlySession';
+import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../bar-replay/liveOrderGuard';
 import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
 import { appQueryClient } from '../../state/providers/AppProviders';
 import {
@@ -57,6 +61,11 @@ export function cancelBulkPendingOrdersImmediately(
   options: CancelBulkPendingOrdersOptions = {},
 ): Promise<boolean> {
   const t = options.translate ?? ((key: string) => key);
+
+  if (isLiveTradingBlockedByReplay()) {
+    Alert.alert('Bar Replay Active', REPLAY_TRADING_DISABLED_TOOLTIP);
+    return Promise.resolve(false);
+  }
 
   if (blockInvestorTradeAction(t)) {
     return Promise.resolve(false);

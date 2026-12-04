@@ -23,8 +23,9 @@ import { scheduleAfterVisualFrame } from '../../utils/afterVisualFrame';
 // Import `clearFastTabVisual` so showing a sidebar destination cancels any stale in-flight tab transition.
 import { clearFastTabVisual } from '../navigation/fastTabVisualController';
 
-// Ordered tuple of all 7 sidebar/settings detail destination identifiers hosted by `SidebarDestinationHost`.
+// Ordered tuple of all 8 sidebar/settings detail destination identifiers hosted by `SidebarDestinationHost`.
 export const SIDEBAR_HOST_DESTINATIONS = [
+  'news',
   'journal',
   'economic-calendar',
   'user-guide',
@@ -34,11 +35,12 @@ export const SIDEBAR_HOST_DESTINATIONS = [
   'interface',
 ] as const;
 
-// Union type of the 7 hosted destination keys.
+// Union type of the 8 hosted destination keys.
 export type SidebarHostDestination = (typeof SIDEBAR_HOST_DESTINATIONS)[number];
 
-// Canonical public URL paths corresponding to each of the 7 hosted destinations.
+// Canonical public URL paths corresponding to each of the 8 hosted destinations.
 export type SidebarHostDestinationPath =
+  | '/news'
   | '/journal'
   | '/economic-calendar'
   | '/user-guide'
@@ -128,6 +130,7 @@ export type SidebarDestinationController = Readonly<{
 
 // Lookup table mapping each `SidebarHostDestination` ID to its canonical public route path.
 const DESTINATION_PATHS: Readonly<Record<SidebarHostDestination, SidebarHostDestinationPath>> = {
+  news: '/news',
   journal: '/journal',
   'economic-calendar': '/economic-calendar',
   'user-guide': '/user-guide',
@@ -164,7 +167,7 @@ const CLOSED_SNAPSHOT: SidebarDestinationSnapshot = Object.freeze({
 const FOCUS_NOTIFY_FAILSAFE_DELAY_MS = 250;
 
 // Schema version number used to validate or recreate the global singleton controller across Fast Refresh.
-const SIDEBAR_DESTINATION_CONTROLLER_VERSION = 6;
+const SIDEBAR_DESTINATION_CONTROLLER_VERSION = 7;
 
 /**
  * Converts Expo Router paths (including grouped routes and query/hash suffixes)

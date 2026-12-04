@@ -36,6 +36,11 @@ import { subscribeActiveBrokerSession } from '../state/activeBrokerSession';
 import { requestInvestorPasswordPrompt } from '../state/investorPasswordPrompt';
 
 // Bring in the read-only alert title, alert message, and check function from the session state module.
+import { Alert } from 'react-native';
+import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../features/bar-replay/liveOrderGuard';
 import {
   // Body text explaining that an investor password cannot place trades.
   INVESTOR_READ_ONLY_MESSAGE,
@@ -83,6 +88,12 @@ export const blockInvestorTradeAction = (
   // Optional translation parameter retained for backward compatibility across call sites.
   _translate: (text: string) => string = (text) => text,
 ): boolean => {
+  // Block every live trading screen action cleanly when Bar Replay is active.
+  if (isLiveTradingBlockedByReplay()) {
+    Alert.alert('Bar Replay Active', REPLAY_TRADING_DISABLED_TOOLTIP);
+    return true;
+  }
+
   // If this is a normal trading account (not read-only), return `false` so the trade can go ahead.
   if (!isActiveSessionInvestorReadOnly()) return false;
 

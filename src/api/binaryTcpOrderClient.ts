@@ -41,6 +41,9 @@ import { interactionLifecycle } from '../utils/interactionLifecycle';
 // Import latency-instrumented fetch for the HTTP fast-lane fallback
 import { timedFetch } from '../utils/apiLatency';
 
+// Tier-1 Bar Replay kill-switch: must throw immediately so callers never fall back to HTTP during replay
+import { assertLiveOrdersAllowed } from '../features/bar-replay/liveOrderGuard';
+
 // Fixed byte length of the 0x38 request header before the JWT token trailer
 export const BINARY_ORDER_REQ_HEADER_SIZE = 128;
 
@@ -844,8 +847,9 @@ const sendViaWebSocketOnce = (
   forceFullToken: boolean,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<{ resp: BinaryOrderFastResponseDecoded | null; usedModeA: boolean }> =>
-  new Promise((resolve) => {
+): Promise<{ resp: BinaryOrderFastResponseDecoded | null; usedModeA: boolean }> => {
+  assertLiveOrdersAllowed('binary-tcp:ws');
+  return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ resp: null, usedModeA: false });
       return;
@@ -918,6 +922,7 @@ const sendViaWebSocketOnce = (
       }
     }
   });
+};
 
 // Older native clientcore bridge binaries (prior to TLV 0x0400 extras support)
 // slice binary order frames to `128 + 2 + tokenLen` while leaving BIN_FLAG_HAS_EXTRAS
@@ -957,6 +962,9 @@ export async function executeBinaryOrderFast(
   input: BinaryOrderFastRequestInput,
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<BinaryOrderFastResponseDecoded | null> {
+  // NON-NEGOTIABLE: Throw immediately during Bar Replay (never return null, which would trigger HTTP fallback).
+  assertLiveOrdersAllowed('binary-tcp:executeBinaryOrderFast');
+
   // Require an active broker session with an access token
   let capture = captureActiveBrokerSession();
   if (!capture?.credentials.accessToken) {
@@ -1274,6 +1282,7 @@ export async function executeBinaryOrderAsHttpResponse(
   input: BinaryOrderFastRequestInput,
   options?: BinaryOrderHttpResponseOptions,
 ): Promise<Response | null> {
+  assertLiveOrdersAllowed('binary-tcp:http-adapter');
   // Execute the binary order and return null if the fast-lane is not active
   const resp = await executeBinaryOrderFast(input, options);
   if (!resp) return null;

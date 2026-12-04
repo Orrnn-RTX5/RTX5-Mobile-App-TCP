@@ -19,6 +19,7 @@ import { useCallback, useRef } from 'react';
 export const CHART_WINDOW_TOOLBAR_ACTIONS = [
   'crosshair',
   'timeframe',
+  'replay',
   'sltp',
   'oneClick',
   'drawings',

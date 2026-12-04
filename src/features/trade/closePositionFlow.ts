@@ -62,6 +62,11 @@ import {
 import { invalidateSessionQueryRoots } from '../../query/authenticatedQueryScope';
 import { getLatestLiveSymbolQuotes } from '../../query/websocket';
 import { blockInvestorTradeAction } from '../../hooks/useInvestorReadOnlySession';
+import {
+  assertLiveOrdersAllowed,
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../bar-replay/liveOrderGuard';
 import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
@@ -431,6 +436,7 @@ const resolveExecutableClosePrice = (
 export async function closePositionConfirmed(position: PositionItem, options: Readonly<{
   quote: ExecutableQuoteInput | null | undefined;
 }>): Promise<void> {
+  assertLiveOrdersAllowed('ui:closePositionConfirmed');
   // Validate that we have a fresh executable quote, a numeric ticket ID, and a live trading session.
   const availability = resolveSessionQuoteActionAvailability(options.quote, Date.now());
   if (!availability.allowed) throw new Error(quoteActionBlockMessage(availability));
@@ -543,6 +549,12 @@ export function closePositionImmediately(
     symbol: position.symbol,
     action: 'close',
   })) {
+    return;
+  }
+
+  // Block live closes while Bar Replay is active (before any optimistic state mutation).
+  if (isLiveTradingBlockedByReplay()) {
+    Alert.alert('Bar Replay Active', REPLAY_TRADING_DISABLED_TOOLTIP);
     return;
   }
 
@@ -763,6 +775,12 @@ export function closeBulkPositionsImmediately(
 
   // Guard 1: Prompt demo authentication first before touching quotes or APIs.
   if (requestOrrnnDemoTradeAuth({ kind: 'bulk-action', bulkMode: mode })) {
+    return;
+  }
+
+  // Block bulk live closes while Bar Replay is active.
+  if (isLiveTradingBlockedByReplay()) {
+    Alert.alert('Bar Replay Active', REPLAY_TRADING_DISABLED_TOOLTIP);
     return;
   }
 

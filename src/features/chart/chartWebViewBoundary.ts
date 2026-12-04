@@ -23,6 +23,7 @@ const MESSAGE_TYPES = new Set([
   'CHART_CROSSHAIR_CANDLE',
   'CHART_TRADE_LINE_DRAG','CHART_POSITION_ACTION','CHART_PENDING_ORDER_ACTION','ON_PAGINATE_HISTORY','CHART_TAP','CHART_DOUBLE_TAP',
   'CHART_GEOMETRY','ERROR','PANE_TAP','PANE_DOUBLE_TAP',
+  'REPLAY_START_BAR_SELECTED','REPLAY_CUT_TIME_AT_X','CHART_VISIBLE_RANGE_SNAPSHOT',
 ]);
 
 // A from / to range of numbers, for example the visible price range.
@@ -70,7 +71,12 @@ export function parseChartBridgeMessage(raw: string): ChartBridgeMessage | null 
 
     // Fields that must be real numbers when present (screen position, price, counters, ticket).
     for (const key of ['x','y','price','requestId','dataGeneration','chartGeneration','ticket','count']) {
-      if (row[key] !== undefined && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
+      if (row[key] !== undefined && row[key] !== null && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
+    }
+
+    // Optional nullable numeric fields used by Bar Replay bar picking & visible-range snapshots.
+    for (const key of ['time','from','to','plotWidth','plotHeight']) {
+      if (row[key] !== undefined && row[key] !== null && (typeof row[key] !== 'number' || !Number.isFinite(row[key]))) return null;
     }
 
     // Fields that must be true / false when present.

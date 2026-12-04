@@ -544,7 +544,8 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   const actionWarmupSource = readSource('src/utils/actionRouteWarmup.ts');
 
   assert.match(source, /label: 'Trade'.*route: '\/trade'/);
-  assert.doesNotMatch(source, /label: 'News'|label: 'Mailbox'|\/settings\/news|\/settings\/mailbox/);
+  assert.match(source, /label: 'News'.*route: '\/news'/);
+  assert.doesNotMatch(source, /label: 'Mailbox'|\/settings\/news|\/settings\/mailbox/);
   assert.match(source, /label: 'Journal'.*route: '\/journal'/);
   assert.match(source, /label: 'Settings'.*route: '\/settings'/);
   assert.match(source, /label: 'Economic Calendar'.*route: '\/economic-calendar'/);
@@ -602,7 +603,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   assert.match(tabsLayoutSource, /if \(previousPathRef\.current !== pathname\) \{[\s\S]*hideSidebarDestination\(\);/);
   assert.match(tabsLayoutSource, /const isRestoringAccountsFromBrokerFlow =[\s\S]*hostedDestination\.activeDestination === 'accounts'[\s\S]*hostedDestination\.source === 'route-sync'[\s\S]*if \(!isRestoringAccountsFromBrokerFlow\) \{\s*hideSidebarDestination\(\);/);
   assert.doesNotMatch(tabsLayoutSource, /isRestoringAccountsFromBrokerFlow[\s\S]{0,180}previousPath === '\/settings\/brokers'/);
-  assert.match(destinationControllerSource, /export const SIDEBAR_HOST_DESTINATIONS = \[[\s\S]*'journal',[\s\S]*'economic-calendar',[\s\S]*'user-guide',[\s\S]*'help',[\s\S]*'about'/);
+  assert.match(destinationControllerSource, /export const SIDEBAR_HOST_DESTINATIONS = \[[\s\S]*'news',[\s\S]*'journal',[\s\S]*'economic-calendar',[\s\S]*'user-guide',[\s\S]*'help',[\s\S]*'about'/);
   assert.match(destinationControllerSource, /const listeners = new Set<\(\) => void>\(\)/);
   assert.match(destinationControllerSource, /listeners\.forEach\(\(listener\) => listener\(\)\)/);
   assert.match(destinationControllerSource, /registerVisualApplier: \(applier\) => \{/);
@@ -672,7 +673,7 @@ test('sidebar hosts detail destinations directly and shares the fast primary-tab
   // Keep the controller's compatibility API/version for Fast Refresh even
   // though the Host deliberately avoids its visual-store subscription.
   assert.match(destinationControllerSource, /subscribeVisual: \(listener: \(\) => void\) => \{/);
-  assert.match(destinationControllerSource, /SIDEBAR_DESTINATION_CONTROLLER_VERSION = 6/);
+  assert.match(destinationControllerSource, /SIDEBAR_DESTINATION_CONTROLLER_VERSION = 7/);
   assert.match(destinationControllerSource, /__rtx5SidebarDestinationControllerVersion/);
   assert.match(destinationControllerSource, /requestBack: \(\) => \{[\s\S]*backHandlers\.get\(destination\)\?\.\(\) \?\? false/);
   assert.match(destinationControllerSource, /registerBackHandler: \(destination, handler\) => \{[\s\S]*backHandlers\.set\(destination, handler\)/);

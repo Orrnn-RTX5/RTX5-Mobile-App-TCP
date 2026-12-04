@@ -86,6 +86,9 @@ import { getConfiguredSupportEmail } from '../../config/legalLinks';
 // Import helper that constructs a pre-filled `mailto:` URL with app/platform diagnostic headers.
 import { buildHelpMailto } from '../../features/settings/helpViewModel';
 
+// Import strict Company URL sanitizer & browser-redirect helper (`https://orrnn.com` default).
+import { openCompanyInBrowser, type CompanyBrokerConfigLike } from '../../features/company/companyRuntime';
+
 // Import quote-list notification pause helper to silence background quote list commits during drawer motion.
 import { pauseLiveQuoteSnapshotNotifications } from '../../features/quotes/useLiveQuotes';
 
@@ -135,17 +138,19 @@ type MenuItem = {
   // Target route path when the item navigates to a screen.
   route?: string;
 
-  // Special imperative action identifier when the item triggers an external action (e.g. `'support-email'`).
-  action?: 'support-email';
+  // Special imperative action identifier when the item triggers an external action (e.g. `'support-email'`, `'company-website'`).
+  action?: 'support-email' | 'company-website';
 };
 
-// Ordered list of the 8 global navigation items displayed inside `SidebarDrawer`.
+// Ordered list of the 10 global navigation items displayed inside `SidebarDrawer`.
 const MENU_ITEMS: MenuItem[] = [
   { label: 'Trade', icon: 'stats-chart', route: '/trade' },
+  { label: 'News', icon: 'newspaper-outline', route: '/news' },
   { label: 'Journal', icon: 'reader-outline', route: '/journal' },
   { label: 'Settings', icon: 'settings-outline', route: '/settings' },
   { label: 'Economic Calendar', icon: 'calendar-outline', route: '/economic-calendar' },
   { label: 'User Guide', icon: 'book-outline', route: '/user-guide' },
+  { label: 'Company', icon: 'business-outline', action: 'company-website' },
   { label: 'Support', icon: 'headset-outline', action: 'support-email' },
   { label: 'Help', icon: 'chatbubble-ellipses-outline', route: '/help' },
   { label: 'About', icon: 'information-circle-outline', route: '/about' },
@@ -205,8 +210,9 @@ const SIDEBAR_PRIMARY_TAB_ROUTES = new Set<string>([
   '/settings',
 ]);
 
-// Set of the 5 sidebar detail routes.
+// Set of the 6 sidebar detail routes.
 const SIDEBAR_DETAIL_TAB_ROUTES = new Set<string>([
+  '/news',
   '/journal',
   '/economic-calendar',
   '/user-guide',
@@ -303,6 +309,14 @@ const SidebarMenuRow = memo(function SidebarMenuRow({
         style={ds.menuIcon}
       />
       <Text style={ds.menuText}>{displayLabel}</Text>
+      {item.action === 'company-website' ? (
+        <Ionicons
+          name="open-outline"
+          size={15}
+          color={iconColor}
+          style={ds.externalLinkIcon}
+        />
+      ) : null}
     </Pressable>
   );
 });
@@ -927,6 +941,31 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     });
   }, [closeForNavigation, openSupportEmail, unlockSidebarNavigation]);
 
+  // Open the sanitized broker/default Company website (`https://orrnn.com/`) in the device browser.
+  const openCompanyWebsite = useCallback(async () => {
+    const result = await openCompanyInBrowser({
+      brokerConfig: brokerConfig as CompanyBrokerConfigLike | null | undefined,
+      openUrl: (targetUrl) => Linking.openURL(targetUrl),
+    });
+
+    if (!result.ok) {
+      Alert.alert('Company', result.message);
+    }
+  }, [brokerConfig]);
+
+  // Snap the drawer closed and redirect directly to the system browser when the "Company" row is tapped.
+  const openCompanyWebsiteFromSidebar = useCallback(() => {
+    if (navigationLockedRef.current) {
+      return;
+    }
+
+    navigationLockedRef.current = true;
+    closeForNavigation();
+    void openCompanyWebsite().finally(() => {
+      unlockSidebarNavigation();
+    });
+  }, [closeForNavigation, openCompanyWebsite, unlockSidebarNavigation]);
+
   /**
    * Navigates to the selected route when a menu item is tapped, automatically closing the drawer.
    */
@@ -936,10 +975,15 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       return;
     }
 
+    if (item.action === 'company-website') {
+      openCompanyWebsiteFromSidebar();
+      return;
+    }
+
     if (item.route) {
       navigateSidebarRoute(item.route);
     }
-  }, [navigateSidebarRoute, openSupportEmailFromSidebar]);
+  }, [navigateSidebarRoute, openCompanyWebsiteFromSidebar, openSupportEmailFromSidebar]);
 
   // Select the pre-compiled stylesheet matching the current theme mode (`light` or `dark`).
   const ds = SIDEBAR_STYLES_BY_MODE[themeMode];
@@ -1441,6 +1485,12 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       minWidth: 0,
       color: T.text,
       ...TYPE.bodyMedium,
+    },
+
+    // Subtle trailing indicator for external browser redirect rows (e.g., Company).
+    externalLinkIcon: {
+      marginLeft: 8,
+      opacity: 0.72,
     },
 
   });

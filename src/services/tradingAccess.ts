@@ -33,6 +33,9 @@ import { captureActiveBrokerSession, subscribeActiveBrokerSession, getActiveBrok
 // Helper that inspects `/auth/me` or `/account/{login}` payloads for read-only investor permissions.
 import { isInvestorReadOnlySession } from '../api/investorSession';
 
+// Tier-1 Bar Replay kill-switch: synchronously blocks all live trading sessions during replay.
+import { assertLiveOrdersAllowed } from '../features/bar-replay/liveOrderGuard';
+
 // Helper that extracts an array of rows from a catalog response or wrapper object.
 import { publicRows } from '../api/orrnnDemoPublicMarket';
 
@@ -73,6 +76,7 @@ export function acceptTradingHydration(namespace: string, me: any, account: any,
 
 // Throws a user-facing `Error` if `namespace` is not currently authorized to execute trades.
 export function assertTradingSession(namespace: string) {
+  assertLiveOrdersAllowed('trading-session');
   const active = captureActiveBrokerSession();
 
   // Require an active session matching `namespace` with a non-empty access token and a non-zero numeric login.

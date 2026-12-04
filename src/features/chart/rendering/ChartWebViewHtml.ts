@@ -5116,13 +5116,55 @@ export const CH_HTML = `
         } catch (_e) {}
       }
 
-      function postChartTap(x, y, price) {
+      var replayModeActive = false;
+      var replayCutPickMode = false;
+
+      function resolveChartTimeAtCoordinate(x) {
+        if (!chart || typeof x !== 'number' || !isFinite(x)) return null;
         try {
+          var ts = chart.timeScale();
+          if (ts && typeof ts.coordinateToTime === 'function') {
+            var direct = ts.coordinateToTime(x);
+            if (typeof direct === 'number' && isFinite(direct) && direct > 0) {
+              return Math.floor(direct);
+            }
+          }
+          if (ts && typeof ts.coordinateToLogical === 'function' && lastRawSeriesData && lastRawSeriesData.length > 0) {
+            var logical = ts.coordinateToLogical(x);
+            if (typeof logical === 'number' && isFinite(logical)) {
+              var idx = Math.max(0, Math.min(lastRawSeriesData.length - 1, Math.round(logical)));
+              var bar = lastRawSeriesData[idx];
+              if (bar && typeof bar.time === 'number' && isFinite(bar.time) && bar.time > 0) {
+                return Math.floor(bar.time);
+              }
+            }
+          }
+        } catch (_coordTimeErr) {}
+        return null;
+      }
+
+      function postChartTap(x, y, price, timeSec) {
+        try {
+          if (replayCutPickMode === true) {
+            var replayTapPayload = {
+              type: 'REPLAY_START_BAR_SELECTED',
+              dataContextSig: lastInitDataContextSig || '',
+              x: x,
+              y: y,
+              time: typeof timeSec === 'number' && isFinite(timeSec) ? Math.floor(timeSec) : null,
+            };
+            if (typeof price === 'number' && isFinite(price)) {
+              replayTapPayload.price = price;
+            }
+            window.ReactNativeWebView.postMessage(JSON.stringify(replayTapPayload));
+            return;
+          }
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'CHART_TAP',
             dataContextSig: lastInitDataContextSig || '',
             x: x,
             y: y,
+            time: typeof timeSec === 'number' && isFinite(timeSec) ? Math.floor(timeSec) : null,
             price: typeof price === 'number' && isFinite(price) ? price : null,
           }));
         } catch (_e) {}
@@ -5220,7 +5262,7 @@ export const CH_HTML = `
         }
       }
 
-      function postDistinctChartTap(x, y, price) {
+      function postDistinctChartTap(x, y, price, timeSec) {
         if (typeof x !== 'number' || typeof y !== 'number' || !isFinite(x) || !isFinite(y)) {
           return;
         }
@@ -5243,7 +5285,7 @@ export const CH_HTML = `
           return;
         }
         lastPostedChartTap = { x: x, y: y, at: now };
-        postChartTap(x, y, price);
+        postChartTap(x, y, price, timeSec);
       }
 
       function emitChartTapAtPoint(x, y) {
@@ -5257,7 +5299,8 @@ export const CH_HTML = `
             price = nextPrice;
           }
         }
-        postDistinctChartTap(x, y, price);
+        var barTime = resolveChartTimeAtCoordinate(x);
+        postDistinctChartTap(x, y, price, barTime);
       }
 
       function emitChartDoubleTapAtPoint(x, y) {
@@ -10186,6 +10229,24 @@ export const CH_HTML = `
           // same-series setData. Retain its handle so the next changed/empty
           // payload can update or detach it instead of leaving ghost arrows.
           applyOverlayPayload(_overlayPayload);
+          if (replayModeActive && lastRawSeriesData.length > 0) {
+            var replayLastBar = lastRawSeriesData[lastRawSeriesData.length - 1];
+            var replayLastClose = replayLastBar
+              ? (seriesType === 'line' || seriesType === 'area'
+                ? Number(typeof replayLastBar.value === 'number' ? replayLastBar.value : replayLastBar.close)
+                : Number(replayLastBar.close))
+              : NaN;
+            if (isFinite(replayLastClose) && replayLastClose > 0) {
+              lastLivePrice = replayLastClose;
+              lastBidPrice = replayLastClose;
+            } else {
+              lastLivePrice = null;
+              lastBidPrice = null;
+            }
+            lastAskPrice = null;
+            candleCountdownActive = false;
+            candleCountdownLiveDataActive = false;
+          }
           setLivePriceLine(lastLivePrice);
           ensureDirectionPriceLine();
           refreshDirectionPriceLine();
@@ -10830,12 +10891,14 @@ export const CH_HTML = `
           }
           if (normalized.time === last.time) {
             lastRawSeriesData[lastIndex] = normalized;
-            updateCachedChartContextSnapshotWithDatum(
-              lastInitDataContextSig,
-              seriesType,
-              normalized,
-              lastDisplayDecimals
-            );
+            if (!replayModeActive) {
+              updateCachedChartContextSnapshotWithDatum(
+                lastInitDataContextSig,
+                seriesType,
+                normalized,
+                lastDisplayDecimals
+              );
+            }
             return normalized;
           }
         }
@@ -10844,12 +10907,14 @@ export const CH_HTML = `
         if (lastRawSeriesData.length > 4500) {
           lastRawSeriesData.splice(0, lastRawSeriesData.length - 4000);
         }
-        updateCachedChartContextSnapshotWithDatum(
-          lastInitDataContextSig,
-          seriesType,
-          normalized,
-          lastDisplayDecimals
-        );
+        if (!replayModeActive) {
+          updateCachedChartContextSnapshotWithDatum(
+            lastInitDataContextSig,
+            seriesType,
+            normalized,
+            lastDisplayDecimals
+          );
+        }
         return normalized;
       }
 
@@ -11064,7 +11129,7 @@ export const CH_HTML = `
             // this context's legitimate manual price window.
             appliedChartDataContextSig = paintedDataContextSig;
           }
-          if (mapped.length > 0 && paintedDataContextSig) {
+          if (mapped.length > 0 && paintedDataContextSig && !replayModeActive && updateOptions.replayMode !== true) {
             try {
               rememberCachedChartContextSnapshot(
                 paintedDataContextSig,
@@ -11203,6 +11268,24 @@ export const CH_HTML = `
           // to detach before attaching the next history payload.
           if (!suppressContextOverlayRebuild && _overlayPayload) {
             applyOverlayPayload(_overlayPayload);
+          }
+          if ((replayModeActive || (updateOptions && updateOptions.replayMode === true)) && lastRawSeriesData.length > 0) {
+            var replayLastBar = lastRawSeriesData[lastRawSeriesData.length - 1];
+            var replayLastClose = replayLastBar
+              ? (seriesType === 'line' || seriesType === 'area'
+                ? Number(typeof replayLastBar.value === 'number' ? replayLastBar.value : replayLastBar.close)
+                : Number(replayLastBar.close))
+              : NaN;
+            if (isFinite(replayLastClose) && replayLastClose > 0) {
+              lastLivePrice = replayLastClose;
+              lastBidPrice = replayLastClose;
+            } else {
+              lastLivePrice = null;
+              lastBidPrice = null;
+            }
+            lastAskPrice = null;
+            candleCountdownActive = false;
+            candleCountdownLiveDataActive = false;
           }
           setLivePriceLine(lastLivePrice);
           if (shouldPreserveManualPriceScale) {
@@ -12698,7 +12781,7 @@ export const CH_HTML = `
       }
 
       // Draws the filled institutional arrow once per direction/color/size; repositioning
-      // during pan and zoom only moves the node.
+      // during pan and zoom only moves the node. Tip anchors directly on the execution price (no extra dot).
       function renderTradeHistoryArrowNode(node, up, color, size) {
         var signature =
           (up ? 'up' : 'down') + '|' + color + '|' + size.width + 'x' + size.height + '|' + size.stroke;
@@ -12708,29 +12791,19 @@ export const CH_HTML = `
         var w = size.width;
         var h = size.height;
         var mid = w / 2;
-        var pinR = 2.1;
-        var tipY = pinR + 1.4;
-        var headY = tipY + h * 0.54;
-        var baseY = tipY + h;
+        var tipY = 0;
+        var headY = h * 0.54;
+        var baseY = h;
         var halfW = w * 0.48;
         var stemHalfW = Math.max(1.5, w * 0.21);
-        var totalH = baseY + 1;
         var svg = document.createElementNS(TRADE_HISTORY_ARROW_SVG_NS, 'svg');
         svg.setAttribute('width', String(w));
-        svg.setAttribute('height', String(totalH));
-        svg.setAttribute('viewBox', '0 0 ' + w + ' ' + totalH);
+        svg.setAttribute('height', String(h));
+        svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
         svg.style.display = 'block';
         svg.style.overflow = 'visible';
-        // Sell arrows mirror vertically so the pinpoint sits at the exact execution price from above.
+        // Sell arrows mirror vertically so the arrow tip sits at the exact execution price from above.
         if (!up) svg.style.transform = 'scaleY(-1)';
-        var pin = document.createElementNS(TRADE_HISTORY_ARROW_SVG_NS, 'circle');
-        pin.setAttribute('cx', String(mid));
-        pin.setAttribute('cy', String(pinR));
-        pin.setAttribute('r', String(pinR));
-        pin.setAttribute('fill', color);
-        pin.setAttribute('stroke', '#FFFFFF');
-        pin.setAttribute('stroke-width', '1.1');
-        svg.appendChild(pin);
         var path = document.createElementNS(TRADE_HISTORY_ARROW_SVG_NS, 'path');
         path.setAttribute(
           'd',
@@ -13100,13 +13173,14 @@ export const CH_HTML = `
             if (!line._rtx5StaticStyled) {
               line._rtx5StaticStyled = true;
               line.setAttribute('data-rtx5-role', 'trade-history-segment');
-              line.setAttribute('data-rtx5-line-style', 'solid');
+              line.setAttribute('data-rtx5-line-style', 'dashed');
               line.setAttribute('aria-hidden', 'true');
               line.style.position = 'absolute';
               line.style.boxSizing = 'border-box';
               line.style.borderTopStyle = 'none';
               line.style.borderTopWidth = '0px';
-              line.style.backgroundImage = 'none';
+              line.style.backgroundColor = 'transparent';
+              line.style.backgroundRepeat = 'repeat-x';
               line.style.borderRadius = '0px';
               line.style.transformOrigin = '0 50%';
               line.style.opacity = '0.9';
@@ -13118,6 +13192,7 @@ export const CH_HTML = `
             var segTop = (fromY - baseLineHeight / 2) + 'px';
             var segWidth = length + 'px';
             var segHeight = baseLineHeight + 'px';
+            var segBgSize = '8px ' + baseLineHeight + 'px';
             var segTransform = verticalScale < 1
               ? 'rotate(' + angle + 'rad) scaleY(' + verticalScale + ')'
               : 'rotate(' + angle + 'rad)';
@@ -13125,9 +13200,11 @@ export const CH_HTML = `
             if (line._rtx5Top !== segTop) { line._rtx5Top = segTop; line.style.top = segTop; }
             if (line._rtx5Width !== segWidth) { line._rtx5Width = segWidth; line.style.width = length + 'px'; }
             if (line._rtx5Height !== segHeight) { line._rtx5Height = segHeight; line.style.height = segHeight; }
+            if (line._rtx5BgSize !== segBgSize) { line._rtx5BgSize = segBgSize; line.style.backgroundSize = segBgSize; }
             if (line._rtx5Color !== color) {
               line._rtx5Color = color;
-              line.style.backgroundColor = color;
+              line.style.backgroundImage =
+                'repeating-linear-gradient(to right, ' + color + ' 0px, ' + color + ' 4px, transparent 4px, transparent 8px)';
             }
             if (line._rtx5Transform !== segTransform) {
               line._rtx5Transform = segTransform;
@@ -13175,8 +13252,6 @@ export const CH_HTML = `
               ? arrowMarker.color
               : '#2962FF';
             renderTradeHistoryArrowNode(arrowNode, arrowUp, arrowColor, arrowSize);
-            var pinR = 2.1;
-            var totalArrowHeight = arrowSize.height + pinR + 2.4;
             if (!arrowNode._rtx5StaticStyled) {
               arrowNode._rtx5StaticStyled = true;
               arrowNode.setAttribute('data-rtx5-role', 'trade-history-arrow');
@@ -13188,16 +13263,16 @@ export const CH_HTML = `
             }
             var nextArrowLeft = (arrowX - arrowSize.width / 2) + 'px';
             var nextArrowTop = (arrowUp
-              ? arrowY - pinR
-              : arrowY - totalArrowHeight + pinR) + 'px';
+              ? arrowY
+              : arrowY - arrowSize.height) + 'px';
             var nextArrowWidth = arrowSize.width + 'px';
-            var nextArrowHeight = totalArrowHeight + 'px';
+            var nextArrowHeight = arrowSize.height + 'px';
             if (arrowNode._rtx5Left !== nextArrowLeft) { arrowNode._rtx5Left = nextArrowLeft; arrowNode.style.left = (arrowX - arrowSize.width / 2) + 'px'; }
             if (arrowNode._rtx5Top !== nextArrowTop) {
               arrowNode._rtx5Top = nextArrowTop;
               arrowNode.style.top = (arrowUp
-                ? arrowY - pinR
-                : arrowY - totalArrowHeight + pinR) + 'px';
+                ? arrowY
+                : arrowY - arrowSize.height) + 'px';
             }
             if (arrowNode._rtx5Width !== nextArrowWidth) { arrowNode._rtx5Width = nextArrowWidth; arrowNode.style.width = nextArrowWidth; }
             if (arrowNode._rtx5Height !== nextArrowHeight) { arrowNode._rtx5Height = nextArrowHeight; arrowNode.style.height = nextArrowHeight; }
@@ -13260,8 +13335,10 @@ export const CH_HTML = `
 
           ctx.save();
           try {
-            // 1. Crisp SOLID connector lines matching the open trade line thickness (0.55 CSS px, opacity 0.9).
-            ctx.setLineDash([]);
+            // 1. Crisp DASHED connector lines matching the exact open trade line style (4px dash / 4px gap, 0.55 CSS px, opacity 0.9).
+            var dashPx = Math.max(2, Math.round(4 * hpr));
+            var gapPx = Math.max(2, Math.round(4 * hpr));
+            ctx.setLineDash([dashPx, gapPx]);
             var renderedSegments = 0;
             for (var i = segments.length - 1; i >= 0 && renderedSegments < MAX_RENDERED_HISTORY_SEGMENTS; i--) {
               var segment = segments[i];
@@ -13303,18 +13380,18 @@ export const CH_HTML = `
               var y1 = fromY * vpr;
               var x2 = toX * hpr;
               var y2 = toY * vpr;
-              // Crisp thin solid connecting line matching the open trade line thickness (no bulky outer halo).
+              // Crisp thin dashed connecting line matching the open trade line style (no bulky outer halo).
               ctx.beginPath();
               ctx.strokeStyle = color;
               ctx.globalAlpha = 0.9;
               ctx.lineWidth = Math.max(0.85, lineWidth * vpr);
-              ctx.lineCap = 'round';
+              ctx.lineCap = 'butt';
               ctx.moveTo(x1, y1);
               ctx.lineTo(x2, y2);
               ctx.stroke();
             }
 
-            // 2. Professional MT5-style filled open/close arrows anchored at exact (time, price).
+            // 2. Professional MT5-style filled open/close arrows anchored directly at exact (time, price) with no extra dot.
             ctx.setLineDash([]);
             var arrowSize = null;
             var renderedArrows = 0;
@@ -13349,27 +13426,14 @@ export const CH_HTML = `
               var dir = arrowUp ? 1 : -1;
               var tipX = Math.round(arrowX * hpr);
               var tipY = Math.round(arrowY * vpr);
-              var pinRadius = Math.max(2, Math.round(2.1 * hpr));
-              var tipGap = Math.max(2, Math.round((2.1 + 1.3) * vpr));
-              var arrowTipY = tipY + dir * tipGap;
-              var headY = arrowTipY + dir * Math.round(h * 0.54 * vpr);
-              var baseY = arrowTipY + dir * Math.round(h * vpr);
+              var headY = tipY + dir * Math.round(h * 0.54 * vpr);
+              var baseY = tipY + dir * Math.round(h * vpr);
               var halfW = Math.max(3, Math.round(w * 0.48 * hpr));
               var stemHalfW = Math.max(1.5, Math.round(w * 0.21 * hpr));
 
-              // Exact execution pinpoint marker right at (time, price).
+              // Filled institutional arrowhead + compact sturdy stem pointing directly at exact execution price (no dot).
               ctx.beginPath();
-              ctx.globalAlpha = 1;
-              ctx.arc(tipX, tipY, pinRadius, 0, Math.PI * 2);
-              ctx.fillStyle = arrowColor;
-              ctx.strokeStyle = '#FFFFFF';
-              ctx.lineWidth = Math.max(1.2, 1.15 * hpr);
-              ctx.fill();
-              ctx.stroke();
-
-              // Filled institutional arrowhead + compact sturdy stem pointing into the exact execution point.
-              ctx.beginPath();
-              ctx.moveTo(tipX, arrowTipY);
+              ctx.moveTo(tipX, tipY);
               ctx.lineTo(tipX - halfW, headY);
               ctx.lineTo(tipX - stemHalfW, headY);
               ctx.lineTo(tipX - stemHalfW, baseY);
@@ -16900,7 +16964,237 @@ export const CH_HTML = `
       }
       document.addEventListener('visibilitychange', syncChartRuntimeTimers);
 
+      function setReplayModeActive(enabled) {
+        replayModeActive = enabled === true;
+        if (replayModeActive) {
+          candleCountdownActive = false;
+          candleCountdownLiveDataActive = false;
+        }
+      }
+
+      function setReplayCutPickMode(enabled) {
+        replayCutPickMode = enabled === true;
+      }
+
+      var _lastReplaySeparatorSyncMs = 0;
+
+      function queryReplayTimeAtX(x, requestId, commit) {
+        try {
+          var timeSec = resolveChartTimeAtCoordinate(x);
+          var container = document.getElementById('chart') || document.getElementById('chart-container');
+          var plotWidth = container ? container.clientWidth : window.innerWidth || 0;
+          var plotHeight = container ? container.clientHeight : window.innerHeight || 0;
+          if (commit === true && typeof timeSec === 'number' && isFinite(timeSec) && timeSec > 0) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'REPLAY_START_BAR_SELECTED',
+              dataContextSig: lastInitDataContextSig || '',
+              x: x,
+              y: 0,
+              time: Math.floor(timeSec),
+            }));
+            return;
+          }
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'REPLAY_CUT_TIME_AT_X',
+            dataContextSig: lastInitDataContextSig || '',
+            x: x,
+            time: timeSec,
+            requestId: requestId || 0,
+            plotWidth: plotWidth,
+            plotHeight: plotHeight,
+          }));
+        } catch (_e) {}
+      }
+
+      function requestChartVisibleRange() {
+        try {
+          if (!chart || !chart.timeScale) return;
+          var range = chart.timeScale().getVisibleRange();
+          if (range && typeof range.from === 'number' && typeof range.to === 'number') {
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'CHART_VISIBLE_RANGE_SNAPSHOT',
+              from: Math.floor(range.from),
+              to: Math.floor(range.to),
+            }));
+          }
+        } catch (_e) {}
+      }
+
+      function restoreChartVisibleRange(fromSec, toSec) {
+        try {
+          if (!chart || !chart.timeScale) return;
+          if (typeof fromSec === 'number' && typeof toSec === 'number' && isFinite(fromSec) && isFinite(toSec) && toSec > fromSec) {
+            chart.timeScale().setVisibleRange({ from: Math.floor(fromSec), to: Math.floor(toSec) });
+          }
+        } catch (_e) {}
+      }
+
+      function updateReplayBatch(batch) {
+        if (!series || !batch || !Array.isArray(batch.candles) || batch.candles.length === 0) return;
+        try {
+          var previousSeriesLength = currentSeriesLength;
+          var previousVisibleRange = getVisibleLogicalRangeSnapshot();
+          var shouldFollowEdge = shouldFollowLiveRightEdge(previousVisibleRange, previousSeriesLength);
+          if (!shouldFollowEdge && chart && chart.timeScale && typeof chart.timeScale().scrollPosition === 'function') {
+            var scrollPos = chart.timeScale().scrollPosition();
+            if (
+              typeof scrollPos === 'number' &&
+              isFinite(scrollPos) &&
+              scrollPos >= -4 &&
+              !isHorizontalScrollMotionActive() &&
+              Date.now() > activeHorizontalScrollGestureUntil
+            ) {
+              shouldFollowEdge = true;
+            }
+          }
+
+          var appendedAnyBar = false;
+          var appliedAny = false;
+          var lastNormalized = null;
+          var isLineLike = seriesType === 'line' || seriesType === 'area';
+          var hasVolume = Boolean(volumeSeries && shouldUseVolumeSeries());
+
+          for (var i = 0; i < batch.candles.length; i++) {
+            var raw = batch.candles[i];
+            if (!raw || typeof raw.time !== 'number') continue;
+            if (raw.time < lastBarTime) continue;
+
+            var normalized = upsertRawSeriesDatum(raw);
+            if (!normalized) continue;
+
+            var isNew = currentSeriesLength === 0 || normalized.time > lastBarTime;
+            if (isNew) {
+              appendedAnyBar = true;
+            }
+
+            var barPoint = isLineLike
+              ? {
+                  time: normalized.time,
+                  value: typeof normalized.value === 'number' ? normalized.value : normalized.close,
+                }
+              : {
+                  time: normalized.time,
+                  open: normalized.open,
+                  high: normalized.high,
+                  low: normalized.low,
+                  close: normalized.close,
+                };
+
+            series.update(barPoint);
+            if (hasVolume) {
+              try { volumeSeries.update(makeVolumeBarPoint(normalized)); } catch (_volBatchErr) {}
+            }
+            if (normalized.time >= lastBarTime) {
+              lastBarTime = normalized.time;
+            }
+            currentSeriesLength = lastRawSeriesData.length;
+            lastNormalized = normalized;
+            appliedAny = true;
+          }
+
+          if (!appliedAny || !lastNormalized) return;
+
+          _liveBar = {
+            time: lastNormalized.time,
+            open: lastNormalized.open,
+            high: lastNormalized.high,
+            low: lastNormalized.low,
+            close: lastNormalized.close,
+            volume: lastNormalized.volume,
+            tickVolume: lastNormalized.tickVolume,
+            realVolume: lastNormalized.realVolume,
+            closed: lastNormalized.closed,
+          };
+          _liveBarHasObservedRealtimeUpdate = true;
+          candleCountdownActive = false;
+          candleCountdownLiveDataActive = false;
+          frozenCandleCountdownRemainingSeconds = null;
+
+          var priceVal =
+            typeof batch.livePrice === 'number' && isFinite(batch.livePrice) && batch.livePrice > 0
+              ? batch.livePrice
+              : (isLineLike
+                ? Number(typeof lastNormalized.value === 'number' ? lastNormalized.value : lastNormalized.close)
+                : Number(lastNormalized.close));
+          if (isFinite(priceVal) && priceVal > 0) {
+            lastLivePrice = priceVal;
+            lastBidPrice = priceVal;
+          }
+          if (typeof batch.liveAsk === 'number' && isFinite(batch.liveAsk) && batch.liveAsk > 0) {
+            lastAskPrice = batch.liveAsk;
+          }
+
+          if (batch.showLivePriceLine === true && isFinite(priceVal) && priceVal > 0) {
+            setLivePriceLine(priceVal);
+          }
+
+          if (seriesType === 'area') {
+            refreshAreaSeriesDirection(false);
+          }
+
+          if (appendedAnyBar && shouldFollowEdge) {
+            followLiveRightEdge(previousVisibleRange, currentSeriesLength);
+          }
+
+          var nowMs = Date.now();
+          if (nowMs - _lastReplaySeparatorSyncMs >= 250) {
+            _lastReplaySeparatorSyncMs = nowMs;
+            if (!isHorizontalScrollMotionActive() && !chartScaleGestureActive && !verticalPricePanGestureActive) {
+              schedulePeriodSeparatorsUpdate();
+            }
+          }
+
+          scheduleMarketPriceScaleDomOnly();
+          refreshBidPriceLineColor();
+          refreshDirectionPriceLine();
+
+          if (batch.overlayPayload && typeof setChartOverlays === 'function') {
+            setChartOverlays(batch.overlayPayload, batch.dataContextSig || lastInitDataContextSig || '');
+          } else if (
+            Array.isArray(batch.overlayPatches) &&
+            batch.overlayPatches.length > 0 &&
+            typeof updateOverlayTradeLabelValues === 'function'
+          ) {
+            updateOverlayTradeLabelValues(batch.overlayPatches, batch.dataContextSig || lastInitDataContextSig || '');
+          }
+
+          var hasOverlays = Boolean(
+            _overlayPayload && (
+              (_overlayPayload.priceLines && _overlayPayload.priceLines.length > 0) ||
+              (_overlayPayload.tradeHistorySegments && _overlayPayload.tradeHistorySegments.length > 0) ||
+              (_overlayPayload.markers && _overlayPayload.markers.length > 0)
+            )
+          );
+          if (hasOverlays) {
+            if (typeof requestTradeHistoryCanvasRedraw === 'function') {
+              requestTradeHistoryCanvasRedraw();
+            }
+            if (typeof repositionTradeOverlayDomNodes === 'function') {
+              repositionTradeOverlayDomNodes();
+            }
+          }
+        } catch (_replayBatchErr) {}
+      }
+
+      function updateReplayTick(update) {
+        if (!update || !update.candle || typeof update.candle.time !== 'number') return;
+        updateReplayBatch({
+          candles: [update.candle],
+          dataContextSig: update.dataContextSig,
+          livePrice: update.livePrice,
+          liveAsk: update.liveAsk,
+          showLivePriceLine: update.showLivePriceLine,
+        });
+      }
+
       window.initChart = initChart;
+      window.setReplayModeActive = setReplayModeActive;
+      window.setReplayCutPickMode = setReplayCutPickMode;
+      window.queryReplayTimeAtX = queryReplayTimeAtX;
+      window.requestChartVisibleRange = requestChartVisibleRange;
+      window.restoreChartVisibleRange = restoreChartVisibleRange;
+      window.updateReplayBatch = updateReplayBatch;
+      window.updateReplayTick = updateReplayTick;
       window.setChartRuntimeActive = setChartRuntimeActive;
       window.trimChartMemoryForBackground = trimChartMemoryForBackground;
       window.applyChartVisualTheme = applyChartVisualTheme;

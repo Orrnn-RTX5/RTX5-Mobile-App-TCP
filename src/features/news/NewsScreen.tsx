@@ -1,735 +1,939 @@
-// ============================================================================
-// FILE: src/features/news/NewsScreen.tsx
-// ============================================================================
-//
-// WHAT THIS FILE DOES:
-//   Implements the standalone Broker Market News screen (`/news`) backed by
-//   `fetchBrokerNews` (`GET /api/v1/news`), with pull-to-refresh, search,
-//   category and currency filters, sanitized external link opening, and clean
-//   loading / empty / unavailable / error states with zero mock data.
-// ============================================================================
+/**
+ * Responsive RTX5 Market News screen.
+ *
+ * Designed with Google News Material 3 editorial craft on phones and high-density
+ * master-detail layout on tablets:
+ * - Phone (< 768px): clean borderless editorial masthead with edition date & live wire dot,
+ *   Material 3 underline view tabs (`All` / `Unread` / `Important`), tonal topic chips,
+ *   signature `"Top stories"` section header, Hero Lead Story card (#1) + Google News
+ *   asymmetric 2-column rows (publisher + headline left, 82x82 editorial artwork tile right),
+ *   distraction-free plain-text reader sheet, and minimal bottom status footer.
+ * - Tablet / landscape (>= 768px): single-row toolbar, sticky tabular grid
+ *   (`Subject | Source | Category | Time`), docked 44% right-side plain-text
+ *   article reader, and summary footer.
+ *
+ * SECURITY INVARIANT:
+ * - Never renders an embedded browser, HTML engine, or clickable external URL.
+ * - Never opens external links from RSS feeds.
+ */
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
-  Linking,
   Platform,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  useWindowDimensions,
   View,
+  type ListRenderItemInfo,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  BrokerNewsError,
-  fetchBrokerNews,
-  NEWS_MAX_ITEMS,
-  sanitizeBrokerNewsUrl,
-  type BrokerNewsErrorKind,
-  type BrokerNewsItem,
-} from '../../api/news';
+import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
-import { useIsDarkTheme } from '../../state/themeMode';
-import { FastPressable } from '../../ui/components/FastPressable';
+import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
+import { useUIState } from '../../state/uiState';
+import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
+import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
+import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
-import { hideSidebarDestination } from '../../ui/components/sidebarDestinationHostController';
-import { GLight, type ThemeColors } from '../../ui/theme/glass';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
-import { useTheme } from '../../ui/theme/useTheme';
+import {
+  hideSidebarDestination,
+  sidebarDestinationController,
+} from '../../ui/components/sidebarDestinationHostController';
+import {
+  openSidebarDrawerImmediately,
+  scheduleAfterSidebarOpenVisual,
+} from '../../ui/components/sidebarDrawerController';
 import { safeRouterBack } from '../../utils/navigation';
+import { NewsArticleReader } from './components/NewsArticleReader';
+import { NewsListItem } from './components/NewsListItem';
+import { NewsSummaryBar } from './components/NewsSummaryBar';
+import { NewsToolbar } from './components/NewsToolbar';
+import { getNewsPalette } from './newsTheme';
+import type { NewsItem } from './types';
+import {
+  formatNewsEditionDate,
+  NEWS_DISABLED_MESSAGE,
+  useNewsFeed,
+} from './useNewsFeed';
 
-type NewsViewState =
-  | { kind: 'loading' }
-  | { kind: 'unavailable'; message: string }
-  | { kind: 'error'; message: string }
-  | { kind: 'ready'; items: BrokerNewsItem[] };
+const NEWS_BODY_PREWARM_DELAY_MS = 0;
+const TABLET_BREAKPOINT_PX = 768;
+const NARROW_PHONE_BREAKPOINT_PX = 380;
+const SKELETON_ROW_KEYS = ['sk-row-1', 'sk-row-2', 'sk-row-3'] as const;
 
-const formatNewsAge = (publishedAt: number): string => {
-  if (!Number.isFinite(publishedAt) || publishedAt <= 0) return '';
-  const publishedMs = publishedAt < 1_000_000_000_000 ? publishedAt * 1000 : publishedAt;
-  const diffSec = Math.max(0, Math.floor((Date.now() - publishedMs) / 1000));
-  if (diffSec < 60) return 'Just now';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
-};
-
-const formatCategoryLabel = (category: string): string => {
-  if (!category) return '';
-  return category.charAt(0).toUpperCase() + category.slice(1);
-};
-
-export function NewsScreen() {
-  const isScreenFocused = useIsFocused();
-  return <NewsScreenInner isScreenFocused={isScreenFocused} />;
+export interface NewsScreenInnerProps {
+  isScreenFocused: boolean;
 }
 
 export const NewsScreenInner = memo(function NewsScreenInner({
   isScreenFocused,
-}: {
-  isScreenFocused: boolean;
-}) {
-  const T = useTheme({ active: isScreenFocused });
-  const isDark = useIsDarkTheme({ active: isScreenFocused });
+}: NewsScreenInnerProps) {
+  const routeBodyReady = useRetainedRouteContentReady(
+    isScreenFocused,
+    NEWS_BODY_PREWARM_DELAY_MS,
+  );
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
 
-  const [viewState, setViewState] = useState<NewsViewState>({ kind: 'loading' });
-  const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [selectedCurrency, setSelectedCurrency] = useState<string>('ALL');
+  const isDark = useIsDarkTheme();
+  const deferredThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 640);
+  const effectiveIsDark = isScreenFocused ? isDark : deferredThemeMode === 'dark';
+  const palette = useMemo(() => getNewsPalette(effectiveIsDark), [effectiveIsDark]);
 
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const hideActionSheet = useUIState((state) => state.hideActionSheet);
 
-  const styles = useMemo(
-    () => makeNewsStyles(T, isDark, insets.top, insets.bottom),
-    [T, isDark, insets.top, insets.bottom],
-  );
+  const isTablet = width >= TABLET_BREAKPOINT_PX;
+  const isNarrowPhone = width < NARROW_PHONE_BREAKPOINT_PX;
 
-  const loadNews = useCallback(async (showSpinner = true) => {
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+  const feed = useNewsFeed({ active: isScreenFocused });
 
-    if (showSpinner) {
-      setViewState((current) => (current.kind === 'ready' ? current : { kind: 'loading' }));
-    }
+  const selectedIdRef = useRef<number | null>(feed.selectedId);
+  selectedIdRef.current = feed.selectedId;
 
-    try {
-      const items = await fetchBrokerNews({
-        limit: NEWS_MAX_ITEMS,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) return;
+  const closeReaderRef = useRef(feed.closeReader);
+  closeReaderRef.current = feed.closeReader;
 
-      const sorted = items.slice().sort((a, b) => b.publishedAt - a.publishedAt);
-      setViewState({ kind: 'ready', items: sorted });
-    } catch (error) {
-      if (controller.signal.aborted) return;
-
-      const errorKind: BrokerNewsErrorKind =
-        error instanceof BrokerNewsError ? error.kind : 'failed';
-      if (errorKind === 'unavailable') {
-        setViewState({
-          kind: 'unavailable',
-          message: t('News service unavailable'),
-        });
-      } else {
-        setViewState({
-          kind: 'error',
-          message: error instanceof Error && error.message
-            ? error.message
-            : t('Could not load news'),
-        });
-      }
-    }
-  }, [t]);
-
+  // Smooth masthead refresh icon rotation
+  const headerSpinAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    if (!isScreenFocused) {
-      abortControllerRef.current?.abort();
-      abortControllerRef.current = null;
-      return undefined;
+    if (!feed.loading) {
+      headerSpinAnim.stopAnimation();
+      headerSpinAnim.setValue(0);
+      return;
     }
+    const loop = Animated.loop(
+      Animated.timing(headerSpinAnim, {
+        toValue: 1,
+        duration: 850,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [feed.loading, headerSpinAnim]);
 
-    void loadNews(true);
+  const headerSpinRotate = headerSpinAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
 
-    return () => {
-      abortControllerRef.current?.abort();
-      abortControllerRef.current = null;
-    };
-  }, [isScreenFocused, loadNews]);
+  // Allow hardware Back / swipe Back to dismiss an open article reader before exiting News.
+  useEffect(() => {
+    if (!isScreenFocused) return undefined;
+    return sidebarDestinationController.registerBackHandler('news', () => {
+      if (selectedIdRef.current !== null) {
+        closeReaderRef.current();
+        return true;
+      }
+      return false;
+    });
+  }, [isScreenFocused]);
 
-  const handleRefresh = useCallback(() => {
-    setRefreshing(true);
-    void loadNews(false).finally(() => setRefreshing(false));
-  }, [loadNews]);
+  const hostSnapshot = sidebarDestinationController.getSnapshot();
+  const openedFromSidebar =
+    hostSnapshot.activeDestination === 'news' && hostSnapshot.source === 'sidebar';
+
+  const handleOpenMenu = useCallback(() => {
+    openSidebarDrawerImmediately();
+    scheduleAfterSidebarOpenVisual(hideActionSheet);
+  }, [hideActionSheet]);
 
   const handleBack = useCallback(() => {
+    if (selectedIdRef.current !== null) {
+      closeReaderRef.current();
+      return;
+    }
     if (hideSidebarDestination()) {
       return;
     }
     safeRouterBack(router, '/(tabs)/settings');
   }, []);
 
-  const handleOpenArticle = useCallback((item: BrokerNewsItem) => {
-    const safeUrl = sanitizeBrokerNewsUrl(item.url);
-    if (!safeUrl) return;
-    void Linking.openURL(safeUrl).catch(() => undefined);
-  }, []);
+  const handlePullRefresh = useCallback(() => {
+    void feed.refresh(true);
+  }, [feed]);
 
-  const allItems = viewState.kind === 'ready' ? viewState.items : [];
+  const handleToolbarRefresh = useCallback(() => {
+    void feed.refresh(false);
+  }, [feed]);
 
-  const availableCategories = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of allItems) {
-      if (item.category) set.add(item.category);
+  const handleResetFilters = useCallback(() => {
+    feed.setScope('all');
+    feed.setCategory('all');
+    if (feed.viewFilter !== 'all') {
+      feed.selectViewTab('all');
     }
-    return ['ALL', ...Array.from(set).sort()];
-  }, [allItems]);
-
-  const availableCurrencies = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of allItems) {
-      if (item.currency) set.add(item.currency);
-    }
-    return ['ALL', ...Array.from(set).sort()];
-  }, [allItems]);
-
-  useEffect(() => {
-    if (selectedCategory !== 'ALL' && !availableCategories.includes(selectedCategory)) {
-      setSelectedCategory('ALL');
-    }
-  }, [availableCategories, selectedCategory]);
-
-  useEffect(() => {
-    if (selectedCurrency !== 'ALL' && !availableCurrencies.includes(selectedCurrency)) {
-      setSelectedCurrency('ALL');
-    }
-  }, [availableCurrencies, selectedCurrency]);
-
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return allItems.filter((item) => {
-      if (selectedCategory !== 'ALL' && item.category !== selectedCategory) {
-        return false;
-      }
-      if (selectedCurrency !== 'ALL' && item.currency !== selectedCurrency) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.body.toLowerCase().includes(q) ||
-        item.source.toLowerCase().includes(q) ||
-        item.currency.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-      );
-    });
-  }, [allItems, searchQuery, selectedCategory, selectedCurrency]);
+  }, [feed]);
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 ||
-    selectedCategory !== 'ALL' ||
-    selectedCurrency !== 'ALL';
+    feed.scope !== 'all' || feed.category !== 'all' || feed.viewFilter !== 'all';
 
-  const handleClearFilters = useCallback(() => {
-    setSearchQuery('');
-    setSelectedCategory('ALL');
-    setSelectedCurrency('ALL');
-  }, []);
+  const keyExtractor = useCallback((item: NewsItem) => String(item.id), []);
 
-  const keyExtractor = useCallback((item: BrokerNewsItem) => String(item.id), []);
-
-  const renderItem = useCallback(
-    ({ item, index }: { item: BrokerNewsItem; index: number }) => (
-      <NewsListRow
+  const renderNewsRow = useCallback(
+    ({ item, index }: ListRenderItemInfo<NewsItem>) => (
+      <NewsListItem
         item={item}
-        isFirst={index === 0}
-        isLast={index === filteredItems.length - 1}
-        onPress={handleOpenArticle}
-        styles={styles}
-        mutedColor={T.textMuted}
+        index={index}
+        isTablet={isTablet}
+        isUnread={!feed.readIds.has(String(item.id))}
+        isSelected={feed.selectedId === item.id}
+        palette={palette}
+        onPress={feed.openItem}
       />
     ),
-    [T.textMuted, filteredItems.length, handleOpenArticle, styles],
+    [feed.openItem, feed.readIds, feed.selectedId, isTablet, palette],
   );
 
-  const accentColor = T.accent ?? (isDark ? '#347DFF' : '#2563EB');
+  const editionDate = useMemo(() => formatNewsEditionDate(), []);
+  const isLiveOk = feed.enabled && !feed.errorKind && feed.loaded;
+  const statusDotColor = !feed.enabled
+    ? palette.textMuted
+    : feed.errorKind
+      ? palette.warningBanner
+      : isLiveOk
+        ? palette.liveDot
+        : palette.accentBrand;
 
-  return (
-    <Screen style={styles.screen}>
-      <View style={styles.header}>
-        <FastPressable
+  const mastheadSubtitle = !feed.enabled
+    ? 'Paused in Options'
+    : feed.errorKind
+      ? 'Reconnecting to wire'
+      : feed.loading && !feed.loaded
+        ? `${editionDate} · Syncing`
+        : editionDate
+          ? `${editionDate} · Live wire`
+          : 'Live market wire';
+
+  // Google News signature blue section header above the lead story
+  const sectionHeading = useMemo(() => {
+    if (feed.viewFilter === 'unread') return 'Unread briefing';
+    if (feed.viewFilter === 'important') return 'Key market alerts';
+    if (feed.category !== 'all') return `${feed.activeCategoryLabel} headlines`;
+    if (feed.scope === 'symbol' && feed.selectedSymbol) {
+      return `${feed.selectedSymbol} coverage`;
+    }
+    return 'Top stories';
+  }, [
+    feed.activeCategoryLabel,
+    feed.category,
+    feed.scope,
+    feed.selectedSymbol,
+    feed.viewFilter,
+  ]);
+
+  const renderPhoneSectionHeader = useCallback(() => {
+    if (isTablet || feed.visibleItems.length === 0) return null;
+    return (
+      <View style={styles.sectionHeaderRow}>
+        <Text
+          numberOfLines={1}
+          style={[styles.sectionHeaderTitle, { color: palette.accentBrand }]}
+        >
+          {sectionHeading}
+        </Text>
+        <Text style={[styles.sectionHeaderCount, { color: palette.textMuted }]}>
+          {feed.visibleItems.length} {feed.visibleItems.length === 1 ? 'story' : 'stories'}
+        </Text>
+      </View>
+    );
+  }, [feed.visibleItems.length, isTablet, palette.accentBrand, palette.textMuted, sectionHeading]);
+
+  // Clean Google News Editorial Masthead (no boxy button borders or loud neon badges)
+  const renderHeader = () => (
+    <View
+      style={[
+        styles.header,
+        {
+          paddingTop: Math.max(insets.top, 0) + 6,
+          backgroundColor: palette.surfaceHeader,
+        },
+      ]}
+    >
+      {openedFromSidebar ? (
+        <Pressable
+          onPress={handleOpenMenu}
+          activateOnTouchStart={Platform.OS !== 'ios'}
+          hitSlop={12}
+          style={styles.headerIconBtn}
+          latencyLabel="news.menu"
+          accessibilityRole="button"
+          accessibilityLabel={t('Open menu')}
+        >
+          <AppMenuIcon color={palette.textHeadline} />
+        </Pressable>
+      ) : (
+        <Pressable
           onPress={handleBack}
           activateOnPressIn
           unstable_pressDelay={0}
-          latencyLabel="news.back"
-          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          hitSlop={12}
           style={styles.headerIconBtn}
+          latencyLabel="news.back"
           accessibilityRole="button"
           accessibilityLabel={t('Back')}
         >
-          <Ionicons name="arrow-back" size={22} color={T.text} />
-        </FastPressable>
+          <Ionicons name="arrow-back" size={22} color={palette.textHeadline} />
+        </Pressable>
+      )}
 
-        <View style={styles.headerTitleWrap}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {t('News')}
+      <View style={styles.headerTitleCol}>
+        <Text
+          numberOfLines={1}
+          style={[styles.headerTitle, { color: palette.textHeadline }]}
+        >
+          {t('Market News')}
+        </Text>
+        <View style={styles.headerMetaRow}>
+          <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
+          <Text
+            numberOfLines={1}
+            style={[styles.headerSubtitle, { color: palette.textSecondary }]}
+          >
+            {mastheadSubtitle}
           </Text>
         </View>
-
-        <FastPressable
-          onPress={() => void loadNews(true)}
-          latencyLabel="news.refresh"
-          hitSlop={12}
-          style={styles.headerIconBtn}
-          accessibilityRole="button"
-          accessibilityLabel={t('Refresh')}
-        >
-          <Ionicons name="refresh" size={20} color={T.text} />
-        </FastPressable>
       </View>
 
-      {viewState.kind === 'loading' ? (
-        <View style={styles.stateContainer}>
-          <ActivityIndicator size="large" color={accentColor} />
-          <Text style={styles.stateSub}>{t('Loading news…')}</Text>
-        </View>
-      ) : viewState.kind === 'unavailable' ? (
-        <View style={styles.stateContainer}>
-          <Ionicons name="newspaper-outline" size={44} color={T.textMuted} />
-          <Text style={styles.stateTitle}>{t('News service unavailable')}</Text>
-          <Text style={styles.stateSub}>{viewState.message}</Text>
-          <FastPressable
-            onPress={() => void loadNews(true)}
-            style={styles.retryBtn}
-            latencyLabel="news.unavailable.retry"
-            accessibilityRole="button"
-          >
-            <Text style={styles.retryBtnText}>{t('Retry')}</Text>
-          </FastPressable>
-        </View>
-      ) : viewState.kind === 'error' ? (
-        <View style={styles.stateContainer}>
-          <Ionicons name="alert-circle-outline" size={44} color="#EF4444" />
-          <Text style={styles.stateTitle}>{t('Could not load news')}</Text>
-          <Text style={styles.stateSub}>{viewState.message}</Text>
-          <FastPressable
-            onPress={() => void loadNews(true)}
-            style={styles.retryBtn}
-            latencyLabel="news.error.retry"
-            accessibilityRole="button"
-          >
-            <Text style={styles.retryBtnText}>{t('Retry')}</Text>
-          </FastPressable>
-        </View>
-      ) : allItems.length === 0 ? (
-        <View style={styles.stateContainer}>
-          <Ionicons name="newspaper-outline" size={44} color={T.textMuted} />
-          <Text style={styles.stateTitle}>{t('No market news available')}</Text>
-          <Text style={styles.stateSub}>
-            {t('Market news articles from your broker feed will appear here.')}
-          </Text>
-          <FastPressable
-            onPress={() => void loadNews(true)}
-            style={styles.retryBtn}
-            latencyLabel="news.empty.refresh"
-            accessibilityRole="button"
-          >
-            <Text style={styles.retryBtnText}>{t('Refresh')}</Text>
-          </FastPressable>
-        </View>
-      ) : (
-        <View style={styles.flex}>
-          <View style={styles.filtersContainer}>
-            <View style={styles.searchBar}>
-              <Ionicons name="search" size={18} color={T.textMuted} />
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder={t('Search market news')}
-                placeholderTextColor={T.textMuted}
-                style={styles.searchInput}
-                autoCapitalize="none"
-                returnKeyType="search"
-              />
-              {searchQuery.length > 0 ? (
-                <FastPressable
-                  onPress={() => setSearchQuery('')}
-                  latencyLabel="news.search.clear"
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Clear')}
-                >
-                  <Ionicons name="close-circle" size={18} color={T.textMuted} />
-                </FastPressable>
-              ) : null}
+      {!isTablet && feed.enabled ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh"
+          accessibilityState={{ disabled: feed.loading }}
+          disabled={feed.loading}
+          latencyLabel="news.header.refresh"
+          hitSlop={10}
+          onPress={handleToolbarRefresh}
+          style={({ pressed }) => [
+            styles.headerIconBtn,
+            {
+              backgroundColor: pressed ? palette.surfaceChipIdle : 'transparent',
+              opacity: feed.loading ? 0.55 : 1,
+            },
+          ]}
+        >
+          <Animated.View style={{ transform: [{ rotate: headerSpinRotate }] }}>
+            <Ionicons name="refresh" size={20} color={palette.textSecondary} />
+          </Animated.View>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
+  const renderTabletTableHeader = () => (
+    <View
+      style={[
+        styles.tabletHeaderRow,
+        {
+          backgroundColor: palette.bgTableHeader,
+          borderBottomColor: palette.borderDivider,
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.tabletSubjectHeaderCell,
+          { borderRightColor: palette.borderDivider },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.tabletHeaderText, { color: palette.textMuted }]}
+        >
+          SUBJECT
+        </Text>
+      </View>
+      <View
+        style={[
+          styles.tabletSourceHeaderCell,
+          { borderRightColor: palette.borderDivider },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.tabletHeaderText, { color: palette.textMuted }]}
+        >
+          SOURCE
+        </Text>
+      </View>
+      <View
+        style={[
+          styles.tabletCategoryHeaderCell,
+          { borderRightColor: palette.borderDivider },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.tabletHeaderText, { color: palette.textMuted }]}
+        >
+          CATEGORY
+        </Text>
+      </View>
+      <View style={styles.tabletTimeHeaderCell}>
+        <Text
+          numberOfLines={1}
+          style={[styles.tabletHeaderText, { color: palette.textMuted }]}
+        >
+          TIME
+        </Text>
+      </View>
+    </View>
+  );
+
+  // Google News Skeleton Loader mirroring Hero Lead + Asymmetric Feed Rows
+  const renderLoadingSkeleton = (message: string) => (
+    <View
+      style={[styles.skeletonWrap, { backgroundColor: palette.surfaceCanvas }]}
+      accessibilityLiveRegion="polite"
+    >
+      <View style={styles.syncingHeaderRow}>
+        <ActivityIndicator size="small" color={palette.accentBrand} />
+        <Text
+          testID="news-state-message"
+          style={[styles.syncingText, { color: palette.textSecondary }]}
+        >
+          {message}
+        </Text>
+      </View>
+
+      {/* Hero Lead Skeleton */}
+      <View accessible={false} style={styles.skeletonHeroBlock}>
+        <View
+          style={[
+            styles.skeletonHeroCover,
+            { backgroundColor: palette.skeletonBgStrong },
+          ]}
+        />
+        <View style={[styles.skeletonPublisher, { backgroundColor: palette.skeletonBg }]} />
+        <View style={[styles.skeletonTitleWide, { backgroundColor: palette.skeletonBgStrong }]} />
+        <View style={[styles.skeletonTitleMid, { backgroundColor: palette.skeletonBg }]} />
+      </View>
+
+      <View style={[styles.skeletonDivider, { backgroundColor: palette.borderDivider }]} />
+
+      {/* Asymmetric Google News Row Skeletons */}
+      {SKELETON_ROW_KEYS.map((key) => (
+        <View key={key} accessible={false}>
+          <View style={styles.skeletonRowSplit}>
+            <View style={styles.skeletonRowLeft}>
+              <View style={[styles.skeletonPublisherSm, { backgroundColor: palette.skeletonBg }]} />
+              <View style={[styles.skeletonLineWide, { backgroundColor: palette.skeletonBgStrong }]} />
+              <View style={[styles.skeletonLineShort, { backgroundColor: palette.skeletonBg }]} />
             </View>
+            <View style={[styles.skeletonThumb, { backgroundColor: palette.skeletonBgStrong }]} />
+          </View>
+          <View style={[styles.skeletonDivider, { backgroundColor: palette.borderDivider }]} />
+        </View>
+      ))}
+    </View>
+  );
 
-            {availableCategories.length > 1 ? (
-              <ScrollView
-                horizontal
-                keyboardShouldPersistTaps="always"
-                canCancelContentTouches={Platform.OS === 'ios'}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                {availableCategories.map((category) => {
-                  const active = selectedCategory === category;
-                  return (
-                    <FastPressable
-                      key={`cat-${category}`}
-                      onPress={() => setSelectedCategory(category)}
-                      latencyLabel={`news.filter.category.${category}`}
-                      style={[
-                        styles.filterChip,
-                        active && [styles.filterChipActive, { backgroundColor: accentColor, borderColor: accentColor }],
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                        {category === 'ALL' ? t('All Categories') : formatCategoryLabel(category)}
-                      </Text>
-                    </FastPressable>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
+  const renderStateView = (message: string) => {
+    const isInitialLoading = !feed.loaded && feed.loading;
+    if (isInitialLoading) {
+      return renderLoadingSkeleton(message);
+    }
 
-            {availableCurrencies.length > 1 ? (
-              <ScrollView
-                horizontal
-                keyboardShouldPersistTaps="always"
-                canCancelContentTouches={Platform.OS === 'ios'}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterRow}
-              >
-                {availableCurrencies.map((currency) => {
-                  const active = selectedCurrency === currency;
-                  return (
-                    <FastPressable
-                      key={`cur-${currency}`}
-                      onPress={() => setSelectedCurrency(currency)}
-                      latencyLabel={`news.filter.currency.${currency}`}
-                      style={[
-                        styles.filterChip,
-                        active && [styles.filterChipActive, { backgroundColor: accentColor, borderColor: accentColor }],
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
-                        {currency === 'ALL' ? t('All Currencies') : currency}
-                      </Text>
-                    </FastPressable>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
+    const isError =
+      feed.loaded && (feed.errorKind === 'unavailable' || feed.errorKind === 'failed');
+    const isFilteredEmpty = !isError && feed.items.length > 0 && hasActiveFilters;
+
+    return (
+      <View
+        style={[styles.stateContainer, { backgroundColor: palette.surfaceCanvas }]}
+        accessibilityLiveRegion="polite"
+      >
+        <View style={styles.stateInner}>
+          <View
+            style={[
+              styles.stateIconBadge,
+              {
+                backgroundColor: isError ? palette.importantBg : palette.accentSoft,
+              },
+            ]}
+          >
+            <Ionicons
+              name={
+                isError
+                  ? 'cloud-offline-outline'
+                  : isFilteredEmpty
+                    ? 'funnel-outline'
+                    : 'newspaper-outline'
+              }
+              size={26}
+              color={isError ? palette.warningBanner : palette.accentBrand}
+            />
           </View>
 
-          {filteredItems.length === 0 ? (
-            <View style={styles.stateContainer}>
-              <Ionicons name="filter-outline" size={40} color={T.textMuted} />
-              <Text style={styles.stateTitle}>{t('No matching news')}</Text>
-              <Text style={styles.stateSub}>
-                {t('Try adjusting your search or filter selection.')}
+          <Text style={[styles.stateHeading, { color: palette.textHeadline }]}>
+            {isError
+              ? 'Unable to load stories'
+              : isFilteredEmpty
+                ? 'No matching stories'
+                : 'No stories yet'}
+          </Text>
+
+          <Text
+            testID="news-state-message"
+            style={[styles.stateText, { color: palette.textSecondary }]}
+          >
+            {message}
+          </Text>
+
+          {isError ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry"
+              latencyLabel="news.state.retry"
+              onPress={handleToolbarRefresh}
+              style={[
+                styles.primaryActionBtn,
+                { backgroundColor: palette.accentBrand },
+              ]}
+            >
+              <Ionicons
+                name="refresh"
+                size={15}
+                color={palette.isDark ? '#131314' : '#ffffff'}
+              />
+              <Text
+                style={[
+                  styles.primaryActionBtnText,
+                  { color: palette.isDark ? '#131314' : '#ffffff' },
+                ]}
+              >
+                Try again
               </Text>
-              {hasActiveFilters ? (
-                <FastPressable
-                  onPress={handleClearFilters}
-                  style={styles.retryBtn}
-                  latencyLabel="news.filters.clear"
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.retryBtnText}>{t('Clear Filters')}</Text>
-                </FastPressable>
-              ) : null}
+            </Pressable>
+          ) : isFilteredEmpty ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reset filters"
+              latencyLabel="news.state.resetFilters"
+              onPress={handleResetFilters}
+              style={[
+                styles.secondaryActionBtn,
+                { backgroundColor: palette.accentSoft },
+              ]}
+            >
+              <Text style={[styles.secondaryActionBtnText, { color: palette.accentBrand }]}>
+                Show all stories
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    );
+  };
+
+  if (!routeBodyReady) {
+    return (
+      <Screen noBottomInset style={{ flex: 1, backgroundColor: palette.surfaceCanvas }}>
+        {renderHeader()}
+        <View style={[styles.flex, { backgroundColor: palette.surfaceCanvas }]} />
+      </Screen>
+    );
+  }
+
+  if (!feed.enabled) {
+    return (
+      <Screen noBottomInset style={{ flex: 1, backgroundColor: palette.surfaceCanvas }}>
+        {renderHeader()}
+        <View style={[styles.stateContainer, { backgroundColor: palette.surfaceCanvas }]}>
+          <View style={styles.stateInner}>
+            <View
+              style={[
+                styles.stateIconBadge,
+                { backgroundColor: palette.surfaceChipIdle },
+              ]}
+            >
+              <Ionicons
+                name="notifications-off-outline"
+                size={26}
+                color={palette.textSecondary}
+              />
             </View>
+            <Text style={[styles.stateHeading, { color: palette.textHeadline }]}>
+              Market News is paused
+            </Text>
+            <Text
+              testID="news-disabled-message"
+              style={[styles.stateText, { color: palette.textSecondary }]}
+            >
+              {NEWS_DISABLED_MESSAGE}
+            </Text>
+          </View>
+        </View>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen noBottomInset style={{ flex: 1, backgroundColor: palette.surfaceCanvas }}>
+      {renderHeader()}
+
+      <NewsToolbar
+        palette={palette}
+        isTablet={isTablet}
+        isNarrowPhone={isNarrowPhone}
+        viewFilter={feed.viewFilter}
+        scope={feed.scope}
+        category={feed.category}
+        selectedSymbol={feed.selectedSymbol}
+        visibleCount={feed.visibleItems.length}
+        unreadCount={feed.unreadCount}
+        importantCount={feed.importantCount}
+        loading={feed.loading}
+        bannerMessage={feed.bannerMessage}
+        onSelectViewTab={feed.selectViewTab}
+        onSelectScope={feed.setScope}
+        onSelectCategory={feed.setCategory}
+        onRefresh={handleToolbarRefresh}
+      />
+
+      <View
+        style={[
+          styles.bodyRegion,
+          isTablet && styles.bodyRegionTablet,
+          { backgroundColor: palette.surfaceCanvas },
+        ]}
+      >
+        <View style={styles.masterPane}>
+          {isTablet && !feed.stateMessage ? renderTabletTableHeader() : null}
+
+          {feed.stateMessage ? (
+            renderStateView(feed.stateMessage)
           ) : (
             <FlatList
-              data={filteredItems}
+              data={feed.visibleItems}
               keyExtractor={keyExtractor}
-              renderItem={renderItem}
+              renderItem={renderNewsRow}
+              ListHeaderComponent={renderPhoneSectionHeader}
               style={styles.flex}
-              contentContainerStyle={styles.listContent}
+              contentContainerStyle={
+                isTablet ? styles.tabletListContent : styles.phoneListContent
+              }
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
-              showsVerticalScrollIndicator={false}
-              initialNumToRender={12}
-              maxToRenderPerBatch={10}
+              showsVerticalScrollIndicator={isTablet}
+              initialNumToRender={14}
+              maxToRenderPerBatch={12}
               updateCellsBatchingPeriod={16}
-              windowSize={7}
+              windowSize={9}
               removeClippedSubviews={Platform.OS === 'android'}
               refreshControl={
                 <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={handleRefresh}
-                  tintColor={isDark ? T.textSub : '#131722'}
-                  colors={[accentColor]}
+                  refreshing={feed.refreshing}
+                  onRefresh={handlePullRefresh}
+                  tintColor={palette.accentBrand}
+                  colors={[palette.accentBrand]}
                 />
               }
             />
           )}
         </View>
-      )}
+
+        {isTablet && feed.selectedItem ? (
+          <NewsArticleReader
+            item={feed.selectedItem}
+            title={feed.selectedTitle}
+            body={feed.selectedBody}
+            palette={palette}
+            mode="docked"
+            onClose={feed.closeReader}
+          />
+        ) : null}
+      </View>
+
+      {!isTablet && feed.selectedItem ? (
+        <NewsArticleReader
+          item={feed.selectedItem}
+          title={feed.selectedTitle}
+          body={feed.selectedBody}
+          palette={palette}
+          mode="modal"
+          bottomInset={insets.bottom}
+          onClose={feed.closeReader}
+        />
+      ) : null}
+
+      <NewsSummaryBar
+        palette={palette}
+        scopeLabel={feed.activeScopeLabel}
+        categoryLabel={feed.activeCategoryLabel}
+        unreadCount={feed.unreadCount}
+        importantCount={feed.importantCount}
+        bottomInset={insets.bottom}
+        isTablet={isTablet}
+      />
     </Screen>
   );
 });
 
-const NewsListRow = memo(function NewsListRow({
-  item,
-  isFirst,
-  isLast,
-  onPress,
-  styles,
-  mutedColor,
-}: {
-  item: BrokerNewsItem;
-  isFirst: boolean;
-  isLast: boolean;
-  onPress: (item: BrokerNewsItem) => void;
-  styles: ReturnType<typeof makeNewsStyles>;
-  mutedColor: string;
-}) {
-  const ageText = formatNewsAge(item.publishedAt);
-
-  return (
-    <View
-      style={[
-        styles.rowCardItem,
-        isFirst && styles.rowCardItemFirst,
-        isLast && styles.rowCardItemLast,
-      ]}
-    >
-      <FastPressable
-        onPress={() => onPress(item)}
-        style={({ pressed }) => [styles.newsRow, pressed && styles.newsRowPressed]}
-        latencyLabel="news.article.open"
-        accessibilityRole="button"
-      >
-        <View style={styles.newsRowMain}>
-          <Text style={styles.newsTitle} numberOfLines={2}>
-            {item.title}
-          </Text>
-          {item.body ? (
-            <Text style={styles.newsBody} numberOfLines={2}>
-              {item.body}
-            </Text>
-          ) : null}
-          <View style={styles.newsMetaRow}>
-            {item.currency ? (
-              <View style={styles.currencyPill}>
-                <Text style={styles.currencyPillText}>{item.currency}</Text>
-              </View>
-            ) : null}
-            {item.category ? (
-              <Text style={styles.newsMetaText}>{formatCategoryLabel(item.category)}</Text>
-            ) : null}
-            {item.source ? <Text style={styles.newsMetaText}>{item.source}</Text> : null}
-            <View style={styles.metaSpacer} />
-            {ageText ? <Text style={styles.newsMetaText}>{ageText}</Text> : null}
-          </View>
-        </View>
-        <Ionicons name="open-outline" size={16} color={mutedColor} style={styles.openIcon} />
-      </FastPressable>
-      {!isLast ? <View style={styles.divider} /> : null}
-    </View>
-  );
-});
-
-function makeNewsStyles(
-  T: ThemeColors,
-  isDark: boolean,
-  safeTop: number,
-  safeBottom: number,
-) {
-  const cardBg = isDark ? '#1E1E1E' : '#FFFFFF';
-  const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)';
-  const accent = T.accent ?? (isDark ? '#347DFF' : '#2563EB');
-
-  return StyleSheet.create({
-    flex: { flex: 1 },
-    screen: {
-      flex: 1,
-      backgroundColor: isDark ? '#121212' : GLight.bg,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 16,
-      paddingTop: Math.max(safeTop, 0) + 8,
-      paddingBottom: 12,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: borderColor,
-    },
-    headerIconBtn: {
-      width: 38,
-      height: 38,
-      borderRadius: 19,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)',
-    },
-    headerTitleWrap: {
-      flex: 1,
-      alignItems: 'center',
-      paddingHorizontal: 12,
-    },
-    headerTitle: {
-      color: T.text,
-      fontSize: FONT_SIZE.xl,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-    },
-    filtersContainer: {
-      paddingTop: 12,
-      paddingBottom: 6,
-      gap: 8,
-    },
-    searchBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginHorizontal: 16,
-      paddingHorizontal: 12,
-      height: 40,
-      borderRadius: 12,
-      backgroundColor: cardBg,
-      borderWidth: 1,
-      borderColor,
-      gap: 8,
-    },
-    searchInput: {
-      flex: 1,
-      color: T.text,
-      fontSize: FONT_SIZE.md,
-      paddingVertical: 0,
-    },
-    filterRow: {
-      paddingHorizontal: 16,
-      gap: 8,
-      alignItems: 'center',
-    },
-    filterChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 6,
-      borderRadius: 999,
-      backgroundColor: cardBg,
-      borderWidth: 1,
-      borderColor,
-    },
-    filterChipActive: {
-      borderWidth: 1,
-    },
-    filterChipText: {
-      color: T.textMuted,
-      fontSize: FONT_SIZE.sm,
-      fontWeight: FONT_WEIGHT.medium,
-    },
-    filterChipTextActive: {
-      color: '#FFFFFF',
-      fontWeight: FONT_WEIGHT.uiSemibold,
-    },
-    stateContainer: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 32,
-      gap: 10,
-    },
-    stateTitle: {
-      color: T.text,
-      fontSize: FONT_SIZE.lg,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-      textAlign: 'center',
-      marginTop: 6,
-    },
-    stateSub: {
-      color: T.textMuted,
-      fontSize: FONT_SIZE.md,
-      textAlign: 'center',
-      lineHeight: 20,
-    },
-    retryBtn: {
-      marginTop: 10,
-      paddingHorizontal: 18,
-      paddingVertical: 10,
-      borderRadius: 10,
-      backgroundColor: accent,
-    },
-    retryBtnText: {
-      color: '#FFFFFF',
-      fontSize: FONT_SIZE.md,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-    },
-    listContent: {
-      padding: 16,
-      paddingTop: 8,
-      paddingBottom: Math.max(safeBottom, 16) + 16,
-    },
-    rowCardItem: {
-      backgroundColor: cardBg,
-      borderLeftWidth: 1,
-      borderRightWidth: 1,
-      borderColor,
-    },
-    rowCardItemFirst: {
-      borderTopWidth: 1,
-      borderTopLeftRadius: 14,
-      borderTopRightRadius: 14,
-      overflow: 'hidden',
-    },
-    rowCardItemLast: {
-      borderBottomWidth: 1,
-      borderBottomLeftRadius: 14,
-      borderBottomRightRadius: 14,
-      overflow: 'hidden',
-    },
-    newsRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 14,
-      paddingHorizontal: 14,
-      gap: 10,
-    },
-    newsRowPressed: {
-      backgroundColor: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.04)',
-    },
-    newsRowMain: {
-      flex: 1,
-      gap: 6,
-    },
-    newsTitle: {
-      color: T.text,
-      fontSize: FONT_SIZE.md,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-      lineHeight: 20,
-    },
-    newsBody: {
-      color: T.textMuted,
-      fontSize: FONT_SIZE.sm,
-      lineHeight: 18,
-    },
-    newsMetaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: 8,
-    },
-    currencyPill: {
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 6,
-      backgroundColor: isDark ? 'rgba(52,125,255,0.16)' : 'rgba(37,99,235,0.1)',
-    },
-    currencyPillText: {
-      color: accent,
-      fontSize: FONT_SIZE.xs,
-      fontWeight: FONT_WEIGHT.uiSemibold,
-    },
-    newsMetaText: {
-      color: T.textMuted,
-      fontSize: FONT_SIZE.xs,
-    },
-    metaSpacer: {
-      flex: 1,
-    },
-    openIcon: {
-      marginLeft: 4,
-    },
-    divider: {
-      height: StyleSheet.hairlineWidth,
-      backgroundColor: borderColor,
-    },
-  });
+export function NewsScreen() {
+  const isScreenFocused = useIsFocused();
+  const deferredScreenFocused = useNextFrameValue(isScreenFocused);
+  return <NewsScreenInner isScreenFocused={deferredScreenFocused} />;
 }
+
+export const NewsTab = NewsScreen;
+
+const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+    gap: 6,
+  },
+  headerIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 2,
+  },
+  headerTitle: {
+    fontSize: 21,
+    fontWeight: '700',
+    letterSpacing: -0.45,
+  },
+  headerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 1,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  headerSubtitle: {
+    fontSize: 12,
+    fontWeight: '400',
+    flexShrink: 1,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+  },
+  sectionHeaderTitle: {
+    fontSize: 19,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  sectionHeaderCount: {
+    fontSize: 12,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+  },
+  bodyRegion: {
+    flex: 1,
+    minHeight: 0,
+  },
+  bodyRegionTablet: {
+    flexDirection: 'row',
+  },
+  masterPane: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  phoneListContent: {
+    paddingBottom: 12,
+  },
+  tabletListContent: {
+    paddingBottom: 8,
+  },
+  tabletHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 32,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tabletSubjectHeaderCell: {
+    flex: 1,
+    paddingHorizontal: 12,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
+  tabletSourceHeaderCell: {
+    width: 124,
+    paddingHorizontal: 10,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
+  tabletCategoryHeaderCell: {
+    width: 96,
+    paddingHorizontal: 10,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
+  tabletTimeHeaderCell: {
+    width: 148,
+    paddingHorizontal: 10,
+  },
+  tabletHeaderText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.55,
+  },
+
+  // Google News Skeleton Loader
+  skeletonWrap: {
+    flex: 1,
+    paddingTop: 12,
+  },
+  syncingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingBottom: 14,
+  },
+  syncingText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  skeletonHeroBlock: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: 10,
+  },
+  skeletonHeroCover: {
+    height: 152,
+    borderRadius: 16,
+  },
+  skeletonPublisher: {
+    width: 112,
+    height: 13,
+    borderRadius: 6,
+    marginTop: 2,
+  },
+  skeletonTitleWide: {
+    width: '95%',
+    height: 18,
+    borderRadius: 7,
+  },
+  skeletonTitleMid: {
+    width: '70%',
+    height: 18,
+    borderRadius: 7,
+  },
+  skeletonRowSplit: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    gap: 14,
+  },
+  skeletonRowLeft: {
+    flex: 1,
+    gap: 8,
+  },
+  skeletonPublisherSm: {
+    width: 86,
+    height: 12,
+    borderRadius: 5,
+  },
+  skeletonLineWide: {
+    width: '96%',
+    height: 15,
+    borderRadius: 6,
+  },
+  skeletonLineShort: {
+    width: '68%',
+    height: 15,
+    borderRadius: 6,
+  },
+  skeletonThumb: {
+    width: 82,
+    height: 82,
+    borderRadius: 12,
+    flexShrink: 0,
+  },
+  skeletonDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 16,
+  },
+
+  // Clean Material 3 Empty / Error / Disabled States
+  stateContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  stateInner: {
+    width: '100%',
+    maxWidth: 320,
+    alignItems: 'center',
+    gap: 8,
+  },
+  stateIconBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  stateHeading: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.25,
+    textAlign: 'center',
+  },
+  stateText: {
+    fontSize: 13.5,
+    fontWeight: '400',
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  primaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 999,
+    gap: 6,
+  },
+  primaryActionBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  secondaryActionBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  secondaryActionBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+});

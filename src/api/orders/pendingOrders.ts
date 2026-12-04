@@ -43,6 +43,7 @@ import {
 // apiClient sends a normal HTTPS request to the trading server. It adds the server address and the
 // login token for us.
 import { apiClient } from '../apiClient';
+import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 
 // The fast binary TCP order connection: the action numbers for "cancel pending" and "modify
 // pending", the flags that mean "clear Stop Loss" and "clear Take Profit", and the function that
@@ -874,6 +875,8 @@ export const modifyPendingOrder = async (
   input: ModifyPendingOrderInput,
   options: PendingOrderMutationOptions = {},
 ): Promise<PendingOrderReconciliationResult> => {
+  assertLiveOrdersAllowed('orders:modifyPendingOrder');
+
   // Save the logged-in session.
   const owner = capturePendingOrderOwner();
 
@@ -1179,6 +1182,8 @@ export const cancelPendingOrder = async (
   ticketValue: string | number,
   options: PendingOrderMutationOptions = {},
 ): Promise<PendingOrderReconciliationResult> => {
+  assertLiveOrdersAllowed('orders:cancelPendingOrder');
+
   // Save the logged-in session.
   const owner = capturePendingOrderOwner();
 

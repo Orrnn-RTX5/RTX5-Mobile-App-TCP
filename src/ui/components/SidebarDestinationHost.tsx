@@ -25,7 +25,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSync
 // Import React Native `BackHandler` (Android hardware back), `StyleSheet`, and `View`.
 import { BackHandler, StyleSheet, View } from 'react-native';
 
-// Import the 7 active-aware inner screen components hosted by this retained overlay.
+// Import the 8 active-aware inner screen components hosted by this retained overlay.
+import { NewsScreenInner } from '../../features/news/NewsScreen';
 import { AboutScreenInner } from '../../features/settings/AboutScreen';
 import { AccountsScreenInner } from '../../features/settings/AccountsScreen';
 import { EconomicCalendarScreenInner } from '../../features/settings/EconomicCalendarScreen/EconomicCalendarScreen';
@@ -106,6 +107,7 @@ export function createActiveAwareSidebarDestinationAdapter(
  * without route construction or a loading preview.
  */
 export const SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY: SidebarDestinationRegistry = Object.freeze({
+  news: createActiveAwareSidebarDestinationAdapter(NewsScreenInner),
   journal: createActiveAwareSidebarDestinationAdapter(JournalScreenInner),
   'economic-calendar': createActiveAwareSidebarDestinationAdapter(EconomicCalendarScreenInner),
   'user-guide': createActiveAwareSidebarDestinationAdapter(UserGuideScreenInner),

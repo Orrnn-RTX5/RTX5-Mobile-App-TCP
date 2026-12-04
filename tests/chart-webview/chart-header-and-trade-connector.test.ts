@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import ts from 'typescript';
+import { CH_HTML } from '../../src/features/chart/rendering/ChartWebViewHtml';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
@@ -49,24 +51,26 @@ test('iPhone and Android chart compact header keeps horizontal scrolling with ze
   }
 });
 
-test('open-to-close trade history connector renders as a clear solid line (never dotted)', () => {
+test('open-to-close trade history connector renders as a dashed line matching the open trade line (4px dash / 4px gap, 0.55px)', () => {
   const webViewSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
   const tradeHistorySource = readSource('src/features/chart/chartOverlays/tradeHistory.ts');
 
   // Open-to-close connector thickness matches the open trade line (`scaleY(0.55)` = 0.55 CSS px)
   assert.match(tradeHistorySource, /const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0\.55;/);
 
-  // Segment renderer uses solid colored bar (no dotted repeating-linear-gradient)
+  // Segment renderer uses the exact same 4px/4px dashed repeating-linear-gradient as open trade lines
   const renderFnStart = webViewSource.indexOf('function renderTradeHistorySegmentDom(');
   const renderFnEnd = webViewSource.indexOf('// Deal arrows:', renderFnStart);
   assert.notEqual(renderFnStart, -1);
   assert.notEqual(renderFnEnd, -1);
   const segmentRenderer = webViewSource.slice(renderFnStart, renderFnEnd);
 
-  assert.match(segmentRenderer, /line\.setAttribute\('data-rtx5-line-style', 'solid'\)/);
-  assert.match(segmentRenderer, /line\.style\.backgroundImage = 'none'/);
-  assert.match(segmentRenderer, /line\.style\.backgroundColor = color/);
-  assert.doesNotMatch(segmentRenderer, /repeating-linear-gradient/);
+  assert.match(segmentRenderer, /line\.setAttribute\('data-rtx5-line-style', 'dashed'\)/);
+  assert.match(segmentRenderer, /line\.style\.backgroundColor = 'transparent'/);
+  assert.match(
+    segmentRenderer,
+    /repeating-linear-gradient\(to right, ' \+ color \+ ' 0px, ' \+ color \+ ' 4px, transparent 4px, transparent 8px\)/,
+  );
 });
 
 test('open/close trade arrows and solid connectors render directly on the LWC candle canvas so they move as one with the chart (zero lag)', () => {
@@ -87,18 +91,20 @@ test('open/close trade arrows and solid connectors render directly on the LWC ca
     /draw:\s*function\(target\)\s*\{[\s\S]*drawTradeHistoryOnCanvas\(target\);[\s\S]*repositionTradeOverlayDomNodes\(\);/,
   );
 
-  // 3. Canvas renderer draws solid connectors (ctx.setLineDash([]) with contrast halo) and filled execution arrows with pinpoint anchor
+  // 3. Canvas renderer draws dashed connectors (4px dash / 4px gap matching open trade lines, no outer halo)
+  //    and filled execution arrows anchored directly at (tipX, tipY) with NO extra pinpoint dot
   const drawStart = webViewSource.indexOf('function drawTradeHistoryOnCanvas(target)');
   const drawEnd = webViewSource.indexOf('function attachTradeOverlayFrameSyncPrimitive(targetSeries)', drawStart);
   assert.notEqual(drawStart, -1);
   assert.notEqual(drawEnd, -1);
   const drawBody = webViewSource.slice(drawStart, drawEnd);
   assert.match(drawBody, /target\.useBitmapCoordinateSpace\(/);
-  assert.match(drawBody, /ctx\.setLineDash\(\[\]\)/);
-  assert.doesNotMatch(drawBody, /ctx\.setLineDash\(\[dotPx/);
+  assert.match(drawBody, /ctx\.setLineDash\(\[dashPx, gapPx\]\)/);
+  assert.match(drawBody, /ctx\.lineCap = 'butt'/);
   assert.match(drawBody, /ctx\.lineWidth = Math\.max\(0\.85, lineWidth \* vpr\)/);
   assert.doesNotMatch(drawBody, /connectorHaloColor/);
-  assert.match(drawBody, /ctx\.arc\(tipX, tipY, pinRadius, 0, Math\.PI \* 2\)/);
+  assert.doesNotMatch(drawBody, /ctx\.arc\(tipX, tipY, pinRadius/);
+  assert.match(drawBody, /ctx\.moveTo\(tipX, tipY\)/);
   assert.match(drawBody, /ctx\.fillStyle = arrowColor/);
   assert.match(drawBody, /isTradeHistoryArrowMarker\(arrowMarker\)/);
   assert.match(drawBody, /ctx\.restore\(\)/);
@@ -106,4 +112,101 @@ test('open/close trade arrows and solid connectors render directly on the LWC ca
   // 4. DOM history nodes are skipped/pruned when canvas primitive owns rendering so there are never duplicate lagging DOM lines
   assert.match(webViewSource, /_tradeHistoryCanvasPrimitiveSeries === series/);
   assert.match(webViewSource, /requestTradeHistoryCanvasRedraw\(\)/);
+});
+
+test('ChartWebViewHtml recoverChartSurface and replay hooks contain zero undeclared identifiers (prevents live chart flicker loop)', () => {
+  const scripts = [...CH_HTML.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]);
+  const mainScript = scripts[scripts.length - 1];
+  assert.ok(mainScript && mainScript.length > 50_000, 'Expected main chart WebView script');
+
+  const sf = ts.createSourceFile('chart.js', mainScript, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const globals = new Set([
+    'window', 'document', 'console', 'Math', 'Number', 'String', 'Boolean', 'Array', 'Object', 'Date', 'JSON', 'Error',
+    'isFinite', 'isNaN', 'parseInt', 'parseFloat', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
+    'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'MutationObserver', 'PerformanceObserver',
+    'performance', 'navigator', 'devicePixelRatio', 'Infinity', 'NaN', 'undefined', 'null', 'true', 'false', 'this', 'arguments',
+    'LightweightCharts', 'Promise', 'Set', 'Map', 'RegExp', 'Symbol', 'Uint8Array', 'Float64Array', 'Int32Array',
+    'encodeURIComponent', 'decodeURIComponent', 'btoa', 'atob', 'getComputedStyle', 'HTMLElement', 'SVGElement', 'Event', 'CustomEvent',
+  ]);
+
+  const collectScopeDecls = (node: ts.Node, out: Set<string>) => {
+    if (ts.isFunctionDeclaration(node) && node.name) out.add(node.name.text);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) out.add(node.name.text);
+    if (ts.isParameter(node) && ts.isIdentifier(node.name)) out.add(node.name.text);
+    if (ts.isCatchClause(node) && node.variableDeclaration && ts.isIdentifier(node.variableDeclaration.name)) {
+      out.add(node.variableDeclaration.name.text);
+    }
+    ts.forEachChild(node, (child) => {
+      if (!ts.isFunctionDeclaration(child) && !ts.isFunctionExpression(child) && !ts.isArrowFunction(child)) {
+        collectScopeDecls(child, out);
+      } else if (ts.isFunctionDeclaration(child) && child.name) {
+        out.add(child.name.text);
+      }
+    });
+  };
+  collectScopeDecls(sf, globals);
+
+  const auditedFunctions = new Set([
+    'recoverChartSurface',
+    'updateChartData',
+    'updateReplayBatch',
+    'updateReplayTick',
+    'setReplayModeActive',
+    'setReplayCutPickMode',
+    'queryReplayTimeAtX',
+    'requestChartVisibleRange',
+    'restoreChartVisibleRange',
+    'postChartTap',
+    'resolveChartTimeAtCoordinate',
+    'upsertRawSeriesDatum',
+    'renderTradeHistoryArrowNode',
+  ]);
+
+  const checked = new Set<string>();
+  const visit = (node: ts.Node) => {
+    if (ts.isFunctionDeclaration(node) && node.name && auditedFunctions.has(node.name.text) && node.body) {
+      const fnName = node.name.text;
+      checked.add(fnName);
+      const locals = new Set(globals);
+      for (const param of node.parameters) {
+        if (ts.isIdentifier(param.name)) locals.add(param.name.text);
+      }
+      collectScopeDecls(node.body, locals);
+
+      const undeclared = new Set<string>();
+      const walkBody = (n: ts.Node) => {
+        if (ts.isIdentifier(n)) {
+          const parent = n.parent;
+          if (
+            (ts.isPropertyAccessExpression(parent) && parent.name === n) ||
+            (ts.isPropertyAssignment(parent) && parent.name === n) ||
+            (ts.isVariableDeclaration(parent) && parent.name === n) ||
+            (ts.isFunctionDeclaration(parent) && parent.name === n) ||
+            (ts.isParameter(parent) && parent.name === n) ||
+            (ts.isLabeledStatement(parent) && parent.label === n) ||
+            (ts.isBreakOrContinueStatement(parent) && parent.label === n)
+          ) {
+            return;
+          }
+          if (!locals.has(n.text)) {
+            undeclared.add(n.text);
+          }
+        }
+        ts.forEachChild(n, walkBody);
+      };
+      walkBody(node.body);
+      assert.deepEqual([...undeclared], [], `${fnName} must not reference undeclared identifiers`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+
+  assert.equal(checked.size, auditedFunctions.size, 'All audited WebView functions must be present');
+
+  const recoverStart = mainScript.indexOf('function recoverChartSurface(');
+  const recoverEnd = mainScript.indexOf('postError(\'recoverChartSurface\', e);', recoverStart);
+  assert.notEqual(recoverStart, -1);
+  assert.notEqual(recoverEnd, -1);
+  const recoverBody = mainScript.slice(recoverStart, recoverEnd);
+  assert.doesNotMatch(recoverBody, /\bupdateOptions\b/);
 });

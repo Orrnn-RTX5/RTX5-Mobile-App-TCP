@@ -86,6 +86,8 @@ import { resetAcceptedPendingOrderSymbolCache } from '../api/orders/placePending
 import { resetOrderCommandRealtimeCache } from '../api/orders/orderCommands';
 import { clearSuperAdminBrokerLogoCache } from '../api/superAdminBrokerLogos';
 import { clearEconomicCalendarCache } from '../api/economicCalendar';
+import { clearAllReplayLiveTradingBlocks } from '../features/bar-replay/liveOrderGuard';
+import { useReplayStore } from '../features/bar-replay/useReplayStore';
 import { resetPendingOrdersSessionState } from '../state/pendingOrdersState';
 import { clearOrderLatencyTelemetry } from '../state/orderLatencyTelemetry';
 
@@ -347,6 +349,14 @@ const bindCommittedFeedHealthSession = (
  * before this runs, so any late async completion is stale before caches clear.
  */
 export const teardownBrokerSessionRuntime = async (): Promise<void> => {
+  // Immediately tear down any active Bar Replay session on logout / account switch (no summary, no save).
+  try {
+    useReplayStore.getState().teardownForSessionChange();
+  } catch {
+    // Ignore store errors during teardown.
+  }
+  clearAllReplayLiveTradingBlocks();
+
   // Abort all in-flight HTTP requests on `brokerApi`.
   brokerApi.abortInFlightRequests();
 

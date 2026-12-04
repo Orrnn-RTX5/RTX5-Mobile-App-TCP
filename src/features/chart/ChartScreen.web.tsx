@@ -2358,7 +2358,9 @@ export function ChartScreen() {
 
                 ctx.save();
                 try {
-                  ctx.setLineDash([]);
+                  const dashPx = Math.max(2, Math.round(4 * hpr));
+                  const gapPx = Math.max(2, Math.round(4 * hpr));
+                  ctx.setLineDash([dashPx, gapPx]);
                   for (const segment of drawSegments) {
                     const fromX = timeScale.timeToCoordinate(segment.fromTime as any);
                     const toX = timeScale.timeToCoordinate(segment.toTime as any);
@@ -2375,12 +2377,13 @@ export function ChartScreen() {
                     ctx.strokeStyle = segment.color || '#2962FF';
                     ctx.globalAlpha = 0.9;
                     ctx.lineWidth = Math.max(0.85, lw * vpr);
-                    ctx.lineCap = 'round';
+                    ctx.lineCap = 'butt';
                     ctx.moveTo(x1, y1);
                     ctx.lineTo(x2, y2);
                     ctx.stroke();
                   }
 
+                  ctx.setLineDash([]);
                   for (const marker of drawArrows) {
                     const arrowX = timeScale.timeToCoordinate(marker.time as any);
                     const arrowY = seriesApi.priceToCoordinate(marker.price);
@@ -2389,24 +2392,13 @@ export function ChartScreen() {
                     const color = marker.color || '#2962FF';
                     const tipX = Math.round(arrowX * hpr);
                     const tipY = Math.round(arrowY * vpr);
-                    const pinR = Math.max(2, Math.round(2.1 * hpr));
-                    const arrowTipY = tipY + dir * Math.max(2, Math.round(3.4 * vpr));
-                    const headY = arrowTipY + dir * Math.round(h * 0.54 * vpr);
-                    const baseY = arrowTipY + dir * Math.round(h * vpr);
+                    const headY = tipY + dir * Math.round(h * 0.54 * vpr);
+                    const baseY = tipY + dir * Math.round(h * vpr);
                     const halfW = Math.max(3, Math.round(w * 0.48 * hpr));
                     const stemHalfW = Math.max(1.5, Math.round(w * 0.21 * hpr));
 
                     ctx.beginPath();
-                    ctx.globalAlpha = 1;
-                    ctx.arc(tipX, tipY, pinR, 0, Math.PI * 2);
-                    ctx.fillStyle = color;
-                    ctx.strokeStyle = '#FFFFFF';
-                    ctx.lineWidth = Math.max(1.2, 1.15 * hpr);
-                    ctx.fill();
-                    ctx.stroke();
-
-                    ctx.beginPath();
-                    ctx.moveTo(tipX, arrowTipY);
+                    ctx.moveTo(tipX, tipY);
                     ctx.lineTo(tipX - halfW, headY);
                     ctx.lineTo(tipX - stemHalfW, headY);
                     ctx.lineTo(tipX - stemHalfW, baseY);
@@ -2414,6 +2406,7 @@ export function ChartScreen() {
                     ctx.lineTo(tipX + stemHalfW, headY);
                     ctx.lineTo(tipX + halfW, headY);
                     ctx.closePath();
+                    ctx.globalAlpha = 1;
                     ctx.strokeStyle = '#FFFFFF';
                     ctx.lineWidth = Math.max(1.6, stroke * 2 * hpr);
                     ctx.lineJoin = 'round';

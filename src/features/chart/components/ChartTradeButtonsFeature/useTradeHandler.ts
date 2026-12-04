@@ -58,6 +58,10 @@ import { requestOneClickRiskDisclaimer } from '../OneClickRiskDisclaimerOverlay'
 import type { ChartTradeQueueEvent } from '../ChartTradeReceiptStack';
 import { requestOrrnnDemoTradeAuth } from '../../../trade/tradeAuthPrompt';
 import { blockInvestorTradeAction } from '../../../../hooks/useInvestorReadOnlySession';
+import {
+  isLiveTradingBlockedByReplay,
+  REPLAY_TRADING_DISABLED_TOOLTIP,
+} from '../../../bar-replay/liveOrderGuard';
 import { markTradeIntent } from '../../../../utils/tradeIntent';
 
 // Debug logging is off unless the build sets a special environment flag.
@@ -568,6 +572,17 @@ export function useTradeHandler({
     // Trading is switched off for these buttons: ignore the tap.
     if (executionDisabledRef.current) return;
     const action = getChartTradeAction(side);
+
+    if (isLiveTradingBlockedByReplay()) {
+      emitTradeResult({
+        visible: true,
+        type: 'error',
+        title: 'Bar Replay Active',
+        message: REPLAY_TRADING_DISABLED_TOOLTIP,
+        side: action.side,
+      });
+      return;
+    }
 
     // The chart symbol right now (read fresh, not from the last redraw).
     const stateChartSymbol = useUserPreferences.getState().chartSymbol;

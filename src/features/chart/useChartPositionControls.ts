@@ -33,6 +33,7 @@ import { usePositionsState } from '../../state/positionsState';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useUIState, type ActionSheetConfig } from '../../state/uiState';
 import { isActiveSessionInvestorReadOnly, INVESTOR_READ_ONLY_MESSAGE } from '../../state/investorReadOnlySession';
+import { assertLiveOrdersAllowed } from '../bar-replay/liveOrderGuard';
 import { closePositionConfirmed } from '../trade/closePositionFlow';
 import { showTradePositionAction, hideTradePositionActionHost } from '../trade/tradePositionActionHostController';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked } from '../trade/tradeBackendCapabilities';
@@ -288,6 +289,7 @@ export function useChartPositionControls(inputs: Inputs) {
     // read-only (investor login), an SL/TP edit for this position is still running, or no usable
     // price.
     const assertTrading = () => {
+      assertLiveOrdersAllowed('chart-position-controls');
       if (!current()) throw new Error('The chart or account changed.');
       if (isActiveSessionInvestorReadOnly()) throw new Error(INVESTOR_READ_ONLY_MESSAGE);
       if (getModifyPositionTicketState(selectedId).mutationInFlight) throw new Error('Wait for this position’s pending SL/TP modification.');

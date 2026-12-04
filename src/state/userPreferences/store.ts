@@ -193,6 +193,7 @@ type PersistedUserPreferencesState = Omit<
   | 'setHasHydrated'
   | 'updateAccountDetails'
   | 'setBiometricLockEnabled'
+  | 'setEnableNews'
 >;
 
 // Buffer of latest un-flushed preference snapshots keyed by storage name (`'rtx5-user-preferences-v2'`).
@@ -747,6 +748,7 @@ export function normalizePersistedUserPreferencesState(
     chartDisplay: nextChartDisplay,
     language: normalizeLanguageCode(state.language),
     biometricLockEnabled: asBoolean(state.biometricLockEnabled, false),
+    enableNews: asBoolean(state.enableNews, true),
   };
 }
 
@@ -1028,6 +1030,7 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     chartDisplay: state.chartDisplay,
     language: state.language,
     biometricLockEnabled: state.biometricLockEnabled,
+    enableNews: state.enableNews,
   };
 }
 
@@ -1163,8 +1166,14 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI: Biometric lock is disabled until explicitly opted in.
       biometricLockEnabled: false,
 
+      // UI: Market News feed is enabled by default and toggleable in Settings.
+      enableNews: true,
+
       // UI Action: Toggles the local biometric lock preference.
       setBiometricLockEnabled: (enabled) => set({ biometricLockEnabled: Boolean(enabled) }),
+
+      // UI Action: Enables or disables the Market News feed.
+      setEnableNews: (enabled) => set({ enableNews: Boolean(enabled) }),
 
       // UI Action: Normalizes and updates the active interface language code.
       setLanguage: (lang) => set({ language: normalizeLanguageCode(lang) }),

@@ -1486,43 +1486,48 @@ const DeferredAppHost = memo(function DeferredAppHost() {
 
   useEffect(() => {
     let cancelled = false;
-    const timer = setTimeout(() => {
-      void (async () => {
+    // useEffect fires right after React commits the Frame-0 X5StartupSplash;
+    // await the already-in-flight boot watchdog immediately without an extra setTimeout tick.
+    void (async () => {
+      try {
+        const decision = await waitForOtaBootWatch();
+        if (cancelled || decision === 'recover') {
+          return;
+        }
+      } catch {}
+      if (cancelled) return;
+      // Re-verify the Expo Go fetch proxy right before startup warmup in case
+      // any polyfill replaced globalThis.fetch lazily during bootstrap.
+      wrapGlobalFetchForDevBridge();
+      // Start the reads the first screen waits on BEFORE evaluating the app.
+      // Evaluating the route tree blocks this thread far longer than they
+      // take, so they complete underneath it instead of after it.
+      try {
+        require('../../src/services/startupWarmup').startStartupWarmup();
+      } catch (error) {
+        // Never block the launch on an optional head start.
+        console.warn('[Startup] warmup skipped', String(error && error.message));
+      }
+      // Dispatch read-only AsyncStorage (userPreferences), SecureStore (manifest +
+      // credentials), and local Go bridge status onto native threads BEFORE
+      // evaluating the route tree so all 4 are warm in memory by RootLayout mount.
+      try {
+        require('../../src/utils/startupIoPrewarm').prewarmStartupIo();
+      } catch {}
+      try {
+        const mod = require('expo-router/build/qualified-entry');
+        if (!cancelled) {
+          setAppComp(() => mod.App);
+        }
+      } catch (error) {
         try {
-          const decision = await waitForOtaBootWatch();
-          if (cancelled || decision === 'recover') {
-            return;
-          }
+          reportBootstrapCrashToSentry('module-load-error', error);
         } catch {}
-        if (cancelled) return;
-        // Re-verify the Expo Go fetch proxy right before startup warmup in case
-        // any polyfill replaced globalThis.fetch lazily during bootstrap.
-        wrapGlobalFetchForDevBridge();
-        // Start the reads the first screen waits on BEFORE evaluating the app.
-        // Evaluating the route tree blocks this thread far longer than they
-        // take, so they complete underneath it instead of after it.
-        try {
-          require('../../src/services/startupWarmup').startStartupWarmup();
-        } catch (error) {
-          // Never block the launch on an optional head start.
-          console.warn('[Startup] warmup skipped', String(error && error.message));
-        }
-        try {
-          const mod = require('expo-router/build/qualified-entry');
-          if (!cancelled) {
-            setAppComp(() => mod.App);
-          }
-        } catch (error) {
-          try {
-            reportBootstrapCrashToSentry('module-load-error', error);
-          } catch {}
-          activateOtaSafeRecovery('module-load-error', error);
-        }
-      })();
-    }, 0);
+        activateOtaSafeRecovery('module-load-error', error);
+      }
+    })();
     return () => {
       cancelled = true;
-      clearTimeout(timer);
     };
   }, []);
 

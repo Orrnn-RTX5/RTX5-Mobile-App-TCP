@@ -18,9 +18,17 @@
  * ============================================================================
  */
 
+import {
+  abortAllInFlightTimedFetches,
+  setTimedFetchOtaReloadQuiesced,
+} from './apiLatency';
 import { logStartupDiagnostic } from './startupDiagnostics';
 
 const DEFAULT_OTA_QUIESCE_TIMEOUT_MS = 2500;
+const OTA_NATIVE_TEARDOWN_SETTLE_MS = 140;
+
+const delayMs = (ms: number): Promise<void> =>
+  ms <= 0 ? Promise.resolve() : new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const withTimeout = async (promise: Promise<unknown>, timeoutMs: number): Promise<void> => {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -39,9 +47,18 @@ const withTimeout = async (promise: Promise<unknown>, timeoutMs: number): Promis
 };
 
 /**
- * Drains in-flight auth rotations and flushes persisted user/session state
- * before calling `Updates.reloadAsync()`. Never throws and always returns
- * within `timeoutMs` so OTA reload can never stall.
+ * Releases the pre-reload network quiesce gate if `Updates.reloadAsync()` throws
+ * or hits the stall recovery timeout so the user can retry cleanly.
+ */
+export function releaseOtaReloadQuiesce(): void {
+  setTimedFetchOtaReloadQuiesced(false);
+}
+
+/**
+ * Drains in-flight auth rotations, flushes persisted user/session state, stops all
+ * active sockets/queries/streams, and lets native JSI HostObjects settle before
+ * calling `Updates.reloadAsync()` (`RTX5-MOBILE-4`). Never throws and always
+ * returns within `timeoutMs` so OTA reload can never stall.
  */
 export async function prepareForOtaReload(
   timeoutMs = DEFAULT_OTA_QUIESCE_TIMEOUT_MS,
@@ -51,8 +68,9 @@ export async function prepareForOtaReload(
 
   await withTimeout(
     (async () => {
-      // 1. Suspend all real-time WebSockets & binary fast-lane first so reconnect loops
-      //    do not start a brand-new `/auth/refresh` or keep native sockets open during teardown.
+      // 1. Suspend all real-time WebSockets, binary fast-lane, latency probes,
+      //    active Bar Replay timers, and TanStack Query fetches first so reconnect
+      //    loops do not start a brand-new `/auth/refresh` or keep native sockets open.
       try {
         const [
           { brokerRealtimeService },
@@ -79,6 +97,18 @@ export async function prepareForOtaReload(
         // Non-fatal in minimal test/recovery contexts.
       }
 
+      await Promise.allSettled([
+        import('../state/connectionLatency')
+          .then(({ abortInFlightGatewayLatencyProbe }) => abortInFlightGatewayLatencyProbe())
+          .catch(() => undefined),
+        import('../features/bar-replay/useReplayStore')
+          .then(({ useReplayStore }) => useReplayStore.getState().teardownForSessionChange())
+          .catch(() => undefined),
+        import('../state/providers/AppProviders')
+          .then(({ appQueryClient }) => appQueryClient.cancelQueries())
+          .catch(() => undefined),
+      ]);
+
       // 2. Wait for any in-flight single-use refresh rotation, session mutation,
       //    and saved-password SecureStore writes to finish committing to disk.
       await Promise.allSettled([
@@ -103,13 +133,33 @@ export async function prepareForOtaReload(
           .catch(() => undefined),
       ]);
 
-      // 4. Cancel remaining in-flight non-auth HTTP tasks so native iOS URLSession /
-      //    ExpoFetchModule tasks are already torn down before `Updates.reloadAsync()`.
+      // 4. Block brand-new native HTTP fetches and cancel every remaining in-flight
+      //    request/query so native iOS URLSession / ExpoFetchModule JSI HostObjects
+      //    are never created or finalized concurrently across `Updates.reloadAsync()`.
+      setTimedFetchOtaReloadQuiesced(true);
       try {
         const { brokerApi } = await import('../api/brokerApi');
         brokerApi.abortInFlightRequests();
       } catch {
         // Non-fatal in minimal test/recovery contexts.
+      }
+      abortAllInFlightTimedFetches();
+      await Promise.allSettled([
+        import('../state/connectionLatency')
+          .then(({ abortInFlightGatewayLatencyProbe }) => abortInFlightGatewayLatencyProbe())
+          .catch(() => undefined),
+        import('../state/providers/AppProviders')
+          .then(({ appQueryClient }) => appQueryClient.cancelQueries())
+          .catch(() => undefined),
+      ]);
+
+      // 5. Give native iOS URLSession / ExpoFetchModule / WebSocket cancellation
+      //    callbacks and Hermes HostObject destructors a bounded settle window on the
+      //    old JS runtime before `Updates.reloadAsync()` tears down the runtime.
+      const remainingMs = timeoutMs - (Date.now() - startedAt);
+      const settleMs = Math.min(OTA_NATIVE_TEARDOWN_SETTLE_MS, Math.max(0, remainingMs));
+      if (settleMs > 0) {
+        await delayMs(settleMs);
       }
     })(),
     timeoutMs,

@@ -44,6 +44,10 @@ import {
   subscribeFeedHealth,
 } from '../market/feedHealthRuntime';
 import { interactionLifecycle } from '../utils/interactionLifecycle';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../utils/apiLatency';
 import { deferUntilAndroidKeyboardGlideSettled } from '../ui/components/androidKeyboardGlideState';
 import {
   TCP_STATUS_FETCH_TIMEOUT_MS,
@@ -622,7 +626,12 @@ export function setConnectionNetworkOnline(online: boolean): void {
 }
 
 export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<void> {
-  if (!interactionLifecycle.isForeground() || !useConnectionTelemetryStore.getState().isOnline) {
+  if (
+    !interactionLifecycle.isForeground() ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced() ||
+    !useConnectionTelemetryStore.getState().isOnline
+  ) {
     return Promise.resolve();
   }
 
@@ -731,15 +740,26 @@ const stopPolling = (): void => {
     pollTimer = null;
   }
 
+  probeGeneration += 1;
   probeAbortController?.abort();
   probeAbortController = null;
   inFlightProbePromise = null;
 };
 
+/**
+ * Immediately stops scheduled `/api/tcp-client/status` polling and aborts any
+ * in-flight probe (called on OS background suspension and pre-OTA reload quiesce).
+ */
+export function abortInFlightGatewayLatencyProbe(): void {
+  stopPolling();
+}
+
 const syncPollingLifecycle = (): void => {
   if (
     listeners.size === 0 ||
     !interactionLifecycle.isForeground() ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced() ||
     !useConnectionTelemetryStore.getState().isOnline
   ) {
     stopPolling();

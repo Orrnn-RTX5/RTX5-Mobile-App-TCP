@@ -33,10 +33,14 @@ const appJsonSource = readSource('app.json');
 const appConfigSource = readSource('app.config.js');
 const metroConfigSource = readSource('metro.config.js');
 
-test('src/services/sentry.ts initializes Sentry with secret redaction and safe fallbacks', () => {
+test('src/services/sentry.ts initializes Sentry with secret redaction, dev isolation, and safe fallbacks', () => {
   assert.match(sentrySource, /import \* as Sentry from '@sentry\/react-native';/);
   assert.match(sentrySource, /process\.env\.EXPO_PUBLIC_SENTRY_DSN \?\? expoExtra\?\.sentryDsn/);
-  assert.match(sentrySource, /export const isSentryEnabled = sentryDsn\.length > 0;/);
+  assert.match(sentrySource, /export const resolveSentryEnvironment =/);
+  assert.match(sentrySource, /export const resolveSentryEnabled =/);
+  assert.match(sentrySource, /export const isSentryEnabled = resolveSentryEnabled\(\{ dsn: sentryDsn \}\);/);
+  assert.match(sentrySource, /EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV/);
+  assert.match(sentrySource, /if \(isDev\)\s*\{\s*return 'development';/);
   assert.match(sentrySource, /Sentry\.init\(\{/);
   assert.match(sentrySource, /enableNativeNagger:\s*false/);
   assert.match(sentrySource, /sendDefaultPii:\s*false/);

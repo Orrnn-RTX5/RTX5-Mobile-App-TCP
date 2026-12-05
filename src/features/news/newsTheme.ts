@@ -231,37 +231,42 @@ export function getNewsPalette(isDark: boolean): NewsPalette {
   return isDark ? NEWS_DARK_PALETTE : NEWS_LIGHT_PALETTE;
 }
 
+const CATEGORY_TONES_DARK: readonly NewsCategoryTone[] = [
+  { fg: '#34D399', bg: 'rgba(52, 211, 153, 0.14)', border: 'rgba(52, 211, 153, 0.28)' },
+  { fg: '#8AB4F8', bg: 'rgba(138, 180, 248, 0.14)', border: 'rgba(138, 180, 248, 0.28)' },
+  { fg: '#2DD4BF', bg: 'rgba(45, 212, 191, 0.14)', border: 'rgba(45, 212, 191, 0.28)' },
+  { fg: '#38BDF8', bg: 'rgba(56, 189, 248, 0.14)', border: 'rgba(56, 189, 248, 0.28)' },
+  { fg: '#C084FC', bg: 'rgba(192, 132, 252, 0.14)', border: 'rgba(192, 132, 252, 0.28)' },
+  { fg: '#FBBF24', bg: 'rgba(251, 191, 36, 0.14)', border: 'rgba(251, 191, 36, 0.28)' },
+  { fg: '#F87171', bg: 'rgba(248, 113, 113, 0.14)', border: 'rgba(248, 113, 113, 0.28)' },
+];
+
+const CATEGORY_TONES_LIGHT: readonly NewsCategoryTone[] = [
+  { fg: '#047857', bg: '#D1FAE5', border: 'rgba(4, 120, 87, 0.22)' },
+  { fg: '#1A73E8', bg: '#E8F0FE', border: 'rgba(26, 115, 232, 0.24)' },
+  { fg: '#0F766E', bg: '#CCFBF1', border: 'rgba(15, 118, 110, 0.22)' },
+  { fg: '#0369A1', bg: '#E0F2FE', border: 'rgba(3, 105, 161, 0.22)' },
+  { fg: '#7E22CE', bg: '#F3E8FF', border: 'rgba(126, 34, 206, 0.22)' },
+  { fg: '#B45309', bg: '#FEF3C7', border: 'rgba(180, 83, 9, 0.22)' },
+  { fg: '#C5221F', bg: '#FCE8E6', border: 'rgba(197, 34, 31, 0.22)' },
+];
+
 /**
- * Returns editorial asset-class accent colors for each Market News category.
+ * Deterministic editorial badge tones for any dynamic backend category slug.
  */
 export function getNewsCategoryTone(category: string, isDark: boolean): NewsCategoryTone {
   const key = (category || '').trim().toLowerCase();
-  switch (key) {
-    case 'forex':
-      return isDark
-        ? { fg: '#8AB4F8', bg: 'rgba(138, 180, 248, 0.14)', border: 'rgba(138, 180, 248, 0.28)' }
-        : { fg: '#1A73E8', bg: '#E8F0FE', border: 'rgba(26, 115, 232, 0.24)' };
-    case 'gold':
-      return isDark
-        ? { fg: '#FBBF24', bg: 'rgba(251, 191, 36, 0.14)', border: 'rgba(251, 191, 36, 0.28)' }
-        : { fg: '#B45309', bg: '#FEF3C7', border: 'rgba(180, 83, 9, 0.22)' };
-    case 'oil':
-      return isDark
-        ? { fg: '#34D399', bg: 'rgba(52, 211, 153, 0.14)', border: 'rgba(52, 211, 153, 0.28)' }
-        : { fg: '#047857', bg: '#D1FAE5', border: 'rgba(4, 120, 87, 0.22)' };
-    case 'crypto':
-      return isDark
-        ? { fg: '#C084FC', bg: 'rgba(192, 132, 252, 0.14)', border: 'rgba(192, 132, 252, 0.28)' }
-        : { fg: '#7E22CE', bg: '#F3E8FF', border: 'rgba(126, 34, 206, 0.22)' };
-    case 'market':
-      return isDark
-        ? { fg: '#38BDF8', bg: 'rgba(56, 189, 248, 0.14)', border: 'rgba(56, 189, 248, 0.28)' }
-        : { fg: '#0369A1', bg: '#E0F2FE', border: 'rgba(3, 105, 161, 0.22)' };
-    default:
-      return isDark
-        ? { fg: '#9AA0A6', bg: 'rgba(154, 160, 166, 0.14)', border: 'rgba(154, 160, 166, 0.24)' }
-        : { fg: '#5F6368', bg: '#F1F3F4', border: '#DADCE0' };
+  if (!key) {
+    return isDark
+      ? { fg: '#9AA0A6', bg: 'rgba(154, 160, 166, 0.14)', border: 'rgba(154, 160, 166, 0.24)' }
+      : { fg: '#5F6368', bg: '#F1F3F4', border: '#DADCE0' };
   }
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = Math.imul(hash ^ key.charCodeAt(i), 16777619) >>> 0;
+  }
+  const palette = isDark ? CATEGORY_TONES_DARK : CATEGORY_TONES_LIGHT;
+  return palette[hash % palette.length];
 }
 
 const SOURCE_TONES_DARK: readonly NewsSourceTone[] = [

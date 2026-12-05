@@ -12,11 +12,19 @@ import {
 } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
+import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+} from '../../../ui/theme/typography';
 import { type NewsPalette } from '../newsTheme';
 import {
-  CATEGORY_FILTERS,
   NEWS_VIEW_TABS,
   type CategoryFilter,
+  type NewsCategoryOption,
   type NewsViewFilter,
   type ScopeFilter,
 } from '../types';
@@ -28,7 +36,9 @@ export interface NewsToolbarProps {
   viewFilter: NewsViewFilter;
   scope: ScopeFilter;
   category: CategoryFilter;
+  categoryOptions: readonly NewsCategoryOption[];
   selectedSymbol: string | null;
+  totalCount: number;
   visibleCount: number;
   unreadCount: number;
   importantCount: number;
@@ -42,13 +52,9 @@ export interface NewsToolbarProps {
 
 type ActivePicker = 'scope' | 'category' | null;
 
-const CATEGORY_ICONS: Record<CategoryFilter, keyof typeof Ionicons.glyphMap> = {
-  all: 'sparkles-outline',
-  forex: 'swap-horizontal-outline',
-  gold: 'diamond-outline',
-  oil: 'flame-outline',
-  market: 'trending-up-outline',
-};
+function resolveCategoryIcon(category: string): keyof typeof Ionicons.glyphMap {
+  return category === 'all' ? 'layers-outline' : 'pricetag-outline';
+}
 
 export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar({
   palette,
@@ -57,7 +63,9 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
   viewFilter,
   scope,
   category,
+  categoryOptions,
   selectedSymbol,
+  totalCount,
   visibleCount,
   unreadCount,
   importantCount,
@@ -95,9 +103,17 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
   });
 
   const activeCategoryLabel =
-    CATEGORY_FILTERS.find((opt) => opt.value === category)?.label ?? 'All';
+    categoryOptions.find((opt) => opt.value === category)?.label ?? 'All';
   const scopePillLabel =
     scope === 'symbol' ? selectedSymbol || 'Symbol' : 'All Markets';
+  const liveCategorySummary = categoryOptions
+    .filter((opt) => opt.value !== 'all')
+    .slice(0, 4)
+    .map((opt) => opt.label)
+    .join(', ');
+  const allMarketsSubtitle = liveCategorySummary
+    ? `${totalCount} live stories · ${liveCategorySummary}`
+    : `${totalCount} live stories`;
 
   // Google News–style Material 3 underline view tabs (All | Unread | Important)
   const renderUnderlineTabs = () => (
@@ -143,7 +159,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                   styles.underlineTabText,
                   {
                     color: selected ? palette.accentBrand : palette.textSecondary,
-                    fontWeight: selected ? '700' : '500',
+                    fontWeight: selected ? FONT_WEIGHT.semibold : FONT_WEIGHT.medium,
                   },
                 ]}
               >
@@ -211,7 +227,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
             styles.topicChipText,
             {
               color: scope === 'symbol' ? palette.accentBrand : palette.textHeadline,
-              fontWeight: scope === 'symbol' ? '700' : '500',
+              fontWeight: scope === 'symbol' ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
             },
           ]}
         >
@@ -229,7 +245,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         style={[styles.topicDivider, { backgroundColor: palette.borderDivider }]}
       />
 
-      {CATEGORY_FILTERS.map((opt) => {
+      {categoryOptions.map((opt) => {
         const selected = category === opt.value;
         return (
           <Pressable
@@ -257,7 +273,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                 styles.topicChipText,
                 {
                   color: selected ? palette.accentBrand : palette.textSecondary,
-                  fontWeight: selected ? '700' : '500',
+                  fontWeight: selected ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.medium,
                 },
               ]}
             >
@@ -315,7 +331,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
         ]}
       >
         <Ionicons
-          name={CATEGORY_ICONS[category]}
+          name={resolveCategoryIcon(category)}
           size={13}
           color={category !== 'all' ? palette.accentBrand : palette.textSecondary}
         />
@@ -480,7 +496,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                           value: 'all' as const,
                           icon: 'globe-outline' as const,
                           label: 'All Markets',
-                          subtitle: 'Global forex, metals, energy & macro stories',
+                          subtitle: allMarketsSubtitle,
                         },
                         {
                           value: 'symbol' as const,
@@ -538,7 +554,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                                   color: selected
                                     ? palette.accentBrand
                                     : palette.textHeadline,
-                                  fontWeight: selected ? '700' : '500',
+                                  fontWeight: selected ? FONT_WEIGHT.semibold : FONT_WEIGHT.medium,
                                 },
                               ]}
                             >
@@ -558,7 +574,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                         </Pressable>
                       );
                     })
-                  : CATEGORY_FILTERS.map((opt) => {
+                  : categoryOptions.map((opt) => {
                       const selected = category === opt.value;
                       return (
                         <Pressable
@@ -590,7 +606,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                             ]}
                           >
                             <Ionicons
-                              name={CATEGORY_ICONS[opt.value]}
+                              name={resolveCategoryIcon(opt.value)}
                               size={16}
                               color={selected ? (palette.isDark ? '#131314' : '#ffffff') : palette.textSecondary}
                             />
@@ -603,7 +619,7 @@ export const NewsToolbar: React.FC<NewsToolbarProps> = memo(function NewsToolbar
                                   color: selected
                                     ? palette.accentBrand
                                     : palette.textHeadline,
-                                  fontWeight: selected ? '700' : '500',
+                                  fontWeight: selected ? FONT_WEIGHT.semibold : FONT_WEIGHT.medium,
                                 },
                               ]}
                             >
@@ -669,18 +685,22 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   underlineTabText: {
-    fontSize: 13.5,
-    letterSpacing: 0.1,
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
   },
   underlineTabCount: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
   },
   activeUnderlineIndicator: {
     position: 'absolute',
     bottom: 0,
-    height: 3,
+    height: 2.5,
     minWidth: 44,
     width: '54%',
     borderTopLeftRadius: 3,
@@ -705,8 +725,10 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   topicChipText: {
-    fontSize: 13,
-    letterSpacing: 0.05,
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    letterSpacing: LETTER_SPACING.normal,
+    ...TEXT_METRICS,
   },
   topicDivider: {
     width: 1,
@@ -729,15 +751,19 @@ const styles = StyleSheet.create({
     maxWidth: 164,
   },
   tabletSelectPillText: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
     flexShrink: 1,
+    ...TEXT_METRICS,
   },
   recordCount: {
-    fontSize: 12,
-    fontWeight: '500',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
     paddingHorizontal: 4,
+    ...TEXT_METRICS,
   },
   tabletRefreshBtn: {
     flexDirection: 'row',
@@ -748,8 +774,10 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   tabletRefreshText: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    ...TEXT_METRICS,
   },
   warningBanner: {
     flexDirection: 'row',
@@ -760,13 +788,17 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   warningBannerText: {
-    fontSize: 12.5,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
     flex: 1,
+    ...TEXT_METRICS,
   },
   warningRetryText: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.semibold,
+    ...TEXT_METRICS,
   },
   modalRoot: {
     flex: 1,
@@ -802,9 +834,11 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   pickerTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: -0.2,
+    fontSize: FONT_SIZE.titleSm,
+    lineHeight: LINE_HEIGHT.titleSm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+    ...TEXT_METRICS,
   },
   pickerCloseBtn: {
     width: 34,
@@ -843,9 +877,14 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   pickerRowTitle: {
-    fontSize: 14.5,
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    ...TEXT_METRICS,
   },
   pickerRowSub: {
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    ...TEXT_METRICS,
   },
 });

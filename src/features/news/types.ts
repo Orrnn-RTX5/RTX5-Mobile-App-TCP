@@ -1,14 +1,20 @@
 /**
  * Type contracts and shared filter descriptors for the RTX5 Market News feature.
  * Pure TypeScript (zero DOM / native dependencies — Hermes & Node safe).
+ *
+ * Categories are derived dynamically at runtime from live `/api/v1/news` items
+ * rather than hardcoded to a static topic list.
  */
 
-export const CATEGORY_FILTERS = [
+export interface NewsCategoryOption {
+  value: string;
+  label: string;
+  count?: number;
+}
+
+/** Unfiltered base category option; concrete topic chips are derived from live API items. */
+export const CATEGORY_FILTERS: readonly NewsCategoryOption[] = [
   { value: 'all', label: 'All' },
-  { value: 'forex', label: 'Forex' },
-  { value: 'gold', label: 'Gold' },
-  { value: 'oil', label: 'Oil' },
-  { value: 'market', label: 'Market' },
 ] as const;
 
 export const NEWS_VIEW_TABS = [
@@ -17,7 +23,7 @@ export const NEWS_VIEW_TABS = [
   { id: 'important', label: 'Important' },
 ] as const;
 
-export type CategoryFilter = (typeof CATEGORY_FILTERS)[number]['value'];
+export type CategoryFilter = string;
 export type ScopeFilter = 'all' | 'symbol';
 export type NewsViewFilter = (typeof NEWS_VIEW_TABS)[number]['id'];
 
@@ -29,9 +35,9 @@ export interface NewsItem {
   title: string;
   body: string;
   source: string;
-  /** Lowercased category slug (e.g. `'forex'`, `'gold'`, `'oil'`, `'market'`). */
+  /** Lowercased category slug from backend (e.g. `'forex'`, `'macro'`, `'central_bank'`). */
   category: string;
-  /** Uppercased currency code (e.g. `'USD'`, `'EUR'`, `'XAU'`). */
+  /** Uppercased currency code from backend (e.g. `'USD'`, `'EUR'`, `'XAU'`). */
   currency: string;
   /** Non-negative integer: `0` = normal, `>= 1` = important. */
   priority: number;

@@ -42,9 +42,9 @@
 
 // ---- A. IMPORTS ------------------------------------------------------------
 
-// Ionicons and MaterialIcons provide vector glyphs (including the candlestick Charts icon).
+// Ionicons provides vector glyphs; CandlestickChartIcon renders the Charts icon as SVG without loading MaterialIcons.ttf.
 import Ionicons from '@expo/vector-icons/Ionicons';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { CandlestickChartIcon } from '../../../ui/components/CandlestickChartIcon';
 
 // useIsFocused tells us whether the Settings screen is currently visible to the user.
 import { useIsFocused } from '@react-navigation/native';
@@ -668,7 +668,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const customIconElements = useMemo<Record<SettingsCustomIconKind, React.ReactNode>>(
     () => ({
       charts: (
-        <MaterialIcons name="candlestick-chart" size={19} color={iconPalettes.primary.glyph} />
+        <CandlestickChartIcon size={19} color={iconPalettes.primary.glyph} />
       ),
       about: <AppLogo style={styles.aboutLogoIcon} />,
     }),

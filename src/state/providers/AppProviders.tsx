@@ -56,6 +56,14 @@ import { bindNativeQueryFocus } from './nativeQueryFocus';
 
 // Lifecycle helper that resets stuck UI touch/press states when the app blurs, backgrounds, or resumes.
 import { bindNativeInteractionLifecycle } from '../../utils/interactionLifecycle';
+import {
+  abortAllInFlightTimedFetches,
+  isAbortOrLifecycleSuspensionError,
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+  setTimedFetchBackgroundSuspended,
+} from '../../utils/apiLatency';
+import { abortInFlightGatewayLatencyProbe } from '../connectionLatency';
 import { clearEconomicCalendarCache } from '../../api/economicCalendar';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
 import { dispatchMemoryPressureTrim, type MemoryPressureReason } from '../../utils/memoryPressure';
@@ -235,6 +243,15 @@ function getQueryErrorStatus(error: unknown): number | undefined {
 
 // Pure logic helper: decides whether a failed React Query request should be retried.
 function shouldRetryQuery(failureCount: number, error: unknown) {
+  // Never retry intentionally aborted requests or fire retries while suspended in background / OTA reload (`RTX5-MOBILE-6`, `RTX5-MOBILE-4`).
+  if (
+    isAbortOrLifecycleSuspensionError(error) ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced()
+  ) {
+    return false;
+  }
+
   // Look up the HTTP status code on the error, if any.
   const status = getQueryErrorStatus(error);
 
@@ -261,11 +278,12 @@ export const appQueryClient = new QueryClient({
       // Use the status-aware retry rule defined above.
       retry: shouldRetryQuery,
 
-      // Disable automatic refetch on window focus and NetInfo reconnect flaps so
+      // Disable automatic refetch on window focus, background intervals, and NetInfo reconnect flaps so
       // foregroundSessionRecovery stays the single coordinated resume path (prevents
-      // thundering-herd query refetches on cellular wake / 2G-3G blips).
+      // thundering-herd query refetches and background socket leaks on iOS/Android).
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
+      refetchIntervalInBackground: false,
     },
     mutations: {
       // Never auto-retry mutations (such as placing or closing orders) to prevent duplicate executions.
@@ -371,12 +389,25 @@ export function AppProviders({ children }: PropsWithChildren) {
       })
       : null;
 
-    // On both iOS and Android, trim non-essential caches and hidden retained hosts when entering
+    // Sync initial background network gate immediately on mount.
+    if (Platform.OS !== 'web') {
+      setTimedFetchBackgroundSuspended(AppState.currentState === 'background');
+    }
+
+    // On both iOS and Android, immediately gate new background reads, cancel in-flight
+    // HTTP/Query/probe tasks (preventing iOS reclaimed-socket SIGPIPE crashes on resume,
+    // `RTX5-MOBILE-6` / `RTX5-MOBILE-3`), and trim non-essential caches when entering
     // true background so dirty RAM drops immediately instead of triggering OS background kills.
     const backgroundTrimSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (state) => {
         if (state === 'background') {
+          setTimedFetchBackgroundSuspended(true);
+          abortInFlightGatewayLatencyProbe();
+          abortAllInFlightTimedFetches();
+          void appQueryClient.cancelQueries().catch(() => undefined);
           trimInactiveQueryCaches('background');
+        } else if (state === 'active') {
+          setTimedFetchBackgroundSuspended(false);
         }
       })
       : null;

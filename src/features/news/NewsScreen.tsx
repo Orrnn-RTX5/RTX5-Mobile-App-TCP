@@ -51,6 +51,15 @@ import {
   openSidebarDrawerImmediately,
   scheduleAfterSidebarOpenVisual,
 } from '../../ui/components/sidebarDrawerController';
+import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+  TYPE,
+} from '../../ui/theme/typography';
 import { safeRouterBack } from '../../utils/navigation';
 import { NewsArticleReader } from './components/NewsArticleReader';
 import { NewsListItem } from './components/NewsListItem';
@@ -63,6 +72,7 @@ import {
   NEWS_DISABLED_MESSAGE,
   useNewsFeed,
 } from './useNewsFeed';
+import { useNewsMarketCharts } from './useNewsMarketCharts';
 
 const NEWS_BODY_PREWARM_DELAY_MS = 0;
 const TABLET_BREAKPOINT_PX = 768;
@@ -95,6 +105,12 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   const isNarrowPhone = width < NARROW_PHONE_BREAKPOINT_PX;
 
   const feed = useNewsFeed({ active: isScreenFocused });
+  const marketCharts = useNewsMarketCharts({
+    active: isScreenFocused,
+    enabled: feed.enabled,
+    items: feed.items,
+    selectedSymbol: feed.selectedSymbol,
+  });
 
   const selectedIdRef = useRef<number | null>(feed.selectedId);
   selectedIdRef.current = feed.selectedId;
@@ -189,10 +205,11 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         isUnread={!feed.readIds.has(String(item.id))}
         isSelected={feed.selectedId === item.id}
         palette={palette}
+        chartSeries={marketCharts.seriesByItemId.get(item.id) ?? null}
         onPress={feed.openItem}
       />
     ),
-    [feed.openItem, feed.readIds, feed.selectedId, isTablet, palette],
+    [feed.openItem, feed.readIds, feed.selectedId, isTablet, marketCharts.seriesByItemId, palette],
   );
 
   const editionDate = useMemo(() => formatNewsEditionDate(), []);
@@ -215,10 +232,13 @@ export const NewsScreenInner = memo(function NewsScreenInner({
           ? `${editionDate} · Live wire`
           : 'Live market wire';
 
-  // Google News signature blue section header above the lead story
+  // Section header above the lead story (reflects active view/scope/category without redundant "All · All")
   const sectionHeading = useMemo(() => {
     if (feed.viewFilter === 'unread') return 'Unread briefing';
     if (feed.viewFilter === 'important') return 'Key market alerts';
+    if (feed.scope === 'symbol' && feed.selectedSymbol && feed.category !== 'all') {
+      return `${feed.selectedSymbol} · ${feed.activeCategoryLabel}`;
+    }
     if (feed.category !== 'all') return `${feed.activeCategoryLabel} headlines`;
     if (feed.scope === 'symbol' && feed.selectedSymbol) {
       return `${feed.selectedSymbol} coverage`;
@@ -589,7 +609,9 @@ export const NewsScreenInner = memo(function NewsScreenInner({
         viewFilter={feed.viewFilter}
         scope={feed.scope}
         category={feed.category}
+        categoryOptions={feed.categoryOptions}
         selectedSymbol={feed.selectedSymbol}
+        totalCount={feed.items.length}
         visibleCount={feed.visibleItems.length}
         unreadCount={feed.unreadCount}
         importantCount={feed.importantCount}
@@ -621,7 +643,12 @@ export const NewsScreenInner = memo(function NewsScreenInner({
               ListHeaderComponent={renderPhoneSectionHeader}
               style={styles.flex}
               contentContainerStyle={
-                isTablet ? styles.tabletListContent : styles.phoneListContent
+                isTablet
+                  ? styles.tabletListContent
+                  : [
+                      styles.phoneListContent,
+                      { paddingBottom: Math.max(insets.bottom, 12) + 12 },
+                    ]
               }
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
@@ -650,6 +677,7 @@ export const NewsScreenInner = memo(function NewsScreenInner({
             body={feed.selectedBody}
             palette={palette}
             mode="docked"
+            chartSeries={marketCharts.seriesByItemId.get(feed.selectedItem.id) ?? null}
             onClose={feed.closeReader}
           />
         ) : null}
@@ -663,19 +691,22 @@ export const NewsScreenInner = memo(function NewsScreenInner({
           palette={palette}
           mode="modal"
           bottomInset={insets.bottom}
+          chartSeries={marketCharts.seriesByItemId.get(feed.selectedItem.id) ?? null}
           onClose={feed.closeReader}
         />
       ) : null}
 
-      <NewsSummaryBar
-        palette={palette}
-        scopeLabel={feed.activeScopeLabel}
-        categoryLabel={feed.activeCategoryLabel}
-        unreadCount={feed.unreadCount}
-        importantCount={feed.importantCount}
-        bottomInset={insets.bottom}
-        isTablet={isTablet}
-      />
+      {isTablet ? (
+        <NewsSummaryBar
+          palette={palette}
+          scopeLabel={feed.activeScopeLabel}
+          categoryLabel={feed.activeCategoryLabel}
+          unreadCount={feed.unreadCount}
+          importantCount={feed.importantCount}
+          bottomInset={insets.bottom}
+          isTablet
+        />
+      ) : null}
     </Screen>
   );
 });
@@ -712,15 +743,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   headerTitle: {
-    fontSize: 21,
-    fontWeight: '700',
-    letterSpacing: -0.45,
+    ...TYPE.screenTitle,
   },
   headerMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 1,
+    marginTop: 2,
   },
   statusDot: {
     width: 6,
@@ -728,9 +757,11 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   headerSubtitle: {
-    fontSize: 12,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
     flexShrink: 1,
+    ...TEXT_METRICS,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -741,14 +772,18 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
   sectionHeaderTitle: {
-    fontSize: 19,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    fontSize: FONT_SIZE.titleSm,
+    lineHeight: LINE_HEIGHT.titleSm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
+    ...TEXT_METRICS,
   },
   sectionHeaderCount: {
-    fontSize: 12,
-    fontWeight: '500',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
   },
   bodyRegion: {
     flex: 1,
@@ -794,12 +829,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   tabletHeaderText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 0.55,
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    letterSpacing: LETTER_SPACING.overline,
+    ...TEXT_METRICS,
   },
 
-  // Google News Skeleton Loader
+  // Skeleton Loader mirroring Hero Lead + Asymmetric Feed Rows
   skeletonWrap: {
     flex: 1,
     paddingTop: 12,
@@ -812,8 +849,10 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   syncingText: {
-    fontSize: 12.5,
-    fontWeight: '500',
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.medium,
+    ...TEXT_METRICS,
   },
   skeletonHeroBlock: {
     paddingHorizontal: 16,
@@ -821,8 +860,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   skeletonHeroCover: {
-    height: 152,
-    borderRadius: 16,
+    height: 148,
+    borderRadius: 14,
   },
   skeletonPublisher: {
     width: 112,
@@ -844,7 +883,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingHorizontal: 16,
-    paddingVertical: 15,
+    paddingVertical: 14,
     gap: 14,
   },
   skeletonRowLeft: {
@@ -867,9 +906,9 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   skeletonThumb: {
-    width: 82,
-    height: 82,
-    borderRadius: 12,
+    width: 96,
+    height: 74,
+    borderRadius: 10,
     flexShrink: 0,
   },
   skeletonDivider: {
@@ -899,16 +938,19 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   stateHeading: {
-    fontSize: 18,
-    fontWeight: '700',
-    letterSpacing: -0.25,
+    fontSize: FONT_SIZE.title,
+    lineHeight: LINE_HEIGHT.title,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
     textAlign: 'center',
+    ...TEXT_METRICS,
   },
   stateText: {
-    fontSize: 13.5,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
-    lineHeight: 20,
+    ...TEXT_METRICS,
   },
   primaryActionBtn: {
     flexDirection: 'row',
@@ -921,8 +963,10 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   primaryActionBtnText: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    ...TEXT_METRICS,
   },
   secondaryActionBtn: {
     alignItems: 'center',
@@ -933,7 +977,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   secondaryActionBtnText: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    ...TEXT_METRICS,
   },
 });

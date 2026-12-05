@@ -36,6 +36,19 @@ export function PendingOrderEventBanner() {
   // Subscribe to the array of pending-order notification items in global state.
   const notifications = usePendingOrderNotifications(state => state.notifications);
 
+  // Zero-cost Frame-0 fast-path: skip session, safe-area, and theme hooks when empty.
+  if (notifications.length === 0) {
+    return null;
+  }
+
+  return <PendingOrderEventBannerContent notifications={notifications} />;
+}
+
+function PendingOrderEventBannerContent({
+  notifications,
+}: {
+  notifications: ReturnType<typeof usePendingOrderNotifications.getState>['notifications'];
+}) {
   // Read the active authenticated broker/account query session.
   const session = useActiveBrokerQuerySession();
 

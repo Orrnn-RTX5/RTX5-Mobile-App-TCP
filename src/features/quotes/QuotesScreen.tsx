@@ -162,6 +162,8 @@ import {
 // When to show grey loading rows, and the full symbol list for the "Add symbol" screen.
 import { shouldShowInitialQuotesSkeleton } from './quoteInitialLoading';
 import { buildAddSymbolCatalog } from './addSymbolCatalog';
+import { mergeUniqueFeedSymbols } from './quoteCryptoFallback';
+import { useQuoteCryptoFallback } from './useQuoteCryptoFallback';
 
 // The active broker session (which broker and account the app is connected to right now).
 import {
@@ -226,7 +228,7 @@ import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
-import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
 
@@ -1372,6 +1374,16 @@ const QuoteCard = React.memo(function QuoteCard({
   const highText = !isSimpleMode && !noData && item.high > 0
     ? formatBackendPrice(item.high, '--', quotePriceDigits)
     : null;
+  const volLabelText = t('Vol');
+  const spreadLabelText = t('Spread');
+  const volDisplayText = !isSimpleMode ? volumeLabel(item.volume ?? item.cachedVolume) : '';
+  const spreadDisplayText = !isSimpleMode ? (item.spread || 0).toFixed(1) : '';
+  const availableSymbolColWidth =
+    (QUOTES_IOS_PLAIN_ROWS ? layout.contentWidth + layout.horizontalPadding * 2 + 2 : layout.contentWidth) -
+    (layout.stacked ? 0 : layout.priceColumnWidth * 2 + layout.priceGap + layout.columnGap);
+  const estimatedMetaRowWidth =
+    (volLabelText.length + volDisplayText.length + spreadLabelText.length + spreadDisplayText.length + 6) * 6.6;
+  const shouldFitMetaRow = shouldAdjustFontSize || estimatedMetaRowWidth > availableSymbolColWidth - 4;
 
   return (
     // The whole card is a button.
@@ -1444,28 +1456,21 @@ const QuoteCard = React.memo(function QuoteCard({
             ) : null}
           </View>
 
-          {/* Second line, Advanced view only: volume and spread. */}
+          {/* Second line, Advanced view only: volume and spread kept on a single line. */}
           {!isSimpleMode && (
             <View style={sc.cardRow2}>
-              {/* Volume: the live value, or the last saved volume when the live tick has none. */}
               <Text
-                style={[sc.volText, { color: secondaryText, flexShrink: 1 }]}
+                style={[sc.volSpreadText, { color: secondaryText }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit={shouldAdjustFontSize}
+                ellipsizeMode="tail"
+                adjustsFontSizeToFit={shouldFitMetaRow}
+                minimumFontScale={0.62}
               >
-                {t('Vol')}: <Text style={[sc.statValue, { color: primaryText }]}>{volumeLabel(item.volume ?? item.cachedVolume)}</Text>
-              </Text>
-
-              {/* Spread, with one decimal. */}
-              <Text
-                style={[sc.spreadText, { color: secondaryText, flexShrink: 1 }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit={shouldAdjustFontSize}
-              >
-                {t('Spread')}:{' '}
-                <Text style={[sc.statValue, { color: primaryText }]}>
-                  {(item.spread || 0).toFixed(1)}
-                </Text>
+                {volLabelText}:{' '}
+                <Text style={[sc.statValue, { color: primaryText }]}>{volDisplayText}</Text>
+                {'  '}
+                {spreadLabelText}:{' '}
+                <Text style={[sc.statValue, { color: primaryText }]}>{spreadDisplayText}</Text>
               </Text>
             </View>
           )}
@@ -3843,27 +3848,6 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // are kept, so a new entry point only has to set this to true.
   const [isEditing] = useState(false);
 
-  // The broker's exact names for the watchlist symbols, used by the live feed.
-  // The route wrapper already keeps this screen mounted only for the Quotes
-  // route family. Do not gate the actual market-data subscription on this
-  // nested focus value: React Navigation can briefly report false during tab
-  // transitions and pushed quote sub-screens, which leaves the visible Quotes
-  // list mounted but unsubscribed.
-  const quoteFeedSymbols = useMemo(
-    () => resolveQuoteFeedSymbols(quoteSymbols, feedAwareSymbols),
-    [quoteSymbols, feedAwareSymbols],
-  );
-
-  // A look-up from the name shown in a row to the broker's exact name.
-  const quoteFeedSymbolByDisplay = useMemo(() => {
-    const entries = quoteSymbols.map((symbol, index) => [
-      symbol,
-      quoteFeedSymbols[index] ?? symbol,
-    ] as const);
-
-    return new Map(entries);
-  }, [quoteSymbols, quoteFeedSymbols]);
-
   // When live prices run (while the screen is visible):
   // - the live price stream: for logged-in users and for the public demo
   // - the broker socket's subscription list: logged-in users only
@@ -3871,6 +3855,115 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const quoteStickyFeedActive = quoteCatalogActive && (isLoggedIn || isPublicDemoMarket);
   const authenticatedQuoteStickyFeedActive = quoteCatalogActive && isLoggedIn;
   const quoteRestFallbackActive = quoteCatalogActive && isLoggedIn;
+
+  // Session-local set of crypto fallback symbols the user explicitly hid during
+  // a main-market outage/weekend so catalog fallback does not immediately
+  // re-insert them. Resets on broker/account switch or when explicitly re-added.
+  const quoteFallbackSessionScopeKey = isPublicDemoMarket
+    ? `public:${selectedBrokerId}`
+    : quoteLatencySessionKey;
+  const quoteFallbackCredentialScopeKey = `${quoteLiveProofGenerationKey}:${selectedBrokerId}:${isPublicDemoMarket}`;
+
+  const [dismissedFallbackSymbols, setDismissedFallbackSymbols] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+  const dismissFallbackSymbol = useCallback((symbol: string) => {
+    const key = normalizeQuoteSymbolKey(symbol);
+    if (!key) return;
+    setDismissedFallbackSymbols((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    setDismissedFallbackSymbols((prev) => (prev.size === 0 ? prev : new Set<string>()));
+  }, [quoteFallbackSessionScopeKey]);
+
+  useEffect(() => {
+    if (dismissedFallbackSymbols.size === 0) return;
+    const watchlistKeys = new Set(
+      quoteSymbols.map((symbol) => normalizeQuoteSymbolKey(symbol)).filter(Boolean),
+    );
+    let needsPrune = false;
+    dismissedFallbackSymbols.forEach((key) => {
+      if (watchlistKeys.has(key)) {
+        needsPrune = true;
+      }
+    });
+    if (!needsPrune) return;
+    setDismissedFallbackSymbols((prev) => {
+      const next = new Set<string>();
+      prev.forEach((key) => {
+        if (!watchlistKeys.has(key)) {
+          next.add(key);
+        }
+      });
+      return next;
+    });
+  }, [dismissedFallbackSymbols, quoteSymbols]);
+
+  // The broker's exact names for the saved watchlist symbols, used by the live feed.
+  // The route wrapper already keeps this screen mounted only for the Quotes
+  // route family. Do not gate the actual market-data subscription on this
+  // nested focus value: React Navigation can briefly report false during tab
+  // transitions and pushed quote sub-screens, which leaves the visible Quotes
+  // list mounted but unsubscribed.
+  const watchlistFeedSymbols = useMemo(
+    () => resolveQuoteFeedSymbols(quoteSymbols, feedAwareSymbols),
+    [quoteSymbols, feedAwareSymbols],
+  );
+
+  // Keep the user's main symbols by default; when main (non-crypto) symbol
+  // data is not arriving from the backend (e.g. Saturday/Sunday when LP /
+  // SuperAdmin turns off Forex & Metals like XAUUSD), non-destructively show
+  // only the 24x7 crypto symbols while keeping main symbols subscribed so they
+  // return automatically the moment backend data resumes.
+  const cryptoFallbackState = useQuoteCryptoFallback({
+    watchlistSymbols: quoteSymbols,
+    watchlistFeedSymbols,
+    catalogSymbols: feedAwareSymbols,
+    active: quoteStickyFeedActive,
+    sessionScopeKey: quoteFallbackSessionScopeKey,
+    credentialScopeKey: quoteFallbackCredentialScopeKey,
+    instrumentMetaNamespace: quoteLatencySessionKey,
+    dismissedSymbols: dismissedFallbackSymbols,
+  });
+
+  // Combined live feed subscriptions: always includes the saved watchlist
+  // (so main-market recovery is detected automatically) plus any supplemental
+  // 24x7 crypto fallback symbols during a main-market outage/weekend.
+  const quoteFeedSymbols = useMemo(
+    () => mergeUniqueFeedSymbols(watchlistFeedSymbols, cryptoFallbackState.subscriptionExtraFeedSymbols),
+    [watchlistFeedSymbols, cryptoFallbackState.subscriptionExtraFeedSymbols],
+  );
+
+  // A look-up from the name shown in a row to the broker's exact name.
+  const quoteFeedSymbolByDisplay = useMemo(() => {
+    const entries: Array<readonly [string, string]> = quoteSymbols.map((symbol, index) => [
+      symbol,
+      watchlistFeedSymbols[index] ?? symbol,
+    ] as const);
+
+    if (cryptoFallbackState.extraDisplaySymbols.length > 0) {
+      const resolvedExtras = resolveQuoteFeedSymbols(
+        cryptoFallbackState.extraDisplaySymbols,
+        feedAwareSymbols,
+      );
+      cryptoFallbackState.extraDisplaySymbols.forEach((symbol, index) => {
+        entries.push([symbol, resolvedExtras[index] ?? symbol] as const);
+      });
+    }
+
+    return new Map(entries);
+  }, [
+    cryptoFallbackState.extraDisplaySymbols,
+    feedAwareSymbols,
+    quoteSymbols,
+    watchlistFeedSymbols,
+  ]);
 
   // One text built from the names, used to notice when the list really changed.
   const quoteFeedSymbolsKey = quoteFeedSymbols.join('|');
@@ -3957,22 +4050,24 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // the 1-second interval from re-rendering the entire QuotesScreen
   // (parent re-render forces all FlatList items to re-evaluate).
 
-  // The rows to show: watchlist symbols whose name contains the search text.
+  // The rows to show: default main watchlist symbols when main market data is
+  // coming from the backend, or only active 24x7 crypto symbols when main
+  // symbol data is off from the LP / backend (filtered by search text).
+  const activeQuoteDisplaySymbols = isEditing
+    ? quoteSymbols
+    : cryptoFallbackState.displaySymbols;
+
   const filtered = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
 
-    // Always show every subscribed symbol — never hide a row just because
-    // its most recent tick is older than LIVE_SYMBOL_STALE_MS. The row
-    // component handles stale/no-data presentation explicitly. Hiding
-    // entire rows caused the "only 2 symbols visible after fresh app open"
-    // bug: on a cold start, the WebSocket has just connected and only the
-    // 1-2 most actively trading symbols have ticked yet, so every quieter
-    // symbol got filtered out of the list entirely until its first tick
-    // arrived. TradingView / Dhan / MT5 all show every subscribed symbol
-    // immediately and render the last-known price with a "stale" indicator
-    // until the live tick arrives.
-    return quoteSymbols.filter((sym) => sym.toLowerCase().includes(q));
-  }, [quoteSymbols, deferredSearch]);
+    // During normal market hours, keep every subscribed symbol visible — never
+    // hide an individual quiet row just because its tick is older than
+    // LIVE_SYMBOL_STALE_MS. When main (non-crypto) symbol data is absent from
+    // the backend altogether (e.g. weekends when LP/SuperAdmin turns off
+    // Forex/Metals), `cryptoFallbackState.displaySymbols` cleanly narrows the
+    // Quotes list to 24x7 crypto symbols while preserving the saved watchlist.
+    return activeQuoteDisplaySymbols.filter((sym) => sym.toLowerCase().includes(q));
+  }, [activeQuoteDisplaySymbols, deferredSearch]);
 
   // The saved view mode: 'list' = Advanced view, 'table' = Simple view.
   const quoteViewMode = useUserPreferences((st) => st.quoteViewMode);
@@ -4219,10 +4314,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const quoteTapActionSheetConfigs = useMemo(() => {
     const configs = new Map<string, QuotesSymbolActionSheetConfig>();
 
-    // One sheet per symbol.
-    quoteSymbols.forEach((sym) => {
+    const buildTapConfig = (sym: string): QuotesSymbolActionSheetConfig => {
       const displayName = fmt.symbol(sym);
-      configs.set(sym, {
+      return {
         // Title: the symbol name and its description.
         title: `${displayName}: ${describeMarketSymbol(sym)}`,
 
@@ -4336,65 +4430,86 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             },
           },
         ],
-      });
+      };
+    };
+
+    // One sheet per symbol (watchlist + any active 24x7 crypto fallback rows).
+    quoteSymbols.forEach((sym) => {
+      configs.set(sym, buildTapConfig(sym));
+    });
+    cryptoFallbackState.extraDisplaySymbols.forEach((sym) => {
+      if (!configs.has(sym)) {
+        configs.set(sym, buildTapConfig(sym));
+      }
     });
 
     // A map from symbol to its sheet.
     return configs;
 
-    // Rebuilt only when the watchlist, the view mode, the login or the language changes.
-  }, [goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
+    // Rebuilt only when the watchlist, fallback rows, view mode, login or language changes.
+  }, [cryptoFallbackState.extraDisplaySymbols, goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
 
   // The shorter menu for a long press on a row: Chart, Properties and Hide.
   const quoteLongPressActionSheetConfigs = useMemo(() => {
     const configs = new Map<string, QuotesSymbolActionSheetConfig>();
+    const watchlistSymbolSet = new Set(quoteSymbols);
 
-    quoteSymbols.forEach((sym) => {
-      configs.set(sym, {
-        // Title: only the symbol name.
-        title: fmt.symbol(sym),
+    const buildLongPressConfig = (sym: string): QuotesSymbolActionSheetConfig => ({
+      // Title: only the symbol name.
+      title: fmt.symbol(sym),
 
-        // Text made of everything the menu shows (used for the row keys).
-        visualKey: [
-          'quotes',
-          'long',
-          sym,
-          t('Chart'),
-          t('Properties'),
-          t('Hide'),
-        ].join('|'),
-        onClose: handleQuotesSymbolSheetClosed,
-        actions: [
-          // Switches to the Chart tab and loads this specific symbol's chart data.
-          {
-            label: t('Chart'),
-            icon: 'stats-chart-outline' as const,
-            activateOnPressIn: true,
-            onPress: () => openChartTabForSymbol(sym),
-          },
+      // Text made of everything the menu shows (used for the row keys).
+      visualKey: [
+        'quotes',
+        'long',
+        sym,
+        t('Chart'),
+        t('Properties'),
+        t('Hide'),
+      ].join('|'),
+      onClose: handleQuotesSymbolSheetClosed,
+      actions: [
+        // Switches to the Chart tab and loads this specific symbol's chart data.
+        {
+          label: t('Chart'),
+          icon: 'stats-chart-outline' as const,
+          activateOnPressIn: true,
+          onPress: () => openChartTabForSymbol(sym),
+        },
 
-          // Properties: dedicated contract specification screen.
-          { label: t('Properties'), activateOnPressIn: true, onPress: () => openPropertiesForSymbol(sym), icon: 'document-text-outline' as const },
+        // Properties: dedicated contract specification screen.
+        { label: t('Properties'), activateOnPressIn: true, onPress: () => openPropertiesForSymbol(sym), icon: 'document-text-outline' as const },
 
-          // Hide (shown in red): removes the symbol from the watchlist, here and on the server.
-          {
-            label: t('Hide'),
-            icon: 'eye-off-outline' as const,
-            danger: true,
-            activateOnPressIn: true,
-            onPress: () => {
-              runQuoteSheetOption(() => {
+        // Hide (shown in red): removes the symbol from the watchlist (or dismisses a temporary fallback row).
+        {
+          label: t('Hide'),
+          icon: 'eye-off-outline' as const,
+          danger: true,
+          activateOnPressIn: true,
+          onPress: () => {
+            runQuoteSheetOption(() => {
+              dismissFallbackSymbol(sym);
+              if (watchlistSymbolSet.has(sym)) {
                 removeQuoteSymbol(sym);
                 syncServerRemove(sym);
-              });
-            },
+              }
+            });
           },
-        ],
-      });
+        },
+      ],
+    });
+
+    quoteSymbols.forEach((sym) => {
+      configs.set(sym, buildLongPressConfig(sym));
+    });
+    cryptoFallbackState.extraDisplaySymbols.forEach((sym) => {
+      if (!configs.has(sym)) {
+        configs.set(sym, buildLongPressConfig(sym));
+      }
     });
 
     return configs;
-  }, [handleQuotesSymbolSheetClosed, openChartTabForSymbol, openPropertiesForSymbol, quoteSymbols, removeQuoteSymbol, runQuoteSheetOption, syncServerRemove, t]);
+  }, [cryptoFallbackState.extraDisplaySymbols, dismissFallbackSymbol, handleQuotesSymbolSheetClosed, openChartTabForSymbol, openPropertiesForSymbol, quoteSymbols, removeQuoteSymbol, runQuoteSheetOption, syncServerRemove, t]);
 
   // After the sheet has opened and settled (one frame plus 300 ms), quietly prepare the screens
   // its options can open for this symbol: the order ticket and the Properties / Market Statistics
@@ -5693,17 +5808,25 @@ const sc = StyleSheet.create({
     fontWeight: FONT_WEIGHT.medium,
   },
 
-  // Second line (volume and spread) and its texts.
+  // Second line (volume and spread) kept strictly on a single horizontal line.
   cardRow2: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+    minWidth: 0,
   },
 
-  volText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
-  spreadText: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
-  statValue: { fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
+  volSpreadText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: ['tabular-nums'],
+    ...TEXT_METRICS,
+  },
+
+  statValue: { fontWeight: FONT_WEIGHT.medium },
 
   // The BID / ASK columns: side by side, closer in the Simple view, spread out when stacked.
   pricesRow: {

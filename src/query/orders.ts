@@ -162,6 +162,28 @@ export function useOrdersByLoginQuery(
   // Enable only when a session and login exist and the caller has not disabled the hook.
   const enabled = Boolean(session) && !!login && (options.enabled ?? true);
 
+  // Keep `placeholderData` callback identity stable across renders so `structuralSharing: false`
+  // + `subscribed` background flips never trigger React 19 `updateStoreInstance` loops (`RTX5-MOBILE-2`).
+  const resolvePlaceholderData = useCallback(
+    (
+      previousData: Awaited<ReturnType<typeof ordersApi.getOrderHistory>> | undefined,
+    ): Awaited<ReturnType<typeof ordersApi.getOrderHistory>> | undefined => {
+      if (previousData) return previousData;
+
+      return (
+        queryClient.getQueryData?.<Awaited<ReturnType<typeof ordersApi.getOrderHistory>>>([
+          ...getOrdersByLoginQueryKey(cacheNamespace, login),
+          undefined,
+          undefined,
+        ]) ??
+        queryClient.getQueryData?.<Awaited<ReturnType<typeof ordersApi.getOrderHistory>>>(
+          getOrdersByLoginQueryKey(cacheNamespace, login),
+        )
+      );
+    },
+    [cacheNamespace, login, queryClient],
+  );
+
   // Register and return the TanStack Query observer for order history.
   return useQuery({
     // Key the cache entry by session namespace, login, and optional `from`/`to` bounds.
@@ -174,18 +196,12 @@ export function useOrdersByLoginQuery(
     ),
 
     // Seed initial render from `previousData` or from the pre-warmed unfiltered orders cache for the same session + login.
-    placeholderData: (previousData) => {
-      if (previousData) return previousData;
-
-      return (
-        queryClient.getQueryData?.([...getOrdersByLoginQueryKey(cacheNamespace, login), undefined, undefined]) ??
-        queryClient.getQueryData?.(getOrdersByLoginQueryKey(cacheNamespace, login))
-      );
-    },
+    placeholderData: resolvePlaceholderData,
     enabled,
     structuralSharing: false,
     subscribed: options.subscribed,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
+    refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
   });
 }
@@ -222,6 +238,7 @@ export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
     structuralSharing: false,
     subscribed: options.subscribed,
     refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
+    refetchIntervalInBackground: false,
   });
 }
 

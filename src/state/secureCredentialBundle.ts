@@ -299,7 +299,12 @@ export class SecureCredentialBundleStore {
 
       const existingBundle = await this.readBundle();
       if (existingBundle) {
-        await this.removeLegacyCredentials();
+        // When the canonical v1 bundle already exists and no legacy plain-text
+        // tokens were supplied, skip blocking cold start on 7 serialized Keychain/Keystore
+        // delete calls (`restoreBrokerSession` still runs deferred legacy cleanup post-paint).
+        if (cleanString(input.credentials?.accessToken)) {
+          await this.removeLegacyCredentials();
+        }
         if (matchesIdentity(existingBundle, brokerId, accountLogin)) {
           return existingBundle;
         }

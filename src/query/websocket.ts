@@ -77,6 +77,11 @@ import { wsService } from '../api/ws/socket';
 
 // Import the dedicated market quotes WebSocket service
 import { quotesWsService } from '../api/ws/quotesSocket';
+import { interactionLifecycle } from '../utils/interactionLifecycle';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../utils/apiLatency';
 
 // Import the public demo market WebSocket service used before login when browsing ORRNN Demo
 import { orrnnDemoPublicMarketSocket } from '../api/ws/orrnnDemoPublicMarketSocket';
@@ -488,6 +493,15 @@ const publishQuoteTickToSharedStores = (tick: QuoteTickEvent): void => {
 const fetchRestQuoteSnapshotForEntry = async (
   entry: RestQuoteFallbackEntry,
 ): Promise<RestQuoteFallbackOutcome> => {
+  // Never fire loopback/broker quote REST snapshots while app is backgrounded or reloading OTA (`RTX5-MOBILE-6`).
+  if (
+    !interactionLifecycle.isForeground() ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced()
+  ) {
+    return 'stop';
+  }
+
   // Abort immediately if a request is already in flight or all listeners have unsubscribed
   if (entry.inFlight || entry.listeners.size === 0) {
     return 'stop';
@@ -601,12 +615,15 @@ const fetchRestQuoteSnapshotForEntry = async (
 
 // Schedules the next bounded REST snapshot attempt according to `LIVE_SYMBOL_REST_RETRY_DELAYS_MS`
 const scheduleRestQuoteSnapshotFallback = (entry: RestQuoteFallbackEntry): void => {
-  // Bail out if completed, already running, timer already scheduled, no listeners left, or WS tick already seen
+  // Bail out if completed, already running, timer already scheduled, no listeners left, backgrounded, or WS tick already seen
   if (
     entry.completed ||
     entry.inFlight ||
     entry.retryTimer !== null ||
     entry.listeners.size === 0 ||
+    !interactionLifecycle.isForeground() ||
+    isTimedFetchBackgroundSuspended() ||
+    isTimedFetchOtaReloadQuiesced() ||
     hasObservedDirectSymbolTick(entry)
   ) {
     return;

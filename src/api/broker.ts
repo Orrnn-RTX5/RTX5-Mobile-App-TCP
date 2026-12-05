@@ -55,6 +55,10 @@ import { withPinnedBrokerEndpoints } from '../config/pinnedBrokerEndpoints';
 
 // Import latency-instrumented fetch wrapper for timeout and telemetry tracking
 import { timedFetch } from '../utils/apiLatency';
+import {
+  invalidatePrewarmedTcpBridgeStatus,
+  readPrewarmedTcpBridgeStatus,
+} from '../utils/startupIoCache';
 
 // Import telemetry logger for recording broker directory schema validation events
 import { recordMarketDataEvent } from '../market/marketDataTelemetry';
@@ -1949,8 +1953,28 @@ const TCP_BRIDGE_STATUS_TIMEOUT_MS = 1000;
  * known). The bridge answers this read locally, in a few milliseconds. Any
  * failure or unexpected payload reports false so the caller still switches.
  */
-async function isTcpBridgeOnBroker(brokerId: string, tcpAddr: string, signal?: AbortSignal): Promise<boolean> {
+export async function isTcpBridgeOnBroker(
+  brokerId: string,
+  tcpAddr = '',
+  signal?: AbortSignal,
+  options?: { timeoutMs?: number; caseInsensitive?: boolean; useStartupCache?: boolean },
+): Promise<boolean> {
   try {
+    if (options?.useStartupCache && !signal?.aborted) {
+      const cached = await readPrewarmedTcpBridgeStatus();
+      if (cached && cached.targetTcp) {
+        const matchesBroker = !brokerId
+          ? true
+          : options.caseInsensitive
+            ? cached.brokerId.toLowerCase() === brokerId.trim().toLowerCase()
+            : cached.brokerId === brokerId;
+        const matchesTcp = !tcpAddr || cached.targetTcp === tcpAddr;
+        if (matchesBroker && matchesTcp) {
+          return true;
+        }
+      }
+    }
+
     // Query local Binary TCP bridge status on loopback port 18404
     const response = await timedFetch('http://127.0.0.1:18404/api/tcp-client/status', {
       method: 'GET',
@@ -1961,7 +1985,7 @@ async function isTcpBridgeOnBroker(brokerId: string, tcpAddr: string, signal?: A
       method: 'GET',
       endpoint: '/api/tcp-client/status',
       source: 'broker',
-      timeoutMs: TCP_BRIDGE_STATUS_TIMEOUT_MS,
+      timeoutMs: options?.timeoutMs ?? TCP_BRIDGE_STATUS_TIMEOUT_MS,
     });
 
     if (!response.ok) return false;
@@ -1971,8 +1995,12 @@ async function isTcpBridgeOnBroker(brokerId: string, tcpAddr: string, signal?: A
     if (typeof currentTcpAddr !== 'string' || !currentTcpAddr.trim()) return false;
 
     // Verify both broker_id and target_tcp match the desired broker
-    if (brokerId && (typeof currentBrokerId !== 'string' || currentBrokerId.trim() !== brokerId)) {
-      return false;
+    if (brokerId) {
+      if (typeof currentBrokerId !== 'string') return false;
+      const matchesBroker = options?.caseInsensitive
+        ? currentBrokerId.trim().toLowerCase() === brokerId.trim().toLowerCase()
+        : currentBrokerId.trim() === brokerId;
+      if (!matchesBroker) return false;
     }
 
     return !tcpAddr || currentTcpAddr.trim() === tcpAddr;
@@ -2020,6 +2048,7 @@ export async function switchTcpBroker(
 
   // Skip switching if aborted or if the local bridge is already connected to this exact broker/address
   if (signal?.aborted || await isTcpBridgeOnBroker(brokerId, tcpAddr, signal) || signal?.aborted) return;
+  invalidatePrewarmedTcpBridgeStatus();
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (signal?.aborted) return;
     try {

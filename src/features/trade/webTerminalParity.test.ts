@@ -53,7 +53,6 @@ import {
   fetchDealsWithFallback,
   type Deal,
 } from '../../api/deals';
-import { calculateAccountExposure } from './exposure';
 import { compareStateVersions, mapPositionToItem } from '../../state/positionsMapper';
 import {
   filterRealtimePositionRows,
@@ -559,7 +558,7 @@ test('5. History Financial Summary, collapseDealHistory, balance operations, and
   assert.equal(fallbackDeals[0].ticket, 901);
 });
 
-test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliation & Exposure', () => {
+test('6. Currency Scale, Space-Grouped Formatting & Position Stream Reconciliation', () => {
   assert.equal(resolveAccountCurrencyDigits({ currency: 'JPY' }), 0);
   assert.equal(resolveAccountCurrencyDigits({ currency: 'USD' }), 2);
   assert.equal(resolveAccountCurrencyDigits({ currency: 'USD', currency_digits: 3 }), 3);
@@ -645,36 +644,4 @@ test('6. Currency Scale, Space-Grouped Formatting, Position Stream Reconciliatio
   assert.equal(isAuthoritativeRealtimePositionsBatch('pnl_update', { snapshot: true }), false);
   assert.equal(isAuthoritativeRealtimePositionsBatch('positions_snapshot', { partial: true }), false);
   assert.equal(isAuthoritativeRealtimePositionsBatch('positions_snapshot', { snapshot: false }), false);
-
-  // Exposure calculation skips positions without explicit/catalog contractSize
-  const exposure = calculateAccountExposure({
-    positions: [
-      {
-        symbol: 'EURUSD',
-        side: 'BUY',
-        volume: 0.1,
-        currentPrice: 1.1,
-        contractSize: 100_000,
-      },
-      {
-        symbol: 'UNKNOWN_WITHOUT_CONTRACT_SIZE',
-        side: 'SELL',
-        volume: 1,
-        currentPrice: 100,
-      },
-    ],
-    account: {
-      balance: 1000,
-      equity: 1100,
-      free_margin: 990,
-      leverage: 100,
-      currency: 'USD',
-    },
-  });
-
-  assert.equal(exposure.rows.length, 2); // EUR asset row + USD cash row
-  const eurExposure = exposure.rows.find((r) => r.asset === 'EUR')!;
-  assert.equal(eurExposure.signedUnits, 10_000);
-  assert.equal(eurExposure.marginValue, 110);
-  assert.equal(exposure.cashBasis, 990);
 });

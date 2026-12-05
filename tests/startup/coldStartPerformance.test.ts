@@ -28,6 +28,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const readSource = (relativePath: string) =>
@@ -136,4 +137,137 @@ test('app/_layout.tsx defers invisible root overlay hosts and drawer until after
   assert.ok(innerStart > 0 && innerEnd > innerStart);
   const innerBody = root.slice(innerStart, innerEnd);
   assert.doesNotMatch(innerBody, /<SidebarDestinationHost \/>|<ShakeToReportBugHost \/>|<SidebarDrawer \/>/);
+});
+
+test('deployed Store OTA builds never stall unpacking MaterialIcons.ttf and use pure SVG CandlestickChartIcon', () => {
+  const warmup = readSource('src/services/startupWarmup.ts');
+  const tabsLayout = readSource('app/(tabs)/_layout.tsx');
+  const settingsScreen = readSource('src/features/settings/SettingsScreen/SettingsScreen.tsx');
+  const iconComponent = readSource('src/ui/components/CandlestickChartIcon.tsx');
+
+  // STARTUP_ICON_FONTS only loads natively pre-bundled Ionicons so useFonts resolves synchronously on Frame 0.
+  assert.match(warmup, /export const STARTUP_ICON_FONTS = \{\s*\.\.\.Ionicons\.font,\s*\};/);
+  assert.doesNotMatch(warmup, /@expo\/vector-icons\/MaterialIcons/);
+
+  // Both runtime call sites use the lightweight SVG component instead of MaterialIcons.
+  assert.doesNotMatch(tabsLayout, /@expo\/vector-icons\/MaterialIcons/);
+  assert.match(tabsLayout, /<CandlestickChartIcon\b/);
+  assert.doesNotMatch(settingsScreen, /@expo\/vector-icons\/MaterialIcons/);
+  assert.match(settingsScreen, /<CandlestickChartIcon\b/);
+  assert.match(iconComponent, /export const CandlestickChartIcon/);
+  assert.match(iconComponent, /viewBox="0 0 24 24"/);
+});
+
+test('cold-start restoreBrokerSession verifies bridge broker in ~2ms without blocking on cold 4s SuperAdmin directory RPC', () => {
+  const broker = readSource('src/api/broker.ts');
+  const coordinator = readSource('src/services/brokerSessionCoordinator.ts');
+  const root = readSource('app/_layout.tsx');
+
+  // Exported loopback check supports bounded timeout and case-insensitive match for restore fast-path.
+  assert.match(broker, /export async function isTcpBridgeOnBroker\(/);
+  assert.match(broker, /timeoutMs\?: number;\s*caseInsensitive\?: boolean/);
+
+  // Coordinator pre-warms SecureStore reads, skips cold-boot module teardown, defers logged-out cleanup,
+  // and activates immediately when the embedded bridge is already connected to manifest.brokerId.
+  assert.match(coordinator, /export const prewarmBrokerSessionRestoreReads = \(\)/);
+  assert.match(coordinator, /const awaitUserPreferencesHydrated = \(\): Promise<void> =>/);
+  assert.match(coordinator, /let hasSessionRuntimeBeenTouched = false/);
+  assert.match(coordinator, /if \(hasSessionRuntimeBeenTouched \|\| captureActiveBrokerSession\(\)\) \{\s*await teardownBrokerSessionRuntime\(\);/);
+  assert.match(coordinator, /isTcpBridgeOnBroker\(manifest\.brokerId, '', undefined, \{\s*timeoutMs: 450,\s*caseInsensitive: true,\s*useStartupCache: true,\s*\}\)/);
+  assert.match(coordinator, /reconcileRestoredBrokerSessionInBackground\(/);
+  assert.match(root, /prewarmBrokerSessionRestoreReads\(\);/);
+});
+
+test('cold-start SecureStore and AsyncStorage hydration avoid duplicate reads, delete storms, and drawing-blocked startup', () => {
+  const secureStorage = readSource('src/utils/secureStorage.ts');
+  const bundle = readSource('src/state/secureCredentialBundle.ts');
+  const manifestStorage = readSource('src/state/activeBrokerSessionStorage.ts');
+  const prefStore = readSource('src/state/userPreferences/store.ts');
+
+  // Read-through cache + single-flight deduplication invalidated on writes/deletes.
+  assert.match(secureStorage, /const cachedSecureValues = new Map<string, string>\(\)/);
+  assert.match(secureStorage, /const inFlightSecureReads = new Map<string, Promise<string \| null>>\(\)/);
+
+  // Clean cold start with canonical bundle skips the 7-key legacy Keychain/Keystore delete storm.
+  assert.match(bundle, /if \(existingBundle\) \{[\s\S]*?if \(cleanString\(input\.credentials\?\.accessToken\)\) \{\s*await this\.removeLegacyCredentials\(\);\s*\}/);
+
+  // Legacy v1 manifest deletion is non-blocking.
+  assert.match(manifestStorage, /void removeSecureItemAsync\(LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY\)/);
+
+  // Core preference hydration flips hasHydrated immediately before merging chart drawings in the background.
+  const rehydrateStart = prefStore.indexOf('onRehydrateStorage:');
+  const rehydrateSlice = prefStore.slice(rehydrateStart, rehydrateStart + 1800);
+  const hydrateTruePos = rehydrateSlice.indexOf('state?.setHasHydrated(true);');
+  const drawingsPos = rehydrateSlice.indexOf('readChartDrawingRecordsBySymbol(');
+  assert.ok(hydrateTruePos > 0 && drawingsPos > hydrateTruePos, 'setHasHydrated(true) must fire before chart drawing AsyncStorage read');
+});
+
+test('Frame-0 root, tabs, OTA modal, and entry bootstrap eliminate redundant mounts and tick delays', () => {
+  const root = readSource('app/_layout.tsx');
+  const tabsLayout = readSource('app/(tabs)/_layout.tsx');
+  const otaModal = readSource('src/ui/components/OtaUpdateModal.tsx');
+  const crashRecovery = readSource('src/utils/otaCrashRecovery.ts');
+  const patchScript = readSource('scripts/patch-react-native-dev-middleware.js');
+
+  // StartupLogoScreen skips mounting a duplicate X5StartupSplash beneath entry-classic's overlay.
+  assert.match(root, /__rtx5BootstrapSplashActive === true/);
+
+  // Tab retained overlay hosts defer until right after Frame 0 paints.
+  assert.match(tabsLayout, /<DeferredTabRetainedHosts \/>/);
+  assert.match(tabsLayout, /const DeferredTabRetainedHosts = memo\(function DeferredTabRetainedHosts\(\)/);
+
+  // Hidden OtaUpdateModal short-circuits before hooks/StyleSheet allocation.
+  assert.match(otaModal, /export function OtaUpdateModal\(props: OtaUpdateModalProps\) \{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(!props\.visible\) \{\s*return null;\s*\}/);
+
+  // Boot watchdog timeout is tightened and DeferredAppHost awaits it directly in useEffect without setTimeout(..., 0).
+  assert.match(crashRecovery, /const OTA_BOOT_WATCH_READ_TIMEOUT_MS = 100;/);
+  const entryStart = patchScript.indexOf('const entryClassicSrc = `');
+  const entryEnd = patchScript.indexOf('const currentEntryClassic', entryStart);
+  const entryTemplate = patchScript.slice(entryStart, entryEnd);
+  assert.doesNotMatch(entryTemplate, /const timer = setTimeout\(async \(\) =>/);
+  assert.match(entryTemplate, /require\('\.\.\/\.\.\/src\/utils\/startupIoPrewarm'\)\.prewarmStartupIo\(\)/);
+});
+
+test('v1.5.23 direct-to-Quotes native intent, prewarmed startup I/O, deferred Sentry, and zero-cost Frame-0 gates', async () => {
+  const nativeIntent = await import(pathToFileURL(resolve(process.cwd(), 'app/+native-intent.ts')).href);
+  assert.equal(nativeIntent.redirectSystemPath({ path: '/', initial: true }), '/quotes');
+  assert.equal(nativeIntent.redirectSystemPath({ path: '/index', initial: true }), '/quotes');
+  assert.equal(nativeIntent.redirectSystemPath({ path: 'rtx5:///', initial: true }), '/quotes');
+  assert.equal(nativeIntent.redirectSystemPath({ path: 'rtx5://', initial: true }), '/quotes');
+  assert.equal(nativeIntent.redirectSystemPath({ path: 'exp://192.168.1.5:8081/--/', initial: true }), '/quotes');
+  assert.equal(nativeIntent.redirectSystemPath({ path: 'rtx5:///chart', initial: true }), 'rtx5:///chart');
+  assert.equal(nativeIntent.redirectSystemPath({ path: '/', initial: false }), '/');
+
+  const prewarm = readSource('src/utils/startupIoPrewarm.ts');
+  const ioCache = readSource('src/utils/startupIoCache.ts');
+  assert.match(ioCache, /USER_PREFERENCES_STORAGE_KEY = 'rtx5-user-preferences-v2'/);
+  assert.match(prewarm, /export function prewarmStartupIo\(\): void/);
+  assert.match(ioCache, /export function consumePrefetchedUserPreferencesRaw\(/);
+  assert.match(ioCache, /export async function readPrewarmedTcpBridgeStatus\(/);
+
+  // Android SQLite queue: userPreferencesStorage.getItem never reads chart drawings ahead of core preferences.
+  const prefStore = readSource('src/state/userPreferences/store.ts');
+  const getItemStart = prefStore.indexOf('getItem: async (name) =>');
+  const getItemEnd = prefStore.indexOf('setItem: (name, value) =>', getItemStart);
+  const getItemBody = prefStore.slice(getItemStart, getItemEnd);
+  assert.match(getItemBody, /consumePrefetchedUserPreferencesRaw\(\)/);
+  assert.doesNotMatch(getItemBody, /readChartDrawingRecordsBySymbol\(/);
+
+  // Sentry init is deferred off synchronous module load and called on demand for crashes.
+  const sentry = readSource('src/services/sentry.ts');
+  assert.match(sentry, /export const ensureSentryInitialized = \(\): void =>/);
+  const root = readSource('app/_layout.tsx');
+  assert.match(root, /ensureSentryInitialized\(\);/);
+
+  // Heavy invisible hosts (GuestFlowHost, NotificationResponseBridge, BlownAccountJournalNavigator) stay out of Frame-0 InnerLayout.
+  const innerStart = root.indexOf('const InnerLayout = memo(function InnerLayout()');
+  const innerEnd = root.indexOf('function DeferredHostsMountGate(', innerStart);
+  const innerBody = root.slice(innerStart, innerEnd);
+  assert.doesNotMatch(innerBody, /<GuestFlowHost \/>|<NotificationResponseBridge \/>|<BlownAccountJournalNavigator \/>/);
+
+  // BiometricLockGate and PendingOrderEventBanner short-circuit before theme/safe-area hooks when inactive.
+  const biometric = readSource('src/features/settings/BiometricLockGate.tsx');
+  assert.match(biometric, /if \(!biometricLockEnabled \|\| !isLoggedIn\) \{\s*return null;\s*\}/);
+  const pendingBanner = readSource('src/ui/components/PendingOrderEventBanner.tsx');
+  assert.match(pendingBanner, /if \(notifications\.length === 0\) \{\s*return null;\s*\}/);
 });

@@ -21,10 +21,30 @@
 //   users see clean broker/server names.
 // =============================================================================
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Alert, Dimensions, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Reanimated, {
+  cancelAnimation,
+  Easing as ReanimatedEasing,
+  executeOnUIRuntimeSync,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+import {
+  CHOICE_SHEET_ANDROID_MODAL_SETTLE_MAX_MS,
+  CHOICE_SHEET_CLOSE_BACKDROP_MS,
+  CHOICE_SHEET_CLOSE_SLIDE_MS,
+  CHOICE_SHEET_FALLBACK_OPEN_MS,
+  CHOICE_SHEET_OPEN_BACKDROP_MS,
+  CHOICE_SHEET_OPEN_SLIDE_MS,
+  isChoiceSheetModalRootSettled,
+  resolveChoiceSheetEntryTranslateY,
+  resolveStableChoiceSheetInsets,
+} from './tradeChoiceSheetAnimation';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
 import { useTheme } from '../../ui/theme/useTheme';
@@ -32,6 +52,12 @@ import { useIsDarkTheme } from '../../state/themeMode';
 import { useTranslation } from '../../i18n/useTranslation';
 import { makeLoginAccountStyles } from './loginAccountStyles';
 import { makeBrokerAccountStyles } from './brokerAccountStyles';
+import {
+  LOGIN_KEYBOARD_SCROLL_EPSILON_PX,
+  resolveLoginIosKeyboardContainerPadding,
+  resolveLoginIosVisibleKeyboardHeight,
+  resolveLoginKeyboardScrollOffset,
+} from './loginKeyboardAvoidance';
 import { useAutofillHighlightReset } from './autofillHighlightReset';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
@@ -53,20 +79,425 @@ type Props = {
   preview?: boolean;
 };
 
+type TradeAccountChoiceSheetProps = {
+  T: ReturnType<typeof useTheme>;
+  isDark: boolean;
+  t: (key: string) => string;
+  height: number;
+  insets: ReturnType<typeof useSafeAreaInsets>;
+  visibleServerName: string;
+  busy: boolean;
+  onDemo: () => void;
+  onChooseLogin: () => void;
+  onBack: () => void;
+};
+
+const runChoiceSheetOpenOnUI = (
+  backdropOpacity: SharedValue<number>,
+  sheetVisibility: SharedValue<number>,
+  sheetTranslateY: SharedValue<number>,
+  entryY: number,
+  reduceMotion: boolean,
+) => {
+  if (Platform.OS === 'web' || typeof executeOnUIRuntimeSync !== 'function') {
+    cancelAnimation(backdropOpacity);
+    cancelAnimation(sheetVisibility);
+    cancelAnimation(sheetTranslateY);
+    sheetVisibility.value = 1;
+    if (reduceMotion) {
+      backdropOpacity.value = 1;
+      sheetTranslateY.value = 0;
+      return;
+    }
+    backdropOpacity.value = 0;
+    sheetTranslateY.value = entryY;
+    backdropOpacity.value = withTiming(1, {
+      duration: CHOICE_SHEET_OPEN_BACKDROP_MS,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+    sheetTranslateY.value = withTiming(0, {
+      duration: CHOICE_SHEET_OPEN_SLIDE_MS,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+    return;
+  }
+
+  executeOnUIRuntimeSync((
+    backdrop: SharedValue<number>,
+    visibility: SharedValue<number>,
+    translateY: SharedValue<number>,
+    startY: number,
+    motionReduced: boolean,
+    backdropDuration: number,
+    slideDuration: number,
+  ) => {
+    'worklet';
+
+    cancelAnimation(backdrop);
+    cancelAnimation(visibility);
+    cancelAnimation(translateY);
+
+    visibility.value = 1;
+
+    if (motionReduced) {
+      backdrop.value = 1;
+      translateY.value = 0;
+      return;
+    }
+
+    backdrop.value = 0;
+    translateY.value = startY;
+    backdrop.value = withTiming(1, {
+      duration: backdropDuration,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+    translateY.value = withTiming(0, {
+      duration: slideDuration,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+  })(
+    backdropOpacity,
+    sheetVisibility,
+    sheetTranslateY,
+    entryY,
+    reduceMotion,
+    CHOICE_SHEET_OPEN_BACKDROP_MS,
+    CHOICE_SHEET_OPEN_SLIDE_MS,
+  );
+};
+
+const runChoiceSheetCloseOnUI = (
+  backdropOpacity: SharedValue<number>,
+  sheetTranslateY: SharedValue<number>,
+  exitY: number,
+) => {
+  if (Platform.OS === 'web' || typeof executeOnUIRuntimeSync !== 'function') {
+    cancelAnimation(backdropOpacity);
+    cancelAnimation(sheetTranslateY);
+    backdropOpacity.value = withTiming(0, {
+      duration: CHOICE_SHEET_CLOSE_BACKDROP_MS,
+      easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+    });
+    sheetTranslateY.value = withTiming(exitY, {
+      duration: CHOICE_SHEET_CLOSE_SLIDE_MS,
+      easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
+    });
+    return;
+  }
+
+  executeOnUIRuntimeSync((
+    backdrop: SharedValue<number>,
+    translateY: SharedValue<number>,
+    endY: number,
+    backdropDuration: number,
+    slideDuration: number,
+  ) => {
+    'worklet';
+
+    cancelAnimation(backdrop);
+    cancelAnimation(translateY);
+
+    backdrop.value = withTiming(0, {
+      duration: backdropDuration,
+      easing: ReanimatedEasing.in(ReanimatedEasing.quad),
+    });
+    translateY.value = withTiming(endY, {
+      duration: slideDuration,
+      easing: ReanimatedEasing.in(ReanimatedEasing.cubic),
+    });
+  })(
+    backdropOpacity,
+    sheetTranslateY,
+    exitY,
+    CHOICE_SHEET_CLOSE_BACKDROP_MS,
+    CHOICE_SHEET_CLOSE_SLIDE_MS,
+  );
+};
+
+/**
+ * Animated bottom choice sheet ("Trading Account Required") shown when a
+ * logged-out guest taps Buy/Sell. Waits for Android's translucent `<Modal>`
+ * window to settle to full-screen height before sliding up cleanly at constant
+ * 1:1 height (zero floating-above-tab-bar frame and zero inset-collapse shrink).
+ */
+function TradeAccountChoiceSheet({
+  T,
+  isDark,
+  t,
+  height,
+  insets,
+  visibleServerName,
+  busy,
+  onDemo,
+  onChooseLogin,
+  onBack,
+}: TradeAccountChoiceSheetProps) {
+  const sheetSurface = isDark ? T.glass2 : '#FFFFFF';
+  const rowTileBg = isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC';
+  const rowPressedBg = isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F6';
+  const backdropTint = isDark ? 'rgba(0,0,0,0.42)' : 'rgba(0,0,0,0.20)';
+
+  // Keep bottom/top safe-area insets stable from Frame 0 so a freshly mounted
+  // Modal SafeAreaProvider never transiently collapses paddingBottom to 0.
+  const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
+  const defaultEntryTranslateY = resolveChoiceSheetEntryTranslateY(0, height);
+
+  const backdropOpacity = useSharedValue(0);
+  const sheetVisibility = useSharedValue(0);
+  const sheetTranslateY = useSharedValue(defaultEntryTranslateY);
+
+  const hasOpenedRef = useRef(false);
+  const isDismissingRef = useRef(false);
+  const reduceMotionRef = useRef(false);
+  const modalRootSettledRef = useRef(Platform.OS !== 'android');
+  const measuredSheetHeightRef = useRef(0);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const startOpenAnimation = useCallback(() => {
+    if (hasOpenedRef.current || isDismissingRef.current) {
+      return;
+    }
+
+    hasOpenedRef.current = true;
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+
+    const entryY = resolveChoiceSheetEntryTranslateY(measuredSheetHeightRef.current, height, 12);
+    runChoiceSheetOpenOnUI(
+      backdropOpacity,
+      sheetVisibility,
+      sheetTranslateY,
+      entryY,
+      reduceMotionRef.current,
+    );
+  }, [backdropOpacity, height, sheetTranslateY, sheetVisibility]);
+
+  useEffect(() => {
+    let active = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (active) {
+          reduceMotionRef.current = Boolean(enabled);
+        }
+      })
+      .catch(() => undefined);
+
+    // Bounded safety fallback so split-screen / multi-window / 3-button nav
+    // where Modal height legitimately stays shorter than full screen height
+    // still opens promptly without waiting forever.
+    const waitMs =
+      Platform.OS === 'android'
+        ? CHOICE_SHEET_ANDROID_MODAL_SETTLE_MAX_MS
+        : CHOICE_SHEET_FALLBACK_OPEN_MS;
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null;
+      startOpenAnimation();
+    }, waitMs);
+
+    return () => {
+      active = false;
+      if (settleTimerRef.current) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = null;
+      }
+      cancelAnimation(backdropOpacity);
+      cancelAnimation(sheetVisibility);
+      cancelAnimation(sheetTranslateY);
+    };
+  }, [backdropOpacity, sheetTranslateY, sheetVisibility, startOpenAnimation]);
+
+  const handleRootLayout = useCallback((event: LayoutChangeEvent) => {
+    if (hasOpenedRef.current || Platform.OS !== 'android') {
+      return;
+    }
+
+    // On Android, a newly mounted translucent Modal briefly lays out above the
+    // system navigation bar before expanding to full edge-to-edge height. Wait
+    // for that expansion (typically ~30-55ms) before revealing the sheet so it
+    // never flashes floating above the tab bar or jumps downward.
+    if (
+      isChoiceSheetModalRootSettled(
+        Platform.OS,
+        event.nativeEvent.layout.height,
+        height,
+        Dimensions.get('screen').height,
+      )
+    ) {
+      modalRootSettledRef.current = true;
+      if (measuredSheetHeightRef.current > 0) {
+        startOpenAnimation();
+      }
+    }
+  }, [height, startOpenAnimation]);
+
+  const handleCardLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    if (nextHeight > 0) {
+      measuredSheetHeightRef.current = nextHeight;
+    }
+
+    if (!hasOpenedRef.current && modalRootSettledRef.current && nextHeight > 0) {
+      startOpenAnimation();
+    }
+  }, [startOpenAnimation]);
+
+  const handleDismiss = useCallback(() => {
+    if (busy || isDismissingRef.current) {
+      return;
+    }
+
+    isDismissingRef.current = true;
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+
+    if (reduceMotionRef.current || !hasOpenedRef.current) {
+      onBack();
+      return;
+    }
+
+    const exitY = resolveChoiceSheetEntryTranslateY(measuredSheetHeightRef.current, height, 24);
+    runChoiceSheetCloseOnUI(backdropOpacity, sheetTranslateY, exitY);
+
+    dismissTimerRef.current = setTimeout(() => {
+      dismissTimerRef.current = null;
+      onBack();
+    }, CHOICE_SHEET_CLOSE_SLIDE_MS);
+  }, [backdropOpacity, busy, height, onBack, sheetTranslateY]);
+
+  const backdropAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.value,
+  }));
+
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: sheetVisibility.value,
+    transform: [{ translateY: sheetTranslateY.value }],
+  }));
+
+  return (
+    <View
+      onLayout={handleRootLayout}
+      style={{ flex: 1, justifyContent: 'flex-end', overflow: 'hidden' }}
+    >
+      <Reanimated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFillObject,
+          { backgroundColor: backdropTint },
+          backdropAnimatedStyle,
+        ]}
+      />
+      <Pressable
+        style={StyleSheet.absoluteFillObject}
+        onPress={handleDismiss}
+        accessibilityRole="button"
+        accessibilityLabel={t('Keep without login')}
+      />
+      <Reanimated.View
+        onLayout={handleCardLayout}
+        style={[
+          {
+            width: '100%',
+            maxHeight: Math.max(220, height - stableInsets.top - 16),
+            backgroundColor: sheetSurface,
+            borderTopLeftRadius: 18,
+            borderTopRightRadius: 18,
+            borderTopWidth: 1,
+            borderColor: T.border,
+            paddingTop: 10,
+            paddingBottom: Math.max(stableInsets.bottom + 10, 18),
+            paddingLeft: stableInsets.left,
+            paddingRight: stableInsets.right,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: -8 },
+            shadowOpacity: isDark ? 0.36 : 0.12,
+            shadowRadius: 20,
+            elevation: 18,
+          },
+          sheetAnimatedStyle,
+        ]}
+      >
+        <View style={{ alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: T.border, marginBottom: 14 }} />
+        <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
+          <View style={{ paddingHorizontal: 18, paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.border }}>
+            <Text style={{ color: T.text, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.semibold }} numberOfLines={2}>{t('Trading Account Required')}</Text>
+            <Text style={{ color: T.textSub, fontSize: FONT_SIZE.md, lineHeight: 18, marginTop: 6 }}>{t('Select how you want to continue with')} {visibleServerName}.</Text>
+          </View>
+          <View style={{ paddingHorizontal: 14, paddingTop: 12, gap: 8 }}>
+            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={onDemo} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
+              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="school-outline" size={20} color={T.trading.buy.primary} /></View>
+              <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold }}>{t('Create Demo Account')}</Text><Text style={{ color: T.textSub, fontSize: FONT_SIZE.sm, marginTop: 2 }} numberOfLines={1}>{t('Instant virtual funds for risk-free trading')}</Text></View>
+              <Ionicons name="chevron-forward" size={18} color={T.textSub} />
+            </Pressable>
+            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={onChooseLogin} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
+              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#E2E8F0', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="log-in-outline" size={20} color={T.text} /></View>
+              <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold }}>{t('Login')}</Text><Text style={{ color: T.textSub, fontSize: FONT_SIZE.sm, marginTop: 2 }} numberOfLines={1}>{t('Sign in to an existing trading account')}</Text></View>
+              <Ionicons name="chevron-forward" size={18} color={T.textSub} />
+            </Pressable>
+            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={busy} onPress={handleDismiss} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 14, borderRadius: 12, marginTop: 2, backgroundColor: pressed ? rowPressedBg : 'transparent', borderWidth: 1, borderColor: T.border }]}>
+              <Text style={{ color: T.textSub, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium }}>{t('Keep without login')}</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </Reanimated.View>
+    </View>
+  );
+}
+
 /** Previous login and broker-account layouts; transport belongs to GuestFlowHost. */
 export function LoginAccountScreen(props: Props) {
   const T = useTheme(); const isDark = useIsDarkTheme(); const insets = useSafeAreaInsets();
+  const stableInsets = resolveStableChoiceSheetInsets(insets, initialWindowMetrics?.insets);
   const { width, height, fontScale } = useWindowDimensions(); const { t } = useTranslation();
 
   // Build themed stylesheets for both the standard Login screen and the Broker login layout.
-  const loginStyles = useMemo(() => makeLoginAccountStyles(T, isDark, insets, width, fontScale), [T, isDark, insets, width, fontScale]);
-  const brokerStyles = useMemo(() => makeBrokerAccountStyles(T, isDark, insets.top), [T, isDark, insets.top]);
+  // Use stableInsets so opening the login Modal never transiently jumps top/bottom insets on Frame 0.
+  const loginStyles = useMemo(() => makeLoginAccountStyles(T, isDark, stableInsets, width, fontScale), [T, isDark, stableInsets, width, fontScale]);
+  const brokerStyles = useMemo(() => makeBrokerAccountStyles(T, isDark, stableInsets.top), [T, isDark, stableInsets.top]);
 
-  // Local UI state for password masking, broken-logo fallback, and scroll position tracking.
+  // Local UI state for password masking, broken-logo fallback, iOS keyboard inset, and scroll position tracking.
   const [showPassword, setShowPassword] = useState(false); const [logoFailed, setLogoFailed] = useState(false);
+  const [iosKeyboardHeight, setIosKeyboardHeight] = useState(0);
   const scroll = useRef<ScrollView>(null); const identityInput = useRef<TextInput>(null); const passwordInput = useRef<TextInput>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealFrameRef = useRef<number | null>(null);
   const positions = useRef<Record<string, number>>({});
+  const heights = useRef<Record<string, number>>({});
+  const focusedFieldRef = useRef<'identity' | 'password' | null>(null);
+  const pendingRevealRef = useRef(false);
+  const iosKeyboardActiveRef = useRef(false);
+  const iosKeyboardHeightRef = useRef(0);
+  const androidKeyboardOpenRef = useRef(false);
+  const viewportHeightRef = useRef(0);
+  const unshrunkViewportHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const scrollOffsetRef = useRef(0);
+  const variantRef = useRef(props.variant);
+  variantRef.current = props.variant;
+  const windowDimsRef = useRef({ width, height });
+  windowDimsRef.current = { width, height };
+  const brokerScreenBottomInset = Math.max(stableInsets.bottom, 8);
+  const brokerScreenBottomInsetRef = useRef(brokerScreenBottomInset);
+  brokerScreenBottomInsetRef.current = brokerScreenBottomInset;
+  const iosBrokerKeyboardBottomPadding = Platform.OS === 'ios' && !props.preview
+    ? resolveLoginIosKeyboardContainerPadding(iosKeyboardHeight, brokerScreenBottomInset)
+    : 0;
+  const iosLoginKeyboardBottomPadding = Platform.OS === 'ios' && !props.preview
+    ? resolveLoginIosKeyboardContainerPadding(iosKeyboardHeight, 0)
+    : 0;
+  const activeIosKeyboardBottomPaddingRef = useRef(0);
+  activeIosKeyboardBottomPaddingRef.current = props.variant === 'broker'
+    ? iosBrokerKeyboardBottomPadding
+    : iosLoginKeyboardBottomPadding;
+
   const autofillReset = useAutofillHighlightReset<'identity' | 'password'>({
     fields: ['identity', 'password'],
     values: { identity: props.identity, password: props.password },
@@ -75,19 +506,267 @@ export function LoginAccountScreen(props: Props) {
     blurField: field => { (field === 'password' ? passwordInput : identityInput).current?.blur(); },
   });
 
-  // Clear any pending scroll delay timer when unmounting, and retry logo image if broker URL changes.
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // Scrolls the focused credential input (and login submit card when vertical room allows) cleanly above the keyboard.
+  const revealFocusedField = useCallback(() => {
+    const key = focusedFieldRef.current;
+    if (!key) return;
+    const isBroker = variantRef.current === 'broker';
+    const baseOffset = isBroker
+      ? (positions.current.panel ?? 0) + (positions.current.group ?? 0)
+      : (positions.current.form ?? 0);
+    const fieldTop = baseOffset + (positions.current[key] ?? 0);
+    const fieldHeight = heights.current[key] ?? 72;
+    const actionBottom = isBroker
+      ? (positions.current.panel !== undefined && heights.current.panel !== undefined
+        ? positions.current.panel + heights.current.panel
+        : undefined)
+      : (positions.current.form !== undefined && positions.current.submitBottom !== undefined
+        ? positions.current.form + positions.current.submitBottom
+        : (positions.current.form !== undefined && heights.current.form !== undefined
+          ? positions.current.form + heights.current.form
+          : undefined));
+
+    let effectiveViewportHeight = viewportHeightRef.current;
+    if (
+      Platform.OS === 'ios'
+      && iosKeyboardHeightRef.current > 0
+      && unshrunkViewportHeightRef.current > 0
+      && effectiveViewportHeight >= unshrunkViewportHeightRef.current - 4
+    ) {
+      effectiveViewportHeight = Math.max(
+        0,
+        unshrunkViewportHeightRef.current - activeIosKeyboardBottomPaddingRef.current,
+      );
+    }
+
+    const targetY = resolveLoginKeyboardScrollOffset({
+      fieldTop,
+      fieldHeight,
+      actionBottom,
+      viewportHeight: effectiveViewportHeight,
+      contentHeight: contentHeightRef.current > 0 ? contentHeightRef.current : undefined,
+      currentScrollOffset: scrollOffsetRef.current,
+    });
+    if (Math.abs(targetY - scrollOffsetRef.current) <= LOGIN_KEYBOARD_SCROLL_EPSILON_PX) {
+      return;
+    }
+    scroll.current?.scrollTo({ y: targetY, animated: true });
+  }, []);
+
+  const scheduleRevealFocusedField = useCallback((delayMs = 0) => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    if (revealFrameRef.current !== null) {
+      cancelAnimationFrame(revealFrameRef.current);
+      revealFrameRef.current = null;
+    }
+    const run = () => {
+      revealFrameRef.current = requestAnimationFrame(() => {
+        revealFrameRef.current = null;
+        revealFocusedField();
+      });
+    };
+    if (delayMs > 0) {
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        run();
+      }, delayMs);
+    } else {
+      run();
+    }
+  }, [revealFocusedField]);
+
+  // Clear pending scroll timers/frames when unmounting, and retry logo image if broker URL changes.
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (revealFrameRef.current !== null) cancelAnimationFrame(revealFrameRef.current);
+  }, []);
   useEffect(() => { setLogoFailed(false); }, [props.logoUrl]);
 
-  // Scrolls the focused credential input cleanly above the phone keyboard.
-  const focus = (key: string) => {
-    if (timer.current) clearTimeout(timer.current);
-    const reveal = () => {
-      const offset = props.variant === 'broker' ? (positions.current.panel ?? 0) + (positions.current.group ?? 0) : positions.current.form ?? 0;
-      scroll.current?.scrollTo({ y: Math.max(0, offset + (positions.current[key] ?? 0) - 176), animated: true });
-    };
+  // Track exact iOS keyboard frame (including QuickType bar resize via keyboardWillChangeFrame and settled
+  // keyboardDidShow) so the ScrollView viewport terminates flush at the keyboard top instead of bleeding under it.
+  useEffect(() => {
+    if (props.preview || props.choicePopup || Platform.OS === 'web') {
+      iosKeyboardActiveRef.current = false;
+      iosKeyboardHeightRef.current = 0;
+      setIosKeyboardHeight(0);
+      return undefined;
+    }
 
-    reveal(); timer.current = setTimeout(reveal, Platform.OS === 'android' ? 260 : 80);
+    if (typeof Keyboard?.addListener !== 'function') {
+      return undefined;
+    }
+
+    if (Platform.OS === 'ios') {
+      const measureKeyboardHeight = (event?: { endCoordinates?: { height?: number; width?: number; screenY?: number } }) => {
+        const win = typeof Dimensions?.get === 'function' ? Dimensions.get('window') : windowDimsRef.current;
+        const winHeight = win?.height || windowDimsRef.current.height;
+        const winWidth = win?.width || windowDimsRef.current.width;
+        return resolveLoginIosVisibleKeyboardHeight(event?.endCoordinates, winHeight, winWidth);
+      };
+
+      const applyIosKeyboardHeight = (
+        nextHeight: number,
+        event?: { duration?: number; easing?: string },
+        animate = false,
+      ) => {
+        const rounded = Math.round(Math.max(0, nextHeight));
+        if (Math.abs(rounded - iosKeyboardHeightRef.current) < 1) {
+          return false;
+        }
+        iosKeyboardHeightRef.current = rounded;
+        activeIosKeyboardBottomPaddingRef.current = resolveLoginIosKeyboardContainerPadding(
+          rounded,
+          variantRef.current === 'broker' ? brokerScreenBottomInsetRef.current : 0,
+        );
+        if (animate && typeof LayoutAnimation?.configureNext === 'function') {
+          const duration = typeof event?.duration === 'number' && Number.isFinite(event.duration) && event.duration > 10
+            ? event.duration
+            : 0;
+          if (duration > 10) {
+            const easingKey = typeof event?.easing === 'string' ? event.easing : '';
+            const animationType =
+              (easingKey && (LayoutAnimation.Types as Record<string, any>)?.[easingKey])
+              || LayoutAnimation.Types?.keyboard
+              || LayoutAnimation.Types?.easeInEaseOut;
+            LayoutAnimation.configureNext({
+              duration,
+              update: { duration, type: animationType },
+            });
+          }
+        }
+        setIosKeyboardHeight(rounded);
+        return true;
+      };
+
+      const showSub = Keyboard.addListener('keyboardWillShow', (event) => {
+        const wasOpen = iosKeyboardActiveRef.current && iosKeyboardHeightRef.current > 0;
+        iosKeyboardActiveRef.current = true;
+        const nextHeight = measureKeyboardHeight(event);
+        // Apply container padding directly on open (no competing LayoutAnimation fighting scrollTo).
+        const heightChanged = applyIosKeyboardHeight(nextHeight, event, false);
+        if (focusedFieldRef.current) {
+          pendingRevealRef.current = true;
+          // If the ScrollView was already shrunk (or height did not change), reveal right away;
+          // otherwise handleScrollViewportLayout fires right after paddingBottom commits for one smooth glide.
+          if (wasOpen || !heightChanged) {
+            scheduleRevealFocusedField(0);
+          }
+        }
+      });
+
+      const changeFrameSub = Keyboard.addListener('keyboardWillChangeFrame', (event) => {
+        if (!iosKeyboardActiveRef.current) return;
+        const prevHeight = iosKeyboardHeightRef.current;
+        const nextHeight = measureKeyboardHeight(event);
+        applyIosKeyboardHeight(nextHeight, event, false);
+        if (nextHeight > prevHeight && focusedFieldRef.current) {
+          pendingRevealRef.current = true;
+          scheduleRevealFocusedField(0);
+        }
+      });
+
+      const didShowSub = Keyboard.addListener('keyboardDidShow', (event) => {
+        iosKeyboardActiveRef.current = true;
+        const settledHeight = measureKeyboardHeight(event);
+        const heightChanged = applyIosKeyboardHeight(settledHeight, event, false);
+        if (focusedFieldRef.current && (pendingRevealRef.current || heightChanged)) {
+          pendingRevealRef.current = false;
+          scheduleRevealFocusedField(0);
+        }
+      });
+
+      const hideSub = Keyboard.addListener('keyboardWillHide', (event) => {
+        pendingRevealRef.current = false;
+        // Animate smoothly only while hiding so the ScrollView glides back instead of snapping in 1 frame.
+        applyIosKeyboardHeight(0, event, true);
+      });
+
+      const didHideSub = Keyboard.addListener('keyboardDidHide', () => {
+        iosKeyboardActiveRef.current = false;
+        pendingRevealRef.current = false;
+        applyIosKeyboardHeight(0, undefined, false);
+      });
+
+      return () => {
+        showSub.remove();
+        changeFrameSub.remove();
+        didShowSub.remove();
+        hideSub.remove();
+        didHideSub.remove();
+      };
+    }
+
+    const showSub = Keyboard.addListener('keyboardDidShow', () => {
+      androidKeyboardOpenRef.current = true;
+      if (focusedFieldRef.current && pendingRevealRef.current) {
+        pendingRevealRef.current = false;
+        scheduleRevealFocusedField(0);
+      }
+    });
+
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      androidKeyboardOpenRef.current = false;
+      pendingRevealRef.current = false;
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [props.preview, props.choicePopup, scheduleRevealFocusedField]);
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const nextY = event.nativeEvent.contentOffset.y;
+    if (Number.isFinite(nextY)) {
+      scrollOffsetRef.current = Math.max(0, nextY);
+    }
+  }, []);
+
+  const handleScrollViewportLayout = useCallback((event: LayoutChangeEvent) => {
+    const nextHeight = event.nativeEvent.layout.height;
+    if (!Number.isFinite(nextHeight) || nextHeight <= 0) return;
+    if (iosKeyboardHeightRef.current <= 0) {
+      unshrunkViewportHeightRef.current = nextHeight;
+    }
+    const prevHeight = viewportHeightRef.current;
+    viewportHeightRef.current = nextHeight;
+    const viewportShrunk = prevHeight > 0 && nextHeight < prevHeight - 1;
+    if (Math.abs(nextHeight - prevHeight) >= 2 && focusedFieldRef.current && (pendingRevealRef.current || viewportShrunk)) {
+      pendingRevealRef.current = false;
+      scheduleRevealFocusedField(0);
+    }
+  }, [scheduleRevealFocusedField]);
+
+  const handleScrollContentSizeChange = useCallback((_contentWidth: number, nextContentHeight: number) => {
+    if (Number.isFinite(nextContentHeight) && nextContentHeight > 0) {
+      contentHeightRef.current = nextContentHeight;
+    }
+  }, []);
+
+  // Scrolls the focused credential input cleanly above the phone keyboard without jumping.
+  const focus = (key: 'identity' | 'password') => {
+    focusedFieldRef.current = key;
+    pendingRevealRef.current = true;
+    if (Platform.OS === 'ios') {
+      if (iosKeyboardHeightRef.current > 0) {
+        scheduleRevealFocusedField(0);
+      }
+      return;
+    }
+    // On Android, wait for the keyboard resize (onLayout / keyboardDidShow) on first open
+    // instead of scrolling prematurely against the unshrunk viewport; reveal right away if already open.
+    if (androidKeyboardOpenRef.current) {
+      scheduleRevealFocusedField(0);
+    }
+  };
+
+  const blur = (key: 'identity' | 'password') => {
+    if (focusedFieldRef.current === key) {
+      focusedFieldRef.current = null;
+    }
   };
 
   // Compute 2-letter monogram fallback initials and strip raw IP:port addresses from server labels.
@@ -140,7 +819,7 @@ export function LoginAccountScreen(props: Props) {
       }}
         accessibilityLabel={t(key === 'identity' ? 'Account login or username' : 'Password')} editable={!props.busy && !props.preview} importantForAutofill="no" autoCapitalize="none" autoCorrect={false} spellCheck={false} disableFullscreenUI
         secureTextEntry={key === 'password' && !showPassword} textContentType="none" autoComplete="off"
-        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => autofillReset.handleFieldBlur(key)} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
+        onFocus={() => { autofillReset.handleFieldFocus(key); focus(key); }} onBlur={() => { blur(key); autofillReset.handleFieldBlur(key); }} returnKeyType={key === 'identity' ? 'next' : 'done'} onSubmitEditing={key === 'identity' ? () => passwordInput.current?.focus() : props.onSubmit} selectionColor={T.accent} cursorColor={T.accent} underlineColorAndroid="transparent" />
     </View>;
   };
 
@@ -162,45 +841,20 @@ export function LoginAccountScreen(props: Props) {
   // Layout 1: "Trading Account Required" bottom choice sheet shown when a guest
   // taps Buy/Sell, offering Create Demo Account, Login, or Keep without login.
   if (props.choicePopup) {
-    const draftSummary = props.explanation?.split('. ')[0]?.trim() || '';
-    const isSellDraft = /^SELL\b/i.test(draftSummary);
-    const sideAccent = isSellDraft ? T.trading.sell.primary : T.trading.buy.primary;
-    const sheetSurface = isDark ? T.glass2 : '#FFFFFF';
-    const rowTileBg = isDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC';
-    const rowPressedBg = isDark ? 'rgba(255,255,255,0.08)' : '#EEF2F6';
-
-    return <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: isDark ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.16)' }}>
-      <Pressable style={StyleSheet.absoluteFillObject} onPress={props.onBack} accessibilityRole="button" accessibilityLabel={t('Keep without login')} />
-      <View style={{ width: '100%', maxHeight: Math.max(220, height - insets.top - 16), backgroundColor: sheetSurface, borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: T.border, paddingTop: 10, paddingBottom: Math.max(insets.bottom + 10, 18), paddingLeft: insets.left, paddingRight: insets.right, shadowColor: '#000', shadowOffset: { width: 0, height: -8 }, shadowOpacity: isDark ? 0.36 : 0.12, shadowRadius: 20, elevation: 18 }}>
-        <View style={{ alignSelf: 'center', width: 38, height: 4, borderRadius: 2, backgroundColor: T.border, marginBottom: 14 }} />
-        <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
-          <View style={{ paddingHorizontal: 18, paddingBottom: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: T.border }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-              <Text style={{ color: T.text, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.semibold, flex: 1 }} numberOfLines={2}>{t('Trading Account Required')}</Text>
-              {draftSummary ? <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: isSellDraft ? (isDark ? 'rgba(239,68,68,0.16)' : 'rgba(220,38,38,0.10)') : (isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)'), borderWidth: 1, borderColor: isSellDraft ? 'rgba(239,68,68,0.32)' : 'rgba(59,130,246,0.32)' }}>
-                <Text style={{ color: sideAccent, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold }}>{draftSummary}</Text>
-              </View> : null}
-            </View>
-            <Text style={{ color: T.textSub, fontSize: FONT_SIZE.md, lineHeight: 18, marginTop: 6 }}>{t('Select how you want to continue with')} {visibleServerName}.</Text>
-          </View>
-          <View style={{ paddingHorizontal: 14, paddingTop: 12, gap: 8 }}>
-            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={props.busy} onPress={props.onDemo} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
-              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(59,130,246,0.16)' : 'rgba(37,99,235,0.10)', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="school-outline" size={20} color={T.trading.buy.primary} /></View>
-              <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold }}>{t('Create Demo Account')}</Text><Text style={{ color: T.textSub, fontSize: FONT_SIZE.sm, marginTop: 2 }} numberOfLines={1}>{t('Instant virtual funds for risk-free trading')}</Text></View>
-              <Ionicons name="chevron-forward" size={18} color={T.textSub} />
-            </Pressable>
-            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={props.busy} onPress={() => (props.onChooseLogin ?? props.onSubmit)()} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: pressed ? rowPressedBg : rowTileBg, borderWidth: 1, borderColor: T.border }]}>
-              <View style={{ width: 38, height: 38, borderRadius: 10, backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#E2E8F0', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Ionicons name="log-in-outline" size={20} color={T.text} /></View>
-              <View style={{ flex: 1 }}><Text style={{ color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold }}>{t('Login')}</Text><Text style={{ color: T.textSub, fontSize: FONT_SIZE.sm, marginTop: 2 }} numberOfLines={1}>{t('Sign in to an existing trading account')}</Text></View>
-              <Ionicons name="chevron-forward" size={18} color={T.textSub} />
-            </Pressable>
-            <Pressable activateOnPressIn={Platform.OS !== 'ios'} accessibilityRole="button" disabled={props.busy} onPress={props.onBack} style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 48, paddingHorizontal: 14, borderRadius: 12, marginTop: 2, backgroundColor: pressed ? rowPressedBg : 'transparent', borderWidth: 1, borderColor: T.border }]}>
-              <Text style={{ color: T.textSub, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium }}>{t('Keep without login')}</Text>
-            </Pressable>
-          </View>
-        </ScrollView>
-      </View>
-    </View>;
+    return (
+      <TradeAccountChoiceSheet
+        T={T}
+        isDark={isDark}
+        t={t}
+        height={height}
+        insets={insets}
+        visibleServerName={visibleServerName}
+        busy={props.busy}
+        onDemo={props.onDemo}
+        onChooseLogin={() => (props.onChooseLogin ?? props.onSubmit)()}
+        onBack={props.onBack}
+      />
+    );
   }
 
   // Layout 2: Broker-branded login screen shown after selecting a broker from
@@ -211,8 +865,8 @@ export function LoginAccountScreen(props: Props) {
     return <Screen><View style={styles.page}>
       {webAutofillStyle}
       <View style={styles.header}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.iconBtn} onPress={props.onBack} hitSlop={15}><Ionicons name="arrow-back" size={26} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle} numberOfLines={1}>{props.brokerName}</Text></View>
-      <KeyboardAvoidingView style={styles.container} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
-        <ScrollView ref={scroll} style={styles.scrollViewport} contentContainerStyle={styles.scrollContent} automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
+      <KeyboardAvoidingView style={[styles.container, iosBrokerKeyboardBottomPadding > 0 ? { paddingBottom: iosBrokerKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
+        <ScrollView ref={scroll} style={styles.scrollViewport} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={[styles.scrollContent, iosKeyboardHeight > 0 ? { paddingBottom: 60 } : null]} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
           <View style={styles.brokerSummaryCard}><View style={styles.brokerSummaryTop}>
             <View style={[styles.brokerLogoMark, hasLogo && { backgroundColor: 'transparent', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' }]}>{hasLogo ? <Image key={props.logoUrl} source={{ uri: props.logoUrl }} style={styles.brokerLogoImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerLogoText}>{initials}</Text>}</View>
             <View style={styles.brokerSummaryBody}><View style={styles.brokerKickerRow}><Text style={styles.brokerEyebrow}>{t('Selected broker')}</Text></View>
@@ -223,10 +877,10 @@ export function LoginAccountScreen(props: Props) {
           {props.demoAllowed ? <View style={styles.optionPanel}><Pressable style={({ pressed }) => [styles.optionCommand, pressed && styles.optionCommandPressed]} accessibilityRole="button" disabled={props.busy} onPress={props.onDemo}>
             <View style={[styles.optionIcon, styles.optionIconDemo]}><Ionicons name="school" size={18} color="#fff" /></View><View style={styles.optionTextWrap}><Text style={styles.optionTitle}>{t('Open a demo account')}</Text><Text style={styles.optionSub}>{t('To learn trading and to test your strategies')}</Text></View><Ionicons name="chevron-forward" size={18} color={T.textSub} />
           </Pressable></View> : <Text style={styles.optionSub}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
-          <View style={styles.loginPanel} onLayout={event => { positions.current.panel = event.nativeEvent.layout.y; }}>
+          <View style={styles.loginPanel} onLayout={event => { positions.current.panel = event.nativeEvent.layout.y; heights.current.panel = event.nativeEvent.layout.height; }}>
             <View style={styles.panelHeader}><View style={styles.panelTitleTopRow}><View style={styles.panelTitleRow}><Text style={styles.panelEyebrow}>{t('Existing account')}</Text></View></View><Text style={styles.sectionTitle}>{t('Login to an existing account')}</Text></View>
             <View style={styles.fieldGroup} onLayout={event => { positions.current.group = event.nativeEvent.layout.y; }}>
-              {(['identity', 'password'] as const).map(key => <View key={key} style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login' : 'Password')}</Text><View style={styles.inputShell}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={19} color={T.textMuted} />{input(key, styles.input)}{key === 'password' ? eye(styles.fieldIconButton) : null}</View></View>)}
+              {(['identity', 'password'] as const).map(key => <View key={key} style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; heights.current[key] = event.nativeEvent.layout.height; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login' : 'Password')}</Text><View style={styles.inputShell}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={19} color={T.textMuted} />{input(key, styles.input)}{key === 'password' ? eye(styles.fieldIconButton) : null}</View></View>)}
               <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Server')}</Text><Pressable style={styles.inputShell} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="server-outline" size={19} color={T.textMuted} /><Text style={styles.serverValue} numberOfLines={1}>{visibleServerName}</Text><Ionicons name="chevron-down" size={18} color={T.textSub} /></Pressable></View>
             </View>
             <View style={styles.formMetaRow}>{remember(styles, 'Save password')}<Pressable style={styles.forgotBtn} onPress={recovery} accessibilityRole="button"><Text style={styles.forgotText}>{t('Forgot password?')}</Text></Pressable></View>
@@ -241,21 +895,21 @@ export function LoginAccountScreen(props: Props) {
   // Login ID & Password inputs, Remember me toggle, and register-demo link.
   const styles = loginStyles;
 
-  return <KeyboardAvoidingView style={styles.bg} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+  return <KeyboardAvoidingView style={[styles.bg, iosLoginKeyboardBottomPadding > 0 ? { paddingBottom: iosLoginKeyboardBottomPadding } : null]} enabled={Platform.OS !== 'ios' && !props.preview} behavior={Platform.OS === 'ios' ? undefined : 'height'}>
     {webAutofillStyle}
     <View style={styles.headerRow}><Pressable activateOnPressIn activateOnTouchStart accessibilityRole="button" accessibilityLabel={t('Back')} style={styles.backBtn} onPress={props.onBack}><Ionicons name="arrow-back" size={24} color={T.text} /></Pressable><Text accessibilityRole="header" style={styles.headerTitle}>{t('Login Account')}</Text></View>
-    <ScrollView ref={scroll} style={styles.container} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'}>
+    <ScrollView ref={scroll} style={styles.container} onLayout={handleScrollViewportLayout} onContentSizeChange={handleScrollContentSizeChange} onScroll={handleScroll} scrollEventThrottle={16} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="always" canCancelContentTouches={Platform.OS === 'ios'} keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
       <View style={styles.sectionTitleContainer}><Text style={styles.sectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.72}>{t('Sign in to your trading account')}</Text><Text style={styles.sectionSubtitle}>{t('Secure access to your broker workspace')}</Text></View>
-      <View style={styles.formContainer} onLayout={event => { positions.current.form = event.nativeEvent.layout.y; }}>
+      <View style={styles.formContainer} onLayout={event => { positions.current.form = event.nativeEvent.layout.y; heights.current.form = event.nativeEvent.layout.height; }}>
         {feedback}
         <View style={styles.fieldBlock}><Text style={styles.inputLabel}>{t('Broker Server')}</Text><View style={[styles.inputRow, styles.brokerInputRow]}>
           <View style={[styles.brokerAvatar, hasLogo ? { backgroundColor: 'transparent', borderWidth: 1, borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)' } : styles.brokerAvatarFallback]}>{hasLogo ? <Image key={props.logoUrl} source={{ uri: props.logoUrl }} style={styles.brokerAvatarImage} resizeMode="contain" onError={() => setLogoFailed(true)} /> : <Text style={styles.brokerAvatarInitials}>{initials}</Text>}</View>
           <View style={styles.fieldValueColumn}><Text style={[styles.input, styles.brokerInput]}>{props.brokerId}</Text><Text style={styles.brokerInlineHint} numberOfLines={1}>{visibleServerName}</Text><View style={styles.brokerHealthStatusSlot} /></View>
           <Pressable style={styles.brokerPickerBtn} accessibilityRole="button" accessibilityLabel={t('Select broker')} onPress={props.onChangeBroker}><Ionicons name="chevron-down" size={19} color={T.accent} /></Pressable>
         </View></View><View style={styles.fieldDivider} />
-        {(['identity', 'password'] as const).map(key => <React.Fragment key={key}><View style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login ID' : 'Password')}</Text><View style={styles.inputRow}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={21} color={T.textSub} style={styles.inputLeadingIcon} />{input(key, [styles.input, styles.stackedInput])}{key === 'password' ? eye(styles.eyeIconBtn) : null}</View></View><View style={styles.fieldDivider} /></React.Fragment>)}
+        {(['identity', 'password'] as const).map(key => <React.Fragment key={key}><View style={styles.fieldBlock} onLayout={event => { positions.current[key] = event.nativeEvent.layout.y; heights.current[key] = event.nativeEvent.layout.height; }}><Text style={styles.inputLabel}>{t(key === 'identity' ? 'Login ID' : 'Password')}</Text><View style={styles.inputRow}><Ionicons name={key === 'identity' ? 'person-outline' : 'lock-closed-outline'} size={21} color={T.textSub} style={styles.inputLeadingIcon} />{input(key, [styles.input, styles.stackedInput])}{key === 'password' ? eye(styles.eyeIconBtn) : null}</View></View><View style={styles.fieldDivider} /></React.Fragment>)}
         {remember(styles, 'Remember me')}
-        <Pressable activateOnPressIn latencyLabel="auth.login.submit" {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)} latencyBudgetMs={100} accessibilityRole="button" accessibilityState={{ disabled: props.disabled, busy: props.busy }} disabled={props.disabled} style={({ pressed }) => [styles.loginBtn, (pressed || props.disabled) && styles.loginBtnPressed]} onPress={props.onSubmit}>{submitContent || <Text style={styles.loginBtnText}>{t('LOGIN')}</Text>}</Pressable>
+        <Pressable onLayout={event => { positions.current.submitBottom = event.nativeEvent.layout.y + event.nativeEvent.layout.height; }} activateOnPressIn latencyLabel="auth.login.submit" {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)} latencyBudgetMs={100} accessibilityRole="button" accessibilityState={{ disabled: props.disabled, busy: props.busy }} disabled={props.disabled} style={({ pressed }) => [styles.loginBtn, (pressed || props.disabled) && styles.loginBtnPressed]} onPress={props.onSubmit}>{submitContent || <Text style={styles.loginBtnText}>{t('LOGIN')}</Text>}</Pressable>
         {props.demoAllowed ? <View style={styles.registerPromptRow}><Text style={styles.registerPromptText}>{t("Don't have an account?")}</Text><Pressable style={styles.registerAccountBtn} disabled={props.busy} onPress={props.onDemo}><Text style={styles.registerAccountText}>{t('Register an account')}</Text></Pressable></View> : <Text style={styles.registerPromptText}>{t('Demo signup is disabled. Login and guest browsing are available.')}</Text>}
       </View>
     </ScrollView>

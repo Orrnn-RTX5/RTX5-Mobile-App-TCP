@@ -195,3 +195,16 @@ test('the receipt overlay passes the measured button anchor into the shared vert
   placement = null;
   assert.equal(renderOverlay(props), null, 'unmeasured/offscreen anchors cannot flash in the wrong position');
 });
+
+test('OrderTicketScreen omits the volatility disclaimer and keeps compact no-scroll vertical spacing', () => {
+  assert.doesNotMatch(
+    source.text,
+    /Final execution price may slightly differ due to market volatility/i,
+    'OrderTicketScreen must not render the market volatility disclaimer footer line',
+  );
+  assert.doesNotMatch(
+    source.text,
+    /paddingBottom:\s*100/,
+    'OrderTicketScreen ScrollView must not reserve 100dp of bottom padding that forces unnecessary scrolling',
+  );
+});

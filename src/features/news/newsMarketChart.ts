@@ -1,0 +1,636 @@
+/**
+ * Live broker instrument & OHLC candle resolver for Market News charts.
+ *
+ * ZERO hardcoded symbols, ZERO hardcoded price series, and ZERO synthetic curves:
+ * - Resolves candidate instruments exclusively against the active broker's live
+ *   instrument catalog (`GET /api/v2/instruments` + live quotes/candles in memory).
+ * - Fetches real historical OHLCV bars from `GET /api/v2/candles/{symbol}`
+ *   (with `/api/v1/candles` fallback when v2 returns empty bars).
+ * - Returns `null` when an article does not match a real broker instrument or
+ *   when live candles are unavailable so the UI never renders fabricated charts.
+ */
+
+import { captureActiveBrokerSession } from '../../state/activeBrokerSession';
+import {
+  deriveSymbolCurrencies,
+  isNewsAbortError,
+  resolveActiveNewsEndpointContext,
+  resolveNewsApiRootBaseUrl,
+  type FetchNewsEndpointContext,
+} from './newsService';
+import type { NewsItem } from './types';
+
+export interface NewsChartCandle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface NewsChartSeries {
+  symbol: string;
+  candles: readonly NewsChartCandle[];
+  changePct: number | null;
+  isPositive: boolean;
+}
+
+export interface NewsBrokerInstrument {
+  symbol: string;
+  marginCurrency?: string;
+  profitCurrency?: string;
+}
+
+export interface NewsMarketChartFetchRuntime {
+  apiRootBaseUrl?: string;
+  brokerId?: string;
+  accessToken?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+const NEWS_CHART_CANDLE_LIMIT = 24;
+const NEWS_CHART_REQUEST_TIMEOUT_MS = 10_000;
+const INSTRUMENT_CATALOG_TTL_MS = 10 * 60 * 1000;
+const CANDLE_SERIES_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHED_CANDLE_SERIES = 64;
+
+interface TimedCacheEntry<T> {
+  value: T;
+  fetchedAt: number;
+}
+
+const instrumentCatalogCache = new Map<string, TimedCacheEntry<NewsBrokerInstrument[]>>();
+const instrumentCatalogInFlight = new Map<string, Promise<NewsBrokerInstrument[]>>();
+const candleSeriesCache = new Map<string, TimedCacheEntry<NewsChartSeries | null>>();
+const candleSeriesInFlight = new Map<string, Promise<NewsChartSeries | null>>();
+
+function toPositiveFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+function toNonNegativeFiniteNumber(value: unknown): number {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+  }
+  return 0;
+}
+
+function normalizeTimestampSec(raw: unknown): number | null {
+  const num = toPositiveFiniteNumber(raw);
+  if (num === null) return null;
+  if (num >= 1e17) return Math.floor(num / 1_000_000_000);
+  if (num >= 1e14) return Math.floor(num / 1_000_000);
+  if (num >= 1e12) return Math.floor(num / 1_000);
+  return Math.floor(num);
+}
+
+function stripSymbolSuffix(symbol: string): string {
+  const upper = symbol.trim().toUpperCase();
+  if (!upper) return '';
+  const head = upper.split(/[^A-Z0-9]/, 1)[0] ?? upper;
+  return head;
+}
+
+/**
+ * Normalizes `/api/v2/instruments` payloads into lightweight broker instrument descriptors.
+ */
+export function normalizeNewsBrokerInstruments(payload: unknown): NewsBrokerInstrument[] {
+  const rows = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? ((payload as { instruments?: unknown; data?: unknown; items?: unknown }).instruments ??
+        (payload as { data?: unknown }).data ??
+        (payload as { items?: unknown }).items)
+      : undefined;
+  if (!Array.isArray(rows)) return [];
+
+  const seen = new Set<string>();
+  const out: NewsBrokerInstrument[] = [];
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as Record<string, unknown>;
+    if (rec.enabled === false) continue;
+
+    const rawSymbol = typeof rec.symbol === 'string' ? rec.symbol.trim() : '';
+    if (!rawSymbol) continue;
+    const key = rawSymbol.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const marginCurrency =
+      typeof rec.margin_currency === 'string'
+        ? rec.margin_currency.trim().toUpperCase()
+        : typeof rec.currency_base === 'string'
+          ? rec.currency_base.trim().toUpperCase()
+          : undefined;
+    const profitCurrency =
+      typeof rec.currency_profit === 'string'
+        ? rec.currency_profit.trim().toUpperCase()
+        : typeof rec.profit_currency === 'string'
+          ? rec.profit_currency.trim().toUpperCase()
+          : undefined;
+
+    out.push({
+      symbol: rawSymbol,
+      marginCurrency: marginCurrency || undefined,
+      profitCurrency: profitCurrency || undefined,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Extracts valid, chronologically ordered OHLCV candles from `/api/v2/candles` or `/api/v1/candles`.
+ */
+export function normalizeNewsChartCandles(
+  payload: unknown,
+  maxBars: number = NEWS_CHART_CANDLE_LIMIT,
+): NewsChartCandle[] {
+  const rows = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? ((payload as { candles?: unknown; data?: unknown; bars?: unknown; items?: unknown }).candles ??
+        (payload as { data?: unknown }).data ??
+        (payload as { bars?: unknown }).bars ??
+        (payload as { items?: unknown }).items)
+      : undefined;
+  if (!Array.isArray(rows)) return [];
+
+  const byTime = new Map<number, NewsChartCandle>();
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!row) continue;
+
+    let time: number | null = null;
+    let open: number | null = null;
+    let high: number | null = null;
+    let low: number | null = null;
+    let close: number | null = null;
+    let volume = 0;
+
+    if (Array.isArray(row)) {
+      if (row.length < 5) continue;
+      time = normalizeTimestampSec(row[0]);
+      open = toPositiveFiniteNumber(row[1]);
+      high = toPositiveFiniteNumber(row[2]);
+      low = toPositiveFiniteNumber(row[3]);
+      close = toPositiveFiniteNumber(row[4]);
+      volume = toNonNegativeFiniteNumber(row[5]);
+    } else if (typeof row === 'object') {
+      const obj = row as Record<string, unknown>;
+      time = normalizeTimestampSec(
+        obj.time ?? obj.t ?? obj.timestamp ?? obj.openTime ?? obj.open_time ?? obj.ts,
+      );
+      open = toPositiveFiniteNumber(obj.open ?? obj.o);
+      high = toPositiveFiniteNumber(obj.high ?? obj.h);
+      low = toPositiveFiniteNumber(obj.low ?? obj.l);
+      close = toPositiveFiniteNumber(obj.close ?? obj.c);
+      volume = toNonNegativeFiniteNumber(
+        obj.volume ?? obj.tick_volume ?? obj.tickVolume ?? obj.real_volume ?? obj.v,
+      );
+    }
+
+    if (time === null || open === null || high === null || low === null || close === null) {
+      continue;
+    }
+
+    const safeHigh = Math.max(high, open, close);
+    const safeLow = Math.min(low, open, close);
+    byTime.set(time, {
+      time,
+      open,
+      high: safeHigh,
+      low: safeLow,
+      close,
+      volume,
+    });
+  }
+
+  return Array.from(byTime.values())
+    .sort((a, b) => a.time - b.time)
+    .slice(-Math.max(2, maxBars));
+}
+
+/**
+ * Computes live percentage change and directional sign purely from real OHLCV candles.
+ * Returns `null` if fewer than 2 valid bars exist.
+ */
+export function buildNewsChartSeries(
+  symbol: string,
+  candles: readonly NewsChartCandle[],
+): NewsChartSeries | null {
+  if (!symbol || candles.length < 2) return null;
+  const firstOpen = candles[0].open;
+  const lastClose = candles[candles.length - 1].close;
+  const changePct =
+    firstOpen > 0 && Number.isFinite(firstOpen) && Number.isFinite(lastClose)
+      ? ((lastClose - firstOpen) / firstOpen) * 100
+      : null;
+
+  return {
+    symbol,
+    candles,
+    changePct,
+    isPositive: lastClose >= firstOpen,
+  };
+}
+
+/**
+ * Extracts explicit uppercase ticker / pair candidates written inside a headline
+ * (e.g. `USD/CAD`, `OANDA:EURUSD`, `GBPUSD`, `XAU/USD`, `BTC-USD`).
+ */
+function extractTitleSymbolCandidates(title: string): {
+  pairs: string[];
+  words: Set<string>;
+} {
+  const pairs: string[] = [];
+  const seenPairs = new Set<string>();
+  const words = new Set<string>();
+  if (!title) return { pairs, words };
+
+  const addPair = (candidate: string) => {
+    const clean = candidate.toUpperCase();
+    if (clean.length >= 6 && !seenPairs.has(clean)) {
+      seenPairs.add(clean);
+      pairs.push(clean);
+    }
+  };
+
+  // Explicit slash/hyphen/colon pairs like `USD/CAD`, `XAU-USD`, `EXCHANGE:EURUSD`
+  const slashRegex = /\b([A-Za-z]{3})[\/\-]([A-Za-z]{3})\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = slashRegex.exec(title)) !== null) {
+    addPair(`${match[1]}${match[2]}`);
+  }
+
+  const exchangePrefixedRegex = /\b[A-Za-z0-9_]+:([A-Za-z0-9._-]{4,12})\b/g;
+  while ((match = exchangePrefixedRegex.exec(title)) !== null) {
+    const token = match[1].toUpperCase();
+    if (!seenPairs.has(token)) {
+      seenPairs.add(token);
+      pairs.push(token);
+    }
+  }
+
+  // Standalone uppercase tokens in the headline (e.g. `EURUSD`, `USD`, `CAD`, `XAUUSD`)
+  const tokenRegex = /\b([A-Z]{3,10})\b/g;
+  while ((match = tokenRegex.exec(title)) !== null) {
+    const token = match[1];
+    words.add(token);
+    if (token.length >= 6) {
+      addPair(token);
+    }
+  }
+
+  return { pairs, words };
+}
+
+function hasTrailingSuffix(symbol: string): boolean {
+  return /[^A-Za-z0-9]/.test(symbol);
+}
+
+/**
+ * Dynamically matches a news article to a real broker wire symbol from the
+ * active broker's live instrument catalog.
+ *
+ * Uses ZERO hardcoded symbol lists or fake tickers:
+ * 1. Exact/base symbol mention in the article headline against live broker instruments.
+ * 2. Exact `item.currency` matched against live broker instrument pairs (preferring
+ *    a pair whose counter-currency appears in the headline, then `preferredSymbol`,
+ *    then USD-quoted live broker pairs, then the cleanest live broker match).
+ * 3. Returns `null` when no live broker instrument matches the article.
+ */
+export function resolveNewsArticleSymbol(
+  item: Pick<NewsItem, 'title' | 'currency' | 'category'>,
+  instruments: readonly NewsBrokerInstrument[],
+  preferredSymbol?: string | null,
+): string | null {
+  if (!instruments.length) return null;
+
+  const exactByUpper = new Map<string, string>();
+  const baseByUpper = new Map<string, string>();
+
+  for (let i = 0; i < instruments.length; i += 1) {
+    const sym = instruments[i].symbol;
+    const upper = sym.toUpperCase();
+    if (!exactByUpper.has(upper)) {
+      exactByUpper.set(upper, sym);
+    }
+    const base = stripSymbolSuffix(sym);
+    if (base) {
+      const existing = baseByUpper.get(base);
+      if (!existing || (hasTrailingSuffix(existing) && !hasTrailingSuffix(sym))) {
+        baseByUpper.set(base, sym);
+      }
+    }
+  }
+
+  const { pairs, words } = extractTitleSymbolCandidates(item.title || '');
+
+  // Priority 1: Direct symbol/pair explicitly present in the headline
+  for (let i = 0; i < pairs.length; i += 1) {
+    const candidate = pairs[i];
+    const direct = exactByUpper.get(candidate) ?? baseByUpper.get(stripSymbolSuffix(candidate));
+    if (direct) return direct;
+  }
+
+  // Priority 2: Backend-supplied `item.currency` matched against live broker instruments
+  const currency = (item.currency || '').trim().toUpperCase();
+  if (!currency || currency.length < 3) return null;
+
+  const preferredUpper = (preferredSymbol || '').trim().toUpperCase();
+  const preferredBase = preferredUpper ? stripSymbolSuffix(preferredUpper) : '';
+
+  let bestSymbol: string | null = null;
+  let bestScore = -1;
+
+  for (let i = 0; i < instruments.length; i += 1) {
+    const inst = instruments[i];
+    const pairCurrencies = deriveSymbolCurrencies(inst.symbol);
+    const hasPairMatch = pairCurrencies.includes(currency);
+    const hasMetaMatch =
+      !hasPairMatch &&
+      (inst.marginCurrency === currency || inst.profitCurrency === currency);
+
+    if (!hasPairMatch && !hasMetaMatch) continue;
+
+    let score = hasPairMatch ? 20 : 8;
+    const instUpper = inst.symbol.toUpperCase();
+    const instBase = stripSymbolSuffix(inst.symbol);
+
+    // Prefer clean canonical wire symbol over suffixed variants when both exist
+    if (!hasTrailingSuffix(inst.symbol)) score += 6;
+
+    // Strong boost if the counter-currency is explicitly mentioned in the headline
+    if (hasPairMatch) {
+      const other = pairCurrencies[0] === currency ? pairCurrencies[1] : pairCurrencies[0];
+      if (other && words.has(other)) score += 30;
+      if (currency !== 'USD' && other === 'USD') score += 12;
+      if (pairCurrencies[0] === currency) score += 2;
+    }
+
+    // Prefer the user's active chart symbol when it covers the same currency
+    if (preferredUpper && (instUpper === preferredUpper || instBase === preferredBase)) {
+      score += 18;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestSymbol = inst.symbol;
+    }
+  }
+
+  return bestSymbol;
+}
+
+function resolveRuntimeContext(
+  runtime?: NewsMarketChartFetchRuntime,
+): (FetchNewsEndpointContext & { accessToken?: string }) | null {
+  if (runtime?.apiRootBaseUrl) {
+    const apiRootBaseUrl = resolveNewsApiRootBaseUrl(runtime.apiRootBaseUrl);
+    return apiRootBaseUrl
+      ? {
+          apiRootBaseUrl,
+          brokerId: runtime.brokerId,
+          accessToken: runtime.accessToken,
+        }
+      : null;
+  }
+
+  const baseCtx = resolveActiveNewsEndpointContext();
+  if (!baseCtx) return null;
+  const active = captureActiveBrokerSession();
+  return {
+    ...baseCtx,
+    accessToken: active?.credentials?.accessToken || undefined,
+  };
+}
+
+function buildRequestHeaders(
+  ctx: FetchNewsEndpointContext & { accessToken?: string },
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (ctx.brokerId) {
+    headers['X-Broker-ID'] = ctx.brokerId;
+  }
+  if (ctx.accessToken) {
+    headers.Authorization = `Bearer ${ctx.accessToken}`;
+  }
+  return headers;
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal | undefined,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<unknown | null> {
+  if (signal?.aborted) return null;
+
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal) {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      headers,
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch (error) {
+    if (signal?.aborted || isNewsAbortError(error)) return null;
+    return null;
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
+function trimCandleCacheIfNeeded(): void {
+  if (candleSeriesCache.size <= MAX_CACHED_CANDLE_SERIES) return;
+  const excess = candleSeriesCache.size - MAX_CACHED_CANDLE_SERIES;
+  let removed = 0;
+  for (const key of candleSeriesCache.keys()) {
+    candleSeriesCache.delete(key);
+    removed += 1;
+    if (removed >= excess) break;
+  }
+}
+
+/**
+ * Fetches & caches the active broker's live `/api/v2/instruments` catalog.
+ */
+export async function fetchNewsBrokerInstruments(
+  signal?: AbortSignal,
+  runtime?: NewsMarketChartFetchRuntime,
+): Promise<NewsBrokerInstrument[]> {
+  const ctx = resolveRuntimeContext(runtime);
+  if (!ctx) return [];
+
+  const cacheKey = `${ctx.apiRootBaseUrl}|${ctx.brokerId ?? ''}`;
+  const cached = instrumentCatalogCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < INSTRUMENT_CATALOG_TTL_MS) {
+    return cached.value;
+  }
+
+  const inFlight = instrumentCatalogInFlight.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const fetchImpl = runtime?.fetchImpl ?? fetch;
+  const timeoutMs = runtime?.timeoutMs ?? NEWS_CHART_REQUEST_TIMEOUT_MS;
+  const headers = buildRequestHeaders(ctx);
+
+  const task = (async () => {
+    const payload = await fetchJsonWithTimeout(
+      `${ctx.apiRootBaseUrl}/api/v2/instruments`,
+      headers,
+      signal,
+      fetchImpl,
+      timeoutMs,
+    );
+    const normalized = normalizeNewsBrokerInstruments(payload);
+    if (normalized.length > 0) {
+      instrumentCatalogCache.set(cacheKey, {
+        value: normalized,
+        fetchedAt: Date.now(),
+      });
+    }
+    return normalized;
+  })();
+
+  instrumentCatalogInFlight.set(cacheKey, task);
+  void task.finally(() => {
+    if (instrumentCatalogInFlight.get(cacheKey) === task) {
+      instrumentCatalogInFlight.delete(cacheKey);
+    }
+  });
+
+  return task;
+}
+
+/**
+ * Reads a non-expired cached live candle series synchronously when available.
+ */
+export function getCachedNewsChartSeries(
+  symbol: string,
+  runtime?: NewsMarketChartFetchRuntime,
+): NewsChartSeries | null | undefined {
+  const ctx = resolveRuntimeContext(runtime);
+  if (!ctx || !symbol) return undefined;
+  const cacheKey = `${ctx.apiRootBaseUrl}|${ctx.brokerId ?? ''}|${symbol.toUpperCase()}`;
+  const cached = candleSeriesCache.get(cacheKey);
+  if (!cached) return undefined;
+  if (Date.now() - cached.fetchedAt >= CANDLE_SERIES_TTL_MS) {
+    candleSeriesCache.delete(cacheKey);
+    return undefined;
+  }
+  return cached.value;
+}
+
+/**
+ * Fetches real historical H1 OHLCV candles for a live broker symbol from
+ * `/api/v2/candles/{symbol}` (falling back to `/api/v1/candles` when v2 is empty).
+ */
+export async function fetchNewsSymbolCandles(
+  symbol: string,
+  signal?: AbortSignal,
+  runtime?: NewsMarketChartFetchRuntime,
+): Promise<NewsChartSeries | null> {
+  if (!symbol) return null;
+  const ctx = resolveRuntimeContext(runtime);
+  if (!ctx) return null;
+
+  const cacheKey = `${ctx.apiRootBaseUrl}|${ctx.brokerId ?? ''}|${symbol.toUpperCase()}`;
+  const cached = candleSeriesCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < CANDLE_SERIES_TTL_MS) {
+    return cached.value;
+  }
+
+  const inFlight = candleSeriesInFlight.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const fetchImpl = runtime?.fetchImpl ?? fetch;
+  const timeoutMs = runtime?.timeoutMs ?? NEWS_CHART_REQUEST_TIMEOUT_MS;
+  const headers = buildRequestHeaders(ctx);
+  const encoded = encodeURIComponent(symbol);
+
+  const task = (async () => {
+    const v2Payload = await fetchJsonWithTimeout(
+      `${ctx.apiRootBaseUrl}/api/v2/candles/${encoded}?timeframe=H1&limit=${NEWS_CHART_CANDLE_LIMIT}`,
+      headers,
+      signal,
+      fetchImpl,
+      timeoutMs,
+    );
+    let candles = normalizeNewsChartCandles(v2Payload, NEWS_CHART_CANDLE_LIMIT);
+
+    if (candles.length < 2 && !signal?.aborted) {
+      const v1Payload = await fetchJsonWithTimeout(
+        `${ctx.apiRootBaseUrl}/api/v1/candles?symbol=${encoded}&tf=1h&limit=${NEWS_CHART_CANDLE_LIMIT}`,
+        headers,
+        signal,
+        fetchImpl,
+        timeoutMs,
+      );
+      const v1Candles = normalizeNewsChartCandles(v1Payload, NEWS_CHART_CANDLE_LIMIT);
+      if (v1Candles.length > candles.length) {
+        candles = v1Candles;
+      }
+    }
+
+    const series = buildNewsChartSeries(symbol, candles);
+    if (!signal?.aborted) {
+      candleSeriesCache.set(cacheKey, {
+        value: series,
+        fetchedAt: Date.now(),
+      });
+      trimCandleCacheIfNeeded();
+    }
+    return series;
+  })();
+
+  candleSeriesInFlight.set(cacheKey, task);
+  void task.finally(() => {
+    if (candleSeriesInFlight.get(cacheKey) === task) {
+      candleSeriesInFlight.delete(cacheKey);
+    }
+  });
+
+  return task;
+}
+
+/** Clears in-memory news chart caches (used in unit tests). */
+export function clearNewsMarketChartCaches(): void {
+  instrumentCatalogCache.clear();
+  instrumentCatalogInFlight.clear();
+  candleSeriesCache.clear();
+  candleSeriesInFlight.clear();
+}

@@ -160,6 +160,12 @@ import {
   getChartSeriesUpdateMode,
 } from './liveChartSync';
 import { buildChartOverlayPayload } from './chartOverlays';
+import {
+  isOverlappingTradeHistoryArrow,
+  isOverlappingTradeHistorySegment,
+  type RenderedTradeHistoryArrowPoint,
+  type RenderedTradeHistorySegmentBounds,
+} from './chartOverlays/tradeHistory';
 import { resolveChartDisplayDecimals } from './chartPricePrecision';
 import {
   resolveAreaChartColor,
@@ -2361,12 +2367,24 @@ export function ChartScreen() {
                   const dashPx = Math.max(2, Math.round(4 * hpr));
                   const gapPx = Math.max(2, Math.round(4 * hpr));
                   ctx.setLineDash([dashPx, gapPx]);
-                  for (const segment of drawSegments) {
+                  const drawnSegments: RenderedTradeHistorySegmentBounds[] = [];
+                  for (let i = drawSegments.length - 1; i >= 0; i -= 1) {
+                    const segment = drawSegments[i];
                     const fromX = timeScale.timeToCoordinate(segment.fromTime as any);
                     const toX = timeScale.timeToCoordinate(segment.toTime as any);
                     const fromY = seriesApi.priceToCoordinate(segment.fromPrice);
                     const toY = seriesApi.priceToCoordinate(segment.toPrice);
                     if (fromX == null || toX == null || fromY == null || toY == null) continue;
+                    const color = segment.color || '#2962FF';
+                    const bounds: RenderedTradeHistorySegmentBounds = {
+                      fromX,
+                      fromY,
+                      toX,
+                      toY,
+                      color,
+                    };
+                    if (isOverlappingTradeHistorySegment(bounds, drawnSegments)) continue;
+                    drawnSegments.push(bounds);
                     const lw = Math.max(0.4, Math.min(4, Number(segment.lineWidth) || 0.55));
                     const x1 = fromX * hpr;
                     const y1 = fromY * vpr;
@@ -2374,7 +2392,7 @@ export function ChartScreen() {
                     const y2 = toY * vpr;
 
                     ctx.beginPath();
-                    ctx.strokeStyle = segment.color || '#2962FF';
+                    ctx.strokeStyle = color;
                     ctx.globalAlpha = 0.9;
                     ctx.lineWidth = Math.max(0.85, lw * vpr);
                     ctx.lineCap = 'butt';
@@ -2384,12 +2402,22 @@ export function ChartScreen() {
                   }
 
                   ctx.setLineDash([]);
-                  for (const marker of drawArrows) {
+                  const drawnArrows: RenderedTradeHistoryArrowPoint[] = [];
+                  for (let m = drawArrows.length - 1; m >= 0; m -= 1) {
+                    const marker = drawArrows[m];
                     const arrowX = timeScale.timeToCoordinate(marker.time as any);
                     const arrowY = seriesApi.priceToCoordinate(marker.price);
                     if (arrowX == null || arrowY == null) continue;
                     const dir = marker.shape === 'arrowUp' ? 1 : -1;
                     const color = marker.color || '#2962FF';
+                    const arrowPoint: RenderedTradeHistoryArrowPoint = {
+                      x: arrowX,
+                      y: arrowY,
+                      shape: marker.shape || 'arrowUp',
+                      color,
+                    };
+                    if (isOverlappingTradeHistoryArrow(arrowPoint, drawnArrows)) continue;
+                    drawnArrows.push(arrowPoint);
                     const tipX = Math.round(arrowX * hpr);
                     const tipY = Math.round(arrowY * vpr);
                     const headY = tipY + dir * Math.round(h * 0.54 * vpr);

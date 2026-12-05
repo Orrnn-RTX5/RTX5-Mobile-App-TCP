@@ -179,8 +179,8 @@ export const TradeSummaryDetailsHeader = React.memo(({
   bulkDisabled?: boolean;
   scrollSummary?: boolean;
   iosStickyHeroSpacerHeight?: number;
-  activeSection?: 'positions' | 'pending' | 'exposure';
-  onSelectSection?: (section: 'positions' | 'pending' | 'exposure') => void;
+  activeSection?: 'positions' | 'pending';
+  onSelectSection?: (section: 'positions' | 'pending') => void;
   pendingOrdersCount?: number;
 
   /** iPhone look: plain account rows and a "Positions" band instead of the cards. */
@@ -203,9 +203,8 @@ export const TradeSummaryDetailsHeader = React.memo(({
 
   const isPositionsSection = activeSection === 'positions';
   const isPendingSection = activeSection === 'pending';
-  const isExposureSection = activeSection === 'exposure';
   const bulkDisabled =
-    bulkDisabledProp ?? (isExposureSection ? true : isPendingSection ? pendingOrdersCount === 0 : positions.length === 0);
+    bulkDisabledProp ?? (isPendingSection ? pendingOrdersCount === 0 : positions.length === 0);
   // When flat (no open positions), the Floating P/L toggle header is hidden, so
   // always keep the settled Balance/Equity/Free Margin card visible as a standalone card.
   const showSummaryDetails = !hasOpenPositions || detailsVisible;
@@ -350,23 +349,6 @@ export const TradeSummaryDetailsHeader = React.memo(({
                   {pendingOrdersCount}
                 </Text>
               </View>
-            </FastPressable>
-
-            <FastPressable
-              latencyLabel="trade.section.exposure"
-              accessibilityRole="tab"
-              accessibilityLabel={t('Exposure')}
-              accessibilityState={{ selected: isExposureSection }}
-              onPress={() => onSelectSection('exposure')}
-              unstable_pressDelay={0}
-              style={[s.sectionTab, isExposureSection && s.sectionTabActive]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[s.sectionTabText, { color: isExposureSection ? T.text : T.textMuted }]}
-              >
-                {t('Exposure')}
-              </Text>
             </FastPressable>
           </View>
 

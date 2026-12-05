@@ -88,10 +88,21 @@ test('Android chart top-left symbol dropdown header avoids adjustsFontSizeToFit 
   assert.match(auxHeaderCode, /symbolText:\s*\{[\s\S]*flexShrink:\s*0[\s\S]*maxWidth:\s*\d+/);
   assert.match(auxHeaderCode, /fullNameText:\s*\{[\s\S]*flexShrink:\s*0[\s\S]*maxWidth:\s*\d+/);
 
-  // OHLC row under the symbol dropdown shows only O/H/L/C (never a V: volume readout line below OHLC).
+  // OHLC row under the symbol dropdown shows only O/H/L/C (never a V: volume readout line below OHLC)
+  // and keeps all 4 values (including C: close) on a single non-wrapping line.
   const ohlcRowStart = chartNative.indexOf('const ChartLiveOhlcRow =');
   const ohlcRowEnd = chartNative.indexOf('type ChartManualPriceScaleSnapshot', ohlcRowStart);
   assert.ok(ohlcRowStart > 0 && ohlcRowEnd > ohlcRowStart, 'ChartLiveOhlcRow must exist');
   const ohlcRowBlock = stripComments(chartNative.slice(ohlcRowStart, ohlcRowEnd));
   assert.doesNotMatch(ohlcRowBlock, /label:\s*'V'/, 'ChartLiveOhlcRow must not render V: volume below OHLC');
+  assert.doesNotMatch(ohlcRowBlock, /\badjustsFontSizeToFit\b/, 'ChartLiveOhlcRow must not use adjustsFontSizeToFit inside auto-width overlay');
+  assert.match(ohlcRowBlock, /numberOfLines=\{1\}\s*maxFontSizeMultiplier=\{1\.05\}/);
+
+  const symbolOhlcRowBlock = extractStyleBlock(chartStyles, 'symbolOhlcRow');
+  assert.match(symbolOhlcRowBlock, /flexWrap:\s*'nowrap'/);
+  assert.doesNotMatch(symbolOhlcRowBlock, /flexWrap:\s*'wrap'/);
+
+  const auxOhlcRowBlock = extractStyleBlock(auxHeaderCode, 'ohlcRow');
+  assert.match(auxOhlcRowBlock, /flexWrap:\s*'nowrap'/);
+  assert.doesNotMatch(auxOhlcRowBlock, /flexWrap:\s*'wrap'/);
 });

@@ -93,6 +93,7 @@ function mount(t: TestContext) {
   };
 
   const positions = loadModule('src/query/positions.ts', (name) => {
+    if (name === 'react') return { useCallback: (callback: unknown) => callback };
     if (name === '@tanstack/react-query') return reactQuery;
     if (name === '../api/positions') {
       return {

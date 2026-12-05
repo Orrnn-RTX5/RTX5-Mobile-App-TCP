@@ -20,7 +20,7 @@
 
 // Imports: React and React Native building blocks, app stores and queries (preferences, quotes,
 // instrument details, market status), and chart helpers shared with the main chart.
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Ionicons } from '@expo/vector-icons';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   StyleSheet,
@@ -666,8 +666,8 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
             onLatestCandleChange={handleLatestHeaderCandleChange}
           />
 
-        // Screen not focused: show only an empty box in the chart color. The WebView is removed so
-        // it uses no memory or battery in the background.
+          // Screen not focused: show only an empty box in the chart color. The WebView is removed so
+          // it uses no memory or battery in the background.
         ) : (
           <View
             style={[styles.hiddenSurface, { backgroundColor: resolvedChartColors.background }]}
@@ -726,7 +726,7 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
           {renderTradeRow(tradeRowRenderContext)}
         </View>
 
-      // Otherwise draw the built-in trade row: SELL button, lot box, BUY button.
+        // Otherwise draw the built-in trade row: SELL button, lot box, BUY button.
       ) : <View
         style={[
           styles.tradeRow,

@@ -11,17 +11,25 @@ import {
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+} from '../../../ui/theme/typography';
+import {
   getNewsCategoryTone,
-  getNewsSourceTone,
   type NewsPalette,
 } from '../newsTheme';
+import type { NewsChartSeries } from '../newsMarketChart';
 import type { NewsItem } from '../types';
 import {
   capitalizeNewsLabel,
   estimateNewsReadMinutes,
   formatNewsTime,
   formatRelativeNewsTime,
-  getNewsSourceMonogram,
+  resolveNewsSourceLabel,
 } from '../useNewsFeed';
 import { NewsEditorialArtwork } from './NewsEditorialArtwork';
 
@@ -32,10 +40,11 @@ export interface NewsArticleReaderProps {
   palette: NewsPalette;
   mode: 'docked' | 'modal';
   bottomInset?: number;
+  chartSeries?: NewsChartSeries | null;
   onClose: () => void;
 }
 
-const FONT_SIZE_STEPS = [15, 17, 19.5] as const;
+const FONT_SIZE_STEPS = [FONT_SIZE.lg, FONT_SIZE.titleSm, FONT_SIZE.heading] as const;
 
 /**
  * Google News–inspired distraction-free plain-text in-app article reader.
@@ -53,6 +62,7 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
     palette,
     mode,
     bottomInset = 0,
+    chartSeries = null,
     onClose,
   }) {
     const [fontStepIdx, setFontStepIdx] = useState(1);
@@ -67,9 +77,7 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
     const bodyLineHeight = Math.round(bodyFontSize * 1.68);
     const categoryLabel = capitalizeNewsLabel(item.category);
     const categoryTone = getNewsCategoryTone(item.category, palette.isDark);
-    const sourceLabel = item.source || 'Market Wire';
-    const sourceMonogram = getNewsSourceMonogram(sourceLabel);
-    const sourceTone = getNewsSourceTone(sourceLabel, palette.isDark);
+    const sourceLabel = resolveNewsSourceLabel(item.source, item.url);
     const exactTime = formatNewsTime(item.publishedAt);
     const relativeTime = formatRelativeNewsTime(item.publishedAt);
     const readMinutes = estimateNewsReadMinutes(body || title);
@@ -96,24 +104,18 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
           </View>
         ) : null}
 
-        {/* Google News Clean Top Reader Bar */}
+        {/* Clean Top Reader Bar (no monogram badge) */}
         <View style={[styles.topChromeBar, { borderBottomColor: palette.borderDivider }]}>
           <View style={styles.publisherRow}>
-            <View
-              accessible={false}
-              style={[styles.publisherAvatar, { backgroundColor: sourceTone.bg }]}
-            >
-              <Text style={[styles.publisherAvatarText, { color: sourceTone.fg }]}>
-                {sourceMonogram}
-              </Text>
-            </View>
             <View style={styles.publisherTextCol}>
-              <Text
-                numberOfLines={1}
-                style={[styles.publisherName, { color: palette.textHeadline }]}
-              >
-                {sourceLabel}
-              </Text>
+              {sourceLabel ? (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.publisherName, { color: palette.textHeadline }]}
+                >
+                  {sourceLabel}
+                </Text>
+              ) : null}
               <Text
                 numberOfLines={1}
                 style={[styles.publisherSub, { color: palette.textMuted }]}
@@ -166,9 +168,8 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
         >
           <NewsEditorialArtwork
             itemId={item.id}
-            category={item.category}
-            currency={item.currency}
-            source={sourceLabel}
+            series={chartSeries}
+            categoryLabel={categoryLabel}
             isImportant={item.priority >= 1}
             isDark={palette.isDark}
             variant="reader"
@@ -266,7 +267,9 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
               color={palette.accentBrand}
             />
             <Text style={[styles.wireFooterText, { color: palette.textMuted }]}>
-              In-app verified plain-text briefing · {sourceLabel}
+              {sourceLabel
+                ? `In-app plain-text briefing · ${sourceLabel}`
+                : 'In-app plain-text briefing'}
             </Text>
           </View>
         </ScrollView>
@@ -346,33 +349,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     minWidth: 0,
-    gap: 10,
-  },
-  publisherAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  publisherAvatarText: {
-    fontSize: 11.5,
-    fontWeight: '800',
-    letterSpacing: 0.25,
   },
   publisherTextCol: {
     flex: 1,
     minWidth: 0,
-    gap: 1,
+    gap: 2,
   },
   publisherName: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    ...TEXT_METRICS,
   },
   publisherSub: {
-    fontSize: 11.5,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
   },
   topChromeActions: {
     flexDirection: 'row',
@@ -388,8 +382,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   textSizeBtnLabel: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    ...TEXT_METRICS,
   },
   closeBtn: {
     width: 34,
@@ -422,20 +418,25 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   badgePillText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    ...TEXT_METRICS,
   },
   currencyPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.3,
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.caps,
+    ...TEXT_METRICS,
   },
   titleText: {
-    fontSize: 22,
-    fontWeight: '700',
-    lineHeight: 29,
-    letterSpacing: -0.4,
+    fontSize: FONT_SIZE.heading,
+    lineHeight: LINE_HEIGHT.heading,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.heading,
     marginBottom: 10,
+    ...TEXT_METRICS,
   },
   timestampBar: {
     paddingBottom: 14,
@@ -447,17 +448,22 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   metaText: {
-    fontSize: 12.5,
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
   },
   bodyText: {
-    fontWeight: '400',
+    fontWeight: FONT_WEIGHT.regular,
     letterSpacing: 0.05,
+    ...TEXT_METRICS,
   },
   emptyBodyText: {
-    fontSize: 15,
+    fontSize: FONT_SIZE.base,
+    lineHeight: LINE_HEIGHT.base,
     fontStyle: 'italic',
-    lineHeight: 22,
+    ...TEXT_METRICS,
   },
   wireFooterRow: {
     flexDirection: 'row',
@@ -468,8 +474,10 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   wireFooterText: {
-    fontSize: 12,
-    fontWeight: '400',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
     flex: 1,
+    ...TEXT_METRICS,
   },
 });

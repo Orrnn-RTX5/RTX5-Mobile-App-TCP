@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -106,20 +106,22 @@ export const ReplayExitConfirmModal: React.FC = () => {
   );
 };
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   modalRoot: {
     flex: 1,
     justifyContent: 'center',
-    padding: 20,
+    padding: IS_IOS ? 24 : 20,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
   },
   card: {
-    borderRadius: 12,
+    borderRadius: IS_IOS ? 16 : 12,
     borderWidth: 1,
-    padding: 14,
-    gap: 10,
+    padding: IS_IOS ? 18 : 14,
+    gap: IS_IOS ? 12 : 10,
     zIndex: 2,
   },
   title: {
@@ -138,13 +140,13 @@ const styles = StyleSheet.create({
   checkboxRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    minHeight: 34,
+    gap: IS_IOS ? 10 : 8,
+    minHeight: IS_IOS ? 38 : 34,
   },
   checkboxBox: {
     width: 20,
     height: 20,
-    borderRadius: 5,
+    borderRadius: IS_IOS ? 6 : 5,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
@@ -156,13 +158,13 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 2,
+    gap: IS_IOS ? 10 : 8,
+    marginTop: IS_IOS ? 4 : 2,
   },
   btn: {
     flex: 1,
-    height: 38,
-    borderRadius: 8,
+    height: IS_IOS ? 42 : 38,
+    borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },

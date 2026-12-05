@@ -5,6 +5,8 @@ package main
 import "C"
 import (
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 func resolveIosDataDir(cDataDir *C.char) string {
@@ -24,11 +26,13 @@ func resolveIosDataDir(cDataDir *C.char) string {
 
 //export Rtx5StartMobileBridge
 func Rtx5StartMobileBridge(cDataDir *C.char) {
+	signal.Ignore(syscall.SIGPIPE)
 	startMobileBridge(resolveIosDataDir(cDataDir))
 }
 
 //export Rtx5EnsureMobileBridgeActive
 func Rtx5EnsureMobileBridgeActive(cDataDir *C.char) C.int {
+	signal.Ignore(syscall.SIGPIPE)
 	if ensureMobileBridgeActive(resolveIosDataDir(cDataDir)) {
 		return 1
 	}

@@ -14,6 +14,7 @@
 
 import { create } from 'zustand';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
+import { useUIState } from '../../state/uiState';
 import {
   getReplayBaseTimeframe,
   getReplayUnsupportedReason,
@@ -626,6 +627,7 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
 
       // NON-NEGOTIABLE: engage Tier-1 live-order kill-switch SYNCHRONOUSLY before any UI mounts.
       registerReplayLiveTradingBlock(options.panelId);
+      useUIState.getState().setChartBarReplayActive(true);
 
       // Tear down any previous replay panel cleanly if switching panels.
       const prevPanel = get().activePanelId;
@@ -923,6 +925,7 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
       if (panelId) {
         unregisterReplayLiveTradingBlock(panelId);
       }
+      useUIState.getState().setChartBarReplayActive(false);
 
       set((prev) => ({
         activePanelId: null,
@@ -958,6 +961,7 @@ export const useReplayStore = create<ReplayStoreState>((set, get) => {
     teardownForSessionChange: () => {
       const state = get();
       if (!state.activePanelId && state.status === 'idle') {
+        useUIState.getState().setChartBarReplayActive(false);
         return;
       }
       get().exitReplay({

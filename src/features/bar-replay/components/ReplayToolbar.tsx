@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -125,6 +126,7 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
 }) => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const insets = useSafeAreaInsets();
 
   const activePanelId = useReplayStore((s) => s.activePanelId);
   const status = useReplayStore((s) => s.status);
@@ -509,7 +511,11 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
           <View
             style={[
               styles.sheetCard,
-              { backgroundColor: sheetBg, borderColor: borderCol },
+              {
+                backgroundColor: sheetBg,
+                borderColor: borderCol,
+                paddingBottom: IS_IOS ? Math.max(24, insets.bottom + 12) : 18,
+              },
             ]}
           >
             <View style={styles.sheetHandleWrap}>
@@ -810,23 +816,25 @@ export const ReplayToolbar: React.FC<ReplayToolbarProps> = React.memo(({
   );
 });
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   toolbarContainer: {
     borderTopWidth: 1,
-    minHeight: 42,
+    minHeight: IS_IOS ? 48 : 42,
     justifyContent: 'center',
   },
   toolbarScrollContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    gap: 5,
+    paddingHorizontal: IS_IOS ? 12 : 6,
+    paddingVertical: IS_IOS ? 6 : 4,
+    gap: IS_IOS ? 8 : 5,
   },
   splitGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 7,
+    borderRadius: IS_IOS ? 9 : 7,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     height: 34,
@@ -834,12 +842,12 @@ const styles = StyleSheet.create({
   splitMainBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
+    gap: IS_IOS ? 5 : 4,
+    paddingHorizontal: IS_IOS ? 10 : 8,
     height: 34,
   },
   splitChevronBtn: {
-    width: 24,
+    width: IS_IOS ? 26 : 24,
     height: 34,
     borderLeftWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -850,22 +858,22 @@ const styles = StyleSheet.create({
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 7,
+    borderRadius: IS_IOS ? 9 : 7,
   },
   playBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: IS_IOS ? 36 : 34,
+    height: IS_IOS ? 36 : 34,
+    borderRadius: IS_IOS ? 18 : 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: IS_IOS ? 4 : 3,
     height: 34,
-    paddingHorizontal: 8,
-    borderRadius: 7,
+    paddingHorizontal: IS_IOS ? 10 : 8,
+    borderRadius: IS_IOS ? 9 : 7,
     borderWidth: StyleSheet.hairlineWidth,
   },
   pillLabel: {
@@ -874,9 +882,9 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   cursorBadge: {
-    height: 28,
-    paddingHorizontal: 7,
-    borderRadius: 6,
+    height: IS_IOS ? 30 : 28,
+    paddingHorizontal: IS_IOS ? 9 : 7,
+    borderRadius: IS_IOS ? 8 : 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -890,15 +898,15 @@ const styles = StyleSheet.create({
   },
   collapsedWrap: {
     alignItems: 'center',
-    paddingVertical: 3,
+    paddingVertical: IS_IOS ? 6 : 3,
   },
   collapsedPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    height: 30,
-    paddingHorizontal: 12,
-    borderRadius: 15,
+    gap: 6,
+    height: IS_IOS ? 34 : 30,
+    paddingHorizontal: IS_IOS ? 14 : 12,
+    borderRadius: IS_IOS ? 17 : 15,
     borderWidth: 1,
     elevation: 3,
   },
@@ -915,8 +923,8 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
   },
   sheetCard: {
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: IS_IOS ? 20 : 16,
+    borderTopRightRadius: IS_IOS ? 20 : 16,
     borderTopWidth: 1,
     paddingBottom: 18,
     maxHeight: '72%',
@@ -925,8 +933,8 @@ const styles = StyleSheet.create({
   },
   sheetHandleWrap: {
     alignItems: 'center',
-    paddingTop: 6,
-    paddingBottom: 4,
+    paddingTop: IS_IOS ? 10 : 6,
+    paddingBottom: IS_IOS ? 6 : 4,
   },
   sheetHandle: {
     width: 36,
@@ -937,9 +945,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 4,
-    paddingBottom: 10,
+    paddingHorizontal: IS_IOS ? 16 : 14,
+    paddingTop: IS_IOS ? 6 : 4,
+    paddingBottom: IS_IOS ? 12 : 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   sheetHeaderTitleGroup: {
@@ -958,26 +966,26 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   sheetCloseBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: IS_IOS ? 30 : 28,
+    height: IS_IOS ? 30 : 28,
+    borderRadius: IS_IOS ? 15 : 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   optionList: {
-    paddingTop: 2,
+    paddingTop: IS_IOS ? 4 : 2,
   },
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 10,
+    paddingHorizontal: IS_IOS ? 16 : 14,
+    paddingVertical: IS_IOS ? 12 : 10,
+    gap: IS_IOS ? 12 : 10,
   },
   optionIconBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+    width: IS_IOS ? 34 : 30,
+    height: IS_IOS ? 34 : 30,
+    borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -985,17 +993,17 @@ const styles = StyleSheet.create({
   optionTextCol: {
     flex: 1,
     minWidth: 0,
-    gap: 1,
+    gap: IS_IOS ? 2 : 1,
   },
   speedStepGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: IS_IOS ? 8 : 6,
   },
   speedStepBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 7,
+    width: IS_IOS ? 30 : 28,
+    height: IS_IOS ? 30 : 28,
+    borderRadius: IS_IOS ? 8 : 7,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1003,18 +1011,18 @@ const styles = StyleSheet.create({
   speedGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    gap: 6,
+    paddingHorizontal: IS_IOS ? 16 : 12,
+    paddingTop: IS_IOS ? 12 : 10,
+    gap: IS_IOS ? 8 : 6,
   },
   speedCell: {
-    width: '31.6%',
-    minHeight: 44,
-    borderRadius: 8,
+    width: IS_IOS ? '31.2%' : '31.6%',
+    minHeight: IS_IOS ? 48 : 44,
+    borderRadius: IS_IOS ? 10 : 8,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
+    paddingVertical: IS_IOS ? 8 : 6,
     paddingHorizontal: 4,
   },
   speedCellMain: {
@@ -1029,14 +1037,14 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   sheetListMax: {
-    maxHeight: 280,
+    maxHeight: IS_IOS ? 300 : 280,
   },
   intervalRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 42,
-    paddingHorizontal: 14,
+    minHeight: IS_IOS ? 46 : 42,
+    paddingHorizontal: IS_IOS ? 16 : 14,
   },
   sheetRowText: {
     fontSize: FONT_SIZE.base,
@@ -1054,12 +1062,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginHorizontal: 12,
-    marginTop: 10,
-    marginBottom: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
+    marginHorizontal: IS_IOS ? 16 : 12,
+    marginTop: IS_IOS ? 12 : 10,
+    marginBottom: IS_IOS ? 6 : 4,
+    paddingHorizontal: IS_IOS ? 14 : 12,
+    paddingVertical: IS_IOS ? 10 : 8,
+    borderRadius: IS_IOS ? 10 : 8,
     borderWidth: StyleSheet.hairlineWidth,
     gap: 10,
   },

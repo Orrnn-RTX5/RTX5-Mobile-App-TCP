@@ -37,10 +37,27 @@ export {
   type NewsPalette,
 } from './newsTheme';
 export {
+  buildNewsChartSeries,
+  fetchNewsBrokerInstruments,
+  fetchNewsSymbolCandles,
+  normalizeNewsBrokerInstruments,
+  normalizeNewsChartCandles,
+  resolveNewsArticleSymbol,
+  type NewsBrokerInstrument,
+  type NewsChartCandle,
+  type NewsChartSeries,
+} from './newsMarketChart';
+export {
+  useNewsMarketCharts,
+  type UseNewsMarketChartsOptions,
+  type UseNewsMarketChartsResult,
+} from './useNewsMarketCharts';
+export {
   CATEGORY_FILTERS,
   NEWS_VIEW_TABS,
   type CategoryFilter,
   type FormatNewsTextOptions,
+  type NewsCategoryOption,
   type NewsErrorKind,
   type NewsItem,
   type NewsQuery,
@@ -50,6 +67,7 @@ export {
 export {
   capitalizeNewsLabel,
   computeNewsSummaryCounts,
+  deriveNewsCategoryFilters,
   filterNewsByScopeAndCategory,
   filterNewsByView,
   formatNewsTime,
@@ -60,6 +78,7 @@ export {
   NEWS_LOADING_MESSAGE,
   NEWS_UNAVAILABLE_MESSAGE,
   resolveNewsBannerMessage,
+  resolveNewsSourceLabel,
   resolveNewsStateMessage,
   sortNewsNewestFirst,
   toggleNewsViewFilter,

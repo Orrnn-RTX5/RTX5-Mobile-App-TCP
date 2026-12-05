@@ -32,7 +32,13 @@ import {
   getExpectedNextCandleTime,
 } from '../../../domain/candles/core/timeframeUtils';
 import type { ChartOverlayCandle } from './types';
-import { buildChartTradeHistoryOverlay } from './tradeHistory';
+import {
+  buildChartTradeHistoryOverlay,
+  isOverlappingTradeHistoryArrow,
+  isOverlappingTradeHistorySegment,
+  type RenderedTradeHistoryArrowPoint,
+  type RenderedTradeHistorySegmentBounds,
+} from './tradeHistory';
 
 // A base time in seconds (a whole minute), plus fixed buy and sell colors.
 const BASE = 1_800_000_000;
@@ -986,4 +992,147 @@ test('freshly closed trade on the live tail stays visible before next candle ope
   assert.equal(afterV3DealsArrive.markers.length, 2);
   assert.equal(afterV3DealsArrive.tradeHistorySegments.length, 1);
   assert.equal(afterV3DealsArrive.tradeHistorySegments[0]?.toPrice, 1.1042);
+});
+
+test('50 bulk BTCUSD trades opened at 45000 and closed at 46000 collapse into one clean connector line', () => {
+  const bulkDeals: Deal[] = [];
+  for (let i = 0; i < 50; i += 1) {
+    const ticketBase = 5000 + i * 2;
+    const positionTicket = 9000 + i;
+    bulkDeals.push(
+      deal({
+        ticket: ticketBase,
+        position_ticket: positionTicket,
+        symbol: 'BTCUSD',
+        action: 'deal_buy',
+        entry: 'entry_in',
+        price: 45000,
+        time: BASE + 5,
+      }),
+      deal({
+        ticket: ticketBase + 1,
+        position_ticket: positionTicket,
+        symbol: 'BTCUSD',
+        action: 'deal_sell',
+        entry: 'entry_out',
+        price: 46000,
+        time: BASE + 125,
+      }),
+    );
+  }
+
+  const fromDeals = build({
+    chartSymbol: 'BTCUSD',
+    deals: bulkDeals,
+  });
+
+  assert.equal(fromDeals.tradeHistorySegments.length, 1);
+  assert.equal(fromDeals.tradeHistorySegments[0]?.fromPrice, 45000);
+  assert.equal(fromDeals.tradeHistorySegments[0]?.toPrice, 46000);
+  assert.equal(fromDeals.tradeHistorySegments[0]?.color, BUY_COLOR);
+
+  // Same guarantee when closed positions provide the history rows directly
+  const bulkClosed = Array.from({ length: 50 }, (_, i) =>
+    closedPosition({
+      ticket: 9500 + i,
+      symbol: 'BTCUSD',
+      side: 'buy',
+      price_open: 45000,
+      price_close: 46000,
+      time_create: BASE + 5,
+      time_close: BASE + 125,
+    }),
+  );
+
+  const fromClosed = build({
+    chartSymbol: 'BTCUSD',
+    closedPositions: bulkClosed,
+  });
+  assert.equal(fromClosed.tradeHistorySegments.length, 1);
+  assert.equal(fromClosed.tradeHistorySegments[0]?.fromPrice, 45000);
+  assert.equal(fromClosed.tradeHistorySegments[0]?.toPrice, 46000);
+
+  // Opposite-side trades at the same candles/prices remain distinct
+  const mixedSides = build({
+    chartSymbol: 'BTCUSD',
+    closedPositions: [
+      closedPosition({
+        ticket: 9901,
+        symbol: 'BTCUSD',
+        side: 'buy',
+        price_open: 45000,
+        price_close: 46000,
+        time_create: BASE + 5,
+        time_close: BASE + 125,
+      }),
+      closedPosition({
+        ticket: 9902,
+        symbol: 'BTCUSD',
+        side: 'sell',
+        price_open: 45000,
+        price_close: 46000,
+        time_create: BASE + 5,
+        time_close: BASE + 125,
+      }),
+    ],
+  });
+  assert.equal(mixedSides.tradeHistorySegments.length, 2);
+});
+
+test('screen-space overlap deduplication collapses stacked near-identical connectors and arrows while keeping distinct trades visible', () => {
+  // 50 rapid-fire trades with slight tick slippage (all projecting within 4px on screen)
+  const acceptedSegments: RenderedTradeHistorySegmentBounds[] = [];
+  for (let i = 0; i < 50; i += 1) {
+    const candidate: RenderedTradeHistorySegmentBounds = {
+      fromX: 120 + (i % 3),
+      fromY: 300 + (i % 5),
+      toX: 280 + (i % 2),
+      toY: 140 + (i % 4),
+      color: BUY_COLOR,
+    };
+    if (!isOverlappingTradeHistorySegment(candidate, acceptedSegments)) {
+      acceptedSegments.push(candidate);
+    }
+  }
+  assert.equal(acceptedSegments.length, 1);
+
+  // A clearly distinct price target (> 8px away) or opposite side renders its own line
+  const distinctTarget: RenderedTradeHistorySegmentBounds = {
+    fromX: 120,
+    fromY: 300,
+    toX: 280,
+    toY: 100,
+    color: BUY_COLOR,
+  };
+  const oppositeSide: RenderedTradeHistorySegmentBounds = {
+    fromX: 120,
+    fromY: 300,
+    toX: 280,
+    toY: 140,
+    color: SELL_COLOR,
+  };
+  assert.equal(isOverlappingTradeHistorySegment(distinctTarget, acceptedSegments), false);
+  assert.equal(isOverlappingTradeHistorySegment(oppositeSide, acceptedSegments), false);
+
+  // 50 stacked entry arrows collapse into 1 crisp arrow, while sell arrows at same point remain separate
+  const acceptedArrows: RenderedTradeHistoryArrowPoint[] = [];
+  for (let i = 0; i < 50; i += 1) {
+    const arrow: RenderedTradeHistoryArrowPoint = {
+      x: 120 + (i % 3),
+      y: 300 + (i % 4),
+      shape: 'arrowUp',
+      color: BUY_COLOR,
+    };
+    if (!isOverlappingTradeHistoryArrow(arrow, acceptedArrows)) {
+      acceptedArrows.push(arrow);
+    }
+  }
+  assert.equal(acceptedArrows.length, 1);
+  assert.equal(
+    isOverlappingTradeHistoryArrow(
+      { x: 120, y: 300, shape: 'arrowDown', color: SELL_COLOR },
+      acceptedArrows,
+    ),
+    false,
+  );
 });

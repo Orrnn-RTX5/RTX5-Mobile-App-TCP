@@ -131,6 +131,77 @@ const VOLUME_EPSILON = 1e-9;
 // so open-to-close history connectors have the exact same sleek size as open trade lines.
 const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0.55;
 
+/**
+ * Screen-space pixel threshold used to collapse stacked/overlapping trade history
+ * connector lines and execution arrows (for example, 50 trades opened at 45000 and
+ * closed together at 46000) into one crisp line and arrow pair. When the user zooms
+ * in so distinct trades separate beyond this gap, each renders individually again.
+ */
+export const TRADE_HISTORY_SEGMENT_OVERLAP_PX = 8;
+export const TRADE_HISTORY_ARROW_OVERLAP_PX = 8;
+
+export type RenderedTradeHistorySegmentBounds = {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  color: string;
+};
+
+export type RenderedTradeHistoryArrowPoint = {
+  x: number;
+  y: number;
+  shape: string;
+  color: string;
+};
+
+/**
+ * Returns `true` when `candidate` visually overlaps an already-drawn connector of the
+ * same side/color within `tolerancePx` at both endpoints.
+ */
+export const isOverlappingTradeHistorySegment = (
+  candidate: RenderedTradeHistorySegmentBounds,
+  accepted: readonly RenderedTradeHistorySegmentBounds[],
+  tolerancePx: number = TRADE_HISTORY_SEGMENT_OVERLAP_PX,
+): boolean => {
+  for (let i = 0; i < accepted.length; i += 1) {
+    const prev = accepted[i];
+    if (
+      prev.color === candidate.color
+      && Math.abs(candidate.fromX - prev.fromX) <= tolerancePx
+      && Math.abs(candidate.fromY - prev.fromY) <= tolerancePx
+      && Math.abs(candidate.toX - prev.toX) <= tolerancePx
+      && Math.abs(candidate.toY - prev.toY) <= tolerancePx
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Returns `true` when `candidate` visually overlaps an already-drawn execution arrow
+ * of the same shape and color within `tolerancePx`.
+ */
+export const isOverlappingTradeHistoryArrow = (
+  candidate: RenderedTradeHistoryArrowPoint,
+  accepted: readonly RenderedTradeHistoryArrowPoint[],
+  tolerancePx: number = TRADE_HISTORY_ARROW_OVERLAP_PX,
+): boolean => {
+  for (let i = 0; i < accepted.length; i += 1) {
+    const prev = accepted[i];
+    if (
+      prev.shape === candidate.shape
+      && prev.color === candidate.color
+      && Math.abs(candidate.x - prev.x) <= tolerancePx
+      && Math.abs(candidate.y - prev.y) <= tolerancePx
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 // A number above zero, or null.
 const toFinitePositiveNumber = (value: unknown): number | null => {
   const numeric = Number(value);
@@ -625,6 +696,23 @@ const positionCloseSignature = (
   closePrice: number,
 ): string => [positionTicket, side, closeTime, numberIdentity(closePrice)].join('|');
 
+// Key for a connector segment's exact chart geometry (side colour + entry candle/price + exit
+// candle/price). Multiple bulk trades opened and closed at the exact same candle and price share
+// one clean connector instead of stacking N identical lines on top of each other.
+const segmentGeometrySignature = (
+  color: string,
+  fromTime: number,
+  fromPrice: number,
+  toTime: number,
+  toPrice: number,
+): string => [
+  color,
+  fromTime,
+  numberIdentity(fromPrice),
+  toTime,
+  numberIdentity(toPrice),
+].join('|');
+
 // Sorts arrows by time, then price, then id; and lines by start time, end time, then id. A fixed
 // order means the same data always gives the same result, so the chart is not redrawn for nothing.
 const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryOverlay => ({
@@ -673,10 +761,11 @@ export const buildChartTradeHistoryOverlay = ({
   const timeline = buildCandleTimeline(candles, chartTimeframe);
   if (timeline.times.length === 0) return { markers: [], tradeHistorySegments: [] };
 
-  // The result, plus id sets that stop the same arrow or line from being added twice.
+  // The result, plus id and exact-geometry sets that stop duplicate/overlapping lines from stacking.
   const result: ChartTradeHistoryOverlay = { markers: [], tradeHistorySegments: [] };
   const markerIds = new Set<string>();
   const segmentIds = new Set<string>();
+  const segmentGeometryKeys = new Set<string>();
 
   // Sets of keys that remember which entries, exits and whole trades are already covered by deals.
   // The closed trade rows later check these sets to avoid drawing the same trade again.
@@ -895,10 +984,20 @@ export const buildChartTradeHistoryOverlay = ({
     // Entry or exit is outside the loaded candles: no line (a line must have both ends).
     if (openingTime === null || closingTime === null) return;
 
-    // Add the line once, in the colour of the trade's side (buy or sell).
+    // Add the line once per unique ticket pair and unique (color, entry, exit) chart geometry,
+    // so bulk trades opened and closed at the exact same price render one clean line.
     const segmentId = `trade-history-segment-${opening.identity}-${closing.identity}`;
-    if (segmentIds.has(segmentId)) return;
+    const segmentColor = opening.action === 'buy' ? buyColor : sellColor;
+    const geometryKey = segmentGeometrySignature(
+      segmentColor,
+      openingTime,
+      opening.price,
+      closingTime,
+      closing.price,
+    );
+    if (segmentIds.has(segmentId) || segmentGeometryKeys.has(geometryKey)) return;
     segmentIds.add(segmentId);
+    segmentGeometryKeys.add(geometryKey);
 
     // The line goes from the entry candle and price to the exit candle and price.
     result.tradeHistorySegments.push({
@@ -907,7 +1006,7 @@ export const buildChartTradeHistoryOverlay = ({
       fromPrice: opening.price,
       toTime: closingTime,
       toPrice: closing.price,
-      color: opening.action === 'buy' ? buyColor : sellColor,
+      color: segmentColor,
       lineWidth: TRADE_HISTORY_CONNECTOR_LINE_WIDTH,
     });
   });
@@ -1092,17 +1191,26 @@ export const buildChartTradeHistoryOverlay = ({
     // A line needs both ends on loaded candles.
     if (alignedOpenTime === null || alignedCloseTime === null) return;
 
-    // Add the joining line once, in the colour of the trade's side.
+    // Add the joining line once per unique ticket pair and unique (color, entry, exit) geometry.
     const segmentId = `trade-history-segment-${openingIdentity}-${closingIdentity}`;
-    if (segmentIds.has(segmentId)) return;
+    const segmentColor = side === 'buy' ? buyColor : sellColor;
+    const geometryKey = segmentGeometrySignature(
+      segmentColor,
+      alignedOpenTime,
+      openPrice,
+      alignedCloseTime,
+      closePrice,
+    );
+    if (segmentIds.has(segmentId) || segmentGeometryKeys.has(geometryKey)) return;
     segmentIds.add(segmentId);
+    segmentGeometryKeys.add(geometryKey);
     result.tradeHistorySegments.push({
       id: segmentId,
       fromTime: alignedOpenTime,
       fromPrice: openPrice,
       toTime: alignedCloseTime,
       toPrice: closePrice,
-      color: side === 'buy' ? buyColor : sellColor,
+      color: segmentColor,
       lineWidth: TRADE_HISTORY_CONNECTOR_LINE_WIDTH,
     });
   });

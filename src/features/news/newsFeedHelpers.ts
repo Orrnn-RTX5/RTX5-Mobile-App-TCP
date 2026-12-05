@@ -6,6 +6,7 @@
 import { deriveSymbolCurrencies } from './newsService';
 import type {
   CategoryFilter,
+  NewsCategoryOption,
   NewsErrorKind,
   NewsItem,
   NewsViewFilter,
@@ -100,8 +101,56 @@ export function getNewsSourceMonogram(source: string): string {
 }
 
 export function capitalizeNewsLabel(value: string): string {
-  if (!value) return '';
-  return value.charAt(0).toUpperCase() + value.slice(1);
+  const cleaned = (value || '').trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(/[_\-\s]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/**
+ * Resolves a clean publisher display name exclusively from live backend item fields.
+ * Uses `source` when provided, falls back to the hostname of `url`, and returns `''`
+ * when neither exists (never invents a hardcoded publisher label).
+ */
+export function resolveNewsSourceLabel(source: string, url?: string): string {
+  const cleanSource = (source || '').trim();
+  if (cleanSource) return cleanSource;
+  if (!url) return '';
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Dynamically derives category filter options from the live backend news items.
+ * Starts with `All` and includes every non-empty backend category sorted by
+ * live frequency descending (with alphabetical tie-breaker).
+ */
+export function deriveNewsCategoryFilters(
+  items: readonly NewsItem[],
+): NewsCategoryOption[] {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < items.length; i += 1) {
+    const slug = (items[i].category || '').trim().toLowerCase();
+    if (!slug || slug === 'all') continue;
+    counts.set(slug, (counts.get(slug) ?? 0) + 1);
+  }
+
+  const dynamicOptions: NewsCategoryOption[] = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([value, count]) => ({
+      value,
+      label: capitalizeNewsLabel(value),
+      count,
+    }));
+
+  return [{ value: 'all', label: 'All', count: items.length }, ...dynamicOptions];
 }
 
 export function sortNewsNewestFirst(items: readonly NewsItem[]): NewsItem[] {

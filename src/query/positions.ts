@@ -20,6 +20,9 @@
 // ============================================================================
 
 
+// Import React `useCallback` to keep `placeholderData` callback identity stable across renders.
+import { useCallback } from 'react';
+
 // Import TanStack Query hooks for queries, mutations, and cache invalidation.
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
@@ -218,6 +221,7 @@ export function usePositionsQuery(
     ),
     enabled,
     refetchInterval: resolvePollingRefetchInterval(enabled, 5000, options.refetchInterval),
+    refetchIntervalInBackground: false,
     select: selectPositionItems,
   });
 }
@@ -244,6 +248,20 @@ export function usePositionHistoryQuery(
     options.to,
   );
 
+  // Keep `placeholderData` callback identity stable across renders so `structuralSharing: false`
+  // + `subscribed` background flips never trigger React 19 `updateStoreInstance` loops (`RTX5-MOBILE-2`).
+  const resolvePlaceholderData = useCallback(
+    (previousData: ClosedPosition[] | undefined): ClosedPosition[] | undefined => {
+      if (previousData) return previousData;
+      if (options.pageLimit !== undefined || options.maxPages !== undefined) return undefined;
+
+      return queryClient.getQueryData?.<ClosedPosition[]>(
+        getPositionHistoryQueryKey(cacheNamespace, login),
+      );
+    },
+    [cacheNamespace, login, options.maxPages, options.pageLimit, queryClient],
+  );
+
   return useQuery({
     queryKey,
     queryFn: () => {
@@ -264,20 +282,14 @@ export function usePositionHistoryQuery(
         }),
       ).finally(load.end);
     },
-    placeholderData: (previousData) => {
-      if (previousData) return previousData;
-      if (options.pageLimit !== undefined || options.maxPages !== undefined) return undefined;
-
-      return queryClient.getQueryData?.<ClosedPosition[]>(
-        getPositionHistoryQueryKey(cacheNamespace, login),
-      );
-    },
+    placeholderData: resolvePlaceholderData,
     enabled,
     structuralSharing: false,
     refetchInterval: enabled
       ? options.refetchInterval
         ?? ((query) => resolvePositionHistoryPollMs(query.state.status === 'error'))
       : false,
+    refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
 
     // An invalidation always marks the data stale, so a close is never served

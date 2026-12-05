@@ -118,10 +118,10 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
       <View
         style={[
           styles.header,
-          { paddingTop: insets.top + 6 },
+          { paddingTop: insets.top + 2 },
           Platform.OS === 'ios' && {
-            paddingLeft: 16 + insets.left,
-            paddingRight: 16 + insets.right,
+            paddingLeft: 14 + insets.left,
+            paddingRight: 14 + insets.right,
           },
         ]}
       >
@@ -260,14 +260,14 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingBottom: 14,
+      paddingHorizontal: 14,
+      paddingBottom: 6,
       zIndex: 10,
     },
 
     backButton: {
-      width: 44,
-      height: 44,
+      width: 40,
+      height: 40,
       alignItems: 'flex-start',
       justifyContent: 'center',
     },
@@ -285,9 +285,9 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     },
 
     symbolButton: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : 'rgba(37,99,235,0.08)',
@@ -296,8 +296,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     },
 
     body: {
-      paddingHorizontal: 16,
-      paddingTop: 6,
+      paddingHorizontal: 14,
+      paddingTop: 2,
     },
 
     sectionTitle: {
@@ -306,15 +306,15 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       fontWeight: FONT_WEIGHT.medium,
       letterSpacing: 1,
       textTransform: 'uppercase',
-      marginTop: 10,
+      marginTop: 2,
       marginBottom: 2,
     },
 
     orderTypeRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingTop: 6,
+      gap: 5,
+      paddingTop: 2,
       paddingBottom: 2,
       overflow: 'hidden',
     },
@@ -324,7 +324,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       gap: 4,
       paddingHorizontal: 10,
-      paddingVertical: 10,
+      paddingVertical: 7,
       borderRadius: 999,
       backgroundColor: elevated,
       borderWidth: 1,
@@ -353,7 +353,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 8,
+      paddingVertical: 5,
     },
 
     rowLabel: {
@@ -365,7 +365,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     volumeStepper: {
       flexDirection: 'row',
       alignItems: 'center',
-      height: 40,
+      height: 36,
       borderRadius: 8,
       backgroundColor: elevated,
       overflow: 'hidden',
@@ -374,14 +374,14 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     },
 
     volumeButton: {
-      width: 40,
+      width: 36,
       height: '100%',
       alignItems: 'center',
       justifyContent: 'center',
     },
 
     volumeCenter: {
-      paddingHorizontal: 16,
+      paddingHorizontal: 14,
       height: '100%',
       alignItems: 'center',
       justifyContent: 'center',
@@ -405,7 +405,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
 
     quickPill: {
       flex: 1,
-      paddingVertical: 6,
+      paddingVertical: 5,
       borderRadius: 6,
       backgroundColor: elevated,
       alignItems: 'center',
@@ -429,8 +429,8 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 18,
-      paddingVertical: 16,
+      gap: 16,
+      paddingVertical: 6,
     },
 
     sltpGroup: {
@@ -443,7 +443,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     sltpAction: {
       color: T.accent,
       fontSize: FONT_SIZE.hero,
-      lineHeight: 28,
+      lineHeight: 26,
       fontWeight: FONT_WEIGHT.bold,
     },
 
@@ -460,7 +460,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 10,
+      paddingVertical: 6,
     },
 
     rowValue: {
@@ -471,9 +471,9 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     },
 
     executionGraphPlaceholder: {
-      height: 180,
+      height: 185,
       width: '100%',
-      marginTop: 12,
+      marginTop: 6,
       borderRadius: 12,
       backgroundColor: T.bg,
     },
@@ -481,8 +481,9 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
     execRow: {
       flexDirection: 'row',
       direction: 'ltr',
-      paddingHorizontal: 12,
-      paddingVertical: 6,
+      paddingHorizontal: 0,
+      paddingTop: 8,
+      paddingBottom: 4,
       gap: 8,
     },
 
@@ -491,7 +492,7 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       borderRadius: 10,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 14,
+      paddingVertical: 12,
     },
 
     execCta: {

@@ -33,43 +33,91 @@ const LEGACY_SUFFIX_BASES = new Set([
 ]);
 
 const CRYPTO_BASE_ASSETS = new Set([
+  '1INCH',
   'AAVE',
   'ADA',
   'ALGO',
+  'APE',
   'APT',
   'ARB',
   'ATOM',
   'AVAX',
+  'AXS',
+  'BAT',
   'BCH',
   'BNB',
+  'BONK',
   'BTC',
+  'CAKE',
+  'CHZ',
+  'COMP',
+  'CRV',
+  'DASH',
   'DOGE',
   'DOT',
+  'EGLD',
+  'ENJ',
+  'EOS',
+  'ETC',
   'ETH',
+  'FET',
   'FIL',
+  'FLOKI',
+  'FLOW',
+  'FTM',
+  'GALA',
   'GRT',
+  'HBAR',
   'ICP',
   'IMX',
   'INJ',
+  'IOTA',
+  'JUP',
+  'KAS',
+  'KAVA',
+  'KSM',
   'LDO',
   'LINK',
   'LTC',
+  'MANA',
   'MATIC',
+  'MBT',
   'MKR',
   'NEAR',
+  'NEO',
   'OP',
+  'PEPE',
+  'POL',
+  'RENDER',
   'RNDR',
   'RUNE',
+  'SAND',
+  'SEI',
+  'SHIB',
   'SNX',
   'SOL',
   'STX',
+  'SUI',
+  'SUSHI',
   'TAO',
+  'THETA',
+  'TON',
+  'TRX',
   'UNI',
+  'VET',
+  'WAVES',
+  'WIF',
   'XLM',
+  'XMR',
   'XRP',
+  'XTZ',
+  'YFI',
+  'ZEC',
+  'ZIL',
+  'ZRX',
 ]);
 
-const CRYPTO_QUOTE_ASSETS = ['USDT', 'USDC', 'USD', 'EUR', 'BTC', 'ETH'] as const;
+const CRYPTO_QUOTE_ASSETS = ['USDT', 'USDC', 'USD', 'EUR', 'GBP', 'JPY', 'BTC', 'ETH'] as const;
 
 const KNOWN_BASE_SYMBOLS = new Set([
   'US30', 'SPX500', 'NAS100', 'GER40', 'UK100', 'FRA40', 'JP225',
@@ -107,28 +155,44 @@ export const normalizeSymbol = (symbol: string): string => {
   return result;
 };
 
-// Returns true if the symbol represents a cryptocurrency trading pair (even
-// when wrapped with broker-specific suffixes like `.pro` or `m`).
-export const isCryptoSymbol = (symbol: string): boolean => {
-  // Family normalization is deliberately display/classification-only. It must
-  // not leak into quote/cache/order identity, where broker suffixes are exact.
-  const normalized = computeSymbolFamily(symbol);
-  if (!normalized) {
+const matchesCryptoPair = (candidate: string): boolean => {
+  if (!candidate) {
     return false;
   }
 
   for (const quote of CRYPTO_QUOTE_ASSETS) {
-    if (!normalized.endsWith(quote) || normalized.length <= quote.length) {
+    if (!candidate.endsWith(quote) || candidate.length <= quote.length) {
       continue;
     }
 
-    const base = normalized.slice(0, -quote.length);
+    const base = candidate.slice(0, -quote.length);
     if (CRYPTO_BASE_ASSETS.has(base)) {
       return true;
     }
   }
 
   return false;
+};
+
+// Returns true if the symbol represents a cryptocurrency trading pair (even
+// when wrapped with broker-specific suffixes like `.pro` or `m`).
+export const isCryptoSymbol = (symbol: string): boolean => {
+  // Family normalization is deliberately display/classification-only. It must
+  // not leak into quote/cache/order identity, where broker suffixes are exact.
+  const rawNormalized = normalizeQuoteSymbolKey(symbol);
+  if (!rawNormalized) {
+    return false;
+  }
+
+  const strippedTransportSuffix = rawNormalized.replace(/[._-].*$/, '');
+  const strippedBrokerSuffix = strippedTransportSuffix.replace(BROKER_SUFFIXES_RE, '');
+  const family = computeSymbolFamily(symbol);
+
+  return (
+    matchesCryptoPair(strippedTransportSuffix) ||
+    (strippedBrokerSuffix !== strippedTransportSuffix && matchesCryptoPair(strippedBrokerSuffix)) ||
+    matchesCryptoPair(family)
+  );
 };
 
 const computeSymbolFamily = (symbol: string): string => {

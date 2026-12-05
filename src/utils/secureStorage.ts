@@ -41,9 +41,18 @@ const IOS_SECURE_STORE_WRITE_OPTIONS: SecureStore.SecureStoreOptions = {
 // on every login or account switch. Any write clears the key from this set immediately.
 const knownAbsentSecureKeys = new Set<string>();
 
-// Test-only helper to clear the absent-key cache between isolated unit tests.
+// In-process read cache & single-flight deduplicator for native SecureStore reads.
+// `src/utils/secureStorage.ts` is the sole wrapper around `expo-secure-store`, so
+// caching confirmed values (invalidated on every write/delete and never caching errors)
+// eliminates duplicate iOS Keychain / Android Keystore IPC round trips during cold start.
+const cachedSecureValues = new Map<string, string>();
+const inFlightSecureReads = new Map<string, Promise<string | null>>();
+
+// Test-only helper to clear the absent-key & read caches between isolated unit tests.
 export const __resetKnownAbsentSecureKeysForTests = (): void => {
   knownAbsentSecureKeys.clear();
+  cachedSecureValues.clear();
+  inFlightSecureReads.clear();
 };
 
 // Returns `true` on native platforms (iOS/Android) where hardware-backed SecureStore is active.
@@ -69,18 +78,22 @@ const sleepRetry = (ms: number): Promise<void> =>
 export const setSecureItemAsync = async (key: string, value: string): Promise<void> => {
   assertNativeSecureStorage();
   knownAbsentSecureKeys.delete(key);
+  cachedSecureValues.delete(key);
+  inFlightSecureReads.delete(key);
   const options = Platform.OS === 'ios' ? IOS_SECURE_STORE_WRITE_OPTIONS : undefined;
   let firstError: unknown = null;
   for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       await SecureStore.setItemAsync(key, value, options);
       knownAbsentSecureKeys.delete(key);
+      cachedSecureValues.set(key, value);
       return;
     } catch (error) {
       if (firstError === null) firstError = error;
       if (attempt < SECURE_STORAGE_RETRY_DELAYS_MS.length) {
         await sleepRetry(SECURE_STORAGE_RETRY_DELAYS_MS[attempt]);
         knownAbsentSecureKeys.delete(key);
+        cachedSecureValues.delete(key);
       }
     }
   }
@@ -91,33 +104,57 @@ export const setSecureItemAsync = async (key: string, value: string): Promise<vo
 export const getSecureItemAsync = async (key: string, throwOnError = false): Promise<string | null> => {
   try {
     assertNativeSecureStorage();
-    let value: string | null = null;
-    let lastError: unknown = null;
-    let succeeded = false;
-    for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
-      try {
-        value = await SecureStore.getItemAsync(key);
-        succeeded = true;
-        break;
-      } catch (error) {
-        if (Platform.OS === 'web') {
-          throw error;
+    if (cachedSecureValues.has(key)) {
+      return cachedSecureValues.get(key) ?? null;
+    }
+    if (knownAbsentSecureKeys.has(key)) {
+      return null;
+    }
+
+    let readPromise = inFlightSecureReads.get(key);
+    if (!readPromise) {
+      readPromise = (async () => {
+        let value: string | null = null;
+        let lastError: unknown = null;
+        let succeeded = false;
+        for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
+          try {
+            value = await SecureStore.getItemAsync(key);
+            succeeded = true;
+            break;
+          } catch (error) {
+            if (Platform.OS === 'web') {
+              throw error;
+            }
+            lastError = error;
+            if (attempt < SECURE_STORAGE_RETRY_DELAYS_MS.length) {
+              await sleepRetry(SECURE_STORAGE_RETRY_DELAYS_MS[attempt]);
+            }
+          }
         }
-        lastError = error;
-        if (attempt < SECURE_STORAGE_RETRY_DELAYS_MS.length) {
-          await sleepRetry(SECURE_STORAGE_RETRY_DELAYS_MS[attempt]);
+        if (!succeeded) {
+          throw lastError;
         }
-      }
+        if (value === null) {
+          cachedSecureValues.delete(key);
+          knownAbsentSecureKeys.add(key);
+        } else {
+          knownAbsentSecureKeys.delete(key);
+          cachedSecureValues.set(key, value);
+        }
+        return value;
+      })();
+
+      inFlightSecureReads.set(key, readPromise);
+      const cleanup = () => {
+        if (inFlightSecureReads.get(key) === readPromise) {
+          inFlightSecureReads.delete(key);
+        }
+      };
+      void readPromise.then(cleanup, cleanup);
     }
-    if (!succeeded) {
-      throw lastError;
-    }
-    if (value === null) {
-      knownAbsentSecureKeys.add(key);
-    } else {
-      knownAbsentSecureKeys.delete(key);
-    }
-    return value;
+
+    return await readPromise;
   } catch (error) {
     // Web has no secure store by design (expected); a native read failure is not.
     if (Platform.OS !== 'web') {
@@ -132,6 +169,8 @@ export const getSecureItemAsync = async (key: string, throwOnError = false): Pro
 // Deletes the secret stored under `key` from native SecureStore (retrying on transient native errors).
 export const removeSecureItemAsync = async (key: string): Promise<void> => {
   assertNativeSecureStorage();
+  cachedSecureValues.delete(key);
+  inFlightSecureReads.delete(key);
   if (knownAbsentSecureKeys.has(key)) {
     return;
   }
@@ -139,6 +178,7 @@ export const removeSecureItemAsync = async (key: string): Promise<void> => {
   for (let attempt = 0; attempt <= SECURE_STORAGE_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       await SecureStore.deleteItemAsync(key);
+      cachedSecureValues.delete(key);
       knownAbsentSecureKeys.add(key);
       return;
     } catch (error) {

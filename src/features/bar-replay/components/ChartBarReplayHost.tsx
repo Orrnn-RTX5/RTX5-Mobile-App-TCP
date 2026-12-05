@@ -4,11 +4,19 @@ import NetInfo from '@react-native-community/netinfo';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import {
   computeReplaySolidDockHeight,
+  IOS_MAX_HARDWARE_BOTTOM_INSET,
+  IOS_REPLAY_INLINE_TRADE_ROW_HEIGHT,
+  IOS_REPLAY_TOOLBAR_DOCK_HEIGHT,
+  IOS_REPLAY_TRADING_HANDLE_HEIGHT,
   REPLAY_INLINE_TRADE_ROW_HEIGHT,
   REPLAY_QUICK_TRADE_HEIGHT,
   REPLAY_TOOLBAR_DOCK_HEIGHT,
   REPLAY_TRADING_HANDLE_HEIGHT,
   resolveReplayBottomInsetOffset,
+  resolveReplayInlineTradeRowHeight,
+  resolveReplayToolbarDockHeight,
+  resolveReplayTradingHandleHeight,
+  resolveReplayTradingSheetHeights,
 } from '../dockLayout';
 import { isReplayTradingEnabled } from '../flags';
 import { getReplayPalette } from '../replayTheme';
@@ -26,11 +34,19 @@ import { ReplayTradingSheet } from './ReplayTradingSheet';
 
 export {
   computeReplaySolidDockHeight,
+  IOS_MAX_HARDWARE_BOTTOM_INSET,
+  IOS_REPLAY_INLINE_TRADE_ROW_HEIGHT,
+  IOS_REPLAY_TOOLBAR_DOCK_HEIGHT,
+  IOS_REPLAY_TRADING_HANDLE_HEIGHT,
   REPLAY_INLINE_TRADE_ROW_HEIGHT,
   REPLAY_QUICK_TRADE_HEIGHT,
   REPLAY_TOOLBAR_DOCK_HEIGHT,
   REPLAY_TRADING_HANDLE_HEIGHT,
   resolveReplayBottomInsetOffset,
+  resolveReplayInlineTradeRowHeight,
+  resolveReplayToolbarDockHeight,
+  resolveReplayTradingHandleHeight,
+  resolveReplayTradingSheetHeights,
 };
 
 export interface ReplayDockLayoutSpacerProps {
@@ -62,6 +78,7 @@ export const ReplayDockLayoutSpacer: React.FC<ReplayDockLayoutSpacerProps> = Rea
     toolbarCollapsed,
     tradingEnabled: isReplayTradingEnabled(),
     bottomInsetOffset,
+    platform: Platform.OS,
   });
 
   if (height <= 0) return null;
@@ -245,6 +262,7 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
     toolbarCollapsed,
     tradingEnabled,
     bottomInsetOffset: safeBottomInset,
+    platform: Platform.OS,
   });
   const selectorBottomOffset = solidDockHeight + safeBottomTradeHeight;
   const noticeBottomOffset = solidDockHeight + safeBottomTradeHeight + 12;
@@ -269,12 +287,12 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
           bottomOffset={selectorBottomOffset}
         />
 
-        {/* Docked Replay stack: sits directly ABOVE the bottom Buy/Sell bar when Buy/Sell is
-            pinned at bottom (default), or flush above the bottom menubar when Buy/Sell is at top. */}
+        {/* Docked Replay stack: sits directly ABOVE the pinned bottom Buy/Sell bar + bottom
+            safe-area cap (or flush above the bottom safe-area cap when Buy/Sell is at top/hidden). */}
         {isOwnedByPanel ? (
           <View
             pointerEvents="box-none"
-            style={[styles.bottomDock, { bottom: safeBottomTradeHeight }]}
+            style={[styles.bottomDock, { bottom: safeBottomTradeHeight + safeBottomInset }]}
           >
             <ReplayToolbar
               panelId={panelId}
@@ -287,16 +305,6 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
               panelId={panelId}
               onEditPositionSlTp={(pos) => setEditingPosition(pos)}
             />
-
-            {safeBottomInset > 0 ? (
-              <View
-                pointerEvents="none"
-                style={{
-                  height: safeBottomInset,
-                  backgroundColor: palette.dockBg,
-                }}
-              />
-            ) : null}
           </View>
         ) : null}
       </View>

@@ -57,7 +57,17 @@ type OtaUpdateModalProps = OtaUpdatePromptController;
  * remains tappable even when the trading tree is unhealthy or gesture systems
  * are wedged after a crash recovery.
  */
-export function OtaUpdateModal({
+export function OtaUpdateModal(props: OtaUpdateModalProps) {
+  // Zero-cost Frame-0 fast-path: skip theme/translation hooks, StyleSheet
+  // allocation, and modal watchdog effects entirely while hidden.
+  if (!props.visible) {
+    return null;
+  }
+
+  return <OtaUpdateModalContent {...props} />;
+}
+
+function OtaUpdateModalContent({
   // Whether the OTA update prompt modal should be displayed on screen.
   visible,
 

@@ -303,6 +303,27 @@ func (c *DesktopClient) closeIdleLoopbackConns() {
 	}
 }
 
+// closeAllLoopbackConns closes every tracked loopback connection (including
+// active long-running response writers) when iOS/Android enters background so
+// no half-open 127.0.0.1:18404 socket survives across OS suspension and triggers
+// SIGPIPE on wake (`RTX5-MOBILE-6`).
+func (c *DesktopClient) closeAllLoopbackConns() {
+	if c == nil {
+		return
+	}
+	c.loopbackConnsMu.Lock()
+	conns := make([]net.Conn, 0, len(c.loopbackConns))
+	for conn := range c.loopbackConns {
+		conns = append(conns, conn)
+	}
+	c.loopbackConnsMu.Unlock()
+
+	for _, conn := range conns {
+		_ = conn.SetDeadline(time.Now())
+		_ = conn.Close()
+	}
+}
+
 // SuspendMobileBridge cleanly quiesces background goroutines, upstream TCP tunnels,
 // and loopback listeners when iOS/Android moves the app to the background so the OS
 // never terminates the suspended app for active sockets, CPU wakeups, or Jetsam RAM.
@@ -343,6 +364,7 @@ func SuspendMobileBridge() {
 	kickMobileListener(&c.mainListenerMu, &c.mainListener)
 	kickMobileListener(&c.fastListenerMu, &c.fastListener)
 	c.closeIdleLoopbackConns()
+	c.closeAllLoopbackConns()
 	if c.binHub != nil {
 		c.binHub.closeAllSubscribers()
 		c.binHub.clearCache()
@@ -547,6 +569,7 @@ func (l tcpNoDelayListener) Accept() (net.Conn, error) {
 }
 
 func Run(cfg AppConfig) {
+	ignoreSigPipe()
 	defaultOTAChannel := normalizeOTAChannel(os.Getenv("RTX5_OTA_CHANNEL"))
 	targetVal := cfg.DefaultTargetTCP
 	saVal := cfg.DefaultSuperAdminTCP
@@ -1264,6 +1287,9 @@ func (c *DesktopClient) querySuperAdminBrokerDirectory() ([]DiscoveredBroker, er
 
 	var lastErr error
 	for _, cand := range candidates {
+		if c.suspended.Load() {
+			return nil, fmt.Errorf("mobile bridge suspended")
+		}
 		tc, err := rtx5tcp.DialTunnel(cand, rtx5tcp.RoleDiscoveryProbe, dialTimeout)
 		if err != nil {
 			lastErr = err
@@ -1309,6 +1335,9 @@ func (c *DesktopClient) refreshBrokerDirectory(initial bool) {
 	}
 	c.dirRefreshMu.Lock()
 	defer c.dirRefreshMu.Unlock()
+	if c.suspended.Load() {
+		return
+	}
 	list, err := c.querySuperAdminBrokerDirectory()
 	if err != nil || len(list) == 0 {
 		return

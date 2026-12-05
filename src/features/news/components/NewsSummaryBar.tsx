@@ -1,6 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import {
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LINE_HEIGHT,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+} from '../../../ui/theme/typography';
 import type { NewsPalette } from '../newsTheme';
 
 export interface NewsSummaryBarProps {
@@ -45,7 +52,7 @@ export const NewsSummaryBar: React.FC<NewsSummaryBarProps> = memo(function NewsS
           styles.scopeSummaryText,
           {
             color: isTablet ? palette.textSummary : palette.textSecondary,
-            fontWeight: isTablet ? palette.summaryFontWeight : '500',
+            fontWeight: isTablet ? palette.summaryFontWeight : FONT_WEIGHT.medium,
           },
         ]}
       >
@@ -113,9 +120,11 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   scopeSummaryText: {
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
     flex: 1,
     minWidth: 0,
+    ...TEXT_METRICS,
   },
   countersGroup: {
     flexDirection: 'row',
@@ -134,11 +143,15 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   counterText: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
   },
   sepDot: {
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    ...TEXT_METRICS,
   },
 });

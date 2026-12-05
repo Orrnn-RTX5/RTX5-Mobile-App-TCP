@@ -83,6 +83,83 @@ const API_LATENCY_LOG_OK_RESPONSES =
 // In-memory ring buffer holding the newest latency samples first.
 let samples: ApiLatencySample[] = [];
 
+// Tracks every currently in-flight `timedFetch` controller so background suspension
+// and pre-OTA reload quiesce can tear down all native HTTP tasks (including `timeoutMs: 0`
+// candle loads and direct `timedFetch` callers outside `brokerApi`) cleanly.
+type TrackedTimedFetchEntry = {
+  controller: AbortController;
+  source: ApiLatencySource;
+};
+const activeTimedFetches = new Set<TrackedTimedFetchEntry>();
+
+// Lifecycle gates preventing post-background read leaks (`RTX5-MOBILE-6` / `RTX5-MOBILE-3`)
+// and preventing new native `ExpoFetchModule` JSI HostObjects during OTA reload (`RTX5-MOBILE-4`).
+let timedFetchBackgroundSuspended = false;
+let timedFetchOtaReloadQuiesced = false;
+
+const createLifecycleAbortError = (message: string): Error => {
+  const error = new Error(message);
+  error.name = 'AbortError';
+  return error;
+};
+
+/** Marks whether the native app is currently suspended in OS background. */
+export function setTimedFetchBackgroundSuspended(suspended: boolean): void {
+  timedFetchBackgroundSuspended = suspended;
+}
+
+/** Returns true while the native app is suspended in OS background. */
+export function isTimedFetchBackgroundSuspended(): boolean {
+  return timedFetchBackgroundSuspended;
+}
+
+/** Marks whether an OTA `Updates.reloadAsync()` quiesce is actively tearing down the JS runtime. */
+export function setTimedFetchOtaReloadQuiesced(quiesced: boolean): void {
+  timedFetchOtaReloadQuiesced = quiesced;
+}
+
+/** Returns true while an OTA reload quiesce is active. */
+export function isTimedFetchOtaReloadQuiesced(): boolean {
+  return timedFetchOtaReloadQuiesced;
+}
+
+/** Returns true when an error came from an intentional AbortController / lifecycle suspension. */
+export function isAbortOrLifecycleSuspensionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { name?: unknown; message?: unknown };
+  if (record.name === 'AbortError') return true;
+  if (typeof record.message === 'string') {
+    return (
+      record.message.includes('suspended in background') ||
+      record.message.includes('OTA update reload in progress')
+    );
+  }
+  return false;
+}
+
+/**
+ * Aborts all currently tracked in-flight `timedFetch` requests (optionally excluding
+ * specific sources such as `'auth'`), returning the number of controllers aborted.
+ */
+export function abortAllInFlightTimedFetches(options?: {
+  excludeSources?: readonly ApiLatencySource[];
+}): number {
+  const excluded = options?.excludeSources ? new Set(options.excludeSources) : null;
+  let abortedCount = 0;
+  for (const entry of Array.from(activeTimedFetches)) {
+    if (excluded?.has(entry.source)) {
+      continue;
+    }
+    abortedCount += 1;
+    try {
+      entry.controller.abort();
+    } catch {
+      // Ignore abort listener errors during bulk teardown.
+    }
+  }
+  return abortedCount;
+}
+
 // Returns a high-resolution monotonic timestamp in milliseconds.
 export const getApiLatencyNow = () =>
   typeof globalThis.performance?.now === 'function'
@@ -190,8 +267,14 @@ const createTimeoutError = (timeoutMs: number) => {
   return error;
 };
 
-// Wraps a `RequestInit` with a timeout timer and linked `AbortController` so both caller aborts and timeouts work.
-function createTimedFetchInit(init: RequestInit | undefined, timeoutMs: number) {
+// Wraps a `RequestInit` with a linked `AbortController` (tracked in `activeTimedFetches`)
+// and an optional client timeout timer so caller aborts, lifecycle aborts, and timeouts all work.
+function createTimedFetchInit(
+  init: RequestInit | undefined,
+  timeoutMs: number,
+  hasClientTimeout: boolean,
+  source: ApiLatencySource,
+) {
   let timeout: ReturnType<typeof setTimeout> | null = null;
   const state = { didTimeout: false };
 
@@ -210,7 +293,7 @@ function createTimedFetchInit(init: RequestInit | undefined, timeoutMs: number) 
     return {
       init,
       state,
-      timeoutPromise: createTimeoutPromise(() => undefined),
+      timeoutPromise: hasClientTimeout ? createTimeoutPromise(() => undefined) : null,
       cleanup: () => {
         if (timeout) clearTimeout(timeout);
       },
@@ -220,6 +303,8 @@ function createTimedFetchInit(init: RequestInit | undefined, timeoutMs: number) 
   // Forward any caller-provided `AbortSignal` into our local `AbortController`.
   const existingSignal = init?.signal;
   const controller = new AbortController();
+  const trackedEntry: TrackedTimedFetchEntry = { controller, source };
+  activeTimedFetches.add(trackedEntry);
   const abortFromCaller = () => controller.abort();
 
   if (existingSignal?.aborted) {
@@ -234,10 +319,11 @@ function createTimedFetchInit(init: RequestInit | undefined, timeoutMs: number) 
       signal: controller.signal,
     },
     state,
-    timeoutPromise: createTimeoutPromise(() => controller.abort()),
+    timeoutPromise: hasClientTimeout ? createTimeoutPromise(() => controller.abort()) : null,
     cleanup: () => {
       if (timeout) clearTimeout(timeout);
       existingSignal?.removeEventListener('abort', abortFromCaller);
+      activeTimedFetches.delete(trackedEntry);
     },
   };
 }
@@ -251,20 +337,31 @@ export async function timedFetch(
   const startedAtMs = getApiLatencyNow();
   const method = (meta.method ?? init?.method ?? 'GET').toUpperCase();
   const endpoint = meta.endpoint ?? String(input);
+  const source: ApiLatencySource = meta.source ?? 'unknown';
   const timeoutMs = meta.timeoutMs ?? API_FETCH_TIMEOUT_MS;
+
+  // Reject brand-new native HTTP requests while an OTA reload is actively tearing down the
+  // old Hermes runtime (`RTX5-MOBILE-4`) or while read/polling requests fire after iOS/Android
+  // enters OS background (`RTX5-MOBILE-6` / `RTX5-MOBILE-3`).
+  if (timedFetchOtaReloadQuiesced) {
+    throw createLifecycleAbortError('Request aborted: OTA update reload in progress.');
+  }
+  if (timedFetchBackgroundSuspended && (method === 'GET' || method === 'HEAD')) {
+    throw createLifecycleAbortError('Request aborted: app is suspended in background.');
+  }
 
   // timeoutMs <= 0 (or non-finite) disables the client-side abort entirely.
   // Chart candle history uses this: a slow backend must be awaited, not failed
-  // with "Request timed out". The caller's own AbortSignal still cancels.
+  // with "Request timed out". The caller's own AbortSignal and lifecycle aborts still cancel.
   const hasClientTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
-  const timedRequest = hasClientTimeout ? createTimedFetchInit(init, timeoutMs) : null;
+  const timedRequest = createTimedFetchInit(init, timeoutMs, hasClientTimeout, source);
 
   try {
-    const fetchPromise = fetch(input, timedRequest ? timedRequest.init : init);
+    const fetchPromise = fetch(input, timedRequest.init);
 
     // Attach a no-op `.catch` so late rejections after `Promise.race` timeout never trigger unhandled rejection warnings.
     fetchPromise.catch(() => undefined);
-    const response = timedRequest
+    const response = timedRequest.timeoutPromise
       ? await Promise.race([fetchPromise, timedRequest.timeoutPromise])
       : await fetchPromise;
 
@@ -282,7 +379,7 @@ export async function timedFetch(
     return response;
   } catch (error) {
     // Normalize timeout aborts to our standard `Request timed out after ${timeoutMs}ms` error before recording and rethrowing.
-    const resolvedError = timedRequest?.state.didTimeout ? createTimeoutError(timeoutMs) : error;
+    const resolvedError = timedRequest.state.didTimeout ? createTimeoutError(timeoutMs) : error;
     recordApiLatency({
       label: meta.label,
       method,
@@ -296,8 +393,8 @@ export async function timedFetch(
 
     throw resolvedError;
   } finally {
-    // Always clear the timeout timer and detach caller signal listeners.
-    timedRequest?.cleanup();
+    // Always clear the timeout timer, unregister the controller, and detach caller signal listeners.
+    timedRequest.cleanup();
   }
 }
 

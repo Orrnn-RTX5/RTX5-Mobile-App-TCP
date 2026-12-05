@@ -152,7 +152,7 @@ export function useServerJournal({
   const loadedScopeRef = useRef<string | null>(null);
   const requestSequenceRef = useRef(0);
   const activeRequestRef = useRef<AbortController | null>(null);
-  const loadRef = useRef<() => void>(() => {});
+  const loadRef = useRef<() => void>(() => { });
 
   useEffect(() => {
     // Retained screens must release the previous account's cached rows even
@@ -335,7 +335,7 @@ export function useServerJournal({
       activeRequestRef.current = null;
       unsubscribeForeground();
       if (autoRefreshTimer !== undefined) clearInterval(autoRefreshTimer);
-      loadRef.current = () => {};
+      loadRef.current = () => { };
     };
   }, [active, filter, isAuthenticated, mode, requestKey, sessionScope, type]);
 

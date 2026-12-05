@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useUIState } from '../../state/uiState';
 import { EMPTY_CHART_OVERLAY_PAYLOAD } from '../chart/chartOverlays/types';
 import { parseChartPositionStopDragKey } from '../chart/chartOverlays/positionStopDragKeys';
 import { createWebViewReplayChartAdapter } from './chartAdapter';
@@ -441,6 +442,12 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
     };
   }, [panelId, webViewReady, chartCanvasReady, adapter, injectJavaScript, onRefreshLiveHistory]);
 
+  // Keep global UI state synced so the bottom menubar stays hidden while Replay owns this panel
+  // and immediately returns whenever Replay exits, logs out, or tears down.
+  useEffect(() => {
+    useUIState.getState().setChartBarReplayActive(isOwned);
+  }, [isOwned]);
+
   // Auth guard: if the user logs out or loses auth while Bar Replay is active, tear down cleanly.
   useEffect(() => {
     if (isAuthenticated) return;
@@ -457,6 +464,7 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
       if (cur.activePanelId === panelId) {
         cur.teardownForSessionChange();
       }
+      useUIState.getState().setChartBarReplayActive(false);
     };
   }, [panelId]);
 

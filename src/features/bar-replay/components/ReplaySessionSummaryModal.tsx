@@ -187,23 +187,25 @@ export const ReplaySessionSummaryModal: React.FC = () => {
   );
 };
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     justifyContent: 'center',
-    padding: 16,
+    padding: IS_IOS ? 20 : 16,
   },
   card: {
-    borderRadius: 12,
+    borderRadius: IS_IOS ? 16 : 12,
     borderWidth: 1,
-    padding: 14,
+    padding: IS_IOS ? 18 : 14,
     maxHeight: '86%',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: IS_IOS ? 12 : 10,
   },
   kicker: {
     fontSize: FONT_SIZE.micro,
@@ -220,12 +222,12 @@ const styles = StyleSheet.create({
   },
   heroBox: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    borderRadius: IS_IOS ? 12 : 8,
+    paddingVertical: IS_IOS ? 12 : 10,
+    paddingHorizontal: IS_IOS ? 14 : 12,
     alignItems: 'center',
-    marginBottom: 10,
-    gap: 2,
+    marginBottom: IS_IOS ? 12 : 10,
+    gap: IS_IOS ? 3 : 2,
   },
   heroLabel: {
     fontSize: FONT_SIZE.xs,
@@ -247,16 +249,16 @@ const styles = StyleSheet.create({
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: 10,
+    gap: IS_IOS ? 8 : 6,
+    marginBottom: IS_IOS ? 14 : 10,
   },
   tile: {
-    width: '48.8%',
+    width: IS_IOS ? '48.5%' : '48.8%',
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    gap: 2,
+    borderRadius: IS_IOS ? 10 : 8,
+    paddingHorizontal: IS_IOS ? 11 : 9,
+    paddingVertical: IS_IOS ? 9 : 7,
+    gap: IS_IOS ? 3 : 2,
   },
   tileLabel: {
     fontSize: FONT_SIZE.xs,
@@ -270,8 +272,8 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   doneBtn: {
-    height: 38,
-    borderRadius: 8,
+    height: IS_IOS ? 42 : 38,
+    borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },

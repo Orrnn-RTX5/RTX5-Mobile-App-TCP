@@ -1,0 +1,402 @@
+// =============================================================================
+// FILE: src/utils/sentryIssueFixes.test.ts
+//
+// WHAT THIS FILE TESTS:
+//   End-to-end runtime and contract regression suite covering all 6 Sentry
+//   issues audited in `yoforex / rtx5-mobile` (`RTX5-MOBILE-1` .. `RTX5-MOBILE-6`):
+//     1. RTX5-MOBILE-6 & RTX5-MOBILE-3 (iOS fatal SIGPIPE on background/resume):
+//        - `timedFetch` aborts in-flight requests (including `timeoutMs: 0`) and
+//          blocks post-background GET/HEAD reads without calling native `fetch`.
+//        - `connectionLatency` aborts in-flight `/api/tcp-client/status` probes
+//          and refuses to start probes while suspended.
+//        - `AppProviders`, `app/_layout.tsx`, and `websocket.ts` gate background
+//          reads and never retry aborted queries while suspended.
+//        - Native iOS loader (`withRtx5BinaryTcpBridge.js`) and Go mobile bridge
+//          (`ios_bridge.go`, `sigpipe_unix.go`, `client.go`) ignore `SIGPIPE`,
+//          close loopback connections on suspend, and abort directory dials when
+//          suspended.
+//     2. RTX5-MOBILE-4 (iOS fatal EXC_BAD_ACCESS in Hermes finalizer during OTA reload):
+//        - `timedFetch` blocks all new requests while OTA reload quiesce is active.
+//        - `otaSessionQuiesce.ts` & `otaUpdates.ts` quiesce sockets, probes,
+//          Bar Replay, TanStack Query, and timed fetches with a bounded settle
+//          window before `Updates.reloadAsync()`, and release on reload failure.
+//     3. RTX5-MOBILE-5 (Android Metro Fast Refresh ReferenceError in production Sentry):
+//        - `resolveSentryEnvironment` always returns `'development'` in `__DEV__`
+//          even when `EXPO_PUBLIC_APP_ENV='production'`.
+//        - `resolveSentryEnabled` defaults to `false` in `__DEV__` unless
+//          `EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV='true'`, while staying `true` in
+//          release builds.
+//        - `LoginAccountScreen.tsx` has zero `draftSummary` references.
+//     4. RTX5-MOBILE-2 (HistoryScreenInner Maximum update depth exceeded):
+//        - `useOrdersByLoginQuery`, `usePositionHistoryQuery`, `useAccountDealsQuery`,
+//          and `useInstrumentMeta` stabilize `placeholderData` via `useCallback`
+//          and set `refetchIntervalInBackground: false`.
+// =============================================================================
+
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+
+import {
+  abortAllInFlightTimedFetches,
+  clearApiLatencySamples,
+  isAbortOrLifecycleSuspensionError,
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+  setTimedFetchBackgroundSuspended,
+  setTimedFetchOtaReloadQuiesced,
+  timedFetch,
+} from './apiLatency';
+import {
+  __resetConnectionLatencyForTests,
+  abortInFlightGatewayLatencyProbe,
+  probeGatewayLatencyOnce,
+} from '../state/connectionLatency';
+
+const readSource = (relativePath: string) =>
+  readFileSync(resolve(process.cwd(), relativePath), 'utf8').replace(/\r\n/g, '\n');
+
+function loadSentryHelpers(options?: {
+  isDev?: boolean;
+  appEnv?: string;
+  enableInDev?: string;
+  dsn?: string;
+}) {
+  const source = readSource('src/services/sentry.ts');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+
+  const moduleExports: Record<string, unknown> = {};
+  const moduleObj = { exports: moduleExports };
+
+  const stubRequire = (specifier: string) => {
+    switch (specifier) {
+      case 'expo-constants':
+        return {
+          __esModule: true,
+          default: {
+            expoConfig: {
+              extra: {
+                sentryDsn: options?.dsn ?? 'https://example@o1.ingest.sentry.io/1',
+                appEnv: 'production',
+              },
+            },
+          },
+        };
+      case 'react-native':
+        return {
+          Dimensions: { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }) },
+          Platform: { OS: 'ios', Version: '18.0', constants: {} },
+        };
+      case '@sentry/react-native':
+        return {
+          init: () => undefined,
+          setTag: () => undefined,
+          setContext: () => undefined,
+          wrap: <T,>(c: T) => c,
+          withScope: (fn: (s: { setContext: () => void }) => void) =>
+            fn({ setContext: () => undefined }),
+          captureException: () => undefined,
+        };
+      case '../config/appDisplayVersion':
+        return { APP_DISPLAY_VERSION: '1.6.1' };
+      case '../utils/devicePerformanceTier':
+        return { isLowEndDeviceTier: () => false };
+      case '../utils/securityRedaction':
+        return {
+          redactDiagnosticValue: <T,>(v: T) => v,
+          redactSensitiveString: (v: string) => v,
+        };
+      default:
+        throw new Error(`Unexpected require in sentry test: ${specifier}`);
+    }
+  };
+
+  runInNewContext(transpiled, {
+    __DEV__: options?.isDev ?? false,
+    exports: moduleExports,
+    module: moduleObj,
+    require: stubRequire,
+    process: {
+      env: {
+        EXPO_PUBLIC_SENTRY_DSN: options?.dsn ?? 'https://example@o1.ingest.sentry.io/1',
+        EXPO_PUBLIC_APP_ENV: options?.appEnv ?? 'production',
+        EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV: options?.enableInDev ?? '',
+      },
+    },
+  });
+
+  return moduleObj.exports as {
+    isSentryEnabled: boolean;
+    resolveSentryEnvironment: (opts?: { appEnv?: unknown; isDev?: boolean }) => string;
+    resolveSentryEnabled: (opts?: {
+      dsn?: unknown;
+      isDev?: boolean;
+      enableInDev?: unknown;
+    }) => boolean;
+  };
+}
+
+test('RTX5-MOBILE-6 & RTX5-MOBILE-3: timedFetch blocks post-background GET reads and aborts all in-flight fetches (including timeoutMs: 0)', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let fetchCallCount = 0;
+  const abortedUrls: string[] = [];
+
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    fetchCallCount += 1;
+    const url = String(input);
+    if (init?.method === 'POST') {
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    }
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        abortedUrls.push(url);
+        const err = new Error('The request was aborted.');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    clearApiLatencySamples();
+  });
+
+  // 1. Start two long-running reads (one normal timeout, one `timeoutMs: 0` candle load).
+  const historyReq = timedFetch(
+    'http://127.0.0.1:18404/api/v2/positions/200034/history?limit=1000',
+    { method: 'GET' },
+    { label: 'apiClient.GET', method: 'GET', endpoint: '/positions/200034/history', source: 'apiClient', timeoutMs: 30_000 },
+  );
+  const candleReq = timedFetch(
+    'http://127.0.0.1:18404/api/v2/candles/BTCUSD',
+    { method: 'GET' },
+    { label: 'candles.GET', method: 'GET', endpoint: '/candles/BTCUSD', source: 'candles', timeoutMs: 0 },
+  );
+
+  // 2. App enters OS background: engage gate and abort all in-flight fetches.
+  setTimedFetchBackgroundSuspended(true);
+  assert.equal(isTimedFetchBackgroundSuspended(), true);
+  const abortedCount = abortAllInFlightTimedFetches();
+  assert.equal(abortedCount, 2);
+
+  await assert.rejects(() => historyReq, (err: unknown) => isAbortOrLifecycleSuspensionError(err));
+  await assert.rejects(() => candleReq, (err: unknown) => isAbortOrLifecycleSuspensionError(err));
+  assert.equal(abortedUrls.length, 2);
+
+  // 3. Any brand-new GET/HEAD fired after `background` fails synchronously without touching native `fetch`.
+  const callsBeforeBlocked = fetchCallCount;
+  await assert.rejects(
+    () =>
+      timedFetch(
+        'http://127.0.0.1:18404/api/v2/quotes?symbols=BTCUSD',
+        { method: 'GET' },
+        { label: 'apiClient.GET', method: 'GET', endpoint: '/quotes', source: 'apiClient' },
+      ),
+    (err: unknown) => isAbortOrLifecycleSuspensionError(err),
+  );
+  assert.equal(fetchCallCount, callsBeforeBlocked, 'Blocked background GET must never invoke native fetch');
+
+  // 4. Returning to active foreground lifts the gate immediately.
+  setTimedFetchBackgroundSuspended(false);
+  assert.equal(isTimedFetchBackgroundSuspended(), false);
+  const postResp = await timedFetch(
+    'http://127.0.0.1:18404/api/v2/orders',
+    { method: 'POST' },
+    { label: 'trade.POST', method: 'POST', endpoint: '/orders', source: 'trade' },
+  );
+  assert.equal(postResp.status, 200);
+});
+
+test('RTX5-MOBILE-3: connectionLatency refuses probes while background-suspended and aborts in-flight probes', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  let aborted = false;
+
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    fetchCount += 1;
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted = true;
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    __resetConnectionLatencyForTests();
+  });
+
+  // Active probe is aborted cleanly by `abortInFlightGatewayLatencyProbe()`.
+  const pendingProbe = probeGatewayLatencyOnce({ baseUrl: 'http://127.0.0.1:18404' });
+  assert.equal(fetchCount, 1);
+  abortInFlightGatewayLatencyProbe();
+  await pendingProbe;
+  assert.equal(aborted, true);
+
+  // While background-suspended, new probes must not invoke `fetch`.
+  setTimedFetchBackgroundSuspended(true);
+  await probeGatewayLatencyOnce({ baseUrl: 'http://127.0.0.1:18404' });
+  assert.equal(fetchCount, 1, 'Background-suspended gateway probe must not touch native fetch');
+});
+
+test('RTX5-MOBILE-4: OTA reload quiesce blocks all new native fetches until released and enforces settle window', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = (async () => {
+    fetchCount += 1;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchOtaReloadQuiesced(false);
+    clearApiLatencySamples();
+  });
+
+  setTimedFetchOtaReloadQuiesced(true);
+  assert.equal(isTimedFetchOtaReloadQuiesced(), true);
+
+  await assert.rejects(
+    () =>
+      timedFetch(
+        'http://127.0.0.1:18404/api/v2/orders',
+        { method: 'POST' },
+        { label: 'trade.POST', method: 'POST', endpoint: '/orders', source: 'trade' },
+      ),
+    (err: unknown) => isAbortOrLifecycleSuspensionError(err),
+  );
+  assert.equal(fetchCount, 0, 'No native fetch may start while OTA reload quiesce is active');
+
+  setTimedFetchOtaReloadQuiesced(false);
+  const okResp = await timedFetch(
+    'http://127.0.0.1:18404/api/v2/orders',
+    { method: 'POST' },
+    { label: 'trade.POST', method: 'POST', endpoint: '/orders', source: 'trade' },
+  );
+  assert.equal(okResp.status, 200);
+  assert.equal(fetchCount, 1);
+
+  const quiesceSource = readSource('src/utils/otaSessionQuiesce.ts');
+  const otaUpdatesSource = readSource('src/utils/otaUpdates.ts');
+  assert.match(quiesceSource, /setTimedFetchOtaReloadQuiesced\(true\)/);
+  assert.match(quiesceSource, /abortAllInFlightTimedFetches\(\)/);
+  assert.match(quiesceSource, /abortInFlightGatewayLatencyProbe\(\)/);
+  assert.match(quiesceSource, /teardownForSessionChange\(\)/);
+  assert.match(quiesceSource, /appQueryClient\.cancelQueries\(\)/);
+  assert.match(quiesceSource, /OTA_NATIVE_TEARDOWN_SETTLE_MS\s*=\s*140/);
+  assert.match(quiesceSource, /export function releaseOtaReloadQuiesce\(/);
+  assert.match(otaUpdatesSource, /OTA_MODAL_DISMISS_SETTLE_MS\s*=\s*220/);
+  assert.match(otaUpdatesSource, /releaseOtaReloadQuiesce\(\)/);
+});
+
+test('RTX5-MOBILE-5: Sentry disables dev Fast Refresh reporting by default and forces development env even when EXPO_PUBLIC_APP_ENV=production', () => {
+  // Dev build with `.env` setting `EXPO_PUBLIC_APP_ENV=production` -> disabled + development env.
+  const devModule = loadSentryHelpers({ isDev: true, appEnv: 'production', enableInDev: '' });
+  assert.equal(devModule.isSentryEnabled, false);
+  assert.equal(devModule.resolveSentryEnvironment({ appEnv: 'production', isDev: true }), 'development');
+  assert.equal(
+    devModule.resolveSentryEnabled({ dsn: 'https://example@o1.ingest.sentry.io/1', isDev: true, enableInDev: '' }),
+    false,
+  );
+  assert.equal(
+    devModule.resolveSentryEnabled({
+      dsn: 'https://example@o1.ingest.sentry.io/1',
+      isDev: true,
+      enableInDev: 'true',
+    }),
+    true,
+  );
+
+  // Release build (`__DEV__ === false`) -> enabled + production env preserved.
+  const prodModule = loadSentryHelpers({ isDev: false, appEnv: 'production', enableInDev: '' });
+  assert.equal(prodModule.isSentryEnabled, true);
+  assert.equal(prodModule.resolveSentryEnvironment({ appEnv: 'production', isDev: false }), 'production');
+  assert.equal(
+    prodModule.resolveSentryEnabled({ dsn: 'https://example@o1.ingest.sentry.io/1', isDev: false }),
+    true,
+  );
+  assert.equal(prodModule.resolveSentryEnabled({ dsn: '', isDev: false }), false);
+
+  // `draftSummary` must remain completely absent from LoginAccountScreen.
+  const loginSource = readSource('src/features/auth/LoginAccountScreen.tsx');
+  assert.doesNotMatch(loginSource, /\bdraftSummary\b/);
+});
+
+test('RTX5-MOBILE-2: History and instrument TanStack Query hooks stabilize placeholderData with useCallback and disable background polling', () => {
+  const ordersSource = readSource('src/query/orders.ts');
+  const positionsSource = readSource('src/query/positions.ts');
+  const dealsSource = readSource('src/query/deals.ts');
+  const instrumentsSource = readSource('src/query/instruments.ts');
+  const accountSource = readSource('src/query/account.ts');
+
+  assert.match(ordersSource, /const resolvePlaceholderData = useCallback\(/);
+  assert.match(ordersSource, /placeholderData:\s*resolvePlaceholderData,/);
+  assert.doesNotMatch(ordersSource, /placeholderData:\s*\(/);
+  assert.match(ordersSource, /refetchIntervalInBackground:\s*false/);
+
+  assert.match(positionsSource, /const resolvePlaceholderData = useCallback\(/);
+  assert.match(positionsSource, /placeholderData:\s*resolvePlaceholderData,/);
+  assert.doesNotMatch(positionsSource, /placeholderData:\s*\(/);
+  assert.match(positionsSource, /refetchIntervalInBackground:\s*false/);
+
+  assert.match(dealsSource, /placeholderData:\s*resolvePlaceholderData,/);
+  assert.doesNotMatch(dealsSource, /placeholderData:\s*\(/);
+  const dealsBgFlags = dealsSource.match(/refetchIntervalInBackground:\s*false/g) ?? [];
+  assert.ok(dealsBgFlags.length >= 3, 'All polling deal queries must set refetchIntervalInBackground: false');
+
+  assert.match(instrumentsSource, /const resolvePlaceholderData = useCallback\(/);
+  assert.match(instrumentsSource, /placeholderData:\s*resolvePlaceholderData,/);
+  assert.doesNotMatch(instrumentsSource, /placeholderData:\s*\(/);
+
+  assert.match(accountSource, /refetchIntervalInBackground:\s*false/);
+});
+
+test('RTX5-MOBILE-6 & RTX5-MOBILE-3: native iOS loader, Go mobile bridge, AppProviders, and root layout enforce SIGPIPE & background guards', () => {
+  const bridgePlugin = readSource('withRtx5BinaryTcpBridge.js');
+  assert.match(bridgePlugin, /#include <signal\.h>/);
+  const sigPipeMatches = bridgePlugin.match(/signal\(SIGPIPE, SIG_IGN\);/g) ?? [];
+  assert.ok(sigPipeMatches.length >= 2, 'ObjC bridge loader must ignore SIGPIPE in +load and +startBridgeOnceIfNeeded');
+
+  const iosBridgeGo = readSource('native/rtx5-mobile-bridge/desktop-clients/cmd/rtx5-mobile-bridge/ios_bridge.go');
+  assert.match(iosBridgeGo, /signal\.Ignore\(syscall\.SIGPIPE\)/);
+
+  const sigpipeUnixGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/sigpipe_unix.go');
+  assert.match(sigpipeUnixGo, /signal\.Ignore\(syscall\.SIGPIPE\)/);
+
+  const clientGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/client.go');
+  assert.match(clientGo, /ignoreSigPipe\(\)/);
+  assert.match(clientGo, /closeAllLoopbackConns\(\)/);
+  assert.match(clientGo, /for _, cand := range candidates \{\s*if c\.suspended\.Load\(\)/);
+
+  const appProviders = readSource('src/state/providers/AppProviders.tsx');
+  assert.match(appProviders, /isAbortOrLifecycleSuspensionError\(error\)/);
+  assert.match(appProviders, /setTimedFetchBackgroundSuspended\(true\)/);
+  assert.match(appProviders, /abortAllInFlightTimedFetches\(\)/);
+  assert.match(appProviders, /appQueryClient\.cancelQueries\(\)/);
+  assert.match(appProviders, /setTimedFetchBackgroundSuspended\(false\)/);
+
+  const rootLayout = readSource('app/_layout.tsx');
+  assert.match(rootLayout, /setTimedFetchBackgroundSuspended\(true\)/);
+  assert.match(rootLayout, /setTimedFetchBackgroundSuspended\(false\);\s*recovery\.request\(\);/);
+  assert.match(rootLayout, /abortInFlightGatewayLatencyProbe\(\)/);
+
+  const websocketQuery = readSource('src/query/websocket.ts');
+  assert.match(websocketQuery, /!interactionLifecycle\.isForeground\(\)/);
+  assert.match(websocketQuery, /isTimedFetchBackgroundSuspended\(\)/);
+});

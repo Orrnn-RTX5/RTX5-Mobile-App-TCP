@@ -107,6 +107,10 @@ test('open/close trade arrows and solid connectors render directly on the LWC ca
   assert.match(drawBody, /ctx\.moveTo\(tipX, tipY\)/);
   assert.match(drawBody, /ctx\.fillStyle = arrowColor/);
   assert.match(drawBody, /isTradeHistoryArrowMarker\(arrowMarker\)/);
+  assert.match(drawBody, /TRADE_HISTORY_SEGMENT_OVERLAP_PX/);
+  assert.match(drawBody, /TRADE_HISTORY_ARROW_OVERLAP_PX/);
+  assert.match(drawBody, /drawnCanvasSegments/);
+  assert.match(drawBody, /drawnCanvasArrows/);
   assert.match(drawBody, /ctx\.restore\(\)/);
 
   // 4. DOM history nodes are skipped/pruned when canvas primitive owns rendering so there are never duplicate lagging DOM lines
@@ -160,6 +164,8 @@ test('ChartWebViewHtml recoverChartSurface and replay hooks contain zero undecla
     'resolveChartTimeAtCoordinate',
     'upsertRawSeriesDatum',
     'renderTradeHistoryArrowNode',
+    'renderTradeHistorySegmentDom',
+    'drawTradeHistoryOnCanvas',
   ]);
 
   const checked = new Set<string>();
@@ -174,7 +180,22 @@ test('ChartWebViewHtml recoverChartSurface and replay hooks contain zero undecla
       collectScopeDecls(node.body, locals);
 
       const undeclared = new Set<string>();
-      const walkBody = (n: ts.Node) => {
+      const walkBody = (n: ts.Node, scope: Set<string>) => {
+        if (
+          n !== node.body &&
+          (ts.isFunctionExpression(n) || ts.isArrowFunction(n) || ts.isFunctionDeclaration(n)) &&
+          n.body
+        ) {
+          const childScope = new Set(scope);
+          if (ts.isFunctionDeclaration(n) && n.name) childScope.add(n.name.text);
+          if (ts.isFunctionExpression(n) && n.name) childScope.add(n.name.text);
+          for (const param of n.parameters) {
+            if (ts.isIdentifier(param.name)) childScope.add(param.name.text);
+          }
+          collectScopeDecls(n.body, childScope);
+          walkBody(n.body, childScope);
+          return;
+        }
         if (ts.isIdentifier(n)) {
           const parent = n.parent;
           if (
@@ -182,19 +203,20 @@ test('ChartWebViewHtml recoverChartSurface and replay hooks contain zero undecla
             (ts.isPropertyAssignment(parent) && parent.name === n) ||
             (ts.isVariableDeclaration(parent) && parent.name === n) ||
             (ts.isFunctionDeclaration(parent) && parent.name === n) ||
+            (ts.isFunctionExpression(parent) && parent.name === n) ||
             (ts.isParameter(parent) && parent.name === n) ||
             (ts.isLabeledStatement(parent) && parent.label === n) ||
             (ts.isBreakOrContinueStatement(parent) && parent.label === n)
           ) {
             return;
           }
-          if (!locals.has(n.text)) {
+          if (!scope.has(n.text)) {
             undeclared.add(n.text);
           }
         }
-        ts.forEachChild(n, walkBody);
+        ts.forEachChild(n, (child) => walkBody(child, scope));
       };
-      walkBody(node.body);
+      walkBody(node.body, locals);
       assert.deepEqual([...undeclared], [], `${fnName} must not reference undeclared identifiers`);
     }
     ts.forEachChild(node, visit);

@@ -41,8 +41,8 @@ import '../src/utils/installRuntimeConsole';
 // Initialize Reanimated's native UI-thread animation runtime at startup.
 import 'react-native-reanimated';
 
-// Import the Sentry wrapper that captures unhandled crashes and performance traces for the root component.
-import { wrapWithSentry } from '../src/services/sentry';
+// Import the Sentry wrapper + deferred SDK initializer so native Sentry init never stalls Frame 0.
+import { ensureSentryInitialized, wrapWithSentry } from '../src/services/sentry';
 
 // Import Expo Router's Stack navigator plus hooks to read the current URL path and navigate programmatically.
 import { Stack, usePathname, useRouter } from 'expo-router';
@@ -66,7 +66,12 @@ import { ThemeProvider, DarkTheme, DefaultTheme } from '@react-navigation/native
 import { enableFreeze } from 'react-native-screens';
 
 // Import the global context wrapper (React Query, SafeAreaProvider, gesture root, etc.) for the whole app.
-import { AppProviders } from '../src/state/providers/AppProviders';
+import { AppProviders, appQueryClient } from '../src/state/providers/AppProviders';
+import {
+  abortAllInFlightTimedFetches,
+  setTimedFetchBackgroundSuspended,
+} from '../src/utils/apiLatency';
+import { abortInFlightGatewayLatencyProbe } from '../src/state/connectionLatency';
 
 // Import the crash-catching ErrorBoundary component that prevents a UI bug from white-screening the app.
 import { ErrorBoundary } from '../src/ui/components/ErrorBoundary';
@@ -201,7 +206,21 @@ function StartupLogoScreen() {
     });
   }, []);
 
-  // Render the branded X5 splash logo screen.
+  // When entry-classic.js's opaque StartupSplashOverlay is already covering the
+  // screen, skip mounting a duplicate hidden X5StartupSplash SVG + Animated tree
+  // underneath it so Frame 0 commits immediately with zero wasted work.
+  if ((globalThis as Record<string, unknown>).__rtx5BootstrapSplashActive === true) {
+    return (
+      <View
+        style={{ flex: 1, backgroundColor: themeMode === 'light' ? '#f0f2f5' : '#0a0c10' }}
+        onLayout={() => {
+          void SplashScreen.hideAsync().catch(() => undefined);
+        }}
+      />
+    );
+  }
+
+  // Render the branded X5 splash logo screen (fallback when entry-classic overlay is not active).
   return (
     <X5StartupSplash
 
@@ -813,28 +832,13 @@ const InnerLayout = memo(function InnerLayout() {
       {/* Keeps the phone's top status bar icons synced with dark/light mode. */}
       <AppStatusBar />
 
-      {/* Listens for blown-account journal navigation triggers at the root level. */}
-      <BlownAccountJournalNavigator />
-
-      {/* Installs native biometric/push adapters and handles notification tap deep links. */}
-      <NotificationResponseBridge />
-
       {/* Renders the theme-aware Expo Router Stack with all screens. */}
       <ThemedNavigatorShell />
 
-      {/* Startup-critical overlays stay mounted on Frame 0 so logged-out guest feed bootstrap begins immediately. */}
-      <ThemeModeRenderPriorityContext.Provider value="retained">
-        {/* Manages guest-mode public market connection and broker picker prompts when logged out. */}
-        <GuestFlowHost />
-
-        {/* Centered popup shown when an investor (read-only) login tries to place or manage a trade. */}
-        <InvestorPasswordRequiredHost />
-      </ThemeModeRenderPriorityContext.Provider>
-
-      {/* Non-visible retained overlay hosts & sidebar drawer defer until the first real screen paints, keeping Frame 0 dedicated to Quotes. */}
+      {/* Non-visible retained overlay hosts, guest auth modal host, notification/journal bridges & sidebar drawer defer until the first real screen paints, keeping Frame 0 100% dedicated to Quotes. */}
       <DeferredRootRetainedHosts />
 
-      {/* Biometric access gate overlays protected sessions on launch and foreground return when enabled. */}
+      {/* Biometric access gate overlays protected sessions on launch and foreground return when enabled (returns null in 0ms when disabled). */}
       <BiometricLockGate />
     </>
   );
@@ -871,8 +875,20 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
 
   return (
     <>
+      {/* Listens for blown-account journal navigation triggers at the root level. */}
+      <BlownAccountJournalNavigator />
+
+      {/* Installs native biometric/push adapters and handles notification tap deep links. */}
+      <NotificationResponseBridge />
+
       {/* Put all pre-mounted background hosts on 'retained' theme priority so toggling theme stays butter-smooth. */}
       <ThemeModeRenderPriorityContext.Provider value="retained">
+        {/* Manages guest-mode public market connection and broker picker prompts when logged out. */}
+        <GuestFlowHost />
+
+        {/* Centered popup shown when an investor (read-only) login tries to place or manage a trade. */}
+        <InvestorPasswordRequiredHost />
+
         {/* Coordinates idle background pre-warming of retained screen hosts. */}
         <RetainedRoutePrewarmProvider>
           {/* Root-level retained handoffs cover every native broker-flow route. */}
@@ -986,8 +1002,8 @@ import { STARTUP_ICON_FONTS } from '../src/services/startupWarmup';
 // Import global error handler installer and structured startup timing logger.
 import { installGlobalStartupErrorHandlers, logStartupDiagnostic } from '../src/utils/startupDiagnostics';
 
-// Import atomic session restore function that reads encrypted credentials from SecureStore at launch.
-import { restoreBrokerSession } from '../src/services/brokerSessionCoordinator';
+// Import atomic session restore & read-only SecureStore prewarm helpers for cold launch.
+import { prewarmBrokerSessionRestoreReads, restoreBrokerSession } from '../src/services/brokerSessionCoordinator';
 
 // Import factory that builds a state machine to safely re-validate tokens and reconnect sockets on app resume.
 import { createForegroundSessionRecovery } from '../src/services/foregroundSessionRecovery';
@@ -1065,6 +1081,12 @@ function RootLayout() {
     void SplashScreen.hideAsync().catch(() => undefined);
   }, []);
 
+  // Pre-warm the two read-only SecureStore reads (session manifest + credential bundle)
+  // in parallel with userPreferences AsyncStorage hydration so restoreBrokerSession hits warm cache.
+  useEffect(() => {
+    prewarmBrokerSessionRestoreReads();
+  }, []);
+
   // Kick off prefetching the public broker directory in parallel while fonts and SecureStore finish loading.
   useEffect(() => {
     // This anonymous directory is needed by both restore validation and the
@@ -1085,10 +1107,13 @@ function RootLayout() {
     return () => { subscription.remove(); void flushTerminalJournalStorage(); };
   }, []);
 
-  // Restore the user's encrypted broker session from SecureStore as soon as userPreferences have hydrated.
+  // Restore the user's encrypted broker session from SecureStore IMMEDIATELY on mount
+  // in parallel with `useUserPreferences` AsyncStorage hydration (`restoreBrokerSession`
+  // awaits preference hydration internally right before Step 4 commit), cutting the
+  // serial wait between AsyncStorage and SecureStore/bridge verification completely.
   useEffect(() => {
-    // Wait until preferences finish hydrating, and never run this startup restore twice.
-    if (!hasHydrated || sessionRestoreStartedRef.current) {
+    // Never run this startup restore twice.
+    if (sessionRestoreStartedRef.current) {
       return;
     }
 
@@ -1132,7 +1157,28 @@ function RootLayout() {
     return () => {
       cancelled = true;
     };
-  }, [hasHydrated]);
+  }, []);
+
+  // Initialize Sentry native/JS SDK right after the first visual frame paints (with a
+  // bounded fallback timer) so `RNSentry.initNativeSdk()` never blocks cold launch while
+  // crash telemetry stays active immediately after first paint (and synchronously on any crash).
+  const startupReadyForTelemetry = hasHydrated && sessionRestoreComplete && fontsReady;
+  useEffect(() => {
+    const fallbackTimer = setTimeout(() => {
+      ensureSentryInitialized();
+    }, 1500);
+    if (!startupReadyForTelemetry) {
+      return () => clearTimeout(fallbackTimer);
+    }
+    const cancelFrame = scheduleAfterVisualFrame(() => {
+      clearTimeout(fallbackTimer);
+      ensureSentryInitialized();
+    });
+    return () => {
+      clearTimeout(fallbackTimer);
+      cancelFrame();
+    };
+  }, [startupReadyForTelemetry]);
 
   // Log a one-time diagnostic snapshot when RootLayout first mounts.
   useEffect(() => {
@@ -1235,7 +1281,9 @@ function RootLayout() {
     // Helper that pauses recovery work, aborts in-flight HTTP calls, and suspends all live WebSockets while backgrounded or switching accounts.
     const suspendSocketDemand = () => {
       recovery.suspend();
+      abortInFlightGatewayLatencyProbe();
       brokerApi.abortInFlightRequests();
+      void appQueryClient.cancelQueries().catch(() => undefined);
       resetBinaryOrderFastLaneSocket();
       brokerRealtimeService.suspend();
       accountWsService.suspend();
@@ -1245,8 +1293,15 @@ function RootLayout() {
 
     // Apply the right initial state immediately based on whether the app is currently backgrounded or active.
     if (AppState.currentState !== 'active') {
+      if (AppState.currentState === 'background') {
+        setTimedFetchBackgroundSuspended(true);
+      }
       suspendSocketDemand();
+      if (AppState.currentState === 'background') {
+        abortAllInFlightTimedFetches();
+      }
     } else {
+      setTimedFetchBackgroundSuspended(false);
       recovery.request();
     }
 
@@ -1259,13 +1314,21 @@ function RootLayout() {
         return;
       }
 
-      // When moving to background (or non-active on Android), suspend sockets to save battery and bandwidth.
+      // When moving to background (or non-active on Android), gate new read fetches and suspend sockets
+      // immediately so no loopback `127.0.0.1:18404` HTTP request stays half-open across iOS suspension (`RTX5-MOBILE-6`).
       if (nextState !== 'active') {
+        if (nextState === 'background') {
+          setTimedFetchBackgroundSuspended(true);
+        }
         suspendSocketDemand();
+        if (nextState === 'background') {
+          abortAllInFlightTimedFetches();
+        }
         return;
       }
 
-      // When returning to active foreground state, trigger token check + socket resume + data refresh.
+      // Lift background network gate before triggering token check + socket resume + data refresh.
+      setTimedFetchBackgroundSuspended(false);
       recovery.request();
     });
 

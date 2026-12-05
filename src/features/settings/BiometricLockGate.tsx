@@ -27,6 +27,28 @@ import { useTheme } from '../../ui/theme/useTheme';
 export function BiometricLockGate() {
   const biometricLockEnabled = useUserPreferences((s) => s.biometricLockEnabled);
   const isLoggedIn = useUserPreferences((s) => s.isLoggedIn);
+
+  // Zero-cost Frame-0 fast-path: skip theme/translation hooks and AppState listeners
+  // completely when biometric lock is disabled or user is signed out.
+  if (!biometricLockEnabled || !isLoggedIn) {
+    return null;
+  }
+
+  return (
+    <BiometricLockGateActive
+      biometricLockEnabled={biometricLockEnabled}
+      isLoggedIn={isLoggedIn}
+    />
+  );
+}
+
+function BiometricLockGateActive({
+  biometricLockEnabled,
+  isLoggedIn,
+}: {
+  biometricLockEnabled: boolean;
+  isLoggedIn: boolean;
+}) {
   const T = useTheme();
   const isDark = useIsDarkTheme();
   const { t } = useTranslation();

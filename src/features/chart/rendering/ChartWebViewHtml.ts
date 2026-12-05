@@ -13112,7 +13112,9 @@ export const CH_HTML = `
           var historyMinX = -24;
           var historyMaxX = historyPaneWidth > 0 ? historyPaneWidth + 24 : Infinity;
           var MAX_RENDERED_HISTORY_SEGMENTS = 80;
+          var TRADE_HISTORY_SEGMENT_OVERLAP_PX = 8;
           var renderedSegmentCount = 0;
+          var drawnDomSegments = [];
           for (var i = segments.length - 1; i >= 0 && renderedSegmentCount < MAX_RENDERED_HISTORY_SEGMENTS; i--) {
             var segment = segments[i];
             if (!segment || typeof segment.id !== 'string' || !segment.id) continue;
@@ -13147,6 +13149,25 @@ export const CH_HTML = `
             ) {
               continue;
             }
+            var color = typeof segment.color === 'string' && segment.color
+              ? segment.color
+              : '#2962FF';
+            var overlapsExistingSegment = false;
+            for (var ds = 0; ds < drawnDomSegments.length; ds++) {
+              var prevDomSeg = drawnDomSegments[ds];
+              if (
+                prevDomSeg.color === color &&
+                Math.abs(fromX - prevDomSeg.fromX) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX &&
+                Math.abs(fromY - prevDomSeg.fromY) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX &&
+                Math.abs(toX - prevDomSeg.toX) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX &&
+                Math.abs(toY - prevDomSeg.toY) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX
+              ) {
+                overlapsExistingSegment = true;
+                break;
+              }
+            }
+            if (overlapsExistingSegment) continue;
+            drawnDomSegments.push({ fromX: fromX, fromY: fromY, toX: toX, toY: toY, color: color });
             renderedSegmentCount += 1;
 
             var deltaX = toX - fromX;
@@ -13167,9 +13188,6 @@ export const CH_HTML = `
                 : 0.55;
             var baseLineHeight = lineWidth < 1 ? 1 : lineWidth;
             var verticalScale = lineWidth < 1 ? lineWidth : 1;
-            var color = typeof segment.color === 'string' && segment.color
-              ? segment.color
-              : '#2962FF';
             if (!line._rtx5StaticStyled) {
               line._rtx5StaticStyled = true;
               line.setAttribute('data-rtx5-role', 'trade-history-segment');
@@ -13217,7 +13235,9 @@ export const CH_HTML = `
           var arrowMarkers = payload && Array.isArray(payload.markers) ? payload.markers : [];
           var arrowSize = null;
           var MAX_RENDERED_HISTORY_ARROWS = 160;
+          var TRADE_HISTORY_ARROW_OVERLAP_PX = 8;
           var renderedArrowCount = 0;
+          var drawnDomArrows = [];
           for (var m = arrowMarkers.length - 1; m >= 0 && renderedArrowCount < MAX_RENDERED_HISTORY_ARROWS; m--) {
             var arrowMarker = arrowMarkers[m];
             if (!isTradeHistoryArrowMarker(arrowMarker)) continue;
@@ -13240,6 +13260,25 @@ export const CH_HTML = `
             ) {
               continue;
             }
+            var arrowUp = arrowMarker.shape === 'arrowUp';
+            var arrowColor = typeof arrowMarker.color === 'string' && arrowMarker.color
+              ? arrowMarker.color
+              : '#2962FF';
+            var overlapsExistingArrow = false;
+            for (var da = 0; da < drawnDomArrows.length; da++) {
+              var prevDomArrow = drawnDomArrows[da];
+              if (
+                prevDomArrow.up === arrowUp &&
+                prevDomArrow.color === arrowColor &&
+                Math.abs(arrowX - prevDomArrow.x) <= TRADE_HISTORY_ARROW_OVERLAP_PX &&
+                Math.abs(arrowY - prevDomArrow.y) <= TRADE_HISTORY_ARROW_OVERLAP_PX
+              ) {
+                overlapsExistingArrow = true;
+                break;
+              }
+            }
+            if (overlapsExistingArrow) continue;
+            drawnDomArrows.push({ x: arrowX, y: arrowY, up: arrowUp, color: arrowColor });
             renderedArrowCount += 1;
             if (!arrowSize) arrowSize = resolveTradeHistoryArrowSize(timeScale);
             var arrowKey = 'history-arrow:' + arrowMarker.id;
@@ -13247,10 +13286,6 @@ export const CH_HTML = `
             if (!arrowNode) continue;
             liveHistoryKeys.push(arrowKey);
             if (Array.isArray(liveOverlayKeys)) liveOverlayKeys.push(arrowKey);
-            var arrowUp = arrowMarker.shape === 'arrowUp';
-            var arrowColor = typeof arrowMarker.color === 'string' && arrowMarker.color
-              ? arrowMarker.color
-              : '#2962FF';
             renderTradeHistoryArrowNode(arrowNode, arrowUp, arrowColor, arrowSize);
             if (!arrowNode._rtx5StaticStyled) {
               arrowNode._rtx5StaticStyled = true;
@@ -13332,14 +13367,18 @@ export const CH_HTML = `
           var maxX = isFinite(mediaWidth) ? mediaWidth + 24 : Infinity;
           var MAX_RENDERED_HISTORY_SEGMENTS = 80;
           var MAX_RENDERED_HISTORY_ARROWS = 160;
+          var TRADE_HISTORY_SEGMENT_OVERLAP_PX = 8;
+          var TRADE_HISTORY_ARROW_OVERLAP_PX = 8;
 
           ctx.save();
           try {
             // 1. Crisp DASHED connector lines matching the exact open trade line style (4px dash / 4px gap, 0.55 CSS px, opacity 0.9).
+            //    Deduplicate visually overlapping same-side connectors (e.g., 50 bulk trades from 45000 -> 46000) into one crisp line.
             var dashPx = Math.max(2, Math.round(4 * hpr));
             var gapPx = Math.max(2, Math.round(4 * hpr));
             ctx.setLineDash([dashPx, gapPx]);
             var renderedSegments = 0;
+            var drawnCanvasSegments = [];
             for (var i = segments.length - 1; i >= 0 && renderedSegments < MAX_RENDERED_HISTORY_SEGMENTS; i--) {
               var segment = segments[i];
               if (!segment || typeof segment.id !== 'string' || !segment.id) continue;
@@ -13370,12 +13409,28 @@ export const CH_HTML = `
               ) {
                 continue;
               }
+              var color = typeof segment.color === 'string' && segment.color ? segment.color : '#2962FF';
+              var overlapsCanvasSegment = false;
+              for (var cs = 0; cs < drawnCanvasSegments.length; cs++) {
+                var prevCanvasSeg = drawnCanvasSegments[cs];
+                if (
+                  prevCanvasSeg.color === color &&
+                  Math.abs(fromX - prevCanvasSeg.fromX) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX &&
+                  Math.abs(fromY - prevCanvasSeg.fromY) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX &&
+                  Math.abs(toX - prevCanvasSeg.toX) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX &&
+                  Math.abs(toY - prevCanvasSeg.toY) <= TRADE_HISTORY_SEGMENT_OVERLAP_PX
+                ) {
+                  overlapsCanvasSegment = true;
+                  break;
+                }
+              }
+              if (overlapsCanvasSegment) continue;
+              drawnCanvasSegments.push({ fromX: fromX, fromY: fromY, toX: toX, toY: toY, color: color });
               renderedSegments += 1;
               var lineWidth =
                 typeof segment.lineWidth === 'number' && isFinite(segment.lineWidth)
                   ? Math.max(0.4, Math.min(4, segment.lineWidth))
                   : 0.55;
-              var color = typeof segment.color === 'string' && segment.color ? segment.color : '#2962FF';
               var x1 = fromX * hpr;
               var y1 = fromY * vpr;
               var x2 = toX * hpr;
@@ -13392,9 +13447,11 @@ export const CH_HTML = `
             }
 
             // 2. Professional MT5-style filled open/close arrows anchored directly at exact (time, price) with no extra dot.
+            //    Deduplicate visually overlapping arrows of the same shape & color into one crisp arrow.
             ctx.setLineDash([]);
             var arrowSize = null;
             var renderedArrows = 0;
+            var drawnCanvasArrows = [];
             for (var m = arrowMarkers.length - 1; m >= 0 && renderedArrows < MAX_RENDERED_HISTORY_ARROWS; m--) {
               var arrowMarker = arrowMarkers[m];
               if (!isTradeHistoryArrowMarker(arrowMarker)) continue;
@@ -13415,12 +13472,27 @@ export const CH_HTML = `
               if (typeof arrowY !== 'number' || !isFinite(arrowY)) {
                 continue;
               }
-              renderedArrows += 1;
-              if (!arrowSize) arrowSize = resolveTradeHistoryArrowSize(timeScale);
               var arrowUp = arrowMarker.shape === 'arrowUp';
               var arrowColor = typeof arrowMarker.color === 'string' && arrowMarker.color
                 ? arrowMarker.color
                 : '#2962FF';
+              var overlapsCanvasArrow = false;
+              for (var ca = 0; ca < drawnCanvasArrows.length; ca++) {
+                var prevCanvasArrow = drawnCanvasArrows[ca];
+                if (
+                  prevCanvasArrow.up === arrowUp &&
+                  prevCanvasArrow.color === arrowColor &&
+                  Math.abs(arrowX - prevCanvasArrow.x) <= TRADE_HISTORY_ARROW_OVERLAP_PX &&
+                  Math.abs(arrowY - prevCanvasArrow.y) <= TRADE_HISTORY_ARROW_OVERLAP_PX
+                ) {
+                  overlapsCanvasArrow = true;
+                  break;
+                }
+              }
+              if (overlapsCanvasArrow) continue;
+              drawnCanvasArrows.push({ x: arrowX, y: arrowY, up: arrowUp, color: arrowColor });
+              renderedArrows += 1;
+              if (!arrowSize) arrowSize = resolveTradeHistoryArrowSize(timeScale);
               var w = arrowSize.width;
               var h = arrowSize.height;
               var dir = arrowUp ? 1 : -1;

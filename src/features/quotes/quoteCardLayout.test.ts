@@ -11,6 +11,8 @@
 // =============================================================================
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { resolveQuoteCardLayout } from './quoteCardLayout';
 
@@ -50,4 +52,27 @@ test('rotation and safe-area reduced widths recalculate quote geometry', () => {
   assert.equal(resolveQuoteCardLayout(360).compact, false);
   assert.equal(resolveQuoteCardLayout(320).compact, true);
   assert.equal(resolveQuoteCardLayout(844 - 59 * 2).stacked, false);
+});
+
+test('QuotesScreen keeps Vol and Spread on a single non-wrapping line', () => {
+  const quotesSource = readFileSync(
+    resolve(process.cwd(), 'src/features/quotes/QuotesScreen.tsx'),
+    'utf8',
+  );
+
+  const cardRow2Block = quotesSource.match(/cardRow2:\s*\{([\s\S]*?)\n\s*\},/)?.[1] ?? '';
+  assert.match(cardRow2Block, /flexWrap:\s*'nowrap'/);
+  assert.doesNotMatch(cardRow2Block, /flexWrap:\s*'wrap'/);
+
+  const statValueBlock = quotesSource.match(/statValue:\s*\{([\s\S]*?)\},/)?.[1] ?? '';
+  assert.doesNotMatch(
+    statValueBlock,
+    /\bfontSize\b/,
+    'nested statValue spans must inherit scaled fontSize from volSpreadText',
+  );
+
+  assert.match(
+    quotesSource,
+    /style=\{\[sc\.volSpreadText, \{ color: secondaryText \}\]\}\s*numberOfLines=\{1\}\s*ellipsizeMode="tail"\s*adjustsFontSizeToFit=\{shouldFitMetaRow\}\s*minimumFontScale=\{0\.62\}/,
+  );
 });

@@ -18,7 +18,18 @@ import {
 } from '../newsTheme';
 import type { NewsItem } from '../types';
 import {
+  buildNewsChartSeries,
+  clearNewsMarketChartCaches,
+  fetchNewsBrokerInstruments,
+  fetchNewsSymbolCandles,
+  normalizeNewsBrokerInstruments,
+  normalizeNewsChartCandles,
+  resolveNewsArticleSymbol,
+} from '../newsMarketChart';
+import {
+  capitalizeNewsLabel,
   computeNewsSummaryCounts,
+  deriveNewsCategoryFilters,
   estimateNewsReadMinutes,
   filterNewsByScopeAndCategory,
   filterNewsByView,
@@ -32,6 +43,7 @@ import {
   NEWS_LOADING_MESSAGE,
   NEWS_UNAVAILABLE_MESSAGE,
   resolveNewsBannerMessage,
+  resolveNewsSourceLabel,
   resolveNewsStateMessage,
   sortNewsNewestFirst,
   toggleNewsViewFilter,
@@ -273,10 +285,13 @@ test('security, lifecycle, and Sidebar/Settings integration contracts hold acros
   const newsFiles = [
     'src/features/news/NewsScreen.tsx',
     'src/features/news/useNewsFeed.ts',
+    'src/features/news/useNewsMarketCharts.ts',
+    'src/features/news/newsMarketChart.ts',
     'src/features/news/newsService.ts',
     'src/features/news/newsTextFormatter.ts',
     'src/features/news/newsReadStorage.ts',
     'src/features/news/newsTheme.ts',
+    'src/features/news/types.ts',
     'src/features/news/components/NewsEditorialArtwork.tsx',
     'src/features/news/components/NewsToolbar.tsx',
     'src/features/news/components/NewsListItem.tsx',
@@ -295,14 +310,75 @@ test('security, lifecycle, and Sidebar/Settings integration contracts hold acros
   const listItemSrc = readSource('src/features/news/components/NewsListItem.tsx');
   assert.match(listItemSrc, /variant="hero"/);
   assert.match(listItemSrc, /variant="thumb"/);
+  assert.doesNotMatch(
+    listItemSrc,
+    /getNewsSourceMonogram|publisherFavicon|sourceMonogram/,
+    'NewsListItem must not render 2-letter publisher monogram badges next to source names',
+  );
+
+  const artworkSrc = readSource('src/features/news/components/NewsEditorialArtwork.tsx');
+  assert.doesNotMatch(
+    artworkSrc,
+    /TOP STORY/,
+    'Hero artwork must not duplicate the Top stories section heading with a TOP STORY pill',
+  );
+  assert.doesNotMatch(
+    artworkSrc,
+    /MARKET_SERIES|ARTWORK_THEMES|defaultTicker|deskLabel|Foreign Exchange|Precious Metals/,
+    'NewsEditorialArtwork must render only live broker OHLC candles with zero hardcoded curves or desk labels',
+  );
+  assert.match(artworkSrc, /SvgLinearGradient/);
+  assert.match(artworkSrc, /strokeDasharray/);
+  assert.match(artworkSrc, /wickTop/);
+  assert.match(artworkSrc, /if \(!series \|\| series\.candles\.length < 2\)/);
+
+  const typesSrc = readSource('src/features/news/types.ts');
+  assert.doesNotMatch(
+    typesSrc,
+    /value:\s*'(forex|gold|oil|market)'/,
+    'types.ts must derive category filters dynamically from live backend items rather than hardcoding topics',
+  );
+
+  const toolbarSrc = readSource('src/features/news/components/NewsToolbar.tsx');
+  assert.doesNotMatch(
+    toolbarSrc,
+    /CATEGORY_FILTERS|CATEGORY_ICONS/,
+    'NewsToolbar must render dynamic categoryOptions from live backend items',
+  );
 
   const screenSrc = readSource('src/features/news/NewsScreen.tsx');
   assert.match(screenSrc, /Top stories/);
   assert.match(screenSrc, /ListHeaderComponent/);
+  assert.match(
+    screenSrc,
+    /\{isTablet\s*\?\s*\(\s*<NewsSummaryBar/,
+    'NewsSummaryBar should only render in tablet layout, not pinned at the bottom on phones',
+  );
 
   const readerSrc = readSource('src/features/news/components/NewsArticleReader.tsx');
   assert.match(readerSrc, /<Text[\s\S]*selectable[\s\S]*testID="news-article-body"/);
   assert.doesNotMatch(readerSrc, /animationType="slide"/);
+  assert.doesNotMatch(
+    readerSrc,
+    /getNewsSourceMonogram|publisherAvatar|sourceMonogram/,
+    'NewsArticleReader must not render 2-letter publisher monogram badges next to source names',
+  );
+
+  // Professional typography tokens across all Market News UI components
+  const newsUiFiles = [
+    'src/features/news/NewsScreen.tsx',
+    'src/features/news/components/NewsListItem.tsx',
+    'src/features/news/components/NewsEditorialArtwork.tsx',
+    'src/features/news/components/NewsArticleReader.tsx',
+    'src/features/news/components/NewsToolbar.tsx',
+    'src/features/news/components/NewsSummaryBar.tsx',
+  ];
+  for (const uiFile of newsUiFiles) {
+    const uiSrc = readSource(uiFile);
+    assert.match(uiSrc, /theme\/typography/, `${uiFile} should use global typography tokens`);
+    assert.doesNotMatch(uiSrc, /fontWeight:\s*['"]800['"]/, `${uiFile} must avoid heavy 800 weight`);
+    assert.doesNotMatch(uiSrc, /fontSize:\s*\d+\.\d+/, `${uiFile} must avoid fractional font sizes`);
+  }
 
   const feedSrc = readSource('src/features/news/useNewsFeed.ts');
   assert.match(feedSrc, /if \(!active \|\| !enabled\)/);
@@ -323,4 +399,133 @@ test('security, lifecycle, and Sidebar/Settings integration contracts hold acros
   const settingsSrc = readSource('src/features/settings/SettingsScreen/SettingsScreen.tsx');
   assert.match(settingsSrc, /'\/news': 'news'/);
   assert.match(settingsSrc, /testID="settings-enable-news-toggle"/);
+});
+
+test('dynamic backend categories, source resolution, live broker symbol matching, and real OHLC candle fetching avoid hardcoding', async () => {
+  // Dynamic categories mirror whatever slugs the backend returns (including snake_case)
+  const dynamicItems: NewsItem[] = [
+    ...SAMPLE_ITEMS,
+    {
+      id: 104,
+      title: 'Central bank liquidity update',
+      body: 'Details.',
+      source: '',
+      category: 'central_bank',
+      currency: 'USD',
+      url: 'https://www.reuters.com/markets/cb',
+      priority: 0,
+      publishedAt: 1700000400000,
+      fetchedAt: 0,
+    },
+    {
+      id: 105,
+      title: 'Second macro report',
+      body: 'Details.',
+      source: 'Bloomberg Markets',
+      category: 'macro',
+      currency: '',
+      url: 'https://bloomberg.com/news/2',
+      priority: 0,
+      publishedAt: 1700000500000,
+      fetchedAt: 0,
+    },
+  ];
+  const derivedCategories = deriveNewsCategoryFilters(dynamicItems);
+  assert.equal(derivedCategories[0].value, 'all');
+  assert.equal(derivedCategories[1].value, 'macro');
+  assert.equal(derivedCategories[1].count, 2);
+  assert.ok(derivedCategories.some((c) => c.value === 'central_bank' && c.label === 'Central Bank'));
+  assert.ok(derivedCategories.some((c) => c.value === 'crypto' && c.label === 'Crypto'));
+  assert.equal(capitalizeNewsLabel('central_bank'), 'Central Bank');
+  assert.equal(resolveNewsSourceLabel('Bloomberg Markets', 'https://bloomberg.com/a'), 'Bloomberg Markets');
+  assert.equal(resolveNewsSourceLabel('', 'https://www.reuters.com/markets/cb'), 'reuters.com');
+  assert.equal(resolveNewsSourceLabel('', ''), '');
+
+  // Live broker instrument matching uses ONLY the broker's real instrument list
+  const liveInstruments = normalizeNewsBrokerInstruments([
+    { symbol: 'EURUSD', margin_currency: 'EUR', currency_profit: 'USD', enabled: true },
+    { symbol: 'USDCAD', margin_currency: 'USD', currency_profit: 'CAD', enabled: true },
+    { symbol: 'USDJPY', margin_currency: 'USD', currency_profit: 'JPY', enabled: true },
+    { symbol: 'XAUUSD', margin_currency: 'USD', currency_profit: 'USD', enabled: true },
+    { symbol: 'XAUUSD-F', margin_currency: 'USD', currency_profit: 'USD', enabled: true },
+    { symbol: 'DISABLED', enabled: false },
+  ]);
+  assert.equal(liveInstruments.some((i) => i.symbol === 'DISABLED'), false);
+
+  assert.equal(
+    resolveNewsArticleSymbol({ title: 'USD/CAD Weekly Outlook', currency: 'CAD', category: 'forex' }, liveInstruments),
+    'USDCAD',
+  );
+  assert.equal(
+    resolveNewsArticleSymbol({ title: 'OANDA:EURUSD Chart Setup', currency: 'EUR', category: 'forex' }, liveInstruments),
+    'EURUSD',
+  );
+  assert.equal(
+    resolveNewsArticleSymbol({ title: 'Gold hits fresh high', currency: 'XAU', category: 'gold' }, liveInstruments),
+    'XAUUSD',
+  );
+  // Article with no matching broker instrument returns null (no fake chart)
+  assert.equal(
+    resolveNewsArticleSymbol(
+      { title: 'Investors Ditched European Stocks Call', currency: '', category: 'macro' },
+      liveInstruments,
+    ),
+    null,
+  );
+  assert.equal(
+    resolveNewsArticleSymbol({ title: 'USD/CAD Weekly Outlook', currency: 'CAD', category: 'forex' }, []),
+    null,
+  );
+
+  // Real OHLC candle normalization + fallback fetch
+  clearNewsMarketChartCaches();
+  const normalized = normalizeNewsChartCandles({
+    candles: [
+      { time: 1700003600, open: 1.08, high: 1.085, low: 1.078, close: 1.084, volume: 1200 },
+      { time: 1700000000, open: 1.075, high: 1.081, low: 1.074, close: 1.08, volume: 900 },
+    ],
+  });
+  assert.equal(normalized.length, 2);
+  assert.equal(normalized[0].time, 1700000000);
+  const series = buildNewsChartSeries('EURUSD', normalized);
+  assert.ok(series);
+  assert.equal(series.symbol, 'EURUSD');
+  assert.equal(series.isPositive, true);
+  assert.ok(series.changePct !== null && series.changePct > 0);
+  assert.equal(buildNewsChartSeries('EURUSD', [normalized[0]]), null);
+
+  const requestedUrls: string[] = [];
+  const fetchedInstruments = await fetchNewsBrokerInstruments(undefined, {
+    apiRootBaseUrl: 'https://broker.example.com/api/v2',
+    fetchImpl: async (input) => {
+      requestedUrls.push(String(input));
+      return new Response(JSON.stringify([{ symbol: 'EURUSD', enabled: true }]), { status: 200 });
+    },
+  });
+  assert.equal(fetchedInstruments.length, 1);
+  assert.equal(requestedUrls[0], 'https://broker.example.com/api/v2/instruments');
+
+  const fetchedSeries = await fetchNewsSymbolCandles('EURUSD', undefined, {
+    apiRootBaseUrl: 'https://broker.example.com/api/v2',
+    fetchImpl: async (input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes('/api/v2/candles/')) {
+        return new Response(JSON.stringify({ candles: [] }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          candles: [
+            { time: 1700000000, open: 1.1, high: 1.11, low: 1.09, close: 1.095, tick_volume: 500 },
+            { time: 1700003600, open: 1.095, high: 1.1, low: 1.085, close: 1.088, tick_volume: 700 },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  assert.ok(fetchedSeries);
+  assert.equal(fetchedSeries.isPositive, false);
+  assert.ok(requestedUrls.some((u) => u.includes('/api/v2/candles/EURUSD')));
+  assert.ok(requestedUrls.some((u) => u.includes('/api/v1/candles?symbol=EURUSD')));
 });

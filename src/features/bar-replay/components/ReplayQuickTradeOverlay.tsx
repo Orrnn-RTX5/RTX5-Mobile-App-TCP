@@ -45,13 +45,15 @@ function getStepPrecision(step: number): number {
   return dot >= 0 ? Math.min(4, s.length - dot - 1) : 0;
 }
 
+const IS_IOS = Platform.OS === 'ios';
+
 const ReplayPriceText = React.memo(function ReplayPriceText({ text }: { text: string }) {
   const parts = splitFormattedChartTradePrice(text);
   return (
     <Text
-      style={baseStyles.actionBtnPriceText}
+      style={[baseStyles.actionBtnPriceText, IS_IOS && styles.iosActionBtnPriceText]}
       numberOfLines={1}
-      adjustsFontSizeToFit={Platform.OS !== 'ios' || text.length > 7}
+      adjustsFontSizeToFit={!IS_IOS || text.length > 7}
     >
       {parts.leading}
       {parts.trailing ? (
@@ -223,24 +225,35 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
     flashSide === 'BUY' ? palette.buyPressed : buyColor || palette.buy;
   const lotBg = isDark ? palette.dockBg : '#FFFFFF';
   const lotBorder = isDark ? palette.border : '#CBD5E1';
-  const rowBorder = isDark ? palette.border : '#9E9E9E';
+  const rowBorder = IS_IOS ? palette.border : isDark ? palette.border : '#9E9E9E';
 
   return (
-    <View style={styles.wrapper}>
+    <View
+      style={[
+        styles.wrapper,
+        IS_IOS && [
+          styles.iosWrapper,
+          placement === 'top' ? styles.iosWrapperTop : styles.iosWrapperBottom,
+          { backgroundColor: palette.dockBg },
+        ],
+      ]}
+    >
       <View
         style={[
           baseStyles.tradeControlsRow,
+          IS_IOS && styles.iosTradeRow,
           { borderColor: rowBorder, backgroundColor: lotBg },
         ]}
       >
         {/* SELL Tile */}
-        <View style={baseStyles.actionButtonSlot}>
+        <View style={[baseStyles.actionButtonSlot, IS_IOS && styles.iosActionSlot]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Sell Market"
             onPress={() => handleOrder('SELL')}
             style={[
               baseStyles.actionBtn,
+              IS_IOS && styles.iosActionBtn,
               {
                 backgroundColor: resolvedSellBg,
                 borderColor: resolvedSellBg,
@@ -248,7 +261,7 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
               },
             ]}
           >
-            <View style={baseStyles.actionBtnHeader}>
+            <View style={[baseStyles.actionBtnHeader, IS_IOS && styles.iosActionBtnHeader]}>
               <Text style={baseStyles.actionBtnLabelTitle}>SELL</Text>
             </View>
             <ReplayPriceText text={bidDisplay} />
@@ -256,10 +269,11 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
         </View>
 
         {/* Native-Parity Center Lot Stepper */}
-        <View style={[baseStyles.actionLotSlot, { backgroundColor: lotBg }]}>
+        <View style={[baseStyles.actionLotSlot, IS_IOS && styles.iosLotSlot, { backgroundColor: lotBg }]}>
           <View
             style={[
               baseStyles.actionLotControl,
+              IS_IOS && styles.iosLotControl,
               {
                 backgroundColor: lotBg,
                 borderColor: lotValid ? lotBorder : palette.loss,
@@ -328,13 +342,14 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
         </View>
 
         {/* BUY Tile */}
-        <View style={baseStyles.actionButtonSlot}>
+        <View style={[baseStyles.actionButtonSlot, IS_IOS && styles.iosActionSlot]}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Buy Market"
             onPress={() => handleOrder('BUY')}
             style={[
               baseStyles.actionBtn,
+              IS_IOS && styles.iosActionBtn,
               {
                 backgroundColor: resolvedBuyBg,
                 borderColor: resolvedBuyBg,
@@ -342,7 +357,7 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
               },
             ]}
           >
-            <View style={baseStyles.actionBtnHeader}>
+            <View style={[baseStyles.actionBtnHeader, IS_IOS && styles.iosActionBtnHeader]}>
               <Text style={baseStyles.actionBtnLabelTitle}>BUY</Text>
             </View>
             <ReplayPriceText text={askDisplay} />
@@ -355,6 +370,7 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
           onPress={() => setRejection(null)}
           style={[
             styles.rejectionBanner,
+            IS_IOS && styles.iosRejectionBanner,
             placement === 'bottom' ? styles.rejectionBannerAbove : styles.rejectionBannerBelow,
             {
               backgroundColor: palette.sheetBg,
@@ -382,6 +398,52 @@ const styles = StyleSheet.create({
     position: 'relative',
     zIndex: 30,
   },
+  iosWrapper: {
+    paddingHorizontal: 12,
+  },
+  iosWrapperBottom: {
+    paddingTop: 6,
+    paddingBottom: 4,
+  },
+  iosWrapperTop: {
+    paddingTop: 5,
+    paddingBottom: 5,
+  },
+  iosTradeRow: {
+    minHeight: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  iosActionSlot: {
+    height: 44,
+  },
+  iosActionBtn: {
+    minHeight: 44,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 0,
+  },
+  iosActionBtnHeader: {
+    top: 3,
+    left: 8,
+  },
+  iosActionBtnPriceText: {
+    marginTop: 5,
+  },
+  iosLotSlot: {
+    width: 124,
+    minWidth: 116,
+    maxWidth: 136,
+    height: 44,
+  },
+  iosLotControl: {
+    borderTopWidth: 0,
+    borderBottomWidth: 0,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+  },
   rejectionBanner: {
     position: 'absolute',
     left: 0,
@@ -393,6 +455,13 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderWidth: StyleSheet.hairlineWidth,
     zIndex: 40,
+  },
+  iosRejectionBanner: {
+    left: 12,
+    right: 12,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   rejectionBannerAbove: {
     bottom: '100%',

@@ -535,12 +535,13 @@ import { resolveChartTradeButtonQuote } from "./components/ChartTradeButtonsFeat
 import { CHART_HEADER_GLYPH_SIZE, CHART_HEADER_ICON_SIZE, TvCrosshair, TvLayers, TvOneClick, TvReplay, TvTradeClock } from "./components/ChartToolbarIcons";
 import {
   ChartBarReplayHost,
-  REPLAY_INLINE_TRADE_ROW_HEIGHT,
   ReplayDockLayoutSpacer,
   resolveReplayBottomInsetOffset,
+  resolveReplayInlineTradeRowHeight,
 } from '../bar-replay/components/ChartBarReplayHost';
 import { ReplayQuickTradeOverlay } from '../bar-replay/components/ReplayQuickTradeOverlay';
 import {
+  getReplayPalette,
   isBarReplayEnabled,
   isReplayTradingEnabled,
   normalizeReplayTimeframe,
@@ -817,6 +818,7 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   displayDecimals,
   neutralColor,
   isDark,
+  maxRowWidth,
   rowStyle,
   pairStyle,
   labelStyle,
@@ -829,6 +831,7 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
   displayDecimals: number;
   neutralColor: string;
   isDark: boolean;
+  maxRowWidth?: number;
   rowStyle: any;
   pairStyle: any;
   labelStyle: any;
@@ -866,25 +869,39 @@ const ChartLiveOhlcRow = React.memo(function ChartLiveOhlcRow({
     { label: 'C', value: formatValue(candle?.close), color: neutralColor },
   ];
 
+  // Keep all four OHLC pairs (O, H, L, C) on one single line across every device width and
+  // price precision without using adjustsFontSizeToFit inside an auto-width Fabric overlay.
+  const totalChars = items.reduce((sum, item) => sum + item.label.length + 1 + item.value.length, 0);
+  const effectiveMaxWidth = typeof maxRowWidth === 'number' && maxRowWidth > 0 ? maxRowWidth : 340;
+  const baseFontSize = FONT_SIZE.micro;
+  const baseColumnGap = 4;
+  const estimatedWidth = totalChars * (baseFontSize * 0.65) + baseColumnGap * (items.length - 1) + items.length;
+  const fittedScale = estimatedWidth > effectiveMaxWidth ? Math.max(0.75, effectiveMaxWidth / estimatedWidth) : 1;
+  const fittedFontSize = fittedScale < 1 ? Math.max(7.5, Math.floor(baseFontSize * fittedScale * 2) / 2) : baseFontSize;
+  const fittedColumnGap = fittedScale < 1 ? 3 : baseColumnGap;
+
   // A soft shadow so the text stays readable over the chart lines.
   const textShadowColor = isDark ? 'rgba(0,0,0,0.8)' : 'rgba(255,255,255,0.8)';
   const textShadow = {
     textShadowColor,
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 2,
+    ...(fittedFontSize !== baseFontSize
+      ? { fontSize: fittedFontSize, lineHeight: Math.ceil(fittedFontSize * 1.3) }
+      : null),
   };
 
   // One label and value pair per price (O, H, L, C only — no V readout under OHLC).
   return (
     <View
-      style={rowStyle}
+      style={[rowStyle, fittedColumnGap !== baseColumnGap && { columnGap: fittedColumnGap }]}
       accessible
       accessibilityLabel={`Open ${formatValue(candle?.open)}, High ${formatValue(candle?.high)}, Low ${formatValue(candle?.low)}, Close ${formatValue(candle?.close)}`}
     >
       {items.map((item) => (
         <View key={item.label} style={pairStyle}>
-          <Text style={[labelStyle, textShadow]}>{item.label}:</Text>
-          <Text style={[valueStyle, textShadow, { color: item.color }]}>{item.value}</Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[labelStyle, textShadow]}>{item.label}:</Text>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[valueStyle, textShadow, { color: item.color }]}>{item.value}</Text>
         </View>
       ))}
     </View>
@@ -19570,6 +19587,7 @@ return (
                             pairStyle={styles.symbolOhlcPair}
                             labelStyle={styles.symbolOhlcLabel}
                             valueStyle={styles.symbolOhlcValue}
+                            maxRowWidth={Math.max(160, (chartTapMenuBounds.width || screenWidth) - 72)}
                             subscribeCrosshair={subscribeChartCrosshairOhlc}
                           />
                         )}
@@ -20432,21 +20450,18 @@ return (
         </ChartWindowsLayout>
 
         {/* Reserve the exact solid Bar Replay dock footprint directly above the bottom Buy/Sell bar
-            (or above the bottom menubar when Buy/Sell is at top/hidden) so the chart's x-axis
-            timestamps stay visible right above the docked Replay toolbar. */}
+            (and bottom safe-area cap while the menubar is hidden during Replay) so the chart's
+            x-axis timestamps stay visible right above the docked Replay toolbar. */}
         {isBarReplayAllowed ? (
           <ReplayDockLayoutSpacer
             panelId={chartWindows.activePane.id}
-            bottomInsetOffset={resolveReplayBottomInsetOffset({
-              isChartExpanded,
-              safeAreaBottom: safeInsets.bottom,
-            })}
+            bottomInsetOffset={0}
           />
         ) : null}
 
-        {/* Bottom Sell / lot / Buy row during Bar Replay: stays pinned in its EXACT default
-            position directly above the bottom menubar (never pushed up by the Replay dock),
-            with Replay Toolbar + Paper Trading sheet stacked directly above it. */}
+        {/* Bottom Sell / lot / Buy row during Bar Replay: stays pinned directly above the bottom
+            safe-area cap while the menubar is auto-hidden, with Replay Toolbar + Paper Trading sheet
+            stacked flush above it. */}
         {isBarReplayAllowed && replayBridge.isReplayActive && isReplayTradingEnabled() && !isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom) ? (
           <ReplayQuickTradeOverlay
             panelId={chartWindows.activePane.id}
@@ -20456,6 +20471,29 @@ return (
             fallbackAsk={chartTradeFooterFallbackAsk}
             buyColor={BLUE}
             sellColor={T.trading.sell.primary}
+          />
+        ) : null}
+
+        {/* Opaque bottom safe-area cap keeping Replay controls and Buy/Sell clear of the iOS Home
+            Indicator / Android system navigation bar while the bottom menubar is hidden during Replay. */}
+        {isBarReplayAllowed && replayBridge.isReplayActive && resolveReplayBottomInsetOffset({
+          isChartExpanded,
+          isMenubarHidden: replayBridge.isReplayActive,
+          safeAreaBottom: safeInsets.bottom,
+          platform: Platform.OS,
+        }) > 0 ? (
+          <View
+            pointerEvents="none"
+            testID="replay-bottom-safe-area-cap"
+            style={{
+              height: resolveReplayBottomInsetOffset({
+                isChartExpanded,
+                isMenubarHidden: replayBridge.isReplayActive,
+                safeAreaBottom: safeInsets.bottom,
+                platform: Platform.OS,
+              }),
+              backgroundColor: getReplayPalette(isDark).dockBg,
+            }}
           />
         ) : null}
       </ScrollView>
@@ -20783,16 +20821,18 @@ return (
         topInsetOffset={
           (isChartExpanded ? safeInsets.top : Math.max(chartTradeCompactHeaderHeight, safeInsets.top + 52)) +
           (replayBridge.isReplayActive && isReplayTradingEnabled() && !chartWindows.isSplit && !isChartExpanded && showChartMarketExecutionFooter && !chartOneClickPanelAtBottom
-            ? REPLAY_INLINE_TRADE_ROW_HEIGHT
+            ? resolveReplayInlineTradeRowHeight(Platform.OS)
             : 0)
         }
         bottomInsetOffset={resolveReplayBottomInsetOffset({
           isChartExpanded,
+          isMenubarHidden: replayBridge.isReplayActive,
           safeAreaBottom: safeInsets.bottom,
+          platform: Platform.OS,
         })}
         bottomQuickTradeHeight={
           replayBridge.isReplayActive && isReplayTradingEnabled() && !isChartExpanded && showChartMarketExecutionFooter && (chartWindows.isSplit || chartOneClickPanelAtBottom)
-            ? REPLAY_INLINE_TRADE_ROW_HEIGHT
+            ? resolveReplayInlineTradeRowHeight(Platform.OS)
             : 0
         }
         showSyncAllCharts={chartWindows.isSplit}

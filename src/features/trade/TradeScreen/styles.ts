@@ -566,60 +566,6 @@ function createTradeScreenStyles(T: ThemeColors, isDark: boolean) {
     equityValue: {
       ...TYPE.priceCompact,
     },
-
-    /* Net Currency Exposure Breakdown Card */
-    exposureSection: {
-      marginTop: spacing.md,
-      marginHorizontal: spacing.md,
-      borderRadius: 20,
-      borderWidth: 1,
-      borderColor: T.border,
-      padding: spacing.md,
-      backgroundColor: cardBg,
-      shadowColor: isDark ? '#000' : '#64748B',
-      shadowOffset: { width: 0, height: 8 },
-      shadowOpacity: Platform.OS === 'ios' ? 0 : (isDark ? 0.3 : 0.08),
-      shadowRadius: Platform.OS === 'ios' ? 0 : 24,
-      elevation: 4,
-    },
-
-    exposureHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 10,
-    },
-
-    exposureSectionTitle: {
-      ...TYPE.overline,
-    },
-
-    exposureCount: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, fontVariant: TABULAR_NUMS, ...TEXT_METRICS },
-    exposureRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 5,
-    },
-
-    exposureSymbol: { width: 50, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold, ...TEXT_METRICS },
-    exposureBarWrap: {
-      flex: 1,
-      height: 10,
-      borderRadius: 5,
-      marginHorizontal: 8,
-      overflow: 'hidden',
-      justifyContent: 'center',
-    },
-
-    exposureBar: { height: 10, borderRadius: 5 },
-    exposureNet: {
-      width: 80,
-      fontSize: FONT_SIZE.xs,
-      fontWeight: FONT_WEIGHT.medium,
-      fontVariant: TABULAR_NUMS,
-      textAlign: 'right',
-      ...TEXT_METRICS,
-    },
   });
 }
 

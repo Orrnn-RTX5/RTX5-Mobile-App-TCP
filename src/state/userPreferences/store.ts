@@ -51,6 +51,10 @@ import {
   captureActiveBrokerSession,
   subscribeActiveBrokerSession,
 } from '../activeBrokerSession';
+import {
+  consumePrefetchedUserPreferencesRaw,
+  USER_PREFERENCES_STORAGE_KEY,
+} from '../../utils/startupIoCache';
 
 // Defaults and migration helpers for the Chart "Show on chart" overlay settings.
 import {
@@ -280,8 +284,8 @@ const normalizeChartColorForComparison = (value: unknown): string =>
 const asStringArray = (value: unknown): string[] =>
   Array.isArray(value)
     ? value
-        .map((item) => (typeof item === 'string' ? item.trim() : ''))
-        .filter(Boolean)
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean)
     : [];
 
 // Type guard checking whether `value` is a valid `ThemeMode` (`'light'` or `'dark'`).
@@ -345,13 +349,13 @@ const toAccountEnvironmentPatch = (
   UserPreferencesState,
   'accountType' | 'accountEnvironmentSource' | 'accountEnvironmentKey' | 'isDemoAccount'
 > => environment
-  ? {
+    ? {
       accountType: environment.accountType,
       accountEnvironmentSource: environment.accountEnvironmentSource,
       accountEnvironmentKey: environment.accountKey,
       isDemoAccount: environment.isDemoAccount,
     }
-  : {
+    : {
       accountType: 'unknown',
       accountEnvironmentSource: 'unknown',
       accountEnvironmentKey: '',
@@ -366,13 +370,13 @@ const readCurrentAccountEnvironment = (
   >,
 ): AccountEnvironmentState | null => (
   state.accountEnvironmentKey
-  && isKnownAccountEnvironment(state.accountType)
+    && isKnownAccountEnvironment(state.accountType)
     ? {
-        accountKey: state.accountEnvironmentKey,
-        accountType: state.accountType,
-        accountEnvironmentSource: state.accountEnvironmentSource,
-        isDemoAccount: state.accountType === 'demo',
-      }
+      accountKey: state.accountEnvironmentKey,
+      accountType: state.accountType,
+      accountEnvironmentSource: state.accountEnvironmentSource,
+      isDemoAccount: state.accountType === 'demo',
+    }
     : null
 );
 
@@ -459,12 +463,12 @@ const normalizeAccountDetails = (value: unknown): UserPreferencesState['accountD
     server: asString(record.server),
     ...(accessToken
       ? {
-          credentials: {
-            accessToken,
-            refreshToken,
-            expiresAt,
-          },
-        }
+        credentials: {
+          accessToken,
+          refreshToken,
+          expiresAt,
+        },
+      }
       : {}),
   };
 };
@@ -553,8 +557,8 @@ export function normalizePersistedUserPreferencesState(
   const nextChartShowOnChart = shouldResetLegacyShowOnChartFlags
     ? { ...DEFAULT_CHART_SHOW_ON_CHART }
     : normalizeChartShowOnChartSettings(
-        state.chartShowOnChart ?? buildChartShowOnChartSettingsFromLegacy(legacyShowOnChartState),
-      );
+      state.chartShowOnChart ?? buildChartShowOnChartSettingsFromLegacy(legacyShowOnChartState),
+    );
 
   // Normalize any drawings embedded in the preference state and derive active labels for `chartSymbol`.
   const nextDrawingRecordsBySymbol = normalizeDrawingRecordsBySymbol(state.chartDrawingRecordsBySymbol);
@@ -639,9 +643,9 @@ export function normalizePersistedUserPreferencesState(
   // Migrate pre-v11 default `'Last 6 months'` history range (without custom bounds) to `'All time'`.
   const nextHistoryRange =
     (version ?? 0) < 11 &&
-    state.historyRange === 'Last 6 months' &&
-    state.historyFromMs == null &&
-    state.historyToMs == null
+      state.historyRange === 'Last 6 months' &&
+      state.historyFromMs == null &&
+      state.historyToMs == null
       ? 'All time'
       : asString(state.historyRange, 'All time');
 
@@ -856,21 +860,19 @@ function schedulePreferenceWriteFlush() {
   preferenceWriteFlushFallbackTimer = setTimeout(flushPendingPreferenceWrites, 100);
 }
 
-// Shared promise kicking off the parallel read of `rtx5-chart-drawing-records-v1` as soon as `getItem` begins.
-let initialChartDrawingRecordsReadPromise: Promise<PersistedChartDrawingsBySymbol> | null = null;
-
 // Custom Zustand `PersistStorage` adapter that sanitizes auth tokens, migrates legacy credentials, and coalesces writes.
 const userPreferencesStorage: PersistStorage<PersistedUserPreferencesState, void> = {
   // Reads persisted preferences on cold start, migrates legacy tokens to SecureStore, and re-attaches runtime credentials.
   getItem: async (name) => {
     try {
-      // Kick off the separate chart-drawings disk read in parallel with the main preferences read.
-      if (!initialChartDrawingRecordsReadPromise) {
-        initialChartDrawingRecordsReadPromise = readChartDrawingRecordsBySymbol();
-      }
-
-      // Read the raw JSON string from AsyncStorage; return `null` on a clean install.
-      const value = await AsyncStorage.getItem(name);
+      // Reuse the pre-warmed AsyncStorage read started in `entry-classic.js` before
+      // route evaluation when available, avoiding an extra SQLite round trip on cold launch.
+      // Chart drawings are deliberately read AFTER `setHasHydrated(true)` in `onRehydrateStorage`
+      // so a large drawing map never queues ahead of core preferences on Android's serial SQLite executor.
+      const prefetched = name === USER_PREFERENCES_STORAGE_KEY
+        ? consumePrefetchedUserPreferencesRaw()
+        : null;
+      const value = prefetched ? await prefetched : await AsyncStorage.getItem(name);
       if (!value) return null;
 
       // Parse the persisted `{ state, version }` envelope and run the auth secret sanitizer.
@@ -1020,10 +1022,10 @@ function partializeUserPreferences(state: UserPreferencesState): PersistedUserPr
     // Persist only non-sensitive account identity (`id`, `name`, `server`) — never secret tokens.
     accountDetails: state.accountDetails
       ? {
-          id: state.accountDetails.id,
-          name: state.accountDetails.name,
-          server: state.accountDetails.server,
-        }
+        id: state.accountDetails.id,
+        name: state.accountDetails.name,
+        server: state.accountDetails.server,
+      }
       : null,
     chartColorScheme: state.chartColorScheme,
     chartColors: state.chartColors,
@@ -1200,9 +1202,9 @@ export const useUserPreferences = create<UserPreferencesState>()(
             ...(sameAccount
               ? {}
               : {
-                  oneClickAccepted: true,
-                  oneClickDisclaimerAccepted: false,
-                }),
+                oneClickAccepted: true,
+                oneClickDisclaimerAccepted: false,
+              }),
             ...toAccountEnvironmentPatch(accountEnvironment),
 
             // Persist brokerId atomically with login to prevent race conditions.
@@ -1533,10 +1535,10 @@ export const useUserPreferences = create<UserPreferencesState>()(
             chartDisplay: nextChartDisplay,
             ...(key === 'showTickVolumes' || key === 'showRealVolumes'
               ? {
-                  chartViewportShowVolumePane: Boolean(
-                    nextChartDisplay.showTickVolumes || nextChartDisplay.showRealVolumes,
-                  ),
-                }
+                chartViewportShowVolumePane: Boolean(
+                  nextChartDisplay.showTickVolumes || nextChartDisplay.showRealVolumes,
+                ),
+              }
               : {}),
           };
         }),
@@ -1591,11 +1593,15 @@ export const useUserPreferences = create<UserPreferencesState>()(
           setImmediateThemeMode(state.themeMode, { deferRetained: false });
         }
 
+        // Mark preferences hydrated immediately once the core preferences blob is
+        // loaded so Quotes can paint without waiting on potentially large per-symbol
+        // chart drawing JSON parsing; drawings merge atomically in the background below.
+        state?.setHasHydrated(true);
+
         // Capture the pre-read drawing map reference so in-flight user edits during startup are preserved.
+        // Reading chart drawings AFTER core preferences avoids blocking Android's serial SQLite executor during cold boot.
         const drawingsBeforeRead = state?.chartDrawingRecordsBySymbol ?? {};
-        const pendingInitialDrawings = initialChartDrawingRecordsReadPromise;
-        initialChartDrawingRecordsReadPromise = null;
-        void (pendingInitialDrawings ?? readChartDrawingRecordsBySymbol())
+        void readChartDrawingRecordsBySymbol()
           .then((storedRecordsBySymbol) => {
             if (!state) return;
 

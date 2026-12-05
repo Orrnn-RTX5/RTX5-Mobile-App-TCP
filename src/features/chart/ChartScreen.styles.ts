@@ -208,7 +208,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // flex-shrinks its ticker down to 0px on Android Fabric / Yoga 3.x.
     symbolSection: {
       alignSelf: 'flex-start',
-      maxWidth: 280,
+      maxWidth: 360,
       minHeight: 48,
     },
 
@@ -227,7 +227,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     // flexShrink collapse so Android Fabric never clips or shrinks the left edge.
     symbolSectionContent: {
       alignSelf: 'flex-start',
-      maxWidth: 272,
+      maxWidth: 352,
       backgroundColor: 'transparent',
       marginLeft: 0,
       paddingLeft: 2,
@@ -312,13 +312,12 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       ...TEXT_METRICS,
     },
 
-    // Row with the open, high, low and close prices; it may wrap onto a second line.
+    // Row with the open, high, low and close prices; always stays on one single line.
     symbolOhlcRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      flexWrap: 'wrap',
+      flexWrap: 'nowrap',
       columnGap: 4,
-      rowGap: 1,
       marginTop: SYMBOL_OVERLAY_ROW_GAP,
       minWidth: 0,
     },
@@ -335,16 +334,20 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
     symbolOhlcLabel: {
       color: isDark ? '#64748B' : '#64748B',
       fontSize: FONT_SIZE.micro,
+      lineHeight: LINE_HEIGHT.micro,
       fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
+      ...TEXT_METRICS,
     },
 
     // The price next to it (its colour is set by the screen code).
     symbolOhlcValue: {
       fontSize: FONT_SIZE.micro,
+      lineHeight: LINE_HEIGHT.micro,
       fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
       marginLeft: 1,
+      ...TEXT_METRICS,
     },
 
     // Right part of the header that holds the toolbar buttons (it can scroll sideways).
@@ -767,7 +770,7 @@ function createChartStyles(T: ThemeColors, isDark: boolean) {
       position: 'absolute' as any,
       top: 16,
       left: 8,
-      maxWidth: 280,
+      maxWidth: 360,
       alignItems: 'flex-start',
       zIndex: 20,
       elevation: 10,

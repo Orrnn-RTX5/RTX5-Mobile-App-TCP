@@ -28,9 +28,9 @@
 //    in idle time so the Chart tab already has data when first tapped.
 // =============================================================================
 
-// Import vector icon sets used to draw the bottom tab icons (Ionicons for most tabs, MaterialIcons for the candlestick chart icon).
+// Import vector icon sets used to draw the bottom tab icons (Ionicons for most tabs, lightweight SVG CandlestickChartIcon for Chart).
 import Ionicons from '@expo/vector-icons/Ionicons';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { CandlestickChartIcon } from '../../src/ui/components/CandlestickChartIcon';
 
 // Import the TypeScript prop type for a custom bottom-tab-bar button from React Navigation.
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
@@ -44,8 +44,8 @@ import { PlatformPressable } from '@react-navigation/elements';
 // Import `usePathname` from Expo Router to read the current active route URL path (e.g., `/quotes`, `/chart`).
 import { usePathname } from 'expo-router';
 
-// Import core React hooks and types for memoization, callbacks, context, effects, refs, and external store subscriptions.
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
+// Import core React hooks and types for memoization, callbacks, context, effects, refs, state, and external store subscriptions.
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 // Import core React Native primitives for platform detection, layout boxes, styles, text, screen dimensions, and touch events.
 import { Platform, View, StyleSheet, Text, useWindowDimensions, type GestureResponderEvent } from 'react-native';
@@ -155,6 +155,7 @@ import {
 
 // Import the idle-work scheduler so non-urgent prefetch tasks run only after animations and frame paints finish.
 import { scheduleIdleWork } from '../../src/utils/startupScheduler';
+import { scheduleAfterVisualFrame } from '../../src/utils/afterVisualFrame';
 
 // Import the app interaction lifecycle utility (tracks foreground state and gesture epochs).
 import { interactionLifecycle } from '../../src/utils/interactionLifecycle';
@@ -313,8 +314,8 @@ const renderPlatformTabIcon = (
 ) => {
   const isIos = Platform.OS === 'ios';
   if (routeName === 'chart') {
-    // Use candlestick chart icon (24pt Apple HIG size on iOS, 27px on Android).
-    return <MaterialIcons name="candlestick-chart" size={isIos ? 24 : 27} color={color} />;
+    // Use lightweight SVG candlestick icon (24pt Apple HIG size on iOS, 27px on Android) so live Store builds never stall loading MaterialIcons.ttf.
+    return <CandlestickChartIcon size={isIos ? 24 : 27} color={color} />;
   }
 
   const iconName = isIos && activeOnIos
@@ -1127,6 +1128,9 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
   // Read whether the Chart screen is currently in fullscreen mode (which hides the bottom tab bar).
   const isChartFullscreen = useUIState((s) => s.isChartFullscreen);
 
+  // Read whether Bar Replay mode is open on the Chart tab (hides the bottom tab bar until replay exits).
+  const isChartBarReplayActive = useUIState((s) => s.isChartBarReplayActive);
+
   // Read whether a search bar is currently active (which also hides the bottom tab bar).
   const isSearchActive = useUIState((s) => s.isSearchActive);
 
@@ -1177,9 +1181,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
   // Determine whether the device is currently held in landscape orientation.
   const isLandscape = width > height;
 
-  // Hide the bottom tab bar completely when Chart is fullscreen, Chart inline input is focused, or search is active.
+  // Hide the bottom tab bar completely when Chart is fullscreen, Bar Replay is active, Chart inline input is focused, or search is active.
   const shouldHideMenu =
     (isChartFullscreen && isChartTab) ||
+    (isChartBarReplayActive && isChartTab) ||
     (isChartTab && isChartInlineInputActive) ||
     isSearchActive;
 
@@ -1436,30 +1441,55 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
           </ThemeModeRenderPriorityContext.Provider>
         )}
 
-        {/* Give background retained overlay hosts deferred ('retained') theme priority so they don't block theme switches. */}
-        <ThemeModeRenderPriorityContext.Provider value="retained">
-          {/* Portal host that renders the Chart quick-trade bottom sheet above the tab bar. */}
-          <ChartTradeSheetPortalHost />
-
-          {/* Trade receipts / result dialogs stack above the sheet entry. */}
-          <ChartTradeFeedbackPortalHost />
-
-          {/* Pre-mounted host for instant opening of the New Order / Order Ticket screen. */}
-          <OrderTicketLaunchHost />
-
-          {/* Pre-mounted host for global and scoped bottom ActionSheets. */}
-          <GlobalActionSheetHost />
-
-          {/* Pre-mounted host for the Quotes screen symbol action sheet (New Order, Chart, Properties, etc.). */}
-          <QuotesSymbolActionSheetHost />
-
-          {/* Keep the chart picker pre-mounted beside global hosts. Its dedicated
-              layer can reveal on the first native frame without competing with
-              a shared ActionSheet already used by another destination. */}
-          <ChartSymbolPickerSheetHost />
-        </ThemeModeRenderPriorityContext.Provider>
+        {/* Defer mounting background retained overlay hosts until right after Frame 0 paints so initial Quotes launch stays instantaneous. */}
+        <DeferredTabRetainedHosts />
       </ChartTradeSheetPortalProvider>
     </View>
+  );
+});
+
+/**
+ * Mounts the shared retained tab overlay/portal hosts immediately after the
+ * first visual frame paints. This removes 6 heavy modal/sheet subtrees from
+ * cold-start Frame 0 while keeping every sheet pre-mounted before the user's
+ * first tap.
+ */
+const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    return scheduleAfterVisualFrame(() => {
+      setMounted(true);
+    });
+  }, []);
+
+  if (!mounted) {
+    return null;
+  }
+
+  return (
+    // Give background retained overlay hosts deferred ('retained') theme priority so they don't block theme switches.
+    <ThemeModeRenderPriorityContext.Provider value="retained">
+      {/* Portal host that renders the Chart quick-trade bottom sheet above the tab bar. */}
+      <ChartTradeSheetPortalHost />
+
+      {/* Trade receipts / result dialogs stack above the sheet entry. */}
+      <ChartTradeFeedbackPortalHost />
+
+      {/* Pre-mounted host for instant opening of the New Order / Order Ticket screen. */}
+      <OrderTicketLaunchHost />
+
+      {/* Pre-mounted host for global and scoped bottom ActionSheets. */}
+      <GlobalActionSheetHost />
+
+      {/* Pre-mounted host for the Quotes screen symbol action sheet (New Order, Chart, Properties, etc.). */}
+      <QuotesSymbolActionSheetHost />
+
+      {/* Keep the chart picker pre-mounted beside global hosts. Its dedicated
+          layer can reveal on the first native frame without competing with
+          a shared ActionSheet already used by another destination. */}
+      <ChartSymbolPickerSheetHost />
+    </ThemeModeRenderPriorityContext.Provider>
   );
 });
 

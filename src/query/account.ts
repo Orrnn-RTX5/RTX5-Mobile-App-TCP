@@ -114,10 +114,11 @@ export function useAccountSummary(
     refetchInterval: configuredRefetchInterval === false
       ? false
       : () => (
-          hasPendingMarketOrders() || hasProtectedPositionsMutation()
-            ? 500
-            : configuredRefetchInterval
-        ),
+        hasPendingMarketOrders() || hasProtectedPositionsMutation()
+          ? 500
+          : configuredRefetchInterval
+      ),
+    refetchIntervalInBackground: false,
 
     // Treat summary data as fresh for 2.5 seconds to cut redundant REST polls on 2G/3G.
     staleTime: 2_500,

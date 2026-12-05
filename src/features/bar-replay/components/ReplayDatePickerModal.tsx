@@ -314,19 +314,21 @@ export const ReplayDatePickerModal: React.FC = () => {
   );
 };
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   modalRoot: {
     flex: 1,
     justifyContent: 'center',
-    padding: 16,
+    padding: IS_IOS ? 20 : 16,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
   },
   card: {
-    borderRadius: 12,
+    borderRadius: IS_IOS ? 16 : 12,
     borderWidth: 1,
-    padding: 14,
+    padding: IS_IOS ? 18 : 14,
     maxHeight: '86%',
     zIndex: 2,
   },
@@ -334,8 +336,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: 10,
-    marginBottom: 10,
+    paddingBottom: IS_IOS ? 12 : 10,
+    marginBottom: IS_IOS ? 12 : 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   title: {
@@ -346,24 +348,24 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: IS_IOS ? 30 : 28,
+    height: IS_IOS ? 30 : 28,
+    borderRadius: IS_IOS ? 15 : 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   inputRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 10,
+    gap: IS_IOS ? 10 : 8,
+    marginBottom: IS_IOS ? 12 : 10,
   },
   inputColWide: {
     flex: 1.5,
-    gap: 3,
+    gap: IS_IOS ? 4 : 3,
   },
   inputColTime: {
     flex: 1,
-    gap: 3,
+    gap: IS_IOS ? 4 : 3,
   },
   label: {
     fontSize: FONT_SIZE.xs,
@@ -371,10 +373,10 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   input: {
-    height: 36,
+    height: IS_IOS ? 40 : 36,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 7,
-    paddingHorizontal: 9,
+    borderRadius: IS_IOS ? 9 : 7,
+    paddingHorizontal: IS_IOS ? 11 : 9,
     paddingVertical: 0,
     fontSize: FONT_SIZE.md,
     fontWeight: FONT_WEIGHT.medium,
@@ -385,12 +387,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 6,
+    marginBottom: IS_IOS ? 8 : 6,
   },
   navBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 7,
+    width: IS_IOS ? 34 : 32,
+    height: IS_IOS ? 34 : 32,
+    borderRadius: IS_IOS ? 9 : 7,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -401,7 +403,7 @@ const styles = StyleSheet.create({
   },
   weekRow: {
     flexDirection: 'row',
-    marginBottom: 3,
+    marginBottom: IS_IOS ? 5 : 3,
   },
   weekCell: {
     flex: 1,
@@ -413,11 +415,11 @@ const styles = StyleSheet.create({
   daysGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginBottom: 8,
+    marginBottom: IS_IOS ? 10 : 8,
   },
   dayCell: {
     width: '14.285%',
-    height: 34,
+    height: IS_IOS ? 36 : 34,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -432,10 +434,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: 36,
-    borderRadius: 8,
+    height: IS_IOS ? 40 : 36,
+    borderRadius: IS_IOS ? 10 : 8,
     borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: 8,
+    marginBottom: IS_IOS ? 10 : 8,
   },
   firstAvailText: {
     fontSize: FONT_SIZE.sm,
@@ -451,12 +453,12 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
-    gap: 8,
+    gap: IS_IOS ? 10 : 8,
   },
   actionBtn: {
     flex: 1,
-    height: 38,
-    borderRadius: 8,
+    height: IS_IOS ? 42 : 38,
+    borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },

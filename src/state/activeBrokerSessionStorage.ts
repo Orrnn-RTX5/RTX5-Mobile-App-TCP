@@ -229,8 +229,8 @@ export const readActiveBrokerSessionManifest = async (): Promise<ActiveBrokerSes
   const manifest = parseActiveBrokerSessionManifest(rawValue);
 
   // V1 lacked services-domain provenance, so it cannot be migrated safely.
-  // Remove it on a best-effort basis without breaking a valid v2 manifest read.
-  await removeSecureItemAsync(LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY).catch(() => undefined);
+  // Remove it asynchronously in the background without blocking cold-start manifest reads.
+  void removeSecureItemAsync(LEGACY_ACTIVE_BROKER_SESSION_MANIFEST_KEY).catch(() => undefined);
 
   // If a v2 blob was present on disk but failed validation, delete the corrupt/tampered key.
   if (rawValue && !manifest) {

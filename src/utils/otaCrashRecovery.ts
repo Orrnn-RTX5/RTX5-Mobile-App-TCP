@@ -61,7 +61,7 @@ export const OTA_CRASH_LOOP_WINDOW_MS = 5 * 60 * 1000;
 export const OTA_INCOMPLETE_BOOT_THRESHOLD = 2;
 
 // Cap initial AsyncStorage read so slow/corrupted storage never stalls healthy launches.
-export const OTA_BOOT_WATCH_READ_TIMEOUT_MS = 400;
+export const OTA_BOOT_WATCH_READ_TIMEOUT_MS = 100;
 
 // Cap `prepareForOtaReload()` quiesce wait during emergency recovery reload.
 export const OTA_RECOVERY_QUIESCE_TIMEOUT_MS = 1500;
@@ -523,14 +523,21 @@ export function beginOtaBootWatch(): Promise<'proceed' | 'recover'> {
       nowMs - record.lastAttemptAt >= 0 &&
       nowMs - record.lastAttemptAt <= OTA_CRASH_LOOP_WINDOW_MS;
 
-    // Fire-and-forget persistence of this boot attempt; cleared once healthy.
-    void persistBootRecord({
+    // Defer persisting this boot attempt by one macrotask so the read-only
+    // `rtx5-user-preferences` query enters Android's serial SQLite queue AHEAD
+    // of this disk write transaction while still landing well before app settle.
+    const nextRecord: BootWatchdogRecord = {
       updateKey,
       incompleteBoots: (sameActiveWindow ? record.incompleteBoots : 0) + 1,
       explicitCrashes: sameActiveWindow ? record.explicitCrashes : 0,
       lastAttemptAt: nowMs,
       lastCrashSummary: sameActiveWindow ? record.lastCrashSummary : null,
-    });
+    };
+    setTimeout(() => {
+      if (!bootHealthy && !bootCrashRecordedThisSession) {
+        void persistBootRecord(nextRecord);
+      }
+    }, 0);
 
     return 'proceed';
   })();

@@ -167,6 +167,9 @@ export class ErrorBoundary extends Component<Props, State> {
           }
         }
       } catch {
+        void import('../../utils/otaSessionQuiesce')
+          .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
+          .catch(() => undefined);
         // Stay calmly on the ErrorBoundary recovery UI with manual retry buttons ready.
         if (this.isBoundaryMounted && this.state.installStatus === 'working') {
           this.setState({ installStatus: 'idle', installError: null });
@@ -241,6 +244,9 @@ export class ErrorBoundary extends Component<Props, State> {
           installError: 'No newer update was found. Try Reload, or reinstall from the store.',
         });
       } catch (error) {
+        void import('../../utils/otaSessionQuiesce')
+          .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
+          .catch(() => undefined);
         // Log the OTA failure and surface a clear recovery message on screen.
         logStartupError('error-boundary.ota-install.failed', error);
         const message =

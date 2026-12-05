@@ -46,9 +46,9 @@ function harness() {
     setTimeout: (callback: () => void) => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: (id: number) => timers.delete(id),
     getVisibleLogicalRangeSnapshot: () => context.range,
-    applyDeferredHorizontalOverlayPayload() {}, scheduleMovingVerticalGridUpdate() {}, schedulePeriodSeparatorsUpdate() {},
-    scheduleActiveScrollPriceScaleRecovery() {}, scheduleOverlayPriceScaleLock() {},
-    scheduleOverlayDomRefresh() {}, requestHistoryPaginationForVisibleRange() {}, deferVerticalGestureDomWork() {},
+    applyDeferredHorizontalOverlayPayload() { }, scheduleMovingVerticalGridUpdate() { }, schedulePeriodSeparatorsUpdate() { },
+    scheduleActiveScrollPriceScaleRecovery() { }, scheduleOverlayPriceScaleLock() { },
+    scheduleOverlayDomRefresh() { }, requestHistoryPaginationForVisibleRange() { }, deferVerticalGestureDomWork() { },
   };
 
   context.chart = {

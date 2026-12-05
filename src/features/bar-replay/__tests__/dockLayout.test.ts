@@ -5,10 +5,18 @@ import test from 'node:test';
 
 import {
   computeReplaySolidDockHeight,
+  IOS_MAX_HARDWARE_BOTTOM_INSET,
+  IOS_REPLAY_INLINE_TRADE_ROW_HEIGHT,
+  IOS_REPLAY_TOOLBAR_DOCK_HEIGHT,
+  IOS_REPLAY_TRADING_HANDLE_HEIGHT,
   REPLAY_INLINE_TRADE_ROW_HEIGHT,
   REPLAY_TOOLBAR_DOCK_HEIGHT,
   REPLAY_TRADING_HANDLE_HEIGHT,
   resolveReplayBottomInsetOffset,
+  resolveReplayInlineTradeRowHeight,
+  resolveReplayToolbarDockHeight,
+  resolveReplayTradingHandleHeight,
+  resolveReplayTradingSheetHeights,
 } from '../dockLayout';
 import { getReplayPalette, REPLAY_DARK_PALETTE, REPLAY_LIGHT_PALETTE } from '../replayTheme';
 
@@ -161,4 +169,136 @@ test('Bar Replay is completely hidden and blocked when the user is not logged in
 
   assert.match(bridgeSource, /if \(!isBarReplayEnabled\(\) \|\| !isAuthenticatedRef\.current\) return;/);
   assert.match(bridgeSource, /if \(isAuthenticated\) return;[\s\S]*teardownForSessionChange\(\);/);
+});
+
+test('Bar Replay auto-hides the bottom menubar on open and restores it immediately on exit or logout', () => {
+  const uiStateSource = readFileSync(resolve(process.cwd(), 'src/state/uiState.ts'), 'utf8');
+  const storeSource = readFileSync(
+    resolve(process.cwd(), 'src/features/bar-replay/useReplayStore.ts'),
+    'utf8',
+  );
+  const bridgeSource = readFileSync(
+    resolve(process.cwd(), 'src/features/bar-replay/useChartScreenReplayBridge.ts'),
+    'utf8',
+  );
+  const tabsLayoutSource = readFileSync(resolve(process.cwd(), 'app/(tabs)/_layout.tsx'), 'utf8');
+
+  assert.match(uiStateSource, /isChartBarReplayActive:\s*boolean;/);
+  assert.match(uiStateSource, /setChartBarReplayActive:\s*\(active:\s*boolean\)\s*=>\s*void;/);
+  assert.match(storeSource, /setChartBarReplayActive\(true\)/);
+  assert.match(storeSource, /setChartBarReplayActive\(false\)/);
+  assert.match(bridgeSource, /setChartBarReplayActive\(isOwned\)/);
+  assert.match(bridgeSource, /setChartBarReplayActive\(false\)/);
+
+  // Wired into `shouldHideMenu` so Android FastTabs, iOS Liquid Glass, and iOS 26 NativeTabs all hide cleanly.
+  assert.match(tabsLayoutSource, /const isChartBarReplayActive = useUIState\(\(s\) => s\.isChartBarReplayActive\);/);
+  assert.match(
+    tabsLayoutSource,
+    /const shouldHideMenu =[\s\S]*\(isChartBarReplayActive && isChartTab\)/,
+  );
+  // Zero cold-start overhead: `_layout.tsx` must NOT statically import the heavy `useReplayStore`.
+  assert.doesNotMatch(tabsLayoutSource, /useReplayStore/);
+});
+
+test('iOS Bar Replay uses Apple-grade dock proportions, clamps stale NativeTabs >48pt insets, and keeps Android unchanged', () => {
+  // Android defaults stay 100% untouched.
+  assert.equal(resolveReplayToolbarDockHeight('android'), REPLAY_TOOLBAR_DOCK_HEIGHT);
+  assert.equal(resolveReplayTradingHandleHeight('android'), REPLAY_TRADING_HANDLE_HEIGHT);
+  assert.equal(resolveReplayInlineTradeRowHeight('android'), REPLAY_INLINE_TRADE_ROW_HEIGHT);
+  assert.deepEqual(resolveReplayTradingSheetHeights(844, 'android'), {
+    expandedMaxHeight: 268,
+    listScrollMaxHeight: 212,
+  });
+
+  // iOS uses refined proportions and responsive non-clipping expanded sheet heights.
+  assert.equal(resolveReplayToolbarDockHeight('ios'), IOS_REPLAY_TOOLBAR_DOCK_HEIGHT);
+  assert.equal(resolveReplayTradingHandleHeight('ios'), IOS_REPLAY_TRADING_HANDLE_HEIGHT);
+  assert.equal(resolveReplayInlineTradeRowHeight('ios'), IOS_REPLAY_INLINE_TRADE_ROW_HEIGHT);
+  assert.equal(
+    computeReplaySolidDockHeight({
+      toolbarCollapsed: false,
+      tradingEnabled: true,
+      bottomInsetOffset: 34,
+      platform: 'ios',
+    }),
+    IOS_REPLAY_TOOLBAR_DOCK_HEIGHT + IOS_REPLAY_TRADING_HANDLE_HEIGHT + 34,
+  );
+
+  const iphone17Heights = resolveReplayTradingSheetHeights(874, 'ios');
+  assert.ok(iphone17Heights.listScrollMaxHeight >= 308, 'iPhone 17 Pending Order Form must fit unclipped');
+  const iphoneSeHeights = resolveReplayTradingSheetHeights(667, 'ios');
+  assert.ok(iphoneSeHeights.expandedMaxHeight >= 250 && iphoneSeHeights.expandedMaxHeight <= 310);
+  const landscapeHeights = resolveReplayTradingSheetHeights(393, 'ios');
+  assert.ok(landscapeHeights.expandedMaxHeight <= 180, 'Landscape iOS sheet must preserve chart visibility');
+
+  // When menubar is hidden during Replay, safeAreaBottom keeps controls clear of Home Indicator / Android nav bar,
+  // while clamping stale iOS 26 UITabBarController >48pt insets to physical 34pt so zero ghost void appears.
+  assert.equal(
+    resolveReplayBottomInsetOffset({
+      isChartExpanded: false,
+      isMenubarHidden: true,
+      safeAreaBottom: 34,
+      platform: 'ios',
+    }),
+    34,
+  );
+  assert.equal(
+    resolveReplayBottomInsetOffset({
+      isChartExpanded: false,
+      isMenubarHidden: true,
+      safeAreaBottom: 88,
+      platform: 'ios',
+    }),
+    IOS_MAX_HARDWARE_BOTTOM_INSET,
+  );
+  assert.equal(
+    resolveReplayBottomInsetOffset({
+      isChartExpanded: false,
+      isMenubarHidden: true,
+      safeAreaBottom: 21,
+      platform: 'ios',
+    }),
+    21,
+  );
+  assert.equal(
+    resolveReplayBottomInsetOffset({
+      isChartExpanded: false,
+      isMenubarHidden: true,
+      safeAreaBottom: 48,
+      platform: 'android',
+    }),
+    48,
+  );
+  assert.equal(
+    resolveReplayBottomInsetOffset({
+      isChartExpanded: false,
+      isMenubarHidden: true,
+      safeAreaBottom: 56,
+      platform: 'android',
+    }),
+    56,
+  );
+
+  // Verify ChartScreen mounts the opaque bottom safe-area cap below bottom Buy/Sell and ChartBarReplayHost
+  // stacks bottomDock cleanly above both Buy/Sell and safeBottomInset.
+  const chartSource = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'),
+    'utf8',
+  );
+  const hostSource = readFileSync(
+    resolve(process.cwd(), 'src/features/bar-replay/components/ChartBarReplayHost.tsx'),
+    'utf8',
+  );
+  const toolbarSource = readFileSync(
+    resolve(process.cwd(), 'src/features/bar-replay/components/ReplayToolbar.tsx'),
+    'utf8',
+  );
+  const quickTradeIdx = chartSource.indexOf('placement="bottom"');
+  const safeCapIdx = chartSource.indexOf('testID="replay-bottom-safe-area-cap"');
+  assert.ok(
+    quickTradeIdx > 0 && safeCapIdx > quickTradeIdx,
+    'Opaque replay-bottom-safe-area-cap must render directly below bottom ReplayQuickTradeOverlay',
+  );
+  assert.match(hostSource, /bottom:\s*safeBottomTradeHeight \+ safeBottomInset/);
+  assert.match(toolbarSource, /useSafeAreaInsets/);
 });

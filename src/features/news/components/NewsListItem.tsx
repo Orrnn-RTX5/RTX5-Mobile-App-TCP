@@ -1,12 +1,21 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import {
+  FONT_FAMILY,
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+} from '../../../ui/theme/typography';
+import {
   getNewsCategoryTone,
-  getNewsSourceTone,
   type NewsPalette,
 } from '../newsTheme';
+import type { NewsChartSeries } from '../newsMarketChart';
 import { formatNewsText } from '../newsTextFormatter';
 import type { NewsItem } from '../types';
 import {
@@ -14,7 +23,7 @@ import {
   estimateNewsReadMinutes,
   formatNewsTime,
   formatRelativeNewsTime,
-  getNewsSourceMonogram,
+  resolveNewsSourceLabel,
 } from '../useNewsFeed';
 import { NewsEditorialArtwork } from './NewsEditorialArtwork';
 
@@ -25,14 +34,9 @@ export interface NewsListItemProps {
   isUnread: boolean;
   isSelected: boolean;
   palette: NewsPalette;
+  chartSeries?: NewsChartSeries | null;
   onPress: (item: NewsItem) => void;
 }
-
-const MONO_FONT = Platform.select({
-  ios: 'Menlo',
-  android: 'monospace',
-  default: 'monospace',
-});
 
 export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListItem({
   item,
@@ -41,6 +45,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
   isUnread,
   isSelected,
   palette,
+  chartSeries = null,
   onPress,
 }) {
   const isImportant = item.priority >= 1;
@@ -55,9 +60,8 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
   const readMinutes = estimateNewsReadMinutes(item.body || item.title);
   const categoryLabel = capitalizeNewsLabel(item.category);
   const categoryTone = getNewsCategoryTone(item.category, palette.isDark);
-  const sourceLabel = item.source || 'Market Wire';
-  const sourceMonogram = getNewsSourceMonogram(sourceLabel);
-  const sourceTone = getNewsSourceTone(sourceLabel, palette.isDark);
+  const sourceLabel = resolveNewsSourceLabel(item.source, item.url);
+  const hasRealChart = Boolean(chartSeries && chartSeries.candles.length >= 2);
 
   // Tablet / Landscape split-pane institutional dense grid
   if (isTablet) {
@@ -102,13 +106,13 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
           <Text
             numberOfLines={1}
             ellipsizeMode="tail"
-            style={[
-              styles.tabletCellText,
-              {
-                color: titleColor,
-                fontWeight: isUnread ? '600' : '400',
-              },
-            ]}
+              style={[
+                styles.tabletCellText,
+                {
+                  color: titleColor,
+                  fontWeight: isUnread ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.regular,
+                },
+              ]}
           >
             {cleanTitle}
           </Text>
@@ -122,7 +126,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
               styles.tabletMetaText,
               {
                 color: titleColor,
-                fontWeight: isUnread ? '600' : '400',
+                fontWeight: isUnread ? FONT_WEIGHT.medium : FONT_WEIGHT.regular,
               },
             ]}
           >
@@ -131,25 +135,27 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
         </View>
 
         <View style={[styles.tabletCategoryCell, { borderRightColor: dividerColor }]}>
-          <View
-            style={[
-              styles.tabletCategoryPill,
-              {
-                backgroundColor: isSelected ? 'rgba(255,255,255,0.18)' : categoryTone.bg,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              ellipsizeMode="tail"
+          {categoryLabel ? (
+            <View
               style={[
-                styles.tabletCategoryText,
-                { color: isSelected ? '#ffffff' : categoryTone.fg },
+                styles.tabletCategoryPill,
+                {
+                  backgroundColor: isSelected ? 'rgba(255,255,255,0.18)' : categoryTone.bg,
+                },
               ]}
             >
-              {categoryLabel || 'General'}
-            </Text>
-          </View>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={[
+                  styles.tabletCategoryText,
+                  { color: isSelected ? '#ffffff' : categoryTone.fg },
+                ]}
+              >
+                {categoryLabel}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.tabletTimeCell}>
@@ -159,7 +165,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
               styles.timeText,
               {
                 color: metaColor,
-                fontWeight: isUnread ? '600' : '400',
+                fontWeight: isUnread ? FONT_WEIGHT.medium : FONT_WEIGHT.regular,
               },
             ]}
           >
@@ -199,39 +205,39 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
         >
           <NewsEditorialArtwork
             itemId={item.id}
-            category={item.category}
-            currency={item.currency}
-            source={sourceLabel}
+            series={chartSeries}
+            categoryLabel={categoryLabel}
             isImportant={isImportant}
             isDark={palette.isDark}
             variant="hero"
           />
 
-          {/* Publisher Masthead (Google News exact placement directly beneath lead artwork) */}
-          <View style={styles.heroPublisherRow}>
+          {/* Clean Publisher Masthead (no monogram badge) */}
+          {sourceLabel || isUnread ? (
             <View
-              accessible={false}
-              style={[styles.publisherFavicon, { backgroundColor: sourceTone.bg }]}
+              style={[
+                styles.heroPublisherRow,
+                !hasRealChart && styles.heroPublisherRowCompact,
+              ]}
             >
-              <Text style={[styles.publisherFaviconText, { color: sourceTone.fg }]}>
-                {sourceMonogram}
-              </Text>
+              {sourceLabel ? (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.heroPublisherName, { color: palette.textSecondary }]}
+                >
+                  {sourceLabel}
+                </Text>
+              ) : null}
+              {isUnread ? (
+                <View
+                  accessible={false}
+                  style={[styles.unreadDotInline, { backgroundColor: palette.accentBrand }]}
+                />
+              ) : null}
             </View>
-            <Text
-              numberOfLines={1}
-              style={[styles.heroPublisherName, { color: palette.textHeadline }]}
-            >
-              {sourceLabel}
-            </Text>
-            {isUnread ? (
-              <View
-                accessible={false}
-                style={[styles.unreadDotInline, { backgroundColor: palette.accentBrand }]}
-              />
-            ) : null}
-          </View>
+          ) : null}
 
-          {/* Bold Google News Lead Headline */}
+          {/* Institutional Lead Headline */}
           <Text
             numberOfLines={3}
             ellipsizeMode="tail"
@@ -239,6 +245,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
               styles.heroHeadline,
               {
                 color: isUnread ? palette.textHeadline : palette.textHeadlineRead,
+                fontWeight: isUnread ? FONT_WEIGHT.semibold : FONT_WEIGHT.medium,
               },
             ]}
           >
@@ -319,30 +326,26 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
         ]}
       >
         <View style={styles.feedTopSplit}>
-          {/* Left Column: Publisher Masthead + Crisp Headline */}
+          {/* Left Column: Clean Publisher Masthead + Crisp Headline */}
           <View style={styles.feedTextCol}>
-            <View style={styles.publisherRow}>
-              <View
-                accessible={false}
-                style={[styles.publisherFaviconSm, { backgroundColor: sourceTone.bg }]}
-              >
-                <Text style={[styles.publisherFaviconTextSm, { color: sourceTone.fg }]}>
-                  {sourceMonogram}
-                </Text>
+            {sourceLabel || isUnread ? (
+              <View style={styles.publisherRow}>
+                {sourceLabel ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.publisherName, { color: palette.textSecondary }]}
+                  >
+                    {sourceLabel}
+                  </Text>
+                ) : null}
+                {isUnread ? (
+                  <View
+                    accessible={false}
+                    style={[styles.unreadDotInline, { backgroundColor: palette.accentBrand }]}
+                  />
+                ) : null}
               </View>
-              <Text
-                numberOfLines={1}
-                style={[styles.publisherName, { color: palette.textSecondary }]}
-              >
-                {sourceLabel}
-              </Text>
-              {isUnread ? (
-                <View
-                  accessible={false}
-                  style={[styles.unreadDotInline, { backgroundColor: palette.accentBrand }]}
-                />
-              ) : null}
-            </View>
+            ) : null}
 
             <Text
               numberOfLines={3}
@@ -351,7 +354,7 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
                 styles.feedHeadline,
                 {
                   color: isUnread ? palette.textHeadline : palette.textHeadlineRead,
-                  fontWeight: isUnread ? '600' : '400',
+                  fontWeight: isUnread ? FONT_WEIGHT.uiSemibold : FONT_WEIGHT.regular,
                 },
               ]}
             >
@@ -359,12 +362,11 @@ export const NewsListItem: React.FC<NewsListItemProps> = memo(function NewsListI
             </Text>
           </View>
 
-          {/* Right Column: Google News Signature 82x82 Rounded Square Thumbnail */}
+          {/* Right Column: Live Broker OHLCV Micro-Chart (rendered only when real candles exist) */}
           <NewsEditorialArtwork
             itemId={item.id}
-            category={item.category}
-            currency={item.currency}
-            source={sourceLabel}
+            series={chartSeries}
+            categoryLabel={categoryLabel}
             isImportant={isImportant}
             isDark={palette.isDark}
             variant="thumb"
@@ -456,8 +458,10 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
   tabletCategoryText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    ...TEXT_METRICS,
   },
   tabletTimeCell: {
     width: 148,
@@ -465,24 +469,30 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   tabletCellText: {
-    fontSize: 12.5,
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
     flex: 1,
+    ...TEXT_METRICS,
   },
   tabletMetaText: {
-    fontSize: 12,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    ...TEXT_METRICS,
   },
   starIcon: {
     marginRight: 6,
     flexShrink: 0,
   },
   timeText: {
-    fontFamily: MONO_FONT,
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontVariant: TABULAR_NUMS,
     flexShrink: 0,
+    ...TEXT_METRICS,
   },
 
-  // Google News Phone Hero Lead Story (#1)
+  // Phone Hero Lead Story (#1)
   heroCard: {
     paddingHorizontal: 16,
     paddingTop: 4,
@@ -491,44 +501,40 @@ const styles = StyleSheet.create({
   heroPublisherRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
     marginTop: 12,
   },
-  publisherFavicon: {
-    width: 20,
-    height: 20,
-    borderRadius: 5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  publisherFaviconText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+  heroPublisherRowCompact: {
+    marginTop: 4,
   },
   heroPublisherName: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: 0.1,
     flexShrink: 1,
+    ...TEXT_METRICS,
   },
   heroHeadline: {
-    fontSize: 19.5,
-    lineHeight: 26,
-    fontWeight: '700',
-    letterSpacing: -0.35,
+    fontSize: FONT_SIZE.title,
+    lineHeight: LINE_HEIGHT.title,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.title,
     marginTop: 6,
+    ...TEXT_METRICS,
   },
   heroExcerpt: {
-    fontSize: 13.5,
-    lineHeight: 19.5,
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.base,
+    fontWeight: FONT_WEIGHT.regular,
     marginTop: 6,
+    ...TEXT_METRICS,
   },
 
-  // Google News Phone Asymmetric Story Row (#2..N)
+  // Phone Asymmetric Story Row (#2..N)
   feedRow: {
     paddingHorizontal: 16,
-    paddingVertical: 15,
+    paddingVertical: 14,
   },
   feedTopSplit: {
     flexDirection: 'row',
@@ -543,25 +549,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 5,
-  },
-  publisherFaviconSm: {
-    width: 18,
-    height: 18,
-    borderRadius: 4.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  publisherFaviconTextSm: {
-    fontSize: 8.5,
-    fontWeight: '800',
-    letterSpacing: 0.15,
+    marginBottom: 4,
   },
   publisherName: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.medium,
     flexShrink: 1,
+    ...TEXT_METRICS,
   },
   unreadDotInline: {
     width: 6,
@@ -570,12 +565,13 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   feedHeadline: {
-    fontSize: 15.5,
-    lineHeight: 21.5,
-    letterSpacing: -0.2,
+    fontSize: FONT_SIZE.lg,
+    lineHeight: LINE_HEIGHT.lg,
+    letterSpacing: LETTER_SPACING.subtle,
+    ...TEXT_METRICS,
   },
 
-  // Shared Google News Bottom Meta Row & Hairline Divider
+  // Shared Bottom Meta Row & Hairline Divider
   metaFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -591,10 +587,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   metaFooterText: {
-    fontSize: 12,
-    fontWeight: '400',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
     flexShrink: 1,
+    ...TEXT_METRICS,
   },
   keyInlineTag: {
     flexDirection: 'row',
@@ -603,14 +601,18 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   keyInlineText: {
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    ...TEXT_METRICS,
   },
   readMinutesText: {
-    fontSize: 11.5,
-    fontWeight: '400',
-    fontVariant: ['tabular-nums'],
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
     flexShrink: 0,
+    ...TEXT_METRICS,
   },
   insetDivider: {
     height: StyleSheet.hairlineWidth,

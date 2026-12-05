@@ -14,6 +14,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -457,20 +458,22 @@ export const ReplaySlTpEditModal: React.FC<ReplaySlTpEditModalProps> = ({
   );
 };
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   modalRoot: {
     flex: 1,
     justifyContent: 'center',
-    padding: 18,
+    padding: IS_IOS ? 22 : 18,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
   },
   card: {
-    borderRadius: 12,
+    borderRadius: IS_IOS ? 16 : 12,
     borderWidth: 1,
-    padding: 14,
-    gap: 10,
+    padding: IS_IOS ? 18 : 14,
+    gap: IS_IOS ? 12 : 10,
     zIndex: 2,
   },
   header: {
@@ -491,7 +494,7 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   fieldRow: {
-    gap: 4,
+    gap: IS_IOS ? 5 : 4,
   },
   fieldLabelRow: {
     flexDirection: 'row',
@@ -512,14 +515,14 @@ const styles = StyleSheet.create({
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: IS_IOS ? 8 : 6,
   },
   input: {
     flex: 1,
-    height: 36,
+    height: IS_IOS ? 40 : 36,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 7,
-    paddingHorizontal: 10,
+    borderRadius: IS_IOS ? 9 : 7,
+    paddingHorizontal: IS_IOS ? 12 : 10,
     paddingVertical: 0,
     fontSize: FONT_SIZE.md,
     fontWeight: FONT_WEIGHT.medium,
@@ -527,8 +530,8 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   clearBtn: {
-    height: 36,
-    paddingHorizontal: 8,
+    height: IS_IOS ? 40 : 36,
+    paddingHorizontal: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -540,13 +543,13 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 2,
+    gap: IS_IOS ? 10 : 8,
+    marginTop: IS_IOS ? 4 : 2,
   },
   btn: {
     flex: 1,
-    height: 38,
-    borderRadius: 8,
+    height: IS_IOS ? 42 : 38,
+    borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },

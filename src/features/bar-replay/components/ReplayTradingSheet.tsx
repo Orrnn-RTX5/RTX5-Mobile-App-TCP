@@ -5,12 +5,14 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
+import { resolveReplayTradingSheetHeights } from '../dockLayout';
 import { isReplayTradingEnabled } from '../flags';
 import { triggerReplayHapticImpact, triggerReplayHapticSelection } from '../haptics';
 import { getReplayPalette } from '../replayTheme';
@@ -76,6 +78,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
 }) => {
   const isDark = useIsDarkTheme();
   const palette = getReplayPalette(isDark);
+  const { height: windowHeight } = useWindowDimensions();
+  const sheetHeights = resolveReplayTradingSheetHeights(windowHeight, Platform.OS);
 
   const activePanelId = useReplayStore((s) => s.activePanelId);
   const status = useReplayStore((s) => s.status);
@@ -302,7 +306,15 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
 
       {/* Expanded Sheet Content */}
       {tradingSheetExpanded ? (
-        <View style={[styles.expandedBody, { borderTopColor: borderCol }]}>
+        <View
+          style={[
+            styles.expandedBody,
+            {
+              borderTopColor: borderCol,
+              maxHeight: sheetHeights.expandedMaxHeight,
+            },
+          ]}
+        >
           {status === 'selecting' ? (
             <View style={styles.emptyCtaBox}>
               <Text style={[styles.emptyCtaTitle, { color: textPrimary }]}>
@@ -405,10 +417,11 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
 
               {/* Scrollable Tab Body */}
               <ScrollView
-                style={styles.listScroll}
+                style={[styles.listScroll, { maxHeight: sheetHeights.listScrollMaxHeight }]}
                 contentContainerStyle={styles.listContent}
+                showsVerticalScrollIndicator={!IS_IOS}
                 keyboardShouldPersistTaps="always"
-                canCancelContentTouches={Platform.OS === 'ios'}
+                canCancelContentTouches={IS_IOS}
               >
                 {activeTab === 'positions' ? (
                   simPositions.length === 0 ? (
@@ -798,6 +811,8 @@ export const ReplayTradingSheet: React.FC<ReplayTradingSheetProps> = ({
   );
 };
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   container: {
     borderTopWidth: 1,
@@ -806,15 +821,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 34,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    gap: 5,
+    minHeight: IS_IOS ? 40 : 34,
+    paddingHorizontal: IS_IOS ? 12 : 8,
+    paddingVertical: IS_IOS ? 8 : 4,
+    gap: IS_IOS ? 8 : 5,
   },
   simPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    paddingHorizontal: IS_IOS ? 7 : 6,
+    paddingVertical: IS_IOS ? 3 : 2,
+    borderRadius: IS_IOS ? 5 : 4,
   },
   simPillText: {
     fontSize: FONT_SIZE.micro,
@@ -834,9 +849,10 @@ const styles = StyleSheet.create({
     maxHeight: 268,
   },
   emptyCtaBox: {
-    padding: 12,
+    paddingHorizontal: IS_IOS ? 16 : 12,
+    paddingVertical: IS_IOS ? 16 : 12,
     alignItems: 'center',
-    gap: 6,
+    gap: IS_IOS ? 8 : 6,
   },
   emptyCtaTitle: {
     fontSize: FONT_SIZE.base,
@@ -853,10 +869,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: IS_IOS ? 12 : 8,
+    paddingVertical: IS_IOS ? 7 : 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    gap: 6,
+    gap: IS_IOS ? 8 : 6,
   },
   tabScroll: {
     flex: 1,
@@ -865,13 +881,13 @@ const styles = StyleSheet.create({
   tabRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingRight: 4,
+    gap: IS_IOS ? 6 : 4,
+    paddingRight: IS_IOS ? 6 : 4,
   },
   tabBtn: {
-    paddingHorizontal: 8,
-    height: 26,
-    borderRadius: 6,
+    paddingHorizontal: IS_IOS ? 10 : 8,
+    height: IS_IOS ? 29 : 26,
+    borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'transparent',
     alignItems: 'center',
@@ -885,13 +901,13 @@ const styles = StyleSheet.create({
   quickActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: IS_IOS ? 6 : 4,
     flexShrink: 0,
   },
   smallDangerBtn: {
-    paddingHorizontal: 8,
-    height: 26,
-    borderRadius: 6,
+    paddingHorizontal: IS_IOS ? 10 : 8,
+    height: IS_IOS ? 29 : 26,
+    borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -903,9 +919,9 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   smallNeutralBtn: {
-    paddingHorizontal: 8,
-    height: 26,
-    borderRadius: 6,
+    paddingHorizontal: IS_IOS ? 10 : 8,
+    height: IS_IOS ? 29 : 26,
+    borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -919,30 +935,32 @@ const styles = StyleSheet.create({
     color: '#EF4444',
     fontSize: FONT_SIZE.xs,
     fontWeight: FONT_WEIGHT.medium,
-    paddingHorizontal: 8,
-    paddingTop: 4,
+    paddingHorizontal: IS_IOS ? 12 : 8,
+    paddingTop: IS_IOS ? 6 : 4,
     ...TEXT_METRICS,
   },
   listScroll: {
     maxHeight: 212,
   },
   listContent: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    gap: 6,
+    paddingHorizontal: IS_IOS ? 12 : 8,
+    paddingVertical: IS_IOS ? 8 : 6,
+    gap: IS_IOS ? 8 : 6,
   },
   emptyText: {
     fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.regular,
     textAlign: 'center',
-    paddingVertical: 12,
+    paddingVertical: IS_IOS ? 18 : 12,
+    paddingHorizontal: IS_IOS ? 12 : 0,
     ...TEXT_METRICS,
   },
   card: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    padding: 8,
-    gap: 6,
+    borderRadius: IS_IOS ? 11 : 8,
+    paddingHorizontal: IS_IOS ? 12 : 8,
+    paddingVertical: IS_IOS ? 10 : 8,
+    gap: IS_IOS ? 8 : 6,
   },
   cardTop: {
     flexDirection: 'row',
@@ -970,13 +988,13 @@ const styles = StyleSheet.create({
   cardActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 5,
-    marginTop: 2,
+    gap: IS_IOS ? 6 : 5,
+    marginTop: IS_IOS ? 4 : 2,
   },
   cardActionBtn: {
-    paddingHorizontal: 8,
-    height: 28,
-    borderRadius: 6,
+    paddingHorizontal: IS_IOS ? 10 : 8,
+    height: IS_IOS ? 30 : 28,
+    borderRadius: IS_IOS ? 7 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -990,9 +1008,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    height: 30,
-    borderRadius: 7,
+    gap: IS_IOS ? 6 : 5,
+    height: IS_IOS ? 34 : 30,
+    borderRadius: IS_IOS ? 9 : 7,
     borderWidth: 1,
     borderStyle: 'dashed',
   },
@@ -1004,13 +1022,13 @@ const styles = StyleSheet.create({
   pendingTypeGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 5,
+    gap: IS_IOS ? 6 : 5,
   },
   pendingTypeBtn: {
     flexGrow: 1,
     minWidth: '46%',
-    height: 28,
-    borderRadius: 6,
+    height: IS_IOS ? 30 : 28,
+    borderRadius: IS_IOS ? 8 : 6,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1022,11 +1040,11 @@ const styles = StyleSheet.create({
   },
   formPairRow: {
     flexDirection: 'row',
-    gap: 6,
+    gap: IS_IOS ? 10 : 6,
   },
   formCol: {
     flex: 1,
-    gap: 3,
+    gap: IS_IOS ? 4 : 3,
   },
   inputLabel: {
     fontSize: FONT_SIZE.micro,
@@ -1034,10 +1052,10 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
   input: {
-    height: 32,
+    height: IS_IOS ? 34 : 32,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 6,
-    paddingHorizontal: 8,
+    borderRadius: IS_IOS ? 8 : 6,
+    paddingHorizontal: IS_IOS ? 10 : 8,
     paddingVertical: 0,
     fontSize: FONT_SIZE.sm,
     fontWeight: FONT_WEIGHT.medium,
@@ -1046,8 +1064,8 @@ const styles = StyleSheet.create({
   },
   secondaryCta: {
     flex: 1,
-    height: 34,
-    borderRadius: 7,
+    height: IS_IOS ? 38 : 34,
+    borderRadius: IS_IOS ? 9 : 7,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1062,9 +1080,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    height: 34,
-    paddingHorizontal: 12,
-    borderRadius: 7,
+    height: IS_IOS ? 38 : 34,
+    paddingHorizontal: IS_IOS ? 14 : 12,
+    borderRadius: IS_IOS ? 9 : 7,
   },
   primaryCtaText: {
     color: '#FFFFFF',
@@ -1077,8 +1095,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: IS_IOS ? 12 : 8,
+    paddingVertical: IS_IOS ? 7 : 4,
   },
   footerStat: {
     fontSize: FONT_SIZE.micro,

@@ -54,7 +54,7 @@ import { scheduleAfterVisualFrame } from '../utils/afterVisualFrame';
 import { brokerApi } from '../api/brokerApi';
 
 // Broker directory lookup and binary TCP broker switcher.
-import { getBrokerDirectory, getBrokerDirectoryForBroker, switchTcpBroker } from '../api/broker';
+import { getBrokerDirectory, getBrokerDirectoryForBroker, isTcpBridgeOnBroker, switchTcpBroker } from '../api/broker';
 
 // Public broker context factory and type.
 import { createPublicBrokerContext, type PublicBrokerContext } from '../state/publicBrokerContext';
@@ -118,6 +118,7 @@ import {
 
 // Secure storage readers/writers for the active broker session routing manifest.
 import {
+  ACTIVE_BROKER_SESSION_MANIFEST_KEY,
   clearActiveBrokerSessionManifest,
   clearLegacyActiveBrokerSessionManifest,
   createActiveBrokerSessionManifest,
@@ -128,12 +129,14 @@ import {
 
 // Secure storage readers/writers for auth session tokens and legacy storage cleanup helpers.
 import {
+  AUTH_CREDENTIAL_BUNDLE_KEY,
   clearAuthSessionTokens,
   clearLegacyAuthSessionCredentials,
   clearLegacySelectedBrokerSession,
   getStoredAuthSessionCredentials,
   replaceAuthSessionCredentials,
 } from '../state/brokerSessionStorage';
+import { getSecureItemAsync, isNativeSecureStoragePlatform } from '../utils/secureStorage';
 
 // App-wide Zustand stores and TanStack Query client reset during session transitions.
 import { useLiveAccountState } from '../state/liveAccountState';
@@ -204,6 +207,131 @@ export type BrokerSessionRestoreResult =
 
 // Serialized promise queue ensuring only one session transition (login, restore, logout, invalidation) runs at a time.
 let mutationQueue: Promise<void> = Promise.resolve();
+
+// Tracks whether any authenticated session runtime (sockets, caches, replay) has been
+// activated in this process so a fresh cold boot can skip evaluating 25+ teardown modules.
+let hasSessionRuntimeBeenTouched = false;
+
+/**
+ * Starts read-only SecureStore reads for the session manifest and credential
+ * bundle in parallel with AsyncStorage preference hydration. Populates the
+ * single-flight in-process read cache in `secureStorage.ts` without mutating
+ * session state or swallowing real restore errors.
+ */
+export const prewarmBrokerSessionRestoreReads = (): void => {
+  if (!isNativeSecureStoragePlatform()) return;
+  void getSecureItemAsync(ACTIVE_BROKER_SESSION_MANIFEST_KEY, false).catch(() => null);
+  void getSecureItemAsync(AUTH_CREDENTIAL_BUNDLE_KEY, false).catch(() => null);
+};
+
+const isLoopbackBrokerApiBase = (url: string): boolean =>
+  /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(url);
+
+const pickRestoreDirectoryMatch = (
+  selectableServers: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>>['selectableServers'],
+  currentManifest: ActiveBrokerSessionManifest,
+) => {
+  const targetBrokerId = currentManifest.brokerId.toLowerCase();
+  const brokerRows = selectableServers.filter(
+    (row) => row.broker_id.toLowerCase() === targetBrokerId,
+  );
+  if (brokerRows.length === 0) return null;
+
+  // Prefer exact endpoint match first (deduplicating identical `(broker_id, apiBase)` rows).
+  for (const row of brokerRows) {
+    try {
+      const verified = createPublicBrokerContext(row);
+      if (
+        verified.apiBase === currentManifest.apiBase &&
+        verified.feedWsBase === currentManifest.feedWsBase &&
+        verified.feedStatusUrl === currentManifest.feedStatusUrl &&
+        (verified.endpoints.tradeWsBase ?? '') === (currentManifest.tradeWsBase ?? '')
+      ) {
+        return { row, verified };
+      }
+    } catch {
+      // Ignore malformed candidate row.
+    }
+  }
+
+  // Endpoint/URL migration across OTA or infra updates (e.g., cloud HTTPS -> `127.0.0.1:18404`
+  // TCP bridge, updated domain/port, or newly added `tradeWsBase`): migrate to the canonical
+  // directory entry for this exact `broker_id` (preferring local TCP loopback rows) instead of
+  // logging the user out.
+  const validById: Array<{ row: (typeof brokerRows)[number]; verified: PublicBrokerContext }> = [];
+  for (const row of brokerRows) {
+    try {
+      validById.push({ row, verified: createPublicBrokerContext(row) });
+    } catch {
+      // Ignore malformed candidate row.
+    }
+  }
+  if (validById.length === 0) return null;
+  const loopbackMatch = validById.find(({ verified }) => isLoopbackBrokerApiBase(verified.apiBase));
+  return loopbackMatch ?? validById[0];
+};
+
+// Revalidates a fast-path restored session against the live broker directory in the background
+// after the first visual frame paints (migrating SecureStore or bridge targets if infra changed).
+const reconcileRestoredBrokerSessionInBackground = async (
+  manifest: ActiveBrokerSessionManifest,
+  credentials: Awaited<ReturnType<typeof getStoredAuthSessionCredentials>>,
+  capture: ActiveBrokerSessionCapture,
+): Promise<void> => {
+  if (!credentials || !isCommittedBrokerSessionCurrent(capture)) {
+    return;
+  }
+  try {
+    const directory = await getBrokerDirectoryForBroker(manifest.brokerId, {
+      skipAdditionalLogos: true,
+    });
+    if (!isCommittedBrokerSessionCurrent(capture)) {
+      return;
+    }
+    const matched = pickRestoreDirectoryMatch(directory.selectableServers, manifest);
+    if (!matched) {
+      return;
+    }
+    const { verified, row } = matched;
+    const nextManifest = createActiveBrokerSessionManifest({
+      ...manifest,
+      brokerId: verified.brokerId,
+      apiBase: verified.apiBase,
+      feedWsBase: verified.feedWsBase,
+      tradeWsBase: verified.endpoints.tradeWsBase,
+      feedStatusUrl: verified.feedStatusUrl,
+      servicesDomain: verified.endpoints.servicesDomain,
+      configVersion: verified.configVersion,
+    });
+    const { rewriteCredentials, rewriteManifest } = resolveBrokerSessionRestoreWrites(
+      manifest,
+      credentials,
+      nextManifest,
+    );
+    if (rewriteCredentials || rewriteManifest) {
+      await enqueueMutation(async () => {
+        if (!isCommittedBrokerSessionCurrent(capture)) return;
+        try {
+          await persistBrokerSessionAuthority({
+            writeCredentials: () => rewriteCredentials
+              ? replaceAuthSessionCredentials({ ...credentials, brokerId: verified.brokerId })
+              : Promise.resolve(credentials),
+            writeManifest: () => rewriteManifest
+              ? writeActiveBrokerSessionManifest(nextManifest)
+              : Promise.resolve(nextManifest),
+          });
+        } catch {
+          // Best-effort background migration; active session stays intact.
+        }
+      });
+    }
+    if (isLoopbackBrokerApiBase(nextManifest.apiBase) && isCommittedBrokerSessionCurrent(capture)) {
+      await switchTcpBroker(row).catch(() => undefined);
+    }
+  } catch {
+    // Background directory reconciliation is strictly non-blocking and best-effort.
+  }
+};
 
 /** Awaits any currently queued session commit/restore/migration before an OTA runtime reload. */
 export const waitForBrokerSessionCoordinatorIdle = async (): Promise<void> => {
@@ -614,6 +742,7 @@ const commitBrokerSessionInternal = async (
     if (rawInput.verifiedContext) validateLoginBrokerContext(rawInput.verifiedContext, input.session);
 
     // Step 5: Activate the in-memory broker session and bind `feedHealthRuntime`.
+    hasSessionRuntimeBeenTouched = true;
     const capture = activateBrokerSession(transition, input.session, {
       accessToken: credentials.accessToken,
       refreshToken: credentials.refreshToken,
@@ -698,6 +827,36 @@ export const commitBrokerSession = (
   });
 };
 
+// Waits until `useUserPreferences` has finished its initial AsyncStorage rehydration
+// (resolving synchronously when already hydrated) so `restoreBrokerSession` can run
+// SecureStore + loopback TCP checks in parallel with AsyncStorage without risking
+// Zustand's `onRehydrateStorage` overwriting restored login/logout state.
+const awaitUserPreferencesHydrated = (): Promise<void> => {
+  if (useUserPreferences.getState().hasHydrated || useUserPreferences.persist?.hasHydrated?.()) {
+    return Promise.resolve();
+  }
+  const onFinish = useUserPreferences.persist?.onFinishHydration;
+  if (typeof onFinish !== 'function') {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let unsubscribe: (() => void) | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve();
+    };
+    const timer = setTimeout(finish, 1500);
+    unsubscribe = onFinish(() => finish());
+    if (useUserPreferences.getState().hasHydrated || useUserPreferences.persist?.hasHydrated?.()) {
+      finish();
+    }
+  });
+};
+
 // Restores the persisted broker session at app startup, revalidating against the broker directory
 // without ever destructively wiping valid credentials on OTA reload, offline boot, or URL migration.
 export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
@@ -712,19 +871,30 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
 
     // If no manifest is stored, ensure runtime and preferences are cleanly logged out and return `'logged_out'`.
     if (!manifest) {
+      await awaitUserPreferencesHydrated();
       // An explicit logout removes this secure manifest. Plain AsyncStorage may
       // still contain an older `isLoggedIn` snapshot, but it cannot resurrect a
       // session without the matching secure authority record.
       beginActiveBrokerSessionTransition();
-      await teardownBrokerSessionRuntime();
+      if (hasSessionRuntimeBeenTouched || captureActiveBrokerSession()) {
+        await teardownBrokerSessionRuntime();
+      }
       useUserPreferences.getState().logout();
-      const cleanup = await Promise.allSettled([
-        clearAuthSessionTokens(),
-        clearLegacySelectedBrokerSession(),
-      ]);
 
-      if (cleanup.every(result => result.status === 'fulfilled')) guestSessionReadiness.markSecureAuthorityEmpty();
-      scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(); void persistSessionPreferences(); });
+      // Defer the 11 SecureStore legacy-key deletes until after the first visual frame paints
+      // so logged-out cold launches reveal Quotes immediately without Keychain/Keystore XPC stalls.
+      scheduleAfterVisualFrame(() => {
+        void Promise.allSettled([
+          clearAuthSessionTokens(),
+          clearLegacySelectedBrokerSession(),
+        ]).then((cleanup) => {
+          if (cleanup.every(result => result.status === 'fulfilled')) {
+            guestSessionReadiness.markSecureAuthorityEmpty();
+          }
+        });
+        void cleanupLegacySessionMetadata();
+        void persistSessionPreferences();
+      });
 
       return { status: 'logged_out' };
     }
@@ -748,149 +918,123 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
       return failClosed('Stored broker credentials are missing or belong to another identity.');
     }
 
-    // Step 3: Revalidate the stored broker against the live broker directory.
-    // On OTA reload, cold relaunch, or slow 2G/3G networks, the embedded local Go TCP bridge
-    // may still be warming its loopback listener / SuperAdmin `:9100` broker list (which can
-    // briefly return a synthetic 1-broker fallback or timeout). Retry with `forceRefresh` before
-    // falling back to the previously validated local manifest — NEVER delete SecureStore on a
-    // transient directory hiccup or endpoint/URL migration across OTA updates!
-    const pickDirectoryMatch = (
-      selectableServers: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>>['selectableServers'],
-      currentManifest: ActiveBrokerSessionManifest,
-    ) => {
-      const targetBrokerId = currentManifest.brokerId.toLowerCase();
-      const brokerRows = selectableServers.filter(
-        (row) => row.broker_id.toLowerCase() === targetBrokerId,
-      );
-      if (brokerRows.length === 0) return null;
+    // Step 3: Fast-path verified local session activation vs. full directory revalidation.
+    // On deployed Play Store (#102) and App Store (#43) cold starts, the embedded Go TCP bridge
+    // already loads `client-config.json` with the active broker before JS boots. Probing local
+    // loopback `/api/tcp-client/status` (~2ms, zero internet I/O) confirms the bridge is already
+    // locked to `manifest.brokerId`, avoiding a 4,000ms cold SuperAdmin `:9100` network block
+    // before the Quotes screen paints. Directory revalidation & migration still run right after
+    // first paint in the background; if the bridge is NOT on `manifest.brokerId`, we fall back
+    // to full synchronous directory + `switchTcpBroker` validation below.
+    let deferredDirectoryReconcile = false;
+    const isDirectCloudSession = !isLoopbackBrokerApiBase(manifest.apiBase);
+    const bridgeAlreadyLockedToBroker = isDirectCloudSession
+      ? true
+      : await isTcpBridgeOnBroker(manifest.brokerId, '', undefined, {
+        timeoutMs: 450,
+        caseInsensitive: true,
+        useStartupCache: true,
+      });
 
-      // Prefer exact endpoint match first (deduplicating identical `(broker_id, apiBase)` rows).
-      for (const row of brokerRows) {
-        try {
-          const verified = createPublicBrokerContext(row);
-          if (
-            verified.apiBase === currentManifest.apiBase &&
-            verified.feedWsBase === currentManifest.feedWsBase &&
-            verified.feedStatusUrl === currentManifest.feedStatusUrl &&
-            (verified.endpoints.tradeWsBase ?? '') === (currentManifest.tradeWsBase ?? '')
-          ) {
-            return { row, verified };
-          }
-        } catch {
-          // Ignore malformed candidate row.
-        }
-      }
+    if (bridgeAlreadyLockedToBroker) {
+      deferredDirectoryReconcile = true;
+    } else {
+      try {
+        const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [80, 250, 800, 1500] as const;
+        let matched: {
+          row: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>>['selectableServers'][number];
+          verified: PublicBrokerContext;
+        } | null = null;
 
-      // Endpoint/URL migration across OTA or infra updates (e.g., cloud HTTPS -> `127.0.0.1:18404`
-      // TCP bridge, updated domain/port, or newly added `tradeWsBase`): migrate to the canonical
-      // directory entry for this exact `broker_id` (preferring local TCP loopback rows) instead of
-      // logging the user out.
-      const validById: Array<{ row: (typeof brokerRows)[number]; verified: PublicBrokerContext }> = [];
-      for (const row of brokerRows) {
-        try {
-          validById.push({ row, verified: createPublicBrokerContext(row) });
-        } catch {
-          // Ignore malformed candidate row.
-        }
-      }
-      if (validById.length === 0) return null;
-      const loopbackMatch = validById.find(({ verified }) =>
-        /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(verified.apiBase),
-      );
-      return loopbackMatch ?? validById[0];
-    };
-
-    try {
-      const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [80, 250, 800, 1500] as const;
-      let matched: {
-        row: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>>['selectableServers'][number];
-        verified: PublicBrokerContext;
-      } | null = null;
-
-      for (let attempt = 0; attempt <= DIRECTORY_RESTORE_RETRY_DELAYS_MS.length; attempt++) {
-        try {
-          const directory = await getBrokerDirectoryForBroker(manifest.brokerId, {
-            skipAdditionalLogos: true,
-            forceRefresh: attempt > 0,
-          });
-          matched = pickDirectoryMatch(directory.selectableServers, manifest);
-          if (matched) {
-            break;
-          }
-        } catch {
-          // Transient bridge warm-up or slow-network error; retry below.
-        }
-
-        if (attempt < DIRECTORY_RESTORE_RETRY_DELAYS_MS.length) {
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, DIRECTORY_RESTORE_RETRY_DELAYS_MS[attempt]);
-          });
-        }
-      }
-
-      if (matched) {
-        // CRITICAL: `await` the local Go TCP bridge switch BEFORE activating the session so
-        // `foregroundSessionRecovery`, `bootstrapApp`, and WebSockets never send this broker's
-        // JWT or single-use refresh token to a different broker (which causes immediate 401 logout).
-        await switchTcpBroker(matched.row).catch(() => undefined);
-
-        const { verified } = matched;
-        // Build the canonical manifest using the directory's exact `brokerId` casing,
-        // canonical migrated endpoints, and current `configVersion`.
-        const nextManifest = createActiveBrokerSessionManifest({
-          ...manifest,
-          brokerId: verified.brokerId,
-          apiBase: verified.apiBase,
-          feedWsBase: verified.feedWsBase,
-          tradeWsBase: verified.endpoints.tradeWsBase,
-          feedStatusUrl: verified.feedStatusUrl,
-          servicesDomain: verified.endpoints.servicesDomain,
-          configVersion: verified.configVersion,
-        });
-
-        // Determine whether credentials or manifest need a canonical migration write.
-        const { rewriteCredentials, rewriteManifest } = resolveBrokerSessionRestoreWrites(manifest, credentials, nextManifest);
-        credentialsRewritten = rewriteCredentials;
-        if (rewriteCredentials || rewriteManifest) {
-          const restoredCredentials = credentials;
-
-          // Best-effort migration write: if SecureStore is momentarily busy, keep the
-          // already-persisted valid session usable instead of forcing a logout.
+        for (let attempt = 0; attempt <= DIRECTORY_RESTORE_RETRY_DELAYS_MS.length; attempt++) {
           try {
-            credentials = await persistBrokerSessionAuthority({
-              writeCredentials: () => rewriteCredentials
-                ? replaceAuthSessionCredentials({ ...restoredCredentials, brokerId: verified.brokerId })
-                : Promise.resolve(restoredCredentials),
-              writeManifest: () => rewriteManifest ? writeActiveBrokerSessionManifest(nextManifest) : Promise.resolve(nextManifest),
+            const directory = await getBrokerDirectoryForBroker(manifest.brokerId, {
+              skipAdditionalLogos: true,
+              forceRefresh: attempt > 0,
             });
-            manifest = nextManifest;
+            matched = pickRestoreDirectoryMatch(directory.selectableServers, manifest);
+            if (matched) {
+              break;
+            }
           } catch {
-            // Keep existing persisted manifest/credentials intact; migration will retry on next launch.
+            // Transient bridge warm-up or slow-network error; retry below.
+          }
+
+          if (attempt < DIRECTORY_RESTORE_RETRY_DELAYS_MS.length) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, DIRECTORY_RESTORE_RETRY_DELAYS_MS[attempt]);
+            });
+          }
+        }
+
+        if (matched) {
+          // CRITICAL: `await` the local Go TCP bridge switch BEFORE activating the session so
+          // `foregroundSessionRecovery`, `bootstrapApp`, and WebSockets never send this broker's
+          // JWT or single-use refresh token to a different broker (which causes immediate 401 logout).
+          await switchTcpBroker(matched.row).catch(() => undefined);
+
+          const { verified } = matched;
+          // Build the canonical manifest using the directory's exact `brokerId` casing,
+          // canonical migrated endpoints, and current `configVersion`.
+          const nextManifest = createActiveBrokerSessionManifest({
+            ...manifest,
+            brokerId: verified.brokerId,
+            apiBase: verified.apiBase,
+            feedWsBase: verified.feedWsBase,
+            tradeWsBase: verified.endpoints.tradeWsBase,
+            feedStatusUrl: verified.feedStatusUrl,
+            servicesDomain: verified.endpoints.servicesDomain,
+            configVersion: verified.configVersion,
+          });
+
+          // Determine whether credentials or manifest need a canonical migration write.
+          const { rewriteCredentials, rewriteManifest } = resolveBrokerSessionRestoreWrites(manifest, credentials, nextManifest);
+          credentialsRewritten = rewriteCredentials;
+          if (rewriteCredentials || rewriteManifest) {
+            const restoredCredentials = credentials;
+
+            // Best-effort migration write: if SecureStore is momentarily busy, keep the
+            // already-persisted valid session usable instead of forcing a logout.
+            try {
+              credentials = await persistBrokerSessionAuthority({
+                writeCredentials: () => rewriteCredentials
+                  ? replaceAuthSessionCredentials({ ...restoredCredentials, brokerId: verified.brokerId })
+                  : Promise.resolve(restoredCredentials),
+                writeManifest: () => rewriteManifest ? writeActiveBrokerSessionManifest(nextManifest) : Promise.resolve(nextManifest),
+              });
+              manifest = nextManifest;
+            } catch {
+              // Keep existing persisted manifest/credentials intact; migration will retry on next launch.
+            }
+          } else {
+            manifest = nextManifest;
           }
         } else {
-          manifest = nextManifest;
+          // Offline / slow network / temporary directory warm-up: keep the user logged in using
+          // their previously directory-validated SecureStore manifest (pinned to `servicesDomain`)
+          // and switch the local TCP bridge by `broker_id`.
+          await switchTcpBroker({ broker_id: manifest.brokerId }).catch(() => undefined);
         }
-      } else {
-        // Offline / slow network / temporary directory warm-up: keep the user logged in using
-        // their previously directory-validated SecureStore manifest (pinned to `servicesDomain`)
-        // and switch the local TCP bridge by `broker_id`.
+      } catch {
+        // Never wipe a valid SecureStore session on transient directory/network errors during OTA reload.
         await switchTcpBroker({ broker_id: manifest.brokerId }).catch(() => undefined);
       }
-    } catch {
-      // Never wipe a valid SecureStore session on transient directory/network errors during OTA reload.
-      await switchTcpBroker({ broker_id: manifest.brokerId }).catch(() => undefined);
     }
 
     // Preferences and saved accounts supply display metadata only. A stale GTA
     // snapshot cannot reject a valid Achiever manifest/credential pair.
-    // Step 4: Resolve UI profile metadata, advance the session epoch, and tear down any prior runtime state.
+    // Step 4: Ensure preferences hydration has finished before reading display metadata and committing login state.
+    await awaitUserPreferencesHydrated();
     const profile = resolveRestoredAccountProfile(manifest);
     const transition = beginActiveBrokerSessionTransition();
-    await teardownBrokerSessionRuntime();
+    if (hasSessionRuntimeBeenTouched || captureActiveBrokerSession()) {
+      await teardownBrokerSessionRuntime();
+    }
     useUserPreferences.getState().logout();
 
     // Activate the restored session, bind `feedHealthRuntime`, and populate `useUserPreferences` for the UI.
     try {
+      hasSessionRuntimeBeenTouched = true;
       const capture = activateBrokerSession(transition, manifest, {
         accessToken: credentials.accessToken,
         refreshToken: credentials.refreshToken,
@@ -916,8 +1060,20 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
         },
       );
 
-      // Defer legacy metadata cleanup and preference persistence until after the first visual frame paints.
-      scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(!credentialsRewritten); void persistSessionPreferences(); });
+      // Defer legacy metadata cleanup, preference persistence, and fast-path background directory
+      // reconciliation until after the first visual frame paints.
+      const restoredManifestSnapshot = manifest;
+      const restoredCredentialsSnapshot = credentials;
+      scheduleAfterVisualFrame(() => { void cleanupLegacySessionMetadata(!credentialsRewritten);
+        void persistSessionPreferences();
+        if (deferredDirectoryReconcile) {
+          void reconcileRestoredBrokerSessionInBackground(
+            restoredManifestSnapshot,
+            restoredCredentialsSnapshot,
+            capture,
+          );
+        }
+      });
 
       return { status: 'restored', capture };
     } catch {

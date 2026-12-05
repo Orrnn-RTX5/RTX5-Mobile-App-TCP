@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -106,27 +106,29 @@ export const ReplayResumeModal: React.FC = () => {
   );
 };
 
+const IS_IOS = Platform.OS === 'ios';
+
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
     justifyContent: 'center',
-    padding: 20,
+    padding: IS_IOS ? 24 : 20,
   },
   card: {
-    borderRadius: 12,
+    borderRadius: IS_IOS ? 16 : 12,
     borderWidth: 1,
-    padding: 14,
-    gap: 10,
+    padding: IS_IOS ? 18 : 14,
+    gap: IS_IOS ? 12 : 10,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: IS_IOS ? 10 : 8,
   },
   iconBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
+    width: IS_IOS ? 32 : 28,
+    height: IS_IOS ? 32 : 28,
+    borderRadius: IS_IOS ? 9 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -145,10 +147,10 @@ const styles = StyleSheet.create({
   },
   summaryBox: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 6,
+    borderRadius: IS_IOS ? 10 : 8,
+    paddingHorizontal: IS_IOS ? 12 : 10,
+    paddingVertical: IS_IOS ? 10 : 8,
+    gap: IS_IOS ? 8 : 6,
   },
   row: {
     flexDirection: 'row',
@@ -169,13 +171,13 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 2,
+    gap: IS_IOS ? 10 : 8,
+    marginTop: IS_IOS ? 4 : 2,
   },
   btn: {
     flex: 1,
-    height: 38,
-    borderRadius: 8,
+    height: IS_IOS ? 42 : 38,
+    borderRadius: IS_IOS ? 10 : 8,
     alignItems: 'center',
     justifyContent: 'center',
   },

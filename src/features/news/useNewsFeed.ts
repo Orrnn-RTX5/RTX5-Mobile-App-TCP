@@ -9,6 +9,7 @@ import { useUserPreferences } from '../../state/userPreferences';
 import {
   capitalizeNewsLabel,
   computeNewsSummaryCounts,
+  deriveNewsCategoryFilters,
   estimateNewsReadMinutes,
   filterNewsByScopeAndCategory,
   filterNewsByView,
@@ -23,6 +24,7 @@ import {
   NEWS_LOADING_MESSAGE,
   NEWS_UNAVAILABLE_MESSAGE,
   resolveNewsBannerMessage,
+  resolveNewsSourceLabel,
   resolveNewsStateMessage,
   sortNewsNewestFirst,
   toggleNewsViewFilter,
@@ -38,8 +40,8 @@ import {
 } from './newsService';
 import { formatNewsText } from './newsTextFormatter';
 import {
-  CATEGORY_FILTERS,
   type CategoryFilter,
+  type NewsCategoryOption,
   type NewsErrorKind,
   type NewsItem,
   type NewsQuery,
@@ -50,6 +52,7 @@ import {
 export {
   capitalizeNewsLabel,
   computeNewsSummaryCounts,
+  deriveNewsCategoryFilters,
   estimateNewsReadMinutes,
   filterNewsByScopeAndCategory,
   filterNewsByView,
@@ -64,6 +67,7 @@ export {
   NEWS_LOADING_MESSAGE,
   NEWS_UNAVAILABLE_MESSAGE,
   resolveNewsBannerMessage,
+  resolveNewsSourceLabel,
   resolveNewsStateMessage,
   sortNewsNewestFirst,
   toggleNewsViewFilter,
@@ -93,6 +97,7 @@ export interface UseNewsFeedResult {
   errorKind: NewsErrorKind | null;
   scope: ScopeFilter;
   category: CategoryFilter;
+  categoryOptions: NewsCategoryOption[];
   viewFilter: NewsViewFilter;
   selectedId: number | null;
   selectedItem: NewsItem | null;
@@ -240,6 +245,20 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
     [selectedSymbol],
   );
 
+  const categoryOptions = useMemo(
+    () => deriveNewsCategoryFilters(items),
+    [items],
+  );
+
+  // If a previously selected category disappears from the live backend feed, return to `all`.
+  useEffect(() => {
+    if (!loaded || category === 'all') return;
+    const stillPresent = categoryOptions.some((option) => option.value === category);
+    if (!stillPresent) {
+      setCategory('all');
+    }
+  }, [category, categoryOptions, loaded]);
+
   const scopedCategoryItems = useMemo(
     () => filterNewsByScopeAndCategory(items, scope, category, selectedSymbol),
     [items, scope, category, selectedSymbol],
@@ -289,7 +308,8 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   }, []);
 
   const activeCategoryLabel =
-    CATEGORY_FILTERS.find((option) => option.value === category)?.label ?? 'All';
+    categoryOptions.find((option) => option.value === category)?.label ??
+    (category === 'all' ? 'All' : capitalizeNewsLabel(category));
   const activeScopeLabel = scope === 'symbol' ? selectedSymbol || 'Current symbol' : 'All';
 
   const stateMessage = resolveNewsStateMessage({
@@ -315,6 +335,7 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
     errorKind,
     scope,
     category,
+    categoryOptions,
     viewFilter,
     selectedId,
     selectedItem,

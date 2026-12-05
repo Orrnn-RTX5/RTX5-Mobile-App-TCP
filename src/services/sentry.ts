@@ -46,21 +46,75 @@ const resolveSentryDsn = (): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
-const resolveSentryEnvironment = (): string => {
-  const value = process.env.EXPO_PUBLIC_APP_ENV ?? expoExtra?.appEnv;
+export const resolveSentryEnvironment = (options?: {
+  appEnv?: unknown;
+  isDev?: boolean;
+}): string => {
+  const isDev =
+    options?.isDev !== undefined
+      ? options.isDev
+      : typeof __DEV__ !== 'undefined' && __DEV__;
+  // Never let a local `.env` with `EXPO_PUBLIC_APP_ENV=production` tag Metro
+  // Fast Refresh / development sessions as production in Sentry (`RTX5-MOBILE-5`).
+  if (isDev) {
+    return 'development';
+  }
+  const value =
+    options !== undefined
+      ? options.appEnv
+      : process.env.EXPO_PUBLIC_APP_ENV ?? expoExtra?.appEnv;
   if (typeof value === 'string' && value.trim()) {
     return value.trim();
   }
-  return typeof __DEV__ !== 'undefined' && __DEV__ ? 'development' : 'production';
+  return 'production';
+};
+
+export const resolveSentryEnabled = (options?: {
+  dsn?: unknown;
+  isDev?: boolean;
+  enableInDev?: unknown;
+}): boolean => {
+  const dsn =
+    options !== undefined
+      ? (typeof options.dsn === 'string' ? options.dsn.trim() : '')
+      : resolveSentryDsn();
+  if (!dsn) {
+    return false;
+  }
+  const isDev =
+    options?.isDev !== undefined
+      ? options.isDev
+      : typeof __DEV__ !== 'undefined' && __DEV__;
+  if (isDev) {
+    const flag =
+      options !== undefined
+        ? options.enableInDev
+        : process.env.EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV;
+    return flag === true || flag === 'true';
+  }
+  return true;
 };
 
 const sentryDsn = resolveSentryDsn();
 const sentryEnvironment = resolveSentryEnvironment();
 
 // Indicates whether Sentry crash reporting is active in this build.
-export const isSentryEnabled = sentryDsn.length > 0;
+// Disabled by default during `__DEV__` Metro / Fast Refresh sessions unless
+// `EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV=true` is explicitly enabled (`RTX5-MOBILE-5`).
+export const isSentryEnabled = resolveSentryEnabled({ dsn: sentryDsn });
 
-if (isSentryEnabled) {
+let sentryInitialized = false;
+
+/**
+ * Idempotently initializes the Sentry native/JS SDK and attaches device/OTA tags.
+ * Deferred until right after Frame 0 paints on healthy launches (so `RNSentry.initNativeSdk()`
+ * never blocks cold launch), while invoked synchronously on demand before any crash capture.
+ */
+export const ensureSentryInitialized = (): void => {
+  if (sentryInitialized || !isSentryEnabled) {
+    return;
+  }
+  sentryInitialized = true;
   try {
     Sentry.init({
       dsn: sentryDsn,
@@ -110,7 +164,7 @@ if (isSentryEnabled) {
   } catch {
     // Never let telemetry initialization break app startup.
   }
-}
+};
 
 // Wraps the root React component with Sentry instrumentation when enabled.
 export const wrapWithSentry = <P extends Record<string, unknown>>(
@@ -129,6 +183,7 @@ export const captureErrorBoundaryException = (error: Error, errorInfo: ErrorInfo
   if (!isSentryEnabled) {
     return;
   }
+  ensureSentryInitialized();
 
   Sentry.withScope((scope) => {
     scope.setContext('react', {
@@ -148,6 +203,7 @@ export const captureSentryException = (
   if (!isSentryEnabled) {
     return;
   }
+  ensureSentryInitialized();
 
   Sentry.withScope((scope) => {
     if (context && Object.keys(context).length > 0) {

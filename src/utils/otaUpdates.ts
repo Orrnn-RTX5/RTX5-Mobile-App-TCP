@@ -40,7 +40,7 @@ import * as Updates from 'expo-updates';
 import { createOtaReloadCoordinator } from './otaReload';
 
 // Import pre-reload session quiesce helper so active logins and rotated refresh tokens are flushed before restart.
-import { prepareForOtaReload } from './otaSessionQuiesce';
+import { prepareForOtaReload, releaseOtaReloadQuiesce } from './otaSessionQuiesce';
 
 // Import the human-readable app display version string shown in diagnostics and UI.
 import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
@@ -69,10 +69,10 @@ const OTA_FOREGROUND_CHECK_COOLDOWN_MS = 30 * 60_000;
 // Safety watchdog timeout (9s) after `Updates.reloadAsync()` so the modal can never stall forever in 'restarting'.
 const OTA_RELOAD_TIMEOUT_MS = 9000;
 
-// Short UIKit/Fabric modal dismissal settle delay before `Updates.reloadAsync()` so native
-// `RCTFabricModalHostViewController` finishes detaching before `RCTHost` teardown and
-// `ReloadScreenManager.show()` present the reload overlay window.
-const OTA_MODAL_DISMISS_SETTLE_MS = 90;
+// UIKit/Fabric modal dismissal + Hermes JSI teardown settle delay before `Updates.reloadAsync()`
+// so native `RCTFabricModalHostViewController` finishes detaching and old JSI HostObject
+// finalizers drain cleanly before `RCTHost` teardown and `ReloadScreenManager.show()` (`RTX5-MOBILE-4`).
+const OTA_MODAL_DISMISS_SETTLE_MS = 220;
 
 // Allowlisted EAS update channels where OTA updates are enabled.
 const EAS_UPDATE_CHANNELS = new Set(['preview', 'staging', 'production', 'yoforex-rtx5']);
@@ -262,6 +262,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         targetVersion: targetVersionRef.current,
         timeoutMs: OTA_RELOAD_TIMEOUT_MS,
       });
+      releaseOtaReloadQuiesce();
       isInstallingRef.current = false;
       visibleRef.current = true;
       setVisible(true);
@@ -283,6 +284,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       await reloadRef.current!();
     } catch (error) {
       clearReloadTimeout();
+      releaseOtaReloadQuiesce();
       if (isMountedRef.current) {
         visibleRef.current = true;
         setVisible(true);

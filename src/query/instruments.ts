@@ -14,6 +14,9 @@
 //   Symbol Properties or the Order Ticket renders contract specs with zero lag.
 // ============================================================================
 
+// Import React `useCallback` to keep `placeholderData` callback identity stable across renders.
+import { useCallback } from 'react';
+
 // Import TanStack Query's `useQuery` hook.
 import { useQuery } from '@tanstack/react-query';
 
@@ -48,6 +51,12 @@ export function useInstrumentMeta(symbol: string, enabled = true) {
   // Enable the query only when `enabled` is true, a session is active, and `normalizedSymbol` is non-empty.
   const isEnabled = enabled && Boolean(session) && !!normalizedSymbol;
 
+  // Keep `placeholderData` callback identity stable across renders.
+  const resolvePlaceholderData = useCallback(
+    () => getCachedInstrumentMeta(normalizedSymbol || symbol, cacheNamespace),
+    [cacheNamespace, normalizedSymbol, symbol],
+  );
+
   // Register and return the TanStack Query observer for this symbol's metadata.
   return useQuery({
     // Scope the cache entry by session namespace, schema version, and normalized symbol.
@@ -60,7 +69,7 @@ export function useInstrumentMeta(symbol: string, enabled = true) {
     enabled: isEnabled,
 
     // Seed immediately from the catalog-primed in-memory metadata cache when available.
-    placeholderData: () => getCachedInstrumentMeta(normalizedSymbol || symbol, cacheNamespace),
+    placeholderData: resolvePlaceholderData,
     staleTime: 1000 * 60 * 60, // Cache for 1 hour, specs rarely change
     retry: 1, // Don't retry aggressively if backend doesn't support the endpoint yet
   });

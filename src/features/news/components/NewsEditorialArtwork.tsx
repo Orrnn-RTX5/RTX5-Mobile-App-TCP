@@ -1,204 +1,217 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { memo } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { StyleSheet, Text, View } from 'react-native';
+import Svg, {
+  Circle,
+  Defs,
+  Line,
+  LinearGradient as SvgLinearGradient,
+  Path,
+  Rect,
+  Stop,
+} from 'react-native-svg';
+import {
+  FONT_FAMILY,
+  FONT_SIZE,
+  FONT_WEIGHT,
+  LETTER_SPACING,
+  LINE_HEIGHT,
+  TABULAR_NUMS,
+  TEXT_METRICS,
+} from '../../../ui/theme/typography';
+import type { NewsChartCandle, NewsChartSeries } from '../newsMarketChart';
 
 export interface NewsEditorialArtworkProps {
   itemId: number;
-  category: string;
-  currency: string;
-  source: string;
+  series: NewsChartSeries | null;
+  categoryLabel: string;
   isImportant: boolean;
   isDark: boolean;
   variant: 'hero' | 'thumb' | 'reader';
 }
 
-interface ArtworkTheme {
-  gradientDark: readonly [string, string, string];
-  gradientLight: readonly [string, string, string];
-  strokeDark: string;
-  strokeLight: string;
-  fillDark: string;
-  fillLight: string;
-  textDark: string;
-  textLight: string;
-  subDark: string;
-  subLight: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  deskLabel: string;
-  defaultTicker: string;
+interface PlottedCandle {
+  x: number;
+  bodyY: number;
+  bodyH: number;
+  wickTop: number;
+  wickBottom: number;
+  isUp: boolean;
+  volY: number;
+  volH: number;
 }
 
-const ARTWORK_THEMES: Record<string, ArtworkTheme> = {
-  forex: {
-    gradientDark: ['#13203A', '#1B2F56', '#101A2F'],
-    gradientLight: ['#EAF2FF', '#DCEBFF', '#CFE2FF'],
-    strokeDark: '#8AB4F8',
-    strokeLight: '#1A73E8',
-    fillDark: 'rgba(138, 180, 248, 0.16)',
-    fillLight: 'rgba(26, 115, 232, 0.12)',
-    textDark: '#F1F5F9',
-    textLight: '#0F2A5F',
-    subDark: 'rgba(191, 219, 254, 0.78)',
-    subLight: 'rgba(26, 115, 232, 0.78)',
-    icon: 'swap-horizontal',
-    deskLabel: 'Foreign Exchange',
-    defaultTicker: 'FX',
-  },
-  gold: {
-    gradientDark: ['#2B2111', '#423015', '#1F180D'],
-    gradientLight: ['#FFF8E1', '#FEF0C7', '#FDE68A'],
-    strokeDark: '#FBBF24',
-    strokeLight: '#B45309',
-    fillDark: 'rgba(251, 191, 36, 0.17)',
-    fillLight: 'rgba(180, 83, 9, 0.12)',
-    textDark: '#FEF3C7',
-    textLight: '#78350F',
-    subDark: 'rgba(253, 230, 138, 0.78)',
-    subLight: 'rgba(146, 64, 14, 0.76)',
-    icon: 'diamond-outline',
-    deskLabel: 'Precious Metals',
-    defaultTicker: 'XAU',
-  },
-  oil: {
-    gradientDark: ['#0F2622', '#163D36', '#0C1D1A'],
-    gradientLight: ['#E8FAF2', '#D1FAE5', '#B9F4D8'],
-    strokeDark: '#34D399',
-    strokeLight: '#047857',
-    fillDark: 'rgba(52, 211, 153, 0.16)',
-    fillLight: 'rgba(4, 120, 87, 0.12)',
-    textDark: '#ECFDF5',
-    textLight: '#064E3B',
-    subDark: 'rgba(167, 243, 208, 0.78)',
-    subLight: 'rgba(4, 120, 87, 0.76)',
-    icon: 'flame-outline',
-    deskLabel: 'Energy & Crude',
-    defaultTicker: 'WTI',
-  },
-  crypto: {
-    gradientDark: ['#231936', '#352257', '#181226'],
-    gradientLight: ['#F3EEFF', '#E9DDFD', '#DDD6FE'],
-    strokeDark: '#C084FC',
-    strokeLight: '#7E22CE',
-    fillDark: 'rgba(192, 132, 252, 0.16)',
-    fillLight: 'rgba(126, 34, 206, 0.11)',
-    textDark: '#F5F3FF',
-    textLight: '#4C1D95',
-    subDark: 'rgba(221, 214, 254, 0.78)',
-    subLight: 'rgba(107, 33, 168, 0.76)',
-    icon: 'pulse-outline',
-    deskLabel: 'Digital Assets',
-    defaultTicker: 'BTC',
-  },
-  market: {
-    gradientDark: ['#162133', '#1E3354', '#111927'],
-    gradientLight: ['#EAF4FF', '#DBEAFE', '#CBE3FF'],
-    strokeDark: '#60A5FA',
-    strokeLight: '#0369A1',
-    fillDark: 'rgba(96, 165, 250, 0.16)',
-    fillLight: 'rgba(3, 105, 161, 0.11)',
-    textDark: '#F1F5F9',
-    textLight: '#0C4A6E',
-    subDark: 'rgba(186, 230, 253, 0.78)',
-    subLight: 'rgba(3, 105, 161, 0.76)',
-    icon: 'trending-up',
-    deskLabel: 'Global Markets',
-    defaultTicker: 'MKT',
-  },
-};
-
-const HERO_CURVES: readonly { line: string; area: string; dotX: number; dotY: number }[] = [
-  {
-    line: 'M 0 112 C 42 104, 68 82, 104 88 C 142 94, 174 52, 218 58 C 254 63, 286 30, 326 36 C 344 39, 356 26, 372 22',
-    area: 'M 0 112 C 42 104, 68 82, 104 88 C 142 94, 174 52, 218 58 C 254 63, 286 30, 326 36 C 344 39, 356 26, 372 22 L 372 152 L 0 152 Z',
-    dotX: 326,
-    dotY: 36,
-  },
-  {
-    line: 'M 0 96 C 48 110, 84 68, 128 74 C 168 80, 198 100, 240 64 C 276 34, 314 54, 372 30',
-    area: 'M 0 96 C 48 110, 84 68, 128 74 C 168 80, 198 100, 240 64 C 276 34, 314 54, 372 30 L 372 152 L 0 152 Z',
-    dotX: 282,
-    dotY: 44,
-  },
-  {
-    line: 'M 0 118 C 36 92, 74 98, 114 70 C 154 42, 196 66, 238 48 C 282 28, 322 42, 372 18',
-    area: 'M 0 118 C 36 92, 74 98, 114 70 C 154 42, 196 66, 238 48 C 282 28, 322 42, 372 18 L 372 152 L 0 152 Z',
-    dotX: 314,
-    dotY: 36,
-  },
-];
-
-const THUMB_CURVES: readonly { line: string; area: string; dotX: number; dotY: number }[] = [
-  {
-    line: 'M 0 60 C 16 56, 24 44, 38 47 C 52 50, 62 28, 82 24',
-    area: 'M 0 60 C 16 56, 24 44, 38 47 C 52 50, 62 28, 82 24 L 82 82 L 0 82 Z',
-    dotX: 66,
-    dotY: 30,
-  },
-  {
-    line: 'M 0 54 C 14 62, 28 38, 42 42 C 56 46, 66 26, 82 32',
-    area: 'M 0 54 C 14 62, 28 38, 42 42 C 56 46, 66 26, 82 32 L 82 82 L 0 82 Z',
-    dotX: 64,
-    dotY: 32,
-  },
-  {
-    line: 'M 0 64 C 18 48, 32 52, 46 34 C 58 20, 70 30, 82 20',
-    area: 'M 0 64 C 18 48, 32 52, 46 34 C 58 20, 70 30, 82 20 L 82 82 L 0 82 Z',
-    dotX: 68,
-    dotY: 26,
-  },
-];
-
-const MONO_FONT = Platform.select({
-  ios: 'Menlo',
-  android: 'monospace',
-  default: 'monospace',
-});
-
-function resolveTheme(category: string): ArtworkTheme {
-  const key = (category || '').trim().toLowerCase();
-  return ARTWORK_THEMES[key] ?? ARTWORK_THEMES.market;
+interface PlottedChartGeometry {
+  linePath: string;
+  areaPath: string;
+  maPath: string;
+  baselineY: number;
+  endX: number;
+  endY: number;
+  candles: PlottedCandle[];
 }
 
-function resolveDisplayTicker(currency: string, category: string, source: string, fallback: string): string {
-  const cur = (currency || '').trim().toUpperCase();
-  if (cur && cur.length <= 6) return cur;
-  const cat = (category || '').trim().toUpperCase();
-  if (cat && cat !== 'ALL' && cat.length <= 6) return cat;
-  const src = (source || '').trim().replace(/[^A-Za-z]/g, '').toUpperCase();
-  if (src.length >= 2) return src.slice(0, 3);
-  return fallback;
+function buildRealChartGeometry(
+  rawCandles: readonly NewsChartCandle[],
+  width: number,
+  height: number,
+  padLeft: number,
+  padRight: number,
+  padTop: number,
+  padBottom: number,
+  maxVisibleCandles: number,
+): PlottedChartGeometry {
+  const candles =
+    rawCandles.length > maxVisibleCandles
+      ? rawCandles.slice(rawCandles.length - maxVisibleCandles)
+      : rawCandles;
+
+  let minPrice = Number.POSITIVE_INFINITY;
+  let maxPrice = Number.NEGATIVE_INFINITY;
+  let maxVol = 0;
+
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    if (c.low < minPrice) minPrice = c.low;
+    if (c.high > maxPrice) maxPrice = c.high;
+    if (c.volume > maxVol) maxVol = c.volume;
+  }
+
+  const rawSpan = maxPrice - minPrice;
+  const pricePad = rawSpan > 0 ? rawSpan * 0.08 : Math.max(Math.abs(maxPrice) * 0.001, 1e-6);
+  const scaleMin = minPrice - pricePad;
+  const scaleMax = maxPrice + pricePad;
+  const scaleSpan = Math.max(scaleMax - scaleMin, 1e-9);
+
+  const plotW = Math.max(1, width - padLeft - padRight);
+  const plotH = Math.max(1, height - padTop - padBottom);
+  const n = candles.length;
+  const stepX = plotW / Math.max(1, n - 1);
+
+  const toY = (price: number): number =>
+    Number((padTop + (1 - (price - scaleMin) / scaleSpan) * plotH).toFixed(2));
+
+  const closePts = candles.map((c, idx) => ({
+    x: Number((padLeft + idx * stepX).toFixed(2)),
+    y: toY(c.close),
+  }));
+
+  const linePath = closePts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+  const bottomEdge = Number((height - 1).toFixed(2));
+  const areaPath = `${linePath} L ${closePts[n - 1].x} ${bottomEdge} L ${closePts[0].x} ${bottomEdge} Z`;
+
+  // Real 3-bar simple moving average computed directly from live closing prices
+  const maPath = candles
+    .map((_, idx) => {
+      const start = Math.max(0, idx - 2);
+      let sum = 0;
+      for (let j = start; j <= idx; j += 1) {
+        sum += candles[j].close;
+      }
+      const avg = sum / (idx - start + 1);
+      return `${idx === 0 ? 'M' : 'L'} ${closePts[idx].x} ${toY(avg)}`;
+    })
+    .join(' ');
+
+  const volMaxH = Math.max(5, Math.round(height * 0.14));
+  const plotted: PlottedCandle[] = candles.map((c, idx) => {
+    const openY = toY(c.open);
+    const closeY = closePts[idx].y;
+    const bodyY = Number(Math.min(openY, closeY).toFixed(2));
+    const bodyH = Number(Math.max(1.8, Math.abs(closeY - openY)).toFixed(2));
+    const volRatio = maxVol > 0 ? Math.min(1, c.volume / maxVol) : 0;
+    const volH = volRatio > 0 ? Number(Math.max(1.5, volMaxH * volRatio).toFixed(2)) : 0;
+
+    return {
+      x: closePts[idx].x,
+      bodyY,
+      bodyH,
+      wickTop: toY(c.high),
+      wickBottom: toY(c.low),
+      isUp: c.close >= c.open,
+      volY: Number((height - volH).toFixed(2)),
+      volH,
+    };
+  });
+
+  return {
+    linePath,
+    areaPath,
+    maPath,
+    baselineY: toY(candles[0].open),
+    endX: closePts[n - 1].x,
+    endY: closePts[n - 1].y,
+    candles: plotted,
+  };
+}
+
+function formatChangePct(changePct: number | null): string | null {
+  if (changePct === null || !Number.isFinite(changePct)) return null;
+  const sign = changePct > 0 ? '+' : '';
+  return `${sign}${changePct.toFixed(2)}%`;
 }
 
 /**
- * Pure vector editorial cover & thumbnail visual for text-only market wire stories.
- * Gives phones the unmistakable Google News visual rhythm (hero cover banner +
- * right-aligned 82x82 rounded square thumbnails) with zero external image requests.
+ * Pure vector live OHLCV market chart for Market News items backed strictly by
+ * real broker candles (`GET /api/v2/candles/{symbol}` or live store candles).
+ * Returns `null` when no live broker candle series exists (zero fabricated data).
  */
 export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
   function NewsEditorialArtwork({
     itemId,
-    category,
-    currency,
-    source,
+    series,
+    categoryLabel,
     isImportant,
     isDark,
     variant,
   }) {
-    const theme = resolveTheme(category);
-    const gradientColors = isDark ? theme.gradientDark : theme.gradientLight;
-    const strokeColor = isDark ? theme.strokeDark : theme.strokeLight;
-    const fillColor = isDark ? theme.fillDark : theme.fillLight;
-    const textColor = isDark ? theme.textDark : theme.textLight;
-    const subColor = isDark ? theme.subDark : theme.subLight;
-    const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)';
-    const borderColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
-    const ticker = resolveDisplayTicker(currency, category, source, theme.defaultTicker);
-    const curveIdx = Math.abs(itemId || 0) % 3;
+    if (!series || series.candles.length < 2) {
+      return null;
+    }
+
+    const isPositive = series.isPositive;
+    const surfaceColors: readonly [string, string] = isDark
+      ? ['#151922', '#0F131B']
+      : ['#F8FAFC', '#F1F5F9'];
+    const strokeColor = isPositive
+      ? isDark
+        ? '#34D399'
+        : '#059669'
+      : isDark
+        ? '#F87171'
+        : '#DC2626';
+    const maColor = isPositive
+      ? isDark
+        ? 'rgba(110, 231, 183, 0.42)'
+        : 'rgba(5, 150, 105, 0.34)'
+      : isDark
+        ? 'rgba(252, 165, 165, 0.42)'
+        : 'rgba(220, 38, 38, 0.32)';
+    const candleUpColor = isDark
+      ? 'rgba(52, 211, 153, 0.38)'
+      : 'rgba(5, 150, 105, 0.28)';
+    const candleDownColor = isDark
+      ? 'rgba(248, 113, 113, 0.36)'
+      : 'rgba(220, 38, 38, 0.26)';
+    const tickerColor = isDark ? '#F1F5F9' : '#0F172A';
+    const subColor = isDark ? 'rgba(148, 163, 184, 0.85)' : 'rgba(71, 85, 105, 0.85)';
+    const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.06)';
+    const baselineColor = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.15)';
+    const volumeColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)';
+    const borderColor = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.09)';
+    const dotCoreColor = isDark ? '#0F131B' : '#FFFFFF';
+    const changeLabel = formatChangePct(series.changePct);
+    const safeId = Math.abs(itemId || 0);
+    const safeSymKey = series.symbol.replace(/[^A-Za-z0-9]/g, '');
+    const areaGradId = `news-live-${variant}-${safeSymKey}-${safeId}-${isDark ? 'd' : 'l'}`;
 
     if (variant === 'thumb') {
-      const curve = THUMB_CURVES[curveIdx];
+      const vbW = 96;
+      const vbH = 74;
+      const chart = buildRealChartGeometry(series.candles, vbW, vbH, 5, 7, 24, 9, 14);
+      const candleBodyW = Math.max(2, Math.min(3.5, (vbW - 14) / Math.max(chart.candles.length * 1.9, 1)));
+
       return (
         <View
           accessible={false}
@@ -206,54 +219,125 @@ export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
           style={[styles.thumbRoot, { borderColor }]}
         >
           <LinearGradient
-            colors={[gradientColors[0], gradientColors[1], gradientColors[2]]}
+            colors={[surfaceColors[0], surfaceColors[1]]}
             start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
+            end={{ x: 0, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
+
           <Svg
             width="100%"
             height="100%"
-            viewBox="0 0 82 82"
+            viewBox={`0 0 ${vbW} ${vbH}`}
             preserveAspectRatio="none"
             style={StyleSheet.absoluteFill}
           >
-            <Line x1="0" y1="28" x2="82" y2="28" stroke={gridColor} strokeWidth="0.75" />
-            <Line x1="0" y1="54" x2="82" y2="54" stroke={gridColor} strokeWidth="0.75" />
-            <Path d={curve.area} fill={fillColor} />
+            <Defs>
+              <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0%" stopColor={strokeColor} stopOpacity={isDark ? 0.28 : 0.20} />
+                <Stop offset="78%" stopColor={strokeColor} stopOpacity={isDark ? 0.05 : 0.03} />
+                <Stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
+              </SvgLinearGradient>
+            </Defs>
+
+            <Line x1="0" y1="27" x2={vbW} y2="27" stroke={gridColor} strokeWidth="0.65" strokeDasharray="2 3" />
+            <Line x1="0" y1="45" x2={vbW} y2="45" stroke={gridColor} strokeWidth="0.65" strokeDasharray="2 3" />
+            <Line x1="0" y1="62" x2={vbW} y2="62" stroke={gridColor} strokeWidth="0.65" />
+
+            <Line
+              x1="4"
+              y1={chart.baselineY}
+              x2={vbW - 4}
+              y2={chart.baselineY}
+              stroke={baselineColor}
+              strokeWidth="0.7"
+              strokeDasharray="2 2"
+            />
+
+            {chart.candles.map((c, idx) => {
+              const fill = c.isUp ? candleUpColor : candleDownColor;
+              return (
+                <React.Fragment key={idx}>
+                  {c.volH > 0 ? (
+                    <Rect
+                      x={c.x - candleBodyW / 2}
+                      y={c.volY}
+                      width={candleBodyW}
+                      height={c.volH}
+                      rx="0.5"
+                      fill={volumeColor}
+                    />
+                  ) : null}
+                  <Line
+                    x1={c.x}
+                    y1={c.wickTop}
+                    x2={c.x}
+                    y2={c.wickBottom}
+                    stroke={fill}
+                    strokeWidth="0.75"
+                  />
+                  <Rect
+                    x={c.x - candleBodyW / 2}
+                    y={c.bodyY}
+                    width={candleBodyW}
+                    height={c.bodyH}
+                    rx="0.5"
+                    fill={fill}
+                  />
+                </React.Fragment>
+              );
+            })}
+
+            <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
             <Path
-              d={curve.line}
+              d={chart.linePath}
               fill="none"
               stroke={strokeColor}
-              strokeWidth="2"
+              strokeWidth="1.5"
               strokeLinecap="round"
+              strokeLinejoin="round"
             />
-            <Circle cx={curve.dotX} cy={curve.dotY} r="3" fill={strokeColor} />
+            <Circle cx={chart.endX} cy={chart.endY} r="4.2" fill={strokeColor} fillOpacity={0.22} />
+            <Circle cx={chart.endX} cy={chart.endY} r="2.1" fill={strokeColor} />
+            <Circle cx={chart.endX} cy={chart.endY} r="0.85" fill={dotCoreColor} />
           </Svg>
 
           <View style={styles.thumbTopRow}>
-            <Ionicons name={theme.icon} size={12} color={subColor} />
-            {isImportant ? (
-              <Ionicons name="star" size={10} color={isDark ? '#FBBF24' : '#D97706'} />
-            ) : null}
-          </View>
-
-          <View style={styles.thumbBottom}>
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.75}
-              style={[styles.thumbTicker, { color: textColor }]}
+              style={[styles.thumbTicker, { color: tickerColor }]}
             >
-              {ticker}
+              {series.symbol}
             </Text>
+            {changeLabel ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.thumbChange, { color: strokeColor }]}
+              >
+                {changeLabel}
+              </Text>
+            ) : null}
           </View>
         </View>
       );
     }
 
-    const curve = HERO_CURVES[curveIdx];
     const isHero = variant === 'hero';
+    const vbW = 372;
+    const vbH = isHero ? 148 : 84;
+    const chart = buildRealChartGeometry(
+      series.candles,
+      vbW,
+      vbH,
+      10,
+      14,
+      isHero ? 42 : 28,
+      isHero ? 15 : 10,
+      24,
+    );
+    const candleBodyW = Math.max(3, Math.min(6.4, (vbW - 36) / Math.max(chart.candles.length * 1.9, 1)));
 
     return (
       <View
@@ -265,75 +349,182 @@ export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
         ]}
       >
         <LinearGradient
-          colors={[gradientColors[0], gradientColors[1], gradientColors[2]]}
+          colors={[surfaceColors[0], surfaceColors[1]]}
           start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
+          end={{ x: 0, y: 1 }}
           style={StyleSheet.absoluteFill}
         />
 
         <Svg
           width="100%"
           height="100%"
-          viewBox="0 0 372 152"
+          viewBox={`0 0 ${vbW} ${vbH}`}
           preserveAspectRatio="none"
           style={StyleSheet.absoluteFill}
         >
-          <Line x1="0" y1="38" x2="372" y2="38" stroke={gridColor} strokeWidth="1" />
-          <Line x1="0" y1="76" x2="372" y2="76" stroke={gridColor} strokeWidth="1" />
-          <Line x1="0" y1="114" x2="372" y2="114" stroke={gridColor} strokeWidth="1" />
-          <Rect x="258" y="96" width="8" height="32" rx="2" fill={fillColor} />
-          <Rect x="274" y="84" width="8" height="44" rx="2" fill={fillColor} />
-          <Rect x="290" y="72" width="8" height="56" rx="2" fill={fillColor} />
-          <Rect x="306" y="80" width="8" height="48" rx="2" fill={fillColor} />
-          <Rect x="322" y="60" width="8" height="68" rx="2" fill={fillColor} />
-          <Path d={curve.area} fill={fillColor} />
+          <Defs>
+            <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor={strokeColor} stopOpacity={isDark ? 0.26 : 0.18} />
+              <Stop offset="76%" stopColor={strokeColor} stopOpacity={isDark ? 0.05 : 0.03} />
+              <Stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
+            </SvgLinearGradient>
+          </Defs>
+
+          {isHero ? (
+            <>
+              <Line x1="0" y1="42" x2={vbW} y2="42" stroke={gridColor} strokeWidth="0.8" strokeDasharray="3 4" />
+              <Line x1="0" y1="76" x2={vbW} y2="76" stroke={gridColor} strokeWidth="0.8" strokeDasharray="3 4" />
+              <Line x1="0" y1="110" x2={vbW} y2="110" stroke={gridColor} strokeWidth="0.8" strokeDasharray="3 4" />
+              <Line x1="93" y1="36" x2="93" y2={vbH} stroke={gridColor} strokeWidth="0.7" />
+              <Line x1="186" y1="36" x2="186" y2={vbH} stroke={gridColor} strokeWidth="0.7" />
+              <Line x1="279" y1="36" x2="279" y2={vbH} stroke={gridColor} strokeWidth="0.7" />
+            </>
+          ) : (
+            <>
+              <Line x1="0" y1="32" x2={vbW} y2="32" stroke={gridColor} strokeWidth="0.75" strokeDasharray="3 4" />
+              <Line x1="0" y1="58" x2={vbW} y2="58" stroke={gridColor} strokeWidth="0.75" strokeDasharray="3 4" />
+              <Line x1="124" y1="24" x2="124" y2={vbH} stroke={gridColor} strokeWidth="0.65" />
+              <Line x1="248" y1="24" x2="248" y2={vbH} stroke={gridColor} strokeWidth="0.65" />
+            </>
+          )}
+
+          <Line
+            x1="8"
+            y1={chart.baselineY}
+            x2={vbW - 8}
+            y2={chart.baselineY}
+            stroke={baselineColor}
+            strokeWidth="0.85"
+            strokeDasharray="3 3"
+          />
+
+          {chart.candles.map((c, idx) => {
+            const fill = c.isUp ? candleUpColor : candleDownColor;
+            return (
+              <React.Fragment key={idx}>
+                {c.volH > 0 ? (
+                  <Rect
+                    x={c.x - candleBodyW / 2}
+                    y={c.volY}
+                    width={candleBodyW}
+                    height={c.volH}
+                    rx="1"
+                    fill={volumeColor}
+                  />
+                ) : null}
+                <Line
+                  x1={c.x}
+                  y1={c.wickTop}
+                  x2={c.x}
+                  y2={c.wickBottom}
+                  stroke={fill}
+                  strokeWidth="1"
+                />
+                <Rect
+                  x={c.x - candleBodyW / 2}
+                  y={c.bodyY}
+                  width={candleBodyW}
+                  height={c.bodyH}
+                  rx="1"
+                  fill={fill}
+                />
+              </React.Fragment>
+            );
+          })}
+
+          {isHero ? (
+            <Path
+              d={chart.maPath}
+              fill="none"
+              stroke={maColor}
+              strokeWidth="1.15"
+              strokeDasharray="3 3"
+              strokeLinecap="round"
+            />
+          ) : null}
+
+          <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
           <Path
-            d={curve.line}
+            d={chart.linePath}
             fill="none"
             stroke={strokeColor}
-            strokeWidth="2.4"
+            strokeWidth={isHero ? '1.9' : '1.6'}
             strokeLinecap="round"
+            strokeLinejoin="round"
           />
-          <Circle cx={curve.dotX} cy={curve.dotY} r="7" fill={fillColor} />
-          <Circle cx={curve.dotX} cy={curve.dotY} r="3.5" fill={strokeColor} />
+
+          <Circle
+            cx={chart.endX}
+            cy={chart.endY}
+            r={isHero ? '7.5' : '5.5'}
+            fill={strokeColor}
+            fillOpacity={0.2}
+          />
+          <Circle
+            cx={chart.endX}
+            cy={chart.endY}
+            r={isHero ? '3.4' : '2.6'}
+            fill={strokeColor}
+          />
+          <Circle
+            cx={chart.endX}
+            cy={chart.endY}
+            r={isHero ? '1.3' : '1'}
+            fill={dotCoreColor}
+          />
         </Svg>
 
-        <View style={isHero ? styles.heroContent : styles.readerBannerContent}>
-          <View style={styles.heroTopRow}>
+        {/* Clean live instrument strip */}
+        <View style={isHero ? styles.heroHeaderStrip : styles.readerHeaderStrip}>
+          <View style={styles.instrumentRow}>
+            <View style={[styles.instrumentDot, { backgroundColor: strokeColor }]} />
+            <Text style={[styles.instrumentTicker, { color: tickerColor }]}>
+              {series.symbol}
+            </Text>
+            {changeLabel ? (
+              <Text style={[styles.instrumentChange, { color: strokeColor }]}>
+                {changeLabel}
+              </Text>
+            ) : null}
+            {categoryLabel ? (
+              <>
+                <Text style={[styles.instrumentSep, { color: subColor }]}>·</Text>
+                <Text numberOfLines={1} style={[styles.instrumentDesk, { color: subColor }]}>
+                  {categoryLabel}
+                </Text>
+              </>
+            ) : null}
+          </View>
+
+          {isHero && isImportant ? (
             <View
               style={[
-                styles.heroKickerPill,
+                styles.alertPill,
                 {
                   backgroundColor: isDark
-                    ? 'rgba(19, 19, 20, 0.52)'
-                    : 'rgba(255, 255, 255, 0.78)',
-                  borderColor,
+                    ? 'rgba(251, 191, 36, 0.14)'
+                    : 'rgba(217, 119, 6, 0.10)',
+                  borderColor: isDark
+                    ? 'rgba(251, 191, 36, 0.32)'
+                    : 'rgba(217, 119, 6, 0.26)',
                 },
               ]}
             >
               <Ionicons
-                name={isImportant ? 'star' : theme.icon}
-                size={11}
-                color={isImportant ? (isDark ? '#FBBF24' : '#D97706') : strokeColor}
+                name="star"
+                size={10}
+                color={isDark ? '#FBBF24' : '#B45309'}
               />
-              <Text style={[styles.heroKickerText, { color: textColor }]}>
-                {isHero
-                  ? isImportant
-                    ? 'KEY BRIEFING'
-                    : 'TOP STORY'
-                  : theme.deskLabel.toUpperCase()}
+              <Text
+                style={[
+                  styles.alertPillText,
+                  { color: isDark ? '#FDE68A' : '#92400E' },
+                ]}
+              >
+                KEY ALERT
               </Text>
             </View>
-          </View>
-
-          <View style={styles.heroBottomRow}>
-            <Text style={[isHero ? styles.heroTicker : styles.readerTicker, { color: textColor }]}>
-              {ticker}
-            </Text>
-            <Text numberOfLines={1} style={[styles.heroDeskLabel, { color: subColor }]}>
-              {theme.deskLabel}
-            </Text>
-          </View>
+          ) : null}
         </View>
       </View>
     );
@@ -342,90 +533,124 @@ export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
 
 const styles = StyleSheet.create({
   thumbRoot: {
-    width: 82,
-    height: 82,
-    borderRadius: 12,
+    width: 96,
+    height: 74,
+    borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    justifyContent: 'space-between',
-    padding: 8,
+    paddingHorizontal: 7,
+    paddingTop: 6,
     flexShrink: 0,
   },
   thumbTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-  },
-  thumbBottom: {
-    alignItems: 'flex-start',
+    gap: 4,
   },
   thumbTicker: {
-    fontFamily: MONO_FONT,
-    fontSize: 13.5,
-    fontWeight: '800',
-    letterSpacing: 0.4,
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.badge,
+    flexShrink: 1,
+    ...TEXT_METRICS,
+  },
+  thumbChange: {
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    flexShrink: 0,
+    ...TEXT_METRICS,
   },
   heroRoot: {
-    height: 152,
-    borderRadius: 16,
+    height: 148,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  heroContent: {
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+  heroHeaderStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingTop: 11,
+    gap: 8,
   },
   readerBannerRoot: {
-    height: 86,
-    borderRadius: 14,
+    height: 84,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
     marginBottom: 16,
   },
-  readerBannerContent: {
-    flex: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+  readerHeaderStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingTop: 9,
+    gap: 8,
   },
-  heroTopRow: {
+  instrumentRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
   },
-  heroKickerPill: {
+  instrumentDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    flexShrink: 0,
+  },
+  instrumentTicker: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.caps,
+    ...TEXT_METRICS,
+  },
+  instrumentChange: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
+  },
+  instrumentSep: {
+    fontSize: FONT_SIZE.sm,
+    lineHeight: LINE_HEIGHT.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    ...TEXT_METRICS,
+  },
+  instrumentDesk: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    letterSpacing: LETTER_SPACING.badge,
+    flexShrink: 1,
+    ...TEXT_METRICS,
+  },
+  alertPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
+    flexShrink: 0,
   },
-  heroKickerText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.65,
-  },
-  heroBottomRow: {
-    gap: 2,
-  },
-  heroTicker: {
-    fontFamily: MONO_FONT,
-    fontSize: 28,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-  },
-  readerTicker: {
-    fontFamily: MONO_FONT,
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-  },
-  heroDeskLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0.15,
+  alertPillText: {
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    letterSpacing: LETTER_SPACING.overline,
+    ...TEXT_METRICS,
   },
 });

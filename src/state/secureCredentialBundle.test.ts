@@ -378,3 +378,27 @@ test('legacy cleanup overlaps a slow bundle write, but a cleanup failure waits b
   assert.equal(storage.values.has(AUTH_CREDENTIAL_BUNDLE_KEY), false);
   assert.equal(await store.get(), null);
 });
+
+// Test 13: Clean cold-start `migrateLegacy()` when a canonical bundle already exists and no legacy accessToken is passed performs zero SecureStore deletes.
+test('clean cold-start migrateLegacy skips legacy key deletes when canonical bundle already exists', async () => {
+  const storage = new MemorySecureStorage();
+  const store = new SecureCredentialBundleStore(storage);
+  await store.replace(credentials('Broker-A', '1001', 'access-a'));
+
+  const removed: string[] = [];
+  const origRemove = storage.removeItem.bind(storage);
+  storage.removeItem = async (key) => {
+    removed.push(key);
+    return origRemove(key);
+  };
+
+  const migrated = await store.migrateLegacy({
+    brokerId: 'Broker-A',
+    accountLogin: '1001',
+  });
+
+  assert.equal(migrated?.brokerId, 'Broker-A');
+  assert.equal(migrated?.accountLogin, '1001');
+  assert.equal(migrated?.accessToken, 'access-a');
+  assert.deepEqual(removed, [], 'clean cold start must not pay 7 serialized SecureStore delete calls');
+});

@@ -233,6 +233,10 @@ type UIState = {
   isChartFullscreen: boolean;
   setChartFullscreen: (open: boolean) => void;
 
+  /** UI: Tracks whether Bar Replay mode is open on the Chart tab (auto-hides the bottom menubar until replay exits) */
+  isChartBarReplayActive: boolean;
+  setChartBarReplayActive: (active: boolean) => void;
+
   /** UI: Tracks if a global search modal/input is active */
   isSearchActive: boolean;
   setSearchActive: (active: boolean) => void;
@@ -345,6 +349,11 @@ export const useUIState = create<UIState>((set) => ({
   // UI: Chart starts in normal (non-fullscreen) mode.
   isChartFullscreen: false,
   setChartFullscreen: (open) => set({ isChartFullscreen: open }),
+
+  // UI: Bar Replay starts closed so the bottom menubar stays visible until Replay opens.
+  isChartBarReplayActive: false,
+  setChartBarReplayActive: (active) =>
+    set((state) => (state.isChartBarReplayActive === active ? state : { isChartBarReplayActive: active })),
 
   // UI: Global search overlay starts inactive.
   isSearchActive: false,

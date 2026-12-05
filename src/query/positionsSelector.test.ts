@@ -24,6 +24,7 @@ test('position query retains its selected rows on unrelated renders and remaps c
   }).outputText, {
     exports,
     require: (name: string) => {
+      if (name === 'react') return { useCallback: (callback: unknown) => callback };
       if (name === '@tanstack/react-query') return { useQuery: (options: unknown) => options };
       if (name === '../api/positions') return { positionsApi: {} };
       if (name === './authenticatedQueryScope') return {

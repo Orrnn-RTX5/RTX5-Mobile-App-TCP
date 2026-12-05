@@ -24,7 +24,7 @@ import {
 } from '../chartSymbolMetadata';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
-import { FONT_SIZE, FONT_WEIGHT, TEXT_METRICS } from '../../../ui/theme/typography';
+import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../../ui/theme/typography';
 
 // Colors for the High value (green) and the Low value (red).
 export const CHART_OHLC_HIGH_COLOR = GDark.trading.profit;
@@ -90,6 +90,13 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
     { label: 'L', value: formatValue(candle?.low), color: CHART_OHLC_LOW_COLOR },
     { label: 'C', value: formatValue(candle?.close), color: neutralColor },
   ];
+  const ohlcTotalChars = ohlcItems.reduce((sum, item) => sum + item.label.length + 1 + item.value.length, 0);
+  const ohlcFittedTextStyle =
+    ohlcTotalChars > 44
+      ? { fontSize: 8.5, lineHeight: 11 }
+      : ohlcTotalChars > 38
+        ? { fontSize: FONT_SIZE.nano, lineHeight: LINE_HEIGHT.nano }
+        : null;
 
   return (
     // The whole header is one button. It can only be tapped when a tap callback is given.
@@ -145,14 +152,18 @@ export const ChartSymbolHeaderOverlay = memo(function ChartSymbolHeaderOverlay({
         </View>
       ) : null}
 
-      {/* O / H / L / C row. Hidden in compact mode or when the user turned OHLC off. The row wraps
-          to a new line when it does not fit. */}
+      {/* O / H / L / C row. Hidden in compact mode or when the user turned OHLC off. Always stays
+          on a single line so Close (C:) never drops onto a second line. */}
       {showOHLC && !compact ? (
-        <View style={styles.ohlcRow} testID={`${testID}-ohlc`}>
+        <View style={[styles.ohlcRow, ohlcFittedTextStyle && { columnGap: 3 }]} testID={`${testID}-ohlc`}>
           {ohlcItems.map((item) => (
             <View key={item.label} style={styles.ohlcPair}>
-              <Text style={styles.ohlcLabel}>{item.label}:</Text>
-              <Text style={[styles.ohlcValue, { color: item.color }]}>{item.value}</Text>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[styles.ohlcLabel, ohlcFittedTextStyle]}>
+                {item.label}:
+              </Text>
+              <Text numberOfLines={1} maxFontSizeMultiplier={1.05} style={[styles.ohlcValue, ohlcFittedTextStyle, { color: item.color }]}>
+                {item.value}
+              </Text>
             </View>
           ))}
         </View>
@@ -233,15 +244,14 @@ const styles = StyleSheet.create({
     ...TEXT_METRICS,
   },
 
-  // The OHLC row: items in a line with small gaps, wrapping when there is no room.
+  // The OHLC row: items kept strictly on a single horizontal line.
   ohlcRow: {
     minWidth: 0,
     marginTop: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     columnGap: 4,
-    rowGap: 1,
   },
 
   // One "letter: value" pair that never shrinks.
@@ -256,14 +266,18 @@ const styles = StyleSheet.create({
   ohlcLabel: {
     color: '#64748B',
     fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
+    ...TEXT_METRICS,
   },
 
   ohlcValue: {
     marginLeft: 1,
     fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
     fontWeight: FONT_WEIGHT.medium,
     fontVariant: ['tabular-nums'],
+    ...TEXT_METRICS,
   },
 });

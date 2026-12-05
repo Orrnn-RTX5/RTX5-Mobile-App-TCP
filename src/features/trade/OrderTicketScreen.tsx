@@ -608,14 +608,16 @@ function OrderTicketInteractiveContent() {
 
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
   const { width: ticketWindowWidth, height: ticketWindowHeight } = useWindowDimensions();
-  // Size the live tick graph adaptively so iPhone SE (667pt), 12/13 mini, and landscape viewports
-  // keep the primary SELL/BUY execution buttons easily reachable without excessive scrolling.
+  // Size the live tick graph adaptively so compact, standard, and tall phones fit the entire
+  // Order Ticket (including Spread/Margin/Leverage and SELL/BUY buttons) on screen without scrolling.
   const executionGraphHeight =
     ticketWindowHeight < 500 || ticketWindowWidth > ticketWindowHeight
-      ? 165
-      : ticketWindowHeight < 740
-        ? 210
-        : 280;
+      ? 145
+      : ticketWindowHeight < 720
+        ? 148
+        : ticketWindowHeight < 820
+          ? 195
+          : 225;
 
   // Opens the isolated symbol picker sheet immediately on touch without re-rendering the live quote graph.
   const handleOpenSymbolPicker = useCallback(() => {
@@ -2324,7 +2326,7 @@ function OrderTicketInteractiveContent() {
       ) : (
       <>
       {/* Compact header: back button, current symbol, and symbol picker. */}
-      <View style={[styles.header, { paddingTop: insets.top + 6, zIndex: 10 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 2, zIndex: 10 }]}>
         <FastPressable
           onPress={handleOrderTicketBack}
           activateOnPressIn
@@ -2359,7 +2361,7 @@ function OrderTicketInteractiveContent() {
       <ScrollView
         canCancelContentTouches={Platform.OS === 'ios'}
         style={styles.root}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 100 }}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: 10 }}
         onLayout={({ nativeEvent }) => orderTicketReceiptAnchor.update({
           viewportTop: nativeEvent.layout.y, viewportHeight: nativeEvent.layout.height,
         })}
@@ -2733,7 +2735,7 @@ function OrderTicketInteractiveContent() {
                 backgroundColor={T.bg}
               />
             ) : (
-              <View style={styles.executionGraphPlaceholder} />
+              <View style={[styles.executionGraphPlaceholder, { height: executionGraphHeight }]} />
             )}
           </View>
 
@@ -2952,13 +2954,6 @@ function OrderTicketInteractiveContent() {
             </View>
           </>
         )}
-
-        {/* Disclaimer: reminds users that final market execution can slip. */}
-        <View style={styles.disclaimer}>
-          <Text style={styles.disclaimerTxt}>
-            *Final execution price may slightly differ due to market volatility.
-          </Text>
-        </View>
       </ScrollView>
       </>
       )}
@@ -3048,14 +3043,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
     // Top screen shell, header bar, and symbol picker "$" button.
     root: { flex: 1, backgroundColor: BG },
-    header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14, zIndex: 10 },
-    backBtn: { width: 44, height: 44, alignItems: 'flex-start', justifyContent: 'center' },
+    header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 6, zIndex: 10 },
+    backBtn: { width: 40, height: 40, alignItems: 'flex-start', justifyContent: 'center' },
     hCenter: { flex: 1, alignItems: 'center' },
     hSymbol: { color: WHITE, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.3 },
     symbolPickerBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
       alignItems: 'center',
       justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : 'rgba(37,99,235,0.08)',
@@ -3064,20 +3059,20 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     scroll: { flex: 1 },
-    scrollContent: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16 },
-    shellBody: { paddingHorizontal: 16, paddingTop: 6 },
+    scrollContent: { paddingHorizontal: 14, paddingTop: 4, paddingBottom: 10 },
+    shellBody: { paddingHorizontal: 14, paddingTop: 2 },
     shellOrderTypeRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
-      paddingTop: 6,
+      gap: 5,
+      paddingTop: 2,
       paddingBottom: 2,
       overflow: 'hidden',
     },
 
-    sectionTitle: { color: T.textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 1, textTransform: 'uppercase', marginTop: 10, marginBottom: 2 },
+    sectionTitle: { color: T.textSub, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 1, textTransform: 'uppercase', marginTop: 2, marginBottom: 2 },
 
-    flatRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingVertical: 10 },
+    flatRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, paddingVertical: 6 },
     rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     rowRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     rowLabel: { color: SUB, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium },
@@ -3085,14 +3080,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     hairline: { height: 1, backgroundColor: LINE },
 
     // Horizontal order-type selector pills (Market Execution, Limit, Stop, Stop Limit).
-    orderTypeTabsScroll: { marginTop: 2 },
-    orderTypeTabs: { gap: 4, paddingTop: 6, paddingBottom: 2, paddingRight: 0 },
+    orderTypeTabsScroll: { marginTop: 0 },
+    orderTypeTabs: { gap: 5, paddingTop: 2, paddingBottom: 2, paddingRight: 0 },
     orderTypeTab: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
       paddingHorizontal: 10,
-      paddingVertical: 10,
+      paddingVertical: 7,
       borderRadius: 999,
       backgroundColor: ELEVATED,
       borderWidth: 1,
@@ -3118,50 +3113,47 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     },
 
     // Lot volume stepper, quick preset pills (0.01 - 1.00 lots), and inline SL/TP steppers.
-    volSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8 },
-    volStepper: { flexDirection: 'row', alignItems: 'center', height: 40, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
-    volBtn: { width: 40, height: '100%', alignItems: 'center', justifyContent: 'center' },
-    volCenter: { paddingHorizontal: 16, height: '100%', alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: LINE },
+    volSection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5 },
+    volStepper: { flexDirection: 'row', alignItems: 'center', height: 36, borderRadius: 8, backgroundColor: ELEVATED, overflow: 'hidden', borderWidth: 1, borderColor: T.border },
+    volBtn: { width: 36, height: '100%', alignItems: 'center', justifyContent: 'center' },
+    volCenter: { paddingHorizontal: 14, height: '100%', alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderRightWidth: 1, borderColor: LINE },
     volNum: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
-    volInput: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'], minWidth: 72, textAlign: 'center', paddingVertical: 0 },
+    volInput: { color: WHITE, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'], minWidth: 68, textAlign: 'center', paddingVertical: 0 },
     quickRow: { flexDirection: 'row', gap: 5, paddingBottom: 4 },
-    quickPill: { flex: 1, paddingVertical: 6, borderRadius: 6, backgroundColor: ELEVATED, alignItems: 'center', borderWidth: 1, borderColor: T.border },
+    quickPill: { flex: 1, paddingVertical: 5, borderRadius: 6, backgroundColor: ELEVATED, alignItems: 'center', borderWidth: 1, borderColor: T.border },
     quickPillActive: { backgroundColor: isDark ? 'rgba(59,130,246,0.12)' : T.glass3, borderColor: ACCENT },
     quickTxt: { color: SUB, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
     quickTxtActive: { color: ACCENT },
-    fillPolicyBlock: { paddingVertical: 10, gap: 8 },
+    fillPolicyBlock: { paddingVertical: 6, gap: 5 },
     fillPolicyHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
     fillPolicyLabel: { color: SUB, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium },
     fillPolicySummary: { flex: 1, textAlign: 'right', color: WHITE, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
     fillPolicyPillDisabled: { opacity: 0.35 },
     fillPolicyTxtDisabled: { color: T.textMuted },
 
-    sltpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 18, paddingVertical: 16 },
+    sltpRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, paddingVertical: 6 },
     sltpRowDisabled: { opacity: 0.4 },
     sltpGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    sltpBtn: { width: 42, height: 40, alignItems: 'center', justifyContent: 'center' },
-    sltpAction: { color: ACCENT, fontSize: FONT_SIZE.hero, lineHeight: 28, fontWeight: FONT_WEIGHT.bold },
+    sltpBtn: { width: 38, height: 34, alignItems: 'center', justifyContent: 'center' },
+    sltpAction: { color: ACCENT, fontSize: FONT_SIZE.hero, lineHeight: 26, fontWeight: FONT_WEIGHT.bold },
     sltpLabel: { flex: 1, color: DIM, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.medium, textAlign: 'center', fontVariant: ['tabular-nums'] },
     sltpValue: { color: WHITE, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold },
     sltpUnavailableText: {
       color: T.textMuted,
       fontSize: FONT_SIZE.sm,
-      lineHeight: 17,
-      paddingBottom: 12,
+      lineHeight: 16,
+      paddingBottom: 8,
       textAlign: 'center',
     },
 
-    disclaimer: { alignItems: 'center', marginTop: 12, paddingHorizontal: 16 },
-    disclaimerTxt: { color: T.textMuted, fontSize: FONT_SIZE.sm, lineHeight: 16, textAlign: 'center' },
-    disclaimerIcons: { flexDirection: 'row', gap: 10 },
     marketDataGuard: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
-      marginHorizontal: 12,
-      marginTop: 10,
+      marginHorizontal: 8,
+      marginTop: 6,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingVertical: 8,
       borderRadius: 10,
       borderWidth: 1,
       borderColor: isDark ? 'rgba(255,59,48,0.45)' : 'rgba(220,38,38,0.35)',
@@ -3175,12 +3167,13 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 8,
+      paddingVertical: 6,
       gap: 8,
     },
     requestQuoteSection: {
-      paddingHorizontal: 12,
-      paddingVertical: 6,
+      paddingHorizontal: 0,
+      paddingTop: 8,
+      paddingBottom: 4,
       gap: 8,
     },
     requestQuoteCard: {
@@ -3189,7 +3182,7 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       borderColor: T.border,
       backgroundColor: SURFACE,
       paddingHorizontal: 12,
-      paddingVertical: 10,
+      paddingVertical: 8,
       gap: 4,
     },
     requestQuoteRow: {
@@ -3219,8 +3212,8 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       direction: 'ltr',
       gap: 8,
     },
-    execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
-    execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 14, shadowOffset: { width: 0, height: 4 }, shadowOpacity: Platform.OS === 'ios' ? 0 : 0.3, shadowRadius: Platform.OS === 'ios' ? 0 : 8, elevation: 6 },
+    execRow: { flexDirection: 'row', direction: 'ltr', paddingHorizontal: 0, paddingTop: 8, paddingBottom: 4, gap: 8 },
+    execBtn: { flex: 1, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', paddingVertical: 12, shadowOffset: { width: 0, height: 4 }, shadowOpacity: Platform.OS === 'ios' ? 0 : 0.3, shadowRadius: Platform.OS === 'ios' ? 0 : 8, elevation: 6 },
     execButtonContent: { alignItems: 'center' },
 
     // Mirrors the chart trade buttons' stale-quote dim (opacity 0.5) so the
@@ -3230,14 +3223,14 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     execBuy: { backgroundColor: BUY_C, shadowColor: BUY_C },
     execCta: { color: '#FFFFFF', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.5 },
     executionGraphWrap: {
-      marginTop: 12,
+      marginTop: 6,
       backgroundColor: BG,
       borderWidth: 0,
       borderColor: 'transparent',
     },
 
     executionGraphPlaceholder: {
-      height: 300,
+      height: 200,
       width: '100%',
       borderRadius: 12,
       backgroundColor: BG,

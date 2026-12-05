@@ -36,9 +36,8 @@
 import 'react-native-gesture-handler';
 import '../utils/installRuntimeConsole';
 
-// Vector icon packs rendered across the app's tabs and headers.
+// Vector icon pack natively pre-bundled in shipped Play Store (#102) & App Store (#43) binaries.
 import Ionicons from '@expo/vector-icons/Ionicons';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 
 // Expo font loader used to pre-register icon font assets.
 import { loadAsync } from 'expo-font';
@@ -46,10 +45,15 @@ import { loadAsync } from 'expo-font';
 // Broker directory prefetcher that populates the shared query/read cache.
 import { prefetchBrokerServers } from '../query/broker';
 
-/** Icon fonts RootLayout gates the first screen on. */
+/**
+ * Icon fonts RootLayout gates the first screen on.
+ * Only `Ionicons` is required at startup (natively pre-bundled in Play Store #102
+ * and App Store #43 so `useFonts` resolves synchronously on Render 1). The
+ * candlestick chart icon is rendered via pure vector `<CandlestickChartIcon />`
+ * SVG so live Store binaries never stall unpacking `MaterialIcons.ttf` (357 KB).
+ */
 export const STARTUP_ICON_FONTS = {
   ...Ionicons.font,
-  ...MaterialIcons.font,
 };
 
 // Idempotency guard ensuring `startStartupWarmup()` executes only once per process launch.

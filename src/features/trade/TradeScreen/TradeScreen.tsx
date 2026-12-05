@@ -53,7 +53,6 @@ import { isIosScrollPaused, useIosScrollPauseHandlers } from '../../../utils/ios
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import { requestOrrnnDemoTradeAuth } from '../tradeAuthPrompt';
 import { getActiveSltpUnavailableMessage, isExistingPositionModifyBackendLocked, SLTP_COMING_SOON_TITLE } from '../tradeBackendCapabilities';
-import { AccountExposurePanel } from './AccountExposurePanel';
 import { IOS_STICKY_HERO_DEFAULT_HEIGHT, TradeSummaryDetailsHeader, TradeSummaryHeader } from './SummaryHeader';
 import { makeTradeScreenStyles } from './styles';
 
@@ -258,7 +257,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   isLiveScreenFocused: boolean;
 }) {
   const positionVisibilityStore = useMemo(() => createTradeRowVisibilityStore(), []);
-  const [activeSection, setActiveSection] = useState<'positions' | 'pending' | 'exposure'>('positions');
+  const [activeSection, setActiveSection] = useState<'positions' | 'pending'>('positions');
   const T = useTheme();
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
@@ -478,8 +477,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
     enabled: tradeFetchActive && !!accountLoginString && appForeground,
   });
 
-  const tradingAccountSnapshot = useTradingState((state: any) => state.account);
-  const pnlCurrency = tradingAccountSnapshot?.currency || accountSummary?.currency || 'USD';
+  const pnlCurrency = useTradingState((state: any) => state.account?.currency) || accountSummary?.currency || 'USD';
 
   // Filter out invalid/unrenderable symbols and deduplicate by ticket ID before rendering the positions list.
   const renderablePositions = useMemo(
@@ -524,10 +522,6 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   // Virtualized FlatList dataset: renders either open positions or working pending orders
   // (falling back to PendingOrdersSection in ListEmptyComponent for empty/loading/error states).
   const listEntries = useMemo<TradeListEntry[]>(() => {
-    if (activeSection === 'exposure') {
-      return EMPTY_TRADE_LIST_ENTRIES;
-    }
-
     if (activeSection === 'positions') {
       return renderablePositions.length > 0
         ? renderablePositions.map((position) => ({
@@ -797,9 +791,8 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   }, [activeSection, showBulkSheet, showPendingBulkSheet]);
 
   const isBulkDisabled =
-    activeSection === 'exposure' ||
-    (!investorReadOnly &&
-      (activeSection === 'pending' ? pendingOrders.length === 0 : renderablePositions.length === 0));
+    !investorReadOnly &&
+    (activeSection === 'pending' ? pendingOrders.length === 0 : renderablePositions.length === 0);
 
   // Quick-action shortcut passed to rows for jumping straight to closing all Sell positions.
   const showCloseSellPositions = useCallback(() => {
@@ -881,29 +874,29 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               },
               ...(positionPairCandidates(renderablePositions, item).length > 0
                 ? [
-                    {
-                      icon: <Ionicons name="git-compare-outline" size={20} color={textMuted} />,
-                      label: t('Close By'),
-                      activateOnPressIn: true,
-                      onPress: () => {
-                        if (
-                          requestOrrnnDemoTradeAuth({
-                            kind: 'position-action',
-                            symbol: item.symbol,
-                            action: 'close',
-                          })
-                        ) {
-                          return;
-                        }
-                        if (blockInvestorTradeAction(t)) {
-                          useUIState.getState().hideTradeActionSheet();
-                          return;
-                        }
-                        primePositionSnapshot(item);
-                        showTradePositionAction('close-by', item.id);
-                      },
+                  {
+                    icon: <Ionicons name="git-compare-outline" size={20} color={textMuted} />,
+                    label: t('Close By'),
+                    activateOnPressIn: true,
+                    onPress: () => {
+                      if (
+                        requestOrrnnDemoTradeAuth({
+                          kind: 'position-action',
+                          symbol: item.symbol,
+                          action: 'close',
+                        })
+                      ) {
+                        return;
+                      }
+                      if (blockInvestorTradeAction(t)) {
+                        useUIState.getState().hideTradeActionSheet();
+                        return;
+                      }
+                      primePositionSnapshot(item);
+                      showTradePositionAction('close-by', item.id);
                     },
-                  ]
+                  },
+                ]
                 : []),
               {
                 icon: <Ionicons name="swap-horizontal-outline" size={20} color={textMuted} />,
@@ -1016,16 +1009,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
   const tradeListEmptyComponent = useMemo(
     () =>
-      activeSection === 'exposure' ? (
-        <AccountExposurePanel
-          positions={renderablePositions}
-          account={accountSummary ?? tradingAccountSnapshot}
-          cacheNamespace={activeSessionNamespace}
-          active={isScreenFocused && appForeground && activeSection === 'exposure'}
-          T={T}
-          isDark={isDark}
-        />
-      ) : activeSection === 'positions' ? (
+      activeSection === 'positions' ? (
         <View style={s.emptyState}>
           <Ionicons name="receipt-outline" size={48} color={T.textDimmed} />
           <Text style={[s.emptyTitle, { color: T.textMuted }]}>{t('No open positions')}</Text>
@@ -1041,23 +1025,18 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         <PendingOrdersSection active={tradeFetchActive && appForeground} hideHeader />
       ),
     [
-      T,
-      accountSummary,
+      T.textDimmed,
+      T.textMuted,
       activeSection,
-      activeSessionNamespace,
       appForeground,
-      isDark,
-      isScreenFocused,
       lastError,
       lastFetchLogin,
-      renderablePositions,
       resolvedLogin,
       s.emptyState,
       s.emptySub,
       s.emptyTitle,
       t,
       tradeFetchActive,
-      tradingAccountSnapshot,
     ],
   );
 
@@ -1146,7 +1125,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
             - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 66ms quote-commit throttling.
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
-        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : 33}>
+        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : undefined}>
           {iosStickyHeroEnabled ? (
             <Animated.FlatList
               ref={flatListRef}
@@ -1192,11 +1171,11 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               bounces
               {...(Platform.OS === 'ios'
                 ? {
-                    alwaysBounceVertical: true,
-                    automaticallyAdjustContentInsets: false,
-                    contentInsetAdjustmentBehavior: 'never' as const,
-                    automaticallyAdjustsScrollIndicatorInsets: false,
-                  }
+                  alwaysBounceVertical: true,
+                  automaticallyAdjustContentInsets: false,
+                  contentInsetAdjustmentBehavior: 'never' as const,
+                  automaticallyAdjustsScrollIndicatorInsets: false,
+                }
                 : undefined)}
               style={s.list}
               data={listEntries}

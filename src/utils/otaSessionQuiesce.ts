@@ -101,6 +101,12 @@ export async function prepareForOtaReload(
         import('../state/connectionLatency')
           .then(({ abortInFlightGatewayLatencyProbe }) => abortInFlightGatewayLatencyProbe())
           .catch(() => undefined),
+        import('../api/superAdminBrokerLogos')
+          .then(({ abortInFlightSuperAdminLogoFetches }) => abortInFlightSuperAdminLogoFetches())
+          .catch(() => undefined),
+        import('./startupIoPrewarm')
+          .then(({ abortStartupIoPrewarmFetch }) => abortStartupIoPrewarmFetch())
+          .catch(() => undefined),
         import('../features/bar-replay/useReplayStore')
           .then(({ useReplayStore }) => useReplayStore.getState().teardownForSessionChange())
           .catch(() => undefined),
@@ -147,6 +153,12 @@ export async function prepareForOtaReload(
       await Promise.allSettled([
         import('../state/connectionLatency')
           .then(({ abortInFlightGatewayLatencyProbe }) => abortInFlightGatewayLatencyProbe())
+          .catch(() => undefined),
+        import('../api/superAdminBrokerLogos')
+          .then(({ abortInFlightSuperAdminLogoFetches }) => abortInFlightSuperAdminLogoFetches())
+          .catch(() => undefined),
+        import('./startupIoPrewarm')
+          .then(({ abortStartupIoPrewarmFetch }) => abortStartupIoPrewarmFetch())
           .catch(() => undefined),
         import('../state/providers/AppProviders')
           .then(({ appQueryClient }) => appQueryClient.cancelQueries())

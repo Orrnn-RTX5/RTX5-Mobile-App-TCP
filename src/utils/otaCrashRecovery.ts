@@ -139,10 +139,24 @@ const defaultQuiesceBeforeReload = async (): Promise<void> => {
   try {
     const mod = await import('./otaSessionQuiesce');
     if (typeof mod.prepareForOtaReload === 'function') {
-      await mod.prepareForOtaReload();
+      await mod.prepareForOtaReload(Math.max(500, OTA_RECOVERY_QUIESCE_TIMEOUT_MS - 100));
     }
   } catch {
     // Never let session quiesce failures block emergency OTA recovery reload.
+  }
+};
+
+const releaseReloadQuiesceBestEffort = (): void => {
+  try {
+    void import('./otaSessionQuiesce')
+      .then((mod) => {
+        if (typeof mod.releaseOtaReloadQuiesce === 'function') {
+          mod.releaseOtaReloadQuiesce();
+        }
+      })
+      .catch(() => undefined);
+  } catch {
+    // Non-fatal in minimal test/recovery contexts.
   }
 };
 
@@ -607,6 +621,9 @@ export function runOtaRecoveryUpdate(): Promise<void> {
             }, OTA_RECOVERY_RELOAD_TIMEOUT_MS);
           }),
         ]);
+      } catch (reloadError) {
+        releaseReloadQuiesceBestEffort();
+        throw reloadError;
       } finally {
         if (stallTimer !== null) {
           clearTimeout(stallTimer);
@@ -614,6 +631,7 @@ export function runOtaRecoveryUpdate(): Promise<void> {
       }
 
       if (reloadStalled) {
+        releaseReloadQuiesceBestEffort();
         throw new Error('Restart did not complete automatically. Please tap Retry or reopen RTX5.');
       }
     };
@@ -745,6 +763,7 @@ export function activateOtaSafeRecovery(
  * (e.g. if offline or no newer OTA fix is published yet).
  */
 export function dismissOtaSafeRecoveryAndContinue(): void {
+  releaseReloadQuiesceBestEffort();
   bootCrashRecordedThisSession = false;
   bootWatchPromise = Promise.resolve('proceed');
   void clearBootRecord();

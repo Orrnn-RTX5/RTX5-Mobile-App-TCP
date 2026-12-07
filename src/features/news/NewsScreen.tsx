@@ -3,7 +3,7 @@
  *
  * Designed with Google News Material 3 editorial craft on phones and high-density
  * master-detail layout on tablets:
- * - Phone (< 768px): clean borderless editorial masthead with edition date & live wire dot,
+ * - Phone (< 768px): clean borderless editorial masthead with edition date & live wire subtitle,
  *   Material 3 underline view tabs (`All` / `Unread` / `Important`), tonal topic chips,
  *   signature `"Top stories"` section header, Hero Lead Story card (#1) + Google News
  *   asymmetric 2-column rows (publisher + headline left, 82x82 editorial artwork tile right),
@@ -213,14 +213,6 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   );
 
   const editionDate = useMemo(() => formatNewsEditionDate(), []);
-  const isLiveOk = feed.enabled && !feed.errorKind && feed.loaded;
-  const statusDotColor = !feed.enabled
-    ? palette.textMuted
-    : feed.errorKind
-      ? palette.warningBanner
-      : isLiveOk
-        ? palette.liveDot
-        : palette.accentBrand;
 
   const mastheadSubtitle = !feed.enabled
     ? 'Paused in Options'
@@ -315,7 +307,6 @@ export const NewsScreenInner = memo(function NewsScreenInner({
           {t('Market News')}
         </Text>
         <View style={styles.headerMetaRow}>
-          <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
           <Text
             numberOfLines={1}
             style={[styles.headerSubtitle, { color: palette.textSecondary }]}
@@ -748,13 +739,7 @@ const styles = StyleSheet.create({
   headerMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
     marginTop: 2,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
   },
   headerSubtitle: {
     fontSize: FONT_SIZE.sm,
@@ -860,8 +845,8 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   skeletonHeroCover: {
-    height: 148,
-    borderRadius: 14,
+    height: 184,
+    borderRadius: 16,
   },
   skeletonPublisher: {
     width: 112,
@@ -906,9 +891,9 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   skeletonThumb: {
-    width: 96,
-    height: 74,
-    borderRadius: 10,
+    width: 108,
+    height: 80,
+    borderRadius: 12,
     flexShrink: 0,
   },
   skeletonDivider: {

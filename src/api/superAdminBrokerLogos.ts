@@ -65,10 +65,30 @@ type CachedLogoResolution = {
   expiresAt: number;
 };
 
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../utils/apiLatency';
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 const SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES = 40;
 const resolvedLogoCache = new Map<string, CachedLogoResolution>();
+const activeLogoFetchControllers = new Set<AbortController>();
+
+/** Aborts all currently in-flight Super Admin broker logo downloads (`RTX5-MOBILE-4` / `RTX5-MOBILE-6`). */
+export function abortInFlightSuperAdminLogoFetches(): number {
+  let abortedCount = 0;
+  for (const controller of Array.from(activeLogoFetchControllers)) {
+    abortedCount += 1;
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort listener errors during lifecycle teardown.
+    }
+  }
+  activeLogoFetchControllers.clear();
+  return abortedCount;
+}
 
 function setResolvedLogoCacheEntry(key: string, entry: CachedLogoResolution): void {
   resolvedLogoCache.delete(key);
@@ -542,6 +562,10 @@ export async function resolveRenderableSuperAdminLogoUri(
     return cached.uri;
   }
 
+  if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+    return cached?.uri || cleanUrl;
+  }
+
   const inFlightKey = `${cleanUrl}::${forceRefresh ? '1' : '0'}`;
   const pending = inFlightLogoResolutions.get(inFlightKey);
   if (pending) {
@@ -551,6 +575,9 @@ export async function resolveRenderableSuperAdminLogoUri(
   const timeoutMs = options?.timeoutMs ?? SUPER_ADMIN_LOGO_FETCH_TIMEOUT_MS;
   const request = (async (): Promise<string> => {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    if (controller) {
+      activeLogoFetchControllers.add(controller);
+    }
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
     // Super Admin sends `Cache-Control: public, max-age=3600` on `/api/v1/brokers/:id/logo`.
@@ -638,6 +665,7 @@ export async function resolveRenderableSuperAdminLogoUri(
       return cached?.uri || cleanUrl;
     } finally {
       if (timer !== null) clearTimeout(timer);
+      if (controller) activeLogoFetchControllers.delete(controller);
       inFlightLogoResolutions.delete(inFlightKey);
     }
   })();
@@ -648,6 +676,7 @@ export async function resolveRenderableSuperAdminLogoUri(
 
 /** Test helper to clear the in-memory Super Admin logo inspection cache. */
 export function __clearSuperAdminBrokerLogoCacheForTests(): void {
+  abortInFlightSuperAdminLogoFetches();
   resolvedLogoCache.clear();
   inFlightLogoResolutions.clear();
 }

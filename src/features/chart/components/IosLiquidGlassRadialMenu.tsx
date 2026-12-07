@@ -54,6 +54,7 @@ import { GDark, GLight } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import {
+  IOS_RADIAL_ENTRANCE_TRANSFORM_SETTLE_MS,
   IOS_RADIAL_LENS_HEIGHT,
   IOS_RADIAL_LENS_WIDTH,
   IOS_RADIAL_RESTING_PILL_HEIGHT,
@@ -62,6 +63,7 @@ import {
   buildIosRadialGlassPalette,
   computePolarFromCenter,
   computeRadialLiquidJellyScale,
+  isIosRadialOpeningDoubleTap,
   resolveIosRadialGlassMode,
   resolveRadialSlotIndex,
   resolveRadialTouchZone,
@@ -137,11 +139,19 @@ export type IosRadialActionSlotInput = Readonly<{
   onPress: () => void;
 }>;
 
+export type IosRadialOpenSession = Readonly<{
+  openId: number;
+  openedAtMs: number;
+  anchorOffsetX: number;
+  anchorOffsetY: number;
+}>;
+
 export type IosLiquidGlassRadialMenuProps = Readonly<{
   size: number;
   ringWidth: number;
   visible: boolean;
   anchorKey: string;
+  openSessionRef?: React.RefObject<IosRadialOpenSession | null>;
   splitPaneScale: number;
   activeTimeframe: string;
   mutedColor: string;
@@ -397,6 +407,7 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   ringWidth,
   visible,
   anchorKey,
+  openSessionRef,
   splitPaneScale,
   activeTimeframe,
   mutedColor,
@@ -539,8 +550,21 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   // the finger glides slightly outside the 224x224 bounds during continuous radial scrubbing.
   const dialRef = useRef<View>(null);
   const dialCenterPageRef = useRef<{ x: number; y: number } | null>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const measureGenRef = useRef(0);
+  const lastSeenOpenIdRef = useRef(openSessionRef?.current?.openId ?? 0);
+  const openSessionHolderRef = useRef(openSessionRef);
+  openSessionHolderRef.current = openSessionRef;
   const measureDialCenter = useCallback(() => {
+    if (!visibleRef.current) {
+      return;
+    }
+    const gen = measureGenRef.current;
     dialRef.current?.measureInWindow?.((x, y, width, height) => {
+      if (!visibleRef.current || gen !== measureGenRef.current) {
+        return;
+      }
       if (
         typeof x === 'number' && Number.isFinite(x) &&
         typeof y === 'number' && Number.isFinite(y) &&
@@ -553,7 +577,11 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   }, []);
 
   useEffect(() => {
+    measureGenRef.current += 1;
     dialCenterPageRef.current = null;
+    if (openSessionHolderRef.current?.current) {
+      lastSeenOpenIdRef.current = openSessionHolderRef.current.current.openId;
+    }
     if (!visible) return undefined;
     measureDialCenter();
     const rafId = requestAnimationFrame(() => {
@@ -848,13 +876,30 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
         clearHoldTimer();
         dismissedOnGrantRef.current = false;
 
-        // Calibrate exact dial center synchronously from pageX/locationX if measurement isn't cached yet.
+        // Invalidate any stale window-space center from a prior open cycle when
+        // `showLayerNow` moved the native view before React updated `anchorKey`.
+        const openSession = openSessionHolderRef.current?.current ?? null;
+        if (openSession && openSession.openId !== lastSeenOpenIdRef.current) {
+          lastSeenOpenIdRef.current = openSession.openId;
+          measureGenRef.current += 1;
+          dialCenterPageRef.current = null;
+        }
+        const elapsedSinceOpenMs =
+          openSession && openSession.openedAtMs > 0
+            ? Date.now() - openSession.openedAtMs
+            : Number.POSITIVE_INFINITY;
+        const entranceSettled = elapsedSinceOpenMs >= IOS_RADIAL_ENTRANCE_TRANSFORM_SETTLE_MS;
+
+        // Calibrate exact dial center synchronously from pageX/locationX only once the
+        // grow-and-turn entrance transform (`scale: 0.5 -> 1`, `rotate: -90deg -> 0deg`)
+        // has settled; before that, `locationX/Y` are distorted in rotated/scaled space.
         const { size: dialSize, ringWidth: dialRingWidth, splitPaneScale: scale } = geometryRef.current;
         const pageX = evt.nativeEvent?.pageX;
         const pageY = evt.nativeEvent?.pageY;
         const locationX = evt.nativeEvent?.locationX;
         const locationY = evt.nativeEvent?.locationY;
         if (
+          entranceSettled &&
           dialCenterPageRef.current === null &&
           typeof pageX === 'number' && Number.isFinite(pageX) &&
           typeof pageY === 'number' && Number.isFinite(pageY) &&
@@ -867,12 +912,36 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
           };
         }
 
+        const hasMeasuredCenter = dialCenterPageRef.current !== null;
         const { dx, dy } = resolveDeltaFromCenter(evt);
         const polar = computePolarFromCenter(dx, dy);
         const zone = resolveRadialTouchZone(polar.radius, dialSize, false, dialRingWidth);
 
         // Tapping outside the radial ring OR inside its empty hollow center dismisses cleanly.
         if (zone === 'outside' || zone === 'center') {
+          dismissedOnGrantRef.current = true;
+          callbacksRef.current.onOutsideTap();
+          return;
+        }
+
+        // Guard against rapid double-taps firing a ring action (such as Drawing Tools at 240°)
+        // either before the center is measured during the entrance rotation/scale or when edge
+        // clamping shifted a ring slot directly underneath the original tap point.
+        if (
+          (!hasMeasuredCenter && !entranceSettled) ||
+          (
+            hasMeasuredCenter &&
+            openSession !== null &&
+            openSession.openedAtMs > 0 &&
+            isIosRadialOpeningDoubleTap({
+              dx,
+              dy,
+              anchorOffsetX: openSession.anchorOffsetX,
+              anchorOffsetY: openSession.anchorOffsetY,
+              elapsedMs: elapsedSinceOpenMs,
+            })
+          )
+        ) {
           dismissedOnGrantRef.current = true;
           callbacksRef.current.onOutsideTap();
           return;

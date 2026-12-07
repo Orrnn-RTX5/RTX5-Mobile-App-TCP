@@ -69,6 +69,7 @@ import { enableFreeze } from 'react-native-screens';
 import { AppProviders, appQueryClient } from '../src/state/providers/AppProviders';
 import {
   abortAllInFlightTimedFetches,
+  isTimedFetchOtaReloadQuiesced,
   setTimedFetchBackgroundSuspended,
 } from '../src/utils/apiLatency';
 import { abortInFlightGatewayLatencyProbe } from '../src/state/connectionLatency';
@@ -1252,14 +1253,17 @@ function RootLayout() {
       // Verify that the session being recovered hasn't been logged out or switched mid-flight.
       isCurrent: (identity) => isActiveBrokerSessionCurrent(identity),
 
-      // Check whether the app is currently visible in the foreground.
-      isForeground: () => AppState.currentState === 'active',
+      // Check whether the app is currently visible in the foreground and not tearing down for an OTA reload (`RTX5-MOBILE-4`).
+      isForeground: () => AppState.currentState === 'active' && !isTimedFetchOtaReloadQuiesced(),
 
       // Ensure we have a valid (non-expired) access token, refreshing it if needed before reconnecting sockets.
       validate: () => brokerApi.getValidAccessToken(false),
 
       // Resume all real-time WebSocket services and prewarm the binary order fast-lane once the session token is confirmed valid.
       resume: () => {
+        if (isTimedFetchOtaReloadQuiesced()) {
+          return;
+        }
         prewarmBinaryOrderFastLane();
         brokerRealtimeService.resume();
         accountWsService.resume();

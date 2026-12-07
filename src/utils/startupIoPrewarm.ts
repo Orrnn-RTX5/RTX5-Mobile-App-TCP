@@ -19,6 +19,10 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from './apiLatency';
 import { getSecureItemAsync, isNativeSecureStoragePlatform } from './secureStorage';
 import {
   USER_PREFERENCES_STORAGE_KEY,
@@ -35,6 +39,19 @@ const LOCAL_TCP_BRIDGE_STATUS_URL = 'http://127.0.0.1:18404/api/tcp-client/statu
 const STARTUP_BRIDGE_STATUS_TIMEOUT_MS = 450;
 
 let startupIoPrewarmed = false;
+let activeStartupBridgeProbeController: AbortController | null = null;
+
+/** Aborts the cold-start `/api/tcp-client/status` prewarm fetch if still in flight (`RTX5-MOBILE-6` / `RTX5-MOBILE-4`). */
+export function abortStartupIoPrewarmFetch(): void {
+  const controller = activeStartupBridgeProbeController;
+  activeStartupBridgeProbeController = null;
+  if (!controller) return;
+  try {
+    controller.abort();
+  } catch {
+    // Ignore abort listener errors during lifecycle teardown.
+  }
+}
 
 /**
  * Starts read-only startup AsyncStorage, SecureStore, and local TCP bridge
@@ -62,10 +79,16 @@ export function prewarmStartupIo(): void {
   }
 
   // 4. Probe local loopback Go bridge `/api/tcp-client/status` (~2ms, zero internet I/O).
-  if (typeof globalThis.fetch === 'function' && !isPrewarmedTcpBridgeStatusInvalidated()) {
+  if (
+    typeof globalThis.fetch === 'function' &&
+    !isPrewarmedTcpBridgeStatusInvalidated() &&
+    !isTimedFetchBackgroundSuspended() &&
+    !isTimedFetchOtaReloadQuiesced()
+  ) {
     setPrewarmedTcpBridgeStatusPromise(
       (async (): Promise<PrewarmedTcpBridgeStatus | null> => {
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        activeStartupBridgeProbeController = controller;
         const timer = controller
           ? setTimeout(() => controller.abort(), STARTUP_BRIDGE_STATUS_TIMEOUT_MS)
           : null;
@@ -98,6 +121,9 @@ export function prewarmStartupIo(): void {
         } catch {
           return null;
         } finally {
+          if (activeStartupBridgeProbeController === controller) {
+            activeStartupBridgeProbeController = null;
+          }
           if (timer !== null) {
             clearTimeout(timer);
           }

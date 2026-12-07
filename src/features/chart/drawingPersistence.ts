@@ -1115,7 +1115,9 @@ function sanitizePersistedChartDrawing(
 
     // Name, hidden flag and the cleaned points.
     label,
-    hidden: Boolean(candidate.hidden),
+    hidden: typeof candidate.hidden === 'boolean'
+      ? candidate.hidden
+      : (candidate as { visible?: unknown }).visible === false,
     points,
 
     // Text, style and the "Text Level" options.

@@ -234,6 +234,11 @@ export const CH_HTML = `
         transform-origin: top left !important;
         transform: scaleY(0.55) !important;
       }
+      .rtx5-anchored-trade-line[data-rtx5-open-position="true"][data-rtx5-line-style="dashed"] {
+        height: 1.5px !important;
+        background-size: 10px 1.5px !important;
+        transform: none !important;
+      }
       .rtx5-anchored-trade-line[data-rtx5-line-style="dotted"] {
         border-top-width: 0px !important;
         border-top-color: transparent !important;
@@ -249,6 +254,14 @@ export const CH_HTML = `
       .rtx5-overlay-trade-label {
         -webkit-font-smoothing: antialiased;
         text-rendering: optimizeSpeed;
+      }
+      .rtx5-overlay-trade-label[data-rtx5-open-label="true"] > span {
+        text-shadow:
+          1px 0 0 var(--rtx5-open-label-halo, #FFFFFF),
+          -1px 0 0 var(--rtx5-open-label-halo, #FFFFFF),
+          0 1px 0 var(--rtx5-open-label-halo, #FFFFFF),
+          0 -1px 0 var(--rtx5-open-label-halo, #FFFFFF),
+          0 0 2px var(--rtx5-open-label-halo, #FFFFFF);
       }
       .rtx5-position-price-scale-box {
         -webkit-font-smoothing: antialiased;
@@ -593,7 +606,7 @@ export const CH_HTML = `
       var OVERLAY_LABEL_LINE_GAP = 2;
       var OVERLAY_POSITION_BOX_HEIGHT = 18;
       var OVERLAY_ANCHORED_LABEL_LEFT = 6;
-      var OVERLAY_ANCHORED_LABEL_LANE_WIDTH = 190;
+      var OVERLAY_ANCHORED_LABEL_LANE_WIDTH = 260;
       var OVERLAY_ANCHORED_LABEL_RIGHT_PADDING = 16;
       var OVERLAY_OPEN_POSITION_LABEL_MAX_LEFT = 6;
       var OVERLAY_OPEN_POSITION_LABEL_LEFT_RATIO = 0;
@@ -5159,6 +5172,11 @@ export const CH_HTML = `
             window.ReactNativeWebView.postMessage(JSON.stringify(replayTapPayload));
             return;
           }
+          var visibleDrawingCount =
+            window._drawingManager &&
+            typeof window._drawingManager._getVisibleDrawingCount === 'function'
+              ? window._drawingManager._getVisibleDrawingCount()
+              : 0;
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'CHART_TAP',
             dataContextSig: lastInitDataContextSig || '',
@@ -5166,6 +5184,7 @@ export const CH_HTML = `
             y: y,
             time: typeof timeSec === 'number' && isFinite(timeSec) ? Math.floor(timeSec) : null,
             price: typeof price === 'number' && isFinite(price) ? price : null,
+            visibleDrawingCount: visibleDrawingCount,
           }));
         } catch (_e) {}
       }
@@ -13867,6 +13886,26 @@ export const CH_HTML = `
             var record = anchoredLabelRecords[labelIndex];
             var labelTop = anchoredLabelTops[labelIndex];
             var overlapState = record.isOpenPosition ? repositionOverlap[labelIndex] : null;
+            var hiddenByHeader = false;
+            if (record.isOpenPosition && record.paneVisible && (!overlapState || overlapState.occludedLabel !== true) && typeof resolveOpenPositionHeaderSafeLabel === 'function') {
+              var nextVisibleOpenTop = null;
+              for (var nextIdx = labelIndex + 1; nextIdx < anchoredLabelRecords.length; nextIdx++) {
+                var nextRec = anchoredLabelRecords[nextIdx];
+                if (!nextRec || !nextRec.isOpenPosition || !nextRec.paneVisible) continue;
+                var nextOv = repositionOverlap[nextIdx];
+                if (nextOv && nextOv.occludedLabel === true) continue;
+                nextVisibleOpenTop = anchoredLabelTops[nextIdx];
+                break;
+              }
+              var headerSafeReposition = resolveOpenPositionHeaderSafeLabel(
+                labelTop,
+                record.y,
+                record.labelMinTop,
+                nextVisibleOpenTop
+              );
+              labelTop = headerSafeReposition.top;
+              hiddenByHeader = headerSafeReposition.hiddenByHeader === true;
+            }
             if (record.node) {
               var nextLabelTopStr = labelTop + 'px';
               if (record.node._rtx5LastTop !== nextLabelTopStr) {
@@ -13923,7 +13962,7 @@ export const CH_HTML = `
                 }
                 applyOpenPositionLabelBadgeChrome(record.node, effectiveRepositionColor);
                 var nextNodeVis =
-                  record.paneVisible && (!overlapState || overlapState.occludedLabel !== true)
+                  record.paneVisible && !hiddenByHeader && (!overlapState || overlapState.occludedLabel !== true)
                     ? 'visible'
                     : 'hidden';
                 if (record.node._rtx5LastVis !== nextNodeVis) {
@@ -13944,12 +13983,13 @@ export const CH_HTML = `
                   record.lineNode._rtx5LastTop = rowYStr;
                   record.lineNode.style.top = rowY + 'px';
                 }
-                if (record.lineNode._rtx5LastLineColor !== rowOutcomeColor) {
+                if (typeof applyOpenPositionLineStroke === 'function') {
+                  applyOpenPositionLineStroke(record.lineNode, rowOutcomeColor);
+                } else if (record.lineNode._rtx5LastLineColor !== rowOutcomeColor) {
                   record.lineNode._rtx5LastLineColor = rowOutcomeColor;
-                  var rowStrokeColor = rowOutcomeColor;
                   record.lineNode.style.borderTop = '1px dashed ' + rowOutcomeColor;
                   record.lineNode.style.backgroundImage =
-                    'repeating-linear-gradient(to right, ' + rowStrokeColor + ' 0px, ' + rowStrokeColor + ' 4px, transparent 4px, transparent 8px)';
+                    'repeating-linear-gradient(to right, ' + rowOutcomeColor + ' 0px, ' + rowOutcomeColor + ' 6px, transparent 6px, transparent 10px)';
                 }
                 var nextLineVis =
                   record.paneVisible && (!overlapState || overlapState.occludedLine !== true)
@@ -13962,7 +14002,7 @@ export const CH_HTML = `
                 var nextLineOpacity =
                   overlapState && typeof overlapState.lineOpacity === 'string'
                     ? overlapState.lineOpacity
-                    : '0.9';
+                    : '1';
                 if (record.lineNode._rtx5LastOpacity !== nextLineOpacity) {
                   record.lineNode._rtx5LastOpacity = nextLineOpacity;
                   record.lineNode.style.opacity = nextLineOpacity;
@@ -13980,11 +14020,11 @@ export const CH_HTML = `
                   record.boxNode.style.color = rowOutcomeColor;
                   record.boxNode.style.border = '1px solid ' + rowOutcomeColor;
                 }
-                var boxOccluded = false;
-                if (record.paneVisible) {
+                var boxOccluded = Boolean(overlapState && overlapState.occludedLine === true);
+                if (record.paneVisible && !boxOccluded) {
                   if (
                     lastVisibleRepositionBoxTop !== null &&
-                    Math.abs(boxTop - lastVisibleRepositionBoxTop) < OVERLAY_POSITION_BOX_HEIGHT
+                    Math.abs(boxTop - lastVisibleRepositionBoxTop) < OVERLAY_POSITION_BOX_HEIGHT + 2
                   ) {
                     boxOccluded = true;
                   } else {
@@ -14900,6 +14940,9 @@ export const CH_HTML = `
       function parseOverlayHexOrRgb(color) {
         if (typeof color !== 'string') return null;
         var trimmed = color.trim();
+        var lower = trimmed.toLowerCase();
+        if (lower === 'black') return [0, 0, 0];
+        if (lower === 'white') return [255, 255, 255];
         var hex = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
         if (hex) {
           var raw = hex[1];
@@ -14938,17 +14981,46 @@ export const CH_HTML = `
 
       function applyOpenPositionLabelBadgeChrome(label, outcomeColor) {
         if (!label || !label.style) return;
+        if (label.style.width !== 'auto') {
+          label.style.width = 'auto';
+        }
+        var haloColor =
+          (typeof lastChartBackgroundColor === 'string' && lastChartBackgroundColor.trim())
+            ? lastChartBackgroundColor.trim()
+            : (isChartCanvasDarkTheme() ? '#121212' : '#FFFFFF');
+        if (label._rtx5OpenLabelHalo !== haloColor) {
+          label._rtx5OpenLabelHalo = haloColor;
+          if (typeof label.style.setProperty === 'function') {
+            label.style.setProperty('--rtx5-open-label-halo', haloColor);
+          }
+        }
         if (label._rtx5OpenBadgeChromeApplied) return;
         label._rtx5OpenBadgeChromeApplied = true;
+        if (typeof label.setAttribute === 'function') {
+          label.setAttribute('data-rtx5-open-label', 'true');
+        }
         label.style.display = 'inline-flex';
         label.style.width = 'auto';
         label.style.alignItems = 'center';
+        label.style.height = OVERLAY_LABEL_LINE_HEIGHT + 'px';
+        label.style.lineHeight = OVERLAY_LABEL_LINE_HEIGHT + 'px';
+        label.style.marginTop = '0';
         label.style.backgroundColor = 'transparent';
         label.style.border = 'none';
         label.style.borderLeft = 'none';
         label.style.borderRadius = '0';
         label.style.padding = '0';
         label.style.boxSizing = 'content-box';
+      }
+
+      function applyOpenPositionLineStroke(lineNode, strokeColor) {
+        if (!lineNode || !lineNode.style || !strokeColor) return;
+        if (lineNode._rtx5LastLineColor === strokeColor) return;
+        lineNode._rtx5LastLineColor = strokeColor;
+        lineNode.style.borderTop = '1px dashed ' + strokeColor;
+        lineNode.style.backgroundImage =
+          'repeating-linear-gradient(to right, ' + strokeColor + ' 0px, ' + strokeColor + ' 6px, transparent 6px, transparent 10px)';
+        lineNode.style.boxShadow = 'none';
       }
 
       function resolveAnchoredOverlayLabelLane(layer, leftBiased) {
@@ -15097,7 +15169,35 @@ export const CH_HTML = `
         return Math.round(labelTop + OVERLAY_LABEL_LINE_HEIGHT + OVERLAY_LABEL_LINE_GAP);
       }
 
-      var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX = OVERLAY_LABEL_LINE_HEIGHT + 2;
+      var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX = OVERLAY_LABEL_LINE_HEIGHT + 8;
+
+      // Keeps an open-position text label from colliding with the top ticker / OHLC header
+      // without ever shifting the actual horizontal dashed trade line off its entry price.
+      // When the dashed line itself sits below the header, flips the label cleanly below the
+      // line (unless the next visible open-position label sits right underneath); otherwise
+      // hides only the text label until scrolled clear of the header.
+      function resolveOpenPositionHeaderSafeLabel(labelTop, rowY, labelMinTop, nextVisibleLabelTop) {
+        if (
+          typeof labelMinTop !== 'number' ||
+          !isFinite(labelMinTop) ||
+          labelMinTop <= 0 ||
+          labelTop >= labelMinTop
+        ) {
+          return { top: labelTop, hiddenByHeader: false };
+        }
+        var lineGap = typeof OVERLAY_LABEL_LINE_GAP === 'number' && isFinite(OVERLAY_LABEL_LINE_GAP)
+          ? OVERLAY_LABEL_LINE_GAP
+          : 2;
+        var belowTop = Math.round(rowY + lineGap + 1);
+        var clearOfNext =
+          typeof nextVisibleLabelTop !== 'number' ||
+          !isFinite(nextVisibleLabelTop) ||
+          belowTop + OVERLAY_LABEL_LINE_HEIGHT + 2 <= nextVisibleLabelTop;
+        if (belowTop >= labelMinTop && clearOfNext) {
+          return { top: belowTop, hiddenByHeader: false };
+        }
+        return { top: labelTop, hiddenByHeader: true };
+      }
 
       function parseOverlayOpenPositionSideAndLot(sideText, explicitSide, explicitVolume) {
         var text = String(sideText || '').trim();
@@ -15381,7 +15481,7 @@ export const CH_HTML = `
         var lastVisibleTop = null;
         for (var j = 0; j < sortedVisible.length; j++) {
           var candidate = sortedVisible[j];
-          if (lastVisibleTop !== null && Math.abs(candidate.top - lastVisibleTop) < OVERLAY_POSITION_BOX_HEIGHT) {
+          if (lastVisibleTop !== null && Math.abs(candidate.top - lastVisibleTop) < OVERLAY_POSITION_BOX_HEIGHT + 2) {
             candidate.occludedByOverlap = true;
           } else {
             candidate.occludedByOverlap = false;
@@ -15440,29 +15540,44 @@ export const CH_HTML = `
           )
             ? 'dashed'
             : resolveOverlayDomLineBorderStyle(item.lineStyle);
+        var isOpenLine = isOpenPositionOverlayLine(item);
         line.setAttribute('data-rtx5-line-style', borderStyle);
+        line.setAttribute('data-rtx5-open-position', isOpenLine ? 'true' : 'false');
         line.style.transformOrigin = 'top left';
-        // Scale down both dashed (buy/sell/pending entry/SL/TP) and solid trade
-        // lines vertically so they render as a crisp, thinner stroke on high-DPI screens.
-        line.style.transform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
-        var effectiveLineWidth = 1;
-        line.style.borderTop =
-          effectiveLineWidth + 'px ' +
-          borderStyle + ' ' +
-          lineColor;
-        var dashedStrokeColor = lineColor;
-        line.style.backgroundImage = borderStyle === 'dashed'
-          ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 4px, transparent 4px, transparent 8px)'
-          : (borderStyle === 'dotted'
-            ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
-            : 'none');
-        line._rtx5LastLineColor = lineColor;
+        if (isOpenLine && borderStyle === 'dashed') {
+          line.style.transform = 'none';
+          if (typeof applyOpenPositionLineStroke === 'function') {
+            applyOpenPositionLineStroke(line, lineColor);
+          } else {
+            line._rtx5LastLineColor = lineColor;
+            line.style.borderTop = '1px dashed ' + lineColor;
+            line.style.backgroundImage =
+              'repeating-linear-gradient(to right, ' + lineColor + ' 0px, ' + lineColor + ' 6px, transparent 6px, transparent 10px)';
+          }
+        } else {
+          // Scale down both dashed (SL/TP) and solid trade
+          // lines vertically so they render as a crisp, thinner stroke on high-DPI screens.
+          line.style.transform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
+          var effectiveLineWidth = 1;
+          line.style.borderTop =
+            effectiveLineWidth + 'px ' +
+            borderStyle + ' ' +
+            lineColor;
+          var dashedStrokeColor = lineColor;
+          line.style.backgroundImage = borderStyle === 'dashed'
+            ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 4px, transparent 4px, transparent 8px)'
+            : (borderStyle === 'dotted'
+              ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
+              : 'none');
+          line.style.boxShadow = 'none';
+          line._rtx5LastLineColor = lineColor;
+        }
         line.style.opacity = typeof item._overlapLineOpacity === 'string'
           ? item._overlapLineOpacity
-          : (isOpenPositionOverlayLine(item) ? '0.9' : '1');
+          : '1';
         line._rtx5LastOpacity = line.style.opacity;
         line.style.pointerEvents = 'none';
-        line.style.zIndex = '7';
+        line.style.zIndex = isOpenLine ? '8' : '7';
       }
 
       function clearMarketPriceScaleExtensions(layer) {
@@ -15904,6 +16019,7 @@ export const CH_HTML = `
           var openPositionLabelLane = resolveAnchoredOverlayLabelLane(layer, true);
           var openPositionRowYById = Object.create(null);
           var openPositionClusterColorById = Object.create(null);
+          var openPositionOccludedLineById = Object.create(null);
           for (var anchoredRowIndex = 0; anchoredRowIndex < anchoredLabels.length; anchoredRowIndex++) {
             var anchoredRowItem = anchoredLabels[anchoredRowIndex];
             if (isOpenPositionOverlayLine(anchoredRowItem)) {
@@ -15914,6 +16030,9 @@ export const CH_HTML = `
               if (rowOverlap) {
                 anchoredRowItem._overlapPresentation = rowOverlap;
                 anchoredRowItem._overlapLineOccluded = rowOverlap.occludedLine === true;
+                if (rowOverlap.occludedLine === true) {
+                  openPositionOccludedLineById[anchoredRowItem.id] = true;
+                }
                 anchoredRowItem._overlapLineOpacity = rowOverlap.lineOpacity || '1';
                 if (rowOverlap.isCluster && rowOverlap.clusterColor) {
                   anchoredRowItem.color = rowOverlap.clusterColor;
@@ -15985,11 +16104,11 @@ export const CH_HTML = `
               // while the live P/L value uses blue (profit >= 0) / red (loss < 0).
               sideSpan.textContent = item.labelSideText;
               sideSpan.style.color = item.labelSideColor || item.color;
-              sideSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
+              sideSpan.style.fontWeight = isOpenPositionTradeLabel ? '700' : '500';
               separatorSpan.textContent = isPendingEntryLabel ? ' ' : ', ';
               separatorSpan.style.color = sideSpan.style.color;
-              separatorSpan.style.fontWeight = '500';
-              separatorSpan.style.opacity = isOpenPositionTradeLabel ? '0.72' : '1';
+              separatorSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
+              separatorSpan.style.opacity = isOpenPositionTradeLabel ? '0.88' : '1';
               valueSpan.textContent = item.labelValueText;
               valueSpan.style.color = item.labelValueColor || item.color;
               if (overlapMeta && overlapMeta.isCluster) {
@@ -16011,7 +16130,7 @@ export const CH_HTML = `
               label._rtx5LastValText = valueSpan.textContent;
               label._rtx5LastColor = sideSpan.style.color;
               label._rtx5LastValColor = valueSpan.style.color;
-              valueSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
+              valueSpan.style.fontWeight = isOpenPositionTradeLabel ? '700' : '500';
               valueSpan.style.marginLeft = isOpenPositionTradeLabel ? '2px' : '0';
               // Keep the text transparent without a dark/black background box.
               sideSpan.style.backgroundColor = separatorSpan.style.backgroundColor = 'transparent';
@@ -16078,8 +16197,10 @@ export const CH_HTML = `
             label.style.border = 'none';
             label.style.borderRadius = '0';
             label.style.padding = '0';
+            label.style.marginTop = '0';
             label._rtx5LastTop = top + 'px';
             label._rtx5OpenBadgeChromeApplied = false;
+            label._rtx5OpenBadgeChromeKey = '';
             if (isOpenPositionTradeLabel && hasSplitTradeLabel) {
               var badgeAccentColor =
                 (item._overlapPresentation && item._overlapPresentation.isCluster && item._overlapPresentation.clusterColor)
@@ -16159,7 +16280,8 @@ export const CH_HTML = `
               // instead of deleting them; nodes stay keyed and reappear cleanly
               // as soon as the user scrolls or zooms the price scale apart.
               var isOccludedByCluster = !!(item._overlapPresentation && item._overlapPresentation.occludedLabel === true);
-              label.style.visibility = item.paneVisible === false || isOccludedByCluster ? 'hidden' : 'visible';
+              var isHiddenByHeader = item._hiddenByHeader === true;
+              label.style.visibility = item.paneVisible === false || isOccludedByCluster || isHiddenByHeader ? 'hidden' : 'visible';
               label._rtx5LastVis = label.style.visibility;
             }
           };
@@ -16183,6 +16305,30 @@ export const CH_HTML = `
                 ? openPositionRowYById[anchoredItem.id]
                 : anchoredItem.y
             );
+            anchoredItem._hiddenByHeader = false;
+            if (
+              isOpenPositionOverlayLine(anchoredItem) &&
+              anchoredItem.paneVisible !== false &&
+              !(anchoredItem._overlapPresentation && anchoredItem._overlapPresentation.occludedLabel === true) &&
+              typeof resolveOpenPositionHeaderSafeLabel === 'function'
+            ) {
+              var nextVisibleRenderTop = null;
+              for (var nextRenderIdx = anchoredIndex + 1; nextRenderIdx < anchoredLabels.length; nextRenderIdx++) {
+                var nextRenderItem = anchoredLabels[nextRenderIdx];
+                if (!nextRenderItem || !isOpenPositionOverlayLine(nextRenderItem) || nextRenderItem.paneVisible === false) continue;
+                if (nextRenderItem._overlapPresentation && nextRenderItem._overlapPresentation.occludedLabel === true) continue;
+                nextVisibleRenderTop = anchoredTops[nextRenderIdx];
+                break;
+              }
+              var headerSafeRender = resolveOpenPositionHeaderSafeLabel(
+                anchoredTop,
+                anchoredItem.y,
+                anchoredItem.labelMinTop,
+                nextVisibleRenderTop
+              );
+              anchoredTop = headerSafeRender.top;
+              anchoredItem._hiddenByHeader = headerSafeRender.hiddenByHeader === true;
+            }
             renderLabel(anchoredItem, anchoredTop, 'label:anchored:' + (anchoredItem.id || anchoredIndex));
           }
 
@@ -16231,7 +16377,10 @@ export const CH_HTML = `
               dragKey: isTradeStopDragKey(pln.dragKey) ? pln.dragKey : undefined,
             };
             if (isOpenPositionBox) {
-              positionBox.paneVisible = isTradeOverlayYInsidePane(ry, tradeOverlayPaneBounds);
+              positionBox.occludedByOverlap = Boolean(openPositionOccludedLineById[pln.id]);
+              positionBox.paneVisible =
+                isTradeOverlayYInsidePane(ry, tradeOverlayPaneBounds) &&
+                !positionBox.occludedByOverlap;
               openPositionBoxes.push(positionBox);
             } else {
               positionBoxes.push(positionBox);
@@ -16607,12 +16756,16 @@ export const CH_HTML = `
           var applyTradeLineAndBoxColor = function(lineId, outcomeColor) {
             if (!outcomeColor || !lineId) return;
             var lineNode = _overlayDomNodesByKey['line:' + lineId];
-            if (lineNode && lineNode.style && lineNode._rtx5LastLineColor !== outcomeColor) {
-              lineNode._rtx5LastLineColor = outcomeColor;
-              var strokeColor = outcomeColor;
-              lineNode.style.borderTop = '1px dashed ' + outcomeColor;
-              lineNode.style.backgroundImage =
-                'repeating-linear-gradient(to right, ' + strokeColor + ' 0px, ' + strokeColor + ' 4px, transparent 4px, transparent 8px)';
+            if (lineNode && lineNode.style) {
+              if (typeof applyOpenPositionLineStroke === 'function') {
+                applyOpenPositionLineStroke(lineNode, outcomeColor);
+              } else if (lineNode._rtx5LastLineColor !== outcomeColor) {
+                lineNode._rtx5LastLineColor = outcomeColor;
+                var strokeColor = outcomeColor;
+                lineNode.style.borderTop = '1px dashed ' + outcomeColor;
+                lineNode.style.backgroundImage =
+                  'repeating-linear-gradient(to right, ' + strokeColor + ' 0px, ' + strokeColor + ' 6px, transparent 6px, transparent 10px)';
+              }
             }
             var boxNode = _overlayDomNodesByKey['box:' + lineId];
             if (boxNode && boxNode.style && boxNode._rtx5LastBoxColor !== outcomeColor) {

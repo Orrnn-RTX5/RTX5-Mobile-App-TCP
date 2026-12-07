@@ -38,6 +38,40 @@ export const IOS_RADIAL_CENTER_DEADZONE_RADIUS = 30;
 export const IOS_RADIAL_SCRUB_DEADZONE_RADIUS = 20;
 
 export const IOS_RADIAL_NATIVE_GLASS_SETTLE_MS = 175;
+export const IOS_RADIAL_ENTRANCE_TRANSFORM_SETTLE_MS = 165;
+export const IOS_RADIAL_DOUBLE_TAP_DISMISS_WINDOW_MS = 450;
+export const IOS_RADIAL_DOUBLE_TAP_DISMISS_RADIUS_PX = 28;
+
+/**
+ * Returns true when an iOS touch on the radial dial lands back on the exact
+ * chart spot that opened the menu within the double-tap window (e.g. after the
+ * ring was clamped inward near a screen edge so a ring slot shifted underneath
+ * the user's finger). Treating it as a dismiss prevents accidental action launches.
+ */
+export function isIosRadialOpeningDoubleTap(params: Readonly<{
+  dx: number;
+  dy: number;
+  anchorOffsetX: number;
+  anchorOffsetY: number;
+  elapsedMs: number;
+}>): boolean {
+  if (
+    !Number.isFinite(params.dx) ||
+    !Number.isFinite(params.dy) ||
+    !Number.isFinite(params.anchorOffsetX) ||
+    !Number.isFinite(params.anchorOffsetY) ||
+    !Number.isFinite(params.elapsedMs)
+  ) {
+    return false;
+  }
+  if (params.elapsedMs < 0 || params.elapsedMs > IOS_RADIAL_DOUBLE_TAP_DISMISS_WINDOW_MS) {
+    return false;
+  }
+  return (
+    Math.hypot(params.dx - params.anchorOffsetX, params.dy - params.anchorOffsetY)
+    <= IOS_RADIAL_DOUBLE_TAP_DISMISS_RADIUS_PX
+  );
+}
 
 export type IosRadialGlassBlurTint = 'systemThinMaterialDark' | 'systemThinMaterialLight';
 

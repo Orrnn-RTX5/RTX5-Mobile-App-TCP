@@ -281,6 +281,23 @@ function ChartTradeVolumeSection({
     }
   }, [sheet.tradeVolume]);
 
+  // Keep latestVolRef aligned with a valid actively typed Trade Sheet draft so tapping or holding
+  // +/- steps from the typed lot rather than an older committed value (without rolling back during
+  // fast auto-repeat intervals).
+  React.useEffect(() => {
+    if (
+      holdIntervalRef.current ||
+      !sheet.chartTradeVolumeInputFocused ||
+      typeof sheet.chartTradeVolumeDraft !== 'string'
+    ) {
+      return;
+    }
+    const parsedDraft = Number(sheet.chartTradeVolumeDraft.trim());
+    if (Number.isFinite(parsedDraft) && parsedDraft > 0) {
+      latestVolRef.current = parsedDraft;
+    }
+  }, [sheet.chartTradeVolumeDraft, sheet.chartTradeVolumeInputFocused]);
+
   // useCallback = keeps the same function between redraws so children do not redraw for nothing.
   // Stops the repeat stepping when the user lifts the finger.
   const stopVolumeHold = React.useCallback(() => {

@@ -41,6 +41,7 @@ func Rtx5EnsureMobileBridgeActive(cDataDir *C.char) C.int {
 
 //export Rtx5SuspendMobileBridge
 func Rtx5SuspendMobileBridge() {
+	signal.Ignore(syscall.SIGPIPE)
 	suspendMobileBridge()
 }
 

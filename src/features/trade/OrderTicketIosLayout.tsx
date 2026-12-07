@@ -427,8 +427,9 @@ export type OrderTicketIosLayoutProps = Readonly<{
   // Volume (lot size).
   volumeInput: string;
   volumePlaceholder: string;
+  onVolumeInputFocus?: () => void;
   onVolumeInputChange: (text: string) => void;
-  onVolumeInputCommit: () => void;
+  onVolumeInputCommit: (event?: { nativeEvent?: unknown }) => void;
   onVolumeDelta: (delta: number) => void;
 
   // Stop Loss and Take Profit. A price of 0 means "not set".
@@ -744,6 +745,7 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
               style={[styles.volumeInput, { color: colors.text }]}
               accessibilityLabel={t('Volume')}
               value={props.volumeInput}
+              onFocus={props.onVolumeInputFocus}
               onChangeText={props.onVolumeInputChange}
               onBlur={props.onVolumeInputCommit}
               onSubmitEditing={props.onVolumeInputCommit}

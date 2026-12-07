@@ -50,6 +50,7 @@ import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
 
 // The real chart code, used to check the lines drawn for orders and positions.
 import { buildChartOverlayPayload, CHART_LINE_STYLE } from '../../features/chart/chartOverlays';
+import { resolveOpenPositionTradeColors } from '../../features/chart/chartOverlays/livePnlColors';
 import { pendingOrdersToChartOrders } from '../../features/trade/pendingOrderPresentation';
 import type { PositionItem } from '../../domain/tradingModels';
 
@@ -274,7 +275,16 @@ for (const type of ['buy_limit','sell_limit','buy_stop','sell_stop','buy_stop_li
     assert.deepEqual(executed, normalMarket, 'filled orders use exactly the regular market-position style and controls');
     assert.equal(executed.price, fillPrice, 'use the broker fill price and position ID, not the pending price or ticket');
     assert.equal(executed.lineStyle, CHART_LINE_STYLE.Dashed);
-    assert.equal(executed.labelSideColor, side === 'buy' ? '#5CA8FF' : '#FF5A5F');
+    const expectedTradeColors = resolveOpenPositionTradeColors(
+      colors.background,
+      colors.tradeOpen,
+      base.sellColor,
+      { up: colors.candlesUptrend, down: colors.candlesDowntrend },
+    );
+    assert.equal(
+      executed.labelSideColor,
+      side === 'buy' ? expectedTradeColors.profitColor : expectedTradeColors.lossColor,
+    );
     assert.equal(executed.pendingOrderControl, undefined);
 
     // The second pending order still has its own line in its side color.

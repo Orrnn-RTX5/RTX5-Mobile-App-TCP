@@ -328,6 +328,7 @@ func (c *DesktopClient) closeAllLoopbackConns() {
 // and loopback listeners when iOS/Android moves the app to the background so the OS
 // never terminates the suspended app for active sockets, CPU wakeups, or Jetsam RAM.
 func SuspendMobileBridge() {
+	ignoreSigPipe()
 	c := activeMobileClient.Load()
 	if c == nil {
 		return
@@ -424,6 +425,7 @@ func (c *DesktopClient) sleepOrSuspend(d time.Duration) {
 // (127.0.0.1:18404 & 18414), upstream Encrypted Binary TCP mux tunnels, and
 // cached broker directory after iOS/Android background suspension.
 func EnsureMobileBridgeActive() bool {
+	ignoreSigPipe()
 	c := activeMobileClient.Load()
 	if c == nil {
 		return false

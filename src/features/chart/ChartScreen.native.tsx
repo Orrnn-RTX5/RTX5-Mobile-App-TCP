@@ -1063,8 +1063,12 @@ const isDrawingPriceCompatibleWithCandles = (
   drawing: PersistedChartDrawing,
   candles: readonly ChartDrawingPriceCandle[],
 ): boolean => {
-  // No candles yet or no points: nothing to compare, so keep the drawing.
-  if (candles.length === 0 || drawing.points.length === 0) {
+  // Zero-point records cannot render on the chart.
+  if (drawing.points.length === 0) {
+    return false;
+  }
+  // No candles yet: nothing to compare against, so keep the drawing.
+  if (candles.length === 0) {
     return true;
   }
 
@@ -1921,6 +1925,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // State for the volume field inside the trade sheet: focus and the text typed.
   const [chartTradeVolumeInputFocused, setChartTradeVolumeInputFocused] = useState(false);
+  const chartTradeVolumeInputFocusedRef = useRef(false);
   const [chartTradeVolumeDraft, setChartTradeVolumeDraft] = useState(() => formatTradeVolume(tradeVolume, tradeVolumeBounds));
   const chartTradeVolumeDraftRef = useRef(chartTradeVolumeDraft);
 
@@ -2085,30 +2090,42 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   }
 
   // Keep the lot size valid for this symbol and keep both lot text fields in sync with it.
+  const hasLoadedInstrumentVolumeBounds =
+    (typeof tradeVolumeBounds.minVolume === 'number' && Number.isFinite(tradeVolumeBounds.minVolume) && tradeVolumeBounds.minVolume > 0) ||
+    (typeof tradeVolumeBounds.maxVolume === 'number' && Number.isFinite(tradeVolumeBounds.maxVolume) && tradeVolumeBounds.maxVolume > 0) ||
+    (typeof tradeVolumeBounds.stepVolume === 'number' && Number.isFinite(tradeVolumeBounds.stepVolume) && tradeVolumeBounds.stepVolume > 0);
+
   useEffect(() => {
     const normalized = normalizeTradeVolume(tradeVolume, tradeVolumeBounds);
 
-    // The saved lot is outside the limits or not on a step: store the fixed value; this runs
-    // again.
-    if (Math.abs(normalized - tradeVolume) > 0.000001) {
+    // Only rewrite the saved lot against bounds once real symbol specs have loaded so
+    // saved sub-0.01 (e.g. 0.001 crypto) or >100 lots aren't snapped to fallback defaults
+    // before `chartInstrumentMeta` arrives.
+    if (hasLoadedInstrumentVolumeBounds && Math.abs(normalized - tradeVolume) > 0.000001) {
       setTradeVolume(normalized);
       return;
     }
 
-    // Update the footer text, but never while the user is typing or while a wrong value is on
-    // show.
-    if (!footerLotEditorFocused && !footerLotInvalid) {
+    // Update the footer text, but never while the user is typing (including the GPU-translate
+    // open/close glide window before `footerLotEditorFocused` flips) or while a wrong value is shown.
+    const footerLotEditOrCommitPending =
+      footerLotEditorFocused ||
+      footerLotEditorActiveRef.current ||
+      pendingAndroidOpenCommitRef.current ||
+      pendingAndroidCloseDraftRef.current !== null;
+    if (!footerLotEditOrCommitPending && !footerLotInvalid) {
       setFooterLotDraft(formatTradeVolume(normalized, tradeVolumeBounds));
     }
 
     // Update the trade sheet text unless the user is typing there.
-    if (!chartTradeVolumeInputFocused) {
+    if (!chartTradeVolumeInputFocused && !chartTradeVolumeInputFocusedRef.current) {
       setChartTradeVolumeDraftValue(formatTradeVolume(normalized, tradeVolumeBounds));
     }
   }, [
     chartTradeVolumeInputFocused,
     footerLotEditorFocused,
     footerLotInvalid,
+    hasLoadedInstrumentVolumeBounds,
     setChartTradeVolumeDraftValue,
     setFooterLotDraft,
     setTradeVolume,
@@ -2117,9 +2134,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   ]);
 
   // Sets a new lot size: fix it to the symbol's limits, save it, show it in both lot fields, and
-  // clear any "invalid lot" warning.
+  // clear any "invalid lot" warning or stale deferred keyboard-close draft that could overwrite it.
   const updateTradeVolume = useCallback(
     (nextVolume: number | string) => {
+      if (pendingAndroidCloseCommitTimerRef.current !== null) {
+        clearTimeout(pendingAndroidCloseCommitTimerRef.current);
+        pendingAndroidCloseCommitTimerRef.current = null;
+      }
+      pendingAndroidCloseDraftRef.current = null;
       const normalized = normalizeTradeVolume(nextVolume, tradeVolumeBounds);
       setTradeVolume(normalized);
       setFooterLotDraft(formatTradeVolume(normalized, tradeVolumeBounds));
@@ -2168,6 +2190,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     updateTradeVolume(nextDraft);
   }, [resolveFooterLotCommitDraft, setFooterLotDraft, tradeVolumeBounds, updateTradeVolume]);
 
+  const commitLotDraftRef = useRef(commitLotDraft);
+  commitLotDraftRef.current = commitLotDraft;
+
   const clearPendingAndroidFooterLotGlideTimers = useCallback(() => {
     if (pendingAndroidHideCommitTimerRef.current !== null) {
       clearTimeout(pendingAndroidHideCommitTimerRef.current);
@@ -2190,8 +2215,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     pendingAndroidOpenCommitRef.current = false;
     const pendingDraft = pendingAndroidCloseDraftRef.current;
     pendingAndroidCloseDraftRef.current = null;
+    const hadActiveFooterLotEdit =
+      pendingDraft !== null || footerLotEditorActiveRef.current || footerLotEditorFocused;
     resumeAndroidKeyboardGlideLiveWork();
-    commitLotDraft(pendingDraft ?? undefined);
+    if (hadActiveFooterLotEdit) {
+      commitLotDraft(pendingDraft ?? undefined);
+    }
     footerLotEditorActiveRef.current = false;
     footerLotKeyboardSeenOpenRef.current = false;
     if (androidFooterLotKeyboardSync) {
@@ -2205,7 +2234,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     setFooterLotEditorOpening(false);
     Keyboard.dismiss();
     setFooterLotPickerMode((current) => (current === mode ? null : mode));
-  }, [androidFooterLotKeyboardSync, clearPendingAndroidFooterLotGlideTimers, commitLotDraft]);
+  }, [androidFooterLotKeyboardSync, clearPendingAndroidFooterLotGlideTimers, commitLotDraft, footerLotEditorFocused]);
 
   // Closes the lot picker.
   const handleCloseFooterLotPicker = useCallback(() => {
@@ -2284,12 +2313,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     footerLotEditorActiveRef.current = true;
     footerLotKeyboardSeenOpenRef.current = false;
 
+    const latestCommittedVolume = useUserPreferences.getState().tradeVolume;
     const initialDraft =
       pendingCloseDraft !== null
         ? pendingCloseDraft
         : footerLotInvalid
           ? footerLotInvalidDisplay
-          : formatTradeVolume(tradeVolume, tradeVolumeBounds);
+          : formatTradeVolume(latestCommittedVolume, tradeVolumeBounds);
 
     // Android bottom single-chart GPU-translate path:
     // Pause live quote commits, flip UI-thread translate mode + focus synchronously
@@ -3350,6 +3380,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   chartTapMenuAnchorRef.current = chartTapMenuAnchor;
   const deferredChartTapMenuCloseRef = useRef<ChartTapMenuAnchor | null>(null);
   const chartTapMenuOpenedAtRef = useRef<number | null>(null);
+  const chartTapMenuVisibleDrawingCountRef = useRef(0);
   const [chartTapMenuBounds, setChartTapMenuBounds] = useState<ChartTapMenuBounds>({ width: 0, height: 0 });
   const [chartTapMenuViewport, setChartTapMenuViewport] = useState<ChartTapMenuViewport>({ x: 0, y: 0, width: 0, height: 0 });
   const [auxiliaryChartPaneViewport, setAuxiliaryChartPaneViewport] = useState<ChartWindowPaneFrame | null>(null);
@@ -5371,6 +5402,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
     // Normally an empty drawing list from the chart page is ignored, to protect saved drawings.
     // Here an empty list is expected, so allow it once and reset the sync bookkeeping.
+    chartTapMenuVisibleDrawingCountRef.current = 0;
     allowNextEmptyDrawingSyncRef.current = true;
     hasAcceptedNonEmptyWebViewDrawingsRef.current = false;
     lastWebViewDrawingSignatureRef.current = '';
@@ -5475,6 +5507,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   const handleToggleHide = useCallback(() => {
     closeChartTapMenu();
     const next = !chartHideAll;
+    if (next) {
+      chartTapMenuVisibleDrawingCountRef.current = 0;
+    }
     setChartHideAll(next);
     injectChartScript(`setDrawingsHidden(${next});`);
   }, [chartHideAll, closeChartTapMenu, injectChartScript]);
@@ -5778,11 +5813,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // drawing quick-actions shortcut just like the engine's own path does.
   const handleChartTapMenuDismiss = useCallback(() => {
     const openedAt = chartTapMenuOpenedAtRef.current;
+    const openedVisibleDrawingCount = chartTapMenuVisibleDrawingCountRef.current;
+    chartTapMenuVisibleDrawingCountRef.current = 0;
     closeChartTapMenu();
     if (
       !chartWindowSplitModeRef.current
       && hasChartDrawings
       && hasVisibleChartDrawings
+      && openedVisibleDrawingCount > 0
       && !selectedDrawingId
       && openedAt !== null
       && Date.now() - openedAt <= 450
@@ -6307,7 +6345,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       snapTradeSheet(nextSheetMode, true);
       closeChartTapMenu();
       setFooterLotPickerMode(null);
-      if (footerLotEditorFocused) {
+      if (footerLotEditorFocused || footerLotEditorActiveRef.current || pendingAndroidCloseDraftRef.current !== null) {
         finishFooterLotEditor();
       } else {
         setFooterLotEditorOpening(false);
@@ -6364,7 +6402,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     const finalizeActivationWork = () => {
       closeChartTapMenu();
       setFooterLotPickerMode(null);
-      if (footerLotEditorFocused) {
+      if (footerLotEditorFocused || footerLotEditorActiveRef.current || pendingAndroidCloseDraftRef.current !== null) {
         finishFooterLotEditor();
       } else {
         setFooterLotEditorOpening(false);
@@ -7640,11 +7678,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     runImmediateAction('chart.tradeSheet.stepper.volume', () => setChartStepperEditor({ kind: 'volume' }));
   }, [chartTradeVolumeDraft, updateTradeVolume]);
 
-  // The user tapped the lot text box: fill it with the current lot, nicely formatted.
+  // The user tapped the lot text box: fill it with the freshest saved lot, nicely formatted.
   const handleFocusChartTradeVolumeInput = useCallback(() => {
-    setChartTradeVolumeDraftValue(formatTradeVolume(tradeVolume, tradeVolumeBounds));
+    chartTradeVolumeInputFocusedRef.current = true;
+    const latestVolume = useUserPreferences.getState().tradeVolume;
+    setChartTradeVolumeDraftValue(formatTradeVolume(latestVolume, tradeVolumeBounds));
     setChartTradeVolumeInputFocused(true);
-  }, [setChartTradeVolumeDraftValue, tradeVolume, tradeVolumeBounds]);
+  }, [setChartTradeVolumeDraftValue, tradeVolumeBounds]);
 
   // While typing, keep only characters that can form a lot number.
   const handleChartTradeVolumeDraftChange = useCallback((text: string) => {
@@ -7673,17 +7713,27 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
 
   // The lot box lost focus: save it and leave edit mode.
   const handleBlurChartTradeVolumeDraft = useCallback(() => {
-    commitChartTradeVolumeDraft();
+    if (chartTradeVolumeInputFocusedRef.current) {
+      chartTradeVolumeInputFocusedRef.current = false;
+      commitChartTradeVolumeDraft();
+    }
     setChartTradeVolumeInputFocused(false);
   }, [commitChartTradeVolumeDraft]);
 
-  // Editing ended (for example the keyboard closed): save the final text.
+  // Editing ended (for example the keyboard closed): save the final text only while still editing
+  // so a trailing iOS onEndEditing after onBlur/margin-mode switch never reverts the committed lot.
   const handleEndChartTradeVolumeDraft = useCallback((event: TextInputCommitEvent) => {
+    if (!chartTradeVolumeInputFocusedRef.current) {
+      return;
+    }
+    chartTradeVolumeInputFocusedRef.current = false;
     commitChartTradeVolumeDraft(event.nativeEvent.text);
+    setChartTradeVolumeInputFocused(false);
   }, [commitChartTradeVolumeDraft]);
 
   // Keyboard "done" in the lot box: save and leave edit mode.
   const handleSubmitChartTradeVolumeDraft = useCallback((event?: TextInputCommitEvent) => {
+    chartTradeVolumeInputFocusedRef.current = false;
     commitChartTradeVolumeDraft(event?.nativeEvent.text);
     setChartTradeVolumeInputFocused(false);
   }, [commitChartTradeVolumeDraft]);
@@ -8059,10 +8109,14 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
         scheduleKeyboardLayoutAnimation?.(event);
       }
 
+      const hasEditedFooterLotDraft =
+        footerLotEditorActiveRef.current &&
+        footerLotDraftRef.current.trim().length > 0 &&
+        Number(footerLotDraftRef.current) !== useUserPreferences.getState().tradeVolume;
       const shouldFinishAndroidFooterLotOnKeyboardHide =
         (Platform.OS === 'android' || Platform.OS === 'ios') &&
         footerLotEditorActiveRef.current &&
-        footerLotKeyboardSeenOpenRef.current;
+        (footerLotKeyboardSeenOpenRef.current || hasEditedFooterLotDraft);
 
       keyboardFrameRef.current = { height: 0, screenY: null };
 
@@ -8158,6 +8212,11 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       if (pendingAndroidCloseCommitTimerRef.current !== null) {
         clearTimeout(pendingAndroidCloseCommitTimerRef.current);
         pendingAndroidCloseCommitTimerRef.current = null;
+      }
+      if (pendingAndroidCloseDraftRef.current !== null) {
+        const orphanedDraft = pendingAndroidCloseDraftRef.current;
+        pendingAndroidCloseDraftRef.current = null;
+        commitLotDraftRef.current(orphanedDraft);
       }
       if (chartTradeCommentSubmitResetTimerRef.current !== null) {
         clearTimeout(chartTradeCommentSubmitResetTimerRef.current);
@@ -8422,8 +8481,12 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
   // Opening the trade sheet closes the footer lot editor and picker; closing the sheet clears the
   // comment focus state.
   useEffect(() => {
-    // Sheet opened: close the footer lot tools so only one editor is active.
+    // Sheet opened: commit any in-flight footer lot draft before closing the footer lot tools
+    // so switching from the footer lot editor to the trade sheet never drops a typed lot size.
     if (showChartTradeSheet) {
+      if (footerLotEditorActiveRef.current || pendingAndroidCloseDraftRef.current !== null) {
+        finishFooterLotEditorRef.current();
+      }
       footerLotEditorActiveRef.current = false;
       footerLotKeyboardSeenOpenRef.current = false;
       if (androidFooterLotKeyboardSync) {
@@ -8443,12 +8506,18 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartTradeCommentSubmitIntentRef.current = false;
   }, [androidFooterLotKeyboardSync, showChartTradeSheet]);
 
-  // Leaving the Chart tab releases Android GPU footer-lot translate mode so
-  // other screens/tabs keep standard root keyboard avoidance.
+  // Leaving the Chart tab commits any pending footer lot edit before releasing GPU
+  // translate mode (otherwise resetting translateMode=0 skips the keyboard 'closed' callback
+  // and drops the newly typed lot size back to the previous value).
   useEffect(() => {
-    if (!isScreenFocused && androidFooterLotKeyboardSync) {
-      androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
-      androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+    if (!isScreenFocused) {
+      if (footerLotEditorActiveRef.current || pendingAndroidCloseDraftRef.current !== null) {
+        finishFooterLotEditorRef.current();
+      }
+      if (androidFooterLotKeyboardSync) {
+        androidFooterLotKeyboardSync.chartFooterLotEditorActive.value = 0;
+        androidFooterLotKeyboardSync.chartFooterLotTranslateMode.value = 0;
+      }
     }
   }, [androidFooterLotKeyboardSync, isScreenFocused]);
 
@@ -9935,13 +10004,13 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     publishReplayOhlcRef.current?.(
       candle
         ? {
-            time: candle.time,
-            open: candle.open,
-            high: candle.high,
-            low: candle.low,
-            close: candle.close,
-            volume: candle.volume,
-          }
+          time: candle.time,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          close: candle.close,
+          volume: candle.volume,
+        }
         : null,
     );
   }, []);
@@ -9955,6 +10024,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
     chartSymbol,
     chartTimeframe,
     chartVisualType,
+    chartColors: resolvedChartColors,
     liveCandles: candles as unknown as readonly ReplayCandle[],
     liveDrawings: persistedChartDrawingRecords as unknown as readonly ReplayDrawingRecordLike[],
     dataContextSig: chartDataContextSig,
@@ -10828,6 +10898,7 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
             : nextBounds
         ));
 
+        chartTapMenuVisibleDrawingCountRef.current = 0;
         chartTapMenuOpenedAtRef.current = Date.now();
         setChartTapMenuAnchor(nextAnchor);
 
@@ -10874,6 +10945,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       hideChartTimeframePicker();
       if (Platform.OS !== 'ios') {
         closeChartTapMenu();
+      } else {
+        chartTapMenuOpenedAtRef.current = null;
+        chartTapMenuVisibleDrawingCountRef.current = 0;
       }
       hideActionSheet();
       return;
@@ -10892,6 +10966,9 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       if (targetPanes.every((pane) => pane.timeframe === nextTimeframe)) {
         if (Platform.OS !== 'ios') {
           closeChartTapMenu();
+        } else {
+          chartTapMenuOpenedAtRef.current = null;
+          chartTapMenuVisibleDrawingCountRef.current = 0;
         }
         hideActionSheet();
         return;
@@ -10910,7 +10987,10 @@ const ChartScreenInner = React.memo(function ChartScreenInner({
       chartWindows.updateToolbarTargetContext({ timeframe: nextTimeframe });
       const cachedSwitch = pendingChartContextActivationRef.current;
       if (Platform.OS === 'ios') {
-        // Stay visible on iOS until the user taps outside the radial menu.
+        // Stay visible on iOS until the user taps outside the radial menu; clear the
+        // opening timestamp so dismissing after a timeframe tap is never treated as a double-tap.
+        chartTapMenuOpenedAtRef.current = null;
+        chartTapMenuVisibleDrawingCountRef.current = 0;
       } else if (
         tapMenuAnchorAtSelect !== null
         && cachedSwitch !== null
@@ -16137,7 +16217,7 @@ const chartPositionControls = useChartPositionControls({
 // Keep price-anchored position controls clear of the native ticker/OHLC overlay.
 // Use its measured height so larger text and compact panes retain clearance.
 const chartPositionControlMinTop = chartDisplay.showTicker || showChartMetaRow
-  ? Math.ceil(CHART_SYMBOL_HEADER_BASE_TOP + (chartSymbolHeaderHeight || 54 * fontScale) + 8)
+  ? Math.ceil(CHART_SYMBOL_HEADER_BASE_TOP + (chartSymbolHeaderHeight || 64 * fontScale) + 8)
   : 0;
 
 // All horizontal price lines drawn over the chart: open positions, SL/TP (stop loss / take
@@ -16182,7 +16262,7 @@ const overlayPriceLines = useMemo(
     // Open-position lines with controls get the minimum label height, to keep them below the
     // header.
     const headerSafePriceLines = basePayload.priceLines.map((line) => (
-      line.positionControl && line.id.startsWith('open-')
+      line.id.startsWith('open-')
         ? { ...line, labelMinTop: chartPositionControlMinTop }
         : line
     ));
@@ -18983,7 +19063,8 @@ return (
                           const unexpectedEmptyWebViewPayload =
                             nextDrawings.length === 0 &&
                             hasNativeOrAcceptedDrawings &&
-                            !allowNextEmptyDrawingSyncRef.current;
+                            !allowNextEmptyDrawingSyncRef.current &&
+                            msg.allowEmptySync !== true;
 
                           // Ignore it so saved drawings are not wiped by mistake.
                           if (unexpectedEmptyWebViewPayload) {
@@ -19036,6 +19117,14 @@ return (
                           } else {
                             allowNextEmptyDrawingSyncRef.current = false;
                             hasAcceptedNonEmptyWebViewDrawingsRef.current = false;
+                            chartTapMenuVisibleDrawingCountRef.current = 0;
+                          }
+                          if (
+                            typeof msg.visibleDrawingCount === 'number'
+                            && Number.isFinite(msg.visibleDrawingCount)
+                            && msg.visibleDrawingCount <= 0
+                          ) {
+                            chartTapMenuVisibleDrawingCountRef.current = 0;
                           }
 
                           // Save the changed drawings in the stored settings (for split windows,
@@ -19205,9 +19294,12 @@ return (
                             time: typeof msg.time === 'number' && Number.isFinite(msg.time) ? Math.floor(msg.time) : null,
                           };
 
-                          // Remember when the menu opened. Below: if the menu is closed, first
-                          // settle the touch state; then open the menu, or close it if it is
-                          // already open.
+                          // Remember when the menu opened and whether the WebView actually had at
+                          // least one drawing rendered inside the visible chart viewport on tap 1.
+                          chartTapMenuVisibleDrawingCountRef.current =
+                            typeof msg.visibleDrawingCount === 'number' && Number.isFinite(msg.visibleDrawingCount)
+                              ? Math.max(0, Math.floor(msg.visibleDrawingCount))
+                              : 0;
                           chartTapMenuOpenedAtRef.current = Date.now();
 
                           // A valid tap opens the hidden radial here; the next
@@ -19281,6 +19373,7 @@ return (
 
                           // Update the stored chart position on screen first, then open the
                           // menu.
+                          chartTapMenuVisibleDrawingCountRef.current = 0;
                           chartTapMenuOpenedAtRef.current = Date.now();
                           syncChartViewportFrame(() => {
                             setChartTapMenuAnchor(nextAnchor);

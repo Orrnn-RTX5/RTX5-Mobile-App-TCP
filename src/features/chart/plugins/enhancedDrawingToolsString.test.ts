@@ -3875,6 +3875,131 @@ test('Empty-chart double tap stays silent when all drawings are hidden or cleare
   assert.equal(quickRequests().length, 1);
 });
 
+// Double-tap on empty chart space must stay silent when persisted drawings are off-screen
+// (scrolled outside the visible time or price viewport), and explicit deletions/undos must
+// tag DRAWINGS_CHANGED with allowEmptySync: true while setSerializedDrawings([]) does not.
+test('Empty-chart double tap stays silent when drawings are scrolled off-screen and user empties allow sync', () => {
+  const harness = createFakeChartEnvironment({ touch: true });
+  const quickRequests = () =>
+    harness.messages.filter((message) => message.type === 'DRAWING_QUICK_ACTIONS_REQUEST');
+  const drawingChangedMessages = () =>
+    harness.messages.filter((message) => message.type === 'DRAWINGS_CHANGED');
+
+  // Price mapping in fake env: y = (100 - price) * 10, viewport is 360x320 (prices ~68..100 visible).
+  // All four drawings are hydrated (hidden: false) yet sit strictly outside the visible viewport.
+  harness.manager.setSerializedDrawings([
+    {
+      id: 'offscreen-hline',
+      kind: 'horizontalLine',
+      label: 'Offscreen HLine',
+      hidden: false,
+      points: [
+        { time: 5, price: 200 },
+        { time: 15, price: 200 },
+      ],
+    },
+    {
+      id: 'offscreen-trend',
+      kind: 'trendline',
+      label: 'Offscreen Trend',
+      hidden: false,
+      points: [
+        { time: -50, price: 90 },
+        { time: -40, price: 88 },
+      ],
+    },
+    {
+      id: 'offscreen-hray-right',
+      kind: 'horizontalRay',
+      label: 'Offscreen HRay',
+      hidden: false,
+      points: [
+        { time: 90, price: 90 },
+        { time: 100, price: 90 },
+      ],
+    },
+    {
+      id: 'offscreen-ext-line',
+      kind: 'extendedLine',
+      label: 'Offscreen Extended Line',
+      hidden: false,
+      points: [
+        { time: 5, price: 200 },
+        { time: 15, price: 200 },
+      ],
+    },
+  ]);
+
+  assert.equal(harness.latestDrawings().length, 4);
+  assert.equal(harness.manager._getVisibleDrawingCount(), 0);
+  harness.touchStart(200, 200);
+  harness.touchEnd(200, 200);
+  harness.touchStart(200, 200);
+  harness.touchEnd(200, 200);
+  assert.equal(quickRequests().length, 0);
+
+  // An extended line whose anchors are off-screen to the left but passes through the viewport counts as visible.
+  harness.manager.setSerializedDrawings([
+    {
+      id: 'crossing-ext-line',
+      kind: 'extendedLine',
+      label: 'Crossing Extended Line',
+      hidden: false,
+      points: [
+        { time: -50, price: 90 },
+        { time: -40, price: 90 },
+      ],
+    },
+  ]);
+  assert.equal(harness.manager._getVisibleDrawingCount(), 1);
+
+  // setSerializedDrawings([]) must NOT set allowEmptySync: true (preserves accidental-wipe protection).
+  harness.manager.setSerializedDrawings([]);
+  assert.equal((drawingChangedMessages().at(-1) as any)?.allowEmptySync, false);
+
+  // An on-screen drawing makes undo/delete emit allowEmptySync: true and keeps double-tap silent after removal.
+  harness.manager.setActiveTool('horizontalLine');
+  harness.touchStart(35, 90);
+  harness.touchEnd(35, 90);
+  harness.manager.setActiveTool('none');
+  assert.equal(harness.manager._getVisibleDrawingCount(), 1);
+
+  harness.manager.undoDrawingAction();
+  assert.equal((drawingChangedMessages().at(-1) as any)?.allowEmptySync, true);
+  assert.equal((drawingChangedMessages().at(-1) as any)?.visibleDrawingCount, 0);
+  assert.equal(harness.manager._getVisibleDrawingCount(), 0);
+
+  harness.touchStart(200, 200);
+  harness.touchEnd(200, 200);
+  harness.touchStart(200, 200);
+  harness.touchEnd(200, 200);
+  assert.equal(quickRequests().length, 0);
+
+  // Deleting the selected drawing directly also emits allowEmptySync: true (e.g. hardware keyboard Delete).
+  harness.manager.setActiveTool('horizontalLine');
+  harness.touchStart(35, 90);
+  harness.touchEnd(35, 90);
+  harness.manager.setActiveTool('none');
+  harness.manager.removeSelectedDrawing();
+  assert.equal((drawingChangedMessages().at(-1) as any)?.allowEmptySync, true);
+  assert.equal(harness.manager._getVisibleDrawingCount(), 0);
+
+  // Legacy { visible: false } payload sanitizes to hidden: true on native.
+  const sanitizedLegacy = sanitizePersistedChartDrawings([
+    {
+      id: 'legacy-hidden',
+      kind: 'horizontalLine',
+      visible: false,
+      points: [
+        { time: 5, price: 90 },
+        { time: 15, price: 90 },
+      ],
+    },
+  ]);
+  assert.equal(sanitizedLegacy.length, 1);
+  assert.equal(sanitizedLegacy[0].hidden, true);
+});
+
 // On a phone, the manager adds exactly one listener of each kind (click, move and the four touch
 // events). Switching tools many times keeps exactly one of each, and removing the manager removes
 // them all.

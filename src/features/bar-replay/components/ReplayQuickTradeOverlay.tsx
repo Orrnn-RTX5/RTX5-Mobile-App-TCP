@@ -150,9 +150,25 @@ export const ReplayQuickTradeOverlay: React.FC<ReplayQuickTradeOverlayProps> = R
     };
   }, [panelId, digits]);
 
+  const prevSymbolRef = React.useRef<string | undefined>(simSymbolSnapshot?.symbol);
   useEffect(() => {
-    setLotText(minVol.toFixed(precision));
-  }, [minVol, precision]);
+    const nextSymbol = simSymbolSnapshot?.symbol;
+    const symbolChanged = prevSymbolRef.current !== undefined && nextSymbol !== undefined && prevSymbolRef.current !== nextSymbol;
+    prevSymbolRef.current = nextSymbol;
+    setLotText((current) => {
+      if (symbolChanged) {
+        return minVol.toFixed(precision);
+      }
+      const parsed = Number(current.replace(',', '.'));
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        return minVol.toFixed(precision);
+      }
+      let clamped = parsed;
+      if (clamped < minVol) clamped = minVol;
+      if (maxVol !== undefined && clamped > maxVol) clamped = maxVol;
+      return Math.abs(clamped - parsed) > 1e-9 ? clamped.toFixed(precision) : current;
+    });
+  }, [maxVol, minVol, precision, simSymbolSnapshot?.symbol]);
 
   useEffect(() => {
     if (!rejection) return;

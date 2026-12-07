@@ -132,7 +132,7 @@ export class ErrorBoundary extends Component<Props, State> {
         const reloadWithTimeout = async () => {
           await Promise.race([
             import('../../utils/otaSessionQuiesce')
-              .then(({ prepareForOtaReload }) => prepareForOtaReload())
+              .then(({ prepareForOtaReload }) => prepareForOtaReload(1400))
               .catch(() => undefined),
             new Promise<void>((resolve) => setTimeout(resolve, 1500)),
           ]);
@@ -180,8 +180,11 @@ export class ErrorBoundary extends Component<Props, State> {
     })();
   };
 
-  // Handler for the "Tap to Reload" button: clears the error state and increments `resetKey` to remount children.
+  // Handler for the "Tap to Reload" button: releases any lingering OTA quiesce gate and remounts children.
   private handleRestart = () => {
+    void import('../../utils/otaSessionQuiesce')
+      .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
+      .catch(() => undefined);
     this.setState((state) => ({
       hasError: false,
       error: null,
@@ -234,6 +237,9 @@ export class ErrorBoundary extends Component<Props, State> {
             await Updates.reloadAsync();
             return;
           } catch {
+            void import('../../utils/otaSessionQuiesce')
+              .then(({ releaseOtaReloadQuiesce }) => releaseOtaReloadQuiesce())
+              .catch(() => undefined);
             // fall through
           }
         }

@@ -194,6 +194,10 @@ func (c *DesktopClient) getOrDialOrderSession() (*rtx5tcp.MuxSession, error) {
 	c.orderDialMu.Lock()
 	defer c.orderDialMu.Unlock()
 
+	if c.suspended.Load() {
+		return nil, fmt.Errorf("mobile bridge suspended")
+	}
+
 	if c.orderFastLaneUnsupported.Load() {
 		return c.getOrDialSession()
 	}

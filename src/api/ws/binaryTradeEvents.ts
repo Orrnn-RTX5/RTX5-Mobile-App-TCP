@@ -24,6 +24,11 @@
 // is unavailable on an older runtime.
 // ============================================================================
 
+import {
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../../utils/apiLatency';
+
 export const FRAME_BINARY_TICK_BATCH = 0x21;
 export const FRAME_BINARY_CANDLE_BATCH = 0x22;
 export const FRAME_BINARY_TRADE_EVENT = 0x3A;
@@ -492,7 +497,7 @@ export class BinaryTradeEventSubscriber {
   }
 
   private async postAccountSub(origin: string, accountLogin: number, token: string): Promise<void> {
-    if (this.accountSubUnsupported) {
+    if (this.accountSubUnsupported || isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
       return;
     }
 
@@ -538,6 +543,10 @@ export class BinaryTradeEventSubscriber {
 
   private async connectLoop(runGen: number): Promise<void> {
     if (!this.running || this.generation !== runGen || !this.target || !this.activeOrigin) {
+      return;
+    }
+    if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+      this.running = false;
       return;
     }
 
@@ -649,7 +658,14 @@ export class BinaryTradeEventSubscriber {
         this.abortController = null;
       }
 
-      if (this.running && this.generation === runGen && !controller.signal.aborted && !this.streamUnsupported) {
+      if (
+        this.running &&
+        this.generation === runGen &&
+        !controller.signal.aborted &&
+        !this.streamUnsupported &&
+        !isTimedFetchBackgroundSuspended() &&
+        !isTimedFetchOtaReloadQuiesced()
+      ) {
         const delayMs = Math.min(
           RECONNECT_MAX_DELAY_MS,
           RECONNECT_MIN_DELAY_MS * Math.pow(2, Math.min(this.reconnectAttempts, 4)),
@@ -659,6 +675,8 @@ export class BinaryTradeEventSubscriber {
           this.reconnectTimer = null;
           void this.connectLoop(runGen);
         }, delayMs);
+      } else if (this.generation === runGen && (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced())) {
+        this.running = false;
       }
     }
   }

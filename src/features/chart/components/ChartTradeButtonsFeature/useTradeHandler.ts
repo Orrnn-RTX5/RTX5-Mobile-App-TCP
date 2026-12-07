@@ -180,6 +180,7 @@ export function useTradeHandler({
   // between redraws without causing a redraw.
   const executionDisabledRef = React.useRef(executionDisabled);
   executionDisabledRef.current = executionDisabled;
+  const pendingVolumeOverrideRef = React.useRef<number | null>(null);
 
   // The symbol the main chart shows now.
   const currentChartSymbol = useUserPreferences((s) => s.chartSymbol);
@@ -569,6 +570,11 @@ export function useTradeHandler({
 
   // Runs all checks for one Buy or Sell tap, then opens the Order Ticket or sends the order.
   const executeTrade = (side: TradeSide) => {
+    const volumeOverride =
+      typeof pendingVolumeOverrideRef !== 'undefined' ? pendingVolumeOverrideRef.current : null;
+    if (typeof pendingVolumeOverrideRef !== 'undefined') {
+      pendingVolumeOverrideRef.current = null;
+    }
     // Trading is switched off for these buttons: ignore the tap.
     if (executionDisabledRef.current) return;
     const action = getChartTradeAction(side);
@@ -646,7 +652,12 @@ export function useTradeHandler({
     // First-time one-click trade before disclaimer acceptance: open the short risk disclaimer.
     if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
       if (typeof requestOneClickRiskDisclaimer === 'function') {
-        requestOneClickRiskDisclaimer(() => executeTrade(side));
+        requestOneClickRiskDisclaimer(() => {
+          if (typeof pendingVolumeOverrideRef !== 'undefined') {
+            pendingVolumeOverrideRef.current = volumeOverride;
+          }
+          executeTrade(side);
+        });
       }
 
       return;
@@ -694,6 +705,10 @@ export function useTradeHandler({
     // Prepare the order values: lot size, comment, SL / TP prices and whether each is set.
     // One Click is enabled; submit this explicit Buy/Sell tap directly.
     const volume = Number(lotSize);
+    const effectiveVolume =
+      typeof volumeOverride === 'number' && Number.isFinite(volumeOverride) && volumeOverride > 0
+        ? volumeOverride
+        : volume;
     const trimmedComment = typeof comment === 'string' ? comment.trim() : '';
     const normalizedStopLossPrice = Number(stopLossPrice);
     const normalizedTakeProfitPrice = Number(takeProfitPrice);
@@ -740,11 +755,11 @@ export function useTradeHandler({
     }
 
     // Lot size is not a positive number: show an error.
-    if (!Number.isFinite(volume) || volume <= 0) {
+    if (!Number.isFinite(effectiveVolume) || effectiveVolume <= 0) {
       emitTradeResult({
         visible: true, type: 'error',
         title: 'Invalid Lot Size',
-        message: `Volume must be greater than 0. Current: ${lotSize}`,
+        message: `Volume must be greater than 0. Current: ${volumeOverride ?? lotSize}`,
         side: action.side,
       });
 
@@ -806,7 +821,7 @@ export function useTradeHandler({
       side: action.side,
       symbol,
       tradingLogin,
-      volume,
+      volume: effectiveVolume,
       comment: trimmedComment,
       ...(hasStopLossPrice ? { stopLossPrice: normalizedStopLossPrice } : {}),
       ...(hasTakeProfitPrice ? { takeProfitPrice: normalizedTakeProfitPrice } : {}),
@@ -861,11 +876,17 @@ export function useTradeHandler({
 
   // The tap handler the buttons call. It notes the tap time and runs the trade as a "critical
   // action" (measured for speed).
-  const handleTrade = (side: TradeSide) => {
+  const handleTrade = (side: TradeSide, volumeOverride?: number) => {
     if (executionDisabledRef.current) return;
 
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
+    if (typeof pendingVolumeOverrideRef !== 'undefined') {
+      pendingVolumeOverrideRef.current =
+        typeof volumeOverride === 'number' && Number.isFinite(volumeOverride) && volumeOverride > 0
+          ? volumeOverride
+          : null;
+    }
     return runCriticalTradeAction(`chart.${variant}.trade.${side}`, () => executeTrade(side));
   };
 

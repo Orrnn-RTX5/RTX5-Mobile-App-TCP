@@ -55,6 +55,12 @@ import {
   abortInFlightGatewayLatencyProbe,
   probeGatewayLatencyOnce,
 } from '../state/connectionLatency';
+import {
+  __clearSuperAdminBrokerLogoCacheForTests,
+  abortInFlightSuperAdminLogoFetches,
+  resolveRenderableSuperAdminLogoUri,
+} from '../api/superAdminBrokerLogos';
+import { BinaryTradeEventSubscriber } from '../api/ws/binaryTradeEvents';
 
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8').replace(/\r\n/g, '\n');
@@ -399,4 +405,98 @@ test('RTX5-MOBILE-6 & RTX5-MOBILE-3: native iOS loader, Go mobile bridge, AppPro
   const websocketQuery = readSource('src/query/websocket.ts');
   assert.match(websocketQuery, /!interactionLifecycle\.isForeground\(\)/);
   assert.match(websocketQuery, /isTimedFetchBackgroundSuspended\(\)/);
+
+  // Re-assert SIGPIPE=SIG_IGN after deferred Frame-0 SDK init (SentryCrash) across
+  // inactive, background suspend, and foreground resume notifications.
+  assert.ok(sigPipeMatches.length >= 5, 'ObjC bridge loader must ignore SIGPIPE across load, start, resignActive, suspend, and resume');
+  assert.match(bridgePlugin, /UIApplicationWillResignActiveNotification/);
+  assert.match(iosBridgeGo, /func Rtx5SuspendMobileBridge\(\)\s*\{\s*signal\.Ignore\(syscall\.SIGPIPE\)/);
+  assert.match(clientGo, /func SuspendMobileBridge\(\)\s*\{\s*ignoreSigPipe\(\)/);
+  assert.match(clientGo, /func EnsureMobileBridgeActive\(\) bool\s*\{\s*ignoreSigPipe\(\)/);
+
+  const binaryOrderBridgeGo = readSource('native/rtx5-mobile-bridge/desktop-clients/clientcore/binary_order_bridge.go');
+  assert.match(
+    binaryOrderBridgeGo,
+    /c\.orderDialMu\.Lock\(\)\s*defer c\.orderDialMu\.Unlock\(\)\s*if c\.suspended\.Load\(\)/,
+    'getOrDialOrderSession must re-check c.suspended after acquiring orderDialMu',
+  );
+
+  // Foreground session recovery must never re-open sockets while OTA reload quiesce is active.
+  assert.match(rootLayout, /isForeground:\s*\(\)\s*=>\s*AppState\.currentState === 'active' && !isTimedFetchOtaReloadQuiesced\(\)/);
+  assert.match(rootLayout, /resume:\s*\(\)\s*=>\s*\{\s*if \(isTimedFetchOtaReloadQuiesced\(\)\)/);
+
+  // AppProviders & otaSessionQuiesce must abort logo and startup prewarm raw fetches too.
+  assert.match(appProviders, /abortInFlightSuperAdminLogoFetches\(\)/);
+  assert.match(appProviders, /abortStartupIoPrewarmFetch\(\)/);
+  const quiesceSource = readSource('src/utils/otaSessionQuiesce.ts');
+  assert.match(quiesceSource, /abortInFlightSuperAdminLogoFetches\(\)/);
+  assert.match(quiesceSource, /abortStartupIoPrewarmFetch\(\)/);
+
+  // ErrorBoundary & otaCrashRecovery must bound quiesce budget and always release quiesce on reload failure/dismissal.
+  const errorBoundarySource = readSource('src/ui/components/ErrorBoundary.tsx');
+  assert.match(errorBoundarySource, /prepareForOtaReload\(1400\)/);
+  assert.ok(
+    (errorBoundarySource.match(/releaseOtaReloadQuiesce\(\)/g) ?? []).length >= 4,
+    'ErrorBoundary must release OTA reload quiesce across auto-fix catch, handleRestart, inner fallback catch, and outer catch',
+  );
+  const crashRecoverySource = readSource('src/utils/otaCrashRecovery.ts');
+  assert.match(crashRecoverySource, /releaseReloadQuiesceBestEffort\(\)/);
+  assert.match(crashRecoverySource, /dismissOtaSafeRecoveryAndContinue\(\): void \{\s*releaseReloadQuiesceBestEffort\(\)/);
+});
+
+test('RTX5-MOBILE-4 & RTX5-MOBILE-6: exempt raw fetches (Super Admin logos & binary trade stream) honor background/OTA quiesce and abort cleanly', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  let logoAborted = false;
+
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    fetchCount += 1;
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        logoAborted = true;
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  }) as typeof fetch;
+
+  const subscriber = new BinaryTradeEventSubscriber();
+  t.after(() => {
+    subscriber.stop(false);
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+    __clearSuperAdminBrokerLogoCacheForTests();
+  });
+
+  // 1. In-flight Super Admin logo fetch is aborted cleanly on lifecycle teardown.
+  const logoUrl = 'https://superadmin.orrnn.com/api/v1/brokers/orrnn/logo';
+  const pendingLogo = resolveRenderableSuperAdminLogoUri(logoUrl);
+  assert.equal(fetchCount, 1);
+  assert.equal(abortInFlightSuperAdminLogoFetches(), 1);
+  assert.equal(await pendingLogo, logoUrl);
+  assert.equal(logoAborted, true);
+
+  // 2. While background-suspended or OTA-quiesced, neither logo fetch nor binary trade stream invokes native fetch.
+  setTimedFetchOtaReloadQuiesced(true);
+  assert.equal(await resolveRenderableSuperAdminLogoUri(logoUrl), logoUrl);
+  subscriber.start({
+    apiBase: 'http://127.0.0.1:18404/api/v2',
+    accountLogin: '200034',
+    accessToken: 'jwt-token',
+    onPayload: () => undefined,
+  });
+  await Promise.resolve();
+  assert.equal(fetchCount, 1, 'OTA quiesce must block raw logo and binary trade stream fetches');
+
+  // 3. Lifting quiesce allows BinaryTradeEventSubscriber.start() to connect cleanly (not stuck running=true).
+  setTimedFetchOtaReloadQuiesced(false);
+  subscriber.start({
+    apiBase: 'http://127.0.0.1:18404/api/v2',
+    accountLogin: '200034',
+    accessToken: 'jwt-token',
+    onPayload: () => undefined,
+  });
+  assert.ok(fetchCount >= 2, 'BinaryTradeEventSubscriber must reconnect once quiesce is lifted');
 });

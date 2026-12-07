@@ -206,7 +206,7 @@ export const buildChartOverlayMarkers = ({
       buyColor,
       sellColor,
 
-    // Only the markers are used here; the segments are built elsewhere.
+      // Only the markers are used here; the segments are built elsewhere.
     }).markers.forEach((marker) =>
       addUniqueMarker(markers, marker),
     );
@@ -274,13 +274,13 @@ const buildOpenPositionLabelPatch = (
   const currency = accountCurrency?.trim() || 'USD';
   const labelValueText = `${Number.isFinite(livePnl) ? formatLivePositionPnl(livePnl, 2) : '—'} ${currency}`;
 
-  // Trade line & side tag stay side-owned (BUY -> blue, SELL -> red), while the
-  // live P/L value flips by outcome (profit/plus >= 0 -> blue, loss < 0 -> red)
-  // for BOTH buy and sell trades.
+  // Trade line & side tag stay side-owned while stepping away from active candle colors
+  // so BUY/SELL, lot size, and live P/L + currency remain clearly legible over candles.
   const { profitColor, lossColor } = resolveOpenPositionTradeColors(
     colors.background,
     colors.tradeOpen,
     sellColor,
+    { up: colors.candlesUptrend, down: colors.candlesDowntrend },
   );
   const sideColor = position.side === 'sell' ? lossColor : profitColor;
   const pnlColor = Number.isFinite(livePnl) && livePnl < 0 ? lossColor : profitColor;
@@ -494,13 +494,13 @@ export const buildChartOverlayPayload = ({
 
     if (!labelPatch) return;
 
-    // Trade line & side tag stay side-owned (BUY -> blue, SELL -> red), while the
-    // live P/L value flips between institutional blue (profit >= 0) and red (loss < 0)
-    // for BOTH buy and sell trades.
+    // Trade line & side tag stay side-owned while stepping away from active candle colors,
+    // and the live P/L value flips between high-contrast profit (>= 0) and loss (< 0) tones.
     const { profitColor, lossColor } = resolveOpenPositionTradeColors(
       colors.background,
       colors.tradeOpen,
       sellColor,
+      { up: colors.candlesUptrend, down: colors.candlesDowntrend },
     );
     const sideColor = position.side === 'sell' ? lossColor : profitColor;
     const sideLabel = `${position.side === 'sell' ? 'SELL' : 'BUY'} ${formatPositionLots(position.volume, volumeStep ?? resolvedLiveQuote?.stepVolume)}`;
@@ -594,13 +594,13 @@ export const buildChartOverlayPayload = ({
           // Full label with the projection, or "TP" plus the price as a fallback.
           title: tpPointsValueLabel
             ? formatTpSlOverlayLabel(
-                'tp',
-                position.symbol,
-                position.side,
-                parsedPrice,
-                tpValue,
-                Number(position.volume),
-              )
+              'tp',
+              position.symbol,
+              position.side,
+              parsedPrice,
+              tpValue,
+              Number(position.volume),
+            )
             : `TP ${formatLevel(tpValue)}`,
 
           // Two-part label: "TP" and the projection (or the price).
@@ -645,13 +645,13 @@ export const buildChartOverlayPayload = ({
           // Full label with the projection, or "SL" plus the price as a fallback.
           title: slPointsValueLabel
             ? formatTpSlOverlayLabel(
-                'sl',
-                position.symbol,
-                position.side,
-                parsedPrice,
-                slValue,
-                Number(position.volume),
-              )
+              'sl',
+              position.symbol,
+              position.side,
+              parsedPrice,
+              slValue,
+              Number(position.volume),
+            )
             : `SL ${formatLevel(slValue)}`,
 
           // Two-part label: "SL" and the projection (or the price).

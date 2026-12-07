@@ -561,6 +561,10 @@ function OrderTicketInteractiveContent() {
 
   const [volume, setVolume] = useState(() => normalizeTradeVolume(tradeVolume, volumeBounds));
   const [volumeInput, setVolumeInput] = useState(() => formatTradeVolume(tradeVolume, volumeBounds));
+  const volumeRef = useRef(volume);
+  const volumeInputRef = useRef(volumeInput);
+  const volumeInputFocusedRef = useRef(false);
+  const volumeDraftDirtyRef = useRef(false);
   const [slEnabled, setSlEnabled] = useState(initialSlPrice > 0);
   const [slPrice, setSlPrice] = useState(initialSlPrice);
   const [tpEnabled, setTpEnabled] = useState(initialTpPrice > 0);
@@ -755,11 +759,19 @@ function OrderTicketInteractiveContent() {
   }, []);
 
   // Keep the editable volume field aligned with saved preferences and the
-  // latest broker volume limits.
+  // latest broker volume limits without overwriting an actively typed draft.
   useEffect(() => {
     const normalized = normalizeTradeVolume(tradeVolume, volumeBounds);
+    if (volumeInputFocusedRef.current && volumeDraftDirtyRef.current) {
+      return;
+    }
+    volumeRef.current = normalized;
     setVolume(normalized);
-    setVolumeInput(formatTradeVolume(normalized, volumeBounds));
+    if (!volumeInputFocusedRef.current) {
+      const formatted = formatTradeVolume(normalized, volumeBounds);
+      volumeInputRef.current = formatted;
+      setVolumeInput(formatted);
+    }
   }, [tradeVolume, volumeBounds]);
 
   // Live WebSocket pricing drives the BID/ASK buttons and every price preview.
@@ -1219,10 +1231,14 @@ function OrderTicketInteractiveContent() {
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
     const submittedVolume = (() => {
-      if (typeof volumeInput !== 'string') {
-        return volume;
+      const liveInput =
+        typeof volumeInputRef !== 'undefined'
+          ? volumeInputRef.current
+          : (typeof volumeInput !== 'undefined' ? volumeInput : undefined);
+      if (typeof liveInput !== 'string') {
+        return typeof volumeRef !== 'undefined' ? volumeRef.current : volume;
       }
-      const draft = volumeInput.trim();
+      const draft = liveInput.trim();
       if (!draft || draft === '.' || (typeof isValidTradeVolume === 'function' && !isValidTradeVolume(draft, volumeBounds))) {
         return Number.NaN;
       }
@@ -1254,6 +1270,13 @@ function OrderTicketInteractiveContent() {
     if (policyError) {
       showModal({ visible: true, type: 'error', title: 'Trading unavailable', message: policyError, side });
       return;
+    }
+    if (
+      typeof setTradeVolume === 'function' &&
+      typeof useUserPreferences !== 'undefined' &&
+      Math.abs(useUserPreferences.getState().tradeVolume - submittedVolume) > 0.000001
+    ) {
+      setTradeVolume(submittedVolume);
     }
 
     const requestedSide = assertTradeSide(side);
@@ -1862,24 +1885,36 @@ function OrderTicketInteractiveContent() {
   };
 
   // All volume changes go through one helper so typed values, stepper presses,
-  // quick presets, and persisted preferences stay consistent.
+  // quick presets, and persisted preferences stay consistent and never lose rapid updates.
   const updateVolume = useCallback(
     (nextVolume: number | string) => {
       const normalized = normalizeTradeVolume(nextVolume, volumeBounds);
+      const formatted = formatTradeVolume(normalized, volumeBounds);
+      volumeRef.current = normalized;
+      volumeInputRef.current = formatted;
+      volumeDraftDirtyRef.current = false;
       setVolume(normalized);
-      setVolumeInput(formatTradeVolume(normalized, volumeBounds));
+      setVolumeInput(formatted);
       setTradeVolume(normalized);
     },
     [setTradeVolume, volumeBounds],
   );
 
+  const handleVolumeInputFocus = useCallback(() => {
+    volumeInputFocusedRef.current = true;
+    volumeDraftDirtyRef.current = false;
+  }, []);
+
   const handleVolumeDraftChange = useCallback(
     (text: string) => {
       const sanitized = sanitizeTradeVolumeDraft(text);
+      volumeInputRef.current = sanitized;
+      volumeDraftDirtyRef.current = true;
       setVolumeInput(sanitized);
       if (sanitized !== '' && sanitized !== '.' && isValidTradeVolume(sanitized, volumeBounds)) {
         const parsed = Number(sanitized);
         if (Number.isFinite(parsed) && parsed > 0) {
+          volumeRef.current = parsed;
           setVolume(parsed);
           setTradeVolume(parsed);
         }
@@ -1888,22 +1923,44 @@ function OrderTicketInteractiveContent() {
     [setTradeVolume, volumeBounds],
   );
 
-  // Commits a typed lot size when the user finishes editing, or restores the last valid volume if left blank.
-  const commitVolumeInput = useCallback(() => {
-    if (!volumeInput.trim()) {
-      setVolumeInput(formatTradeVolume(volume, volumeBounds));
-      return;
-    }
+  // Commits a typed lot size when the user finishes editing without letting a stale closure
+  // or trailing onBlur revert a preset pill / stepper tap back to the previous lot (e.g. 0.01).
+  const commitVolumeInput = useCallback(
+    (event?: { nativeEvent?: unknown }) => {
+      volumeInputFocusedRef.current = false;
+      if (!volumeDraftDirtyRef.current) {
+        const formatted = formatTradeVolume(volumeRef.current, volumeBounds);
+        volumeInputRef.current = formatted;
+        setVolumeInput(formatted);
+        return;
+      }
+      const rawEventText = (event?.nativeEvent as { text?: unknown } | undefined)?.text;
+      const eventText = typeof rawEventText === 'string'
+        ? sanitizeTradeVolumeDraft(rawEventText)
+        : undefined;
+      const candidate = volumeInputRef.current.trim()
+        ? volumeInputRef.current
+        : (eventText ?? '');
+      if (!candidate.trim()) {
+        volumeDraftDirtyRef.current = false;
+        const formatted = formatTradeVolume(volumeRef.current, volumeBounds);
+        volumeInputRef.current = formatted;
+        setVolumeInput(formatted);
+        return;
+      }
 
-    updateVolume(volumeInput);
-  }, [updateVolume, volume, volumeBounds, volumeInput]);
+      updateVolume(candidate);
+    },
+    [updateVolume, volumeBounds],
+  );
 
-  // Increments or decrements lot size by one broker volume step when tapping the - / + volume buttons.
+  // Increments or decrements lot size by one broker volume step using the freshest ref value
+  // so rapid consecutive taps accumulate reliably instead of stepping off a stale closure.
   const adj = useCallback(
     (direction: -1 | 1) => {
-      updateVolume(incrementTradeVolume(volume, direction, volumeBounds));
+      updateVolume(incrementTradeVolume(volumeRef.current, direction, volumeBounds));
     },
-    [updateVolume, volume, volumeBounds],
+    [updateVolume, volumeBounds],
   );
 
   // Picks the starting anchor price for the first SL/TP stepper tap (trigger price for pending orders, mid-price for market orders).
@@ -2057,10 +2114,14 @@ function OrderTicketInteractiveContent() {
     }
 
     const submittedPendingVolume = (() => {
-      if (typeof volumeInput !== 'string') {
-        return volume;
+      const liveInput =
+        typeof volumeInputRef !== 'undefined'
+          ? volumeInputRef.current
+          : (typeof volumeInput !== 'undefined' ? volumeInput : undefined);
+      if (typeof liveInput !== 'string') {
+        return typeof volumeRef !== 'undefined' ? volumeRef.current : volume;
       }
-      const draft = volumeInput.trim();
+      const draft = liveInput.trim();
       if (!draft || draft === '.' || (typeof isValidTradeVolume === 'function' && !isValidTradeVolume(draft, volumeBounds))) {
         return Number.NaN;
       }
@@ -2071,6 +2132,13 @@ function OrderTicketInteractiveContent() {
       const feedback = createFrontendTradingError('Invalid Volume', 'Enter a valid trade volume within the symbol limits.');
       showModal({ visible: true, type: 'error', title: feedback.title, message: feedback.message, side: pendingSideValue });
       return;
+    }
+    if (
+      typeof setTradeVolume === 'function' &&
+      typeof useUserPreferences !== 'undefined' &&
+      Math.abs(useUserPreferences.getState().tradeVolume - submittedPendingVolume) > 0.000001
+    ) {
+      setTradeVolume(submittedPendingVolume);
     }
 
     const pendingPolicyError = checkOrderPolicy(instrumentMeta, submittedPendingVolume, pendingSideValue, accountDetails);
@@ -2263,9 +2331,10 @@ function OrderTicketInteractiveContent() {
           onSelectModifyPosition={embeddedHost?.onSelectModifyPosition}
           volumeInput={volumeInput}
           volumePlaceholder={formatTradeVolume(volume, volumeBounds)}
+          onVolumeInputFocus={handleVolumeInputFocus}
           onVolumeInputChange={handleVolumeDraftChange}
           onVolumeInputCommit={commitVolumeInput}
-          onVolumeDelta={(delta) => updateVolume(volume + delta)}
+          onVolumeDelta={(delta) => updateVolume(volumeRef.current + delta)}
           protectionLocked={protectionBackendLocked}
           slPrice={slEnabled ? slPrice : 0}
           tpPrice={tpEnabled ? tpPrice : 0}
@@ -2488,6 +2557,7 @@ function OrderTicketInteractiveContent() {
                 style={styles.volInput}
                 accessibilityLabel={t('Volume')}
                 value={volumeInput}
+                onFocus={handleVolumeInputFocus}
                 onChangeText={handleVolumeDraftChange}
                 onBlur={commitVolumeInput}
                 onSubmitEditing={commitVolumeInput}

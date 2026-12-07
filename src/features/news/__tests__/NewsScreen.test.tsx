@@ -18,6 +18,15 @@ import {
 } from '../newsTheme';
 import type { NewsItem } from '../types';
 import {
+  buildNewsChartGeometry,
+  buildNewsChartTimeTicks,
+  buildSmoothMonotonePath,
+  formatNewsChartChangePct,
+  formatNewsChartPrice,
+  inferNewsChartDecimals,
+  inferNewsChartWindowLabel,
+} from '../newsChartGeometry';
+import {
   buildNewsChartSeries,
   clearNewsMarketChartCaches,
   fetchNewsBrokerInstruments,
@@ -287,6 +296,7 @@ test('security, lifecycle, and Sidebar/Settings integration contracts hold acros
     'src/features/news/useNewsFeed.ts',
     'src/features/news/useNewsMarketCharts.ts',
     'src/features/news/newsMarketChart.ts',
+    'src/features/news/newsChartGeometry.ts',
     'src/features/news/newsService.ts',
     'src/features/news/newsTextFormatter.ts',
     'src/features/news/newsReadStorage.ts',
@@ -331,6 +341,8 @@ test('security, lifecycle, and Sidebar/Settings integration contracts hold acros
   assert.match(artworkSrc, /strokeDasharray/);
   assert.match(artworkSrc, /wickTop/);
   assert.match(artworkSrc, /if \(!series \|\| series\.candles\.length < 2\)/);
+  assert.doesNotMatch(artworkSrc, /instrumentDot/, 'NewsEditorialArtwork must not render the status dot beside the ticker');
+  assert.doesNotMatch(artworkSrc, /preserveAspectRatio="none"/, 'NewsEditorialArtwork SVG must keep 1:1 aspect ratio without stretched circles');
 
   const typesSrc = readSource('src/features/news/types.ts');
   assert.doesNotMatch(
@@ -349,6 +361,7 @@ test('security, lifecycle, and Sidebar/Settings integration contracts hold acros
   const screenSrc = readSource('src/features/news/NewsScreen.tsx');
   assert.match(screenSrc, /Top stories/);
   assert.match(screenSrc, /ListHeaderComponent/);
+  assert.doesNotMatch(screenSrc, /statusDot/, 'NewsScreen masthead must not render the status dot beside the subtitle');
   assert.match(
     screenSrc,
     /\{isTablet\s*\?\s*\(\s*<NewsSummaryBar/,
@@ -528,4 +541,88 @@ test('dynamic backend categories, source resolution, live broker symbol matching
   assert.equal(fetchedSeries.isPositive, false);
   assert.ok(requestedUrls.some((u) => u.includes('/api/v2/candles/EURUSD')));
   assert.ok(requestedUrls.some((u) => u.includes('/api/v1/candles?symbol=EURUSD')));
+});
+
+test('news chart geometry produces overshoot-free monotone splines, clean volume separation, and crisp price/time labels', () => {
+  // Sharp drop followed by flat bottom must never produce Bezier control points outside segment Y bounds
+  const pts = [
+    { x: 0, y: 10 },
+    { x: 20, y: 12 },
+    { x: 40, y: 80 },
+    { x: 60, y: 80 },
+    { x: 80, y: 50 },
+    { x: 100, y: 55 },
+  ];
+  const smooth = buildSmoothMonotonePath(pts);
+  assert.ok(smooth.startsWith('M 0 10 C '));
+  const segMatches = [...smooth.matchAll(/C ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+) ([\d.-]+)/g)];
+  assert.equal(segMatches.length, pts.length - 1);
+  segMatches.forEach((m, i) => {
+    const cp1y = Number(m[2]);
+    const cp2y = Number(m[4]);
+    const lo = Math.min(pts[i].y, pts[i + 1].y);
+    const hi = Math.max(pts[i].y, pts[i + 1].y);
+    assert.ok(cp1y >= lo && cp1y <= hi, `cp1y ${cp1y} overshot [${lo}, ${hi}]`);
+    assert.ok(cp2y >= lo && cp2y <= hi, `cp2y ${cp2y} overshot [${lo}, ${hi}]`);
+  });
+
+  // 24 hourly candles: volume bars stay strictly below lowest candle wick
+  const baseSec = 1700000000;
+  const hourlyCandles = Array.from({ length: 24 }, (_, idx) => {
+    const base = 154.2 + Math.sin(idx / 3) * 0.35;
+    return {
+      time: baseSec + idx * 3600,
+      open: Number(base.toFixed(3)),
+      high: Number((base + 0.12).toFixed(3)),
+      low: Number((base - 0.11).toFixed(3)),
+      close: Number((base + (idx % 2 === 0 ? 0.05 : -0.04)).toFixed(3)),
+      volume: 400 + idx * 50,
+    };
+  });
+
+  const heroGeom = buildNewsChartGeometry(hourlyCandles, {
+    width: 280,
+    height: 104,
+    padLeft: 10,
+    padRight: 10,
+    padTop: 12,
+    padBottom: 12,
+    volumeBandHeight: 13,
+    volumeGap: 6,
+  });
+  assert.equal(heroGeom.candles.length, 24);
+  assert.equal(heroGeom.hasVolume, true);
+  assert.equal(heroGeom.isFlat, false);
+  const lowestWick = Math.max(...heroGeom.candles.map((c) => c.wickBottom));
+  const highestVolTop = Math.min(...heroGeom.candles.map((c) => c.volY));
+  assert.ok(lowestWick < highestVolTop, `candle wick (${lowestWick}) overlapped volume bar (${highestVolTop})`);
+
+  // Thumb geometry retains all 24 bars (consistent with 24H % change) and keeps open baseline inside plot
+  const thumbGeom = buildNewsChartGeometry(hourlyCandles, {
+    width: 108,
+    height: 44,
+    padLeft: 3,
+    padRight: 8,
+    padTop: 5,
+    padBottom: 7,
+    scaleByCloseOnly: true,
+  });
+  assert.equal(thumbGeom.candles.length, 24);
+  assert.ok(thumbGeom.baselineY >= thumbGeom.plotTop && thumbGeom.baselineY <= thumbGeom.plotBottom);
+
+  // Price decimal inference & compact formatting across asset classes
+  assert.equal(inferNewsChartDecimals(hourlyCandles), 3);
+  assert.equal(formatNewsChartPrice(154.285, 3), '154.285');
+  assert.equal(formatNewsChartPrice(1.08421, 4), '1.0842');
+  assert.equal(formatNewsChartPrice(2648.5, 2), '2,648.50');
+  assert.equal(formatNewsChartPrice(94250.5, 1), '94,250.5');
+  assert.equal(formatNewsChartChangePct(-0.001), '0.00%');
+  assert.equal(formatNewsChartChangePct(0.054), '+0.05%');
+  assert.equal(formatNewsChartChangePct(-0.082), '-0.08%');
+
+  // Dynamic window label & real time axis ticks
+  assert.equal(inferNewsChartWindowLabel(hourlyCandles), '24H');
+  const ticks = buildNewsChartTimeTicks(hourlyCandles, 4);
+  assert.equal(ticks.length, 4);
+  assert.match(ticks[0].label, /^\d{2}:\d{2}$/);
 });

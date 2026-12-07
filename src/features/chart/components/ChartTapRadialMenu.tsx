@@ -29,7 +29,7 @@ import {
   TvRadialPencil,
   TvTileWindows,
 } from './ChartToolbarIcons';
-import { IosLiquidGlassRadialMenu } from './IosLiquidGlassRadialMenu';
+import { IosLiquidGlassRadialMenu, type IosRadialOpenSession } from './IosLiquidGlassRadialMenu';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
@@ -475,6 +475,36 @@ function ChartTapRadialMenuComponent({
   // The open that showNow already put on screen, so the opening effect does not restart it.
   const nativeOpenedAnchorRef = React.useRef<ChartTapMenuAnchor | null>(null);
 
+  // Per-open geometry session read synchronously by the iOS Liquid Glass dial so rapid
+  // double-taps never reuse a stale window center or accidentally trigger clamped ring slots.
+  const iosOpenSessionRef = React.useRef<IosRadialOpenSession>({
+    openId: 0,
+    openedAtMs: 0,
+    anchorOffsetX: 0,
+    anchorOffsetY: 0,
+  });
+
+  const recordIosOpenSession = React.useCallback(
+    (tapX: number, tapY: number, menuLeft: number, menuTop: number) => {
+      iosOpenSessionRef.current = {
+        openId: iosOpenSessionRef.current.openId + 1,
+        openedAtMs: Date.now(),
+        anchorOffsetX: tapX - (menuLeft + CHART_TAP_MENU_SIZE / 2),
+        anchorOffsetY: tapY - (menuTop + CHART_TAP_MENU_SIZE / 2),
+      };
+    },
+    [],
+  );
+
+  const resetIosOpenSession = React.useCallback(() => {
+    iosOpenSessionRef.current = {
+      openId: iosOpenSessionRef.current.openId + 1,
+      openedAtMs: 0,
+      anchorOffsetX: 0,
+      anchorOffsetY: 0,
+    };
+  }, []);
+
   // Turns a wanted center point into the menu's top left corner, kept inside the chart area.
   // useCallback = keeps the same function between redraws so children do not redraw for nothing.
   const resolveMenuPosition = React.useCallback(
@@ -665,6 +695,7 @@ function ChartTapRadialMenuComponent({
           accessibilityElementsHidden: true,
           importantForAccessibility: 'no-hide-descendants',
         });
+        resetIosOpenSession();
       }
       return;
     }
@@ -698,6 +729,7 @@ function ChartTapRadialMenuComponent({
     }
 
     entranceProgress.setValue(0);
+    recordIosOpenSession(anchorX, anchorY, menuPositionRef.current.left, menuPositionRef.current.top);
 
     // The first visible render already has the final tap position. Start the
     // native clock now so busy chart JS cannot freeze the starting pose.
@@ -705,9 +737,13 @@ function ChartTapRadialMenuComponent({
   }, [
     anchor,
     anchorKey,
+    anchorX,
+    anchorY,
     cancelHiddenResetFrame,
     computeAnchorPosition,
     entranceProgress,
+    recordIosOpenSession,
+    resetIosOpenSession,
     startEntranceAnimation,
     visible,
   ]);
@@ -745,6 +781,7 @@ function ChartTapRadialMenuComponent({
     }
 
     nativeOpenedAnchorRef.current = null;
+    resetIosOpenSession();
 
     // Already hidden for this open (for example by the option tap itself): still open for the
     // chart screen, so tell it the close may wait.
@@ -765,7 +802,7 @@ function ChartTapRadialMenuComponent({
     }
 
     return true;
-  }, [styles]);
+  }, [resetIosOpenSession, styles]);
 
   // Shows the ring at the tap point right now and starts its opening animation. Before, nothing
   // appeared until the whole chart screen had redrawn for the open (about 170 ms on a phone).
@@ -777,6 +814,7 @@ function ChartTapRadialMenuComponent({
 
     const position = resolveMenuPosition(nextAnchor.x, nextAnchor.y);
     applyMenuPosition(position.left, position.top, 'nativeOnly');
+    recordIosOpenSession(nextAnchor.x, nextAnchor.y, position.left, position.top);
 
     // A close one frame ago may still want to reset the animation; this open wins.
     cancelHiddenResetFrame();
@@ -797,6 +835,7 @@ function ChartTapRadialMenuComponent({
     applyMenuPosition,
     cancelHiddenResetFrame,
     entranceProgress,
+    recordIosOpenSession,
     resolveMenuPosition,
     startEntranceAnimation,
     styles,
@@ -836,6 +875,7 @@ function ChartTapRadialMenuComponent({
     if (phase === 'suspend') {
       const hadOpen = parentOpenAnchorRef.current !== null || nativeOpenedAnchorRef.current !== null;
       nativeOpenedAnchorRef.current = null;
+      resetIosOpenSession();
       nativeLayerHiddenRef.current = false;
       cancelHiddenResetFrame();
       layerRef.current?.setNativeProps({
@@ -858,7 +898,7 @@ function ChartTapRadialMenuComponent({
         importantForAccessibility: 'no-hide-descendants',
       });
     }
-  }), [cancelHiddenResetFrame, onDismiss, styles]);
+  }), [cancelHiddenResetFrame, onDismiss, resetIosOpenSession, styles]);
 
   // Touch handler for dragging the menu by its ring. PanResponder = React Native's tool for
   // following a finger as it moves.
@@ -1095,6 +1135,7 @@ function ChartTapRadialMenuComponent({
               ringWidth={CHART_TAP_RING_WIDTH}
               visible={visible}
               anchorKey={anchorKey}
+              openSessionRef={iosOpenSessionRef}
               splitPaneScale={splitPaneScale}
               activeTimeframe={activeTimeframe}
               mutedColor={mutedColor}

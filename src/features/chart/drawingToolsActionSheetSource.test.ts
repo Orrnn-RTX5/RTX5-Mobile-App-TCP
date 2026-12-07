@@ -235,6 +235,26 @@ test('drawing-management options stay conditional on chart drawing state', () =>
     chartSource,
     /msg\.type === 'DRAWING_QUICK_ACTIONS_REQUEST'[\s\S]*?reportedVisibleCount <= 0 \|\| !hasVisibleChartDrawings[\s\S]*?openDrawingQuickActionsSheet\(\)/,
   );
+  // Radial dismiss double-tap shortcut must also require at least one drawing actually visible in
+  // the WebView viewport when tap 1 opened the radial, clear its timestamp after an iOS stay-open
+  // timeframe tap, and accept explicit user-initiated empty drawing syncs (`msg.allowEmptySync`).
+  assert.match(
+    chartSource,
+    /const handleChartTapMenuDismiss = useCallback\(\(\) => \{[\s\S]*?const openedVisibleDrawingCount = chartTapMenuVisibleDrawingCountRef\.current;[\s\S]*?openedVisibleDrawingCount > 0[\s\S]*?openDrawingQuickActionsSheet\(\)/,
+  );
+  assert.match(
+    chartSource,
+    /msg\.type === 'CHART_TAP'[\s\S]*?chartTapMenuVisibleDrawingCountRef\.current =[\s\S]*?msg\.visibleDrawingCount[\s\S]*?chartTapMenuOpenedAtRef\.current = Date\.now\(\);/,
+  );
+  assert.match(
+    chartSource,
+    /msg\.allowEmptySync !== true/,
+  );
+  const htmlSource = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  assert.match(
+    htmlSource,
+    /type: 'CHART_TAP'[\s\S]*?visibleDrawingCount: visibleDrawingCount/,
+  );
 
   // The quick sheet uses only the allowed command keys and the same handlers as the full sheet.
   const quickFactory = source.slice(

@@ -33,6 +33,7 @@ import {
   type ChartOverlayTradeHistorySegment,
 } from '../../chart/chartOverlays/types';
 import { buildChartPositionStopDragKey } from '../../chart/chartOverlays/positionStopDragKeys';
+import { LIVE_CHART_PNL_COLORS, resolveOpenPositionTradeColors } from '../../chart/chartOverlays/livePnlColors';
 import { triggerReplayHapticImpact } from '../haptics';
 import { getReplayPalette } from '../replayTheme';
 import { useReplayStore } from '../useReplayStore';
@@ -46,13 +47,32 @@ import type {
 
 const REPLAY_CONNECTOR_LINE_WIDTH = 0.55;
 
-const SIM_BUY_COLOR = '#2962FF';
-const SIM_SELL_COLOR = '#DC2626';
+const SIM_BUY_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.profit;
+const SIM_SELL_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.loss;
 const SIM_SL_COLOR = '#EF4444';
 const SIM_TP_COLOR = '#16A34A';
 const SIM_PENDING_COLOR = '#F59E0B';
-const SIM_PROFIT_COLOR = '#16A34A';
-const SIM_LOSS_COLOR = '#EF4444';
+const SIM_PROFIT_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.profit;
+const SIM_LOSS_COLOR = LIVE_CHART_PNL_COLORS.darkCanvas.loss;
+
+export type ReplayOverlayChartColors = Readonly<{
+  background?: string;
+  candlesUptrend?: string;
+  candlesDowntrend?: string;
+  tradeOpen?: string;
+}>;
+
+function resolveSimTradeColors(chartColors?: ReplayOverlayChartColors): { buyColor: string; sellColor: string } {
+  const { profitColor, lossColor } = resolveOpenPositionTradeColors(
+    chartColors?.background ?? '#121212',
+    chartColors?.tradeOpen,
+    undefined,
+    chartColors
+      ? { up: chartColors.candlesUptrend, down: chartColors.candlesDowntrend }
+      : undefined,
+  );
+  return { buyColor: profitColor, sellColor: lossColor };
+}
 
 function formatSignedMoney(value: number, currency: string): string {
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
@@ -82,6 +102,7 @@ export interface BuildReplayChartOverlayInput {
   accountCurrency: string;
   digits: number;
   dataContextSig: string;
+  chartColors?: ReplayOverlayChartColors;
 }
 
 /**
@@ -95,16 +116,17 @@ export function buildReplayChartOverlayPayload(
   const markers: ChartOverlayMarker[] = [];
   const tradeHistorySegments: ChartOverlayTradeHistorySegment[] = [];
   const currency = input.accountCurrency || 'USD';
+  const { buyColor, sellColor } = resolveSimTradeColors(input.chartColors);
 
   // 1. Open Simulated Positions + Draggable SL / TP lines + Open Entry Arrows
   for (let i = 0; i < input.positions.length; i += 1) {
     const pos = input.positions[i];
-    const sideColor = pos.side === 'BUY' ? SIM_BUY_COLOR : SIM_SELL_COLOR;
+    const sideColor = pos.side === 'BUY' ? buyColor : sellColor;
     const pnlColor =
       pos.unrealizedPnL > 0
-        ? SIM_PROFIT_COLOR
+        ? buyColor
         : pos.unrealizedPnL < 0
-          ? SIM_LOSS_COLOR
+          ? sellColor
           : sideColor;
     const pnlLabel = formatSignedMoney(pos.unrealizedPnL, currency);
 
@@ -123,8 +145,8 @@ export function buildReplayChartOverlayPayload(
       labelPlacement: 'line',
       positionSide: pos.side === 'BUY' ? 'buy' : 'sell',
       positionVolume: pos.volume,
-      positionProfitColor: SIM_PROFIT_COLOR,
-      positionLossColor: SIM_LOSS_COLOR,
+      positionProfitColor: buyColor,
+      positionLossColor: sellColor,
       positionTpColor: SIM_TP_COLOR,
       positionSlColor: SIM_SL_COLOR,
       allowHoldStopDrag: true,
@@ -264,20 +286,22 @@ export function buildReplayChartOverlayPayload(
 export function buildReplayOverlayPnlPatches(
   positions: readonly SimulatedPosition[],
   accountCurrency: string,
+  chartColors?: ReplayOverlayChartColors,
 ): Array<{ id: string; title: string; labelValueText: string; labelValueColor: string }> {
   const currency = accountCurrency || 'USD';
+  const { buyColor, sellColor } = resolveSimTradeColors(chartColors);
   return positions.map((pos) => ({
     id: `open-${pos.id}`,
     title: `${pos.side} ${pos.volume.toFixed(2)}`,
     labelValueText: formatSignedMoney(pos.unrealizedPnL, currency),
     labelValueColor:
       pos.unrealizedPnL > 0
-        ? SIM_PROFIT_COLOR
+        ? buyColor
         : pos.unrealizedPnL < 0
-          ? SIM_LOSS_COLOR
+          ? sellColor
           : pos.side === 'BUY'
-            ? SIM_BUY_COLOR
-            : SIM_SELL_COLOR,
+            ? buyColor
+            : sellColor,
   }));
 }
 

@@ -34,7 +34,13 @@ import { resolveTradingLoginString } from '../../../../state/tradingLogin';
 import { useUserPreferences } from '../../../../state/userPreferences';
 import { preloadDeferredRouteModule } from '../../../../ui/components/DeferredRouteMount';
 import { prefetchOrderTicketData } from '../../../../utils/navigationPrefetch';
-import { formatTradeVolume, sanitizeTradeVolumeDraft, type TradeVolumeBounds } from '../../../../utils/tradeVolume';
+import {
+  formatTradeVolume,
+  isValidTradeVolume,
+  normalizeTradeVolume,
+  sanitizeTradeVolumeDraft,
+  type TradeVolumeBounds,
+} from '../../../../utils/tradeVolume';
 import type { TradeSide } from '../../../../domain/tradeSide';
 import {
   ORDER_TICKET_ROUTE_MODULE_CACHE_KEY,
@@ -196,6 +202,7 @@ type ChartTradeLotSlotContentProps = {
   lotDisplayText: string;
   lotInvalid: boolean;
   lotInputRef?: React.RefObject<TextInput | null>;
+  pendingLotDraftRef?: React.MutableRefObject<string | null>;
   onEditLot?: () => void;
   handleLotCenterPress?: () => void;
   handleLotCenterLongPress?: () => void;
@@ -219,6 +226,7 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   lotDisplayText,
   lotInvalid,
   lotInputRef,
+  pendingLotDraftRef,
   onEditLot,
   handleLotCenterPress,
   handleLotCenterLongPress,
@@ -237,20 +245,41 @@ const ChartTradeLotSlotContent = React.memo(function ChartTradeLotSlotContent({
   // on both Android and iOS so typing digits never triggers 42ms re-renders of
   // 19k-line ChartScreen that would spill into the close glide when Done/Apply/Chart is tapped.
   const [localAndroidDraft, setLocalAndroidDraft] = React.useState<string | null>(null);
+  const prevIsLotEditingRef = React.useRef(isLotEditing);
+  const prevLotDisplayTextRef = React.useRef(lotDisplayText);
+
+  const setSyncedLocalDraft = React.useCallback(
+    (nextDraft: string | null) => {
+      if (pendingLotDraftRef) {
+        pendingLotDraftRef.current = nextDraft;
+      }
+      setLocalAndroidDraft(nextDraft);
+    },
+    [pendingLotDraftRef],
+  );
 
   React.useEffect(() => {
-    if (!isLotEditing) {
-      setLocalAndroidDraft(null);
+    const endedEditing = prevIsLotEditingRef.current && !isLotEditing;
+    const displayChangedExternally = prevLotDisplayTextRef.current !== lotDisplayText;
+    prevIsLotEditingRef.current = isLotEditing;
+    prevLotDisplayTextRef.current = lotDisplayText;
+
+    // Clear the local typing draft when the committed display changes externally (picker,
+    // chevron, trade sheet, Order Ticket — even while `isLotEditing` is true) or when editing
+    // finishes (`true -> false`). Do NOT wipe a draft typed mid-open while `isLotEditing` is
+    // still `false` before the keyboard settle commit runs.
+    if (displayChangedExternally || endedEditing) {
+      setSyncedLocalDraft(null);
     }
-  }, [isLotEditing, lotDisplayText]);
+  }, [isLotEditing, lotDisplayText, setSyncedLocalDraft]);
 
   const handleAndroidDraftChange = React.useCallback(
     (text: string) => {
       const sanitized = sanitizeTradeVolumeDraft(text);
-      setLocalAndroidDraft(sanitized);
+      setSyncedLocalDraft(sanitized);
       onLotDraftChange?.(sanitized);
     },
-    [onLotDraftChange],
+    [onLotDraftChange, setSyncedLocalDraft],
   );
 
   const androidInputValue =
@@ -739,14 +768,26 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     return undefined;
   }, [canUseIncreaseLotControl, increaseLotPressBehavior, lotPickerAction, onIncreaseLot]);
 
+  // Latest uncommitted native footer lot draft typed in `ChartTradeLotSlotContent`, so an
+  // immediate Buy/Sell press commits and executes the typed lot (e.g. 0.05) instead of stale 0.01.
+  const pendingLotDraftRef = React.useRef<string | null>(null);
+
   // "Apply" on the iPhone keyboard bar: submit the typed lot.
   const handleLotAccessoryApply = React.useCallback(() => {
+    const activeDraft =
+      pendingLotDraftRef.current !== null
+        ? pendingLotDraftRef.current
+        : (isLotEditing && typeof lotDraft === 'string' ? lotDraft : null);
+    if (activeDraft !== null) {
+      onLotDraftSubmit?.({ nativeEvent: { text: activeDraft } });
+      return;
+    }
     onLotDraftSubmit?.();
-  }, [onLotDraftSubmit]);
+  }, [isLotEditing, lotDraft, onLotDraftSubmit]);
 
   // The trade handler: what happens on a Buy / Sell tap, and the busy / disabled flags.
   const {
-    handleTrade,
+    handleTrade: dispatchTrade,
     isChartTradeActionBusy,
     isChartTradeActionVisuallyLocked,
     chartTradeActionDisabled,
@@ -768,6 +809,31 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
     onTradeResult,
     onTradeQueueEvent,
   });
+
+  const handleTrade = React.useCallback(
+    (side: TradeSide) => {
+      const activeDraft = pendingLotDraftRef.current;
+      if (activeDraft !== null) {
+        const trimmed = activeDraft.trim();
+        if (trimmed) {
+          if (!isValidTradeVolume(trimmed, volumeBounds)) {
+            onLotDraftSubmit?.({ nativeEvent: { text: trimmed } });
+            return;
+          }
+          const normalized = normalizeTradeVolume(trimmed, volumeBounds);
+          pendingLotDraftRef.current = null;
+          useUserPreferences.getState().setTradeVolume(normalized);
+          onLotDraftSubmit?.({ nativeEvent: { text: trimmed } });
+          dispatchTrade(side, normalized);
+          return;
+        }
+        pendingLotDraftRef.current = null;
+        onLotDraftSubmit?.();
+      }
+      dispatchTrade(side);
+    },
+    [dispatchTrade, onLotDraftSubmit, volumeBounds],
+  );
 
   // The lot box is disabled only when the bar is not for the current chart symbol.
   // Lot chrome only cares about identity + invalid draft — not quote integrity.
@@ -925,6 +991,7 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
           lotDisplayText={lotDisplayText}
           lotInvalid={lotInvalid}
           lotInputRef={lotInputRef}
+          pendingLotDraftRef={pendingLotDraftRef}
           onEditLot={onEditLot}
           handleLotCenterPress={memoizedLotCenterPress}
           handleLotCenterLongPress={handleLotCenterLongPress}

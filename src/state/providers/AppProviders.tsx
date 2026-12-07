@@ -64,6 +64,8 @@ import {
   setTimedFetchBackgroundSuspended,
 } from '../../utils/apiLatency';
 import { abortInFlightGatewayLatencyProbe } from '../connectionLatency';
+import { abortInFlightSuperAdminLogoFetches } from '../../api/superAdminBrokerLogos';
+import { abortStartupIoPrewarmFetch } from '../../utils/startupIoPrewarm';
 import { clearEconomicCalendarCache } from '../../api/economicCalendar';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
 import { dispatchMemoryPressureTrim, type MemoryPressureReason } from '../../utils/memoryPressure';
@@ -403,6 +405,8 @@ export function AppProviders({ children }: PropsWithChildren) {
         if (state === 'background') {
           setTimedFetchBackgroundSuspended(true);
           abortInFlightGatewayLatencyProbe();
+          abortInFlightSuperAdminLogoFetches();
+          abortStartupIoPrewarmFetch();
           abortAllInFlightTimedFetches();
           void appQueryClient.cancelQueries().catch(() => undefined);
           trimInactiveQueryCaches('background');

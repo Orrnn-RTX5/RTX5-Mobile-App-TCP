@@ -30,6 +30,7 @@ import {
   computePolarFromCenter,
   computeRadialDividerTickLayout,
   computeRadialLiquidJellyScale,
+  isIosRadialOpeningDoubleTap,
   normalizeAngle360,
   resolveIosRadialGlassMode,
   resolveRadialSlotIndex,
@@ -220,4 +221,51 @@ test('iOS radial menu matches menubar clean Liquid Glass with zero shadow smudge
     chartSource,
     /if \(Platform\.OS !== 'ios'\) \{\s*chartTapRadialMenuRef\.current\?\.hideNow\(\);\s*\}/,
   );
+});
+
+test('iOS radial menu rejects stale dial centers and treats clamped-edge double-taps as dismiss instead of launching Drawing Tools', () => {
+  // Opening tap near the left edge (x=40, y=345) clamps the 224pt dial center to (122, 300),
+  // putting the Drawing Tools icon (angle 240°, offset ~(-81, +47)) right under the finger.
+  assert.equal(
+    isIosRadialOpeningDoubleTap({
+      dx: -80,
+      dy: 43,
+      anchorOffsetX: -82,
+      anchorOffsetY: 45,
+      elapsedMs: 220,
+    }),
+    true,
+  );
+
+  // Deliberate tap on another slot (e.g. timeframe H1 on the right side) executes immediately.
+  assert.equal(
+    isIosRadialOpeningDoubleTap({
+      dx: 88,
+      dy: 0,
+      anchorOffsetX: -82,
+      anchorOffsetY: 45,
+      elapsedMs: 220,
+    }),
+    false,
+  );
+
+  // Waiting beyond the double-tap window lets the user intentionally tap the clamped icon.
+  assert.equal(
+    isIosRadialOpeningDoubleTap({
+      dx: -80,
+      dy: 43,
+      anchorOffsetX: -82,
+      anchorOffsetY: 45,
+      elapsedMs: 520,
+    }),
+    false,
+  );
+
+  // Source guards: stale async measureInWindow callbacks and mid-entrance unmeasured taps cannot fire actions.
+  const iosRadialSource = readSource('src/features/chart/components/IosLiquidGlassRadialMenu.tsx');
+  const radialSource = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
+  assert.match(iosRadialSource, /openSession\.openId !== lastSeenOpenIdRef\.current/);
+  assert.match(iosRadialSource, /if \(!visibleRef\.current \|\| gen !== measureGenRef\.current\)/);
+  assert.match(iosRadialSource, /isIosRadialOpeningDoubleTap\(/);
+  assert.match(radialSource, /openSessionRef=\{iosOpenSessionRef\}/);
 });

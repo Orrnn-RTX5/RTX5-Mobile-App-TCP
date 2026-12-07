@@ -18,28 +18,41 @@
 
 // App theme colours (the light theme profit colour is reused here).
 /**
- * High-contrast semantic colors reserved for the live open-position P/L value.
+ * High-contrast, candle-distinct semantic colors reserved for live open-position
+ * trade lines, BUY/SELL + lot + currency labels, right-axis tags, and live P/L.
  *
- * These intentionally do not reuse the TP/SL line colors: those colors also
- * appear in projected stop labels, while this palette must stay prominent as
- * the value updates over same-hue candle bodies.
+ * Keeps existing chart/candle colors untouched while ensuring open trade overlays
+ * never visually merge into green (#26A69A), red (#EF5350 / #EF4444), royal-blue
+ * (#2563EB / #2962FF), or yellow/amber (#FACC15 / #F59E0B) candles.
  */
-import { GDark, GLight } from '../../../ui/theme/glass';
 
-// Profit and loss colours: one pair for dark backgrounds, one pair for light backgrounds.
+// Profit / BUY and loss / SELL colours: one high-contrast pair for dark canvases,
+// one high-contrast pair for light canvases (each WCAG >= 4.5:1 vs canvas, deep
+// royal cobalt blue for BUY/profit with strong contrast over teal #26A69A candles,
+// and pure deep red for loss/SELL with zero maroon/magenta tint).
 export const LIVE_CHART_PNL_COLORS = {
   darkCanvas: {
     profit: '#5CA8FF',
-    loss: '#FF5A5F',
+    loss: '#FF0000',
   },
   lightCanvas: {
-    profit: GLight.trading.profit,
-    loss: '#C62828',
+    profit: '#0026A3',
+    loss: '#C00000',
   },
 } as const;
 
-// Default palette hexes that should automatically upgrade to the canvas-tuned
-// institutional chart trade-line colors, while preserving explicit user overrides.
+// Minimum CIE76 Lab perceptual color difference between a resolved default live
+// trade-line color and the active chart's bullish/bearish candle colors.
+const MIN_CANDLE_DELTA_E = 20;
+const MIN_CANVAS_CONTRAST_RATIO = 4.5;
+
+const DARK_PROFIT_CANDIDATES = ['#5CA8FF', '#38BDF8', '#A78BFA', '#4ADE80', '#F8FAFC'] as const;
+const DARK_LOSS_CANDIDATES = ['#FF0000', '#FF1A1A', '#FB923C', '#FF5A5F', '#FBBF24', '#F8FAFC'] as const;
+const LIGHT_PROFIT_CANDIDATES = ['#0026A3', '#1D4ED8', '#6D28D9', '#047857', '#0F172A'] as const;
+const LIGHT_LOSS_CANDIDATES = ['#C00000', '#B45309', '#6D28D9', '#0F172A'] as const;
+
+// Default palette hexes that should automatically upgrade to the canvas-tuned,
+// candle-distinct chart trade-line colors, while preserving explicit user overrides.
 const DEFAULT_CHART_PROFIT_BLUE_COLORS = new Set([
   '#2962FF',
   '#4597FF',
@@ -47,6 +60,9 @@ const DEFAULT_CHART_PROFIT_BLUE_COLORS = new Set([
   '#2563EB',
   '#1D4ED8',
   '#5CA8FF',
+  '#38BDF8',
+  '#0369A1',
+  '#0026A3',
 ]);
 
 const DEFAULT_CHART_LOSS_RED_COLORS = new Set([
@@ -55,8 +71,14 @@ const DEFAULT_CHART_LOSS_RED_COLORS = new Set([
   '#F23645',
   '#EF5350',
   '#C62828',
+  '#C00000',
+  '#FF0000',
+  '#FF1A1A',
   '#FF5A5F',
   '#FF5252',
+  '#FB923C',
+  '#F472B6',
+  '#9D174D',
 ]);
 
 // A colour as three numbers from 0 to 255.
@@ -139,6 +161,76 @@ const getContrastRatio = (left: RgbColor, right: RgbColor): number => {
   return (brighter + 0.05) / (darker + 0.05);
 };
 
+// Converts sRGB into CIE L*a*b* (D65) so perceptual closeness to candle colours can be measured.
+const rgbToLab = (color: RgbColor): readonly [l: number, a: number, b: number] => {
+  const r = toLinearChannel(color[0]);
+  const g = toLinearChannel(color[1]);
+  const b = toLinearChannel(color[2]);
+  const x = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047;
+  const y = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 1.0;
+  const z = (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x);
+  const fy = f(y);
+  const fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+};
+
+export const getPerceptualColorDistance = (left: string, right: string): number | null => {
+  const parsedLeft = parseCssColor(left);
+  const parsedRight = parseCssColor(right);
+  if (!parsedLeft || !parsedRight) return null;
+  const [l1, a1, b1] = rgbToLab(parsedLeft);
+  const [l2, a2, b2] = rgbToLab(parsedRight);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+};
+
+const isDarkCanvasBackground = (background: string): boolean => {
+  const parsed = parseCssColor(background);
+  if (!parsed) return true;
+  return getRelativeLuminance(parsed) < 0.35;
+};
+
+const pickCandleDistinctCandidate = (
+  background: string,
+  candidates: readonly string[],
+  avoidColors: readonly string[],
+): string => {
+  const parsedBg = parseCssColor(background);
+  const parsedAvoid = avoidColors
+    .map((color) => parseCssColor(color))
+    .filter((color): color is RgbColor => color !== null)
+    .map((color) => rgbToLab(color));
+
+  if (parsedAvoid.length === 0) {
+    return candidates[0];
+  }
+
+  let bestColor = candidates[0];
+  let bestMinDistance = -1;
+
+  for (const candidate of candidates) {
+    const parsedCandidate = parseCssColor(candidate);
+    if (!parsedCandidate) continue;
+    const contrastOk = !parsedBg || getContrastRatio(parsedBg, parsedCandidate) >= MIN_CANVAS_CONTRAST_RATIO;
+    const [l1, a1, b1] = rgbToLab(parsedCandidate);
+    let minDistance = Number.POSITIVE_INFINITY;
+    for (const [l2, a2, b2] of parsedAvoid) {
+      const dist = Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+      if (dist < minDistance) minDistance = dist;
+    }
+    if (contrastOk && minDistance >= MIN_CANDLE_DELTA_E) {
+      return candidate;
+    }
+    if (contrastOk && minDistance > bestMinDistance) {
+      bestMinDistance = minDistance;
+      bestColor = candidate;
+    }
+  }
+
+  return bestColor;
+};
+
 // Of the two candidate colours, returns the one with more contrast against the background.
 const pickCanvasContrastColor = (
   background: string,
@@ -192,36 +284,51 @@ export const resolveLiveChartPnlColor = (
   );
 };
 
+export type ChartCandleColorPair = Readonly<{
+  up?: string;
+  down?: string;
+}>;
+
 /**
- * Resolves canvas-contrast-aware institutional profit (blue) and loss (red)
+ * Resolves canvas-contrast-aware, candle-distinct profit (BUY) and loss (SELL)
  * colors for open-position chart trade lines, labels, and price-axis tags.
  *
- * Built-in defaults (#2962FF / #DC2626 / #EF4444 / etc.) are tuned to the
- * active chart canvas (#5CA8FF / #FF5A5F on dark, #1D4ED8 / #C62828 on light)
- * so lines and BUY/SELL/USD labels stay clean and legible over candles. Custom
- * user-selected colors are preserved verbatim.
+ * Built-in defaults (#2962FF / #DC2626 / #EF4444 / etc.) upgrade to shades
+ * tuned to the active chart canvas (#5CA8FF / #FF0000 on dark, #0026A3 / #C00000
+ * on light) and automatically step away when a preset or custom bullish/bearish
+ * candle hue would visually blend into the trade line.
+ * Explicit custom user-selected trade line colors are preserved verbatim.
  */
 export const resolveOpenPositionTradeColors = (
   chartBackground: string,
   preferredProfitColor?: string,
   preferredLossColor?: string,
+  candleColors?: ChartCandleColorPair,
 ): { profitColor: string; lossColor: string } => {
   const normalizedProfit = preferredProfitColor?.trim().toUpperCase() || '';
   const normalizedLoss = preferredLossColor?.trim().toUpperCase() || '';
+  const darkCanvas = isDarkCanvasBackground(chartBackground);
+  const candleAvoid: string[] = [];
+  if (typeof candleColors?.up === 'string' && candleColors.up.trim()) {
+    candleAvoid.push(candleColors.up.trim());
+  }
+  if (typeof candleColors?.down === 'string' && candleColors.down.trim()) {
+    candleAvoid.push(candleColors.down.trim());
+  }
 
   const profitColor = !normalizedProfit || DEFAULT_CHART_PROFIT_BLUE_COLORS.has(normalizedProfit)
-    ? pickCanvasContrastColor(
+    ? pickCandleDistinctCandidate(
         chartBackground,
-        LIVE_CHART_PNL_COLORS.darkCanvas.profit,
-        LIVE_CHART_PNL_COLORS.lightCanvas.profit,
+        darkCanvas ? DARK_PROFIT_CANDIDATES : LIGHT_PROFIT_CANDIDATES,
+        candleAvoid,
       )
     : preferredProfitColor!.trim();
 
   const lossColor = !normalizedLoss || DEFAULT_CHART_LOSS_RED_COLORS.has(normalizedLoss)
-    ? pickCanvasContrastColor(
+    ? pickCandleDistinctCandidate(
         chartBackground,
-        LIVE_CHART_PNL_COLORS.darkCanvas.loss,
-        LIVE_CHART_PNL_COLORS.lightCanvas.loss,
+        darkCanvas ? DARK_LOSS_CANDIDATES : LIGHT_LOSS_CANDIDATES,
+        [...candleAvoid, profitColor],
       )
     : preferredLossColor!.trim();
 
@@ -230,18 +337,20 @@ export const resolveOpenPositionTradeColors = (
 
 /**
  * Returns the P/L-driven open trade line color for both BUY and SELL:
- * profit (>= 0) -> professional blue, loss (< 0) -> professional red.
+ * profit (>= 0) -> high-contrast cool profit tone, loss (< 0) -> high-contrast warm/crimson loss tone.
  */
 export const resolveOpenPositionPnlColor = (
   livePnl: number,
   chartBackground: string,
   preferredProfitColor?: string,
   preferredLossColor?: string,
+  candleColors?: ChartCandleColorPair,
 ): string => {
   const { profitColor, lossColor } = resolveOpenPositionTradeColors(
     chartBackground,
     preferredProfitColor,
     preferredLossColor,
+    candleColors,
   );
   return Number.isFinite(livePnl) && livePnl < 0 ? lossColor : profitColor;
 };

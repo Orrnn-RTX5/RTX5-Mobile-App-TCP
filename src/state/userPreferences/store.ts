@@ -707,7 +707,10 @@ export function normalizePersistedUserPreferencesState(
     quoteViewMode: isQuoteViewMode(state.quoteViewMode) ? state.quoteViewMode : 'list',
     chartSymbol,
     chartTimeframe: normalizeCandleHistoryTimeframe(state.chartTimeframe),
-    tradeVolume: normalizeTradeVolume(state.tradeVolume ?? DEFAULT_TRADE_VOLUME),
+    tradeVolume:
+      typeof state.tradeVolume === 'number' && Number.isFinite(state.tradeVolume) && state.tradeVolume > 0
+        ? state.tradeVolume
+        : normalizeTradeVolume(state.tradeVolume ?? DEFAULT_TRADE_VOLUME),
     chartTradeVolumeDisplayMode: isChartTradeVolumeDisplayMode(state.chartTradeVolumeDisplayMode)
       ? state.chartTradeVolumeDisplayMode
       : 'lots',

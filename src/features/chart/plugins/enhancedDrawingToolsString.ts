@@ -4259,13 +4259,211 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     });
   };
 
+  AdvancedDrawingToolsManager.prototype._getChartHostViewportSize = function () {
+    var host = this._chartHost;
+    if (!host && typeof document !== 'undefined' && document && typeof document.getElementById === 'function') {
+      try { host = document.getElementById('chart'); } catch (_hostErr) { host = null; }
+    }
+    if (host && isFiniteNumber(host.clientWidth) && host.clientWidth > 0 && isFiniteNumber(host.clientHeight) && host.clientHeight > 0) {
+      this._cachedHostSize = { width: host.clientWidth, height: host.clientHeight };
+      return this._cachedHostSize;
+    }
+    if (host && typeof host.getBoundingClientRect === 'function') {
+      try {
+        var rect = host.getBoundingClientRect();
+        if (rect && isFiniteNumber(rect.width) && rect.width > 0 && isFiniteNumber(rect.height) && rect.height > 0) {
+          this._cachedHostSize = { width: rect.width, height: rect.height };
+          return this._cachedHostSize;
+        }
+      } catch (_rectErr) {}
+    }
+    if (this._cachedHostSize && this._cachedHostSize.width > 0 && this._cachedHostSize.height > 0) {
+      return this._cachedHostSize;
+    }
+    return null;
+  };
+
+  AdvancedDrawingToolsManager.prototype._lineIntersectsViewport = function (
+    x1, y1, x2, y2, minX, minY, maxX, maxY, extendLeft, extendRight
+  ) {
+    var dx = x2 - x1;
+    var dy = y2 - y1;
+    if (dx === 0 && dy === 0) {
+      return x1 >= minX && x1 <= maxX && y1 >= minY && y1 <= maxY;
+    }
+    var t0 = extendLeft ? -Infinity : 0;
+    var t1 = extendRight ? Infinity : 1;
+    var edges = [
+      [-dx, x1 - minX],
+      [dx, maxX - x1],
+      [-dy, y1 - minY],
+      [dy, maxY - y1]
+    ];
+    for (var i = 0; i < 4; i += 1) {
+      var p = edges[i][0];
+      var q = edges[i][1];
+      if (p === 0) {
+        if (q < 0) return false;
+      } else {
+        var r = q / p;
+        if (p < 0) {
+          if (r > t1) return false;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return false;
+          if (r < t1) t1 = r;
+        }
+      }
+    }
+    return t0 <= t1;
+  };
+
+  AdvancedDrawingToolsManager.prototype._isRecordInVisibleViewport = function (record) {
+    if (!this._isRecordPresentationVisible(record) || !record.primitive || !Array.isArray(record.points) || record.points.length === 0) {
+      return false;
+    }
+    var self = this;
+    var resolveY = function (price) {
+      if (!isFiniteNumber(price) || !self._series || typeof self._series.priceToCoordinate !== 'function') {
+        return null;
+      }
+      try {
+        var coord = self._series.priceToCoordinate(price);
+        return isFiniteNumber(coord) ? coord : null;
+      } catch (_priceErr) {
+        return null;
+      }
+    };
+    var resolveX = function (time) {
+      if (time === null || time === undefined) return null;
+      var coord = resolveCoordinateFromTime(self._chart, self._series, time);
+      return isFiniteNumber(coord) ? coord : null;
+    };
+
+    var viewport = this._getChartHostViewportSize();
+    var kind = record.kind;
+    if (!viewport) {
+      for (var fi = 0; fi < record.points.length; fi += 1) {
+        var fpt = record.points[fi];
+        if (!fpt) continue;
+        if (kind === 'verticalLine') {
+          if (resolveX(fpt.time) !== null) return true;
+        } else if (resolveY(fpt.price) !== null) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    var margin = 24;
+    var vxMin = -margin;
+    var vxMax = viewport.width + margin;
+    var vyMin = -margin;
+    var vyMax = viewport.height + margin;
+
+    if (kind === 'horizontalLine' || kind === 'textLevel') {
+      var hy = resolveY(record.points[0].price);
+      return hy !== null && hy >= vyMin && hy <= vyMax;
+    }
+    if (kind === 'horizontalRay') {
+      var hrx = resolveX(record.points[0].time);
+      var hry = resolveY(record.points[0].price);
+      return hry !== null && hry >= vyMin && hry <= vyMax && hrx !== null && hrx <= vxMax;
+    }
+    if (kind === 'verticalLine') {
+      var vx = resolveX(record.points[0].time);
+      return vx !== null && vx >= vxMin && vx <= vxMax;
+    }
+    if ((kind === 'extendedLine' || kind === 'ray' || kind === 'trendline') && record.points.length >= 2) {
+      var lx1 = resolveX(record.points[0].time);
+      var ly1 = resolveY(record.points[0].price);
+      var lx2 = resolveX(record.points[1].time);
+      var ly2 = resolveY(record.points[1].price);
+      if (lx1 !== null && ly1 !== null && lx2 !== null && ly2 !== null) {
+        var extLeft = kind === 'extendedLine' || record.extendMode === 'left' || record.extendMode === 'both';
+        var extRight = kind === 'extendedLine' || kind === 'ray' || record.extendMode === 'right' || record.extendMode === 'both';
+        return this._lineIntersectsViewport(lx1, ly1, lx2, ly2, vxMin, vyMin, vxMax, vyMax, extLeft, extRight);
+      }
+      return false;
+    }
+
+    var minX = Infinity;
+    var maxX = -Infinity;
+    var minY = Infinity;
+    var maxY = -Infinity;
+    for (var pi = 0; pi < record.points.length; pi += 1) {
+      var pt = record.points[pi];
+      if (!pt) continue;
+      var px = resolveX(pt.time);
+      var py = resolveY(pt.price);
+      if (px !== null) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+      }
+      if (py !== null) {
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+    if ((kind === 'prediction' || kind === 'shortPosition') && record.position && isFiniteNumber(record.position.stopPrice)) {
+      var stopY = resolveY(record.position.stopPrice);
+      if (stopY !== null) {
+        if (stopY < minY) minY = stopY;
+        if (stopY > maxY) maxY = stopY;
+      }
+    }
+    if ((kind === 'fib' || kind === 'fibExtension') && Array.isArray(record.levels) && record.points.length >= 2) {
+      var fp0 = record.points[0].price;
+      var fp1 = record.points[1].price;
+      var fBase = kind === 'fibExtension' && record.points.length >= 3 && isFiniteNumber(record.points[2].price) ? record.points[2].price : fp1;
+      if (isFiniteNumber(fp0) && isFiniteNumber(fp1)) {
+        var fSpan = fp1 - fp0;
+        for (var li = 0; li < record.levels.length; li += 1) {
+          var lvl = record.levels[li];
+          if (!lvl || lvl.visible === false || !isFiniteNumber(lvl.value)) continue;
+          var fyA = resolveY(record.reverse ? (fp0 + fSpan * lvl.value) : (fBase - fSpan * lvl.value));
+          var fyB = resolveY(fp0 + fSpan * lvl.value);
+          if (fyA !== null) {
+            if (fyA < minY) minY = fyA;
+            if (fyA > maxY) maxY = fyA;
+          }
+          if (fyB !== null) {
+            if (fyB < minY) minY = fyB;
+            if (fyB > maxY) maxY = fyB;
+          }
+        }
+      }
+    }
+    if (minX === Infinity || minY === Infinity) {
+      return false;
+    }
+    if (record.extendMode === 'left' || record.extendMode === 'both') {
+      minX = Math.min(minX, 0);
+    }
+    if (record.extendMode === 'right' || record.extendMode === 'both') {
+      maxX = Math.max(maxX, viewport.width);
+    }
+    if (kind === 'rectangle' && record.extendUntil && record.extendUntil !== 'none' && minX <= vxMax) {
+      maxX = Math.max(maxX, viewport.width);
+    }
+    if ((kind === 'gannFan' || kind === 'pitchfork') && record.points.length >= 2) {
+      var gx0 = resolveX(record.points[0].time);
+      var gx1 = resolveX(record.points[1].time);
+      if (gx0 !== null && gx1 !== null) {
+        if (gx1 >= gx0 && minX <= vxMax) maxX = Math.max(maxX, viewport.width);
+        if (gx1 < gx0 && maxX >= vxMin) minX = Math.min(minX, 0);
+      }
+    }
+    return maxX >= vxMin && minX <= vxMax && maxY >= vyMin && minY <= vyMax;
+  };
+
   AdvancedDrawingToolsManager.prototype._getVisibleDrawingCount = function () {
     if (this._hidden || !Array.isArray(this._records) || this._records.length === 0) {
       return 0;
     }
     var visibleCount = 0;
     for (var i = 0; i < this._records.length; i += 1) {
-      if (this._isRecordPresentationVisible(this._records[i])) {
+      if (this._isRecordInVisibleViewport(this._records[i])) {
         visibleCount += 1;
       }
     }
@@ -5212,7 +5410,11 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }, this);
     this._selectedRecordId = null;
     if (removed) {
-      this._emitDrawingsChanged();
+      if (this._getVisibleDrawingCount() === 0) {
+        this._lastEmptyChartTap = null;
+        this._lastDrawingTap = null;
+      }
+      this._emitDrawingsChanged({ allowEmptySync: true });
       this._emitSelectionChanged();
     }
   };
@@ -5732,7 +5934,11 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
       this._recountDrawingCounters();
       this._refreshRecordPresentationVisibility();
-      this._emitDrawingsChanged();
+      if (this._getVisibleDrawingCount() === 0) {
+        this._lastEmptyChartTap = null;
+        this._lastDrawingTap = null;
+      }
+      this._emitDrawingsChanged({ allowEmptySync: true });
       this._emitSelectionChanged();
     } finally {
       this._historyRestoreInProgress = false;
@@ -5764,14 +5970,16 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     return true;
   };
 
-  AdvancedDrawingToolsManager.prototype._emitDrawingsChanged = function () {
+  AdvancedDrawingToolsManager.prototype._emitDrawingsChanged = function (options) {
     safeNotify('DRAWINGS_CHANGED', {
       drawings: this._records
         .map(function (record) { return this._serializeRecordForHost(record); }, this)
         .filter(function (record) { return record !== null; }),
       canUndo: this._undoSnapshots.length > 0,
       canRedo: this._redoSnapshots.length > 0,
-      selectedDrawingId: this._selectedRecordId || null
+      selectedDrawingId: this._selectedRecordId || null,
+      visibleDrawingCount: this._getVisibleDrawingCount(),
+      allowEmptySync: !!(options && options.allowEmptySync)
     });
     this._refreshDrawingBadges();
   };
@@ -6489,7 +6697,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._lastEmptyChartTap = null;
     this._lastDrawingTap = null;
     this.setActiveTool('none');
-    this._emitDrawingsChanged();
+    this._emitDrawingsChanged({ allowEmptySync: true });
     this._emitSelectionChanged();
   };
 

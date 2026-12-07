@@ -19,6 +19,7 @@ import { createWebViewReplayChartAdapter } from './chartAdapter';
 import {
   buildReplayChartOverlayPayload,
   buildReplayOverlayPnlPatches,
+  type ReplayOverlayChartColors,
 } from './components/ReplayTradeOverlays';
 import type { ReplayDrawingRecordLike } from './drawingVisibility';
 import { isBarReplayEnabled } from './flags';
@@ -44,6 +45,7 @@ export interface UseChartScreenReplayBridgeParams {
   chartSymbol: string;
   chartTimeframe: string;
   chartVisualType: string;
+  chartColors?: ReplayOverlayChartColors;
   liveCandles: readonly ReplayCandle[];
   liveDrawings: readonly ReplayDrawingRecordLike[];
   dataContextSig: string;
@@ -72,6 +74,7 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
     chartSymbol,
     chartTimeframe,
     chartVisualType,
+    chartColors,
     liveCandles,
     liveDrawings,
     dataContextSig,
@@ -105,6 +108,8 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
   dataContextSigRef.current = dataContextSig;
   const chartVisualTypeRef = useRef(chartVisualType);
   chartVisualTypeRef.current = chartVisualType;
+  const chartColorsRef = useRef(chartColors);
+  chartColorsRef.current = chartColors;
   const chartTimeframeRef = useRef(chartTimeframe);
   chartTimeframeRef.current = chartTimeframe;
   const liveCandlesRef = useRef(liveCandles);
@@ -214,6 +219,7 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
           accountCurrency: currency,
           digits,
           dataContextSig: ctxSig,
+          chartColors: chartColorsRef.current,
         });
         injectJavaScript(`
           if (typeof window.setChartOverlays === 'function') {
@@ -222,7 +228,7 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
           true;
         `);
       } else if (state.simPositions.length > 0) {
-        const patches = buildReplayOverlayPnlPatches(state.simPositions, currency);
+        const patches = buildReplayOverlayPnlPatches(state.simPositions, currency, chartColorsRef.current);
         injectJavaScript(`
           if (typeof window.updateOverlayTradeLabelValues === 'function') {
             window.updateOverlayTradeLabelValues(${JSON.stringify(patches)}, ${JSON.stringify(ctxSig)});
@@ -272,9 +278,10 @@ export function useChartScreenReplayBridge(params: UseChartScreenReplayBridgePar
           accountCurrency: currency,
           digits,
           dataContextSig: ctxSig,
+          chartColors: chartColorsRef.current,
         });
       } else if (state.simPositions.length > 0) {
-        overlayPatches = buildReplayOverlayPnlPatches(state.simPositions, currency);
+        overlayPatches = buildReplayOverlayPnlPatches(state.simPositions, currency, chartColorsRef.current);
       }
       lastAppliedSimRevision = state.simRevision;
 

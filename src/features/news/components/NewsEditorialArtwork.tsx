@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { memo, useCallback, useState } from 'react';
+import { Platform, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, {
   Circle,
   Defs,
@@ -12,7 +12,6 @@ import Svg, {
   Stop,
 } from 'react-native-svg';
 import {
-  FONT_FAMILY,
   FONT_SIZE,
   FONT_WEIGHT,
   LETTER_SPACING,
@@ -20,7 +19,15 @@ import {
   TABULAR_NUMS,
   TEXT_METRICS,
 } from '../../../ui/theme/typography';
-import type { NewsChartCandle, NewsChartSeries } from '../newsMarketChart';
+import {
+  buildNewsChartGeometry,
+  buildNewsChartTimeTicks,
+  formatNewsChartChangePct,
+  formatNewsChartPrice,
+  inferNewsChartDecimals,
+  inferNewsChartWindowLabel,
+} from '../newsChartGeometry';
+import type { NewsChartSeries } from '../newsMarketChart';
 
 export interface NewsEditorialArtworkProps {
   itemId: number;
@@ -31,126 +38,634 @@ export interface NewsEditorialArtworkProps {
   variant: 'hero' | 'thumb' | 'reader';
 }
 
-interface PlottedCandle {
-  x: number;
-  bodyY: number;
-  bodyH: number;
-  wickTop: number;
-  wickBottom: number;
-  isUp: boolean;
-  volY: number;
-  volH: number;
+const THUMB_WIDTH = 108;
+const THUMB_HEIGHT = 80;
+const THUMB_HEADER_HEIGHT = 36;
+const THUMB_PLOT_HEIGHT = THUMB_HEIGHT - THUMB_HEADER_HEIGHT;
+
+const HERO_PLOT_HEIGHT = 104;
+const READER_PLOT_HEIGHT = 78;
+const AXIS_RAIL_WIDTH = 58;
+const DEFAULT_WIDE_PLOT_WIDTH = 284;
+const LAST_TAG_HEIGHT = 16;
+const AXIS_LABEL_HEIGHT = 12;
+const AXIS_COLLISION_PX = 14;
+
+interface ChartTheme {
+  surfaceColors: readonly [string, string];
+  cardShadowBg: string;
+  strokeColor: string;
+  pillBg: string;
+  pillText: string;
+  lastTagBg: string;
+  lastTagText: string;
+  candleUpBody: string;
+  candleUpWick: string;
+  candleDownBody: string;
+  candleDownWick: string;
+  volUpColor: string;
+  volDownColor: string;
+  tickerColor: string;
+  secondaryColor: string;
+  axisTextColor: string;
+  gridColor: string;
+  dividerColor: string;
+  baselineColor: string;
+  borderColor: string;
+  chipBg: string;
+  chipText: string;
+  dotCoreColor: string;
+  areaTopOpacity: number;
+  areaMidOpacity: number;
 }
 
-interface PlottedChartGeometry {
-  linePath: string;
-  areaPath: string;
-  maPath: string;
-  baselineY: number;
-  endX: number;
-  endY: number;
-  candles: PlottedCandle[];
-}
-
-function buildRealChartGeometry(
-  rawCandles: readonly NewsChartCandle[],
-  width: number,
-  height: number,
-  padLeft: number,
-  padRight: number,
-  padTop: number,
-  padBottom: number,
-  maxVisibleCandles: number,
-): PlottedChartGeometry {
-  const candles =
-    rawCandles.length > maxVisibleCandles
-      ? rawCandles.slice(rawCandles.length - maxVisibleCandles)
-      : rawCandles;
-
-  let minPrice = Number.POSITIVE_INFINITY;
-  let maxPrice = Number.NEGATIVE_INFINITY;
-  let maxVol = 0;
-
-  for (let i = 0; i < candles.length; i += 1) {
-    const c = candles[i];
-    if (c.low < minPrice) minPrice = c.low;
-    if (c.high > maxPrice) maxPrice = c.high;
-    if (c.volume > maxVol) maxVol = c.volume;
+function getChartTheme(isDark: boolean, isPositive: boolean): ChartTheme {
+  if (isDark) {
+    return {
+      surfaceColors: ['#1A1E26', '#14171E'],
+      cardShadowBg: '#1A1E26',
+      strokeColor: isPositive ? '#34D399' : '#F87171',
+      pillBg: isPositive ? 'rgba(52, 211, 153, 0.14)' : 'rgba(248, 113, 113, 0.14)',
+      pillText: isPositive ? '#6EE7B7' : '#FCA5A5',
+      lastTagBg: isPositive ? '#059669' : '#DC2626',
+      lastTagText: '#FFFFFF',
+      candleUpBody: 'rgba(52, 211, 153, 0.25)',
+      candleUpWick: 'rgba(52, 211, 153, 0.36)',
+      candleDownBody: 'rgba(248, 113, 113, 0.23)',
+      candleDownWick: 'rgba(248, 113, 113, 0.34)',
+      volUpColor: 'rgba(52, 211, 153, 0.20)',
+      volDownColor: 'rgba(248, 113, 113, 0.18)',
+      tickerColor: '#F1F5F9',
+      secondaryColor: '#94A3B8',
+      axisTextColor: '#64748B',
+      gridColor: 'rgba(255, 255, 255, 0.055)',
+      dividerColor: 'rgba(255, 255, 255, 0.07)',
+      baselineColor: 'rgba(255, 255, 255, 0.22)',
+      borderColor: 'rgba(255, 255, 255, 0.09)',
+      chipBg: 'rgba(255, 255, 255, 0.08)',
+      chipText: '#CBD5E1',
+      dotCoreColor: '#14171E',
+      areaTopOpacity: 0.24,
+      areaMidOpacity: 0.06,
+    };
   }
 
-  const rawSpan = maxPrice - minPrice;
-  const pricePad = rawSpan > 0 ? rawSpan * 0.08 : Math.max(Math.abs(maxPrice) * 0.001, 1e-6);
-  const scaleMin = minPrice - pricePad;
-  const scaleMax = maxPrice + pricePad;
-  const scaleSpan = Math.max(scaleMax - scaleMin, 1e-9);
-
-  const plotW = Math.max(1, width - padLeft - padRight);
-  const plotH = Math.max(1, height - padTop - padBottom);
-  const n = candles.length;
-  const stepX = plotW / Math.max(1, n - 1);
-
-  const toY = (price: number): number =>
-    Number((padTop + (1 - (price - scaleMin) / scaleSpan) * plotH).toFixed(2));
-
-  const closePts = candles.map((c, idx) => ({
-    x: Number((padLeft + idx * stepX).toFixed(2)),
-    y: toY(c.close),
-  }));
-
-  const linePath = closePts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-  const bottomEdge = Number((height - 1).toFixed(2));
-  const areaPath = `${linePath} L ${closePts[n - 1].x} ${bottomEdge} L ${closePts[0].x} ${bottomEdge} Z`;
-
-  // Real 3-bar simple moving average computed directly from live closing prices
-  const maPath = candles
-    .map((_, idx) => {
-      const start = Math.max(0, idx - 2);
-      let sum = 0;
-      for (let j = start; j <= idx; j += 1) {
-        sum += candles[j].close;
-      }
-      const avg = sum / (idx - start + 1);
-      return `${idx === 0 ? 'M' : 'L'} ${closePts[idx].x} ${toY(avg)}`;
-    })
-    .join(' ');
-
-  const volMaxH = Math.max(5, Math.round(height * 0.14));
-  const plotted: PlottedCandle[] = candles.map((c, idx) => {
-    const openY = toY(c.open);
-    const closeY = closePts[idx].y;
-    const bodyY = Number(Math.min(openY, closeY).toFixed(2));
-    const bodyH = Number(Math.max(1.8, Math.abs(closeY - openY)).toFixed(2));
-    const volRatio = maxVol > 0 ? Math.min(1, c.volume / maxVol) : 0;
-    const volH = volRatio > 0 ? Number(Math.max(1.5, volMaxH * volRatio).toFixed(2)) : 0;
-
-    return {
-      x: closePts[idx].x,
-      bodyY,
-      bodyH,
-      wickTop: toY(c.high),
-      wickBottom: toY(c.low),
-      isUp: c.close >= c.open,
-      volY: Number((height - volH).toFixed(2)),
-      volH,
-    };
-  });
-
   return {
-    linePath,
-    areaPath,
-    maPath,
-    baselineY: toY(candles[0].open),
-    endX: closePts[n - 1].x,
-    endY: closePts[n - 1].y,
-    candles: plotted,
+    surfaceColors: ['#FFFFFF', '#F8FAFC'],
+    cardShadowBg: '#FFFFFF',
+    strokeColor: isPositive ? '#059669' : '#DC2626',
+    pillBg: isPositive ? 'rgba(5, 150, 105, 0.10)' : 'rgba(220, 38, 38, 0.09)',
+    pillText: isPositive ? '#047857' : '#B91C1C',
+    lastTagBg: isPositive ? '#059669' : '#DC2626',
+    lastTagText: '#FFFFFF',
+    candleUpBody: 'rgba(5, 150, 105, 0.23)',
+    candleUpWick: 'rgba(5, 150, 105, 0.34)',
+    candleDownBody: 'rgba(220, 38, 38, 0.21)',
+    candleDownWick: 'rgba(220, 38, 38, 0.32)',
+    volUpColor: 'rgba(5, 150, 105, 0.16)',
+    volDownColor: 'rgba(220, 38, 38, 0.14)',
+    tickerColor: '#0F172A',
+    secondaryColor: '#64748B',
+    axisTextColor: '#94A3B8',
+    gridColor: 'rgba(15, 23, 42, 0.055)',
+    dividerColor: 'rgba(15, 23, 42, 0.07)',
+    baselineColor: 'rgba(15, 23, 42, 0.20)',
+    borderColor: 'rgba(15, 23, 42, 0.09)',
+    chipBg: '#F1F5F9',
+    chipText: '#475569',
+    dotCoreColor: '#FFFFFF',
+    areaTopOpacity: 0.18,
+    areaMidOpacity: 0.05,
   };
 }
 
-function formatChangePct(changePct: number | null): string | null {
-  if (changePct === null || !Number.isFinite(changePct)) return null;
-  const sign = changePct > 0 ? '+' : '';
-  return `${sign}${changePct.toFixed(2)}%`;
+interface WideMarketChartCardProps {
+  areaGradId: string;
+  series: NewsChartSeries;
+  categoryLabel: string;
+  isImportant: boolean;
+  isDark: boolean;
+  isHero: boolean;
+  theme: ChartTheme;
 }
+
+/**
+ * Full-width institutional market card (`hero` lead story & `reader` banner).
+ * Measures its exact SVG plot width via `onLayout` so `viewBox` stays 1:1
+ * (crisp circles, uniform strokes, collision-free right-side price rail).
+ */
+const WideMarketChartCard: React.FC<WideMarketChartCardProps> = memo(
+  function WideMarketChartCard({
+    areaGradId,
+    series,
+    categoryLabel,
+    isImportant,
+    isDark,
+    isHero,
+    theme,
+  }) {
+    const [plotWidth, setPlotWidth] = useState(DEFAULT_WIDE_PLOT_WIDTH);
+
+    const handlePlotLayout = useCallback((event: LayoutChangeEvent) => {
+      const measured = Math.round(event.nativeEvent.layout.width);
+      if (measured >= 40) {
+        setPlotWidth((prev) => (prev === measured ? prev : measured));
+      }
+    }, []);
+
+    const plotHeight = isHero ? HERO_PLOT_HEIGHT : READER_PLOT_HEIGHT;
+    const chart = buildNewsChartGeometry(series.candles, {
+      width: plotWidth,
+      height: plotHeight,
+      padLeft: 10,
+      padRight: 10,
+      padTop: isHero ? 12 : 10,
+      padBottom: isHero ? 12 : 10,
+      volumeBandHeight: isHero ? 13 : 9,
+      volumeGap: isHero ? 6 : 4,
+      splineTension: 0.78,
+    });
+
+    const decimals = inferNewsChartDecimals(series.candles);
+    const lastPriceLabel = formatNewsChartPrice(chart.lastClose, decimals);
+    const highPriceLabel = formatNewsChartPrice(chart.maxPrice, decimals);
+    const midPriceLabel = formatNewsChartPrice(chart.midPrice, decimals);
+    const lowPriceLabel = formatNewsChartPrice(chart.minPrice, decimals);
+    const changeLabel = formatNewsChartChangePct(series.changePct);
+    const windowLabel = inferNewsChartWindowLabel(series.candles);
+    const timeTicks = isHero ? buildNewsChartTimeTicks(series.candles, 4) : [];
+
+    const candleBodyW = Number(
+      Math.max(2.2, Math.min(isHero ? 5.2 : 4.2, chart.slotWidth * 0.42)).toFixed(2),
+    );
+    const volBarW = Number(
+      Math.max(2.2, Math.min(isHero ? 5.8 : 4.6, chart.slotWidth * 0.48)).toFixed(2),
+    );
+
+    const roundedPct =
+      series.changePct !== null && Number.isFinite(series.changePct)
+        ? Math.abs(series.changePct) < 0.005
+          ? 0
+          : series.changePct
+        : null;
+    const caretName =
+      roundedPct === null || roundedPct === 0
+        ? null
+        : roundedPct > 0
+          ? 'caret-up'
+          : 'caret-down';
+
+    // Clamp floating last-price pill cleanly inside the right price rail
+    const pillTop = Math.max(
+      2,
+      Math.min(plotHeight - LAST_TAG_HEIGHT - 2, Math.round(chart.endY - LAST_TAG_HEIGHT / 2)),
+    );
+    const pillCenterY = pillTop + LAST_TAG_HEIGHT / 2;
+
+    const rawTicks = chart.isFlat
+      ? []
+      : isHero
+        ? [
+            { key: 'high', y: chart.highY, label: highPriceLabel },
+            { key: 'mid', y: chart.midY, label: midPriceLabel },
+            { key: 'low', y: chart.lowY, label: lowPriceLabel },
+          ]
+        : [
+            { key: 'high', y: chart.highY, label: highPriceLabel },
+            { key: 'low', y: chart.lowY, label: lowPriceLabel },
+          ];
+
+    const visibleAxisTicks = rawTicks.filter(
+      (tick) => Math.abs(tick.y - pillCenterY) >= AXIS_COLLISION_PX,
+    );
+
+    const gridYs = chart.isFlat
+      ? [plotHeight / 2]
+      : isHero
+        ? [chart.highY, chart.midY, chart.lowY]
+        : [chart.highY, chart.lowY];
+
+    return (
+      <View
+        accessible={false}
+        pointerEvents="none"
+        style={[
+          isHero ? styles.heroShadowWrap : styles.readerShadowWrap,
+          !isDark && styles.lightCardShadow,
+          { backgroundColor: theme.cardShadowBg },
+        ]}
+      >
+        <View
+          style={[
+            isHero ? styles.heroCardInner : styles.readerCardInner,
+            { borderColor: theme.borderColor },
+          ]}
+        >
+          <LinearGradient
+            colors={[theme.surfaceColors[0], theme.surfaceColors[1]]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+
+          {/* Structured Header Strip (zero overlap over chart plot) */}
+          {isHero ? (
+            <View
+              style={[
+                styles.heroHeader,
+                { borderBottomColor: theme.dividerColor },
+              ]}
+            >
+              <View style={styles.heroHeaderTopRow}>
+                <View style={styles.symbolGroup}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.heroSymbol, { color: theme.tickerColor }]}
+                  >
+                    {series.symbol}
+                  </Text>
+                  {windowLabel ? (
+                    <View
+                      style={[styles.windowChip, { backgroundColor: theme.chipBg }]}
+                    >
+                      <Text
+                        style={[styles.windowChipText, { color: theme.chipText }]}
+                      >
+                        {windowLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {categoryLabel ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.categoryText, { color: theme.secondaryColor }]}
+                    >
+                      · {categoryLabel}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {isImportant ? (
+                  <View
+                    style={[
+                      styles.alertPill,
+                      {
+                        backgroundColor: isDark
+                          ? 'rgba(251, 191, 36, 0.14)'
+                          : 'rgba(217, 119, 6, 0.10)',
+                        borderColor: isDark
+                          ? 'rgba(251, 191, 36, 0.30)'
+                          : 'rgba(217, 119, 6, 0.24)',
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="star"
+                      size={9}
+                      color={isDark ? '#FBBF24' : '#B45309'}
+                    />
+                    <Text
+                      style={[
+                        styles.alertPillText,
+                        { color: isDark ? '#FDE68A' : '#92400E' },
+                      ]}
+                    >
+                      KEY ALERT
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.heroHeaderBottomRow}>
+                <View style={styles.priceGroup}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.heroLastPrice, { color: theme.tickerColor }]}
+                  >
+                    {lastPriceLabel}
+                  </Text>
+                  {changeLabel ? (
+                    <View
+                      style={[styles.changePill, { backgroundColor: theme.pillBg }]}
+                    >
+                      {caretName ? (
+                        <Ionicons
+                          name={caretName}
+                          size={9}
+                          color={theme.pillText}
+                        />
+                      ) : null}
+                      <Text
+                        style={[styles.changePillText, { color: theme.pillText }]}
+                      >
+                        {changeLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {!chart.isFlat ? (
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
+                    style={[styles.rangeSummary, { color: theme.axisTextColor }]}
+                  >
+                    H{' '}
+                    <Text style={[styles.rangeValue, { color: theme.secondaryColor }]}>
+                      {highPriceLabel}
+                    </Text>
+                    {'  '}L{' '}
+                    <Text style={[styles.rangeValue, { color: theme.secondaryColor }]}>
+                      {lowPriceLabel}
+                    </Text>
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.readerHeader,
+                { borderBottomColor: theme.dividerColor },
+              ]}
+            >
+              <View style={styles.symbolGroup}>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.readerSymbol, { color: theme.tickerColor }]}
+                >
+                  {series.symbol}
+                </Text>
+                {windowLabel ? (
+                  <View
+                    style={[styles.windowChip, { backgroundColor: theme.chipBg }]}
+                  >
+                    <Text
+                      style={[styles.windowChipText, { color: theme.chipText }]}
+                    >
+                      {windowLabel}
+                    </Text>
+                  </View>
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[styles.readerLastPrice, { color: theme.tickerColor }]}
+                >
+                  {lastPriceLabel}
+                </Text>
+              </View>
+
+              {changeLabel ? (
+                <View
+                  style={[styles.changePill, { backgroundColor: theme.pillBg }]}
+                >
+                  {caretName ? (
+                    <Ionicons name={caretName} size={9} color={theme.pillText} />
+                  ) : null}
+                  <Text
+                    style={[styles.changePillText, { color: theme.pillText }]}
+                  >
+                    {changeLabel}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          )}
+
+          {/* Plot Canvas + Right-Side Price Scale Rail */}
+          <View style={[styles.plotRow, { height: plotHeight }]}>
+            <View
+              style={styles.svgCanvasWrap}
+              onLayout={handlePlotLayout}
+            >
+              <Svg
+                width="100%"
+                height={plotHeight}
+                viewBox={`0 0 ${plotWidth} ${plotHeight}`}
+              >
+                <Defs>
+                  <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                    <Stop
+                      offset="0%"
+                      stopColor={theme.strokeColor}
+                      stopOpacity={theme.areaTopOpacity}
+                    />
+                    <Stop
+                      offset="64%"
+                      stopColor={theme.strokeColor}
+                      stopOpacity={theme.areaMidOpacity}
+                    />
+                    <Stop
+                      offset="100%"
+                      stopColor={theme.strokeColor}
+                      stopOpacity={0}
+                    />
+                  </SvgLinearGradient>
+                </Defs>
+
+                {/* Crisp horizontal gridlines aligned to price rail ticks */}
+                {gridYs.map((y, idx) => (
+                  <Line
+                    key={idx}
+                    x1={0}
+                    y1={y}
+                    x2={plotWidth}
+                    y2={y}
+                    stroke={theme.gridColor}
+                    strokeWidth="0.75"
+                  />
+                ))}
+
+                {/* Previous-open reference baseline */}
+                <Line
+                  x1={0}
+                  y1={chart.baselineY}
+                  x2={plotWidth}
+                  y2={chart.baselineY}
+                  stroke={theme.baselineColor}
+                  strokeWidth="0.8"
+                  strokeDasharray="3 3"
+                />
+
+                {/* Dedicated bottom directional volume histogram */}
+                {chart.hasVolume
+                  ? chart.candles.map((c, idx) =>
+                      c.volH > 0 ? (
+                        <Rect
+                          key={`v-${idx}`}
+                          x={c.x - volBarW / 2}
+                          y={c.volY}
+                          width={volBarW}
+                          height={c.volH}
+                          rx="1"
+                          fill={c.isUp ? theme.volUpColor : theme.volDownColor}
+                        />
+                      ) : null,
+                    )
+                  : null}
+
+                {/* Smooth vertical area wash under the close curve */}
+                <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+
+                {/* Recessed real OHLC candlesticks (wicks + bodies) */}
+                {chart.candles.map((c, idx) => (
+                  <React.Fragment key={`c-${idx}`}>
+                    <Line
+                      x1={c.x}
+                      y1={c.wickTop}
+                      x2={c.x}
+                      y2={c.wickBottom}
+                      stroke={c.isUp ? theme.candleUpWick : theme.candleDownWick}
+                      strokeWidth="0.85"
+                    />
+                    <Rect
+                      x={c.x - candleBodyW / 2}
+                      y={c.bodyY}
+                      width={candleBodyW}
+                      height={c.bodyH}
+                      rx="0.9"
+                      fill={c.isUp ? theme.candleUpBody : theme.candleDownBody}
+                    />
+                  </React.Fragment>
+                ))}
+
+                {/* Live-price dashed horizontal guide into the right axis pill */}
+                <Line
+                  x1={chart.endX}
+                  y1={chart.endY}
+                  x2={plotWidth}
+                  y2={chart.endY}
+                  stroke={theme.strokeColor}
+                  strokeOpacity={0.5}
+                  strokeWidth="0.85"
+                  strokeDasharray="2 2.5"
+                />
+
+                {/* Subtle luminous glow behind curve in dark mode */}
+                {isDark ? (
+                  <Path
+                    d={chart.linePath}
+                    fill="none"
+                    stroke={theme.strokeColor}
+                    strokeOpacity={0.16}
+                    strokeWidth={isHero ? '4.5' : '3.8'}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ) : null}
+
+                {/* Primary monotone cubic close curve */}
+                <Path
+                  d={chart.linePath}
+                  fill="none"
+                  stroke={theme.strokeColor}
+                  strokeWidth={isHero ? '1.85' : '1.55'}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+
+                {/* Crisp circular terminal price marker */}
+                <Circle
+                  cx={chart.endX}
+                  cy={chart.endY}
+                  r={isHero ? '6.2' : '5'}
+                  fill={theme.strokeColor}
+                  fillOpacity={0.18}
+                />
+                <Circle
+                  cx={chart.endX}
+                  cy={chart.endY}
+                  r={isHero ? '3' : '2.4'}
+                  fill={theme.strokeColor}
+                />
+                <Circle
+                  cx={chart.endX}
+                  cy={chart.endY}
+                  r={isHero ? '1.2' : '0.95'}
+                  fill={theme.dotCoreColor}
+                />
+              </Svg>
+            </View>
+
+            {/* Right Price Axis Rail */}
+            <View
+              style={[
+                styles.axisRail,
+                {
+                  height: plotHeight,
+                  borderLeftColor: theme.dividerColor,
+                },
+              ]}
+            >
+              {visibleAxisTicks.map((tick) => {
+                const top = Math.max(
+                  1,
+                  Math.min(
+                    plotHeight - AXIS_LABEL_HEIGHT - 1,
+                    Math.round(tick.y - AXIS_LABEL_HEIGHT / 2),
+                  ),
+                );
+                return (
+                  <Text
+                    key={tick.key}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.78}
+                    maxFontSizeMultiplier={1.15}
+                    style={[
+                      styles.axisTickText,
+                      { top, color: theme.axisTextColor },
+                    ]}
+                  >
+                    {tick.label}
+                  </Text>
+                );
+              })}
+
+              <View
+                style={[
+                  styles.lastPriceTag,
+                  { top: pillTop, backgroundColor: theme.lastTagBg },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  maxFontSizeMultiplier={1.15}
+                  style={[styles.lastPriceTagText, { color: theme.lastTagText }]}
+                >
+                  {lastPriceLabel}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Subtle Real Session Time Axis (Hero only) */}
+          {isHero && timeTicks.length >= 2 ? (
+            <View
+              style={[
+                styles.timeAxisRow,
+                { borderTopColor: theme.dividerColor },
+              ]}
+            >
+              {timeTicks.map((tick, idx) => (
+                <Text
+                  key={`${tick.label}-${idx}`}
+                  numberOfLines={1}
+                  style={[styles.timeAxisText, { color: theme.axisTextColor }]}
+                >
+                  {tick.label}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </View>
+    );
+  },
+);
 
 /**
  * Pure vector live OHLCV market chart for Market News items backed strictly by
@@ -170,487 +685,498 @@ export const NewsEditorialArtwork: React.FC<NewsEditorialArtworkProps> = memo(
       return null;
     }
 
-    const isPositive = series.isPositive;
-    const surfaceColors: readonly [string, string] = isDark
-      ? ['#151922', '#0F131B']
-      : ['#F8FAFC', '#F1F5F9'];
-    const strokeColor = isPositive
-      ? isDark
-        ? '#34D399'
-        : '#059669'
-      : isDark
-        ? '#F87171'
-        : '#DC2626';
-    const maColor = isPositive
-      ? isDark
-        ? 'rgba(110, 231, 183, 0.42)'
-        : 'rgba(5, 150, 105, 0.34)'
-      : isDark
-        ? 'rgba(252, 165, 165, 0.42)'
-        : 'rgba(220, 38, 38, 0.32)';
-    const candleUpColor = isDark
-      ? 'rgba(52, 211, 153, 0.38)'
-      : 'rgba(5, 150, 105, 0.28)';
-    const candleDownColor = isDark
-      ? 'rgba(248, 113, 113, 0.36)'
-      : 'rgba(220, 38, 38, 0.26)';
-    const tickerColor = isDark ? '#F1F5F9' : '#0F172A';
-    const subColor = isDark ? 'rgba(148, 163, 184, 0.85)' : 'rgba(71, 85, 105, 0.85)';
-    const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(15, 23, 42, 0.06)';
-    const baselineColor = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.15)';
-    const volumeColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)';
-    const borderColor = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.09)';
-    const dotCoreColor = isDark ? '#0F131B' : '#FFFFFF';
-    const changeLabel = formatChangePct(series.changePct);
+    const theme = getChartTheme(isDark, series.isPositive);
     const safeId = Math.abs(itemId || 0);
     const safeSymKey = series.symbol.replace(/[^A-Za-z0-9]/g, '');
     const areaGradId = `news-live-${variant}-${safeSymKey}-${safeId}-${isDark ? 'd' : 'l'}`;
 
     if (variant === 'thumb') {
-      const vbW = 96;
-      const vbH = 74;
-      const chart = buildRealChartGeometry(series.candles, vbW, vbH, 5, 7, 24, 9, 14);
-      const candleBodyW = Math.max(2, Math.min(3.5, (vbW - 14) / Math.max(chart.candles.length * 1.9, 1)));
+      // Plots the full candle series at exact 1:1 logical pixels so sparkline
+      // slope and open baseline always match `series.changePct`.
+      const chart = buildNewsChartGeometry(series.candles, {
+        width: THUMB_WIDTH,
+        height: THUMB_PLOT_HEIGHT,
+        padLeft: 3,
+        padRight: 8,
+        padTop: 5,
+        padBottom: 7,
+        splineTension: 0.78,
+        scaleByCloseOnly: true,
+      });
+      const decimals = inferNewsChartDecimals(series.candles);
+      const lastPriceLabel = formatNewsChartPrice(chart.lastClose, decimals);
+      const changeLabel = formatNewsChartChangePct(series.changePct);
 
       return (
         <View
           accessible={false}
           pointerEvents="none"
-          style={[styles.thumbRoot, { borderColor }]}
+          style={[
+            styles.thumbShadowWrap,
+            !isDark && styles.lightThumbShadow,
+            { backgroundColor: theme.cardShadowBg },
+          ]}
         >
-          <LinearGradient
-            colors={[surfaceColors[0], surfaceColors[1]]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-
-          <Svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${vbW} ${vbH}`}
-            preserveAspectRatio="none"
-            style={StyleSheet.absoluteFill}
+          <View
+            style={[
+              styles.thumbCardInner,
+              { borderColor: theme.borderColor },
+            ]}
           >
-            <Defs>
-              <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor={strokeColor} stopOpacity={isDark ? 0.28 : 0.20} />
-                <Stop offset="78%" stopColor={strokeColor} stopOpacity={isDark ? 0.05 : 0.03} />
-                <Stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
-              </SvgLinearGradient>
-            </Defs>
-
-            <Line x1="0" y1="27" x2={vbW} y2="27" stroke={gridColor} strokeWidth="0.65" strokeDasharray="2 3" />
-            <Line x1="0" y1="45" x2={vbW} y2="45" stroke={gridColor} strokeWidth="0.65" strokeDasharray="2 3" />
-            <Line x1="0" y1="62" x2={vbW} y2="62" stroke={gridColor} strokeWidth="0.65" />
-
-            <Line
-              x1="4"
-              y1={chart.baselineY}
-              x2={vbW - 4}
-              y2={chart.baselineY}
-              stroke={baselineColor}
-              strokeWidth="0.7"
-              strokeDasharray="2 2"
+            <LinearGradient
+              colors={[theme.surfaceColors[0], theme.surfaceColors[1]]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 0, y: 1 }}
+              style={StyleSheet.absoluteFill}
             />
 
-            {chart.candles.map((c, idx) => {
-              const fill = c.isUp ? candleUpColor : candleDownColor;
-              return (
-                <React.Fragment key={idx}>
-                  {c.volH > 0 ? (
-                    <Rect
-                      x={c.x - candleBodyW / 2}
-                      y={c.volY}
-                      width={candleBodyW}
-                      height={c.volH}
-                      rx="0.5"
-                      fill={volumeColor}
-                    />
-                  ) : null}
-                  <Line
-                    x1={c.x}
-                    y1={c.wickTop}
-                    x2={c.x}
-                    y2={c.wickBottom}
-                    stroke={fill}
-                    strokeWidth="0.75"
-                  />
-                  <Rect
-                    x={c.x - candleBodyW / 2}
-                    y={c.bodyY}
-                    width={candleBodyW}
-                    height={c.bodyH}
-                    rx="0.5"
-                    fill={fill}
-                  />
-                </React.Fragment>
-              );
-            })}
+            <View style={styles.thumbHeader}>
+              <View style={styles.thumbTopRow}>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                  maxFontSizeMultiplier={1.15}
+                  style={[styles.thumbTicker, { color: theme.tickerColor }]}
+                >
+                  {series.symbol}
+                </Text>
+                {changeLabel ? (
+                  <View
+                    style={[
+                      styles.thumbChangePill,
+                      { backgroundColor: theme.pillBg },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={1.15}
+                      style={[
+                        styles.thumbChangeText,
+                        { color: theme.pillText },
+                      ]}
+                    >
+                      {changeLabel}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
 
-            <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
-            <Path
-              d={chart.linePath}
-              fill="none"
-              stroke={strokeColor}
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <Circle cx={chart.endX} cy={chart.endY} r="4.2" fill={strokeColor} fillOpacity={0.22} />
-            <Circle cx={chart.endX} cy={chart.endY} r="2.1" fill={strokeColor} />
-            <Circle cx={chart.endX} cy={chart.endY} r="0.85" fill={dotCoreColor} />
-          </Svg>
-
-          <View style={styles.thumbTopRow}>
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              style={[styles.thumbTicker, { color: tickerColor }]}
-            >
-              {series.symbol}
-            </Text>
-            {changeLabel ? (
               <Text
                 numberOfLines={1}
-                style={[styles.thumbChange, { color: strokeColor }]}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                maxFontSizeMultiplier={1.15}
+                style={[styles.thumbPrice, { color: theme.secondaryColor }]}
               >
-                {changeLabel}
+                {lastPriceLabel}
               </Text>
-            ) : null}
+            </View>
+
+            <View style={styles.thumbSparkWrap}>
+              <Svg
+                width="100%"
+                height="100%"
+                viewBox={`0 0 ${THUMB_WIDTH} ${THUMB_PLOT_HEIGHT}`}
+              >
+                <Defs>
+                  <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                    <Stop
+                      offset="0%"
+                      stopColor={theme.strokeColor}
+                      stopOpacity={isDark ? 0.28 : 0.22}
+                    />
+                    <Stop
+                      offset="68%"
+                      stopColor={theme.strokeColor}
+                      stopOpacity={isDark ? 0.07 : 0.05}
+                    />
+                    <Stop
+                      offset="100%"
+                      stopColor={theme.strokeColor}
+                      stopOpacity={0}
+                    />
+                  </SvgLinearGradient>
+                </Defs>
+
+                {/* Open-level reference baseline */}
+                <Line
+                  x1={2}
+                  y1={chart.baselineY}
+                  x2={THUMB_WIDTH - 2}
+                  y2={chart.baselineY}
+                  stroke={theme.baselineColor}
+                  strokeWidth="0.7"
+                  strokeDasharray="2 2.5"
+                />
+
+                {/* Smooth directional gradient fill */}
+                <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
+
+                {/* Subtle dark-mode glow */}
+                {isDark ? (
+                  <Path
+                    d={chart.linePath}
+                    fill="none"
+                    stroke={theme.strokeColor}
+                    strokeOpacity={0.18}
+                    strokeWidth="3.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ) : null}
+
+                {/* Clean monotone sparkline curve */}
+                <Path
+                  d={chart.linePath}
+                  fill="none"
+                  stroke={theme.strokeColor}
+                  strokeWidth="1.55"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+
+                {/* Exact circular endpoint dot */}
+                <Circle
+                  cx={chart.endX}
+                  cy={chart.endY}
+                  r="4.2"
+                  fill={theme.strokeColor}
+                  fillOpacity={0.2}
+                />
+                <Circle
+                  cx={chart.endX}
+                  cy={chart.endY}
+                  r="2.0"
+                  fill={theme.strokeColor}
+                />
+                <Circle
+                  cx={chart.endX}
+                  cy={chart.endY}
+                  r="0.8"
+                  fill={theme.dotCoreColor}
+                />
+              </Svg>
+            </View>
           </View>
         </View>
       );
     }
 
-    const isHero = variant === 'hero';
-    const vbW = 372;
-    const vbH = isHero ? 148 : 84;
-    const chart = buildRealChartGeometry(
-      series.candles,
-      vbW,
-      vbH,
-      10,
-      14,
-      isHero ? 42 : 28,
-      isHero ? 15 : 10,
-      24,
-    );
-    const candleBodyW = Math.max(3, Math.min(6.4, (vbW - 36) / Math.max(chart.candles.length * 1.9, 1)));
-
     return (
-      <View
-        accessible={false}
-        pointerEvents="none"
-        style={[
-          isHero ? styles.heroRoot : styles.readerBannerRoot,
-          { borderColor },
-        ]}
-      >
-        <LinearGradient
-          colors={[surfaceColors[0], surfaceColors[1]]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-
-        <Svg
-          width="100%"
-          height="100%"
-          viewBox={`0 0 ${vbW} ${vbH}`}
-          preserveAspectRatio="none"
-          style={StyleSheet.absoluteFill}
-        >
-          <Defs>
-            <SvgLinearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0%" stopColor={strokeColor} stopOpacity={isDark ? 0.26 : 0.18} />
-              <Stop offset="76%" stopColor={strokeColor} stopOpacity={isDark ? 0.05 : 0.03} />
-              <Stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
-            </SvgLinearGradient>
-          </Defs>
-
-          {isHero ? (
-            <>
-              <Line x1="0" y1="42" x2={vbW} y2="42" stroke={gridColor} strokeWidth="0.8" strokeDasharray="3 4" />
-              <Line x1="0" y1="76" x2={vbW} y2="76" stroke={gridColor} strokeWidth="0.8" strokeDasharray="3 4" />
-              <Line x1="0" y1="110" x2={vbW} y2="110" stroke={gridColor} strokeWidth="0.8" strokeDasharray="3 4" />
-              <Line x1="93" y1="36" x2="93" y2={vbH} stroke={gridColor} strokeWidth="0.7" />
-              <Line x1="186" y1="36" x2="186" y2={vbH} stroke={gridColor} strokeWidth="0.7" />
-              <Line x1="279" y1="36" x2="279" y2={vbH} stroke={gridColor} strokeWidth="0.7" />
-            </>
-          ) : (
-            <>
-              <Line x1="0" y1="32" x2={vbW} y2="32" stroke={gridColor} strokeWidth="0.75" strokeDasharray="3 4" />
-              <Line x1="0" y1="58" x2={vbW} y2="58" stroke={gridColor} strokeWidth="0.75" strokeDasharray="3 4" />
-              <Line x1="124" y1="24" x2="124" y2={vbH} stroke={gridColor} strokeWidth="0.65" />
-              <Line x1="248" y1="24" x2="248" y2={vbH} stroke={gridColor} strokeWidth="0.65" />
-            </>
-          )}
-
-          <Line
-            x1="8"
-            y1={chart.baselineY}
-            x2={vbW - 8}
-            y2={chart.baselineY}
-            stroke={baselineColor}
-            strokeWidth="0.85"
-            strokeDasharray="3 3"
-          />
-
-          {chart.candles.map((c, idx) => {
-            const fill = c.isUp ? candleUpColor : candleDownColor;
-            return (
-              <React.Fragment key={idx}>
-                {c.volH > 0 ? (
-                  <Rect
-                    x={c.x - candleBodyW / 2}
-                    y={c.volY}
-                    width={candleBodyW}
-                    height={c.volH}
-                    rx="1"
-                    fill={volumeColor}
-                  />
-                ) : null}
-                <Line
-                  x1={c.x}
-                  y1={c.wickTop}
-                  x2={c.x}
-                  y2={c.wickBottom}
-                  stroke={fill}
-                  strokeWidth="1"
-                />
-                <Rect
-                  x={c.x - candleBodyW / 2}
-                  y={c.bodyY}
-                  width={candleBodyW}
-                  height={c.bodyH}
-                  rx="1"
-                  fill={fill}
-                />
-              </React.Fragment>
-            );
-          })}
-
-          {isHero ? (
-            <Path
-              d={chart.maPath}
-              fill="none"
-              stroke={maColor}
-              strokeWidth="1.15"
-              strokeDasharray="3 3"
-              strokeLinecap="round"
-            />
-          ) : null}
-
-          <Path d={chart.areaPath} fill={`url(#${areaGradId})`} />
-          <Path
-            d={chart.linePath}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={isHero ? '1.9' : '1.6'}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          <Circle
-            cx={chart.endX}
-            cy={chart.endY}
-            r={isHero ? '7.5' : '5.5'}
-            fill={strokeColor}
-            fillOpacity={0.2}
-          />
-          <Circle
-            cx={chart.endX}
-            cy={chart.endY}
-            r={isHero ? '3.4' : '2.6'}
-            fill={strokeColor}
-          />
-          <Circle
-            cx={chart.endX}
-            cy={chart.endY}
-            r={isHero ? '1.3' : '1'}
-            fill={dotCoreColor}
-          />
-        </Svg>
-
-        {/* Clean live instrument strip */}
-        <View style={isHero ? styles.heroHeaderStrip : styles.readerHeaderStrip}>
-          <View style={styles.instrumentRow}>
-            <View style={[styles.instrumentDot, { backgroundColor: strokeColor }]} />
-            <Text style={[styles.instrumentTicker, { color: tickerColor }]}>
-              {series.symbol}
-            </Text>
-            {changeLabel ? (
-              <Text style={[styles.instrumentChange, { color: strokeColor }]}>
-                {changeLabel}
-              </Text>
-            ) : null}
-            {categoryLabel ? (
-              <>
-                <Text style={[styles.instrumentSep, { color: subColor }]}>·</Text>
-                <Text numberOfLines={1} style={[styles.instrumentDesk, { color: subColor }]}>
-                  {categoryLabel}
-                </Text>
-              </>
-            ) : null}
-          </View>
-
-          {isHero && isImportant ? (
-            <View
-              style={[
-                styles.alertPill,
-                {
-                  backgroundColor: isDark
-                    ? 'rgba(251, 191, 36, 0.14)'
-                    : 'rgba(217, 119, 6, 0.10)',
-                  borderColor: isDark
-                    ? 'rgba(251, 191, 36, 0.32)'
-                    : 'rgba(217, 119, 6, 0.26)',
-                },
-              ]}
-            >
-              <Ionicons
-                name="star"
-                size={10}
-                color={isDark ? '#FBBF24' : '#B45309'}
-              />
-              <Text
-                style={[
-                  styles.alertPillText,
-                  { color: isDark ? '#FDE68A' : '#92400E' },
-                ]}
-              >
-                KEY ALERT
-              </Text>
-            </View>
-          ) : null}
-        </View>
-      </View>
+      <WideMarketChartCard
+        areaGradId={areaGradId}
+        series={series}
+        categoryLabel={categoryLabel}
+        isImportant={isImportant}
+        isDark={isDark}
+        isHero={variant === 'hero'}
+        theme={theme}
+      />
     );
   },
 );
 
 const styles = StyleSheet.create({
-  thumbRoot: {
-    width: 96,
-    height: 74,
-    borderRadius: 10,
+  lightCardShadow: Platform.select({
+    ios: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.05,
+      shadowRadius: 6,
+    },
+    android: {
+      elevation: 1,
+    },
+    default: {},
+  }),
+  lightThumbShadow: Platform.select({
+    ios: {
+      shadowColor: '#0F172A',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.04,
+      shadowRadius: 4,
+    },
+    android: {
+      elevation: 1,
+    },
+    default: {},
+  }),
+
+  // Hero & Reader Wide Cards
+  heroShadowWrap: {
+    borderRadius: 16,
+  },
+  heroCardInner: {
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    paddingHorizontal: 7,
-    paddingTop: 6,
-    flexShrink: 0,
   },
-  thumbTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
+  readerShadowWrap: {
+    borderRadius: 14,
+    marginBottom: 16,
   },
-  thumbTicker: {
-    fontFamily: FONT_FAMILY.mono,
-    fontSize: FONT_SIZE.micro,
-    lineHeight: LINE_HEIGHT.micro,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: LETTER_SPACING.badge,
-    flexShrink: 1,
-    ...TEXT_METRICS,
-  },
-  thumbChange: {
-    fontSize: FONT_SIZE.nano,
-    lineHeight: LINE_HEIGHT.nano,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: TABULAR_NUMS,
-    flexShrink: 0,
-    ...TEXT_METRICS,
-  },
-  heroRoot: {
-    height: 148,
+  readerCardInner: {
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  heroHeaderStrip: {
+  heroHeader: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  heroHeaderTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingTop: 11,
     gap: 8,
   },
-  readerBannerRoot: {
-    height: 84,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-    marginBottom: 16,
+  heroHeaderBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    gap: 8,
   },
-  readerHeaderStrip: {
+  readerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    paddingTop: 9,
+    paddingTop: 8,
+    paddingBottom: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
-  instrumentRow: {
+  symbolGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flex: 1,
     minWidth: 0,
   },
-  instrumentDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    flexShrink: 0,
+  heroSymbol: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.caps,
+    ...TEXT_METRICS,
   },
-  instrumentTicker: {
-    fontFamily: FONT_FAMILY.mono,
+  readerSymbol: {
     fontSize: FONT_SIZE.sm,
     lineHeight: LINE_HEIGHT.sm,
     fontWeight: FONT_WEIGHT.semibold,
     letterSpacing: LETTER_SPACING.caps,
     ...TEXT_METRICS,
   },
-  instrumentChange: {
+  windowChip: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  windowChipText: {
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    letterSpacing: LETTER_SPACING.badge,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
+  },
+  categoryText: {
+    fontSize: FONT_SIZE.xs,
+    lineHeight: LINE_HEIGHT.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    flexShrink: 1,
+    ...TEXT_METRICS,
+  },
+  priceGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexShrink: 0,
+  },
+  heroLastPrice: {
+    fontSize: FONT_SIZE.xl,
+    lineHeight: LINE_HEIGHT.xl,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.subtle,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
+  },
+  readerLastPrice: {
+    fontSize: FONT_SIZE.md,
+    lineHeight: LINE_HEIGHT.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    flexShrink: 1,
+    ...TEXT_METRICS,
+  },
+  changePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+    flexShrink: 0,
+  },
+  changePillText: {
     fontSize: FONT_SIZE.xs,
     lineHeight: LINE_HEIGHT.xs,
     fontWeight: FONT_WEIGHT.semibold,
     fontVariant: TABULAR_NUMS,
     ...TEXT_METRICS,
   },
-  instrumentSep: {
-    fontSize: FONT_SIZE.sm,
-    lineHeight: LINE_HEIGHT.sm,
+  rangeSummary: {
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
     fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    flexShrink: 1,
+    textAlign: 'right',
     ...TEXT_METRICS,
   },
-  instrumentDesk: {
-    fontSize: FONT_SIZE.xs,
-    lineHeight: LINE_HEIGHT.xs,
+  rangeValue: {
     fontWeight: FONT_WEIGHT.medium,
-    letterSpacing: LETTER_SPACING.badge,
-    flexShrink: 1,
-    ...TEXT_METRICS,
   },
   alertPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     flexShrink: 0,
   },
   alertPillText: {
-    fontSize: FONT_SIZE.micro,
-    lineHeight: LINE_HEIGHT.micro,
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
     fontWeight: FONT_WEIGHT.uiSemibold,
     letterSpacing: LETTER_SPACING.overline,
     ...TEXT_METRICS,
+  },
+
+  // Plot Canvas + Right Price Axis Rail
+  plotRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  svgCanvasWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  axisRail: {
+    width: AXIS_RAIL_WIDTH,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    position: 'relative',
+    flexShrink: 0,
+  },
+  axisTickText: {
+    position: 'absolute',
+    left: 4,
+    right: 6,
+    height: AXIS_LABEL_HEIGHT,
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    textAlign: 'right',
+    ...TEXT_METRICS,
+  },
+  lastPriceTag: {
+    position: 'absolute',
+    left: 3,
+    right: 4,
+    height: LAST_TAG_HEIGHT,
+    borderRadius: 4,
+    paddingHorizontal: 3,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  lastPriceTagText: {
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    textAlign: 'right',
+    ...TEXT_METRICS,
+  },
+  timeAxisRow: {
+    height: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 10,
+    paddingRight: AXIS_RAIL_WIDTH + 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  timeAxisText: {
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
+  },
+
+  // Right-Side Story Thumbnail Card
+  thumbShadowWrap: {
+    width: THUMB_WIDTH,
+    height: THUMB_HEIGHT,
+    borderRadius: 12,
+    flexShrink: 0,
+  },
+  thumbCardInner: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  thumbHeader: {
+    height: THUMB_HEADER_HEIGHT,
+    paddingHorizontal: 7,
+    paddingTop: 6,
+    justifyContent: 'flex-start',
+  },
+  thumbTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 3,
+  },
+  thumbTicker: {
+    fontSize: FONT_SIZE.micro,
+    lineHeight: LINE_HEIGHT.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: LETTER_SPACING.badge,
+    flexShrink: 1,
+    ...TEXT_METRICS,
+  },
+  thumbChangePill: {
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  thumbChangeText: {
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
+  },
+  thumbPrice: {
+    fontSize: FONT_SIZE.nano,
+    lineHeight: LINE_HEIGHT.nano,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    marginTop: 2,
+    ...TEXT_METRICS,
+  },
+  thumbSparkWrap: {
+    flex: 1,
   },
 });

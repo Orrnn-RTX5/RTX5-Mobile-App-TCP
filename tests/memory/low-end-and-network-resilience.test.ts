@@ -110,8 +110,8 @@ test('2 GB-RAM conservation tier latches on memoryWarning and guards heavy prewa
   const tradingState = readSource('src/state/tradingState.ts');
   const positionsState = readSource('src/state/positionsState.ts');
 
-  assert.match(actionSheet, /blurMethod=[\s\S]{0,160}dimezisBlurViewSdk31Plus/);
-  assert.doesNotMatch(actionSheet, /blurMethod=[\s\S]{0,160}['"]dimezisBlurView['"]/);
+  assert.match(actionSheet, /quotes-symbol-action-sheet-android-frosted-surface/);
+  assert.doesNotMatch(actionSheet, /blurMethod=[\s\S]{0,160}['"]dimezisBlurView/);
   assert.doesNotMatch(symbolDetails, /<BlurView\b/);
   assert.match(startupBoot, /if \(shouldConserveDeviceMemory\(\)\) \{\s*return undefined;\s*\}/);
   assert.match(sidebarHost, /shouldConserveDeviceMemory\(\)/);

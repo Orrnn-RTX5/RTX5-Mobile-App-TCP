@@ -24,18 +24,17 @@ import { LinearGradient } from 'expo-linear-gradient';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import {
   AccessibilityInfo,
-  PanResponder,
   Platform,
   StyleSheet,
   Text,
   UIManager,
   View,
-  type GestureResponderEvent,
-  type PanResponderGestureState,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
   interpolate,
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -49,25 +48,30 @@ import Svg, {
   LinearGradient as SvgLinearGradient,
   Stop,
 } from 'react-native-svg';
-import { createIphoneMenubarHapticsController } from '../../../ui/navigation/iosLiquidGlassHaptics';
+import {
+  SMOOTH_GLIDE_COOLDOWN_MS,
+  SMOOTH_GLIDE_STEP_PX,
+  createIphoneMenubarHapticsController,
+} from '../../../ui/navigation/iosLiquidGlassHaptics';
 import { GDark, GLight } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import {
+  IOS_RADIAL_CENTER_DEADZONE_RADIUS,
   IOS_RADIAL_ENTRANCE_TRANSFORM_SETTLE_MS,
+  IOS_RADIAL_INNER_HIT_SLOP_PX,
   IOS_RADIAL_LENS_HEIGHT,
   IOS_RADIAL_LENS_WIDTH,
+  IOS_RADIAL_OUTER_HIT_SLOP_PX,
   IOS_RADIAL_RESTING_PILL_HEIGHT,
   IOS_RADIAL_RESTING_PILL_WIDTH,
-  IOS_RADIAL_SLOT_COUNT,
+  IOS_RADIAL_SCRUB_DEADZONE_RADIUS,
   buildIosRadialGlassPalette,
   computePolarFromCenter,
-  computeRadialLiquidJellyScale,
   isIosRadialOpeningDoubleTap,
+  normalizeAngle360,
   resolveIosRadialGlassMode,
-  resolveRadialSlotIndex,
   resolveRadialTouchZone,
-  shortestAngleDelta,
   unwrapRadialAngle,
 } from './iosRadialGlassModel';
 
@@ -123,6 +127,96 @@ const LENS_INFLATE_SPRING = {
 
 const RESTING_SCALE_X = IOS_RADIAL_RESTING_PILL_WIDTH / IOS_RADIAL_LENS_WIDTH;
 const RESTING_SCALE_Y = IOS_RADIAL_RESTING_PILL_HEIGHT / IOS_RADIAL_LENS_HEIGHT;
+
+// Worklet-safe 360° polar geometry and liquid jelly math running directly on the 120Hz UI thread.
+function workletNormalizeAngle360(deg: number): number {
+  'worklet';
+  if (!Number.isFinite(deg)) return 0;
+  const wrapped = deg % 360;
+  return wrapped < 0 ? wrapped + 360 : wrapped;
+}
+
+function workletShortestAngleDelta(fromDeg: number, toDeg: number): number {
+  'worklet';
+  if (!Number.isFinite(fromDeg) || !Number.isFinite(toDeg)) return 0;
+  let delta = workletNormalizeAngle360(toDeg) - workletNormalizeAngle360(fromDeg);
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  return delta;
+}
+
+function workletUnwrapRadialAngle(currentUnwrappedDeg: number, nextRawDeg: number): number {
+  'worklet';
+  if (!Number.isFinite(currentUnwrappedDeg)) return workletNormalizeAngle360(nextRawDeg);
+  if (!Number.isFinite(nextRawDeg)) return currentUnwrappedDeg;
+  return currentUnwrappedDeg + workletShortestAngleDelta(currentUnwrappedDeg, nextRawDeg);
+}
+
+function workletComputePolarFromCenter(dx: number, dy: number): { radius: number; angleDeg: number } {
+  'worklet';
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return { radius: 0, angleDeg: 0 };
+  }
+  const radius = Math.sqrt(dx * dx + dy * dy);
+  const angleDeg = workletNormalizeAngle360((Math.atan2(dy, dx) * 180) / Math.PI + 90);
+  return { radius, angleDeg };
+}
+
+function workletResolveNearestSlotIndex(angleDeg: number, slotAngles: readonly number[]): number {
+  'worklet';
+  const count = slotAngles.length;
+  if (count === 0 || !Number.isFinite(angleDeg)) {
+    return 0;
+  }
+  let bestSlotIndex = 0;
+  let bestAbsDelta = Math.abs(workletShortestAngleDelta(angleDeg, slotAngles[0]));
+  for (let i = 1; i < count; i += 1) {
+    const absDelta = Math.abs(workletShortestAngleDelta(angleDeg, slotAngles[i]));
+    if (absDelta < bestAbsDelta) {
+      bestAbsDelta = absDelta;
+      bestSlotIndex = i;
+    }
+  }
+  return bestSlotIndex;
+}
+
+function workletResolveTouchZone(
+  radius: number,
+  menuSize: number,
+  isScrubbing: boolean,
+  ringWidth: number,
+): 'outside' | 'center' | 'ring' {
+  'worklet';
+  if (!Number.isFinite(radius)) return 'center';
+  const outerHitRadius = menuSize / 2 + IOS_RADIAL_OUTER_HIT_SLOP_PX;
+  const hollowInnerRadius = Math.max(
+    IOS_RADIAL_CENTER_DEADZONE_RADIUS,
+    menuSize / 2 - ringWidth - IOS_RADIAL_INNER_HIT_SLOP_PX,
+  );
+  const innerDeadzone = isScrubbing ? IOS_RADIAL_SCRUB_DEADZONE_RADIUS : hollowInnerRadius;
+  if (!isScrubbing && radius > outerHitRadius) {
+    return 'outside';
+  }
+  if (radius < innerDeadzone) {
+    return 'center';
+  }
+  return 'ring';
+}
+
+function workletComputeJellyScale(
+  angularVelocityDegPerSec: number,
+  trackRadius: number,
+): { stretchTangent: number; squishRadial: number } {
+  'worklet';
+  const safeVel = Number.isFinite(angularVelocityDegPerSec) ? Math.abs(angularVelocityDegPerSec) : 0;
+  const safeRadius = Number.isFinite(trackRadius) && trackRadius > 0 ? trackRadius : 94;
+  const tangentialSpeedPxPerSec = safeVel * (Math.PI / 180) * safeRadius;
+  const normalized = Math.min(1, tangentialSpeedPxPerSec / 1800);
+  return {
+    stretchTangent: 1 + normalized * 0.10,
+    squishRadial: 1 - normalized * 0.05,
+  };
+}
 
 export type IosRadialTimeframeSlotInput = Readonly<{
   key: string;
@@ -494,13 +588,13 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   const palette = useMemo(() => buildIosRadialGlassPalette(isDark), [isDark]);
   const activeColor = isDark ? GDark.trading.buy.primary : GLight.trading.buy.primary;
 
-  // Unified 15-slot clockwise lookup indexed directly by `slotIndex = Math.round(angle / 24) % 15`.
+  // Unified clockwise slot list sorted by angle `[0, 360)` and indexed sequentially `0..N-1`.
   const unifiedSlots = useMemo<UnifiedRadialSlot[]>(() => {
     const slots: UnifiedRadialSlot[] = [];
     for (const item of timeframeItems) {
       slots.push({
         kind: 'timeframe',
-        slotIndex: resolveRadialSlotIndex(item.angle, IOS_RADIAL_SLOT_COUNT),
+        slotIndex: 0,
         key: item.key,
         angle: item.angle,
         width: item.width,
@@ -510,7 +604,7 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     for (const item of actionItems) {
       slots.push({
         kind: 'action',
-        slotIndex: resolveRadialSlotIndex(item.angle, IOS_RADIAL_SLOT_COUNT),
+        slotIndex: 0,
         key: item.key,
         angle: item.angle,
         boxSize: item.boxSize ?? 30,
@@ -519,9 +613,12 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
         onPress: item.onPress,
       });
     }
-    slots.sort((a, b) => a.slotIndex - b.slotIndex);
-    return slots;
+    slots.sort((a, b) => normalizeAngle360(a.angle) - normalizeAngle360(b.angle));
+    return slots.map((slot, index) => ({ ...slot, slotIndex: index }));
   }, [actionItems, timeframeItems]);
+
+  const unifiedSlotsRef = useRef<UnifiedRadialSlot[]>(unifiedSlots);
+  unifiedSlotsRef.current = unifiedSlots;
 
   const slotByIndexRef = useRef<Map<number, UnifiedRadialSlot>>(new Map());
   slotByIndexRef.current = useMemo(() => {
@@ -550,6 +647,9 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   // the finger glides slightly outside the 224x224 bounds during continuous radial scrubbing.
   const dialRef = useRef<View>(null);
   const dialCenterPageRef = useRef<{ x: number; y: number } | null>(null);
+  const hasMeasuredCenterShared = useSharedValue(false);
+  const dialCenterXShared = useSharedValue(0);
+  const dialCenterYShared = useSharedValue(0);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const measureGenRef = useRef(0);
@@ -571,14 +671,20 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
         typeof width === 'number' && width > 0 &&
         typeof height === 'number' && height > 0
       ) {
-        dialCenterPageRef.current = { x: x + width / 2, y: y + height / 2 };
+        const cx = x + width / 2;
+        const cy = y + height / 2;
+        dialCenterPageRef.current = { x: cx, y: cy };
+        dialCenterXShared.value = cx;
+        dialCenterYShared.value = cy;
+        hasMeasuredCenterShared.value = true;
       }
     });
-  }, []);
+  }, [dialCenterXShared, dialCenterYShared, hasMeasuredCenterShared]);
 
   useEffect(() => {
     measureGenRef.current += 1;
     dialCenterPageRef.current = null;
+    hasMeasuredCenterShared.value = false;
     if (openSessionHolderRef.current?.current) {
       lastSeenOpenIdRef.current = openSessionHolderRef.current.current.openId;
     }
@@ -588,9 +694,9 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
       measureDialCenter();
     });
     return () => cancelAnimationFrame(rafId);
-  }, [anchorKey, measureDialCenter, splitPaneScale, visible]);
+  }, [anchorKey, hasMeasuredCenterShared, measureDialCenter, splitPaneScale, visible]);
 
-  // Live refs read synchronously inside PanResponder callbacks.
+  // Live refs read synchronously inside discrete JS gesture callbacks.
   const geometryRef = useRef({
     size,
     ringWidth,
@@ -621,12 +727,44 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     onOutsideTap,
   };
 
-  // UI-thread 120Hz Reanimated shared values driving the radial glass droplet & magnifiers.
+  // UI-thread 120Hz Reanimated shared values driving the radial glass droplet, jelly physics, and magnifiers.
   const lensAngleDeg = useSharedValue(activeSlotAngle);
   const lensProgress = useSharedValue(0);
   const stretchTangent = useSharedValue(1);
   const squishRadial = useSharedValue(1);
   const highlightedSlotShared = useSharedValue(activeSlotIndex);
+
+  const unwrappedAngleShared = useSharedValue(activeSlotAngle);
+  const isTouchingShared = useSharedValue(false);
+  const isScrubbingShared = useSharedValue(false);
+  const panActivatedShared = useSharedValue(false);
+  const dismissedOnBeginShared = useSharedValue(false);
+  const lastHoveredSlotShared = useSharedValue(-1);
+  const lastRawAngleShared = useSharedValue(activeSlotAngle);
+  const lastMoveTimestampShared = useSharedValue(0);
+  const lastJellyTimestampShared = useSharedValue(0);
+  const lastHapticTimestampShared = useSharedValue(0);
+  const cumulativeArcPxShared = useSharedValue(0);
+  const lastHapticArcPxShared = useSharedValue(0);
+  const reduceMotionShared = useSharedValue(reduceMotion);
+  const activeSlotIndexShared = useSharedValue(activeSlotIndex);
+  const activeSlotAngleShared = useSharedValue(activeSlotAngle);
+  const slotAnglesShared = useSharedValue<number[]>(unifiedSlots.map((slot) => slot.angle));
+  const slotIsTimeframeShared = useSharedValue<number[]>(unifiedSlots.map((slot) => (slot.kind === 'timeframe' ? 1 : 0)));
+
+  useEffect(() => {
+    reduceMotionShared.value = reduceMotion;
+  }, [reduceMotion, reduceMotionShared]);
+
+  useEffect(() => {
+    activeSlotIndexShared.value = activeSlotIndex;
+    activeSlotAngleShared.value = activeSlotAngle;
+  }, [activeSlotAngle, activeSlotAngleShared, activeSlotIndex, activeSlotIndexShared]);
+
+  useEffect(() => {
+    slotAnglesShared.value = unifiedSlots.map((slot) => slot.angle);
+    slotIsTimeframeShared.value = unifiedSlots.map((slot) => (slot.kind === 'timeframe' ? 1 : 0));
+  }, [slotAnglesShared, slotIsTimeframeShared, unifiedSlots]);
 
   const unwrappedAngleRef = useRef(activeSlotAngle);
   const isTouchingRef = useRef(false);
@@ -634,9 +772,6 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   const dismissedOnGrantRef = useRef(false);
   const lastHoveredSlotRef = useRef<number | null>(null);
   const lastRawAngleRef = useRef(activeSlotAngle);
-  const lastMoveAtMsRef = useRef(0);
-  const lastJellySpringAtRef = useRef(0);
-  const cumulativeArcPxRef = useRef(0);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasVisibleRef = useRef(false);
 
@@ -657,12 +792,18 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
       isTouchingRef.current = false;
       isScrubbingRef.current = false;
       lastHoveredSlotRef.current = null;
+      isTouchingShared.value = false;
+      isScrubbingShared.value = false;
+      panActivatedShared.value = false;
+      dismissedOnBeginShared.value = false;
+      lastHoveredSlotShared.value = -1;
       hapticsRef.current?.reset();
       cancelAnimation(lensAngleDeg);
       cancelAnimation(lensProgress);
       cancelAnimation(stretchTangent);
       cancelAnimation(squishRadial);
       unwrappedAngleRef.current = activeSlotAngle;
+      unwrappedAngleShared.value = activeSlotAngle;
       lensAngleDeg.value = activeSlotAngle;
       lensProgress.value = 0;
       stretchTangent.value = 1;
@@ -678,6 +819,7 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     highlightedSlotShared.value = activeSlotIndex;
     if (justOpened || reduceMotion) {
       unwrappedAngleRef.current = activeSlotAngle;
+      unwrappedAngleShared.value = activeSlotAngle;
       lensAngleDeg.value = activeSlotAngle;
       lensProgress.value = 0;
       stretchTangent.value = 1;
@@ -685,18 +827,25 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     } else {
       const nextAngle = unwrapRadialAngle(unwrappedAngleRef.current, activeSlotAngle);
       unwrappedAngleRef.current = nextAngle;
+      unwrappedAngleShared.value = nextAngle;
       lensAngleDeg.value = withSpring(nextAngle, PILL_SETTLE_SPRING);
     }
   }, [
     activeSlotAngle,
     activeSlotIndex,
     clearHoldTimer,
+    dismissedOnBeginShared,
     highlightedSlotShared,
+    isScrubbingShared,
+    isTouchingShared,
+    lastHoveredSlotShared,
     lensAngleDeg,
     lensProgress,
+    panActivatedShared,
     reduceMotion,
     squishRadial,
     stretchTangent,
+    unwrappedAngleShared,
     visible,
   ]);
 
@@ -718,6 +867,11 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
       isTouchingRef.current = false;
       isScrubbingRef.current = false;
       lastHoveredSlotRef.current = null;
+      isTouchingShared.value = false;
+      isScrubbingShared.value = false;
+      panActivatedShared.value = false;
+      dismissedOnBeginShared.value = false;
+      lastHoveredSlotShared.value = -1;
       hapticsRef.current?.reset();
       if (!wasActive) return;
       const { activeSlotIndex: restIdx, activeSlotAngle: restAngle } = geometryRef.current;
@@ -726,6 +880,7 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
       cancelAnimation(stretchTangent);
       cancelAnimation(squishRadial);
       unwrappedAngleRef.current = restAngle;
+      unwrappedAngleShared.value = restAngle;
       lensAngleDeg.value = restAngle;
       lensProgress.value = 0;
       stretchTangent.value = 1;
@@ -734,113 +889,289 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
     });
   }, [
     clearHoldTimer,
+    dismissedOnBeginShared,
     highlightedSlotShared,
     isIOS,
+    isScrubbingShared,
+    isTouchingShared,
+    lastHoveredSlotShared,
     lensAngleDeg,
     lensProgress,
+    panActivatedShared,
     squishRadial,
     stretchTangent,
+    unwrappedAngleShared,
   ]);
 
-  // Capture-phase iOS radial `PanResponder`:
-  // - Tap outside the circular dial -> immediately calls `onOutsideTap()` to dismiss.
-  // - Touch & hold or slide radially around the ring without removing finger -> inflates
-  //   the Liquid Glass watch-crystal droplet at 120Hz, magnifies & highlights every slot
-  //   under the lens, fires smooth Taptic rolling ticks + slot detents, and shows a live
-  //   center readout while scrubbing.
-  // - Release on a timeframe -> glides & settles the glass pill onto that timeframe and
-  //   switches the chart timeframe WITHOUT hiding the radial menu!
-  // - Release in the center -> settles smoothly back to active timeframe and keeps menu open!
-  const radialPanResponder = useMemo(() => {
-    const resolveDeltaFromCenter = (
-      evt: GestureResponderEvent,
-      gestureState?: PanResponderGestureState,
-    ): { dx: number; dy: number } => {
-      const { size: dialSize, splitPaneScale: scale } = geometryRef.current;
-      const pageX = evt.nativeEvent?.pageX;
-      const pageY = evt.nativeEvent?.pageY;
-      const measuredCenter = dialCenterPageRef.current;
+  // Discrete JS callbacks invoked from UI-thread RNGH worklets ONLY for session validation,
+  // hold-to-inflate timer, discrete segment/stride haptics, and final tap/scrub commits.
+  const handleOutsideDismissJs = useCallback(() => {
+    clearHoldTimer();
+    dismissedOnGrantRef.current = true;
+    isTouchingRef.current = false;
+    isScrubbingRef.current = false;
+    lastHoveredSlotRef.current = null;
+    hapticsRef.current?.reset();
+    callbacksRef.current.onOutsideTap();
+  }, [clearHoldTimer]);
 
-      if (
-        measuredCenter &&
-        typeof pageX === 'number' && Number.isFinite(pageX) &&
-        typeof pageY === 'number' && Number.isFinite(pageY)
-      ) {
-        return {
-          dx: (pageX - measuredCenter.x) / scale,
-          dy: (pageY - measuredCenter.y) / scale,
-        };
-      }
+  const handleRingTouchBeginJs = useCallback((
+    absoluteX: number,
+    absoluteY: number,
+    localX: number,
+    localY: number,
+    landingIdx: number,
+    rawAngleDeg: number,
+  ) => {
+    clearHoldTimer();
+    dismissedOnGrantRef.current = false;
 
-      if (
-        measuredCenter &&
-        gestureState &&
-        Number.isFinite(gestureState.moveX) && gestureState.moveX > 0 &&
-        Number.isFinite(gestureState.moveY) && gestureState.moveY > 0
-      ) {
-        return {
-          dx: (gestureState.moveX - measuredCenter.x) / scale,
-          dy: (gestureState.moveY - measuredCenter.y) / scale,
-        };
-      }
+    // Invalidate any stale window-space center from a prior open cycle when
+    // `showLayerNow` moved the native view before React updated `anchorKey`.
+    const openSession = openSessionHolderRef.current?.current ?? null;
+    if (openSession && openSession.openId !== lastSeenOpenIdRef.current) {
+      lastSeenOpenIdRef.current = openSession.openId;
+      measureGenRef.current += 1;
+      dialCenterPageRef.current = null;
+      hasMeasuredCenterShared.value = false;
+    }
+    const elapsedSinceOpenMs =
+      openSession && openSession.openedAtMs > 0
+        ? Date.now() - openSession.openedAtMs
+        : Number.POSITIVE_INFINITY;
+    const entranceSettled = elapsedSinceOpenMs >= IOS_RADIAL_ENTRANCE_TRANSFORM_SETTLE_MS;
 
-      const locationX = evt.nativeEvent?.locationX;
-      const locationY = evt.nativeEvent?.locationY;
-      if (
-        typeof locationX === 'number' && Number.isFinite(locationX) &&
-        typeof locationY === 'number' && Number.isFinite(locationY)
-      ) {
-        return {
-          dx: locationX - dialSize / 2,
-          dy: locationY - dialSize / 2,
-        };
-      }
+    // Calibrate exact dial center synchronously from absoluteX/localX once the
+    // grow-and-turn entrance transform (`scale: 0.5 -> 1`, `rotate: -90deg -> 0deg`)
+    // has settled; before that, `localX/Y` are distorted in rotated/scaled space.
+    const { size: dialSize, ringWidth: dialRingWidth, splitPaneScale: scale, activeSlotIndex: restIdx, reduceMotion: reduced } = geometryRef.current;
+    if (
+      entranceSettled &&
+      dialCenterPageRef.current === null &&
+      Number.isFinite(absoluteX) &&
+      Number.isFinite(absoluteY) &&
+      Number.isFinite(localX) &&
+      Number.isFinite(localY)
+    ) {
+      const cx = absoluteX + (dialSize / 2 - localX) * scale;
+      const cy = absoluteY + (dialSize / 2 - localY) * scale;
+      dialCenterPageRef.current = { x: cx, y: cy };
+      dialCenterXShared.value = cx;
+      dialCenterYShared.value = cy;
+      hasMeasuredCenterShared.value = true;
+    }
 
-      return { dx: 0, dy: 0 };
-    };
+    const measuredCenter = dialCenterPageRef.current;
+    const hasMeasuredCenter = measuredCenter !== null;
+    const dx = hasMeasuredCenter ? (absoluteX - measuredCenter.x) / scale : localX - dialSize / 2;
+    const dy = hasMeasuredCenter ? (absoluteY - measuredCenter.y) / scale : localY - dialSize / 2;
+    const polar = computePolarFromCenter(dx, dy);
+    const zone = resolveRadialTouchZone(polar.radius, dialSize, false, dialRingWidth);
 
-    const beginLensInflation = () => {
-      const { reduceMotion: reduced } = geometryRef.current;
+    // Tapping outside the radial ring OR inside its empty hollow center dismisses cleanly.
+    if (zone === 'outside' || zone === 'center') {
+      dismissedOnGrantRef.current = true;
+      callbacksRef.current.onOutsideTap();
+      dismissedOnBeginShared.value = true;
+      isTouchingShared.value = false;
+      highlightedSlotShared.value = restIdx;
+      return;
+    }
+
+    // Guard against rapid double-taps firing a ring action (such as Drawing Tools at 256°)
+    // either before the center is measured during the entrance rotation/scale or when edge
+    // clamping shifted a ring slot directly underneath the original tap point.
+    if (
+      (!hasMeasuredCenter && !entranceSettled) ||
+      (
+        hasMeasuredCenter &&
+        openSession !== null &&
+        openSession.openedAtMs > 0 &&
+        isIosRadialOpeningDoubleTap({
+          dx,
+          dy,
+          anchorOffsetX: openSession.anchorOffsetX,
+          anchorOffsetY: openSession.anchorOffsetY,
+          elapsedMs: elapsedSinceOpenMs,
+        })
+      )
+    ) {
+      dismissedOnGrantRef.current = true;
+      callbacksRef.current.onOutsideTap();
+      dismissedOnBeginShared.value = true;
+      isTouchingShared.value = false;
+      highlightedSlotShared.value = restIdx;
+      return;
+    }
+
+    isTouchingRef.current = true;
+    isScrubbingRef.current = false;
+    lastHoveredSlotRef.current = landingIdx;
+    lastRawAngleRef.current = rawAngleDeg;
+    hapticsRef.current?.beginGesture(landingIdx, 0);
+
+    // Holding finger steady on the ring inflates the watch-crystal glass droplet right under it.
+    holdTimerRef.current = setTimeout(() => {
+      holdTimerRef.current = null;
+      if (!isTouchingRef.current || isScrubbingRef.current) return;
+      isScrubbingRef.current = true;
+      isScrubbingShared.value = true;
+      const holdIdx = lastHoveredSlotRef.current ?? landingIdx;
+      hapticsRef.current?.notifyScrubEngage(holdIdx, 0);
+      highlightedSlotShared.value = holdIdx;
       cancelAnimation(lensProgress);
       lensProgress.value = reduced
         ? withTiming(1, { duration: 75 })
         : withSpring(1, LENS_INFLATE_SPRING);
+      const nextAngle = unwrapRadialAngle(unwrappedAngleRef.current, lastRawAngleRef.current);
+      unwrappedAngleRef.current = nextAngle;
+      unwrappedAngleShared.value = nextAngle;
+      lensAngleDeg.value = reduced
+        ? nextAngle
+        : withSpring(nextAngle, DRAG_FOLLOW_SPRING);
+    }, HOLD_LENS_DELAY_MS);
+  }, [
+    clearHoldTimer,
+    dialCenterXShared,
+    dialCenterYShared,
+    dismissedOnBeginShared,
+    hasMeasuredCenterShared,
+    highlightedSlotShared,
+    isScrubbingShared,
+    isTouchingShared,
+    lensAngleDeg,
+    lensProgress,
+    unwrappedAngleShared,
+  ]);
+
+  const handleScrubEngageJs = useCallback((hoveredIdx: number) => {
+    clearHoldTimer();
+    isScrubbingRef.current = true;
+    lastHoveredSlotRef.current = hoveredIdx;
+    hapticsRef.current?.notifyScrubEngage(hoveredIdx, 0);
+  }, [clearHoldTimer]);
+
+  const handleScrubHapticStepJs = useCallback((hoveredIdx: number, cumulativeArcPx: number) => {
+    lastHoveredSlotRef.current = hoveredIdx;
+    hapticsRef.current?.notifyScrubMove({
+      tabIndex: hoveredIdx,
+      localX: cumulativeArcPx,
+      atEdge: false,
+    });
+  }, []);
+
+  const commitSlotSelectionJs = useCallback((
+    releaseIdx: number,
+    wasScrubbing: boolean,
+    settledAngle: number,
+  ) => {
+    clearHoldTimer();
+    isTouchingRef.current = false;
+    isScrubbingRef.current = false;
+    lastHoveredSlotRef.current = null;
+    unwrappedAngleRef.current = settledAngle;
+
+    if (dismissedOnGrantRef.current) {
+      dismissedOnGrantRef.current = false;
+      return;
+    }
+
+    if (releaseIdx < 0) {
+      hapticsRef.current?.reset();
+      return;
+    }
+
+    const slot = slotByIndexRef.current.get(releaseIdx);
+    if (!slot) {
+      hapticsRef.current?.reset();
+      return;
+    }
+
+    if (!wasScrubbing) {
+      hapticsRef.current?.notifyTap(releaseIdx);
+    }
+    hapticsRef.current?.reset();
+
+    if (slot.kind === 'timeframe') {
+      // Switch timeframe immediately while keeping the radial menu OPEN on the chart!
+      callbacksRef.current.onSelectTimeframe(slot.key);
+    } else {
+      callbacksRef.current.onSelectAction(slot.onPress);
+    }
+  }, [clearHoldTimer]);
+
+  const cancelScrubJs = useCallback((restAngle: number) => {
+    clearHoldTimer();
+    isTouchingRef.current = false;
+    isScrubbingRef.current = false;
+    lastHoveredSlotRef.current = null;
+    dismissedOnGrantRef.current = false;
+    unwrappedAngleRef.current = restAngle;
+    hapticsRef.current?.reset();
+  }, [clearHoldTimer]);
+
+  // UI-thread RNGH `Gesture.Pan()` + `Gesture.Tap()` driving 120Hz orbital lens tracking,
+  // tangential jelly physics, and optical slot magnification with ZERO 120Hz JS bridge chatter:
+  // - Tap outside the circular dial or inside its empty hollow center -> dismisses immediately.
+  // - Touch & hold or slide radially around the ring -> inflates the Liquid Glass droplet at 120Hz,
+  //   updates `lensAngleDeg`, `stretchTangent`, `squishRadial`, and `highlightedSlotShared` directly
+  //   in UI-thread worklets, calling `runOnJS` ONLY for discrete segment detents & final commits.
+  const composedGesture = useMemo(() => {
+    const resolveDeltaWorklet = (absoluteX: number, absoluteY: number, localX: number, localY: number) => {
+      'worklet';
+      if (hasMeasuredCenterShared.value && Number.isFinite(absoluteX) && Number.isFinite(absoluteY)) {
+        return {
+          dx: (absoluteX - dialCenterXShared.value) / splitPaneScale,
+          dy: (absoluteY - dialCenterYShared.value) / splitPaneScale,
+        };
+      }
+      return {
+        dx: localX - size / 2,
+        dy: localY - size / 2,
+      };
     };
 
-    const glideLensToAngle = (rawAngleDeg: number, angularVelocityDegPerSec: number) => {
-      const { trackRadius: radius, reduceMotion: reduced } = geometryRef.current;
-      const nextUnwrapped = unwrapRadialAngle(unwrappedAngleRef.current, rawAngleDeg);
-      unwrappedAngleRef.current = nextUnwrapped;
+    const inflateLensWorklet = () => {
+      'worklet';
+      cancelAnimation(lensProgress);
+      lensProgress.value = reduceMotionShared.value
+        ? withTiming(1, { duration: 75 })
+        : withSpring(1, LENS_INFLATE_SPRING);
+    };
 
-      if (reduced) {
+    const glideLensWorklet = (rawAngleDeg: number, angularVelocityDegPerSec: number, nowMs: number) => {
+      'worklet';
+      const nextUnwrapped = workletUnwrapRadialAngle(unwrappedAngleShared.value, rawAngleDeg);
+      unwrappedAngleShared.value = nextUnwrapped;
+
+      if (reduceMotionShared.value) {
         lensAngleDeg.value = nextUnwrapped;
         return;
       }
 
       lensAngleDeg.value = withSpring(nextUnwrapped, DRAG_FOLLOW_SPRING);
 
-      // Coalesce secondary tangential jelly springs (~32ms) matching `IosLiquidGlassTabBar.tsx`.
-      const nowMs = Date.now();
-      if (nowMs - lastJellySpringAtRef.current >= 32) {
-        lastJellySpringAtRef.current = nowMs;
-        const jelly = computeRadialLiquidJellyScale(angularVelocityDegPerSec, radius);
+      // Coalesce secondary tangential jelly springs (~32ms) directly on the UI thread.
+      if (nowMs - lastJellyTimestampShared.value >= 32) {
+        lastJellyTimestampShared.value = nowMs;
+        const jelly = workletComputeJellyScale(angularVelocityDegPerSec, trackRadius);
         stretchTangent.value = withSpring(jelly.stretchTangent, { damping: 18, stiffness: 320, mass: 0.45 });
         squishRadial.value = withSpring(jelly.squishRadial, { damping: 18, stiffness: 320, mass: 0.45 });
       }
     };
 
-    const settleToRestAngle = (targetAngleDeg: number, targetSlotIndex: number, pulse: boolean) => {
-      const { reduceMotion: reduced } = geometryRef.current;
-      const snappedAngle = unwrapRadialAngle(unwrappedAngleRef.current, targetAngleDeg);
-      unwrappedAngleRef.current = snappedAngle;
+    const settleToRestWorklet = (targetAngleDeg: number, targetSlotIndex: number, pulse: boolean): number => {
+      'worklet';
+      const snappedAngle = workletUnwrapRadialAngle(unwrappedAngleShared.value, targetAngleDeg);
+      unwrappedAngleShared.value = snappedAngle;
       highlightedSlotShared.value = targetSlotIndex;
 
-      if (reduced) {
+      if (reduceMotionShared.value) {
         lensAngleDeg.value = snappedAngle;
         lensProgress.value = 0;
         stretchTangent.value = 1;
         squishRadial.value = 1;
-        return;
+        return snappedAngle;
       }
 
       lensAngleDeg.value = withSpring(snappedAngle, PILL_SETTLE_SPRING);
@@ -862,261 +1193,262 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
         stretchTangent.value = withSpring(1, PILL_SETTLE_SPRING);
         squishRadial.value = withSpring(1, PILL_SETTLE_SPRING);
       }
+      return snappedAngle;
     };
 
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponderCapture: () => true,
-      onPanResponderTerminationRequest: () => !isScrubbingRef.current,
-      onShouldBlockNativeResponder: () => isScrubbingRef.current,
+    const settleReleaseSlotWorklet = (
+      absoluteX: number,
+      absoluteY: number,
+      localX: number,
+      localY: number,
+      wasScrubbing: boolean,
+    ) => {
+      'worklet';
+      const { dx, dy } = resolveDeltaWorklet(absoluteX, absoluteY, localX, localY);
+      const polar = workletComputePolarFromCenter(dx, dy);
+      const zone = workletResolveTouchZone(polar.radius, size, wasScrubbing, ringWidth);
+      const angles = slotAnglesShared.value;
+      const isTfFlags = slotIsTimeframeShared.value;
+      const releaseIdx = zone === 'ring' ? workletResolveNearestSlotIndex(polar.angleDeg, angles) : -1;
 
-      onPanResponderGrant: (evt: GestureResponderEvent) => {
-        clearHoldTimer();
-        dismissedOnGrantRef.current = false;
+      const currentActiveIdx = activeSlotIndexShared.value;
+      const currentActiveAngle = activeSlotAngleShared.value;
+      let settledAngle = currentActiveAngle;
 
-        // Invalidate any stale window-space center from a prior open cycle when
-        // `showLayerNow` moved the native view before React updated `anchorKey`.
-        const openSession = openSessionHolderRef.current?.current ?? null;
-        if (openSession && openSession.openId !== lastSeenOpenIdRef.current) {
-          lastSeenOpenIdRef.current = openSession.openId;
-          measureGenRef.current += 1;
-          dialCenterPageRef.current = null;
-        }
-        const elapsedSinceOpenMs =
-          openSession && openSession.openedAtMs > 0
-            ? Date.now() - openSession.openedAtMs
-            : Number.POSITIVE_INFINITY;
-        const entranceSettled = elapsedSinceOpenMs >= IOS_RADIAL_ENTRANCE_TRANSFORM_SETTLE_MS;
+      if (releaseIdx >= 0 && releaseIdx < angles.length && isTfFlags[releaseIdx] === 1) {
+        const changed = releaseIdx !== currentActiveIdx;
+        settledAngle = settleToRestWorklet(angles[releaseIdx], releaseIdx, !wasScrubbing && changed);
+      } else {
+        settledAngle = settleToRestWorklet(currentActiveAngle, currentActiveIdx, false);
+      }
 
-        // Calibrate exact dial center synchronously from pageX/locationX only once the
-        // grow-and-turn entrance transform (`scale: 0.5 -> 1`, `rotate: -90deg -> 0deg`)
-        // has settled; before that, `locationX/Y` are distorted in rotated/scaled space.
-        const { size: dialSize, ringWidth: dialRingWidth, splitPaneScale: scale } = geometryRef.current;
-        const pageX = evt.nativeEvent?.pageX;
-        const pageY = evt.nativeEvent?.pageY;
-        const locationX = evt.nativeEvent?.locationX;
-        const locationY = evt.nativeEvent?.locationY;
-        if (
-          entranceSettled &&
-          dialCenterPageRef.current === null &&
-          typeof pageX === 'number' && Number.isFinite(pageX) &&
-          typeof pageY === 'number' && Number.isFinite(pageY) &&
-          typeof locationX === 'number' && Number.isFinite(locationX) &&
-          typeof locationY === 'number' && Number.isFinite(locationY)
-        ) {
-          dialCenterPageRef.current = {
-            x: pageX + (dialSize / 2 - locationX) * scale,
-            y: pageY + (dialSize / 2 - locationY) * scale,
-          };
-        }
+      runOnJS(commitSlotSelectionJs)(releaseIdx, wasScrubbing, settledAngle);
+    };
 
-        const hasMeasuredCenter = dialCenterPageRef.current !== null;
-        const { dx, dy } = resolveDeltaFromCenter(evt);
-        const polar = computePolarFromCenter(dx, dy);
-        const zone = resolveRadialTouchZone(polar.radius, dialSize, false, dialRingWidth);
+    const panGesture = Gesture.Pan()
+      .minDistance(SCRUB_START_DISTANCE_PX)
+      .shouldCancelWhenOutside(false)
+      .onBegin((event) => {
+        'worklet';
+        const { dx, dy } = resolveDeltaWorklet(event.absoluteX, event.absoluteY, event.x, event.y);
+        const polar = workletComputePolarFromCenter(dx, dy);
+        const zone = workletResolveTouchZone(polar.radius, size, false, ringWidth);
 
-        // Tapping outside the radial ring OR inside its empty hollow center dismisses cleanly.
         if (zone === 'outside' || zone === 'center') {
-          dismissedOnGrantRef.current = true;
-          callbacksRef.current.onOutsideTap();
+          dismissedOnBeginShared.value = true;
+          isTouchingShared.value = false;
+          isScrubbingShared.value = false;
+          panActivatedShared.value = false;
+          runOnJS(handleOutsideDismissJs)();
           return;
         }
 
-        // Guard against rapid double-taps firing a ring action (such as Drawing Tools at 240°)
-        // either before the center is measured during the entrance rotation/scale or when edge
-        // clamping shifted a ring slot directly underneath the original tap point.
-        if (
-          (!hasMeasuredCenter && !entranceSettled) ||
-          (
-            hasMeasuredCenter &&
-            openSession !== null &&
-            openSession.openedAtMs > 0 &&
-            isIosRadialOpeningDoubleTap({
-              dx,
-              dy,
-              anchorOffsetX: openSession.anchorOffsetX,
-              anchorOffsetY: openSession.anchorOffsetY,
-              elapsedMs: elapsedSinceOpenMs,
-            })
-          )
-        ) {
-          dismissedOnGrantRef.current = true;
-          callbacksRef.current.onOutsideTap();
-          return;
-        }
-
-        isTouchingRef.current = true;
-        isScrubbingRef.current = false;
-        cumulativeArcPxRef.current = 0;
-        lastMoveAtMsRef.current = Date.now();
-
-        const landingIdx = resolveRadialSlotIndex(polar.angleDeg, IOS_RADIAL_SLOT_COUNT);
-        lastHoveredSlotRef.current = landingIdx;
-        lastRawAngleRef.current = polar.angleDeg;
+        const landingIdx = workletResolveNearestSlotIndex(polar.angleDeg, slotAnglesShared.value);
+        dismissedOnBeginShared.value = false;
+        isTouchingShared.value = true;
+        isScrubbingShared.value = false;
+        panActivatedShared.value = false;
+        cumulativeArcPxShared.value = 0;
+        lastHapticArcPxShared.value = 0;
+        lastMoveTimestampShared.value = Date.now();
+        lastJellyTimestampShared.value = 0;
+        lastHapticTimestampShared.value = 0;
+        lastHoveredSlotShared.value = landingIdx;
+        lastRawAngleShared.value = polar.angleDeg;
         highlightedSlotShared.value = landingIdx;
-        hapticsRef.current?.beginGesture(landingIdx, 0);
 
-        // Holding finger steady on the ring inflates the watch-crystal glass droplet right under it.
-        holdTimerRef.current = setTimeout(() => {
-          holdTimerRef.current = null;
-          if (!isTouchingRef.current || isScrubbingRef.current) return;
-          isScrubbingRef.current = true;
-          const holdIdx = lastHoveredSlotRef.current ?? landingIdx;
-          hapticsRef.current?.notifyScrubEngage(holdIdx, 0);
-          highlightedSlotShared.value = holdIdx;
-          beginLensInflation();
-          glideLensToAngle(lastRawAngleRef.current, 0);
-        }, HOLD_LENS_DELAY_MS);
-      },
-
-      onPanResponderMove: (evt: GestureResponderEvent, gestureState: PanResponderGestureState) => {
-        if (dismissedOnGrantRef.current || !isTouchingRef.current) return;
-
-        const { size: dialSize, ringWidth: dialRingWidth, trackRadius: radius } = geometryRef.current;
-        const { dx, dy } = resolveDeltaFromCenter(evt, gestureState);
-        const polar = computePolarFromCenter(dx, dy);
-        const movedEnough = Math.hypot(gestureState.dx, gestureState.dy) >= SCRUB_START_DISTANCE_PX;
-        const zone = resolveRadialTouchZone(
-          polar.radius,
-          dialSize,
-          isScrubbingRef.current || movedEnough,
-          dialRingWidth,
+        runOnJS(handleRingTouchBeginJs)(
+          event.absoluteX,
+          event.absoluteY,
+          event.x,
+          event.y,
+          landingIdx,
+          polar.angleDeg,
         );
+      })
+      .onStart((event) => {
+        'worklet';
+        if (dismissedOnBeginShared.value || !isTouchingShared.value) {
+          return;
+        }
+        panActivatedShared.value = true;
+        const { dx, dy } = resolveDeltaWorklet(event.absoluteX, event.absoluteY, event.x, event.y);
+        const polar = workletComputePolarFromCenter(dx, dy);
+        const zone = workletResolveTouchZone(polar.radius, size, true, ringWidth);
+        const hoveredIdx = zone === 'ring'
+          ? workletResolveNearestSlotIndex(polar.angleDeg, slotAnglesShared.value)
+          : lastHoveredSlotShared.value;
+        const nowMs = Date.now();
+
+        if (!isScrubbingShared.value) {
+          isScrubbingShared.value = true;
+          lastRawAngleShared.value = polar.angleDeg;
+          lastMoveTimestampShared.value = nowMs;
+          cumulativeArcPxShared.value = 0;
+          lastHapticArcPxShared.value = 0;
+          if (hoveredIdx >= 0) {
+            lastHoveredSlotShared.value = hoveredIdx;
+            highlightedSlotShared.value = hoveredIdx;
+          }
+          inflateLensWorklet();
+          glideLensWorklet(polar.angleDeg, 0, nowMs);
+          runOnJS(handleScrubEngageJs)(hoveredIdx >= 0 ? hoveredIdx : 0);
+        }
+      })
+      .onUpdate((event) => {
+        'worklet';
+        if (dismissedOnBeginShared.value || !isTouchingShared.value) {
+          return;
+        }
+
+        const { dx, dy } = resolveDeltaWorklet(event.absoluteX, event.absoluteY, event.x, event.y);
+        const polar = workletComputePolarFromCenter(dx, dy);
+        const zone = workletResolveTouchZone(polar.radius, size, true, ringWidth);
 
         if (zone !== 'ring') {
-          if (isScrubbingRef.current) {
-            lastHoveredSlotRef.current = null;
-          }
+          lastHoveredSlotShared.value = -1;
           return;
         }
 
-        const hoveredIdx = resolveRadialSlotIndex(polar.angleDeg, IOS_RADIAL_SLOT_COUNT);
+        const hoveredIdx = workletResolveNearestSlotIndex(polar.angleDeg, slotAnglesShared.value);
         highlightedSlotShared.value = hoveredIdx;
 
-        if (!isScrubbingRef.current && movedEnough) {
-          clearHoldTimer();
-          isScrubbingRef.current = true;
-          lastRawAngleRef.current = polar.angleDeg;
-          lastMoveAtMsRef.current = Date.now();
-          lastHoveredSlotRef.current = hoveredIdx;
-          cumulativeArcPxRef.current = 0;
-          hapticsRef.current?.notifyScrubEngage(hoveredIdx, 0);
-          beginLensInflation();
-          glideLensToAngle(polar.angleDeg, 0);
+        const nowMs = Date.now();
+        const prevMs = lastMoveTimestampShared.value > 0 ? lastMoveTimestampShared.value : nowMs - 8;
+        const dtSec = Math.max(0.008, (nowMs - prevMs) / 1000);
+        const deltaDeg = workletShortestAngleDelta(lastRawAngleShared.value, polar.angleDeg);
+        const angularVel = deltaDeg / dtSec;
+
+        lastRawAngleShared.value = polar.angleDeg;
+        lastMoveTimestampShared.value = nowMs;
+        cumulativeArcPxShared.value += Math.abs(deltaDeg) * (Math.PI / 180) * trackRadius;
+
+        // 120Hz orbital follow + tangential liquid jelly directly on UI thread.
+        glideLensWorklet(polar.angleDeg, angularVel, nowMs);
+
+        // Cross to JS ONLY on discrete slot changes or Taptic glide stride thresholds.
+        const slotChanged = hoveredIdx !== lastHoveredSlotShared.value;
+        const glideStrideReached =
+          cumulativeArcPxShared.value - lastHapticArcPxShared.value >= SMOOTH_GLIDE_STEP_PX &&
+          nowMs - lastHapticTimestampShared.value >= SMOOTH_GLIDE_COOLDOWN_MS;
+
+        if (slotChanged || glideStrideReached) {
+          lastHoveredSlotShared.value = hoveredIdx;
+          lastHapticArcPxShared.value = cumulativeArcPxShared.value;
+          lastHapticTimestampShared.value = nowMs;
+          runOnJS(handleScrubHapticStepJs)(hoveredIdx, cumulativeArcPxShared.value);
+        }
+      })
+      .onEnd((event) => {
+        'worklet';
+        panActivatedShared.value = false;
+        if (dismissedOnBeginShared.value) {
+          dismissedOnBeginShared.value = false;
+          isTouchingShared.value = false;
+          isScrubbingShared.value = false;
           return;
         }
+        isTouchingShared.value = false;
+        isScrubbingShared.value = false;
+        lastHoveredSlotShared.value = -1;
+        settleReleaseSlotWorklet(event.absoluteX, event.absoluteY, event.x, event.y, true);
+      })
+      .onFinalize((_event, success) => {
+        'worklet';
+        if (!panActivatedShared.value) {
+          return;
+        }
+        panActivatedShared.value = false;
+        if (!success) {
+          isTouchingShared.value = false;
+          isScrubbingShared.value = false;
+          lastHoveredSlotShared.value = -1;
+          const settledAngle = settleToRestWorklet(
+            activeSlotAngleShared.value,
+            activeSlotIndexShared.value,
+            false,
+          );
+          runOnJS(cancelScrubJs)(settledAngle);
+        }
+      });
 
-        if (isScrubbingRef.current) {
-          const nowMs = Date.now();
-          const dtSec = Math.max(0.008, (nowMs - lastMoveAtMsRef.current) / 1000);
-          const deltaDeg = shortestAngleDelta(lastRawAngleRef.current, polar.angleDeg);
-          const angularVel = deltaDeg / dtSec;
-
-          lastRawAngleRef.current = polar.angleDeg;
-          lastMoveAtMsRef.current = nowMs;
-          cumulativeArcPxRef.current += Math.abs(deltaDeg) * (Math.PI / 180) * radius;
-
-          if (lastHoveredSlotRef.current !== hoveredIdx) {
-            lastHoveredSlotRef.current = hoveredIdx;
+    const tapGesture = Gesture.Tap()
+      .maxDistance(SCRUB_START_DISTANCE_PX + 2)
+      .maxDuration(10_000)
+      .shouldCancelWhenOutside(false)
+      .onEnd((event, success) => {
+        'worklet';
+        if (!success) {
+          return;
+        }
+        if (dismissedOnBeginShared.value) {
+          dismissedOnBeginShared.value = false;
+          isTouchingShared.value = false;
+          isScrubbingShared.value = false;
+          return;
+        }
+        const wasScrubbing = isScrubbingShared.value;
+        isTouchingShared.value = false;
+        isScrubbingShared.value = false;
+        lastHoveredSlotShared.value = -1;
+        settleReleaseSlotWorklet(event.absoluteX, event.absoluteY, event.x, event.y, wasScrubbing);
+      })
+      .onFinalize((_event, success) => {
+        'worklet';
+        if (!success && !panActivatedShared.value && isTouchingShared.value) {
+          isTouchingShared.value = false;
+          isScrubbingShared.value = false;
+          lastHoveredSlotShared.value = -1;
+          if (dismissedOnBeginShared.value) {
+            dismissedOnBeginShared.value = false;
+            return;
           }
-
-          hapticsRef.current?.notifyScrubMove({
-            tabIndex: hoveredIdx,
-            localX: cumulativeArcPxRef.current,
-            atEdge: false,
-          });
-          glideLensToAngle(polar.angleDeg, angularVel);
-        } else {
-          lastHoveredSlotRef.current = hoveredIdx;
-          lastRawAngleRef.current = polar.angleDeg;
+          const settledAngle = settleToRestWorklet(
+            activeSlotAngleShared.value,
+            activeSlotIndexShared.value,
+            false,
+          );
+          runOnJS(cancelScrubJs)(settledAngle);
         }
-      },
+      });
 
-      onPanResponderRelease: (evt: GestureResponderEvent, gestureState: PanResponderGestureState) => {
-        if (dismissedOnGrantRef.current) {
-          dismissedOnGrantRef.current = false;
-          return;
-        }
-
-        clearHoldTimer();
-        const wasScrubbing = isScrubbingRef.current;
-        isTouchingRef.current = false;
-        isScrubbingRef.current = false;
-
-        const {
-          size: dialSize,
-          ringWidth: dialRingWidth,
-          activeSlotIndex: currentActiveIdx,
-          activeSlotAngle: currentActiveAngle,
-        } = geometryRef.current;
-        const { dx, dy } = resolveDeltaFromCenter(evt, gestureState);
-        const polar = computePolarFromCenter(dx, dy);
-        const zone = resolveRadialTouchZone(polar.radius, dialSize, wasScrubbing, dialRingWidth);
-
-        const releaseIdx =
-          zone === 'ring'
-            ? resolveRadialSlotIndex(polar.angleDeg, IOS_RADIAL_SLOT_COUNT)
-            : null;
-        lastHoveredSlotRef.current = null;
-
-        if (releaseIdx === null) {
-          hapticsRef.current?.reset();
-          settleToRestAngle(currentActiveAngle, currentActiveIdx, false);
-          return;
-        }
-
-        const slot = slotByIndexRef.current.get(releaseIdx);
-        if (!slot) {
-          hapticsRef.current?.reset();
-          settleToRestAngle(currentActiveAngle, currentActiveIdx, false);
-          return;
-        }
-
-        if (!wasScrubbing) {
-          hapticsRef.current?.notifyTap(releaseIdx);
-        }
-        hapticsRef.current?.reset();
-
-        if (slot.kind === 'timeframe') {
-          const changed = releaseIdx !== currentActiveIdx;
-          settleToRestAngle(slot.angle, releaseIdx, !wasScrubbing && changed);
-          // Switch timeframe immediately while keeping the radial menu OPEN on the chart!
-          callbacksRef.current.onSelectTimeframe(slot.key);
-        } else {
-          settleToRestAngle(currentActiveAngle, currentActiveIdx, false);
-          callbacksRef.current.onSelectAction(slot.onPress);
-        }
-      },
-
-      onPanResponderTerminate: () => {
-        clearHoldTimer();
-        isTouchingRef.current = false;
-        isScrubbingRef.current = false;
-        lastHoveredSlotRef.current = null;
-        hapticsRef.current?.reset();
-        const { activeSlotIndex: restIdx, activeSlotAngle: restAngle } = geometryRef.current;
-        settleToRestAngle(restAngle, restIdx, false);
-      },
-
-      onPanResponderReject: () => {
-        clearHoldTimer();
-        isTouchingRef.current = false;
-        isScrubbingRef.current = false;
-        lastHoveredSlotRef.current = null;
-        hapticsRef.current?.reset();
-        const { activeSlotIndex: restIdx, activeSlotAngle: restAngle } = geometryRef.current;
-        settleToRestAngle(restAngle, restIdx, false);
-      },
-    });
+    return Gesture.Exclusive(panGesture, tapGesture);
   }, [
-    clearHoldTimer,
+    activeSlotAngleShared,
+    activeSlotIndexShared,
+    cancelScrubJs,
+    commitSlotSelectionJs,
+    cumulativeArcPxShared,
+    dialCenterXShared,
+    dialCenterYShared,
+    dismissedOnBeginShared,
+    handleOutsideDismissJs,
+    handleRingTouchBeginJs,
+    handleScrubEngageJs,
+    handleScrubHapticStepJs,
+    hasMeasuredCenterShared,
     highlightedSlotShared,
+    isScrubbingShared,
+    isTouchingShared,
+    lastHapticArcPxShared,
+    lastHapticTimestampShared,
+    lastHoveredSlotShared,
+    lastJellyTimestampShared,
+    lastMoveTimestampShared,
+    lastRawAngleShared,
     lensAngleDeg,
     lensProgress,
+    panActivatedShared,
+    reduceMotionShared,
+    ringWidth,
+    size,
+    slotAnglesShared,
+    slotIsTimeframeShared,
+    splitPaneScale,
     squishRadial,
     stretchTangent,
+    trackRadius,
+    unwrappedAngleShared,
   ]);
 
   // z1 unified Liquid Glass lens orbital transform (120Hz UI thread).
@@ -1179,15 +1511,15 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
   });
 
   return (
-    <View
-      ref={dialRef}
-      collapsable={false}
-      onLayout={measureDialCenter}
-      accessibilityLabel={timeframeMenuLabel}
-      testID="ios-liquid-glass-radial-menu"
-      style={[styles.root, { width: size, height: size, borderRadius: outerRadius }]}
-      {...radialPanResponder.panHandlers}
-    >
+    <GestureDetector gesture={composedGesture}>
+      <View
+        ref={dialRef}
+        collapsable={false}
+        onLayout={measureDialCenter}
+        accessibilityLabel={timeframeMenuLabel}
+        testID="ios-liquid-glass-radial-menu"
+        style={[styles.root, { width: size, height: size, borderRadius: outerRadius }]}
+      >
       {/* z0: Exact menubar frosted glass (`BlurView` 48/56 + `LinearGradient`) clipped strictly to
           a perfectly smooth, normal circular hollow 36pt ring via `RNCMaskedView` (no wavy edges,
           no middle layer, no circumference outline lines, no vertical divider ticks). */}
@@ -1305,7 +1637,8 @@ export const IosLiquidGlassRadialMenu = memo(function IosLiquidGlassRadialMenu({
           />
         ))}
       </View>
-    </View>
+      </View>
+    </GestureDetector>
   );
 });
 

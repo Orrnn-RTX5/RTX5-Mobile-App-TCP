@@ -22,12 +22,17 @@ import (
 	"os"
 	"time"
 	"unsafe"
+
+	"rtx5-desktop-clients/clientcore"
 )
 
 //export JNI_OnLoad
 func JNI_OnLoad(vm *C.JavaVM, reserved unsafe.Pointer) C.jint {
 	go func() {
-		time.Sleep(250 * time.Millisecond)
+		// Give MainApplication.onCreate() ample headroom to call
+		// nativeStartRtx5Bridge(filesDir) so bridgeOnce.Do wins with persistent
+		// storage (preserving client-config.json) instead of os.TempDir().
+		time.Sleep(1500 * time.Millisecond)
 		startMobileBridge(os.TempDir())
 	}()
 	return C.JNI_VERSION_1_6
@@ -66,4 +71,9 @@ func Java_com_rtx5_app_MainApplication_nativeSuspendRtx5Bridge(env *C.JNIEnv, th
 //export Java_com_rtx5_app_MainApplication_nativeTrimRtx5BridgeMemory
 func Java_com_rtx5_app_MainApplication_nativeTrimRtx5BridgeMemory(env *C.JNIEnv, thiz C.jobject) {
 	trimMobileBridgeMemory()
+}
+
+//export Java_com_rtx5_app_MainApplication_nativeNotifyRtx5NetworkChanged
+func Java_com_rtx5_app_MainApplication_nativeNotifyRtx5NetworkChanged(env *C.JNIEnv, thiz C.jobject) {
+	clientcore.NotifyMobileNetworkChanged()
 }

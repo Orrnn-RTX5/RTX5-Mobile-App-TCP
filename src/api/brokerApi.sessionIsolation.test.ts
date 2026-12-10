@@ -274,9 +274,9 @@ test('refresh identity: broker_id preserves case and account_login preserves int
   );
 });
 
-// Verify contract v3 refresh timeout constant is 8000ms
-test('refresh timeout is 8 seconds (contract v3)', () => {
-  assert.equal(AUTH_REFRESH_TIMEOUT_MS, 8000);
+// Verify refresh timeout constant is 18000ms for low-speed cellular headroom
+test('refresh timeout is 18 seconds (low-bandwidth safe)', () => {
+  assert.equal(AUTH_REFRESH_TIMEOUT_MS, 18000);
 });
 
 // Verify that concurrent token refresh requests share a single in-flight `/auth/refresh` call

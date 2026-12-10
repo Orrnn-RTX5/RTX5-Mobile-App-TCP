@@ -54,8 +54,15 @@ export function createChartResumeHistoryRefresh(
   const now = options.now ?? Date.now;
   const minAwayMs = Math.max(0, options.minAwayMs ?? CHART_RESUME_HISTORY_REFRESH_MIN_AWAY_MS);
 
-  // When the app left the screen (null while it is on screen).
+  // When the app truly entered 'background' (null while on screen or only transiently 'inactive').
   let leftAtMs: number | null = null;
+
+  // Earliest timestamp of a preceding 'inactive' transition. On iOS, a real background
+  // departure transitions 'inactive' -> 'background' (so away duration still starts at the
+  // first moment the app left), while transient 'inactive' -> 'active' (Face ID, Control
+  // Center, notification shade) clears this without stamping `leftAtMs` or triggering a
+  // redundant chart history refetch.
+  let pendingInactiveAtMs: number | null = null;
 
   // true once a real absence happened and the reload has not been asked yet.
   // It stays true over later short absences, so the hole is never forgotten.
@@ -97,10 +104,20 @@ export function createChartResumeHistoryRefresh(
     handleAppState(state) {
       if (disposed) return;
 
-      if (state === 'background' || state === 'inactive') {
-        // The app left the screen: remember when (only the first time), and
-        // stop listening for prices, because the feed is paused now.
-        if (leftAtMs === null) leftAtMs = now();
+      if (state === 'inactive') {
+        // Record the potential start of a departure without marking a background absence yet:
+        // transient iOS overlays (Face ID, Control Center) return directly to 'active'.
+        if (leftAtMs === null && pendingInactiveAtMs === null) {
+          pendingInactiveAtMs = now();
+        }
+        return;
+      }
+
+      if (state === 'background') {
+        // The app truly left the screen: count absence from the first inactive/background
+        // moment, and stop listening for prices because the feed is paused now.
+        if (leftAtMs === null) leftAtMs = pendingInactiveAtMs ?? now();
+        pendingInactiveAtMs = null;
         cancelWait();
         return;
       }
@@ -108,6 +125,8 @@ export function createChartResumeHistoryRefresh(
       // Any other value (for example "unknown" while the app is starting) says
       // nothing about leaving or coming back, so it is ignored.
       if (state !== 'active') return;
+
+      pendingInactiveAtMs = null;
 
       // The app is on screen. Work out how long it was away.
       if (leftAtMs !== null) {
@@ -123,6 +142,8 @@ export function createChartResumeHistoryRefresh(
 
     dispose() {
       disposed = true;
+      leftAtMs = null;
+      pendingInactiveAtMs = null;
       cancelWait();
     },
   };

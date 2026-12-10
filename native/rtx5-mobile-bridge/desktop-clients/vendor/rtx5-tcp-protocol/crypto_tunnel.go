@@ -112,13 +112,14 @@ type TunnelConn struct {
 	rxSeq      uint64
 	writeMu    sync.Mutex
 	readMu     sync.Mutex
-	transcript [32]byte // SHA-256 binding of handshake preamble + both X25519 public keys (prevents MITM)
-	closed     atomic.Bool
+	transcript     [32]byte // SHA-256 binding of handshake preamble + both X25519 public keys (prevents MITM)
+	closed         atomic.Bool
+	lastRxUnixNano atomic.Int64
 }
 
 const (
-	mobileTunnelWriteTimeout = 5 * time.Second
-	mobileTunnelReadTimeout  = 45 * time.Second
+	mobileTunnelWriteTimeout = 15 * time.Second
+	mobileTunnelReadTimeout  = 65 * time.Second
 )
 
 func isMobileOS() bool {
@@ -316,6 +317,7 @@ func deriveTunnelKeys(raw net.Conn, peerRole uint8, isServer bool, shared, clien
 		isServer:   isServer,
 		transcript: transcript,
 	}
+	tc.lastRxUnixNano.Store(time.Now().UnixNano())
 	if isServer {
 		tc.rxAEAD = c2sAEAD
 		tc.txAEAD = s2cAEAD
@@ -334,6 +336,17 @@ func (t *TunnelConn) PeerRole() uint8          { return t.peerRole }
 func (t *TunnelConn) TranscriptHash() [32]byte { return t.transcript }
 func (t *TunnelConn) RemoteAddr() net.Addr     { return t.raw.RemoteAddr() }
 func (t *TunnelConn) LocalAddr() net.Addr      { return t.raw.LocalAddr() }
+
+func (t *TunnelConn) LastRxTime() time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	ns := t.lastRxUnixNano.Load()
+	if ns <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ns)
+}
 
 func (t *TunnelConn) SetDeadline(deadline time.Time) error {
 	if t == nil || t.raw == nil {
@@ -435,17 +448,24 @@ func (t *TunnelConn) WriteMuxFrame(frameType uint8, streamID uint32, flags uint8
 	if isMobileOS() {
 		_ = t.raw.SetWriteDeadline(time.Now().Add(mobileTunnelWriteTimeout))
 	}
+	var err error
 	if len(payload) <= maxPooledMuxPayload && wireLen <= len(s.buf) {
 		t.sealMuxFrameInto(s.buf[:wireLen], s, seq, overhead, frameType, streamID, flags, payload)
-		err := writeFull(t.raw, s.buf[:wireLen])
+		err = writeFull(t.raw, s.buf[:wireLen])
 		muxWriteScratchPool.Put(s)
-		return err
+	} else {
+		wire := make([]byte, wireLen)
+		t.sealMuxFrameInto(wire, s, seq, overhead, frameType, streamID, flags, payload)
+		muxWriteScratchPool.Put(s)
+		err = writeFull(t.raw, wire)
 	}
-
-	wire := make([]byte, wireLen)
-	t.sealMuxFrameInto(wire, s, seq, overhead, frameType, streamID, flags, payload)
-	muxWriteScratchPool.Put(s)
-	return writeFull(t.raw, wire)
+	if err != nil {
+		// Any write error (including mobile i/o timeout) may have left a partial
+		// encrypted frame on the wire after incrementing t.txSeq. Close the socket
+		// before releasing writeMu so subsequent writes cannot corrupt AEAD framing.
+		_ = t.Close()
+	}
+	return err
 }
 
 // WriteMuxFramesBatch acquires t.writeMu once, encrypts each item sequentially with its own
@@ -509,14 +529,18 @@ func (t *TunnelConn) WriteMuxFramesBatch(items []MuxFrameBatchItem) error {
 	if isMobileOS() {
 		_ = t.raw.SetWriteDeadline(time.Now().Add(mobileTunnelWriteTimeout))
 	}
+	var err error
 	if pooledOut {
-		err := writeFull(t.raw, batchBuf)
+		err = writeFull(t.raw, batchBuf)
 		muxWriteScratchPool.Put(s)
-		return err
+	} else {
+		muxWriteScratchPool.Put(s)
+		err = writeFull(t.raw, batchBuf)
 	}
-
-	muxWriteScratchPool.Put(s)
-	return writeFull(t.raw, batchBuf)
+	if err != nil {
+		_ = t.Close()
+	}
+	return err
 }
 
 // ReadMuxFrame reads, verifies Magic ('R','T','X',0x05), authenticates monotonic 96-bit GCM nonce + AAD,
@@ -574,6 +598,7 @@ func (t *TunnelConn) ReadMuxFrame() (frameType uint8, streamID uint32, flags uin
 	streamID = binary.BigEndian.Uint32(plain[1:5])
 	flags = plain[5]
 	payload = plain[6:]
+	t.lastRxUnixNano.Store(time.Now().UnixNano())
 	return frameType, streamID, flags, payload, nil
 }
 

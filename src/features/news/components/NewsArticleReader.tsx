@@ -82,10 +82,16 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
     const relativeTime = formatRelativeNewsTime(item.publishedAt);
     const readMinutes = estimateNewsReadMinutes(body || title);
 
+    const isIosPageSheet = mode === 'modal' && Platform.OS === 'ios';
+
     const readerInner = (
       <View
         style={[
-          mode === 'docked' ? styles.dockedRoot : styles.modalSheetCard,
+          mode === 'docked'
+            ? styles.dockedRoot
+            : isIosPageSheet
+              ? styles.iosPageSheetCard
+              : styles.modalSheetCard,
           {
             backgroundColor: palette.surfaceReader,
             borderColor: palette.borderDivider,
@@ -93,7 +99,7 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
           },
         ]}
       >
-        {mode === 'modal' ? (
+        {mode === 'modal' && !isIosPageSheet ? (
           <View style={styles.dragHandleWrap}>
             <View
               style={[
@@ -280,6 +286,22 @@ export const NewsArticleReader: React.FC<NewsArticleReaderProps> = memo(
       return readerInner;
     }
 
+    if (isIosPageSheet) {
+      return (
+        <Modal
+          visible
+          presentationStyle="pageSheet"
+          animationType={Platform.OS === 'ios' ? 'slide' : 'fade'}
+          allowSwipeDismissal
+          backdropColor={palette.surfaceReader}
+          supportedOrientations={OVERLAY_MODAL_PROPS.supportedOrientations}
+          onRequestClose={onClose}
+        >
+          {readerInner}
+        </Modal>
+      );
+    }
+
     return (
       <Modal
         {...OVERLAY_MODAL_PROPS}
@@ -317,6 +339,10 @@ const styles = StyleSheet.create({
   modalBackdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.56)',
+  },
+  iosPageSheetCard: {
+    flex: 1,
+    overflow: 'hidden',
   },
   modalSheetCard: {
     height: '90%',

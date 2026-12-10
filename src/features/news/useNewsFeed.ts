@@ -4,8 +4,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { useUserPreferences } from '../../state/userPreferences';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import {
   capitalizeNewsLabel,
   computeNewsSummaryCounts,
@@ -118,6 +119,16 @@ export interface UseNewsFeedResult {
   refresh: (asPullToRefresh?: boolean) => Promise<void>;
 }
 
+let cachedDefaultNewsItems: NewsItem[] = [];
+let cachedDefaultNewsFetchedAt = 0;
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'background' || reason === 'memoryWarning' || reason === 'manual') {
+    cachedDefaultNewsItems = [];
+    cachedDefaultNewsFetchedAt = 0;
+  }
+});
+
 export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   const { active, enabledOverride, selectedSymbolOverride, fetcher = fetchNews } = options;
 
@@ -128,10 +139,12 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   const selectedSymbol =
     selectedSymbolOverride !== undefined ? selectedSymbolOverride : storeChartSymbol || null;
 
-  const [items, setItems] = useState<NewsItem[]>([]);
+  const hasDefaultCache = fetcher === fetchNews && enabled && cachedDefaultNewsItems.length > 0;
+
+  const [items, setItems] = useState<NewsItem[]>(() => (hasDefaultCache ? cachedDefaultNewsItems : []));
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() => hasDefaultCache);
   const [errorKind, setErrorKind] = useState<NewsErrorKind | null>(null);
   const [scope, setScope] = useState<ScopeFilter>('all');
   const [category, setCategory] = useState<CategoryFilter>('all');
@@ -141,7 +154,7 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
 
   const readOrderRef = useRef<string[]>([]);
   const controllerRef = useRef<AbortController | null>(null);
-  const lastSuccessRef = useRef<number>(0);
+  const lastSuccessRef = useRef<number>(hasDefaultCache ? cachedDefaultNewsFetchedAt : 0);
   const readHydratedRef = useRef(false);
 
   // Hydrate persisted read IDs once on mount (merges safely with any IDs read before hydration finishes).
@@ -186,7 +199,12 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
         if (controller.signal.aborted) return;
 
         lastSuccessRef.current = Date.now();
-        setItems(sortNewsNewestFirst(next));
+        const sorted = sortNewsNewestFirst(next);
+        if (fetcher === fetchNews) {
+          cachedDefaultNewsItems = sorted;
+          cachedDefaultNewsFetchedAt = lastSuccessRef.current;
+        }
+        setItems(sorted);
         setErrorKind(null);
         setLoaded(true);
       } catch (error) {
@@ -207,6 +225,8 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   );
 
   // Focus + enableNews + AppState foreground staleness + 5-min polling lifecycle.
+  // Tears down timers cleanly while backgrounded and staggers foreground-return
+  // refetch by 350ms so it never collides with `bootstrapApp()`.
   useEffect(() => {
     if (!active || !enabled) {
       controllerRef.current?.abort();
@@ -216,22 +236,65 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
       return undefined;
     }
 
-    void load(false);
+    const FOREGROUND_RESUME_STAGGER_MS = 350;
+    const isForegroundState = (state: AppStateStatus): boolean =>
+      Platform.OS === 'ios' ? state !== 'background' : state === 'active';
 
-    const intervalId = setInterval(() => {
-      if (AppState.currentState !== 'active') return;
+    let disposed = false;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let resumeStaggerTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearPollingTimers = () => {
+      if (intervalId !== null) {
+        clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (resumeStaggerTimer !== null) {
+        clearTimeout(resumeStaggerTimer);
+        resumeStaggerTimer = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (disposed || intervalId !== null) return;
+      intervalId = setInterval(() => {
+        if (!isForegroundState(AppState.currentState)) return;
+        void load(false);
+      }, NEWS_REFRESH_INTERVAL_MS);
+    };
+
+    if (isForegroundState(AppState.currentState)) {
       void load(false);
-    }, NEWS_REFRESH_INTERVAL_MS);
+      startPolling();
+    }
 
     const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+      if (!isForegroundState(nextState)) {
+        clearPollingTimers();
+        if (nextState === 'background') {
+          controllerRef.current?.abort();
+          controllerRef.current = null;
+        }
+        return;
+      }
+
       if (nextState !== 'active') return;
+      startPolling();
       if (controllerRef.current) return; // request already in flight
       if (Date.now() - lastSuccessRef.current < NEWS_REFRESH_INTERVAL_MS) return;
-      void load(false);
+      if (resumeStaggerTimer !== null) {
+        clearTimeout(resumeStaggerTimer);
+      }
+      resumeStaggerTimer = setTimeout(() => {
+        resumeStaggerTimer = null;
+        if (disposed || AppState.currentState !== 'active' || controllerRef.current) return;
+        void load(false);
+      }, FOREGROUND_RESUME_STAGGER_MS);
     });
 
     return () => {
-      clearInterval(intervalId);
+      disposed = true;
+      clearPollingTimers();
       appStateSub.remove();
       controllerRef.current?.abort();
       controllerRef.current = null;

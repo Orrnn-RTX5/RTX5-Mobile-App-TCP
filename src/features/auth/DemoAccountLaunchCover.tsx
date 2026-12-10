@@ -24,14 +24,14 @@
 //   without waiting for React to re-render the whole component tree.
 // =============================================================================
 
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useThemeModeState } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import type { ThemeMode } from '../../state/userPreferences/types';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
-import { isStartupBackgroundWorkAllowed } from '../../utils/startupWorkGate';
+import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../utils/startupWorkGate';
 import { getAuthFlowState, subscribeAuthFlow } from '../trade/authFlowState';
 import { DemoAccountScreen } from './DemoAccountScreen';
 import type { DemoBrokerOption } from './demoBrokerOptions';
@@ -98,6 +98,11 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
   const hasBuiltOnceRef = useRef(false);
   const retainedThemeMode = useThemeModeState((state) => state.retainedThemeMode);
   const isLoggedIn = useUserPreferences((state) => state.isLoggedIn);
+  const backgroundWorkAllowed = useSyncExternalStore(
+    subscribeStartupBackgroundWork,
+    isStartupBackgroundWorkAllowed,
+    isStartupBackgroundWorkAllowed,
+  );
 
   // The theme the mounted copy was built for; null while no copy exists.
   const [builtThemeMode, setBuiltThemeMode] = useState<ThemeMode | null>(null);
@@ -128,20 +133,20 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
       return undefined;
     }
 
+    if (!backgroundWorkAllowed || isLoggedIn) {
+      return undefined;
+    }
+
     let cancelled = false;
-    let cancelIdle: (() => void) | undefined;
     const build = () => {
       if (cancelled) {
         return;
       }
 
       if (!isStartupBackgroundWorkAllowed()) {
-        // Authentication is open or the app is in the background: try later.
-        cancelIdle = scheduleIdleWork(build, {
-          delayMs: DEMO_ACCOUNT_COVER_REBUILD_DELAY_MS,
-          timeoutMs: DEMO_ACCOUNT_COVER_IDLE_TIMEOUT_MS,
-        });
-
+        // Authentication is open or the app is in the background: yield without
+        // arming a retry timer; `subscribeStartupBackgroundWork` will re-run this
+        // effect once background work is allowed again.
         return;
       }
 
@@ -154,7 +159,7 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
       setBuiltThemeMode(useThemeModeState.getState().retainedThemeMode);
     };
 
-    cancelIdle = scheduleIdleWork(build, {
+    const cancelIdle = scheduleIdleWork(build, {
       delayMs: hasBuiltOnceRef.current
         ? DEMO_ACCOUNT_COVER_REBUILD_DELAY_MS
         : DEMO_ACCOUNT_COVER_BUILD_DELAY_MS,
@@ -163,9 +168,9 @@ export const DemoAccountLaunchCover = memo(function DemoAccountLaunchCover({
 
     return () => {
       cancelled = true;
-      cancelIdle?.();
+      cancelIdle();
     };
-  }, [available, builtThemeMode]);
+  }, [available, backgroundWorkAllowed, builtThemeMode, isLoggedIn]);
 
   useLayoutEffect(() => {
     if (!built) {

@@ -4,11 +4,14 @@
 //          query (`useChartDealsQuery`). Avoids re-fetching the entire multi-page
 //          deal history when a recent complete snapshot is already cached by
 //          computing a 60-second overlap `from` timestamp and deduplicating
-//          incoming deal tickets into the existing snapshot (capped at 50,000).
+//          incoming deal tickets into the existing snapshot (capped at 4,000).
 // ============================================================================
 
 // Import the deal history result container type from the deals API module.
 import type { DealHistoryResult } from '../api/deals';
+
+// Maximum merged chart deals retained in memory (newest 4,000 deals).
+export const MAX_CHART_MERGED_DEALS = 4_000;
 
 // Computes the incremental `from` timestamp (in Unix seconds) when a complete deal history
 // was fetched within the last 5 minutes (300,000 ms), or returns `undefined` to trigger a full fetch.
@@ -34,8 +37,8 @@ export function mergeChartDealHistory(previous: DealHistoryResult, incoming: Dea
   // Materialize the deduplicated deals array.
   const deals = [...merged.values()];
 
-  // Cap the merged array at 50,000 newest deals to bound memory if an account has massive history.
-  if (deals.length > 50_000) return { ...previous, deals: deals.sort((a,b) => b.time-a.time).slice(0,50_000), complete: false, reason: 'page-limit' };
+  // Cap the merged array at MAX_CHART_MERGED_DEALS (4,000) newest deals to bound memory if an account has massive history.
+  if (deals.length > MAX_CHART_MERGED_DEALS) return { ...previous, deals: deals.sort((a,b) => b.time-a.time).slice(0,MAX_CHART_MERGED_DEALS), complete: false, reason: 'page-limit' };
 
   // Return the merged result, preserving `fullFetchedAt` from `previous` and combining completeness flags.
   return { ...previous, deals, complete: previous.complete && incoming.complete, reason: incoming.reason ?? previous.reason };

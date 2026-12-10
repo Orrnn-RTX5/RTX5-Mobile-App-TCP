@@ -48,7 +48,7 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
@@ -69,6 +69,7 @@ import { useInstrumentMeta } from '../../query/instruments';
 import { useMarketSymbols } from '../../query/market';
 import { checkOrderPolicy } from '../../services/tradingPolicy';
 import { useTheme, ThemeColors } from '../../ui/theme/useTheme';
+import { GDark, GLight } from '../../ui/theme/glass';
 import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import {
@@ -81,6 +82,7 @@ import {
   scheduleBackNavigationAfterVisualFrame,
 } from '../../utils/navigation';
 import {
+  getCurrentLiveQuoteSnapshot,
   useLiveQuoteSnapshot,
   useLiveQuoteSubscription,
 } from '../quotes/useLiveQuotes';
@@ -153,7 +155,6 @@ import {
 } from './RequotePromptModal';
 import { DEFAULT_CHART_SYMBOLS, resolveChartSymbolFullName } from '../chart/chartSymbolMetadata';
 import { redactDiagnosticValue, redactSensitiveString } from '../../utils/securityRedaction';
-import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import {
   captureActiveBrokerSession,
   captureActiveBrokerSessionProvenance,
@@ -233,7 +234,49 @@ const formatOrderTicketLeverage = (value: number) => `1:${value}` as const;
 export function OrderTicketScreen() {
   const isScreenFocused = useIsFocused();
   const contentReady = useDeferredRouteContentReady(ORDER_TICKET_FULL_CONTENT_DELAY_MS, isScreenFocused);
+  // On iOS and Android, paint the pixel-identical lightweight OrderTicketInitialShell on Frame 0
+  // so the OS native Stack transition (UIKit `ios_from_right` on iOS; Android ScreenStackFragment
+  // `default` on Android) starts immediately without stalling on the heavy interactive form mount,
+  // then hydrate the full interactive ticket on the next animation frame.
+  const isNativeMobileOrderTicket = Platform.OS === 'ios' || Platform.OS === 'android';
+  const [iosInteractiveReady, setIosInteractiveReady] = useState(!isNativeMobileOrderTicket);
   const wasFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isNativeMobileOrderTicket || iosInteractiveReady || !isScreenFocused) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let frameId: number | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const markReady = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = null;
+      }
+      setIosInteractiveReady(true);
+    };
+
+    fallbackTimer = setTimeout(markReady, 32);
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      frameId = globalThis.requestAnimationFrame(markReady);
+    } else {
+      markReady();
+    }
+
+    return () => {
+      cancelled = true;
+      if (frameId !== null) {
+        globalThis.cancelAnimationFrame?.(frameId);
+      }
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+      }
+    };
+  }, [iosInteractiveReady, isNativeMobileOrderTicket, isScreenFocused]);
 
   // Dismiss the pre-launch handoff shell whenever this route loses focus after having been active.
   useEffect(() => {
@@ -260,14 +303,14 @@ export function OrderTicketScreen() {
     hideOrderTicketLaunch();
   }, [contentReady, isScreenFocused]);
 
-  // Expo Router can retain a previously visited ticket underneath the tabs.
-  // Do not keep its full shell/interactive tree subscribed and rendering while
-  // another route is focused; the separate launch host owns the handoff frame.
-  if (!isScreenFocused) {
+  // On iOS and Android, keep the last rendered view intact during the OS native pop animation
+  // so the screen never flashes blank mid-transition; live queries and subscriptions already
+  // stop immediately via `isScreenFocused`.
+  if (!isScreenFocused && !isNativeMobileOrderTicket) {
     return null;
   }
 
-  if (!contentReady) {
+  if (!contentReady || !iosInteractiveReady) {
     return <OrderTicketInitialShell />;
   }
 
@@ -292,6 +335,10 @@ function OrderTicketInitialShell() {
 
     backNavigationStartedRef.current = true;
     hideOrderTicketLaunch();
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, originHref);
+      return;
+    }
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, originHref);
     });
@@ -447,16 +494,17 @@ function OrderTicketInteractiveContent() {
   const accountDetails = useUserPreferences((s) => s.accountDetails);
   const tradeVolume = useUserPreferences((s) => s.tradeVolume);
   const setTradeVolume = useUserPreferences((s) => s.setTradeVolume);
-  const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
+  const oneClickAccepted = useUserPreferences(
+    (s) => s.oneClickAccepted && s.oneClickDisclaimerAccepted,
+  );
   const brokerId = useUserPreferences((s) => s.brokerId);
   const T = useTheme();
   const { t } = useTranslation();
   const isDark = useIsDarkTheme();
   const styles = useMemo(() => makeStyles(T, isDark), [T, isDark]);
 
-  // The outer route already painted its shell. Start values and graph now,
+  // The outer route already painted its shell. Start values now,
   // without another timer for each section.
-  const heavyContentReady = isScreenFocused;
   const routeQueriesActive = isScreenFocused;
   const { data: marketSymbols = [], isFetching: marketSymbolsFetching } = useMarketSymbols(routeQueriesActive);
 
@@ -486,9 +534,13 @@ function OrderTicketInteractiveContent() {
 
     backNavigationStartedRef.current = true;
 
-    // Drop any leftover handoff shell first, then pop after the press frame
-    // so return to chart stays smooth (same ordering as Chart Preferences back).
+    // Drop any leftover handoff shell first. On iOS and Android, pop immediately so the OS
+    // built-in Stack transition begins the native exit animation on Frame 0.
     hideOrderTicketLaunch();
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, originHref);
+      return;
+    }
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, originHref);
     });
@@ -611,19 +663,8 @@ function OrderTicketInteractiveContent() {
   }, [marketSymbols, symbol, symbolCatalogReady]);
 
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
-  const { width: ticketWindowWidth, height: ticketWindowHeight } = useWindowDimensions();
-  // Size the live tick graph adaptively so compact, standard, and tall phones fit the entire
-  // Order Ticket (including Spread/Margin/Leverage and SELL/BUY buttons) on screen without scrolling.
-  const executionGraphHeight =
-    ticketWindowHeight < 500 || ticketWindowWidth > ticketWindowHeight
-      ? 145
-      : ticketWindowHeight < 720
-        ? 148
-        : ticketWindowHeight < 820
-          ? 195
-          : 225;
 
-  // Opens the isolated symbol picker sheet immediately on touch without re-rendering the live quote graph.
+  // Opens the isolated symbol picker sheet immediately on touch.
   const handleOpenSymbolPicker = useCallback(() => {
     runImmediateAction('orderTicket.symbol.open', () => {
       setSymbolCatalogReady(true);
@@ -779,9 +820,9 @@ function OrderTicketInteractiveContent() {
   // looking at on the Quotes screen — so BID/ASK render real values in the
   // first frame instead of "--" while this route's own subscription warms up.
   useLiveQuoteSubscription(symbol, routeQueriesActive);
-  // Cap full-screen OrderTicket + 4-path SVG graph commits (~8Hz iOS, ~15Hz Android) so keyboard
-  // typing, scrolling, and GC stay lean while execution always reads live quote refs directly.
-  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, Platform.OS === 'ios' ? 120 : 64);
+  // Cap full-screen OrderTicket live quote commits to ~30Hz (33ms) on both iOS and Android
+  // so keyboard typing, scrolling, and GC stay lean while execution always reads live quote refs directly.
+  const liveQuote = useLiveQuoteSnapshot(symbol, isScreenFocused, 33);
   const BID = typeof liveQuote?.bid === 'number' && liveQuote.bid > 0 ? liveQuote.bid : 0;
   const ASK = typeof liveQuote?.ask === 'number' && liveQuote.ask > 0 ? liveQuote.ask : 0;
   const tickTimestamp =
@@ -837,6 +878,38 @@ function OrderTicketInteractiveContent() {
   const quoteUnavailableMessage = quoteActionBlockMessage(quoteActionAvailability);
   const resolveCurrentQuoteAvailability = () =>
     resolveSessionQuoteActionAvailability(executableLiveQuote, Date.now());
+  // At submit time, read the fresh unthrottled live quote directly from the quote store
+  // (falling back to the rendered `executableLiveQuote` if null/unpriced) so trade
+  // submission and Instant Execution pricing never use a render-throttled or scroll-paused quote.
+  const resolveFreshSubmitQuoteAvailability = () => {
+    const latest = getCurrentLiveQuoteSnapshot(symbol);
+    const latestBid = typeof latest?.bid === 'number' && latest.bid > 0 ? latest.bid : 0;
+    const latestAsk = typeof latest?.ask === 'number' && latest.ask > 0 ? latest.ask : 0;
+    if (latest && latestBid > 0 && latestAsk > 0) {
+      const latestTickTimestamp =
+        latest.feedTickAt
+        ?? latest.lastTickAt
+        ?? latest.lastReceivedAt
+        ?? null;
+      const latestQuoteTimeMs = normalizeQuoteTickTimestampToMs(
+        latest.lastReceivedAt
+          ?? latest.lastTickAt
+          ?? latestTickTimestamp,
+      );
+      return resolveSessionQuoteActionAvailability(
+        {
+          ...latest,
+          bid: latestBid,
+          ask: latestAsk,
+          lastReceivedAt: latestQuoteTimeMs ?? latest.lastReceivedAt ?? latest.lastTickAt,
+          feedTickAt: latest.feedTickAt ?? latest.lastTickAt,
+          transport: latest.transport ?? ('websocket' as const),
+        },
+        Date.now(),
+      );
+    }
+    return resolveCurrentQuoteAvailability();
+  };
   const isMarketExecution = orderType === 'Market Execution';
 
   const loginStr = resolveTradingLoginString();
@@ -1323,7 +1396,10 @@ function OrderTicketInteractiveContent() {
     }
 
     // Guard 2: Verify the symbol has a fresh executable Bid/Ask quote, valid auth token, and unchanged active broker account.
-    const currentQuoteAvailability = resolveCurrentQuoteAvailability();
+    const currentQuoteAvailability =
+      typeof resolveFreshSubmitQuoteAvailability === 'function'
+        ? resolveFreshSubmitQuoteAvailability()
+        : resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('order_ticket_market_order', currentQuoteAvailability);
       showModal({
@@ -1768,7 +1844,10 @@ function OrderTicketInteractiveContent() {
       return;
     }
 
-    const currentQuoteAvailability = resolveCurrentQuoteAvailability();
+    const currentQuoteAvailability =
+      typeof resolveFreshSubmitQuoteAvailability === 'function'
+        ? resolveFreshSubmitQuoteAvailability()
+        : resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       recordBlockedPriceAction('order_ticket_request_quote', currentQuoteAvailability);
       showModal({
@@ -2076,7 +2155,10 @@ function OrderTicketInteractiveContent() {
     }
 
     // Verify live Bid/Ask quotes are fresh before allowing a pending order to be placed.
-    const currentQuoteAvailability = resolveCurrentQuoteAvailability();
+    const currentQuoteAvailability =
+      typeof resolveFreshSubmitQuoteAvailability === 'function'
+        ? resolveFreshSubmitQuoteAvailability()
+        : resolveCurrentQuoteAvailability();
     if (!currentQuoteAvailability.allowed) {
       const pendingSideValue = getChartOrderSide(orderType);
       recordBlockedPriceAction('order_ticket_pending_order', currentQuoteAvailability);
@@ -2363,14 +2445,11 @@ function OrderTicketInteractiveContent() {
           bid={BID}
           ask={ASK}
           priceDecimals={priceDecimals}
-          tickTimestamp={tickTimestamp}
           tradeUnavailable={tradeActionUnavailable}
           isSideDisabled={isSideActionDisabled}
           isSideBusy={isTradeActionPending}
           onPlaceMarket={(side) => { void handlePlaceOrder(side); }}
           quoteUnavailableMessage={quoteIsUnavailable ? quoteUnavailableMessage : ''}
-          graphReady={heavyContentReady}
-          graphHeight={executionGraphHeight}
           receiptAnchor={orderTicketReceiptAnchor}
           scrollPauseHandlers={iosScrollPauseHandlers}
           executionMode={symbolExecutionMode}
@@ -2785,30 +2864,8 @@ function OrderTicketInteractiveContent() {
           </>
         ) : null}
 
-        {/* Live Bid/Ask tick graph plus Spread, server-calculated Margin, Account Leverage, and stale-quote warning banner. */}
+        {/* Spread, server-calculated Margin, Account Leverage, and stale-quote warning banner. */}
         <View style={styles.tradeFeedbackAnchor}>
-          <View style={styles.executionGraphWrap}>
-            {heavyContentReady ? (
-              <LiveOrderTickExecutionGraph
-                symbol={symbol}
-                bid={BID}
-                ask={ASK}
-                timestamp={tickTimestamp}
-                priceDecimals={priceDecimals}
-                bidColor="#2563EB"
-                askColor="#EF4444"
-                stopLoss={slEnabled && slPrice > 0 ? slPrice : null}
-                takeProfit={tpEnabled && tpPrice > 0 ? tpPrice : null}
-                entryPrice={!isMarketExecution && pendingEntryPrice > 0 ? pendingEntryPrice : null}
-                height={executionGraphHeight}
-                isDark={isDark}
-                backgroundColor={T.bg}
-              />
-            ) : (
-              <View style={[styles.executionGraphPlaceholder, { height: executionGraphHeight }]} />
-            )}
-          </View>
-
           <InfoRow label={t('Spread')} value={Number.isFinite(spread) ? `${spread} ${t('pts')}` : '--'} styles={styles} />
           <View style={styles.hairline} />
           <InfoRow label={t('Margin')} value={marginDisplay} loading={marginDisplay === '--' && !marginError && !accountSummaryError} styles={styles} />
@@ -3097,7 +3154,22 @@ function InfoRow({ label, value, styles, loading = false }: {
 /* Styles */
 // Local styles live with the screen because this ticket has many compact,
 // screen-specific controls that are not shared elsewhere.
+let cachedDarkOrderTicketStyles: ReturnType<typeof createOrderTicketStyles> | null = null;
+let cachedLightOrderTicketStyles: ReturnType<typeof createOrderTicketStyles> | null = null;
+
 function makeStyles(T: ThemeColors, isDark: boolean) {
+  if (isDark && T === GDark) {
+    cachedDarkOrderTicketStyles ??= createOrderTicketStyles(GDark, true);
+    return cachedDarkOrderTicketStyles;
+  }
+  if (!isDark && T === GLight) {
+    cachedLightOrderTicketStyles ??= createOrderTicketStyles(GLight, false);
+    return cachedLightOrderTicketStyles;
+  }
+  return createOrderTicketStyles(T, isDark);
+}
+
+function createOrderTicketStyles(T: ThemeColors, isDark: boolean) {
   const BG = T.bg;
   const SURFACE = T.glass2;
   const ELEVATED = T.glass1;
@@ -3292,19 +3364,6 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
     execSell: { backgroundColor: SELL_C, shadowColor: SELL_C },
     execBuy: { backgroundColor: BUY_C, shadowColor: BUY_C },
     execCta: { color: '#FFFFFF', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.5 },
-    executionGraphWrap: {
-      marginTop: 6,
-      backgroundColor: BG,
-      borderWidth: 0,
-      borderColor: 'transparent',
-    },
-
-    executionGraphPlaceholder: {
-      height: 200,
-      width: '100%',
-      borderRadius: 12,
-      backgroundColor: BG,
-    },
 
     pendingSubmitPlaceholder: {
       flexDirection: 'row',

@@ -13,9 +13,9 @@
 //   so the Logout modal finishes closing before the Login modal opens.
 // =============================================================================
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable } from '../../../ui/components/FastPressable';
@@ -34,7 +34,68 @@ export function LogoutConfirmation({ visible, T, isDark, onCancel, onConfirm }: 
 }) {
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  if (!visible) return null;
+  const { t } = useTranslation();
+  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
+  const resolvedIsDark =
+    typeof isDark === 'boolean'
+      ? isDark
+      : T.bg !== '#F2F4F8' && T.bg !== '#F2F2F7' && T.glass2 !== '#FFFFFF';
+  const wasVisibleRef = useRef(false);
+  const mountedRef = useRef(true);
+  const onCancelRef = useRef(onCancel);
+  const onConfirmRef = useRef(onConfirm);
+  const translateRef = useRef(t);
+  const isDarkRef = useRef(resolvedIsDark);
+  onCancelRef.current = onCancel;
+  onConfirmRef.current = onConfirm;
+  translateRef.current = t;
+  isDarkRef.current = resolvedIsDark;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAlertPlatform) return;
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
+    }
+    if (wasVisibleRef.current) return;
+    wasVisibleRef.current = true;
+
+    let settled = false;
+    const handleNativeCancel = () => {
+      if (settled || !mountedRef.current) return;
+      settled = true;
+      onCancelRef.current();
+    };
+    const handleNativeConfirm = () => {
+      if (settled || !mountedRef.current) return;
+      settled = true;
+      onConfirmRef.current();
+    };
+
+    const translate = translateRef.current;
+    Alert.alert(
+      translate('Logout'),
+      translate('Are you sure you want to logout? You will need to sign in again.'),
+      [
+        { text: translate('Cancel'), style: 'cancel', onPress: handleNativeCancel },
+        { text: translate('Logout'), style: 'destructive', onPress: handleNativeConfirm },
+      ],
+      {
+        cancelable: true,
+        onDismiss: handleNativeCancel,
+        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
+      },
+    );
+  }, [isNativeAlertPlatform, visible]);
+
+  if (!visible || isNativeAlertPlatform) return null;
 
   return <PresentedLogoutConfirmation
     layout={getLogoutDialogLayout(width, height, fontScale, insets)}

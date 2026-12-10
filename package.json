@@ -1,6 +1,6 @@
 {
   "name": "rtx5-mobile-app-tcp",
-  "version": "1.6.52",
+  "version": "1.8.53",
   "main": "expo-router/entry",
   "scripts": {
     "start": "node ./scripts/android/start-dev-client-usb.js --go --tunnel",
@@ -39,6 +39,9 @@
     "ota:context": "node ./scripts/ota/print-update-context.js",
     "ota:check-env": "node ./scripts/ota/check-eas-env.js",
     "ota:check-safe": "node ./scripts/ota/check-ota-safety.js",
+    "sentry:sync": "node ./scripts/sync-sentry-issues.js",
+    "sentry:sync:android": "node ./scripts/sync-sentry-issues.js --platform android",
+    "sentry:sync:ios": "node ./scripts/sync-sentry-issues.js --platform ios",
     "submit:ios": "node ./scripts/run-eas-cli.js submit --platform ios",
     "submit:android": "node ./scripts/run-eas-cli.js submit --platform android",
     "submit:all": "node ./scripts/run-eas-cli.js submit --platform all",

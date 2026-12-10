@@ -60,63 +60,53 @@ test('root keeps four lightweight Chart More launch shells mounted above the sta
   assert.doesNotMatch(shellSource, /useMarketData|useLiveCandles|useInstrumentMeta|useMarketStatus|useMarginCalculation|useProfitCalculation/);
 });
 
-// In the Chart "More" sheet, the four actions react when the finger touches down (not on release),
-// and the sheet does not wait to close before running them.
+// In the Chart "More" sheet, Analytics acts on touch-down before deferred route construction,
+// while retired/moved items (Objects, Remove from favorites, Trading calculator, Depth of Market,
+// Specification) are removed from the Chart 3-dot More menu (Specification lives on Quotes ActionSheet).
 test('Chart More route actions reveal on touch-down before deferred route construction', () => {
   assert.match(chartSource, /runActionAfterClose: false[\s\S]*actions: chartMoreActions/);
 
-  // Each of the four menu entries is set to act on touch-down.
-  for (const label of ['Objects', 'Trading calculator', 'Analytics', 'Specification']) {
-    assert.match(
-      chartSource,
-      new RegExp(`label: t\\('${label}'\\)[\\s\\S]*?activateOnPressIn: true[\\s\\S]*?onPress:`),
+  const moreActionsStart = chartSource.indexOf('const chartMoreActions = useMemo(');
+  const moreActionsEnd = chartSource.indexOf('// Inputs of the More menu rows;', moreActionsStart);
+  assert.notEqual(moreActionsStart, -1);
+  assert.notEqual(moreActionsEnd, -1);
+  const moreActionsSlice = chartSource.slice(moreActionsStart, moreActionsEnd);
+
+  // Analytics remains on the Chart 3-dot More menu with touch-down visual handoff.
+  assert.match(
+    moreActionsSlice,
+    /label: t\('Analytics'\)[\s\S]*?activateOnPressIn: true[\s\S]*?onPress:/,
+  );
+
+  // Retired / moved entries must NOT appear in the Chart 3-dot More menu.
+  for (const retiredLabel of ['Objects', 'Remove from favorites', 'Trading calculator', 'Depth of Market', 'Specification']) {
+    assert.doesNotMatch(
+      moreActionsSlice,
+      new RegExp(`label: t\\('${retiredLabel}'\\)`),
+      `${retiredLabel} must be removed from chartMoreActions`,
     );
   }
 
-  // Exactly four menu actions let the cover take over before the sheet finishes closing.
+  // Exactly one menu action (Analytics) lets the cover take over before the sheet closes.
   assert.equal(
-    (chartSource.match(/deferCloseCommitForVisualHandoff: true/g) ?? []).length,
-    4,
+    (moreActionsSlice.match(/deferCloseCommitForVisualHandoff: true/g) ?? []).length,
+    1,
   );
 
-  // Cut out the Objects tap handler (from its start to the next handler).
-  const objectsHandler = chartSource.slice(
-    chartSource.indexOf('const handleOpenObjectsScreen'),
-    chartSource.indexOf('const handleOpenSignalDetails'),
-  );
+  // Specification is now offered directly from the Quotes screen ActionSheet.
+  const quotesSource = readSource('src/features/quotes/QuotesScreen.tsx');
+  assert.match(quotesSource, /label: t\('Specification'\)[\s\S]*?onPress: \(\) => openSpecificationForSymbol\(sym\)/);
 
-  // Objects shows its cover and schedules the navigation with the launch revision.
-  assert.match(objectsHandler, /showChartActionLaunch\('objects', chartSymbol\)/);
-  assert.match(objectsHandler, /scheduleChartActionLaunchNavigation\(launchRevision/);
+  // Analytics handler reveals its cover and schedules navigation cleanly.
+  const start = chartSource.indexOf('const handleOpenChartAnalytics');
+  const end = chartSource.indexOf('/**', start + 10);
+  const source = chartSource.slice(start, end);
 
-  // The cover is shown before the app asks the chart WebView for the current drawings. That
-  // request can take time, and the user should already see the Objects cover meanwhile.
-  assert.ok(
-    objectsHandler.indexOf("showChartActionLaunch('objects', chartSymbol)")
-      < objectsHandler.indexOf('requestChartDrawingSyncForObjects(navigateToObjects)'),
-  );
-
-  // The handler does not close the sheet itself; the cover hand-off takes care of it.
-  assert.doesNotMatch(objectsHandler, /hideActionSheet\(\)/);
-
-  // The other three handlers: each is cut out of the source by name.
-  for (const [handler, destination, pathname] of [
-    ['handleOpenChartTradingCalculator', 'calculator', '/chart/calculator'],
-    ['handleOpenChartAnalytics', 'analytics', '/chart/analytics'],
-    ['handleOpenChartSpecification', 'specification', '/chart/specification'],
-  ] as const) {
-    const start = chartSource.indexOf(`const ${handler}`);
-    const end = chartSource.indexOf('/**', start + 10);
-    const source = chartSource.slice(start, end);
-
-    // Each one shows its own cover, schedules the navigation, opens the right route and passes the
-    // launch revision to the new screen as text, and does not close the sheet itself.
-    assert.match(source, new RegExp(`showChartActionLaunch\\('${destination}', chartSymbol\\)`));
-    assert.match(source, /scheduleChartActionLaunchNavigation\(launchRevision/);
-    assert.match(source, new RegExp(`pathname: '${pathname.replaceAll('/', '\\/')}'`));
-    assert.match(source, /launchRevision: String\(launchRevision\)/);
-    assert.doesNotMatch(source, /hideActionSheet\(\)/);
-  }
+  assert.match(source, /showChartActionLaunch\('analytics', chartSymbol\)/);
+  assert.match(source, /scheduleChartActionLaunchNavigation\(launchRevision/);
+  assert.match(source, /pathname: '\/chart\/analytics'/);
+  assert.match(source, /launchRevision: String\(launchRevision\)/);
+  assert.doesNotMatch(source, /hideActionSheet\(\)/);
 });
 
 // Each real screen must remove only its own cover, and only after its body has a layout.

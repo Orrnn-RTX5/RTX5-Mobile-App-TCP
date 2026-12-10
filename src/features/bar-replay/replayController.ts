@@ -47,6 +47,7 @@ const RANDOM_BAR_MIN_WARMUP_BARS = 60;
 const RANDOM_BAR_MIN_LOOKAHEAD_BARS = 30;
 const RANDOM_BAR_TAIL_LIMIT = 500;
 const RANDOM_BAR_SNAP_LIMIT = 10;
+export const REPLAY_MAX_RENDERED_CANDLES = 4_000;
 
 export type ReplayControllerNotice = Omit<ReplayNotice, 'id'>;
 
@@ -165,6 +166,25 @@ export class ReplayController {
     this.buffer?.dispose();
     this.buffer = null;
     this.renderedCandles = [];
+  }
+
+  /**
+   * Trims replay buffers under OS memory pressure or backgrounding when replay is not actively
+   * playing, capping both raw base bars and aggregated rendered candles.
+   */
+  trimMemory(reason: 'background' | 'memoryWarning' | 'manual' | 'tradeClose'): void {
+    if (this.disposed || this.status === 'playing') return;
+    const bufferBudget = reason === 'memoryWarning' ? 2_000 : 4_000;
+    const renderedBudget = reason === 'memoryWarning' ? 1_500 : REPLAY_MAX_RENDERED_CANDLES;
+    this.buffer?.trimToMemoryBudget(this.cursorSec, bufferBudget);
+    this.capRenderedCandles(renderedBudget);
+  }
+
+  private capRenderedCandles(maxBars = REPLAY_MAX_RENDERED_CANDLES): void {
+    const safeMax = Math.max(500, Math.floor(maxBars));
+    if (this.renderedCandles.length > safeMax) {
+      this.renderedCandles = this.renderedCandles.slice(-safeMax);
+    }
   }
 
   enterSelectionMode(): void {
@@ -333,6 +353,7 @@ export class ReplayController {
         this.boundaryOffsetSeconds,
       );
       this.renderedCandles = inc.candles;
+      this.capRenderedCandles();
       for (let i = 0; i < inc.changedBars.length; i += 1) {
         const bar = inc.changedBars[i];
         changedByTime.set(bar.time, bar);
@@ -390,14 +411,15 @@ export class ReplayController {
       this.boundaryOffsetSeconds,
     );
     this.renderedCandles = inc.candles;
+    this.capRenderedCandles();
 
     // Evaluate simulated broker on EVERY base bar in the slice sequentially.
     this.callbacks.onStepBaseBars?.(stepBars);
 
     const latestCandle =
-      inc.candles.length > 0 ? inc.candles[inc.candles.length - 1] : null;
+      this.renderedCandles.length > 0 ? this.renderedCandles[this.renderedCandles.length - 1] : null;
     this.emitData({
-      candles: inc.candles,
+      candles: this.renderedCandles,
       latestCandle,
       changedBars: inc.changedBars,
       cursorSec: nextCursorSec,
@@ -1094,9 +1116,11 @@ export class ReplayController {
       this.boundaryOffsetSeconds,
     );
     this.renderedCandles = aggregated;
-    const latestCandle = aggregated.length > 0 ? aggregated[aggregated.length - 1] : null;
+    this.capRenderedCandles();
+    const latestCandle =
+      this.renderedCandles.length > 0 ? this.renderedCandles[this.renderedCandles.length - 1] : null;
     this.emitData({
-      candles: aggregated.slice(),
+      candles: this.renderedCandles.slice(),
       latestCandle,
       cursorSec,
       incremental: false,

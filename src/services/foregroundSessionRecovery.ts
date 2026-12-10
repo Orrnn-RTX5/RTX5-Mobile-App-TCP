@@ -27,6 +27,10 @@ type RecoveryOptions<Identity> = {
   // Returns `true` while the app is in the active foreground state.
   isForeground: () => boolean;
 
+  // Optional hook that waits briefly for the embedded native loopback bridge to
+  // finish rebinding before token validation and socket reconnection begin.
+  waitForBridgeReady?: () => Promise<void>;
+
   // Validates or refreshes the session's access token; returns the valid token string or `null`/`undefined`.
   validate: () => Promise<string | null | undefined>;
 
@@ -140,8 +144,17 @@ export function createForegroundSessionRecovery<Identity>(options: RecoveryOptio
     const current = () => !disposed && generation === attempt
       && options.isForeground() && options.isCurrent(identity);
 
+    // Step 0 (optional): Wait smoothly for the native loopback bridge to finish
+    // rebinding before calling `/auth/refresh` and reconnecting WebSockets.
+    const validationPromise = options.waitForBridgeReady
+      ? Promise.resolve()
+        .then(() => (current() ? options.waitForBridgeReady?.() : undefined))
+        .catch(() => undefined)
+        .then(() => (current() ? options.validate() : undefined))
+      : Promise.resolve().then(() => (current() ? options.validate() : undefined));
+
     // Step 1: Validate the session access token.
-    void Promise.resolve().then(() => current() ? options.validate() : undefined).then((token) => {
+    void validationPromise.then((token) => {
       // Ignore the result if the app suspended, switched accounts, or disposed while `validate()` ran.
       if (!current()) return;
 

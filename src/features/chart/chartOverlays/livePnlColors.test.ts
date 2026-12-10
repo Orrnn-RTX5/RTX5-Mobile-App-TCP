@@ -240,3 +240,267 @@ test('resolveOpenPositionHeaderSafeLabel keeps top trade labels clear of the OHL
     { top: 40, hiddenByHeader: true },
   );
 });
+
+test('live trade line uses medium font weight and keeps label and dashed line from shrinking', () => {
+  const { runInNewContext } = require('node:vm') as typeof import('node:vm');
+  const { CH_HTML } = require('../rendering/ChartWebViewHtml') as typeof import('../rendering/ChartWebViewHtml');
+  const html = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/rendering/ChartWebViewHtml.ts'),
+    'utf8',
+  );
+  const positionControls = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/rendering/positionControlsScript.ts'),
+    'utf8',
+  );
+  const previewTradeOverlay = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/preview/liveChartPreviewTradeOverlayScript.ts'),
+    'utf8',
+  );
+
+  // Open-position BUY/SELL, lot, separator, live P/L, and USD text use medium weight (500), never 700 bold.
+  assert.match(html, /sideSpan\.style\.fontWeight = '500';/);
+  assert.match(html, /separatorSpan\.style\.fontWeight = '500';/);
+  assert.match(html, /valueSpan\.style\.fontWeight = '500';/);
+  assert.doesNotMatch(html, /(?:sideSpan|valueSpan)\.style\.fontWeight = isOpenPositionTradeLabel \? '700'/);
+  assert.match(positionControls, /label\._rtx5SideSpan\.style\.fontWeight = label\._rtx5ValueSpan\.style\.fontWeight = '500';/);
+  assert.match(previewTradeOverlay, /label\.style\.fontWeight = '500';/);
+
+  // Inline live trade label spans never flex-shrink/clip USD or slice the text-shadow halo.
+  assert.match(html, /valueSpan\.style\.flex = isOpenPositionTradeLabel \? '0 0 auto' : '0 1 auto';/);
+  assert.match(html, /valueSpan\.style\.overflow = 'visible';/);
+  assert.match(
+    html,
+    /function applyOpenPositionLabelBadgeChrome\(label, outcomeColor\)[\s\S]*?label\.style\.textAlign = 'left';[\s\S]*?label\.style\.marginTop = '-1px';[\s\S]*?label\.style\.padding = '1px 2px';/,
+  );
+
+  // Horizontal dashed line stays thin (1px * scaleY(0.55)) and synced to axisLeft across initial draw and reposition.
+  assert.match(
+    html,
+    /\.rtx5-anchored-trade-line\[data-rtx5-open-position="true"\]\[data-rtx5-line-style="dashed"\] \{[\s\S]*?height: 1px !important;[\s\S]*?background-size: 10px 1px !important;[\s\S]*?transform: scaleY\(0\.55\) !important;/,
+  );
+  assert.match(
+    html,
+    /if \(isOpenLine && borderStyle === 'dashed'\) \{\s*if \(line\._rtx5LastTransform !== 'scaleY\(0\.55\)'\) \{\s*line\._rtx5LastTransform = 'scaleY\(0\.55\)';\s*line\.style\.transform = 'scaleY\(0\.55\)';/,
+  );
+  assert.match(
+    html,
+    /function renderAnchoredTradeLine\(layer, item, nodeKey, displayY\)[\s\S]*?resolveMarketPriceScaleAxisMetrics\(layer\)[\s\S]*?line\._rtx5LastWidth = line\.style\.width;/,
+  );
+  assert.match(
+    html,
+    /function repositionTradeOverlayDomNodes\(\)[\s\S]*?resolveMarketPriceScaleAxisMetrics\(_overlayLabelLayer\)[\s\S]*?record\.lineNode\._rtx5LastWidth !== repositionLineWidthStr/,
+  );
+  assert.match(html, /boxEl\._rtx5LastBoxLeft = boxEl\.style\.left;/);
+  assert.match(html, /boxEl\._rtx5LastBoxWidth = boxEl\.style\.width;/);
+
+  // Open-position left lane spans the full candle pane width (not capped at 260px), while centered labels remain capped.
+  const start = CH_HTML.indexOf('function resolveAnchoredOverlayLabelLane(');
+  const end = CH_HTML.indexOf('function applyAnchoredOverlayLabelLane(', start);
+  assert.ok(start !== -1 && end > start);
+  const sandbox: Record<string, any> = {
+    OVERLAY_ANCHORED_LABEL_LEFT: 6,
+    OVERLAY_ANCHORED_LABEL_LANE_WIDTH: 260,
+    OVERLAY_OPEN_POSITION_LABEL_MAX_LEFT: 6,
+    OVERLAY_OPEN_POSITION_LABEL_LEFT_RATIO: 0,
+    resolvePrimaryPaneMetrics: () => ({ chartWidth: 420, leftAxisWidth: 0, paneWidth: 360 }),
+    resolveMarketPriceScaleAxisMetrics: () => ({ axisLeft: 360, axisWidth: 60 }),
+  };
+  runInNewContext(CH_HTML.slice(start, end), sandbox);
+
+  assert.deepEqual(
+    { ...sandbox.resolveAnchoredOverlayLabelLane({ clientWidth: 420 }, true) },
+    { left: 6, width: 348 },
+  );
+  assert.deepEqual(
+    { ...sandbox.resolveAnchoredOverlayLabelLane({ clientWidth: 420 }, false) },
+    { left: 50, width: 260 },
+  );
+});
+
+test('open-position trade line snaps identically across refresh and reposition on Android and iOS DPRs without DOM thrash', () => {
+  const { runInNewContext } = require('node:vm') as typeof import('node:vm');
+  const { CH_HTML } = require('../rendering/ChartWebViewHtml') as typeof import('../rendering/ChartWebViewHtml');
+  const { LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT } = require('../preview/liveChartPreviewTradeOverlayScript') as typeof import('../preview/liveChartPreviewTradeOverlayScript');
+
+  const extractFn = (src: string, name: string): string => {
+    const startIdx = src.indexOf(`function ${name}(`);
+    assert.ok(startIdx !== -1, `missing function ${name}`);
+    const openIdx = src.indexOf('{', startIdx);
+    let depth = 0;
+    for (let i = openIdx; i < src.length; i += 1) {
+      const ch = src[i];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) return src.slice(startIdx, i + 1);
+      }
+    }
+    throw new Error(`unterminated function ${name}`);
+  };
+
+  // 1) Verify snapOverlayLineY aligns every fractional coordinate to exact physical pixels and is idempotent.
+  const snapFnSrc = extractFn(CH_HTML, 'snapOverlayLineY');
+  for (const dpr of [1, 2, 2.5, 2.75, 3, 3.5]) {
+    const snapSandbox: Record<string, any> = { window: { devicePixelRatio: dpr } };
+    runInNewContext(snapFnSrc, snapSandbox);
+    for (const rawY of [0, -0, 22.634, 61.71, 175.38, 175.4, 218.42, 395.0, 439.99]) {
+      const snapped = snapSandbox.snapOverlayLineY(rawY);
+      const physicalPx = snapped * dpr;
+      assert.ok(
+        Math.abs(physicalPx - Math.round(physicalPx)) < 1e-9,
+        `dpr=${dpr} rawY=${rawY} -> snapped=${snapped} must land on exact physical pixel`,
+      );
+      assert.equal(
+        snapSandbox.snapOverlayLineY(snapped),
+        snapped,
+        `snapOverlayLineY must be idempotent at dpr=${dpr}`,
+      );
+    }
+  }
+
+  // 2) Verify renderAnchoredTradeLine + repositionTradeOverlayDomNodes produce bit-for-bit identical
+  //    line.style.top and box.style.top on fractional coordinates at Android 2.5x & iOS 3x DPRs,
+  //    with zero redundant DOM mutations on repeat ticks.
+  for (const dpr of [2.5, 3]) {
+    let styleMutationCount = 0;
+    let attrMutationCount = 0;
+    const makeTrackedNode = () => {
+      const backingStyle: Record<string, string> = {};
+      const style = new Proxy(backingStyle, {
+        set(target, prop: string, val: string) {
+          styleMutationCount += 1;
+          target[prop] = val;
+          return true;
+        },
+      });
+      const attrs = new Map<string, string>();
+      return {
+        style,
+        attrs,
+        childNodes: [] as any[],
+        setAttribute(k: string, v: string) {
+          attrMutationCount += 1;
+          attrs.set(k, v);
+        },
+        removeAttribute(k: string) {
+          attrs.delete(k);
+        },
+        get firstChild() { return null; },
+      };
+    };
+
+    const nodes: Record<string, any> = {};
+    const coordByPrice: Record<number, number> = {
+      3785.22: 22.634,
+      3783.79: 61.71,
+      3779.57: 175.38,
+      3777.99: 218.42,
+    };
+    const lines = [
+      { id: 'open-1', price: 3785.22, color: '#2962FF', lineStyle: 2, labelPlacement: 'line', drawAnchoredTradeLine: true, labelSideText: 'BUY 0.02', labelValueText: '-3.10 USD', labelSideColor: '#2962FF', labelValueColor: '#DC2626', positionSide: 'buy', positionVolume: 0.02 },
+      { id: 'open-2', price: 3783.79, color: '#2962FF', lineStyle: 2, labelPlacement: 'line', drawAnchoredTradeLine: true, labelSideText: 'BUY 0.04', labelValueText: '-0.80 USD', labelSideColor: '#2962FF', labelValueColor: '#DC2626', positionSide: 'buy', positionVolume: 0.04 },
+      { id: 'open-3', price: 3779.57, color: '#2962FF', lineStyle: 2, labelPlacement: 'line', drawAnchoredTradeLine: true, labelSideText: 'BUY 0.04', labelValueText: '+16.08 USD', labelSideColor: '#2962FF', labelValueColor: '#2962FF', positionSide: 'buy', positionVolume: 0.04 },
+      { id: 'open-4', price: 3777.99, color: '#DC2626', lineStyle: 2, labelPlacement: 'line', drawAnchoredTradeLine: true, labelSideText: 'SELL 0.07', labelValueText: '-39.20 USD', labelSideColor: '#DC2626', labelValueColor: '#DC2626', positionSide: 'sell', positionVolume: 0.07 },
+    ];
+    const layer = { clientWidth: 432, clientHeight: 800, parentNode: {} };
+    const ctx: Record<string, any> = {
+      window: { devicePixelRatio: dpr },
+      OVERLAY_LABEL_LINE_HEIGHT: 14,
+      OVERLAY_LABEL_LINE_GAP: 2,
+      OVERLAY_ANCHORED_LABEL_LEFT: 6,
+      OVERLAY_ANCHORED_LABEL_LANE_WIDTH: 260,
+      OVERLAY_OPEN_POSITION_LABEL_MAX_LEFT: 6,
+      OVERLAY_OPEN_POSITION_LABEL_LEFT_RATIO: 0,
+      OVERLAY_POSITION_BOX_HEIGHT: 20,
+      _overlayLabelLayer: layer,
+      _overlayDomNodesByKey: nodes,
+      _appliedOverlayPayload: { priceLines: lines },
+      _overlayPayload: { priceLines: lines },
+      series: { priceToCoordinate: (p: number) => coordByPrice[p] },
+      upsertOverlayDomNode: (_layer: any, key: string) => {
+        if (!nodes[key]) nodes[key] = makeTrackedNode();
+        return nodes[key];
+      },
+      resolvePrimaryPaneMetrics: () => ({ chartWidth: 432, leftAxisWidth: 0, paneWidth: 368, plotTop: 0, plotHeight: 760 }),
+      resolveMarketPriceScaleAxisMetrics: () => ({ axisLeft: 368, axisWidth: 64 }),
+      resolveTradeOverlayPaneBounds: () => ({ top: 0, bottom: 760 }),
+      isTradeOverlayYInsidePane: () => true,
+      isPendingOrderDraftLine: () => false,
+      applyOpenPositionLabelBadgeChrome: () => {},
+      renderPendingOrderDraftAdornment: () => {},
+      repositionMarketPriceScaleDomNodes: () => {},
+      syncOverlayLabelLayerPaneClip: () => {},
+      syncPositionControlsPosition: () => {},
+      resolveOpenPositionOverlapClusters: (items: any[]) => items.map(() => ({ isCluster: false, occludedLabel: false, occludedLine: false, lineOpacity: '1' })),
+    };
+
+    const neededFns = [
+      'resolveOverlayDomLineBorderStyle',
+      'resolvePositionBoxGap',
+      'isOpenPositionOverlayLine',
+      'applyOpenPositionLineStroke',
+      'resolveAnchoredOverlayLabelLane',
+      'applyAnchoredOverlayLabelLane',
+      'resolveAnchoredOverlayLabelTops',
+      'resolveAnchoredOverlayRowY',
+      'snapOverlayLineY',
+      'renderAnchoredTradeLine',
+      'repositionTradeOverlayDomNodes',
+    ];
+    runInNewContext(neededFns.map((fn) => extractFn(CH_HTML, fn)).join('\n'), ctx);
+
+    // Initial render pass (simulating refreshOverlayDomLabels).
+    for (const ln of lines) {
+      const y = coordByPrice[ln.price];
+      const snappedRowY = ctx.snapOverlayLineY(y);
+      ctx.renderAnchoredTradeLine(layer, { ...ln, y }, `line:${ln.id}`, snappedRowY);
+      const box = ctx.upsertOverlayDomNode(layer, `box:${ln.id}`);
+      box.style.top = `${Math.round(snappedRowY - 10)}px`;
+      box._rtx5LastTop = box.style.top;
+      box._rtx5LastVis = 'visible';
+      box._rtx5LastBoxLeft = '368px';
+      box._rtx5LastBoxWidth = '64px';
+      box._rtx5LastBoxColor = ln.color;
+    }
+
+    const topsAfterRefresh = lines.map((ln) => nodes[`line:${ln.id}`].style.top);
+    const boxTopsAfterRefresh = lines.map((ln) => nodes[`box:${ln.id}`].style.top);
+
+    // Reset mutation counters, then run frame-sync reposition + repeat renderAnchoredTradeLine (tick cycle).
+    styleMutationCount = 0;
+    attrMutationCount = 0;
+
+    ctx.repositionTradeOverlayDomNodes();
+    const topsAfterReposition = lines.map((ln) => nodes[`line:${ln.id}`].style.top);
+    const boxTopsAfterReposition = lines.map((ln) => nodes[`box:${ln.id}`].style.top);
+
+    assert.deepEqual(
+      topsAfterReposition,
+      topsAfterRefresh,
+      `dpr=${dpr}: line.style.top must NOT jump between refreshOverlayDomLabels and repositionTradeOverlayDomNodes`,
+    );
+    assert.deepEqual(
+      boxTopsAfterReposition,
+      boxTopsAfterRefresh,
+      `dpr=${dpr}: box.style.top must NOT jump between refreshOverlayDomLabels and repositionTradeOverlayDomNodes`,
+    );
+
+    // Repeat renderAnchoredTradeLine on unchanged tick — must perform ZERO style or attribute writes!
+    for (const ln of lines) {
+      const y = coordByPrice[ln.price];
+      ctx.renderAnchoredTradeLine(layer, { ...ln, y }, `line:${ln.id}`, ctx.snapOverlayLineY(y));
+    }
+    assert.equal(styleMutationCount, 0, `dpr=${dpr}: unchanged tick refresh must do 0 line style writes`);
+    assert.equal(attrMutationCount, 0, `dpr=${dpr}: unchanged tick refresh must do 0 line attribute writes`);
+  }
+
+  // 3) Split-pane preview overlay script also snaps horizontal lines to physical device pixels.
+  assert.match(LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT, /function snapPreviewOverlayLineY\(rawY\)/);
+  const previewSnapSrc = extractFn(LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT, 'snapPreviewOverlayLineY');
+  for (const dpr of [2.5, 3]) {
+    const previewSandbox: Record<string, any> = { window: { devicePixelRatio: dpr } };
+    runInNewContext(previewSnapSrc, previewSandbox);
+    const snapped = previewSandbox.snapPreviewOverlayLineY(175.38);
+    assert.ok(Math.abs(snapped * dpr - Math.round(snapped * dpr)) < 1e-9);
+  }
+});

@@ -15,6 +15,7 @@
 import { create } from 'zustand';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
 import { useUIState } from '../../state/uiState';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import {
   getReplayBaseTimeframe,
   getReplayUnsupportedReason,
@@ -1245,3 +1246,13 @@ export function selectIsReplayDataFrozen(state: ReplayStoreState, panelId?: stri
   if (panelId && state.activePanelId !== panelId) return false;
   return state.status !== 'selecting';
 }
+
+// Reclaim speculative selection prewarm bars and trim inactive replay buffers under OS
+// memory pressure or backgrounding while leaving active foreground playback uninterrupted.
+registerMemoryPressureListener((reason) => {
+  cancelActivePrewarm();
+  const currentStatus = useReplayStore.getState().status;
+  if (currentStatus !== 'playing') {
+    activeController?.trimMemory(reason);
+  }
+});

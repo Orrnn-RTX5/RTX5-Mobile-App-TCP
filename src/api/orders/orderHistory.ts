@@ -35,6 +35,11 @@ import { normalizeTradeSide } from '../../domain/tradeSide';
 // Builds the normal app error from an HTTP status and an error body.
 import { createTradingApiError } from '../tradingErrors';
 import { captureActiveBrokerSessionProvenance } from '../../state/activeBrokerSession';
+import {
+  createLifecycleAbortError,
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../../utils/apiLatency';
 
 // Remember broker API bases where `GET /orders/history/{login}` returned 404/405
 // (`broker-backend-v2-tcp-new` exposes `/account/orders` and `/orders/{login}` instead)
@@ -46,8 +51,19 @@ const orderHistoryUnsupportedBases = new Set<string>();
 export const ACCOUNT_ORDERS_PAGE_SIZE = 1000;
 
 // Read at most 50 pages (50 000 rows). This stops an endless loop if the server keeps sending
-// pages.
+// pages. On constrained cellular links, default fallback paging caps at 5 pages unless overridden.
 export const ACCOUNT_ORDERS_MAX_PAGES = 50;
+export const LOW_BANDWIDTH_ACCOUNT_ORDERS_MAX_PAGES = 5;
+
+const isLowBandwidthOrderHistoryNetwork = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nq = require('../../utils/networkQuality') as { isLowBandwidthNetwork?: () => boolean };
+    return Boolean(nq?.isLowBandwidthNetwork?.());
+  } catch {
+    return false;
+  }
+};
 
 // A plain object whose fields are not known yet ("field name -> any value").
 type UnknownRecord = Record<string, unknown>;
@@ -142,7 +158,7 @@ const isOrderHistoryFallbackStatus = (status: number): boolean =>
 // "to").
 /** Gateway pending-order history, always addressed to the selected account. */
 export async function fetchPendingOrderHistory(
-  login: number, range: { from?: number; to?: number } = {},
+  login: number, range: { from?: number; to?: number; maxPages?: number } = {},
 ): Promise<LoginOrder[]> {
   // The account number must be a whole number above 0.
   if (!Number.isSafeInteger(login) || login <= 0) throw new Error('Invalid order-history account login.');
@@ -161,19 +177,25 @@ export async function fetchPendingOrderHistory(
 
   const activeApiBase = captureActiveBrokerSessionProvenance()?.apiBase ?? '';
   const skipLegacyHistoryProbe = Boolean(activeApiBase && orderHistoryUnsupportedBases.has(activeApiBase));
+  const fallbackMaxPages = range.maxPages !== undefined && Number.isFinite(range.maxPages)
+    ? Math.max(1, Math.floor(range.maxPages))
+    : isLowBandwidthOrderHistoryNetwork()
+      ? LOW_BANDWIDTH_ACCOUNT_ORDERS_MAX_PAGES
+      : ACCOUNT_ORDERS_MAX_PAGES;
+  const legacyOrdersLimit = fallbackMaxPages === 1 ? 200 : 1000;
 
   const fetchViaAccountOrdersFallback = async (): Promise<LoginOrder[] | null> => {
     try {
-      // WAY 2: read all pages of the account-orders endpoint (`/api/v2/account/orders`)...
-      const accountOrders = await fetchAllAccountOrders();
+      // WAY 2: read bounded pages of the account-orders endpoint (`/api/v2/account/orders`)...
+      const accountOrders = await fetchAllAccountOrders({ maxPages: fallbackMaxPages });
 
       // ...and keep only the rows of this account (a row without an account number is kept too).
       return accountOrders.filter(
         (order) => order.account_login == null || Number(order.account_login) === login,
       );
     } catch {
-      // WAY 2 failed. WAY 3: ask `/orders/{login}?limit=1000` (includes RAM overlay on gateway).
-      const fallbackResp = await apiClient(`/orders/${login}?limit=1000`);
+      // WAY 2 failed. WAY 3: ask `/orders/{login}?limit=...` (includes RAM overlay on gateway).
+      const fallbackResp = await apiClient(`/orders/${login}?limit=${legacyOrdersLimit}`);
 
       if (fallbackResp.ok) {
         const fallbackJson = await fallbackResp.json().catch(() => []);
@@ -298,6 +320,15 @@ export const fetchAllAccountOrders = async (
 
   // Read at most "maxPages" pages.
   for (let page = 0; page < maxPages; page += 1) {
+    // Stop immediately before launching another 1,000-row loopback page during
+    // iOS inactive/background suspension or OTA reload quiesce (`RTX5-MOBILE-3`).
+    if (isTimedFetchOtaReloadQuiesced()) {
+      throw createLifecycleAbortError('Request aborted: OTA update reload in progress.');
+    }
+    if (isTimedFetchBackgroundSuspended()) {
+      throw createLifecycleAbortError('Request aborted: app is suspended in background.');
+    }
+
     // Read the next page.
     const rows = await fetchPage(ACCOUNT_ORDERS_PAGE_SIZE, offset);
 

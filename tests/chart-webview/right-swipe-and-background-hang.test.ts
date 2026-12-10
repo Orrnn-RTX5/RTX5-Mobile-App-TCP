@@ -11,19 +11,20 @@ test('TradePositionRow fixes right-swipe shrinking, close velocity, mid-drag mou
   const stylesSource = readSource('src/ui/components/TradePositionRow/styles.ts');
   const overlaySource = readSource('src/ui/components/TradePositionRow/OverlayActions.tsx');
 
-  // Symmetric close velocity thresholds on Android/Web and iOS
-  assert.match(rowSource, /TRADE_ROW_SWIPE_CLOSE_VELOCITY_X/);
-  assert.match(rowSource, /TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X/);
+  // Symmetric open/close velocity thresholds for unified UI-thread RNGH pan across iOS and Android
+  assert.match(rowSource, /const TRADE_ROW_SWIPE_OPEN_VELOCITY_X = Platform\.OS === 'ios' \? -360 : -500/);
+  assert.match(rowSource, /const TRADE_ROW_SWIPE_CLOSE_VELOCITY_X = Platform\.OS === 'ios' \? 360 : 500/);
   assert.match(rowSource, /event\.velocityX > TRADE_ROW_SWIPE_CLOSE_VELOCITY_X/);
-  assert.match(rowSource, /gestureState\.vx > TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X/);
+  assert.match(rowSource, /event\.velocityX < TRADE_ROW_SWIPE_OPEN_VELOCITY_X/);
 
   // No mid-drag lazy mount race on active rows
   assert.doesNotMatch(rowSource, /overlayMounted/);
 
-  // iOS smooth re-grab: cancelAnimation + claimDxRef subtraction + completion-callback close state
+  // Smooth UI-thread re-grab on both iOS and Android: cancelAnimation + startDragX subtraction + completion-callback close state
   assert.match(rowSource, /cancelAnimation\(translateX\)/);
-  assert.match(rowSource, /claimDxRef/);
-  assert.match(rowSource, /gestureState\.dx - claimDxRef\.current/);
+  assert.match(rowSource, /startDragX\.value = event\.translationX/);
+  assert.match(rowSource, /event\.translationX - startDragX\.value/);
+  assert.match(rowSource, /runOnJS\(shouldOpen \? markOverlayOpenSettled : markOverlayClosed\)\(\)/);
 
   // Narrow-screen safety & no button shrink on swipe-back
   assert.match(stylesSource, /maxWidth:\s*'100%'/);
@@ -31,13 +32,12 @@ test('TradePositionRow fixes right-swipe shrinking, close velocity, mid-drag mou
   assert.match(overlaySource, /unstable_pressDelay=\{Platform\.OS === 'ios' \? 55 : 0\}/);
 
   // Prevent row movement and swipe drawer shrinking across both Android and iOS:
-  // 1. iOS blocks native UIScrollView once horizontal swipe is claimed and snaps cleanly on terminate.
-  assert.match(rowSource, /onShouldBlockNativeResponder:\s*\(\)\s*=>\s*swipeActiveRef\.current/);
-  assert.match(rowSource, /onPanResponderTerminate:[\s\S]*translateX\.value < TRADE_ROW_ACTIONS_WIDTH \/ 2/);
-
-  // 2. Android pan settles interrupted/cancelled swipes in onFinalize and suppresses first-frame offset jump.
-  assert.match(rowSource, /\.onFinalize\(\(_event,\s*success\)\s*=>\s*\{/);
-  assert.match(rowSource, /event\.translationX - startDragX\.value/);
+  // Unified UI-thread RNGH Gesture.Pan() yields cleanly to vertical FlatList scrolling via failOffsetY,
+  // eliminates legacy JS PanResponder capture jumps, and settles interrupted/cancelled swipes in onFinalize.
+  assert.doesNotMatch(rowSource, /iosSwipePanResponder|PanResponder\.create/);
+  assert.match(rowSource, /Gesture\.Pan\(\)[\s\S]*\.activeOffsetX\(TRADE_ROW_SWIPE_ACTIVE_OFFSET_X\)[\s\S]*\.failOffsetY\(TRADE_ROW_SWIPE_FAIL_OFFSET_Y\)/);
+  assert.match(rowSource, /<GestureDetector gesture=\{panGesture\} touchAction="pan-y">/);
+  assert.match(rowSource, /\.onFinalize\(\(_event,\s*success\)\s*=>\s*\{[\s\S]*translateX\.value < TRADE_ROW_ACTIONS_WIDTH \/ 2/);
 
   // 3. Swipe interactions suppress accidental toggleExpand (which would resize this row and move all rows below it),
   //    allow any number of trade rows to stay swiped open simultaneously (no single-row auto-close),
@@ -63,7 +63,7 @@ test('ActionSheet and SidebarDrawer eliminate Android stale host height shrink, 
   assert.match(actionSheetSource, /Math\.max\(1,\s*fontScale\)/);
   assert.match(actionSheetSource, /wrapActionText/);
   assert.match(sidebarSource, /Keyboard\.dismiss\(\)/);
-  assert.match(sidebarSource, /closedTranslateX = -\(drawerWidth \+ 2\)/);
+  assert.match(sidebarSource, /closedTranslateX = -\(Math\.max\(drawerWidth, DRAWER_WIDTH\) \+ 2\)/);
 });
 
 test('Background lifecycle guards stop WebView IPC, hidden polling, socket deadlocks, and stuck scroll pauses across Android and iOS', () => {

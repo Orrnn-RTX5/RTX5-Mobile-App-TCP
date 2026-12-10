@@ -10,7 +10,7 @@
 // =============================================================================
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, BackHandler, Modal, Platform, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
@@ -231,7 +231,66 @@ export const InvestorPasswordRequiredOverlay = memo(function InvestorPasswordReq
   onCancel,
   onLogin,
 }: InvestorPasswordRequiredOverlayProps) {
-  if (!visible) {
+  const { t } = useTranslation();
+  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
+  const wasVisibleRef = useRef(false);
+  const mountedRef = useRef(true);
+  const onCancelRef = useRef(onCancel);
+  const onLoginRef = useRef(onLogin);
+  const translateRef = useRef(t);
+  const isDarkRef = useRef(isDark);
+  onCancelRef.current = onCancel;
+  onLoginRef.current = onLogin;
+  translateRef.current = t;
+  isDarkRef.current = isDark;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAlertPlatform) return;
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
+    }
+    if (wasVisibleRef.current) return;
+    wasVisibleRef.current = true;
+
+    let settled = false;
+    const handleNativeCancel = () => {
+      if (settled || !mountedRef.current) return;
+      settled = true;
+      onCancelRef.current();
+    };
+    const handleNativeLogin = () => {
+      if (settled || !mountedRef.current) return;
+      settled = true;
+      onLoginRef.current();
+    };
+
+    const translate = translateRef.current;
+    Alert.alert(
+      translate('Master Password Required'),
+      translate(
+        'You are logged in with an investor (read-only) password. Please login using your master password to place or manage trades.',
+      ),
+      [
+        { text: translate('Cancel'), style: 'cancel', onPress: handleNativeCancel },
+        { text: translate('Login'), onPress: handleNativeLogin },
+      ],
+      {
+        cancelable: true,
+        onDismiss: handleNativeCancel,
+        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
+      },
+    );
+  }, [isNativeAlertPlatform, visible]);
+
+  if (!visible || isNativeAlertPlatform) {
     return null;
   }
 

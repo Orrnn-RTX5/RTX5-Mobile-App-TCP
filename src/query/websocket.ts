@@ -1258,6 +1258,7 @@ export function useLiveSymbolQuote(
   const directQuoteTickAtRef = React.useRef(0);
   const quoteCommitCancelRef = React.useRef<(() => void) | null>(null);
   const quoteCommitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedAtRef = React.useRef(0);
   const iosScrollUnsubscribeRef = React.useRef<(() => void) | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
 
@@ -1329,6 +1330,7 @@ export function useLiveSymbolQuote(
 
       const scheduledProvenance = scheduledCommitProvenanceRef.current;
       scheduledCommitProvenanceRef.current = null;
+      lastCommittedAtRef.current = Date.now();
 
       // Verify session provenance both before calling `setLiveQuote` and inside the state updater
       const updateLiveQuote = () => {
@@ -1345,8 +1347,8 @@ export function useLiveSymbolQuote(
         });
       };
 
-      // High-frequency commits (<=16ms) run urgently after the visual frame; slower intervals use `React.startTransition`
-      if (safeCommitIntervalMs <= 16) {
+      // Urgent commits (<=33ms) run without startTransition deferral; slower intervals use `React.startTransition`
+      if (safeCommitIntervalMs <= 33) {
         updateLiveQuote();
       } else {
         React.startTransition(updateLiveQuote);
@@ -1363,7 +1365,16 @@ export function useLiveSymbolQuote(
       return;
     }
 
-    quoteCommitTimerRef.current = setTimeout(commit, safeCommitIntervalMs);
+    const elapsed = Date.now() - lastCommittedAtRef.current;
+    if (!getIosScrollPauseModule()?.isIosScrollPaused() && elapsed >= safeCommitIntervalMs) {
+      commit();
+      return;
+    }
+
+    quoteCommitTimerRef.current = setTimeout(
+      commit,
+      elapsed >= safeCommitIntervalMs ? safeCommitIntervalMs : Math.max(1, safeCommitIntervalMs - elapsed),
+    );
   }, [safeCommitIntervalMs]);
 
   // Synchronize seed state and context ownership key whenever session, credential scope, or symbol changes
@@ -1397,6 +1408,7 @@ export function useLiveSymbolQuote(
       cancelScheduledCommit();
       liveQuoteRef.current = undefined;
       directQuoteTickAtRef.current = 0;
+      lastCommittedAtRef.current = 0;
       setLiveQuote(undefined);
 
       return;
@@ -1539,6 +1551,7 @@ export function useLiveSymbolQuotes(
 
   const commitCancelRef = React.useRef<(() => void) | null>(null);
   const commitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCommittedAtRef = React.useRef(0);
   const iosScrollUnsubscribeRef = React.useRef<(() => void) | null>(null);
   const scheduledCommitProvenanceRef = React.useRef<ActiveBrokerSessionProvenance | null>(null);
 
@@ -1606,6 +1619,7 @@ export function useLiveSymbolQuotes(
 
       const scheduledProvenance = scheduledCommitProvenanceRef.current;
       scheduledCommitProvenanceRef.current = null;
+      lastCommittedAtRef.current = Date.now();
       commitQuoteSnapshotIfSessionCurrent(scheduledProvenance, () => {
         const nextSnapshots = quoteBatch.commit(liveQuotesRef.current);
         liveQuotesRef.current = nextSnapshots;
@@ -1620,12 +1634,26 @@ export function useLiveSymbolQuotes(
       });
     };
 
+    if (safeCommitIntervalMs === 0) {
+      commit();
+      return;
+    }
+
     if (safeCommitIntervalMs <= 16) {
       commitCancelRef.current = scheduleAfterVisualFrame(commit);
       return;
     }
 
-    commitTimerRef.current = setTimeout(commit, safeCommitIntervalMs);
+    const elapsed = Date.now() - lastCommittedAtRef.current;
+    if (!getIosScrollPauseModule()?.isIosScrollPaused() && elapsed >= safeCommitIntervalMs) {
+      commit();
+      return;
+    }
+
+    commitTimerRef.current = setTimeout(
+      commit,
+      elapsed >= safeCommitIntervalMs ? safeCommitIntervalMs : Math.max(1, safeCommitIntervalMs - elapsed),
+    );
   }, [quoteBatch, safeCommitIntervalMs]);
 
   // Subscribe to per-symbol WebSocket and bounded REST fallback streams for every requested symbol
@@ -1634,6 +1662,7 @@ export function useLiveSymbolQuotes(
       cancelScheduledCommit();
       liveQuotesRef.current = EMPTY_LIVE_QUOTES;
       directQuoteTickAtBySymbolRef.current = {};
+      lastCommittedAtRef.current = 0;
       setLiveQuotes(EMPTY_LIVE_QUOTES);
 
       return;

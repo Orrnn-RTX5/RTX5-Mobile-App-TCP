@@ -452,9 +452,29 @@ export interface DepthSubscriptionCallbacks {
   onUnavailable: (message: string) => void;
 }
 
+type LazyAppState = {
+  currentState?: string;
+  addEventListener?: (
+    type: 'change',
+    listener: (nextState: string) => void,
+  ) => { remove?: () => void } | undefined;
+};
+
+const loadReactNativeAppStateSafe = (): LazyAppState | null => {
+  try {
+    // Lazy require keeps pure-Node depth unit tests free of react-native imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { AppState?: LazyAppState };
+    return rn?.AppState ?? null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Fetches initial `GET /api/v2/depth/{symbol}` and attaches live WebSocket
- * (`depth.{SYM}`) + local Binary TCP (`0x24`) stream listeners when available.
+ * (`depth.{SYM}`) updates with AppState background suspend/resume lifecycle
+ * handling and clean disposal.
  */
 export function subscribeOrderBookDepth(
   symbol: string,
@@ -467,9 +487,12 @@ export function subscribeOrderBookDepth(
     return () => {};
   }
 
+  const appState = loadReactNativeAppStateSafe();
   let active = true;
+  let isBackground = appState?.currentState === 'background';
   const restController = typeof AbortController !== 'undefined' ? new AbortController() : null;
   let ws: WebSocket | null = null;
+  let wsGeneration = 0;
 
   void fetchOrderBookDepth(cleanSymbol, maxLevels, restController?.signal)
     .then((book) => {
@@ -495,67 +518,109 @@ export function subscribeOrderBookDepth(
     return publicCtx?.candleWsBase ?? '';
   };
 
-  void resolveWsUrl()
-    .then((wsUrl) => {
-      if (!active || !wsUrl) return;
-      if (identity && !isActiveBrokerSessionCurrent(identity)) return;
-      const channel = `depth.${cleanSymbol}`;
-      const resolvedPlatformOs = callbacks.platformOs ?? (
-        typeof document !== 'undefined' && (typeof navigator === 'undefined' || navigator.product !== 'ReactNative')
-          ? 'web'
-          : 'native'
-      );
-      const socket = createFeedWebSocket(wsUrl, resolvedPlatformOs);
-      ws = socket;
-      socket.onopen = () => {
-        if (!active || ws !== socket) {
-          socket.close();
-          return;
-        }
-        try {
-          socket.send(JSON.stringify({ type: 'subscribe', channel }));
-        } catch {
-          // Ignore send failure on closing socket.
-        }
-      };
-      socket.onmessage = (event) => {
-        if (!active || ws !== socket) return;
+  const closeDepthSocket = (): void => {
+    wsGeneration += 1;
+    const current = ws;
+    ws = null;
+    if (!current) return;
+    current.onopen = null;
+    current.onmessage = null;
+    current.onerror = null;
+    current.onclose = null;
+    try {
+      if (current.readyState === WebSocket.OPEN) {
+        current.send(JSON.stringify({ type: 'unsubscribe', channel: `depth.${cleanSymbol}` }));
+      }
+      current.close();
+    } catch {
+      // Ignore close error.
+    }
+  };
+
+  const openDepthSocket = (): void => {
+    if (!active || isBackground || ws) return;
+    const generation = ++wsGeneration;
+    void resolveWsUrl()
+      .then((wsUrl) => {
+        if (!active || isBackground || generation !== wsGeneration || !wsUrl) return;
         if (identity && !isActiveBrokerSessionCurrent(identity)) return;
-        try {
-          const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
-          const rawChannel = typeof msg.channel === 'string' ? msg.channel.trim() : '';
-          const expectedChannelUpper = channel.toUpperCase();
-          const msgChannelLower = rawChannel.toLowerCase();
-          const expectedChannel = channel.toLowerCase();
-          const channelMatches = msgChannelLower === expectedChannel
-            || rawChannel.toUpperCase() === expectedChannelUpper
-            || (msgChannelLower.startsWith('depth.') && normalizeDepthSymbol(rawChannel.slice(6)) === cleanSymbol);
-          const msgType = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
-          if (!channelMatches && msgType !== 'depth') return;
-          const book = normalizeOrderBookPayload(msg.data ?? msg, cleanSymbol, maxLevels, 'ws');
-          if (book && book.symbol === cleanSymbol) callbacks.onSnapshot(book);
-        } catch {
-          // Ignore non-JSON or unrelated frames.
-        }
-      };
-    })
-    .catch(() => {
-      // REST / 501 status remains authoritative if WS fails.
-    });
+        const channel = `depth.${cleanSymbol}`;
+        const resolvedPlatformOs = callbacks.platformOs ?? (
+          typeof document !== 'undefined' && (typeof navigator === 'undefined' || navigator.product !== 'ReactNative')
+            ? 'web'
+            : 'native'
+        );
+        const socket = createFeedWebSocket(wsUrl, resolvedPlatformOs);
+        ws = socket;
+        socket.onopen = () => {
+          if (!active || isBackground || ws !== socket || generation !== wsGeneration) {
+            socket.close();
+            return;
+          }
+          try {
+            socket.send(JSON.stringify({ type: 'subscribe', channel }));
+          } catch {
+            // Ignore send failure on closing socket.
+          }
+        };
+        socket.onmessage = (event) => {
+          if (!active || isBackground || ws !== socket || generation !== wsGeneration) return;
+          if (identity && !isActiveBrokerSessionCurrent(identity)) return;
+          try {
+            const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+            const rawChannel = typeof msg.channel === 'string' ? msg.channel.trim() : '';
+            const expectedChannelUpper = channel.toUpperCase();
+            const msgChannelLower = rawChannel.toLowerCase();
+            const expectedChannel = channel.toLowerCase();
+            const channelMatches = msgChannelLower === expectedChannel
+              || rawChannel.toUpperCase() === expectedChannelUpper
+              || (msgChannelLower.startsWith('depth.') && normalizeDepthSymbol(rawChannel.slice(6)) === cleanSymbol);
+            const msgType = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
+            if (!channelMatches && msgType !== 'depth') return;
+            const book = normalizeOrderBookPayload(msg.data ?? msg, cleanSymbol, maxLevels, 'ws');
+            if (book && book.symbol === cleanSymbol) callbacks.onSnapshot(book);
+          } catch {
+            // Ignore non-JSON or unrelated frames.
+          }
+        };
+        socket.onclose = () => {
+          if (ws === socket) {
+            ws = null;
+          }
+        };
+        socket.onerror = () => {
+          // Ignore transport error; onclose cleans up the socket handle.
+        };
+      })
+      .catch(() => {
+        // REST / 501 status remains authoritative if WS fails.
+      });
+  };
+
+  const appStateSub = appState?.addEventListener?.('change', (nextState) => {
+    if (!active) return;
+    if (nextState === 'background') {
+      isBackground = true;
+      closeDepthSocket();
+      return;
+    }
+    if (nextState === 'active') {
+      const wasBackground = isBackground;
+      isBackground = false;
+      if (wasBackground || !ws) {
+        openDepthSocket();
+      }
+    }
+  });
+
+  if (!isBackground) {
+    openDepthSocket();
+  }
 
   return () => {
     active = false;
+    try { appStateSub?.remove?.(); } catch { /* ignore */ }
     try { restController?.abort(); } catch { /* ignore */ }
-    if (ws) {
-      try {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'unsubscribe', channel: `depth.${cleanSymbol}` }));
-        }
-        ws.close();
-      } catch {
-        // Ignore close error.
-      }
-      ws = null;
-    }
+    closeDepthSocket();
   };
 }

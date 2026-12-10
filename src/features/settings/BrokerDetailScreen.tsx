@@ -1244,6 +1244,7 @@ function BrokerDetailInteractiveContent({
                       source={{ uri: selectedBrokerLogoUrl }}
                       style={styles.brokerLogoImage}
                       resizeMode="contain"
+                      resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
                       accessibilityIgnoresInvertColors
                     />
                   ) : (
@@ -1474,6 +1475,7 @@ function BrokerDetailInteractiveContent({
                           source={{ uri: selectedBrokerLogoUrl }}
                           style={styles.serverLogoIcon}
                           resizeMode="contain"
+                          resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
                           accessibilityIgnoresInvertColors
                         />
                       </View>

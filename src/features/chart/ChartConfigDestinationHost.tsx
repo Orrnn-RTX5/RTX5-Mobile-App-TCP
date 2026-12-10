@@ -21,7 +21,7 @@
 
 // React hooks, React Native views and the Android back button, the four settings pages and the
 // controller.
-import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useRef, useSyncExternalStore, type ComponentType } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { ChartOpenOrderModeScreen } from './ChartOpenOrderModeScreen';
 import { ChartPriceSourceScreen } from './ChartPriceSourceScreen';
@@ -30,9 +30,27 @@ import {
   chartConfigDestinationController,
   type ChartConfigDestination,
 } from './chartConfigDestinationController';
-import { ChartPropertiesScreen } from '../settings/ChartPropertiesScreen';
+import type { ChartPropertiesScreenProps } from '../settings/ChartPropertiesScreen';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
+
+// Lazily load `ChartPropertiesScreen` only when the user actually opens Schema & Colors so
+// cold-start evaluation of root retained hosts never drags in `LiveChartPreview` / 1.65 MB
+// WebView JS strings.
+let cachedChartPropertiesScreen: ComponentType<ChartPropertiesScreenProps> | null = null;
+function getChartPropertiesScreen(): ComponentType<ChartPropertiesScreenProps> {
+  if (!cachedChartPropertiesScreen) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('../settings/ChartPropertiesScreen') as typeof import('../settings/ChartPropertiesScreen');
+    cachedChartPropertiesScreen = mod.ChartPropertiesScreen;
+  }
+  return cachedChartPropertiesScreen;
+}
+
+function ChartPropertiesScreen(props: ChartPropertiesScreenProps) {
+  const ScreenComponent = getChartPropertiesScreen();
+  return <ScreenComponent {...props} />;
+}
 
 // The four pages that have a layer, in drawing order.
 const DESTINATION_ORDER: ChartConfigDestination[] = [

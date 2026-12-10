@@ -90,6 +90,7 @@ import {
 } from './journalModel';
 import { useServerJournal } from './useServerJournal';
 import { makeJournalPalette, type JournalPalette } from './journalPalette';
+import { useAppForeground } from '../../../../hooks/useAppForeground';
 import { useIosScrollPauseHandlers } from '../../../../utils/iosScrollPauseState';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../../ui/theme/typography';
 
@@ -196,15 +197,16 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
     timeRangeHours: timeRange,
   });
 
-  // Periodic cutoff tick (every 30s while focused + rolling timeRange active) so
+  // Periodic cutoff tick (every 30s while focused + foregrounded + rolling timeRange active) so
   // `2h` / `Today` windows age out rows cleanly even if server rows are unchanged.
+  const appForeground = useAppForeground();
   const [rollingNowMs, setRollingNowMs] = useState(() => Date.now());
   useEffect(() => {
-    if (!isScreenFocused || timeRange <= 0) return undefined;
+    if (!isScreenFocused || !appForeground || timeRange <= 0) return undefined;
     setRollingNowMs(Date.now());
     const timer = setInterval(() => setRollingNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, [isScreenFocused, timeRange]);
+  }, [appForeground, isScreenFocused, timeRange]);
 
   // The retained sidebar host keeps this component mounted while hidden.
   // Reset on blur so the next visit starts from the web-terminal defaults
@@ -730,8 +732,8 @@ export const ServerJournalPanel = React.memo(function ServerJournalPanel({
             renderItem={renderRow}
             keyExtractor={keyExtractor}
             getItemLayout={getItemLayout}
-            initialNumToRender={18}
-            maxToRenderPerBatch={16}
+            initialNumToRender={Platform.OS === 'android' ? 12 : 18}
+            maxToRenderPerBatch={Platform.OS === 'android' ? 10 : 16}
             updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
 
             // Hidden, the retained list keeps only its first screen of rows:

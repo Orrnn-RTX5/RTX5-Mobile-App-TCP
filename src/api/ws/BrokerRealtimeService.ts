@@ -241,6 +241,53 @@ import {
 // Go bridge (127.0.0.1:18404) so WebTerminal closes reach mobile in <5ms.
 import { BinaryTradeEventSubscriber } from './binaryTradeEvents';
 
+type LazyNetInfoState = {
+  isConnected?: boolean | null;
+  isInternetReachable?: boolean | null;
+  type?: string | null;
+  details?: {
+    cellularGeneration?: string | null;
+    isConnectionExpensive?: boolean | null;
+  } | null;
+};
+
+type LazyNetInfoModule = {
+  fetch?: () => Promise<LazyNetInfoState>;
+  addEventListener?: (listener: (state: LazyNetInfoState) => void) => () => void;
+};
+
+const loadNetInfoSafe = (): LazyNetInfoModule | null => {
+  try {
+    // Lazy require preserves isolated VM sandbox tests that whitelist static imports.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@react-native-community/netinfo') as { default?: LazyNetInfoModule } & LazyNetInfoModule;
+    return mod?.default ?? mod ?? null;
+  } catch {
+    return null;
+  }
+};
+
+type LazyNetworkQualityModule = {
+  isLinkDownNetwork?: () => boolean;
+  isLowBandwidthNetwork?: () => boolean;
+  isOfflineNetwork?: () => boolean;
+  reportNetworkSuccess?: () => void;
+  updateNetworkQualityFromNetInfo?: (state: LazyNetInfoState | null | undefined) => void;
+};
+
+const loadNetworkQualitySafe = (): LazyNetworkQualityModule | null => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('../../utils/networkQuality') as LazyNetworkQualityModule;
+  } catch {
+    return null;
+  }
+};
+
+const HEARTBEAT_PING_INTERVAL_MS = 20_000;
+const HEARTBEAT_PING_INTERVAL_LOW_BANDWIDTH_MS = 25_000;
+const HEARTBEAT_PONG_TIMEOUT_LOW_BANDWIDTH_MS = 25_000;
+
 // Cooldown window (ms) to deduplicate socket onopen invalidation against a recent foreground bootstrap.
 const FOREGROUND_BOOTSTRAP_DEDUPE_MS = 2_500;
 let lastForegroundBootstrapAt = 0;
@@ -599,6 +646,10 @@ class BrokerRealtimeService {
   // The waiting timer for the next reconnect try, or null when none waits.
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // Lazy NetInfo listener waiting for connectivity to return while offline.
+  private netInfoUnsubscribe: (() => void) | null = null;
+  private isCheckingNetworkForReconnect = false;
+
   // A timer that checks, 10 seconds after the open, if the line is healthy.
   private stableConnectionTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -829,8 +880,9 @@ class BrokerRealtimeService {
       this.pendingCredentialCycle = true;
     }
 
-    // Cancel a waiting reconnect try.
+    // Cancel a waiting reconnect try and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Close the old socket quietly.
     this.teardownSocket();
@@ -853,8 +905,9 @@ class BrokerRealtimeService {
     // Forget the channels.
     this.activeChannels = [];
 
-    // Cancel a waiting reconnect try.
+    // Cancel a waiting reconnect try and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Cancel a planned positions reload and forget whom it belonged to.
     this.clearPositionsReconcileTimer(true);
@@ -877,8 +930,9 @@ class BrokerRealtimeService {
     // Mark the service as paused. Every open attempt checks this flag.
     this.isSuspended = true;
 
-    // Cancel a waiting reconnect try.
+    // Cancel a waiting reconnect try and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Cancel pending routine/urgent REST positions reconcile timers so backgrounded
     // apps never fire HTTP refreshPositions() calls.
@@ -935,6 +989,11 @@ class BrokerRealtimeService {
       !isActiveBrokerSessionCurrent(identity) ||
       this.isOpening
     ) {
+      return;
+    }
+
+    if (loadNetworkQualitySafe()?.isLinkDownNetwork?.()) {
+      this.attachNetInfoReconnectListener(identity);
       return;
     }
 
@@ -1017,6 +1076,8 @@ class BrokerRealtimeService {
         this.acceptedPayloadCount = 0;
 
         // Publish live trading stream state for the connection telemetry indicator.
+        loadNetworkQualitySafe()?.reportNetworkSuccess?.();
+        this.clearNetInfoListener();
         const telemetry = useConnectionTelemetryStore.getState();
         telemetry.setConnectionState('connected');
         telemetry.setAccountStreamState('live');
@@ -1041,9 +1102,19 @@ class BrokerRealtimeService {
         if (!hasRecentForegroundBootstrap(this.connectedAt)) {
           this.schedulePositionsReconciliation(identity);
 
-          // For the same reason, mark the account summary, order and history
-          // lists as old, so they are loaded again.
-          this.invalidateLifecycleQueryRoots(identity);
+          if (loadNetworkQualitySafe()?.isLowBandwidthNetwork?.()) {
+            // On low-bandwidth links, refresh active trading state (accountSummary +
+            // pendingOrders) on reconnect and skip heavy history roots to avoid
+            // multi-MB REST storms on every 2G/3G blip.
+            void invalidateSessionQueryRoots(appQueryClient, ownerStamp.cacheNamespace, [
+              'accountSummary',
+              'pendingOrders',
+            ]);
+          } else {
+            // For the same reason, mark the account summary, order and history
+            // lists as old, so they are loaded again.
+            this.invalidateLifecycleQueryRoots(identity);
+          }
         }
       };
 
@@ -2880,6 +2951,7 @@ class BrokerRealtimeService {
       this.isSuspended ||
       AppState.currentState === 'background' ||
       this.reconnectTimer ||
+      this.isCheckingNetworkForReconnect ||
       !isActiveBrokerSessionCurrent(identity)
     ) {
       return;
@@ -2892,6 +2964,67 @@ class BrokerRealtimeService {
     // and wait for the next login.
     if (!currentIdentity || !sameIdentity(currentIdentity, identity)) {
       this.pauseUntilNextLogin();
+      return;
+    }
+
+    const networkQuality = loadNetworkQualitySafe();
+    if (networkQuality?.isLinkDownNetwork?.()) {
+      this.attachNetInfoReconnectListener(identity);
+      return;
+    }
+
+    const netInfo = loadNetInfoSafe();
+    if (netInfo?.fetch) {
+      this.isCheckingNetworkForReconnect = true;
+      void netInfo.fetch()
+        .then((state) => {
+          this.isCheckingNetworkForReconnect = false;
+          if (
+            !this.shouldReconnect ||
+            this.isSuspended ||
+            AppState.currentState === 'background' ||
+            this.reconnectTimer ||
+            !isActiveBrokerSessionCurrent(identity)
+          ) {
+            return;
+          }
+
+          loadNetworkQualitySafe()?.updateNetworkQualityFromNetInfo?.(state);
+          const linkDown = state?.isConnected === false;
+          if (linkDown) {
+            this.attachNetInfoReconnectListener(identity);
+            return;
+          }
+
+          this.armReconnectBackoffTimer(identity);
+        })
+        .catch(() => {
+          this.isCheckingNetworkForReconnect = false;
+          if (
+            !this.shouldReconnect ||
+            this.isSuspended ||
+            AppState.currentState === 'background' ||
+            this.reconnectTimer ||
+            !isActiveBrokerSessionCurrent(identity)
+          ) {
+            return;
+          }
+          this.armReconnectBackoffTimer(identity);
+        });
+      return;
+    }
+
+    this.armReconnectBackoffTimer(identity);
+  }
+
+  private armReconnectBackoffTimer(identity: ActiveBrokerSessionIdentity): void {
+    if (
+      !this.shouldReconnect ||
+      this.isSuspended ||
+      AppState.currentState === 'background' ||
+      this.reconnectTimer ||
+      !isActiveBrokerSessionCurrent(identity)
+    ) {
       return;
     }
 
@@ -2915,6 +3048,45 @@ class BrokerRealtimeService {
       // changed meanwhile.
       if (!this.isSuspended && isActiveBrokerSessionCurrent(identity)) void this.open(identity);
     }, delay);
+  }
+
+  private attachNetInfoReconnectListener(identity: ActiveBrokerSessionIdentity): void {
+    if (this.netInfoUnsubscribe) {
+      return;
+    }
+
+    const netInfo = loadNetInfoSafe();
+    if (!netInfo?.addEventListener) {
+      return;
+    }
+
+    this.netInfoUnsubscribe = netInfo.addEventListener((nextState) => {
+      loadNetworkQualitySafe()?.updateNetworkQualityFromNetInfo?.(nextState);
+      if (
+        this.isSuspended ||
+        !this.shouldReconnect ||
+        nextState?.isConnected !== true ||
+        !isActiveBrokerSessionCurrent(identity)
+      ) {
+        return;
+      }
+
+      this.clearNetInfoListener();
+      this.clearReconnectTimer();
+      void this.open(identity);
+    });
+  }
+
+  private clearNetInfoListener(): void {
+    this.isCheckingNetworkForReconnect = false;
+    if (this.netInfoUnsubscribe) {
+      try {
+        this.netInfoUnsubscribe();
+      } catch {
+        // Ignore cleanup errors.
+      }
+      this.netInfoUnsubscribe = null;
+    }
   }
 
   // Cancels the waiting reconnect try, if there is one.
@@ -2967,12 +3139,17 @@ class BrokerRealtimeService {
   // SECTION 6.12: HEARTBEAT AND THE "IS THE LINE HEALTHY" CHECK
   // -------------------------------------------------------------------------
 
-  // Starts the ping that is sent every 15 seconds while the socket is open.
+  // Starts the ping while the socket is open (20 s normal, 25 s low bandwidth)
+  // so the next ping interval never races the 15 s pong timeout.
   private startHeartbeat(identity: ActiveBrokerSessionIdentity): void {
     // Stop an older heartbeat first, so there is never more than one.
     this.stopHeartbeat();
 
-    // Run the code below again and again, every 15 seconds.
+    const pingIntervalMs = loadNetworkQualitySafe()?.isLowBandwidthNetwork?.()
+      ? HEARTBEAT_PING_INTERVAL_LOW_BANDWIDTH_MS
+      : HEARTBEAT_PING_INTERVAL_MS;
+
+    // Run the code below again and again on the adaptive heartbeat cadence.
     this.heartbeatInterval = setInterval(() => {
       // The session is not current any more: close the socket quietly.
       if (!isActiveBrokerSessionCurrent(identity)) {
@@ -2992,7 +3169,7 @@ class BrokerRealtimeService {
 
       // All is fine: send a ping. The server answers with a pong.
       this.send({ action: 'ping' });
-    }, 15000);
+    }, pingIntervalMs);
   }
 
   // Stops the regular ping, if it is running.
@@ -3099,16 +3276,19 @@ class BrokerRealtimeService {
           request_id: pingTime,
           timestamp: pingTime,
         }));
+        const pongTimeoutMs = loadNetworkQualitySafe()?.isLowBandwidthNetwork?.()
+          ? Math.max(WS_PONG_TIMEOUT_MS, HEARTBEAT_PONG_TIMEOUT_LOW_BANDWIDTH_MS)
+          : WS_PONG_TIMEOUT_MS;
         this.pongTimeout = setTimeout(() => {
           this.pongTimeout = null;
           if (this.ws !== socket || this.lastDataTime > pingTime) return;
-          if (monotonicNow() - startedAt < WS_PONG_TIMEOUT_MS - 50) return;
+          if (monotonicNow() - startedAt < pongTimeoutMs - 50) return;
           try {
             socket.close(4000, 'WebSocket heartbeat timeout');
           } catch {
             // Socket already closing.
           }
-        }, WS_PONG_TIMEOUT_MS);
+        }, pongTimeoutMs);
         return;
       }
 
@@ -3143,8 +3323,9 @@ class BrokerRealtimeService {
     this.activeChannels = [];
     this.activeIdentity = null;
 
-    // Cancel a waiting reconnect try.
+    // Cancel a waiting reconnect try and any offline network listener.
     this.clearReconnectTimer();
+    this.clearNetInfoListener();
 
     // Cancel a planned positions reload and forget whom it belonged to.
     this.clearPositionsReconcileTimer(true);

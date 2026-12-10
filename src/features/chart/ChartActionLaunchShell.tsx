@@ -30,7 +30,7 @@
 // symbol cleaner, translations, theme helpers, a fast-reacting button, glass theme colours, an
 // idle-time scheduler, the Objects scope store and the Objects page copy.
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { normalizeSymbol } from '../../domain/symbols';
@@ -39,6 +39,8 @@ import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { GDark, GLight } from '../../ui/theme/glass';
 import { type ThemeColors } from '../../ui/theme/useTheme';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
 import type { ChartActionLaunchDestination } from './chartActionLaunchController';
 import {
@@ -220,8 +222,19 @@ function ObjectsLaunchBody({
   );
 
   // useState = a value the screen remembers; changing it redraws the screen. Here: whether the
-  // Objects page copy has been built. Once built, it stays built.
+  // Objects page copy has been built. Released on memory pressure / background when inactive.
   const [built, setBuilt] = useState(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  useEffect(() => registerMemoryPressureListener((reason) => {
+    if (
+      !activeRef.current &&
+      (reason === 'background' || reason === 'memoryWarning' || reason === 'manual')
+    ) {
+      setBuilt(false);
+    }
+  }), []);
 
   // useEffect = runs after the screen is drawn and again when the listed values change; the
   // function it returns cleans up. Here it decides when to build the Objects page copy.
@@ -242,6 +255,12 @@ function ObjectsLaunchBody({
       return undefined;
     }
 
+    // On constrained-RAM devices or after an OS memoryWarning, skip speculative background
+    // pre-building; the copy still builds immediately on tap (`if (active)` above).
+    if (shouldConserveDeviceMemory()) {
+      return undefined;
+    }
+
     // Build the copy in a quiet moment shortly after, so the chart's own first frames are not
     // slowed. The returned function cancels this if the shell goes away first.
     return scheduleIdleWork(() => setBuilt(true), {
@@ -259,8 +278,8 @@ function ObjectsLaunchBody({
 /**
  * Indicators works like Objects: a display-only copy of the real page, built in a quiet moment
  * once the chart has been on screen (the radial menu that opens Indicators is on the chart), and
- * then kept. The tap shows the finished page in its first frame; the real screen mounts
- * underneath and removes this copy once it is laid out.
+ * released under memory pressure / backgrounding when inactive. The tap shows the finished page
+ * in its first frame; the real screen mounts underneath and removes this copy once it is laid out.
  */
 function IndicatorsLaunchBody({
   active,
@@ -280,6 +299,17 @@ function IndicatorsLaunchBody({
   );
 
   const [built, setBuilt] = useState(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  useEffect(() => registerMemoryPressureListener((reason) => {
+    if (
+      !activeRef.current &&
+      (reason === 'background' || reason === 'memoryWarning' || reason === 'manual')
+    ) {
+      setBuilt(false);
+    }
+  }), []);
 
   useEffect(() => {
     if (built) {
@@ -292,6 +322,10 @@ function IndicatorsLaunchBody({
     }
 
     if (!prepared) {
+      return undefined;
+    }
+
+    if (shouldConserveDeviceMemory()) {
       return undefined;
     }
 

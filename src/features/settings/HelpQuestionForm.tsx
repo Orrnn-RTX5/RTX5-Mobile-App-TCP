@@ -125,11 +125,22 @@ export function HelpQuestionForm({ visible, onClose, onSubmitQuestion }: {
     onClose();
   };
 
+  const isIosPageSheet = Platform.OS === 'ios';
+
   return (
-    <Modal {...OVERLAY_MODAL_PROPS} visible animationType="none" onRequestClose={closeForm} onShow={() => { if (!submitted) titleInputRef.current?.focus(); }}>
+    <Modal
+      {...OVERLAY_MODAL_PROPS}
+      visible
+      presentationStyle={isIosPageSheet ? 'pageSheet' : OVERLAY_MODAL_PROPS.presentationStyle}
+      animationType={isIosPageSheet ? 'slide' : 'none'}
+      allowSwipeDismissal={isIosPageSheet && !submitting}
+      backdropColor={isIosPageSheet ? T.bgRoot : undefined}
+      onRequestClose={closeForm}
+      onShow={() => { if (!submitted) titleInputRef.current?.focus(); }}
+    >
       <KeyboardAvoidingView style={[styles.screen, { paddingLeft: insets.left, paddingRight: insets.right }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         {/* Top bar with close button and dialog heading */}
-        <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <View style={[styles.header, { paddingTop: isIosPageSheet ? 14 : insets.top + 8 }]}>
           <FastPressable onPress={closeForm} disabled={submitting} style={styles.close} accessibilityRole="button" accessibilityLabel={t('Close')} latencyLabel="help.question.close">
             <Ionicons name="close" size={24} color={T.text} />
           </FastPressable>

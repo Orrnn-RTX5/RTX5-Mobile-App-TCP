@@ -17,12 +17,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  API_FETCH_TIMEOUT_MS,
   clearApiLatencySamples,
   getApiLatencySamples,
+  isAbortOrLifecycleSuspensionError,
   recordApiLatency,
   sanitizeApiLatencyEndpoint,
   timedFetch,
 } from './apiLatency';
+import {
+  __resetNetworkQualityForTests,
+  getNetworkQualitySnapshot,
+  updateNetworkQualityFromNetInfo,
+} from './networkQuality';
 
 // Helper that temporarily replaces `globalThis.fetch` for the duration of a test and clears recorded samples afterward.
 function mockFetch(t: { after: (fn: () => void) => void }, implementation: typeof fetch) {
@@ -31,6 +38,7 @@ function mockFetch(t: { after: (fn: () => void) => void }, implementation: typeo
   t.after(() => {
     globalThis.fetch = originalFetch;
     clearApiLatencySamples();
+    __resetNetworkQualityForTests();
   });
 }
 
@@ -175,7 +183,14 @@ test('timedFetch aborts requests that exceed the frontend timeout', async (t) =>
       source: 'apiClient',
       timeoutMs: 10,
     }),
-    /Request timed out after 10ms/,
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.name, 'TimeoutError');
+      assert.equal((err as Error & { isTimeout?: boolean }).isTimeout, true);
+      assert.match(err.message, /Request timed out after 10ms/);
+      assert.equal(isAbortOrLifecycleSuspensionError(err), false);
+      return true;
+    },
   );
 
   const [sample] = getApiLatencySamples();
@@ -198,7 +213,13 @@ test('timedFetch rejects on timeout even when native fetch ignores abort', async
       source: 'apiClient',
       timeoutMs: 10,
     }),
-    /Request timed out after 10ms/,
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.name, 'TimeoutError');
+      assert.equal((err as Error & { isTimeout?: boolean }).isTimeout, true);
+      assert.match(err.message, /Request timed out after 10ms/);
+      return true;
+    },
   );
 
   const [sample] = getApiLatencySamples();
@@ -206,4 +227,136 @@ test('timedFetch rejects on timeout even when native fetch ignores abort', async
   assert.equal(sample.status, null);
   assert.equal(sample.ok, false);
   assert.equal(sample.error, 'Request timed out after 10ms');
+});
+
+test('API_FETCH_TIMEOUT_MS defaults to 15000ms, distinguishes TimeoutError from AbortError, and reports network quality', async (t) => {
+  __resetNetworkQualityForTests();
+  if (!process.env.EXPO_PUBLIC_API_FETCH_TIMEOUT_MS) {
+    assert.equal(API_FETCH_TIMEOUT_MS, 15_000);
+  }
+
+  const realAbort = new Error('cancelled by user');
+  realAbort.name = 'AbortError';
+  assert.equal(isAbortOrLifecycleSuspensionError(realAbort), true);
+
+  let mode: 'timeout' | 'ok' = 'timeout';
+  mockFetch(t, ((_input: RequestInfo | URL, init?: RequestInit) => {
+    if (mode === 'ok') {
+      return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    }
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    });
+  }) as typeof fetch);
+
+  // Two timeouts raise recentTimeoutCount to 2 and activate lowBandwidth; a success decays it.
+  await assert.rejects(() =>
+    timedFetch('https://backend.orrnn.com/api/v2/positions', undefined, {
+      label: 'positions.GET',
+      endpoint: '/positions',
+      timeoutMs: 15,
+    }),
+  );
+  assert.equal(getNetworkQualitySnapshot().recentTimeoutCount, 1);
+
+  await assert.rejects(() =>
+    timedFetch('https://backend.orrnn.com/api/v2/positions', undefined, {
+      label: 'positions.GET',
+      endpoint: '/positions',
+      timeoutMs: 15,
+    }),
+  );
+  assert.equal(getNetworkQualitySnapshot().recentTimeoutCount, 2);
+  assert.equal(getNetworkQualitySnapshot().lowBandwidth, true);
+
+  mode = 'ok';
+  const okResp = await timedFetch('https://backend.orrnn.com/api/v2/positions', undefined, {
+    label: 'positions.GET',
+    endpoint: '/positions',
+    timeoutMs: 15,
+  });
+  assert.equal(okResp.ok, true);
+  assert.equal(getNetworkQualitySnapshot().recentTimeoutCount, 1);
+  assert.equal(getNetworkQualitySnapshot().lowBandwidth, false);
+});
+
+test('timedFetch guards stalled response body reads and preserves Response properties/clone', async (t) => {
+  __resetNetworkQualityForTests();
+  let aborted = false;
+
+  mockFetch(t, ((_input: RequestInfo | URL, init?: RequestInit) => {
+    init?.signal?.addEventListener('abort', () => {
+      aborted = true;
+    });
+    const fakeStalledResponse = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      json: () => new Promise<unknown>(() => undefined),
+      text: () => new Promise<string>(() => undefined),
+      arrayBuffer: () => new Promise<ArrayBuffer>(() => undefined),
+      clone() {
+        return fakeStalledResponse;
+      },
+    } as unknown as Response;
+    return Promise.resolve(fakeStalledResponse);
+  }) as typeof fetch);
+
+  const response = await timedFetch('https://backend.orrnn.com/api/v2/account/200082', undefined, {
+    label: 'apiClient.GET',
+    endpoint: '/account/200082',
+    timeoutMs: 1000,
+    bodyTimeoutMs: 20,
+  });
+
+  assert.equal(response.ok, true);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'application/json');
+
+  const cloned = response.clone();
+  await assert.rejects(
+    () => cloned.json(),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal(err.name, 'TimeoutError');
+      assert.equal((err as Error & { isTimeout?: boolean }).isTimeout, true);
+      assert.match(err.message, /Request timed out after 20ms/);
+      return true;
+    },
+  );
+  assert.equal(aborted, true, 'stalled body read must abort underlying AbortController');
+});
+
+test('timedFetch boosts timeouts above 1500ms on low-bandwidth networks', async (t) => {
+  __resetNetworkQualityForTests();
+  updateNetworkQualityFromNetInfo({
+    isConnected: true,
+    isInternetReachable: true,
+    type: 'cellular',
+    details: { cellularGeneration: '3g', isConnectionExpensive: true },
+  });
+
+  const originalSetTimeout = globalThis.setTimeout;
+  const scheduledDelays: number[] = [];
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (typeof delay === 'number') scheduledDelays.push(delay);
+    return originalSetTimeout(fn, delay, ...args);
+  }) as typeof setTimeout;
+
+  t.after(() => {
+    globalThis.setTimeout = originalSetTimeout;
+  });
+
+  mockFetch(t, (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch);
+
+  const res = await timedFetch('https://backend.orrnn.com/api/v2/account/200082', undefined, {
+    label: 'apiClient.GET',
+    endpoint: '/account/200082',
+    timeoutMs: 10_000,
+  });
+  assert.equal(res.status, 200);
+  assert.ok(
+    scheduledDelays.includes(17_500),
+    `expected 10_000ms timeout to boost to 17_500ms on 3G, got ${JSON.stringify(scheduledDelays)}`,
+  );
 });

@@ -198,10 +198,11 @@ test('shared press action budget is capped without touch-down activation by defa
   assert.match(fastPressSource, /activateOnTouchStart = false/);
   assert.match(fastPressSource, /const DEFAULT_HIT_SLOP = \{ top: 6, bottom: 6, left: 6, right: 6 \} as const/);
   assert.match(fastPressSource, /const DEFAULT_PRESS_RETENTION_OFFSET = \{ top: 20, bottom: 20, left: 20, right: 20 \} as const/);
+  assert.match(fastPressSource, /const isEarlyActivation = activateOnPressIn \|\| activateOnTouchStart/);
   assert.match(fastPressSource, /const needsPressInHandler = activateOnPressIn \|\| Boolean\(onPressIn\)/);
   assert.match(fastPressSource, /const needsPressHandler = Boolean\(onPress\) \|\| Boolean\(onPressIn\)/);
-  assert.match(fastPressSource, /const needsTouchStartHandler = activateOnTouchStart \|\| activateOnPressIn \|\| Boolean\(onTouchStart\)/);
-  assert.match(fastPressSource, /const needsPressOutHandler = Boolean\(onPressOut\) \|\| activateOnPressIn \|\| activateOnTouchStart \|\| Boolean\(onPressIn\)/);
+  assert.match(fastPressSource, /const needsTouchStartHandler = isEarlyActivation \|\| Boolean\(onTouchStart\)/);
+  assert.match(fastPressSource, /const needsPressOutHandler = Boolean\(onPressOut\) \|\| isEarlyActivation/);
   assert.match(fastPressSource, /onPressIn=\{needsPressInHandler \? handlePressIn : undefined\}/);
   assert.match(fastPressSource, /onPress=\{needsPressHandler \? handlePress : undefined\}/);
   assert.match(fastPressSource, /onPressOut=\{needsPressOutHandler \? handlePressOut : undefined\}/);
@@ -211,7 +212,8 @@ test('shared press action budget is capped without touch-down activation by defa
   assert.match(fastPressSource, /hitSlop=\{hitSlop \?\? DEFAULT_HIT_SLOP\}/);
   assert.match(fastPressSource, /pressRetentionOffset=\{pressRetentionOffset \?\? DEFAULT_PRESS_RETENTION_OFFSET\}/);
   assert.match(fastPressSource, /unstable_pressDelay=\{unstable_pressDelay \?\? 0\}/);
-  assert.match(fastPressSource, /android_disableSound=\{props\.android_disableSound \?\? true\}/);
+  assert.match(fastPressSource, /android_disableSound=\{props\.android_disableSound \?\? false\}/);
+  assert.match(fastPressSource, /android_ripple=\{resolvedAndroidRipple\}/);
   assert.match(fastPressSource, /handledOnPressInRef\.current = true;\s*if \(onPress !== onPressIn\) \{\s*runPressAction\(onPress, event\);\s*\}/);
   assert.match(fastPressSource, /const handleStartShouldSetResponder = useCallback/);
   assert.match(fastPressSource, /return Boolean\(onStartShouldSetResponder\?\.\(event\)\)/);
@@ -471,11 +473,9 @@ test('action destination modules warm without boot-time route prefetch', () => {
   const tabsSource = readSource('app/(tabs)/_layout.tsx');
   const rootSource = readSource('app/_layout.tsx');
   const orderTicketRouteSource = readSource('app/trade/order-ticket.tsx');
-  const orderTicketLaunchHostSource = readSource('src/features/trade/OrderTicketLaunchHost.tsx');
   const orderTicketLaunchShellSource = readSource('src/features/trade/OrderTicketLaunchShell.tsx');
   const detailsRouteSource = readSource('app/quotes/details.tsx');
   const statisticsRouteSource = readSource('app/quotes/market-statistics.tsx');
-  const quoteInfoLaunchHostSource = readSource('src/features/quotes/QuoteInfoLaunchHost.tsx');
   const quoteInfoLaunchShellSource = readSource('src/features/quotes/QuoteInfoLaunchShell.tsx');
   const brokersRouteSource = readSource('app/settings/brokers.tsx');
   const brokersLaunchHostSource = readSource('src/features/settings/BrokersLaunchHost.tsx');
@@ -483,11 +483,9 @@ test('action destination modules warm without boot-time route prefetch', () => {
   const brokersLaunchControllerSource = readSource('src/features/settings/brokersLaunchController.ts');
   const brokersPreloadSource = readSource('src/features/settings/BrokersScreen/brokersScreenPreload.ts');
   const brokerDetailRouteSource = readSource('app/settings/broker-detail.tsx');
-  const brokerDetailLaunchHostSource = readSource('src/features/settings/BrokerDetailLaunchHost.tsx');
   const brokerDetailLaunchShellSource = readSource('src/features/settings/BrokerDetailLaunchShell.tsx');
   const brokerDetailLaunchControllerSource = readSource('src/features/settings/brokerDetailLaunchController.ts');
   const brokerDetailPreloadSource = readSource('src/features/settings/brokerDetailScreenPreload.ts');
-  const registerLaunchHostSource = readSource('src/features/settings/RegisterLaunchHost.tsx');
   const registerLaunchControllerSource = readSource('src/features/settings/registerLaunchController.ts');
 
   assert.match(warmupSource, /const ACTION_DEFERRED_MODULE_WARMUP_DELAY_MS = 180/);
@@ -503,30 +501,24 @@ test('action destination modules warm without boot-time route prefetch', () => {
   );
 
   assert.match(tabsSource, /import \{ warmActionRoutes \} from '..\/..\/src\/utils\/actionRouteWarmup'/);
-  assert.match(tabsSource, /useEffect\(\(\) => warmActionRoutes\(\), \[\]\)/);
+  assert.match(tabsSource, /useEffect\(\(\) => \(Platform\.OS === 'android' \? undefined : warmActionRoutes\(\)\), \[\]\)/);
   assert.doesNotMatch(tabsSource, /useRouter|warmActionRoutes\(router\)|router\.prefetch/);
-  assert.match(tabsSource, /import \{ OrderTicketLaunchHost \} from/);
-  assert.doesNotMatch(tabsSource, /QuoteInfoLaunchHost/);
-  assert.doesNotMatch(tabsSource, /SidebarDestinationHost|BrokersLaunchHost|BrokerDetailLaunchHost|RegisterLaunchHost/);
-  assert.match(tabsSource, /<OrderTicketLaunchHost \/>[\s\S]*<GlobalActionSheetHost \/>/);
+  // Dead/bypassed launch hosts were deleted in favor of native Stack transitions.
+  assert.doesNotMatch(tabsSource, /OrderTicketLaunchHost|QuoteInfoLaunchHost|SidebarDestinationHost|BrokersLaunchHost|BrokerDetailLaunchHost|RegisterLaunchHost/);
+  assert.match(tabsSource, /<ChartTradeFeedbackPortalHost \/>[\s\S]*<GlobalActionSheetHost \/>/);
   assert.match(rootSource, /import \{ SidebarDestinationHost \} from/);
   assert.match(rootSource, /import \{ BrokersLaunchHost \} from/);
-  assert.match(rootSource, /import \{ BrokerDetailLaunchHost \} from/);
-  assert.match(rootSource, /import \{ RegisterLaunchHost \} from/);
-  assert.match(rootSource, /import \{ QuoteInfoLaunchHost \} from/);
-  assert.match(rootSource, /<\/Stack>[\s\S]*<SidebarDestinationHost \/>[\s\S]*<AboutDetailDestinationHost \/>[\s\S]*<BrokersLaunchHost \/>[\s\S]*<QuoteInfoLaunchHost \/>[\s\S]*<HistoryFilterHost \/>[\s\S]*<TradePositionActionHost \/>[\s\S]*<ChartSettingsHost \/>[\s\S]*<ChartConfigDestinationHost \/>[\s\S]*<SidebarDrawer \/>/);
+  assert.doesNotMatch(rootSource, /BrokerDetailLaunchHost|RegisterLaunchHost|QuoteInfoLaunchHost|OrderTicketStackLaunchCover/);
+  assert.match(rootSource, /<\/Stack>[\s\S]*<SidebarDestinationHost \/>[\s\S]*<AboutDetailDestinationHost \/>[\s\S]*<BrokersLaunchHost \/>[\s\S]*<QuotesAddSymbolHost \/>[\s\S]*<HistoryFilterHost \/>[\s\S]*<TradePositionActionHost \/>[\s\S]*<ChartActionLaunchHost \/>[\s\S]*<ChartSettingsHost \/>[\s\S]*<ChartConfigDestinationHost \/>[\s\S]*<SidebarDrawer \/>/);
   assert.match(tabsSource, /lazy: false/);
   assert.doesNotMatch(tabsSource, /lazy: true/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{\{ headerShown: false, animation: 'none' \}\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(orderTicketRouteSource, /cacheKey=\{ORDER_TICKET_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(orderTicketRouteSource, /fallback=\{\([\s\S]*<OrderTicketLaunchShell/);
   assert.doesNotMatch(orderTicketRouteSource, /SettingsRouteLaunchPreview/);
   assert.doesNotMatch(orderTicketRouteSource, /mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
-  assert.match(orderTicketLaunchHostSource, /executeOnUIRuntimeSync/);
-  assert.match(orderTicketLaunchHostSource, /registerVisualApplier\([\s\S]*writeOrderTicketLaunchVisibilityNow/);
-  assert.match(orderTicketLaunchHostSource, /<OrderTicketLaunchShell[\s\S]*symbol=\{snapshot\.symbol\}/);
   assert.match(orderTicketLaunchShellSource, /testID="order-ticket-launch-shell"/);
   assert.match(detailsRouteSource, /cacheKey=\{SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(detailsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="(?:properties|details)"/);
@@ -534,15 +526,6 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.match(statisticsRouteSource, /cacheKey=\{MARKET_STATISTICS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(statisticsRouteSource, /fallback=\{\([\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="market-statistics"/);
   assert.doesNotMatch(statisticsRouteSource, /SettingsRouteLaunchPreview|mountDelayMs|ROUTE_MOUNT_DELAY_MS/);
-  assert.match(quoteInfoLaunchHostSource, /executeOnUIRuntimeSync/);
-  assert.match(quoteInfoLaunchHostSource, /destination === 'properties'[\s\S]*destination === 'market-statistics'/);
-  assert.match(quoteInfoLaunchHostSource, /registerVisualApplier\([\s\S]*writeQuoteInfoLaunchDestinationNow/);
-  assert.match(quoteInfoLaunchHostSource, /testID="quote-info-launch-animated-host"/);
-  assert.doesNotMatch(quoteInfoLaunchHostSource, /testID="quote-info-launch-react-host"/);
-  assert.equal((quoteInfoLaunchHostSource.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
-  assert.equal((quoteInfoLaunchHostSource.match(/destination="properties"/g) ?? []).length, 1);
-  assert.equal((quoteInfoLaunchHostSource.match(/destination="market-statistics"/g) ?? []).length, 1);
-  assert.equal((quoteInfoLaunchHostSource.match(/destination="details"/g) ?? []).length, 1);
   assert.match(brokersRouteSource, /cacheKey=\{BROKERS_ROUTE_MODULE_CACHE_KEY\}/);
   assert.match(brokersRouteSource, /load=\{loadBrokersScreenRoute\}/);
   assert.match(brokersRouteSource, /mountDelayMs=\{0\}/);
@@ -551,8 +534,8 @@ test('action destination modules warm without boot-time route prefetch', () => {
   assert.match(brokersRouteSource, /showSidebarDestination\('accounts', 'route-sync'\);[\s\S]*if \(brokersLaunchController\.isVisible\(\)\) \{\s*hideBrokersLaunch\(\);\s*\}[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/quotes'\)/);
   assert.equal(
     (brokersRouteSource.match(/if \(brokersLaunchController\.isVisible\(\)\) \{\s*hideBrokersLaunch\(\);\s*\}/g) ?? []).length,
-    1,
-    'the Brokers back action avoids redundant hidden-layer writes',
+    2,
+    'the Brokers back action guards both native stack pop and hosted-accounts branches against redundant hidden-layer writes',
   );
 
   assert.doesNotMatch(brokersRouteSource, /import \{ BrokersScreen \}/);
@@ -611,63 +594,10 @@ test('action destination modules warm without boot-time route prefetch', () => {
   );
 
   assert.match(brokersLaunchControllerSource, /export function scheduleBrokersLaunchCoverRemoval\(revision: number\)[\s\S]*brokersLaunchController\.hide\(revision\)[\s\S]*scheduleAfterVisualFrames\(hideIfCurrent\)/);
-  assert.match(brokerDetailRouteSource, /cacheKey=\{BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY\}/);
-  assert.match(brokerDetailRouteSource, /load=\{loadBrokerDetailScreenRoute\}/);
-  assert.match(brokerDetailRouteSource, /mountDelayMs=\{0\}/);
-  assert.match(brokerDetailRouteSource, /fallback=\{brokerDetailLaunchController\.isVisible\(\)[\s\S]*\? null[\s\S]*: \([\s\S]*<BrokerDetailLaunchShell[\s\S]*selection=\{selection\}/);
-  assert.doesNotMatch(brokerDetailRouteSource, /preloadRegisterScreen/);
-  assert.match(brokerDetailRouteSource, /const handleBack = useCallback\(\(\) => \{[\s\S]*showBrokersReturnLaunch\(\);[\s\S]*if \(brokerDetailLaunchController\.isVisible\(\)\) \{\s*hideBrokerDetailLaunch\(\);\s*\}[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/settings\/brokers'\)/);
-  assert.match(brokerDetailRouteSource, /const handleOpenDemo = useCallback\(\(\) => \{[\s\S]*const registerRevision = showRegisterLaunch\(selection\);[\s\S]*scheduleRegisterLaunchNavigation\(registerRevision,[\s\S]*pathname: '\/register-entry',[\s\S]*origin: 'broker-detail',[\s\S]*registerLaunchRevision: String\(registerRevision\)/);
-  const brokerDetailRouteDemoStart = brokerDetailRouteSource.indexOf('const handleOpenDemo =');
-  const brokerDetailRouteDemoEnd = brokerDetailRouteSource.indexOf('\n\n  return (', brokerDetailRouteDemoStart);
-  const brokerDetailRouteDemoSource = brokerDetailRouteSource.slice(brokerDetailRouteDemoStart, brokerDetailRouteDemoEnd);
-  assertRegisterLaunchBeforeRegisterPush(brokerDetailRouteDemoSource, 'Broker Detail route fallback Demo');
-  assert.doesNotMatch(
-    brokerDetailRouteDemoSource,
-    /hideBrokerDetailLaunch/,
-  );
-
-  assert.match(brokerDetailRouteSource, /onOpenDemo=\{handleOpenDemo\}/);
-  assert.doesNotMatch(brokerDetailRouteSource, /import \{ BrokerDetailScreen \}/);
+  assert.match(brokerDetailRouteSource, /<AuthEntryScreen form="login" \/>/);
+  assert.doesNotMatch(brokerDetailRouteSource, /LegacyBrokerDetailRoute|import \{ BrokerDetailScreen \}/);
   assert.match(brokerDetailPreloadSource, /BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY = 'settings\/broker-detail'/);
   assert.match(warmupSource, /\{ cacheKey: BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY, load: loadBrokerDetailScreenRoute \}/);
-  assert.match(brokerDetailLaunchHostSource, /writeBrokerDetailLaunchVisibilityNow\(layer: View \| null, visible: boolean\)[\s\S]*layer\?\.setNativeProps/);
-  assert.match(brokerDetailLaunchHostSource, /registerVisualApplier\([\s\S]*writeBrokerDetailLaunchVisibilityNow\(hostLayerRef\.current, visible\)/);
-  assert.match(brokerDetailLaunchHostSource, /import \{ usePathname, useRouter \} from 'expo-router'/);
-  assert.match(brokerDetailLaunchHostSource, /const finishCommittedBack = useCallback\(\(revision: number\) => \{[\s\S]*current\.revision !== revision[\s\S]*showBrokersReturnLaunch\(\);[\s\S]*brokerDetailLaunchController\.hide\(revision\);[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(router, '\/settings\/brokers'\)/);
-  assert.match(brokerDetailLaunchHostSource, /if \(pathname !== '\/settings\/broker-detail'\) return;[\s\S]*const pendingRevision = pendingBackRevisionRef\.current;[\s\S]*if \(pendingRevision === null\) return;[\s\S]*finishCommittedBack\(pendingRevision\)/);
-  assert.match(brokerDetailLaunchHostSource, /const closeLaunch = useCallback\(\(\) => \{[\s\S]*if \(!navigationStarted\) \{[\s\S]*showBrokersReturnLaunch\(\);[\s\S]*brokerDetailLaunchController\.hide\(current\.revision\);[\s\S]*return;[\s\S]*if \(pathnameRef\.current !== '\/settings\/broker-detail'\) \{[\s\S]*pendingBackRevisionRef\.current = current\.revision;[\s\S]*return;[\s\S]*finishCommittedBack\(current\.revision\)/);
-  assert.doesNotMatch(brokerDetailLaunchHostSource, /router\.canGoBack\(\)|popRouteWhenReady/);
-  assert.match(brokerDetailLaunchHostSource, /testID="broker-detail-launch-animated-host"/);
-  assert.match(brokerDetailLaunchHostSource, /const selection = useSyncExternalStore\([\s\S]*brokerDetailLaunchController\.subscribe/);
-  assert.match(brokerDetailLaunchHostSource, /const renderVisible = useSyncExternalStore\([\s\S]*brokerDetailLaunchController\.subscribe,[\s\S]*brokerDetailLaunchController\.isVisible/);
-  assert.doesNotMatch(brokerDetailLaunchHostSource, /const renderVisible = brokerDetailLaunchController\.isVisible\(\)/);
-  assert.match(brokerDetailLaunchHostSource, /<View[\s\S]*ref=\{hostLayerRef\}[\s\S]*pointerEvents=\{renderVisible \? 'auto' : 'none'\}[\s\S]*collapsable=\{false\}[\s\S]*<BrokerDetailLaunchShell/);
-  assert.equal((brokerDetailLaunchHostSource.match(/<BrokerDetailLaunchShell/g) ?? []).length, 1);
-  assert.doesNotMatch(brokerDetailLaunchHostSource, /react-native-reanimated|<Animated\.View|broker-detail-launch-react-host/);
-  assert.match(brokerDetailLaunchHostSource, /selection=\{selection\}/);
-  assert.doesNotMatch(brokerDetailLaunchHostSource, /preloadRegisterScreen/);
-  const rapidDemoStart = brokerDetailLaunchHostSource.indexOf('const openDemoAccount =');
-  const rapidDemoEnd = brokerDetailLaunchHostSource.indexOf('  useEffect(', rapidDemoStart);
-  const rapidDemoSource = brokerDetailLaunchHostSource.slice(rapidDemoStart, rapidDemoEnd);
-  assert.notEqual(rapidDemoStart, -1);
-  assert.notEqual(rapidDemoEnd, -1);
-  assert.match(rapidDemoSource, /if \(!current\.visible \|\| registerLaunchController\.isVisible\(\)\) return/);
-  assert.match(rapidDemoSource, /const registerRevision = showRegisterLaunch\(current\.selection\)/);
-  assert.match(rapidDemoSource, /if \(!current\.navigationStarted\) \{[\s\S]*brokerDetailLaunchController\.startNavigation\(current\.revision\)[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*pathname: '\/settings\/broker-detail',[\s\S]*params: current\.selection,[\s\S]*scheduleRegisterLaunchNavigation\(registerRevision,[\s\S]*pathname: '\/register-entry'[\s\S]*\}\);\s*return;/);
-  assert.match(rapidDemoSource, /scheduleRegisterLaunchNavigation\(registerRevision, \(\) => \{[\s\S]*pathname: '\/register-entry',[\s\S]*origin: 'broker-detail',[\s\S]*registerLaunchRevision: String\(registerRevision\)/);
-  assertRegisterLaunchBeforeRegisterPush(rapidDemoSource, 'root Broker Detail launch Demo');
-  assert.doesNotMatch(rapidDemoSource, /brokerDetailLaunchController\.hide|hideBrokerDetailLaunch/);
-  assert.ok(
-    rapidDemoSource.indexOf("pathname: '/settings/broker-detail'")
-      < rapidDemoSource.indexOf("pathname: '/register-entry'"),
-    'a rapid Demo tap must preserve Broker Detail underneath Register Entry',
-  );
-
-  // Contract v3: the demo entry exists only when the broker allows demo sign-up.
-  assert.equal((brokerDetailLaunchHostSource.match(/onOpenDemo=\{signUpGate\.demo \? openDemoAccount : undefined\}/g) ?? []).length, 1);
-  assert.match(brokerDetailLaunchHostSource, /useBrokerSignUpGate\(renderVisible \? selection\.brokerServerUrl : null\)/);
-  assert.match(brokerDetailLaunchHostSource, /showDemoSignUp=\{signUpGate\.demo\}[\s\S]*showRealSignUp=\{signUpGate\.real\}/);
   assert.match(brokerDetailLaunchShellSource, /if \(!showDemo && !showReal\) return null/);
   assert.match(brokerDetailLaunchShellSource, /testID="broker-detail-launch-shell"/);
   assert.match(brokerDetailLaunchShellSource, /selection\.brokerName[\s\S]*selection\.brokerServer/);
@@ -696,20 +626,6 @@ test('action destination modules warm without boot-time route prefetch', () => {
   );
 
   assert.match(brokerDetailLaunchControllerSource, /export function scheduleBrokerDetailLaunchCoverRemoval\(revision: number\)[\s\S]*brokerDetailLaunchController\.hide\(revision\)[\s\S]*scheduleAfterVisualFrames\(hideIfCurrent\)/);
-  assert.doesNotMatch(registerLaunchHostSource, /react-native-reanimated|Animated\.View|animatedProps|useAnimatedStyle/);
-  assert.match(registerLaunchHostSource, /function writeRegisterLaunchVisibilityNow\(layer: View \| null, visible: boolean\)[\s\S]*layer\?\.setNativeProps\(\{[\s\S]*pointerEvents: visible \? 'auto' : 'none'[\s\S]*REGISTER_LAUNCH_VISIBLE_STYLE : REGISTER_LAUNCH_HIDDEN_STYLE/);
-  assert.match(registerLaunchHostSource, /const hostLayerRef = useRef<View>\(null\)/);
-  assert.match(registerLaunchHostSource, /registerLaunchController\.registerVisualApplier\(\(visible\) => \{[\s\S]*writeRegisterLaunchVisibilityNow\(hostLayerRef\.current, visible\)/);
-  assert.match(registerLaunchHostSource, /const renderVisible = useSyncExternalStore\([\s\S]*registerLaunchController\.subscribe,[\s\S]*registerLaunchController\.isVisible,[\s\S]*registerLaunchController\.isVisible/);
-  assert.match(registerLaunchHostSource, /requestRegisterLaunchBack\(current\.revision\)/);
-  assert.match(registerLaunchHostSource, /import \{ usePathname, useRouter \} from 'expo-router'/);
-  assert.match(registerLaunchHostSource, /const pendingBackRevisionRef = useRef<number \| null>\(null\)/);
-  assert.match(registerLaunchHostSource, /if \(!isRegisterFlowRoute\(pathname\)\) return;[\s\S]*pendingBackRevisionRef\.current[\s\S]*popCommittedRegisterRoute\(pendingRevision, current\.selection\)/);
-  assert.match(registerLaunchHostSource, /backResult === 'wait' \|\| backResult === 'handled'[\s\S]*isRegisterFlowRoute\(pathnameRef\.current\)[\s\S]*popCommittedRegisterRoute\(current\.revision, current\.selection\)[\s\S]*pendingBackRevisionRef\.current = current\.revision/);
-  assert.match(registerLaunchHostSource, /const popCommittedRegisterRoute = useCallback[\s\S]*showBrokerDetailReturnLaunch\(selection\);[\s\S]*registerLaunchController\.hide\(revision\);[\s\S]*scheduleBackNavigationAfterVisualFrame[\s\S]*pathname: '\/settings\/broker-detail',[\s\S]*params: selection/);
-  assert.match(registerLaunchHostSource, /testID="register-launch-host"[\s\S]*testID="register-launch-animated-host"[\s\S]*<RegisterHandoffPreview/);
-  assert.equal((registerLaunchHostSource.match(/<RegisterHandoffPreview/g) ?? []).length, 1);
-  assert.match(registerLaunchHostSource, /<View[\s\S]*ref=\{hostLayerRef\}[\s\S]*pointerEvents=\{renderVisible \? 'auto' : 'none'\}/);
   assert.match(registerLaunchControllerSource, /REGISTER_LAUNCH_CONTROLLER_VERSION = 2/);
   assert.match(registerLaunchControllerSource, /REGISTER_LAUNCH_FALLBACK_MS = 5_000/);
   assert.match(registerLaunchControllerSource, /markRouteMounted: \(revision\)[\s\S]*return snapshot\.backRequested \? 'back-requested' : 'mounted'/);
@@ -735,10 +651,6 @@ test('action destination modules warm without boot-time route prefetch', () => {
 
   assert.match(registerLaunchControllerSource, /export function scheduleRegisterLaunchNavigation[\s\S]*scheduleAfterVisualFrames\(runIfCurrent\)/);
   assert.match(registerLaunchControllerSource, /export function scheduleRegisterLaunchCoverRemoval[\s\S]*registerLaunchController\.hide\(revision\)[\s\S]*scheduleAfterVisualFrames\(hideIfCurrent\)/);
-  assert.match(quoteInfoLaunchHostSource, /hostAnimatedStyle = useAnimatedStyle\([\s\S]*elevation: visible \? 48 : 0/);
-  assert.match(quoteInfoLaunchHostSource, /hostRoot: \{[\s\S]*elevation: 47,[\s\S]*zIndex: 47/);
-  assert.match(quoteInfoLaunchHostSource, /if \(navigationStarted\) \{[\s\S]*scheduleBackNavigationAfterVisualFrame\(popRouteWhenReady\)/);
-  assert.match(quoteInfoLaunchHostSource, /hostVisible: \{[\s\S]*elevation: 49,[\s\S]*zIndex: 49/);
   assert.match(quoteInfoLaunchShellSource, /testID=\{'quote-info-launch-shell-' \+ destination\}/);
   assert.match(quoteInfoLaunchShellSource, /onPress=\{onBack\}[\s\S]*latencyLabel=\{backLatencyLabel\}[\s\S]*latencyBudgetMs=\{50\}[\s\S]*unstable_pressDelay=\{0\}/);
   assert.match(quoteInfoLaunchShellSource, /onPress=\{onBack\}[\s\S]{0,240}activateOnPressIn/);
@@ -748,10 +660,6 @@ test('action destination modules warm without boot-time route prefetch', () => {
   // first paint after an option tap shows real bid/ask instead of placeholders.
   assert.match(quoteInfoLaunchShellSource, /useLiveQuoteSnapshot\(normalizedSymbol, active\)/);
   assert.match(quoteInfoLaunchShellSource, /buildLaunchQuoteReadout/);
-  assert.match(quoteInfoLaunchHostSource, /const propertiesActive = snapshot\.visible && snapshot\.destination === 'properties'/);
-  assert.match(quoteInfoLaunchHostSource, /const statisticsActive = snapshot\.visible && snapshot\.destination === 'market-statistics'/);
-  assert.match(quoteInfoLaunchHostSource, /active=\{propertiesActive\}/);
-  assert.match(quoteInfoLaunchHostSource, /active=\{statisticsActive\}/);
 
   // Light shell only — same weight class as New Order, not full screen mockups.
   assert.doesNotMatch(quoteInfoLaunchShellSource, /PropertiesLaunchViewport|makeSymbolDetailsStyles|glassHero/);
@@ -761,7 +669,6 @@ test('action destination modules warm without boot-time route prefetch', () => {
     /useMarketData|useInstrumentMeta|useLatestDailyCandle|useQuery/,
   );
 
-  // New-Order model: UI-thread shell first, one paint frame, then route push.
   const quoteInfoLaunchControllerSource = readSource('src/features/quotes/quoteInfoLaunchController.ts');
   assert.match(
     quoteInfoLaunchControllerSource,
@@ -777,12 +684,6 @@ test('action destination modules warm without boot-time route prefetch', () => {
     quoteInfoLaunchControllerSource,
     /export function scheduleQuoteInfoBackCoverRemoval[\s\S]*scheduleAfterVisualFrames\(hideIfCurrent\)/,
   );
-
-  const quoteInfoLaunchHostSourceForBody = readSource('src/features/quotes/QuoteInfoLaunchHost.tsx');
-
-  // Host must only keep lightweight shells — never mount full interactive bodies.
-  assert.doesNotMatch(quoteInfoLaunchHostSourceForBody, /SymbolDetailsInteractiveContent|MarketStatisticsInteractiveContent|PropertiesBody|StatisticsBody/);
-  assert.equal((quoteInfoLaunchHostSourceForBody.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
 });
 
 test('global action sheet actions avoid selecting rows while scrolling', () => {
@@ -924,7 +825,7 @@ test('chart properties color picker keeps readouts live and commits chart colors
   assert.match(chartPropertiesSource, /<\/ScrollView>\s*<ChartPropertiesTimeframePickerHost[\s\S]*active=\{isScreenFocused\}/);
   assert.match(source, /const quoteActive = \(hosted \|\| navigationFocused\) && !colorEditorOpen/);
   assert.match(source, /const previewActive = previewContentReady && isScreenFocused && !colorEditorOpen/);
-  assert.match(source, /\{previewContentReady \? \([\s\S]*<LiveChartPreview[\s\S]*chart-live-preview-placeholder/);
+  assert.match(source, /\{previewContentReady && isScreenFocused \? \([\s\S]*<LiveChartPreview[\s\S]*chart-live-preview-placeholder/);
   assert.match(source, /import \{ useLiveSymbolQuote \} from '\.\.\/\.\.\/query\/websocket'/);
   assert.match(source, /import \{ calculateQuoteSpreadPoints \} from '\.\.\/\.\.\/utils\/quoteSpread'/);
   assert.doesNotMatch(source, /useMarketData/);
@@ -1082,7 +983,6 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   const backBarSource = readSource('src/features/settings/SettingsBackBar.tsx');
   const settingsSource = readSource('src/features/settings/SettingsScreen/SettingsScreen.tsx');
   const registerEntrySource = readSource('app/register-entry.tsx');
-  const registerPreviewSource = readSource('src/features/settings/RegisterHandoffPreview.tsx');
   const registerHandoffSource = readSource('src/features/settings/registerHandoffState.ts');
   const registerPreloadSource = readSource('src/features/settings/registerScreenPreload.ts');
   const registerSource = readSource('app/register.tsx');
@@ -1098,9 +998,8 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
 
   assert.match(rowSource, /<FastPressable[\s\S]*latencyLabel=\{`settings\.row\.\$\{title\}`\}[\s\S]*onPress=\{onPress\}/);
   assert.match(rowSource, /activateOnPressIn\?: boolean/);
-  assert.match(rowSource, /activateOnTouchStart\?: boolean/);
+  assert.doesNotMatch(rowSource, /activateOnTouchStart/);
   assert.match(rowSource, /activateOnPressIn=\{activateOnPressIn\}/);
-  assert.match(rowSource, /activateOnTouchStart=\{activateOnTouchStart\}/);
   assert.match(rowSource, /const SETTINGS_ROW_PRESS_RETENTION_OFFSET = \{ top: 8, bottom: 8, left: 18, right: 18 \} as const/);
   assert.match(rowSource, /pressRetentionOffset=\{SETTINGS_ROW_PRESS_RETENTION_OFFSET\}/);
   assert.match(rowSource, /unstable_pressDelay=\{(?:0|Platform\.OS === 'ios' \? 95 : 0)\}/);
@@ -1153,7 +1052,7 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(settingsSource, /const prepareReadySettingsRoute = useCallback\(\(routePath: SettingsReadyRoute\) => \{[\s\S]*warmSettingsRouteModules\(\);[\s\S]*\}, \[scheduleRegisterScreenWarmupAfterTouch\]\)/);
   assert.match(settingsSource, /if \(!isScreenFocused\) \{[\s\S]*return;[\s\S]*\}[\s\S]*routeLockRef\.current = false;[\s\S]*clearTimeout\(routeUnlockTimerRef\.current\)/);
   assert.match(settingsSource, /const isRegisterRoute = routePath === '\/register-entry' \|\| routePath === '\/register'/);
-  assert.match(settingsSource, /const hostedDestination = SETTINGS_HOSTED_ROUTE_DESTINATIONS\[routePath\];[\s\S]*showSidebarDestination\(hostedDestination, 'settings'\)[\s\S]*routeLockRef\.current = false;[\s\S]*return;/);
+  assert.match(settingsSource, /const isNativeMobileStack = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';[\s\S]*const hostedDestination = isNativeMobileStack[\s\S]*SETTINGS_HOSTED_ROUTE_DESTINATIONS\[routePath\];[\s\S]*showSidebarDestination\(hostedDestination, 'settings'\)[\s\S]*routeLockRef\.current = false;[\s\S]*return;/);
   assert.match(settingsSource, /prepareReadySettingsRoute\(routePath\);[\s\S]*router\.push\(routePath as any\);[\s\S]*if \(isRegisterRoute\) \{[\s\S]*warmRegisterScreen\(\);[\s\S]*\}[\s\S]*unlockSettingsRoute\(\);/);
   assert.match(settingsSource, /onPress=\{\(\) => openReadySettingsRoute\('\/register-entry'\)\}[\s\S]*onPressIn=\{\(\) => prepareReadySettingsRoute\('\/register-entry'\)\}[\s\S]*unstable_pressDelay=\{0\}[\s\S]*latencyLabel="settings\.register\.open"[\s\S]*latencyBudgetMs=\{SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS\}/);
   assert.doesNotMatch(settingsSource, /onTouchStart=\{\(\) => showRouteLaunchPreview\('\/(?:settings\/accounts|register-entry|settings\/economic-calendar|settings\/interface|settings\/journal|settings\/help)'\)\}/);
@@ -1163,47 +1062,8 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.doesNotMatch(settingsSource, /if \(routePath === '\/register'\)[\s\S]*return;/);
   assert.doesNotMatch(settingsSource, /pushRegisterRoute|requestAnimationFrame\(pushRegisterRoute\)|setTimeout\(pushRegisterRoute|router\.push\('\/register-entry'/);
   assert.doesNotMatch(settingsSource, /registerRouteOpening|registerOpeningOverlay|registerOpeningTitle|SettingsRegisterPreviewInput/);
-  assert.match(registerEntrySource, /const REGISTER_ENTRY_FORM_IMPORT_DELAY_MS = 0/);
-  assert.match(registerEntrySource, /const REGISTER_ENTRY_PREVIEW_READY_HIDE_DELAY_MS = 0/);
-  assert.match(registerEntrySource, /const REGISTER_ENTRY_PREVIEW_FALLBACK_HIDE_DELAY_MS = 3200/);
-  assert.match(registerEntrySource, /subscribeRegisterScreenReady\(\(readyRevision\) => \{[\s\S]*rootLaunchRevision !== null && readyRevision !== rootLaunchRevision[\s\S]*rootLaunchRevision === null && readyRevision !== undefined[\s\S]*return;/);
-  assert.match(registerEntrySource, /getPreloadedRegisterScreen/);
-  assert.match(registerEntrySource, /preloadRegisterScreen/);
-  assert.match(registerEntrySource, /brokerDetailLaunchController,[\s\S]*hideBrokerDetailLaunch,[\s\S]*showBrokerDetailReturnLaunch,[\s\S]*from '\.\.\/src\/features\/settings\/brokerDetailLaunchController'/);
-  assert.match(registerEntrySource, /const rootLaunchRevision = returnsToBrokerDetail[\s\S]*registerLaunchSnapshot\.visible[\s\S]*registerLaunchSnapshot\.revision === parsedRegisterLaunchRevision/);
-  assert.match(registerEntrySource, /React\.useLayoutEffect\(\(\) => \{[\s\S]*const mountResult = markRegisterLaunchRouteMounted\(rootLaunchRevision\);[\s\S]*mountResult === 'back-requested'[\s\S]*finishRootLaunchBack\(rootLaunchRevision\)[\s\S]*hideBrokerDetailLaunch\(\)/);
-  assert.equal((registerEntrySource.match(/scheduleRegisterLaunchCoverRemoval\(rootLaunchRevision\)/g) ?? []).length, 2);
-  assert.match(registerEntrySource, /React\.useState<RegisterScreenComponent \| null>\(null\)/);
-  assert.match(registerEntrySource, /const preloadedScreen = getPreloadedRegisterScreen\(\)/);
-  assert.match(registerEntrySource, /const scheduleRegisterScreenMount = React\.useCallback\(\(\s*screenComponent: RegisterScreenComponent,\s*options\?: \{ immediate\?: boolean \},/);
-  assert.match(registerEntrySource, /if \(options\?\.immediate\) \{\s*mountScreen\(\);/);
-  assert.match(registerEntrySource, /requestAnimationFrame\(scheduleMountTimer\)/);
-  assert.match(registerEntrySource, /scheduleRegisterScreenMount\(preloadedScreen, \{ immediate: true \}\)/);
-  assert.match(registerEntrySource, /scheduleRegisterScreenMount\(screenComponent, \{ immediate: true \}\)/);
-  assert.match(registerEntrySource, /\{RegisterScreen \? <RegisterScreen \/> : null\}/);
-  assert.match(registerEntrySource, /StyleSheet\.absoluteFill[\s\S]*<RegisterHandoffPreview[\s\S]*backLatencyLabel="register\.entry\.back"/);
-  assert.match(registerPreviewSource, /onPress=\{onBack\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*latencyLabel=\{backLatencyLabel\}[\s\S]*latencyBudgetMs=\{50\}/);
-  assert.match(registerPreviewSource, /export const RegisterHandoffPreview = React\.memo\(function RegisterHandoffPreview/);
-  assert.match(registerEntrySource, /safeRouterBack,[\s\S]*scheduleBackNavigationAfterVisualFrame,[\s\S]*from '\.\.\/src\/utils\/navigation'/);
-  assert.match(registerEntrySource, /const finishRootLaunchBack = React\.useCallback[\s\S]*showBrokerDetailReturnLaunch\(snapshot\.selection\);[\s\S]*hideRegisterLaunch\(revision\);[\s\S]*scheduleBackNavigationAfterVisualFrame[\s\S]*pathname: '\/settings\/broker-detail',[\s\S]*params: snapshot\.selection \?\? undefined/);
-  assert.match(registerEntrySource, /const startBackToOrigin = React\.useCallback\(\(\) => \{[\s\S]*clearHandoffTimers\(\);[\s\S]*rootLaunchRevision !== null[\s\S]*requestRegisterLaunchBack\(rootLaunchRevision\);[\s\S]*backResult === 'pop'[\s\S]*finishRootLaunchBack\(rootLaunchRevision\)/);
-  const registerEntryBackStart = registerEntrySource.indexOf('const startBackToOrigin =');
-  const registerEntryBackEnd = registerEntrySource.indexOf('const handleBack =', registerEntryBackStart);
-  const registerEntryBackSource = registerEntrySource.slice(registerEntryBackStart, registerEntryBackEnd);
-  assert.notEqual(registerEntryBackStart, -1);
-  assert.notEqual(registerEntryBackEnd, -1);
-  assert.match(registerEntryBackSource, /backResult === 'pop' \|\| backResult === 'wait' \|\| backResult === 'handled'[\s\S]*finishRootLaunchBack\(rootLaunchRevision\);[\s\S]*if \(backResult === 'cancel'\) \{[\s\S]*hideRegisterLaunch\(rootLaunchRevision\);[\s\S]*\}[\s\S]*if \(returnsToBrokerDetail\)/);
-  assert.doesNotMatch(registerEntryBackSource, /backResult === 'stale'[\s\S]*return/);
-  assert.match(registerEntryBackSource, /const selection = brokerDetailLaunchController\.getSnapshot\(\)\.selection;[\s\S]*showBrokerDetailReturnLaunch\(selection\);[\s\S]*pathname: '\/settings\/broker-detail',[\s\S]*params: selection/);
-  assert.match(registerEntrySource, /BackHandler\.addEventListener\('hardwareBackPress',[\s\S]*startBackToOrigin\(\);[\s\S]*return true/);
-  assert.doesNotMatch(registerEntrySource, /scheduleRegisterEntryBackAfterVisualFrame|requestAnimationFrame\(runAfterFrame\)/);
-  assert.doesNotMatch(registerEntrySource, /router\.dismissTo\(REGISTER_BACK_FALLBACK_HREF\)/);
-  assert.doesNotMatch(registerEntrySource, /router\.replace\('\/register'\)|router\.push\('\/register'\)/);
-  assert.doesNotMatch(registerEntrySource, /fontSize: 34|width: 68|minHeight: 84|useOrrnnDemoStatus|useOrrnnDemoGroups|useBrokerServers|ActionSheet|TextInput|useDeferredActiveFlag/);
-  assert.match(registerPreviewSource, /<Text style=\{styles\.headerTitle\} numberOfLines=\{1\}>Demo Account<\/Text>[\s\S]*<PasswordPreview[\s\S]*label=\{t\('Master password'\)\}/);
-  assert.doesNotMatch(registerPreviewSource, /heroSection|stats-chart-outline|Open Demo Account/);
-  assert.doesNotMatch(registerPreviewSource, /label=\{t\('Group'\)\}/);
-  assert.doesNotMatch(registerPreviewSource, /fontSize: 34|width: 68|minHeight: 84|useOrrnnDemoStatus|useOrrnnDemoGroups|useBrokerServers|ActionSheet|TextInput|useDeferredActiveFlag/);
+  assert.match(registerEntrySource, /<AuthEntryScreen form="demo" \/>/);
+  assert.doesNotMatch(registerEntrySource, /LegacyRegisterEntryScreen|RegisterHandoffPreview/);
   assert.match(registerHandoffSource, /type RegisterScreenReadyListener = \(launchRevision\?: number\) => void/);
   assert.match(registerHandoffSource, /const registerScreenReadyListeners = new Set<RegisterScreenReadyListener>\(\)/);
   assert.match(registerHandoffSource, /export function subscribeRegisterScreenReady/);
@@ -1289,7 +1149,7 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(brokersSource, /paddingLeft: 16/);
   assert.match(brokersSource, /gap: 8/);
   assert.match(brokersSource, /latencyLabel="brokers\.back"/);
-  assert.match(brokersSource, /const handleBack = useCallback\(\(\) => \{[\s\S]*showSidebarDestination\('accounts', 'route-sync'\);[\s\S]*if \(brokersLaunchController\.isVisible\(\)\) \{\s*hideBrokersLaunch\(\);\s*\}[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(routerInstance, '\/\(tabs\)\/quotes'\)/);
+  assert.match(brokersSource, /const handleBack = useCallback\(\(\) => \{[\s\S]*if \(brokersLaunchController\.isVisible\(\)\) \{\s*hideBrokersLaunch\(\);\s*\}[\s\S]*showSidebarDestination\('accounts', 'route-sync'\);[\s\S]*scheduleBackNavigationAfterVisualFrame\(\(\) => \{[\s\S]*safeRouterBack\(routerInstance, '\/\(tabs\)\/quotes'\)/);
   assert.doesNotMatch(brokersSource, /latencyLabel="brokers\.qr"/);
   assert.doesNotMatch(brokersSource, /qr-code-outline/);
   assert.match(brokersSource, /const isScreenFocused = useIsFocused\(\)/);
@@ -1444,7 +1304,7 @@ test('settings navigation surfaces keep heavyweight routes responsive on first t
   assert.match(rootSource, /const registerScreenOptions = \{[\s\S]*headerShown: false,[\s\S]*animation: 'none',[\s\S]*presentation: 'containedTransparentModal',[\s\S]*gestureEnabled: false,[\s\S]*freezeOnBlur: false,[\s\S]*contentStyle: \{ backgroundColor: brokerFlowBackground \},[\s\S]*\} as const;/);
   assert.match(rootSource, /<Stack\.Screen name='register-entry' options=\{registerScreenOptions\}/);
   assert.match(rootSource, /<Stack\.Screen name='register' options=\{registerScreenOptions\}/);
-  assert.match(rootSource, /<Stack\.Screen name='settings\/brokers' options=\{brokerFlowScreenOptions\}/);
+  assert.match(rootSource, /<Stack\.Screen name='settings\/brokers' options=\{brokersScreenOptions\}/);
   assert.match(rootSource, /<Stack\.Screen name='settings\/broker-detail' options=\{brokerFlowScreenOptions\}/);
   assert.match(brokerDetailSource, /latencyLabel="brokerDetail\.back"/);
   assert.match(brokerDetailSource, /onPress=\{onBack\}[\s\S]*activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*latencyLabel="brokerDetail\.back"[\s\S]*latencyBudgetMs=\{50\}/);
@@ -1513,19 +1373,19 @@ test('close position actions use the immediate trade path', () => {
 
   assert.match(rootSource, /import \{ TradePositionActionHost \} from/);
   assert.match(rootSource, /<TradePositionActionHost \/>/);
-  assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/close-position' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/close-by' options=\{\{ headerShown: false, animation: 'none' \}\}/);
-  assert.match(rootSource, /<Stack\.Screen name='trade\/modify-position' options=\{\{ headerShown: false, animation: 'none' \}\}/);
+  assert.match(rootSource, /<Stack\.Screen name='quotes\/details' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='quotes\/market-statistics' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/order-ticket' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/close-position' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/close-by' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
+  assert.match(rootSource, /<Stack\.Screen name='trade\/modify-position' options=\{NO_HEADER_NONE_ANIM_SCREEN_OPTIONS\}/);
   assert.match(hostControllerSource, /export function showTradePositionAction/);
   assert.match(hostControllerSource, /visualApplier\?\.\(true\)/);
   assert.match(hostControllerSource, /visualApplier\?\.\(false\)/);
   assert.match(hostSource, /setNativeProps/);
-  assert.match(hostSource, /ClosePositionScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/);
+  assert.match(hostSource, /HostedModifyPositionModal[\s\S]*initialMode="close"[\s\S]*onClose=\{closeHost\}/);
   assert.match(hostSource, /CloseByScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/);
-  assert.match(hostSource, /ModifyPositionScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/);
+  assert.match(hostSource, /HostedModifyPositionModal[\s\S]*initialMode="modify"[\s\S]*onClose=\{closeHost\}/);
   assert.match(tradeScreenSource, /import \{ showTradePositionAction \} from '\.\.\/tradePositionActionHostController'/);
   assert.match(
     tradeScreenSource,
@@ -1853,9 +1713,9 @@ test('theme toggles paint drawer chrome before retained scenes and preference pe
   assert.doesNotMatch(sidebarSource, /setTimeout\(commitPendingThemeMode/);
   assert.match(sidebarSource, /onPress=\{\(\) => handleThemeModePress\('light'\)\}/);
   assert.match(sidebarSource, /onPress=\{\(\) => handleThemeModePress\('dark'\)\}/);
-  assert.match(sidebarSource, /<Pressable[\s\S]*style=\{!selectedIsDark \? ds\.themeOptActive : ds\.themeOptInactive\}[\s\S]*activateOnTouchStart[\s\S]*latencyLabel="sidebar\.themeLight"[\s\S]*unstable_pressDelay=\{0\}/);
-  assert.match(sidebarSource, /<Pressable[\s\S]*style=\{selectedIsDark \? ds\.themeOptActive : ds\.themeOptInactive\}[\s\S]*activateOnTouchStart[\s\S]*latencyLabel="sidebar\.themeDark"[\s\S]*unstable_pressDelay=\{0\}/);
-  assert.match(settingsSource, /const appliedThemeMode = useThemeMode\(\)/);
+  assert.match(sidebarSource, /<Pressable[\s\S]*style=\{!selectedIsDark \? ds\.themeOptActive : ds\.themeOptInactive\}[\s\S]*latencyLabel="sidebar\.themeLight"[\s\S]*unstable_pressDelay=\{0\}/);
+  assert.match(sidebarSource, /<Pressable[\s\S]*style=\{selectedIsDark \? ds\.themeOptActive : ds\.themeOptInactive\}[\s\S]*latencyLabel="sidebar\.themeDark"[\s\S]*unstable_pressDelay=\{0\}/);
+  assert.match(settingsSource, /const appliedThemeMode = useActiveOrDeferredThemeMode\(isScreenFocused, 300\)/);
   assert.match(settingsSource, /const \[pendingThemeMode, setPendingThemeMode\] = useState/);
   assert.match(settingsSource, /const applyThemeMode = useCallback\(\(nextMode: 'light' \| 'dark'\) => \{/);
   assert.match(settingsSource, /const toggleThemeMode = useCallback\(\(\) => \{\s*applyThemeMode\(themeMode === 'light' \? 'dark' : 'light'\);/);
@@ -1863,9 +1723,7 @@ test('theme toggles paint drawer chrome before retained scenes and preference pe
   assert.match(settingsSource, /const routePath = item\.routePath/);
   assert.match(settingsSource, /onPress=\{isThemeItem \? toggleThemeMode : routePath \|\| item\.action \? \(\) => handleSearchResultPress\(item\) : undefined\}/);
   assert.match(settingsSource, /onPressIn=\{routePath \? \(\) => prepareReadySettingsRoute\(routePath\) : undefined\}/);
-  assert.match(settingsSource, /activateOnPressIn=\{isThemeItem\}/);
-  assert.match(settingsSource, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*activateOnPressIn/);
-  assert.match(settingsSource, /<View pointerEvents="none">[\s\S]*<Switch/);
+  assert.match(settingsSource, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*<Switch[\s\S]*testID="settings-theme-toggle"/);
   assert.match(settingRowSource, /activateOnPressIn\?: boolean/);
   assert.match(settingRowSource, /activateOnPressIn=\{activateOnPressIn\}/);
 });

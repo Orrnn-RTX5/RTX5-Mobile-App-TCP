@@ -22,15 +22,101 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
  * Shared sub-components for SymbolDetailsScreen — flag pair, section card,
  * key/value row, metric pill, range bar, and momentum (sentiment) bar.
  */
-import React, { useMemo, useState } from 'react';
-import { Image, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  Image,
+  StyleSheet,
+  Text,
+  View,
+  type ImageStyle,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
+import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
+import { isOfflineNetwork, subscribeNetworkQuality } from '../../../utils/networkQuality';
 import type { MarketSentimentSnapshot } from '../../../domain/marketSentiment';
 import { ASSET_ICONS, CC, flagUrl } from './instrumentMeta';
 import { makeSymbolDetailsStyles } from './styles';
+
+function CurrencyFlagCircle({
+  cc,
+  currencyCode,
+  ringStyle,
+  imgStyle,
+  isDark,
+  textColor,
+}: {
+  cc: string;
+  currencyCode: string;
+  ringStyle: StyleProp<ViewStyle>;
+  imgStyle: StyleProp<ImageStyle>;
+  isDark: boolean;
+  textColor: string;
+}) {
+  const [loadFailed, setLoadFailed] = useState(false);
+  const isOffline = useSyncExternalStore(
+    subscribeNetworkQuality,
+    isOfflineNetwork,
+    isOfflineNetwork,
+  );
+
+  // Recover automatically if the symbol changes or network connectivity returns.
+  useEffect(() => {
+    if (!isOffline) {
+      setLoadFailed(false);
+    }
+  }, [cc, isOffline]);
+
+  const fallbackLabel = (currencyCode || cc).toUpperCase().slice(0, 3);
+  const showFallback = isOffline || loadFailed;
+
+  return (
+    <View
+      style={[
+        ringStyle,
+        showFallback && [
+          flagFallbackStyles.fallbackRing,
+          { backgroundColor: isDark ? '#27272A' : '#E2E8F0' },
+        ],
+      ]}
+    >
+      {showFallback ? (
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.7}
+          allowFontScaling={false}
+          style={[flagFallbackStyles.fallbackCode, { color: textColor }]}
+        >
+          {fallbackLabel}
+        </Text>
+      ) : (
+        <Image
+          source={{ uri: flagUrl(cc) }}
+          style={imgStyle}
+          onError={() => setLoadFailed(true)}
+        />
+      )}
+    </View>
+  );
+}
+
+const flagFallbackStyles = StyleSheet.create({
+  fallbackRing: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fallbackCode: {
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    letterSpacing: 0.2,
+    textAlign: 'center',
+  },
+});
 
 /**
  * Shows the picture next to a symbol: two overlapping round flags for a currency pair, an icon for
@@ -59,8 +145,22 @@ export function SymbolFlags({ symbol }: { symbol: string }) {
   if (baseCC && quoteCC && !assetIcon) {
     return (
       <View style={fl.wrap}>
-        <View style={fl.ring}><Image source={{ uri: flagUrl(baseCC) }} style={fl.img} /></View>
-        <View style={[fl.ring, fl.overlap]}><Image source={{ uri: flagUrl(quoteCC) }} style={fl.img} /></View>
+        <CurrencyFlagCircle
+          cc={baseCC}
+          currencyCode={base3}
+          ringStyle={fl.ring}
+          imgStyle={fl.img}
+          isDark={isDark}
+          textColor={T.textSub}
+        />
+        <CurrencyFlagCircle
+          cc={quoteCC}
+          currencyCode={quote3}
+          ringStyle={[fl.ring, fl.overlap]}
+          imgStyle={fl.img}
+          isDark={isDark}
+          textColor={T.textSub}
+        />
       </View>
     );
   }

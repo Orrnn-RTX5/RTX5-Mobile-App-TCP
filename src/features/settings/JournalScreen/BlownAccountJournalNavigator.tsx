@@ -58,10 +58,38 @@ const accountLoginsMatch = (left: string | number, right: string | number): bool
     && leftNumber === rightNumber;
 };
 
+const isAndroidPlatform = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    return rn?.Platform?.OS === 'android';
+  } catch {
+    return false;
+  }
+};
+
+const pushNativeJournalRoute = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const expoRouter = require('expo-router') as {
+      router?: { push?: (href: string) => void };
+    };
+    if (typeof expoRouter?.router?.push === 'function') {
+      expoRouter.router.push('/settings/journal');
+      return true;
+    }
+  } catch {
+    // Fallback to hosted destination if Expo Router is unavailable.
+  }
+  return false;
+};
+
 /**
- * Reveals the retained Journal when fresh equity for the active account moves
- * from a valid positive value to zero or below. Missing/stale metrics and old
- * account snapshots never establish a baseline or trigger navigation.
+ * Reveals the Journal when fresh equity for the active account moves from a
+ * valid positive value to zero or below. On Android, navigates via the native
+ * Stack (`/settings/journal`) to avoid waking `SidebarDestinationHost`. Missing/
+ * stale metrics and old account snapshots never establish a baseline or trigger
+ * navigation.
  */
 export function BlownAccountJournalNavigator() {
   const baselineRef = useRef<EquityBaseline | null>(null);
@@ -88,7 +116,13 @@ export function BlownAccountJournalNavigator() {
     const previousEquity = baselineRef.current?.equity;
     baselineRef.current = { sessionScope, equity: metrics.equity };
     if (shouldOpenJournalForEquityTransition(previousEquity, metrics.equity)) {
-      showSidebarDestination('journal', 'programmatic');
+      if (isAndroidPlatform()) {
+        if (!pushNativeJournalRoute()) {
+          showSidebarDestination('journal', 'programmatic');
+        }
+      } else {
+        showSidebarDestination('journal', 'programmatic');
+      }
     }
   }), []);
 

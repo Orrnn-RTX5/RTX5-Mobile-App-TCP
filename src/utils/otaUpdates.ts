@@ -48,8 +48,27 @@ import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
 // Import startup diagnostic logger and error serializer.
 import { logStartupDiagnostic, serializeStartupError } from './startupDiagnostics';
 
-// Wait 1.5s after launch before running the initial OTA update check so startup stays fast.
-const OTA_CHECK_DELAY_MS = 1500;
+// Wait 6s after launch before running the initial OTA update check so startup stays out of the critical path.
+const OTA_CHECK_DELAY_MS = 6000;
+
+type OtaNetworkQualityModule = {
+  isOfflineNetwork?: () => boolean;
+  isLowBandwidthNetwork?: () => boolean;
+  is2gCellularNetwork?: () => boolean;
+};
+
+let cachedOtaNetworkQuality: OtaNetworkQualityModule | null = null;
+const readOtaNetworkQuality = (): OtaNetworkQualityModule | null => {
+  if (cachedOtaNetworkQuality) return cachedOtaNetworkQuality;
+  try {
+    // Lazy require preserves isolated VM-sandbox unit tests that do not mock `./networkQuality`.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedOtaNetworkQuality = require('./networkQuality') as OtaNetworkQualityModule;
+    return cachedOtaNetworkQuality;
+  } catch {
+    return null;
+  }
+};
 
 // Retry interval (1s) when waiting for `AppState.currentState === 'active'` at launch.
 const OTA_ACTIVE_RETRY_MS = 1000;
@@ -303,19 +322,43 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         : 0;
 
   // Checks EAS for an available OTA update with bounded retries.
-  const checkForAvailableUpdate = useCallback(async (reason: 'launch' | 'foreground' | 'retry') => {
+  const checkForAvailableUpdate = useCallback(async (reason: 'launch' | 'foreground' | 'retry' | 'manual') => {
     // Skip if OTA is disabled, user dismissed the prompt, or a check/install is already running.
     if (!canCheckForUpdates || deferredRef.current || isCheckingRef.current || isInstallingRef.current) {
       return;
     }
 
+    const networkQuality = readOtaNetworkQuality();
+    const isOffline = Boolean(networkQuality?.isOfflineNetwork?.());
+    const is2g = Boolean(networkQuality?.is2gCellularNetwork?.());
+    const isLowBandwidth = Boolean(networkQuality?.isLowBandwidthNetwork?.());
+
+    // Skip automatic startup/resume manifest checks when offline or on 2G cellular
+    // (manual Settings/About update checks still proceed on demand).
+    if (reason !== 'manual' && (isOffline || is2g)) {
+      lastCheckFailedOfflineRef.current = true;
+      logStartupDiagnostic('updates.check.skipped', {
+        reason,
+        network: isOffline ? 'offline' : '2g',
+      });
+      return;
+    }
+
+    const retryLimit = isLowBandwidth ? 1 : OTA_NETWORK_RETRY_LIMIT;
+    if (isLowBandwidth) {
+      logStartupDiagnostic('updates.check.lowBandwidth', {
+        reason,
+        retryLimit,
+      });
+    }
+
     isCheckingRef.current = true;
-    logStartupDiagnostic('updates.check.started', { reason });
+    logStartupDiagnostic('updates.check.started', { reason, retryLimit });
     try {
       let lastError: unknown = null;
 
-      // Attempt `Updates.checkForUpdateAsync()` up to `OTA_NETWORK_RETRY_LIMIT` times.
-      for (let attempt = 1; attempt <= OTA_NETWORK_RETRY_LIMIT; attempt += 1) {
+      // Attempt `Updates.checkForUpdateAsync()` up to `retryLimit` times (capped to 1 on low bandwidth).
+      for (let attempt = 1; attempt <= retryLimit; attempt += 1) {
         try {
           const checkResult = await Updates.checkForUpdateAsync();
           lastCheckFailedOfflineRef.current = false;
@@ -351,7 +394,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
           lastError = error;
 
           // Wait with linear backoff before retrying if attempts remain.
-          if (attempt < OTA_NETWORK_RETRY_LIMIT && isMountedRef.current) {
+          if (attempt < retryLimit && isMountedRef.current) {
             await delayMs(OTA_NETWORK_RETRY_DELAY_MS * attempt);
           }
         }
@@ -594,7 +637,10 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
         return;
       }
       const isOnline = Boolean(state.isConnected && state.isInternetReachable !== false);
-      if (!isOnline || !lastCheckFailedOfflineRef.current) {
+      const is2gTransition =
+        (state.type === 'cellular' && (state.details as { cellularGeneration?: string } | null)?.cellularGeneration === '2g') ||
+        Boolean(readOtaNetworkQuality()?.is2gCellularNetwork?.());
+      if (!isOnline || is2gTransition || !lastCheckFailedOfflineRef.current) {
         return;
       }
 

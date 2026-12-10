@@ -255,6 +255,15 @@ import { markQuoteMarketDataUnavailable } from '../../../state/tradingState';
 
 // Hides the private parts of a socket address before it is logged.
 import { redactMarketSocketUrl } from './quoteSocketDiagnostics';
+import {
+  isLowBandwidthNetwork,
+  reportNetworkSuccess,
+  updateNetworkQualityFromNetInfo,
+} from '../../../utils/networkQuality';
+import {
+  isLoopbackBridgeUrl,
+  waitForLoopbackBridgeReady,
+} from '../../../utils/loopbackBridgeReady';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: DEBUG LOG SWITCHES
@@ -607,6 +616,14 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // that can stall the rAF/setTimeout-driven `flushUpdates` queue under load.
   private symbolListeners: Map<string, Set<SymbolTickListener>> = new Map();
 
+  // Bounded hot-path dispatch caches (max 512 entries) so steady-state ticks
+  // avoid repeated `resolveQuoteListenerKeys` / `expandQuoteTransportSymbols` /
+  // `Set` allocations on every incoming tick.
+  private static readonly MAX_EMIT_DISPATCH_CACHE_ENTRIES = 512;
+  private static readonly EMPTY_SYMBOL_TICK_LISTENERS: readonly SymbolTickListener[] = [];
+  private symbolTickListenersCache: Map<string, readonly SymbolTickListener[]> = new Map();
+  private confirmedTickSymbolCache: Set<string> = new Set();
+
   // How many times each debug event was logged (to limit log spam).
   private diagnosticLogCounts: Map<string, number> = new Map();
 
@@ -656,6 +673,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // with `stale: true` from poisoning global feed health while live symbols stream.
   private lastFreshAcceptableTickAt = 0;
 
+  // Set when entering true OS background so the next loopback `127.0.0.1:18404`
+  // wake-up waits briefly for native `EnsureMobileBridgeActive()` to rebind before dialing.
+  private needsLoopbackReadyCheckOnWake = false;
+
   // -------------------------------------------------------------------------
   // SECTION 5.2: START-UP (the constructor and its two listeners)
   // -------------------------------------------------------------------------
@@ -681,6 +702,10 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
       // The app went to the background.
       if (!this.isAppActive) {
+        // Remember that we left for true background so loopback bridge sockets wait
+        // for listener rebind before dialing on resume.
+        this.needsLoopbackReadyCheckOnWake = true;
+
         // Stop a running feed status check, it is not needed now.
         cancelActiveFeedHealthProbe();
 
@@ -1069,6 +1094,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       bucket.add(listener);
     }
 
+    // Invalidate per-symbol hot-path listener cache whenever listeners change.
+    this.symbolTickListenersCache.clear();
+
     // Count one more user for each server spelling of the symbol.
     this.symbolConsumerCounts = applyQuoteSubscriptionDelta(this.symbolConsumerCounts, transportSymbols, 1);
 
@@ -1103,6 +1131,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         }
       }
 
+      // Invalidate per-symbol hot-path listener cache whenever listeners change.
+      this.symbolTickListenersCache.clear();
+
       // Count one user less for each server spelling of the symbol.
       this.symbolConsumerCounts = applyQuoteSubscriptionDelta(this.symbolConsumerCounts, transportSymbols, -1);
 
@@ -1115,56 +1146,82 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
   // once to every listener of that symbol (no queue, no waiting for a frame).
   /** @internal Used by `processTick`. */
   public emitSymbolTick(symbol: string, tick: QuoteTickEvent): void {
+    const rawSym = tick.rawSymbol ?? '';
+    const cacheKey =
+      symbol === tick.symbol && (rawSym === '' || rawSym === symbol)
+        ? symbol
+        : `${symbol}\0${tick.symbol}\0${rawSym}`;
+
     // A tick for a symbol proves that the server sends it, so mark the
-    // symbol as confirmed under each of its names.
-    this.markSymbolsConfirmed([symbol, tick.symbol, tick.rawSymbol ?? '']);
-
-    // Collect every name the listeners of this tick could be stored under,
-    // without duplicates.
-    const listenerKeys = new Set([
-      // The names of the symbol given by the caller.
-      ...resolveQuoteListenerKeys(symbol),
-
-      // The names of the cleaned symbol inside the tick.
-      ...resolveQuoteListenerKeys(tick.symbol),
-
-      // The names of the raw server symbol, when the tick has one.
-      ...(tick.rawSymbol ? resolveQuoteListenerKeys(tick.rawSymbol) : []),
-    ]);
-
-    // The listeners to call. A set, so one listener stored under two names
-    // is still called only once.
-    const listeners = new Set<SymbolTickListener>();
-
-    // Gather the listeners of each name.
-    listenerKeys.forEach((key) => {
-      // The group of listeners of this name.
-      const bucket = this.symbolListeners.get(key);
-
-      // No group or an empty group: skip this name.
-      if (!bucket || bucket.size === 0) {
-        return;
+    // symbol as confirmed under each of its names (once per active subscription epoch).
+    if (!this.confirmedTickSymbolCache.has(cacheKey)) {
+      this.markSymbolsConfirmed([symbol, tick.symbol, rawSym]);
+      if (this.confirmedTickSymbolCache.size >= QuotesWebSocketService.MAX_EMIT_DISPATCH_CACHE_ENTRIES) {
+        this.confirmedTickSymbolCache.clear();
       }
+      this.confirmedTickSymbolCache.add(cacheKey);
+    }
 
-      // Add every listener of the group.
-      bucket.forEach((listener) => listeners.add(listener));
-    });
+    // Fast path: reuse cached deduplicated listener array for this symbol spelling.
+    let resolvedListeners = this.symbolTickListenersCache.get(cacheKey);
+    if (resolvedListeners === undefined) {
+      // Collect every name the listeners of this tick could be stored under,
+      // without duplicates.
+      const listenerKeys = new Set([
+        // The names of the symbol given by the caller.
+        ...resolveQuoteListenerKeys(symbol),
+
+        // The names of the cleaned symbol inside the tick.
+        ...resolveQuoteListenerKeys(tick.symbol),
+
+        // The names of the raw server symbol, when the tick has one.
+        ...(tick.rawSymbol ? resolveQuoteListenerKeys(tick.rawSymbol) : []),
+      ]);
+
+      // The listeners to call. A set, so one listener stored under two names
+      // is still called only once.
+      const listeners = new Set<SymbolTickListener>();
+
+      // Gather the listeners of each name.
+      listenerKeys.forEach((key) => {
+        // The group of listeners of this name.
+        const bucket = this.symbolListeners.get(key);
+
+        // No group or an empty group: skip this name.
+        if (!bucket || bucket.size === 0) {
+          return;
+        }
+
+        // Add every listener of the group.
+        bucket.forEach((listener) => listeners.add(listener));
+      });
+
+      resolvedListeners =
+        listeners.size === 0
+          ? QuotesWebSocketService.EMPTY_SYMBOL_TICK_LISTENERS
+          : Array.from(listeners);
+
+      if (this.symbolTickListenersCache.size >= QuotesWebSocketService.MAX_EMIT_DISPATCH_CACHE_ENTRIES) {
+        this.symbolTickListenersCache.clear();
+      }
+      this.symbolTickListenersCache.set(cacheKey, resolvedListeners);
+    }
 
     // Nobody listens to this symbol: stop here.
-    if (listeners.size === 0) {
+    if (resolvedListeners.length === 0) {
       return;
     }
 
     // Call each listener with the tick.
-    listeners.forEach((listener) => {
+    for (let i = 0; i < resolvedListeners.length; i += 1) {
       try {
-        listener(tick);
+        resolvedListeners[i](tick);
       } catch (error) {
         // One broken listener must not stop the others. Report its error
         // (with secrets hidden) and continue.
         console.error('[Quotes WS] Symbol listener error', redactDiagnosticValue(error));
       }
-    });
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1363,9 +1420,27 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     void this.resolveSocketUrlAsync()
 
       // The lookup succeeded.
-      .then((resolved) => {
+      .then(async (resolved) => {
         // A newer lookup or a reset happened meanwhile: ignore this answer.
         if (resolutionGeneration !== this.socketResolutionGeneration) return;
+
+        // When resuming from true OS background against the embedded loopback bridge,
+        // wait briefly (~2-50ms) for the native listener to finish rebinding so dialing
+        // does not hit immediate ECONNREFUSED and trigger multi-second reconnect backoff.
+        if (this.needsLoopbackReadyCheckOnWake) {
+          this.needsLoopbackReadyCheckOnWake = false;
+          if (isLoopbackBridgeUrl(resolved.url)) {
+            await waitForLoopbackBridgeReady(resolved.url, {
+              shouldContinue: () =>
+                this.isAppActive &&
+                this.shouldReconnect &&
+                this.hasActiveDemand() &&
+                resolutionGeneration === this.socketResolutionGeneration &&
+                isActiveBrokerSessionOwnerStampCurrent(resolved.owner),
+            });
+            if (resolutionGeneration !== this.socketResolutionGeneration) return;
+          }
+        }
 
         // The lookup is finished.
         this.isResolvingSocketUrl = false;
@@ -1559,7 +1634,8 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         this.silenceStaleReported = false;
         this.lastSilenceCheckAt = 0;
 
-        // We are online, so stop waiting for the network to come back.
+        // We are online, so heal any stale offline state and stop waiting for the network.
+        reportNetworkSuccess();
         this.clearNetInfoListener();
 
         // The server knows nothing about this new socket yet, so forget what
@@ -1840,6 +1916,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.connectedAt = 0;
     this.acceptedTicksSinceOpen = 0;
     this.lastFreshAcceptableTickAt = 0;
+    this.needsLoopbackReadyCheckOnWake = false;
 
     // Close the socket.
     this.teardownSocket();
@@ -1904,13 +1981,17 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       }
 
       // Very long silence: check if the market is open before doing more.
-      // On iOS, check and recover half-open sockets at 15s (instead of waiting 60s)
-      // when /market/status confirms the market is open.
+      // On iOS, check and recover half-open sockets at 15s (or 30s on slow/2G/3G
+      // networks to prevent dual REST probe + reconnect thrashing) instead of
+      // waiting 60s when /market/status confirms the market is open.
+      const iosSilentReconnectMs = isLowBandwidthNetwork()
+        ? Math.max(IOS_QUOTE_WS_SILENT_RECONNECT_MS, 30_000)
+        : IOS_QUOTE_WS_SILENT_RECONNECT_MS;
       const silentReconnectWindowMs =
-        Platform.OS === 'ios' ? IOS_QUOTE_WS_SILENT_RECONNECT_MS : QUOTE_WS_SILENT_RECONNECT_MS;
+        Platform.OS === 'ios' ? iosSilentReconnectMs : QUOTE_WS_SILENT_RECONNECT_MS;
       if (
         action === 'check_market_then_reconnect' ||
-        (Platform.OS === 'ios' && silentFor >= IOS_QUOTE_WS_SILENT_RECONNECT_MS)
+        (Platform.OS === 'ios' && silentFor >= IOS_QUOTE_WS_SILENT_RECONNECT_MS && silentFor >= iosSilentReconnectMs)
       ) {
         this.checkMarketThenReconnectAfterSilence(now, silentReconnectWindowMs);
       }
@@ -2355,6 +2436,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
         // and its unsubscribe now waits for the server reply.
         this.pendingUnsubscribeSymbols.add(symbol);
       });
+      this.confirmedTickSymbolCache.clear();
 
       // Debug note (at most 20 such notes).
       this.logCandleFeed('unsubscribe_diff_sent', { symbols: unsubscribeSymbols }, 20);
@@ -2597,24 +2679,29 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           return;
         }
 
-        // The phone is offline. Timed retries would only waste tries.
-        if (state.isConnected === false) {
+        updateNetworkQualityFromNetInfo(state);
+
+        // Pause reconnects ONLY on genuine OS link-down / airplane mode (`isConnected === false`).
+        // Flaky `isInternetReachable === false` probes must never hard-deadlock live WS reconnects.
+        const linkDown = state.isConnected === false;
+        if (linkDown) {
           // Write a developer note.
           if (shouldLogQuotesWsLifecycle()) {
-            console.log('[Quotes WS] Network offline. Pausing reconnect attempts.');
+            console.log('[Quotes WS] Network link down. Pausing reconnect attempts.');
           }
 
           // Start listening for network changes, but only once.
           if (!this.netInfoUnsubscribe) {
             // The listener gives back a function that stops the listening.
             this.netInfoUnsubscribe = NetInfo.addEventListener((nextState) => {
+              updateNetworkQualityFromNetInfo(nextState);
               if (!this.isAppActive || !this.shouldReconnect) {
                 return;
               }
-              // Act only when the network is back, the session is the same,
-              // a connection is still wanted, and some screen needs data.
+              // Resume as soon as the OS link is back (`isConnected === true`), without
+              // waiting on flaky `isInternetReachable` reachability probes.
               if (
-                nextState.isConnected &&
+                nextState.isConnected === true &&
                 isActiveBrokerSessionOwnerStampCurrent(owner) &&
                 this.shouldReconnect &&
                 this.hasActiveDemand()
@@ -2631,7 +2718,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             });
           }
 
-          // Do not start a timer while offline.
+          // Do not start a timer while link is down.
           return;
         }
 
@@ -2904,6 +2991,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     this.pendingSubscribeSymbols.clear();
     this.pendingUnsubscribeSymbols.clear();
     this.confirmedSymbols.clear();
+    this.confirmedTickSymbolCache.clear();
 
     // Candle streams that were requested.
     this.sentCandleSubscriptions.clear();

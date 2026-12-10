@@ -61,11 +61,49 @@ const MAX_PERSISTED_POSITIONS = 500;
 const MAX_PERSISTED_DEALS = 1000;
 const MAX_PERSISTED_ORDERS = 500;
 
-// Bound background login prewarm to the newest deals page (1,000 rows) and newest
-// closed-position window (90 days) so heavy accounts do not load 50k+ rows into RAM
-// before the user ever opens History. Opening History seamlessly streams older pages.
+// Bound speculative background prewarm to a single compact page of deals (200 rows),
+// newest closed-position window (90 days), and 1 page of order history so boot/resume
+// never saturates slow cellular links or loads 50k+ rows into RAM before History opens.
 const PREWARM_DEALS_MAX_PAGES = 1;
+const PREWARM_DEALS_LIMIT = 200;
 const PREWARM_POSITIONS_MAX_WINDOWS = 1;
+const PREWARM_ORDERS_MAX_PAGES = 1;
+const PREWARM_SESSION_TTL_MS = 10 * 60_000;
+
+type PrewarmNetworkQualityModule = {
+  isOfflineNetwork?: () => boolean;
+  isLowBandwidthNetwork?: () => boolean;
+};
+
+type PrewarmDeviceTierModule = {
+  shouldConserveDeviceMemory?: () => boolean;
+};
+
+// Lazy, sandbox-safe lookups so isolated VM unit tests that do not mock networkQuality
+// or devicePerformanceTier still evaluate cleanly while native runtime honors both guards.
+const shouldSkipSpeculativeTradeHistoryPrewarm = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nq = require('../utils/networkQuality') as PrewarmNetworkQualityModule;
+    if (nq?.isOfflineNetwork?.() || nq?.isLowBandwidthNetwork?.()) {
+      return true;
+    }
+  } catch {
+    // Safe fallback when networkQuality is unavailable in isolated tests.
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const tier = require('../utils/devicePerformanceTier') as PrewarmDeviceTierModule;
+    if (tier?.shouldConserveDeviceMemory?.()) {
+      return true;
+    }
+  } catch {
+    // Safe fallback when devicePerformanceTier is unavailable in isolated tests.
+  }
+
+  return false;
+};
 
 /**
  * Closed positions restored from disk are only a first paint: an older,
@@ -93,6 +131,26 @@ const buildStorageKey = (brokerId: string, accountLogin: string): string =>
 
 // Tracks session keys (`${cacheNamespace}:${credentialGeneration}`) that already have an active prewarm job.
 const inFlightPrewarmBySession = new Set<string>();
+
+// Tracks completed prewarm timestamps per session `cacheNamespace` (10-minute TTL)
+// so repeated foreground `background -> active` resumes do not re-trigger history storms.
+const completedPrewarmBySession = new Map<string, number>();
+
+const pruneExpiredPrewarmSessions = (now: number): void => {
+  for (const [key, completedAt] of completedPrewarmBySession.entries()) {
+    if (now - completedAt >= PREWARM_SESSION_TTL_MS) {
+      completedPrewarmBySession.delete(key);
+    }
+  }
+};
+
+/** Clears speculative trade history prewarm cooldown state (called on logout/teardown and tests). */
+export function clearTradeHistoryPrewarmState(): void {
+  inFlightPrewarmBySession.clear();
+  completedPrewarmBySession.clear();
+}
+
+export const __resetTradeHistoryPrewarmForTests = clearTradeHistoryPrewarmState;
 
 // Keep at most 3 account trade-history snapshots on disk so multi-account switching never triggers Android SQLITE_FULL.
 const MAX_PERSISTED_TRADE_HISTORY_ACCOUNTS = 3;
@@ -311,22 +369,40 @@ export function hydrateAndPrewarmTradeHistory(
     return;
   }
 
+  const now = Date.now();
+  pruneExpiredPrewarmSessions(now);
+
+  // Skip repeated prewarm runs on foreground `background -> active` resumes within the 10-min TTL.
+  const lastCompletedAt = completedPrewarmBySession.get(cacheNamespace);
+  if (lastCompletedAt !== undefined && now - lastCompletedAt < PREWARM_SESSION_TTL_MS) {
+    return;
+  }
+
   // Deduplicate prewarm runs per `${cacheNamespace}:${credentialGeneration}`.
   const prewarmKey = `${cacheNamespace}:${provenance.credentialGeneration}`;
   if (inFlightPrewarmBySession.has(prewarmKey)) {
     return;
   }
 
-  inFlightPrewarmBySession.add(prewarmKey);
-
-  // Step 1: Ensure persisted snapshot is hydrated into QueryClient immediately.
+  // Step 1: Always hydrate the persisted disk snapshot into QueryClient immediately (zero network I/O).
   void hydratePersistedTradeHistory(brokerId, accountLogin, cacheNamespace, provenance);
+
+  // Skip automatic speculative network prewarm on offline, low-bandwidth, or low-RAM devices;
+  // HistoryScreen still fetches on demand whenever the user visits it.
+  if (shouldSkipSpeculativeTradeHistoryPrewarm()) {
+    return;
+  }
+
+  inFlightPrewarmBySession.add(prewarmKey);
 
   // Step 2: Schedule live background prewarm shortly after bootstrap settles
   // so Quotes/Chart startup frames and initial TCP snapshots stay uncontested.
   scheduleIdleWork(() => {
-    // Release `prewarmKey` and exit if the session changed before idle work started.
-    if (!isActiveBrokerSessionProvenanceCurrent(provenance)) {
+    // Release `prewarmKey` and exit if the session changed or network/memory constraints engaged.
+    if (
+      !isActiveBrokerSessionProvenanceCurrent(provenance) ||
+      shouldSkipSpeculativeTradeHistoryPrewarm()
+    ) {
       inFlightPrewarmBySession.delete(prewarmKey);
       return;
     }
@@ -344,13 +420,20 @@ export function hydrateAndPrewarmTradeHistory(
     const dealsFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
     const dealsTo = toMs != null ? Math.ceil((toMs + 1) / 1000) : undefined;
 
-    // Task A: Fetch account deal history (streaming partial pages into Chart and History query caches).
+    let anyNetworkPrewarmSucceeded = false;
+
+    // Task A: Fetch a compact single page (200 rows) of account deal history.
     const dealsPromise = (async () => {
       try {
         let result: DealHistoryResult;
         try {
-          result = await fetchAccountDealHistory({
+          const compactPageFetcher = typeof dealsApi.getAccountDeals === 'function'
+            ? (_limit: number, offset: number, from?: number, to?: number) =>
+              dealsApi.getAccountDeals(PREWARM_DEALS_LIMIT, offset, from, to)
+            : undefined;
+          const fetched = await fetchAccountDealHistory({
             maxPages: PREWARM_DEALS_MAX_PAGES,
+            ...(compactPageFetcher ? { fetchPage: compactPageFetcher } : {}),
             onProgress: (partial) => {
               if (!isActiveBrokerSessionProvenanceCurrent(provenance) || partial.deals.length === 0) return;
               appQueryClient.setQueryData(getChartDealsQueryKey(cacheNamespace, loginNum), partial);
@@ -363,9 +446,12 @@ export function hydrateAndPrewarmTradeHistory(
               );
             },
           });
+          result = fetched.deals.length >= PREWARM_DEALS_LIMIT
+            ? { ...fetched, complete: false, reason: 'page-limit' }
+            : fetched;
         } catch {
-          // Fall back to a single 1000-row legacy deal fetch if paged deal history fails.
-          const fallbackDeals = await dealsApi.getDeals(loginNum, 1000, 0);
+          // Fall back to a compact single-page legacy deal fetch if paged deal history fails.
+          const fallbackDeals = await dealsApi.getDeals(loginNum, PREWARM_DEALS_LIMIT, 0);
           result = {
             deals: fallbackDeals,
             complete: false,
@@ -375,6 +461,7 @@ export function hydrateAndPrewarmTradeHistory(
         }
 
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+        anyNetworkPrewarmSucceeded = true;
 
         // Commit final deal history into `appQueryClient` and persist to `AsyncStorage`.
         appQueryClient.setQueryData(getChartDealsQueryKey(cacheNamespace, loginNum), result);
@@ -420,6 +507,7 @@ export function hydrateAndPrewarmTradeHistory(
         });
 
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+        anyNetworkPrewarmSucceeded = true;
         // Mark the bounded all-time prewarm as stale (`updatedAt: 0`) so opening History
         // paints the newest 90 days immediately and seamlessly loads older windows if needed.
         appQueryClient.setQueryData(
@@ -441,15 +529,17 @@ export function hydrateAndPrewarmTradeHistory(
       }
     })();
 
-    // Task C: Fetch and normalize order history after deals and closed positions settle.
+    // Task C: Fetch and normalize a single bounded page of order history after deals and closed positions settle.
     const runOrdersPrewarm = async () => {
       try {
         const orders = await ordersApi.getOrderHistory(loginNum, {
           from: posFrom,
           to: posTo,
+          maxPages: PREWARM_ORDERS_MAX_PAGES,
         });
 
         if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+        anyNetworkPrewarmSucceeded = true;
         const normalized = orders.map((row) => normalizeOrderHistoryRow(row));
         appQueryClient.setQueryData(
           [...getOrdersByLoginQueryKey(cacheNamespace, loginNum), posFrom, posTo],
@@ -466,10 +556,17 @@ export function hydrateAndPrewarmTradeHistory(
       }
     };
 
-    // Run Task C once Tasks A and B settle, and always clear `prewarmKey` in `finally`.
+    // Run Task C once Tasks A and B settle, record completion TTL, and always clear `prewarmKey` in `finally`.
     void Promise.allSettled([dealsPromise, positionsPromise]).then(async () => {
       if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-      await runOrdersPrewarm();
+      if (!shouldSkipSpeculativeTradeHistoryPrewarm()) {
+        await runOrdersPrewarm();
+      }
+      if (anyNetworkPrewarmSucceeded && isActiveBrokerSessionProvenanceCurrent(provenance)) {
+        const completedAt = Date.now();
+        pruneExpiredPrewarmSessions(completedAt);
+        completedPrewarmBySession.set(cacheNamespace, completedAt);
+      }
     }).finally(() => {
       inFlightPrewarmBySession.delete(prewarmKey);
     });

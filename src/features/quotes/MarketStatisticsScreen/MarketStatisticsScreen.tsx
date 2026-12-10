@@ -171,6 +171,11 @@ export function MarketStatisticsScreen() {
 
     backNavigationStartedRef.current = true;
 
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, '/(tabs)/quotes');
+      return;
+    }
+
     const coverRevision = beginQuoteInfoBackCover('market-statistics', symbol);
 
     scheduleBackNavigationAfterVisualFrame(() => {
@@ -222,7 +227,7 @@ export function MarketStatisticsInteractiveContent({
   const iosScrollPauseHandlers = useIosScrollPauseHandlers();
 
   const liveQuotes = useMarketData([symbol], active);
-  const liveSnapshot = useLiveQuoteSnapshot(symbol, active, Platform.OS === 'ios' ? 120 : 0);
+  const liveSnapshot = useLiveQuoteSnapshot(symbol, active, Platform.OS === 'ios' ? 33 : 0);
   const { data: remoteMeta } = useInstrumentMeta(symbol, active);
   const { data: dailyRangeCandle = null } = useLatestDailyCandle(symbol, active);
 

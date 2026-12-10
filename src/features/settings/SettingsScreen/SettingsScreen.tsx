@@ -95,9 +95,6 @@ import { AppLogo } from '../../../ui/components/AppLogo';
 // FastPressable is the app's low-latency touch button with built-in latency tracking.
 import { FastPressable } from '../../../ui/components/FastPressable';
 
-// AnimatedSlideToggle is the smooth native-driver slide switch used on the Theme rows.
-import { AnimatedSlideToggle } from '../../../ui/components/AnimatedSlideToggle';
-
 // useUserPreferences reads and updates saved user settings (account, broker, one-click, theme).
 import { useUserPreferences } from '../../../state/userPreferences';
 
@@ -109,7 +106,7 @@ import {
   ThemeModeRenderPriorityContext,
   scheduleAfterImmediateThemePaint,
   setImmediateThemeMode,
-  useThemeMode,
+  useActiveOrDeferredThemeMode,
   useThemeModeState,
 } from '../../../state/themeMode';
 
@@ -244,6 +241,32 @@ import {
 
 // How long (1800 ms = 1.8 seconds) to lock navigation after pushing a stack route to prevent double opens.
 const SETTINGS_ROUTE_LOCK_MS = 1800;
+const IOS_SETTINGS_ROUTE_LOCK_MS = 450;
+
+// Routes that also appear in the Sidebar drawer: when pushed from Settings on iOS, pass `from: 'settings'`
+// so they render a native iOS Back button (`<`) instead of the Sidebar hamburger menu.
+const IOS_SETTINGS_BACK_ORIGIN_ROUTES = new Set<string>([
+  '/settings/economic-calendar',
+  '/settings/journal',
+  '/settings/help',
+  '/settings/about',
+]);
+
+// Module-level cache for biometric hardware status so revisiting the Settings tab does not
+// trigger a redundant full-screen re-render when biometric capability has not changed.
+let cachedBiometricAvailability: BiometricAvailability | null = null;
+
+const isSameBiometricAvailability = (
+  left: BiometricAvailability | null,
+  right: BiometricAvailability,
+): boolean => (
+  left !== null
+  && left.available === right.available
+  && left.enrolled === right.enrolled
+  && left.reason === right.reason
+  && left.supportedTypes.length === right.supportedTypes.length
+  && left.supportedTypes.every((type, index) => type === right.supportedTypes[index])
+);
 
 // How long (180 ms) to pause incoming live price UI updates while flipping between Light and Dark theme.
 const SETTINGS_THEME_LIVE_PAUSE_MS = 180;
@@ -349,6 +372,7 @@ const SETTINGS_READY_ROUTE_PATHS = [
   '/settings/journal',
   '/mail',
   '/news',
+  '/settings/memory-performance',
   '/settings/help',
   '/settings/about',
 ] as const;
@@ -421,7 +445,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     biometricLockEnabled,
   } = useUserPreferences(
     useShallow((state) => ({
-      oneClickAccepted: state.oneClickAccepted,
+      oneClickAccepted: state.oneClickAccepted && state.oneClickDisclaimerAccepted,
       setOneClickAccepted: state.setOneClickAccepted,
       enableNews: state.enableNews,
       setEnableNews: state.setEnableNews,
@@ -433,7 +457,9 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     })),
   );
 
-  const [biometricAvailability, setBiometricAvailability] = useState<BiometricAvailability | null>(null);
+  const [biometricAvailability, setBiometricAvailability] = useState<BiometricAvailability | null>(
+    () => cachedBiometricAvailability,
+  );
 
   useEffect(() => {
     if (!isScreenFocused) {
@@ -441,21 +467,24 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     }
 
     let cancelled = false;
+    const applyAvailability = (availability: BiometricAvailability) => {
+      cachedBiometricAvailability = availability;
+      if (!cancelled) {
+        setBiometricAvailability((current) => (
+          isSameBiometricAvailability(current, availability) ? current : availability
+        ));
+      }
+    };
+
     void checkBiometricAvailability()
-      .then((availability) => {
-        if (!cancelled) {
-          setBiometricAvailability(availability);
-        }
-      })
+      .then(applyAvailability)
       .catch(() => {
-        if (!cancelled) {
-          setBiometricAvailability({
-            available: false,
-            enrolled: false,
-            supportedTypes: [],
-            reason: 'unsupported',
-          });
-        }
+        applyAvailability({
+          available: false,
+          enrolled: false,
+          supportedTypes: [],
+          reason: 'unsupported',
+        });
       });
 
     return () => {
@@ -468,17 +497,17 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const { width: windowWidth, height: windowHeight, fontScale } = useWindowDimensions();
   const iosTabBarBottomClearance = Platform.OS === 'ios'
     ? resolveBottomTabBarHeight({
-        safeAreaBottom: insets.bottom,
-        isLandscape: windowWidth > windowHeight,
-        viewportHeight: windowHeight,
-        fontScale,
-        platform: 'ios',
-      }) + 20
+      safeAreaBottom: insets.bottom,
+      isLandscape: windowWidth > windowHeight,
+      viewportHeight: windowHeight,
+      fontScale,
+      platform: 'ios',
+    }) + 20
     : 0;
 
-  // Navigation focus (not deferred isScreenFocused) so the first Settings paint
-  // after a sidebar theme tap already reads the live immediate theme store.
-  const appliedThemeMode = useThemeMode();
+  // Immediate theme updates while Settings is focused; defer by 300ms when blurred
+  // so toggling theme from another screen does not immediately re-render hidden Settings.
+  const appliedThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 300);
 
   // Optimistic local mode: Theme switch/label flip on the press turn before
   // the rest of the app finishes adopting the new palette.
@@ -843,14 +872,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
   useEffect(() => {
     if (!isScreenFocused) {
-      return;
-    }
-
-    warmSettingsRouteModules();
-  }, [isScreenFocused]);
-
-  useEffect(() => {
-    if (!isScreenFocused) {
       return undefined;
     }
 
@@ -896,7 +917,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     routeUnlockTimerRef.current = setTimeout(() => {
       routeLockRef.current = false;
       routeUnlockTimerRef.current = null;
-    }, SETTINGS_ROUTE_LOCK_MS);
+    }, Platform.OS === 'ios' || Platform.OS === 'android' ? IOS_SETTINGS_ROUTE_LOCK_MS : SETTINGS_ROUTE_LOCK_MS);
   }, []);
 
   const prepareReadySettingsRoute = useCallback((routePath: SettingsReadyRoute) => {
@@ -915,7 +936,13 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
 
     routeLockRef.current = true;
 
-    const hostedDestination = SETTINGS_HOSTED_ROUTE_DESTINATIONS[routePath];
+    // On iOS and Android, push every Settings destination onto the built-in native Stack
+    // (UIKit UINavigationController on iOS; Android ScreenStackFragment on Android) instead of
+    // the JS SidebarDestinationHost overlay so open and Back use each OS's built-in transitions.
+    const isNativeMobileStack = Platform.OS === 'ios' || Platform.OS === 'android';
+    const hostedDestination = isNativeMobileStack
+      ? undefined
+      : SETTINGS_HOSTED_ROUTE_DESTINATIONS[routePath];
     if (hostedDestination && showSidebarDestination(hostedDestination, 'settings')) {
       routeLockRef.current = false;
       return;
@@ -940,7 +967,11 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     // Push (never replace): keep the (tabs) navigator — and the pre-warmed chart
     // WebView — mounted underneath, so BACK is an instant pop instead of a full
     // tab re-mount (which froze the screen ~1.8s).
-    router.push(routePath as any);
+    if (isNativeMobileStack && IOS_SETTINGS_BACK_ORIGIN_ROUTES.has(routePath)) {
+      router.push({ pathname: routePath as any, params: { from: 'settings' } });
+    } else {
+      router.push(routePath as any);
+    }
 
     if (isRegisterRoute) {
       warmRegisterScreen();
@@ -974,8 +1005,12 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     prepareReadySettingsRoute('/settings/interface');
   }, [prepareReadySettingsRoute]);
 
-  // Opens Chart Preferences instantaneously via the pre-mounted root ChartSettingsHost.
+  // Opens Chart Preferences via native Stack push on iOS and Android, or pre-mounted ChartSettingsHost fallback.
   const handleOpenCharts = useCallback(() => {
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      router.push('/chart/settings');
+      return;
+    }
     showChartSettingsHost();
   }, []);
 
@@ -1034,14 +1069,26 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     prepareReadySettingsRoute('/settings/journal');
   }, [prepareReadySettingsRoute]);
 
-  // Opens the "Report a Bug" form immediately using the pre-mounted root destination layer.
+  // Opens the "Report a Bug" form via native Stack push on iOS and Android, or pre-mounted root layer fallback.
   const handleReportBug = useCallback(() => {
     primeBugReportContext('/settings');
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      router.push({ pathname: '/settings/contact-developer' });
+      return;
+    }
     showAboutDetailDestination('contact-developer');
   }, []);
 
   const handlePrepareHelp = useCallback(() => {
     prepareReadySettingsRoute('/settings/help');
+  }, [prepareReadySettingsRoute]);
+
+  const handleOpenMemoryPerformance = useCallback(() => {
+    openReadySettingsRoute('/settings/memory-performance');
+  }, [openReadySettingsRoute]);
+
+  const handlePrepareMemoryPerformance = useCallback(() => {
+    prepareReadySettingsRoute('/settings/memory-performance');
   }, [prepareReadySettingsRoute]);
 
   const handleOpenAbout = useCallback(() => {
@@ -1091,6 +1138,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Theme', sub: themeMode === 'light' ? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline', tone: 'primary' },
       { title: 'Support', sub: supportEmail, icon: 'headset-outline', tone: 'secondary', action: 'support-email' },
       { title: 'Report a Bug', sub: 'Tell us what went wrong', icon: 'bug-outline', tone: 'secondary', action: 'report-bug' },
+      { title: 'Memory & Performance', sub: 'RAM, Hermes & cache usage', icon: 'hardware-chip-outline', tone: 'secondary', keywords: ['RAM', 'Memory', 'Hermes', 'Heap', 'Cache', 'Storage', 'Performance', 'Diagnostics', 'GC'], routePath: '/settings/memory-performance' },
       { title: 'Help', sub: 'FAQ', icon: 'help-circle-outline', tone: 'secondary', routePath: '/settings/help' },
       { title: 'About', sub: `v${appVersion}`, icon: 'information-circle-outline', tone: 'brand', iconKind: 'about', routePath: '/settings/about' },
     ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry');
@@ -1174,566 +1222,587 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     <ThemeModeRenderPriorityContext.Provider
       value={isScreenFocused || pendingThemeMode !== null ? 'immediate' : 'retained'}
     >
-    <Screen noBottomInset style={styles.screen}>
-      {/* Borderless top header with centered "Settings" title and search toggle */}
-      <View style={styles.headerWrap}>
-        <AppHeader
-          title={t('Settings')}
-          noBorder
-          paddingBottom={isSearching ? 8 : 10}
-          rightActions={
-            !isSearching ? (
-              <FastPressable onPress={enableSearch} latencyLabel="settings.search.open" hitSlop={12}>
-                <Ionicons name="search" size={22} color={T.textMuted} />
-              </FastPressable>
-            ) : null
-          }
-        />
+      <Screen noBottomInset style={styles.screen}>
+        {/* Borderless top header with centered "Settings" title and search toggle */}
+        <View style={styles.headerWrap}>
+          <AppHeader
+            title={t('Settings')}
+            noBorder
+            paddingBottom={isSearching ? 8 : 10}
+            rightActions={
+              !isSearching ? (
+                <FastPressable onPress={enableSearch} latencyLabel="settings.search.open" hitSlop={12}>
+                  <Ionicons name="search" size={22} color={T.textMuted} />
+                </FastPressable>
+              ) : null
+            }
+          />
 
-        {isSearching && (
-          <View style={styles.searchBarWrap}>
-            <View style={[styles.searchBar, searchBarStyle]}>
-              <Ionicons name="search" size={20} color={T.textMuted} />
+          {isSearching && (
+            <View style={styles.searchBarWrap}>
+              <View style={[styles.searchBar, searchBarStyle]}>
+                <Ionicons name="search" size={20} color={T.textMuted} />
 
-              <TextInput
-                ref={searchInputRef}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder={t('Search settings')}
-                placeholderTextColor={themeMode === 'dark' ? 'rgba(235,235,245,0.46)' : T.textMuted}
-                style={[{ flex: 1, color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium }, { outlineStyle: 'none' } as any]}
-                autoCapitalize="none"
-                returnKeyType="search"
+                <TextInput
+                  ref={searchInputRef}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder={t('Search settings')}
+                  placeholderTextColor={themeMode === 'dark' ? 'rgba(235,235,245,0.46)' : T.textMuted}
+                  style={[{ flex: 1, color: T.text, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.medium }, { outlineStyle: 'none' } as any]}
+                  autoCapitalize="none"
+                  returnKeyType="search"
+                />
+
+                <FastPressable onPress={disableSearch} latencyLabel="settings.search.close" hitSlop={10}>
+                  <Ionicons name="close-circle" size={18} color={T.textMuted} />
+                </FastPressable>
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* Main scrollable body */}
+        <ScrollView
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+          removeClippedSubviews={Platform.OS === 'android'}
+          style={styles.container}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+          {...iosScrollPauseHandlers}
+        >
+          {/* Search results overlay — kept mounted alongside the main settings tree */}
+          {isSearching ? (
+            <View style={{ paddingHorizontal: 16 }} pointerEvents="auto">
+              <View style={[styles.groupCard, styles.cardShadow, { marginTop: 8, marginHorizontal: 0 }]}>
+                {searchResults.length > 0 ? searchResults.map((item, index) => {
+                  const isThemeItem = item.title === 'Theme';
+                  const isEnableNewsItem = item.title === 'Enable News';
+                  const routePath = item.routePath;
+                  const itemIconPalette = iconPalettes[item.tone];
+
+                  return (
+                    <View key={item.title}>
+                      <SettingRow
+                        T={T}
+                        styles={styles}
+                        icon={item.icon as any}
+                        iconElement={item.iconKind ? customIconElements[item.iconKind] : undefined}
+                        color={itemIconPalette.glyph}
+                        iconBg={itemIconPalette.bg}
+                        iconBorderColor={itemIconPalette.border}
+                        chevronColor={rowChevronColor}
+                        title={t(item.title)}
+                        sub={item.sub ? t(item.sub) : item.sub}
+                        rightElement={
+                          isThemeItem ? (
+                            <Switch
+                              testID="settings-search-theme-toggle"
+                              value={themeMode === 'light'}
+                              onValueChange={(nextLight) => applyThemeMode(nextLight ? 'light' : 'dark')}
+                              trackColor={{ false: settingsSwitchOffTrack, true: settingsSwitchTrack }}
+                              thumbColor={themeMode === 'light' ? settingsAccentActive : settingsSwitchThumbInactive}
+                              ios_backgroundColor={settingsSwitchOffTrack}
+                              {...({
+                                activeThumbColor: settingsAccentActive,
+                                activeTrackColor: settingsSwitchTrack,
+                                thumbTintColor: themeMode === 'light' ? settingsAccentActive : settingsSwitchThumbInactive,
+                              } as any)}
+                            />
+                          ) : isEnableNewsItem ? (
+                            <Switch
+                              testID="settings-search-enable-news-toggle"
+                              value={enableNews}
+                              onValueChange={setEnableNews}
+                              trackColor={{ false: settingsSwitchOffTrack, true: settingsSwitchTrack }}
+                              thumbColor={enableNews ? settingsAccentActive : settingsSwitchThumbInactive}
+                              ios_backgroundColor={settingsSwitchOffTrack}
+                              {...({
+                                activeThumbColor: settingsAccentActive,
+                                activeTrackColor: settingsSwitchTrack,
+                                thumbTintColor: enableNews ? settingsAccentActive : settingsSwitchThumbInactive,
+                              } as any)}
+                            />
+                          ) : undefined
+                        }
+                        onPress={isThemeItem ? toggleThemeMode : routePath || item.action ? () => handleSearchResultPress(item) : undefined}
+                        onPressIn={routePath ? () => prepareReadySettingsRoute(routePath) : undefined}
+                      />
+
+                      {index < searchResults.length - 1 && <View style={styles.dividerInner} />}
+                    </View>
+                  );
+                }) : (
+                  <View style={{ paddingTop: 60, paddingBottom: 60, alignItems: 'center' }}>
+                    <Ionicons name="search-outline" size={48} color={T.borderMedium} />
+                    <Text style={{ color: T.textMuted, marginTop: 16, fontSize: FONT_SIZE.xl }}>{t('No settings found matching')} "{searchQuery}"</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Main inset-grouped Settings content (unmounted while searching to avoid hidden card-tree RAM) */}
+          {!isSearching ? (
+          <View>
+            {/* Card 1: Centered Active Account Header (when connected) + New Account + Economic Calendar */}
+            <View style={[styles.groupCard, styles.cardShadow]}>
+              {isAccountConnected ? (
+                <FastPressable
+                  onPress={() => openReadySettingsRoute('/settings/accounts')}
+                  onPressIn={() => prepareReadySettingsRoute('/settings/accounts')}
+                  pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
+                  unstable_pressDelay={0}
+                  android_ripple={{ color: themeMode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)' }}
+                  latencyLabel="settings.accounts.open"
+                  latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                  style={({ pressed }) => [styles.accountCard, pressed && styles.accountCardPressed]}
+                  accessibilityRole="button"
+                >
+                  {/* Top-right diagonal Demo / Real / Contest / Undefined ribbon */}
+                  <View
+                    style={[
+                      styles.ribbonContainer,
+                      { backgroundColor: accountRibbonColors.bg },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.ribbonText, { color: accountRibbonColors.text }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
+                      allowFontScaling={false}
+                    >
+                      {t(accountEnvironmentLabel)}
+                    </Text>
+                  </View>
+
+                  {/* Centered account identity stack */}
+                  <View style={styles.accountProfileTextStack}>
+                    <Text
+                      style={styles.accName}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                    >
+                      {displayAccountName}
+                    </Text>
+
+                    {displayBrokerName ? (
+                      <Text style={styles.accCompany} numberOfLines={1} ellipsizeMode="tail">
+                        {displayBrokerName}
+                      </Text>
+                    ) : null}
+
+                    <Text
+                      style={styles.accServer}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                    >
+                      {accountLoginServerLine}
+                    </Text>
+
+                    <Text style={styles.accBalanceLine} numberOfLines={1}>
+                      {`${displayBalance} ${displayCurrency}`}
+                    </Text>
+                  </View>
+
+                  {/* Right-aligned disclosure chevron */}
+                  <View style={styles.accountChevronWrap} pointerEvents="none">
+                    <Ionicons name="chevron-forward" size={17} color={rowChevronColor} />
+                  </View>
+                </FastPressable>
+              ) : null}
+
+              {isAccountConnected ? <View style={styles.accountHeaderDivider} /> : null}
+
+              {/* New Account row — shown when the demo broker enables registration */}
+              {showNewAccountEntry ? (
+                <FastPressable
+                  style={({ pressed }) => [
+                    styles.row,
+                    pressed && styles.rowPressed,
+                  ]}
+                  onPress={() => openReadySettingsRoute('/register-entry')}
+                  onPressIn={() => prepareReadySettingsRoute('/register-entry')}
+                  pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
+                  android_ripple={{ color: `${iconPalettes.primary.glyph}24` }}
+                  unstable_pressDelay={0}
+                  latencyLabel="settings.register.open"
+                  latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                  accessibilityRole="button"
+                >
+                  <View
+                    style={[
+                      styles.iconBox,
+                      {
+                        backgroundColor: iconPalettes.primary.bg,
+                        borderColor: iconPalettes.primary.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="person-add-outline" size={19} color={iconPalettes.primary.glyph} />
+                  </View>
+
+                  <View style={styles.rowTextWrap}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>{t('New Account')}</Text>
+                  </View>
+
+                  <View style={styles.rowRight}>
+                    <Ionicons name="chevron-forward" size={16} color={rowChevronColor} />
+                  </View>
+                </FastPressable>
+              ) : null}
+
+              {showNewAccountEntry ? <View style={styles.dividerInner} /> : null}
+
+              {/* Economic Calendar row */}
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="calendar-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Economic Calender')}
+                sub=""
+                onPress={() => openReadySettingsRoute('/settings/economic-calendar')}
+                onPressIn={handlePrepareEconomicCalendar}
+              />
+            </View>
+
+            {/* Card 2: Interface, Charts, Journal, Theme & One Click Trading */}
+            <View style={[styles.groupCard, styles.groupCardSpaced, styles.cardShadow]}>
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="globe-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Interface')}
+                sub={currentLanguageNative}
+                onPress={handleOpenInterface}
+                onPressIn={handlePrepareInterface}
               />
 
-              <FastPressable onPress={disableSearch} latencyLabel="settings.search.close" hitSlop={10}>
-                <Ionicons name="close-circle" size={18} color={T.textMuted} />
-              </FastPressable>
-            </View>
-          </View>
-        )}
-      </View>
+              <View style={styles.dividerInner} />
 
-      {/* Main scrollable body */}
-      <ScrollView
-        keyboardShouldPersistTaps="always"
-        canCancelContentTouches={Platform.OS === 'ios'}
-        removeClippedSubviews={Platform.OS === 'android'}
-        style={styles.container}
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-        {...iosScrollPauseHandlers}
-      >
-        {/* Search results overlay — kept mounted alongside the main settings tree */}
-        {isSearching ? (
-          <View style={{ paddingHorizontal: 16 }} pointerEvents="auto">
-            <View style={[styles.groupCard, styles.cardShadow, { marginTop: 8, marginHorizontal: 0 }]}>
-              {searchResults.length > 0 ? searchResults.map((item, index) => {
-                const isThemeItem = item.title === 'Theme';
-                const isEnableNewsItem = item.title === 'Enable News';
-                const routePath = item.routePath;
-                const itemIconPalette = iconPalettes[item.tone];
+              <SettingRow
+                T={T}
+                styles={styles}
+                iconElement={customIconElements.charts}
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Charts')}
+                onPress={handleOpenCharts}
+              />
 
-                return (
-                <View key={item.title}>
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="shield-checkmark-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Security')}
+                sub={securitySubtitle}
+                onPress={handleOpenSecurity}
+                onPressIn={handlePrepareSecurity}
+              />
+
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="card-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Subscriptions')}
+                sub={t('Active plans')}
+                onPress={handleOpenSubscriptions}
+                onPressIn={handlePrepareSubscriptions}
+              />
+
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="mail-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Mailbox')}
+                sub={t('Broker messages')}
+                onPress={handleOpenMailbox}
+              />
+
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="newspaper-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('News')}
+                sub={t('Market news')}
+                onPress={handleOpenNews}
+              />
+
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="notifications-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Enable News')}
+                sub={enableNews ? t('On') : t('Off')}
+                onPress={handleToggleEnableNews}
+                rightElement={
+                  <Switch
+                    testID="settings-enable-news-toggle"
+                    value={enableNews}
+                    onValueChange={setEnableNews}
+                    trackColor={{ false: settingsSwitchOffTrack, true: settingsSwitchTrack }}
+                    thumbColor={enableNews ? settingsAccentActive : settingsSwitchThumbInactive}
+                    ios_backgroundColor={settingsSwitchOffTrack}
+                    {...({
+                      activeThumbColor: settingsAccentActive,
+                      activeTrackColor: settingsSwitchTrack,
+                      thumbTintColor: enableNews ? settingsAccentActive : settingsSwitchThumbInactive,
+                    } as any)}
+                  />
+                }
+              />
+
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="document-text-outline"
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Journal')}
+                onPress={handleOpenJournal}
+                onPressIn={handlePrepareJournal}
+              />
+
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon={themeMode === 'light' ? 'sunny-outline' : 'moon-outline'}
+                color={iconPalettes.primary.glyph}
+                iconBg={iconPalettes.primary.bg}
+                iconBorderColor={iconPalettes.primary.border}
+                chevronColor={rowChevronColor}
+                title={t('Theme')}
+                sub={themeMode === 'light' ? t('Light Mode') : t('Dark Mode')}
+                onPress={toggleThemeMode}
+                rightElement={
+                  <Switch
+                    testID="settings-theme-toggle"
+                    value={themeMode === 'light'}
+                    onValueChange={(nextLight) => applyThemeMode(nextLight ? 'light' : 'dark')}
+                    trackColor={{ false: settingsSwitchOffTrack, true: settingsSwitchTrack }}
+                    thumbColor={themeMode === 'light' ? settingsAccentActive : settingsSwitchThumbInactive}
+                    ios_backgroundColor={settingsSwitchOffTrack}
+                    {...({
+                      activeThumbColor: settingsAccentActive,
+                      activeTrackColor: settingsSwitchTrack,
+                      thumbTintColor: themeMode === 'light' ? settingsAccentActive : settingsSwitchThumbInactive,
+                    } as any)}
+                  />
+                }
+              />
+
+              {isAccountConnected ? (
+                <>
+                  <View style={styles.dividerInner} />
+
                   <SettingRow
                     T={T}
                     styles={styles}
-                    icon={item.icon as any}
-                    iconElement={item.iconKind ? customIconElements[item.iconKind] : undefined}
-                    color={itemIconPalette.glyph}
-                    iconBg={itemIconPalette.bg}
-                    iconBorderColor={itemIconPalette.border}
+                    icon="flash-outline"
+                    color={iconPalettes.primary.glyph}
+                    iconBg={iconPalettes.primary.bg}
+                    iconBorderColor={iconPalettes.primary.border}
                     chevronColor={rowChevronColor}
-                    title={t(item.title)}
-                    sub={item.sub ? t(item.sub) : item.sub}
+                    title={t('One Click Trading')}
+                    sub={oneClickAccepted ? t('On') : t('Off')}
+                    onPress={() => handleOneClickPreferenceChange(!oneClickAccepted)}
                     rightElement={
-                      isThemeItem ? (
-                        <View pointerEvents="none">
-                          <AnimatedSlideToggle
-                            testID="settings-search-theme-toggle"
-                            value={themeMode === 'light'}
-                            onTrackColor={settingsSwitchTrack}
-                            offTrackColor={settingsSwitchOffTrack}
-                            onThumbColor="#3b82f6"
-                            offThumbColor={settingsSwitchThumbInactive}
-                          />
-                        </View>
-                      ) : isEnableNewsItem ? (
-                        <View pointerEvents="none">
-                          <AnimatedSlideToggle
-                            testID="settings-search-enable-news-toggle"
-                            value={enableNews}
-                            onTrackColor={settingsSwitchTrack}
-                            offTrackColor={settingsSwitchOffTrack}
-                            onThumbColor="#3b82f6"
-                            offThumbColor={settingsSwitchThumbInactive}
-                          />
-                        </View>
-                      ) : undefined
+                      <Switch
+                        value={oneClickAccepted}
+                        onValueChange={handleOneClickPreferenceChange}
+                        trackColor={{ false: settingsSwitchOffTrack, true: settingsSwitchTrack }}
+                        thumbColor={oneClickAccepted ? settingsAccentActive : settingsSwitchThumbInactive}
+                        ios_backgroundColor={settingsSwitchOffTrack}
+                        {...({
+                          activeThumbColor: settingsAccentActive,
+                          activeTrackColor: settingsSwitchTrack,
+                          thumbTintColor: oneClickAccepted ? settingsAccentActive : settingsSwitchThumbInactive,
+                        } as any)}
+                      />
                     }
-                    onPress={isThemeItem ? toggleThemeMode : routePath || item.action ? () => handleSearchResultPress(item) : undefined}
-                    onPressIn={routePath ? () => prepareReadySettingsRoute(routePath) : undefined}
-                    activateOnPressIn={isThemeItem}
-                    activateOnTouchStart={Platform.OS !== 'ios' && isThemeItem}
-                    {...(Platform.OS === 'ios' ? { activateOnPressIn: false } : undefined)}
                   />
-
-                  {index < searchResults.length - 1 && <View style={styles.dividerInner} />}
-                </View>
-                );
-              }) : (
-                <View style={{ paddingTop: 60, paddingBottom: 60, alignItems: 'center' }}>
-                  <Ionicons name="search-outline" size={48} color={T.borderMedium} />
-                  <Text style={{ color: T.textMuted, marginTop: 16, fontSize: FONT_SIZE.xl }}>{t('No settings found matching')} "{searchQuery}"</Text>
-                </View>
-              )}
+                </>
+              ) : null}
             </View>
-          </View>
-        ) : null}
 
-        {/* Main inset-grouped Settings content */}
-        <View
-          style={{ display: isSearching ? 'none' : 'flex' }}
-          pointerEvents={isSearching ? 'none' : 'auto'}
-        >
-          {/* Card 1: Centered Active Account Header (when connected) + New Account + Economic Calendar */}
-          <View style={[styles.groupCard, styles.cardShadow]}>
-            {isAccountConnected ? (
-              <FastPressable
-                onPress={() => openReadySettingsRoute('/settings/accounts')}
-                onPressIn={() => prepareReadySettingsRoute('/settings/accounts')}
-                pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
-                unstable_pressDelay={0}
-                android_ripple={{ color: themeMode === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)' }}
-                latencyLabel="settings.accounts.open"
-                latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
-                style={({ pressed }) => [styles.accountCard, pressed && styles.accountCardPressed]}
-                accessibilityRole="button"
-              >
-                {/* Top-right diagonal Demo / Real / Contest / Undefined ribbon */}
-                <View
-                  style={[
-                    styles.ribbonContainer,
-                    { backgroundColor: accountRibbonColors.bg },
-                  ]}
-                >
-                  <Text
-                    style={[styles.ribbonText, { color: accountRibbonColors.text }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.72}
-                    allowFontScaling={false}
-                  >
-                    {t(accountEnvironmentLabel)}
-                  </Text>
-                </View>
+            {/* Card 3: Support, Report a Bug, Help & About */}
+            <View style={[styles.groupCard, styles.groupCardSpaced, styles.cardShadow]}>
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="headset-outline"
+                color={iconPalettes.secondary.glyph}
+                iconBg={iconPalettes.secondary.bg}
+                iconBorderColor={iconPalettes.secondary.border}
+                chevronColor={rowChevronColor}
+                title={t('Support')}
+                sub={supportEmail}
+                onPress={handleEmailSupport}
+              />
 
-                {/* Centered account identity stack */}
-                <View style={styles.accountProfileTextStack}>
-                  <Text
-                    style={styles.accName}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.82}
-                  >
-                    {displayAccountName}
-                  </Text>
+              <View style={styles.dividerInner} />
 
-                  {displayBrokerName ? (
-                    <Text style={styles.accCompany} numberOfLines={1} ellipsizeMode="tail">
-                      {displayBrokerName}
-                    </Text>
-                  ) : null}
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="bug-outline"
+                color={iconPalettes.secondary.glyph}
+                iconBg={iconPalettes.secondary.bg}
+                iconBorderColor={iconPalettes.secondary.border}
+                chevronColor={rowChevronColor}
+                title={t('Report a Bug')}
+                sub={t('Tell us what went wrong')}
+                onPress={handleReportBug}
+              />
 
-                  <Text
-                    style={styles.accServer}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.82}
-                  >
-                    {accountLoginServerLine}
-                  </Text>
+              <View style={styles.dividerInner} />
 
-                  <Text style={styles.accBalanceLine} numberOfLines={1}>
-                    {`${displayBalance} ${displayCurrency}`}
-                  </Text>
-                </View>
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="hardware-chip-outline"
+                color={iconPalettes.secondary.glyph}
+                iconBg={iconPalettes.secondary.bg}
+                iconBorderColor={iconPalettes.secondary.border}
+                chevronColor={rowChevronColor}
+                title={t('Memory & Performance')}
+                sub={t('RAM, Hermes & cache usage')}
+                onPress={handleOpenMemoryPerformance}
+                onPressIn={handlePrepareMemoryPerformance}
+              />
 
-                {/* Right-aligned disclosure chevron */}
-                <View style={styles.accountChevronWrap} pointerEvents="none">
-                  <Ionicons name="chevron-forward" size={17} color={rowChevronColor} />
-                </View>
-              </FastPressable>
-            ) : null}
+              <View style={styles.dividerInner} />
 
-            {isAccountConnected ? <View style={styles.accountHeaderDivider} /> : null}
+              <SettingRow
+                T={T}
+                styles={styles}
+                icon="help-circle-outline"
+                color={iconPalettes.secondary.glyph}
+                iconBg={iconPalettes.secondary.bg}
+                iconBorderColor={iconPalettes.secondary.border}
+                chevronColor={rowChevronColor}
+                title={t('Help')}
+                sub={t('FAQ')}
+                onPress={() => openReadySettingsRoute('/settings/help')}
+                onPressIn={handlePrepareHelp}
+              />
 
-            {/* New Account row — shown when the demo broker enables registration */}
-            {showNewAccountEntry ? (
+              <View style={styles.dividerInner} />
+
+              <SettingRow
+                T={T}
+                styles={styles}
+                iconElement={customIconElements.about}
+                color={iconPalettes.brand.glyph}
+                iconBg={iconPalettes.brand.bg}
+                iconBorderColor={iconPalettes.brand.border}
+                chevronColor={rowChevronColor}
+                title={t('About')}
+                sub={`v${appVersion}`}
+                onPress={handleOpenAbout}
+                onPressIn={handlePrepareAbout}
+              />
+            </View>
+
+            {/* Card 4: Logout — rendered only while an account is connected */}
+            {isAccountConnected ? <View style={styles.logoutContainer}>
               <FastPressable
                 style={({ pressed }) => [
-                  styles.row,
-                  pressed && styles.rowPressed,
+                  styles.singleRowCardLogout,
+                  styles.cardShadow,
+                  pressed && styles.singleRowCardLogoutPressed,
                 ]}
-                onPress={() => openReadySettingsRoute('/register-entry')}
-                onPressIn={() => prepareReadySettingsRoute('/register-entry')}
-                pressRetentionOffset={SETTINGS_SCROLL_PRESS_RETENTION_OFFSET}
-                android_ripple={{ color: `${iconPalettes.primary.glyph}24` }}
-                unstable_pressDelay={0}
-                latencyLabel="settings.register.open"
-                latencyBudgetMs={SETTINGS_REGISTER_ROUTE_LATENCY_BUDGET_MS}
+                onPress={handleLogout}
+                latencyLabel="settings.logout.prompt"
+                android_ripple={{ color: 'rgba(239, 68, 68, 0.16)' }}
                 accessibilityRole="button"
               >
                 <View
                   style={[
                     styles.iconBox,
                     {
-                      backgroundColor: iconPalettes.primary.bg,
-                      borderColor: iconPalettes.primary.border,
+                      backgroundColor: iconPalettes.danger.bg,
+                      borderColor: iconPalettes.danger.border,
                     },
                   ]}
                 >
-                  <Ionicons name="person-add-outline" size={19} color={iconPalettes.primary.glyph} />
+                  <Ionicons name="log-out-outline" size={19} color={iconPalettes.danger.glyph} />
                 </View>
 
-                <View style={styles.rowTextWrap}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>{t('New Account')}</Text>
-                </View>
-
-                <View style={styles.rowRight}>
-                  <Ionicons name="chevron-forward" size={16} color={rowChevronColor} />
-                </View>
+                <Text style={[styles.rowTitleSingle, { color: settingsDanger }]}>{t('Logout')}</Text>
               </FastPressable>
-            ) : null}
-
-            {showNewAccountEntry ? <View style={styles.dividerInner} /> : null}
-
-            {/* Economic Calendar row */}
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="calendar-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Economic Calender')}
-              sub=""
-              onPress={() => openReadySettingsRoute('/settings/economic-calendar')}
-              onPressIn={handlePrepareEconomicCalendar}
-            />
+            </View> : null}
           </View>
+          ) : null}
+          {iosTabBarBottomClearance > 0 ? <View style={{ height: iosTabBarBottomClearance }} /> : null}
+        </ScrollView>
 
-          {/* Card 2: Interface, Charts, Journal, Theme & One Click Trading */}
-          <View style={[styles.groupCard, styles.groupCardSpaced, styles.cardShadow]}>
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="globe-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Interface')}
-              sub={currentLanguageNative}
-              onPress={handleOpenInterface}
-              onPressIn={handlePrepareInterface}
-            />
+        {/* Confirmation dialog asking the user to confirm signing out of the active account. */}
+        <LogoutConfirmation
+          visible={Boolean(logoutConfirmationSession) && isAccountConnected && isScreenFocused}
+          T={T}
+          isDark={themeMode === 'dark'}
+          onCancel={cancelLogout}
+          onConfirm={confirmLogout}
+        />
 
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              iconElement={customIconElements.charts}
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Charts')}
-              onPress={handleOpenCharts}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="shield-checkmark-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Security')}
-              sub={securitySubtitle}
-              onPress={handleOpenSecurity}
-              onPressIn={handlePrepareSecurity}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="card-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Subscriptions')}
-              sub={t('Active plans')}
-              onPress={handleOpenSubscriptions}
-              onPressIn={handlePrepareSubscriptions}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="mail-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Mailbox')}
-              sub={t('Broker messages')}
-              onPress={handleOpenMailbox}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="newspaper-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('News')}
-              sub={t('Market news')}
-              onPress={handleOpenNews}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="notifications-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Enable News')}
-              sub={enableNews ? t('On') : t('Off')}
-              onPress={handleToggleEnableNews}
-              activateOnPressIn={Platform.OS !== 'ios'}
-              activateOnTouchStart={Platform.OS !== 'ios'}
-              rightElement={
-                <View pointerEvents="none">
-                  <AnimatedSlideToggle
-                    testID="settings-enable-news-toggle"
-                    value={enableNews}
-                    onTrackColor={settingsSwitchTrack}
-                    offTrackColor={settingsSwitchOffTrack}
-                    onThumbColor="#3b82f6"
-                    offThumbColor={settingsSwitchThumbInactive}
-                  />
-                </View>
-              }
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="document-text-outline"
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Journal')}
-              onPress={handleOpenJournal}
-              onPressIn={handlePrepareJournal}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon={themeMode === 'light' ? 'sunny-outline' : 'moon-outline'}
-              color={iconPalettes.primary.glyph}
-              iconBg={iconPalettes.primary.bg}
-              iconBorderColor={iconPalettes.primary.border}
-              chevronColor={rowChevronColor}
-              title={t('Theme')}
-              sub={themeMode === 'light' ? t('Light Mode') : t('Dark Mode')}
-              onPress={toggleThemeMode}
-              activateOnPressIn={Platform.OS !== 'ios'}
-              activateOnTouchStart={Platform.OS !== 'ios'}
-              rightElement={
-                <View pointerEvents="none">
-                  <AnimatedSlideToggle
-                    testID="settings-theme-toggle"
-                    value={themeMode === 'light'}
-                    onTrackColor={settingsSwitchTrack}
-                    offTrackColor={settingsSwitchOffTrack}
-                    onThumbColor="#3b82f6"
-                    offThumbColor={settingsSwitchThumbInactive}
-                  />
-                </View>
-              }
-            />
-
-            {isAccountConnected ? (
-              <>
-                <View style={styles.dividerInner} />
-
-                <SettingRow
-                  T={T}
-                  styles={styles}
-                  icon="flash-outline"
-                  color={iconPalettes.primary.glyph}
-                  iconBg={iconPalettes.primary.bg}
-                  iconBorderColor={iconPalettes.primary.border}
-                  chevronColor={rowChevronColor}
-                  title={t('One Click Trading')}
-                  sub={oneClickAccepted ? t('On') : t('Off')}
-                  onPress={() => handleOneClickPreferenceChange(!oneClickAccepted)}
-                  rightElement={
-                    <Switch
-                      value={oneClickAccepted}
-                      onValueChange={handleOneClickPreferenceChange}
-                      trackColor={{ false: settingsSwitchOffTrack, true: settingsSwitchTrack }}
-                      thumbColor={oneClickAccepted ? settingsAccentActive : settingsSwitchThumbInactive}
-                      {...({
-                        activeThumbColor: settingsAccentActive,
-                        activeTrackColor: settingsSwitchTrack,
-                        thumbTintColor: oneClickAccepted ? settingsAccentActive : settingsSwitchThumbInactive,
-                      } as any)}
-                    />
-                  }
-                />
-              </>
-            ) : null}
-          </View>
-
-          {/* Card 3: Support, Report a Bug, Help & About */}
-          <View style={[styles.groupCard, styles.groupCardSpaced, styles.cardShadow]}>
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="headset-outline"
-              color={iconPalettes.secondary.glyph}
-              iconBg={iconPalettes.secondary.bg}
-              iconBorderColor={iconPalettes.secondary.border}
-              chevronColor={rowChevronColor}
-              title={t('Support')}
-              sub={supportEmail}
-              onPress={handleEmailSupport}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="bug-outline"
-              color={iconPalettes.secondary.glyph}
-              iconBg={iconPalettes.secondary.bg}
-              iconBorderColor={iconPalettes.secondary.border}
-              chevronColor={rowChevronColor}
-              title={t('Report a Bug')}
-              sub={t('Tell us what went wrong')}
-              onPress={handleReportBug}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              icon="help-circle-outline"
-              color={iconPalettes.secondary.glyph}
-              iconBg={iconPalettes.secondary.bg}
-              iconBorderColor={iconPalettes.secondary.border}
-              chevronColor={rowChevronColor}
-              title={t('Help')}
-              sub={t('FAQ')}
-              onPress={() => openReadySettingsRoute('/settings/help')}
-              onPressIn={handlePrepareHelp}
-            />
-
-            <View style={styles.dividerInner} />
-
-            <SettingRow
-              T={T}
-              styles={styles}
-              iconElement={customIconElements.about}
-              color={iconPalettes.brand.glyph}
-              iconBg={iconPalettes.brand.bg}
-              iconBorderColor={iconPalettes.brand.border}
-              chevronColor={rowChevronColor}
-              title={t('About')}
-              sub={`v${appVersion}`}
-              onPress={handleOpenAbout}
-              onPressIn={handlePrepareAbout}
-            />
-          </View>
-
-          {/* Card 4: Logout — rendered only while an account is connected */}
-          {isAccountConnected ? <View style={styles.logoutContainer}>
-            <FastPressable
-              style={({ pressed }) => [
-                styles.singleRowCardLogout,
-                styles.cardShadow,
-                pressed && styles.singleRowCardLogoutPressed,
-              ]}
-              onPress={handleLogout}
-              latencyLabel="settings.logout.prompt"
-              android_ripple={{ color: 'rgba(239, 68, 68, 0.16)' }}
-              accessibilityRole="button"
-            >
-              <View
-                style={[
-                  styles.iconBox,
-                  {
-                    backgroundColor: iconPalettes.danger.bg,
-                    borderColor: iconPalettes.danger.border,
-                  },
-                ]}
-              >
-                <Ionicons name="log-out-outline" size={19} color={iconPalettes.danger.glyph} />
-              </View>
-
-              <Text style={[styles.rowTitleSingle, { color: settingsDanger }]}>{t('Logout')}</Text>
-            </FastPressable>
-          </View> : null}
-        </View>
-        {iosTabBarBottomClearance > 0 ? <View style={{ height: iosTabBarBottomClearance }} /> : null}
-      </ScrollView>
-
-      {/* Confirmation dialog asking the user to confirm signing out of the active account. */}
-      <LogoutConfirmation
-        visible={Boolean(logoutConfirmationSession) && isAccountConnected && isScreenFocused}
-        T={T}
-        isDark={themeMode === 'dark'}
-        onCancel={cancelLogout}
-        onConfirm={confirmLogout}
-      />
-
-      {/* Institutional confirmation modal shown when disabling One-Click Trading. */}
-      <OneClickDisableModal
-        prompt={isAccountConnected && isScreenFocused ? oneClickDisablePrompt : null}
-        isDark={themeMode === 'dark'}
-        onClose={() => setOneClickDisablePrompt(null)}
-      />
-    </Screen>
+        {/* Institutional confirmation modal shown when disabling One-Click Trading. */}
+        <OneClickDisableModal
+          prompt={isAccountConnected && isScreenFocused ? oneClickDisablePrompt : null}
+          isDark={themeMode === 'dark'}
+          onClose={() => setOneClickDisablePrompt(null)}
+        />
+      </Screen>
     </ThemeModeRenderPriorityContext.Provider>
   );
 });

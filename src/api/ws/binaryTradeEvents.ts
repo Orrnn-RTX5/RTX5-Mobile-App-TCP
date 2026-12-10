@@ -25,6 +25,7 @@
 // ============================================================================
 
 import {
+  applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../../utils/apiLatency';
@@ -278,8 +279,12 @@ export function parseBinaryStreamTradeEvents(
   }
 
   // Reclaim temporary burst capacity once the accumulator drains.
-  if (state.len === 0 && state.buf.byteLength > SHRINK_THRESHOLD_CAPACITY) {
-    state.buf = new Uint8Array(INITIAL_ACCUM_CAPACITY);
+  if (state.len <= INITIAL_ACCUM_CAPACITY / 2 && state.buf.byteLength > SHRINK_THRESHOLD_CAPACITY) {
+    const shrunk = new Uint8Array(INITIAL_ACCUM_CAPACITY);
+    if (state.len > 0) {
+      shrunk.set(state.buf.subarray(0, state.len), 0);
+    }
+    state.buf = shrunk;
   }
 
   return events;
@@ -517,15 +522,19 @@ export class BinaryTradeEventSubscriber {
 
     try {
       const body = encodeBinaryAccountSub(accountLogin, token);
-      const resp = await fetch(`${origin}/__rtx5_binary_account_sub`, {
-        method: 'POST',
-        signal: timeoutController?.signal,
-        headers: {
-          'Content-Type': 'application/octet-stream',
-        },
-        body: body as BodyInit,
-        cache: 'no-store',
-      });
+      const subUrl = `${origin}/__rtx5_binary_account_sub`;
+      const resp = await fetch(
+        subUrl,
+        applyIosLoopbackConnectionCloseHeader(subUrl, {
+          method: 'POST',
+          signal: timeoutController?.signal,
+          headers: {
+            'Content-Type': 'application/octet-stream',
+          },
+          body: body as BodyInit,
+          cache: 'no-store',
+        }),
+      );
       if (resp && isEndpointUnsupportedStatus(resp.status)) {
         this.accountSubUnsupported = true;
       }

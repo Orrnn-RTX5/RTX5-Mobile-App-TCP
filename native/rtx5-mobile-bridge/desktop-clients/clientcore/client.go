@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math/rand/v2"
 	"mime"
 	"net"
 	"net/http"
@@ -132,9 +133,10 @@ type DesktopClient struct {
 	suspendMu        sync.Mutex
 	resumeCh         chan struct{}
 	suspendNotifyCh  chan struct{}
-	wakeMu           sync.Mutex
-	lastWakeAt       time.Time
-	lastTrimUnixNano atomic.Int64
+	wakeMu                sync.Mutex
+	lastWakeAt            time.Time
+	lastTrimUnixNano      atomic.Int64
+	lastNetChangeUnixNano atomic.Int64
 }
 
 var activeMobileClient atomic.Pointer[DesktopClient]
@@ -508,16 +510,22 @@ func EnsureMobileBridgeActive() bool {
 					c.activeMux = nil
 				}
 				c.mu.Unlock()
-			} else if _, perr := actSess.MeasurePingRTT(3 * time.Second); perr != nil {
-				_ = actSess.Close()
-				c.mu.Lock()
-				if c.activeMux == actSess {
-					c.activeMux = nil
+			} else if lastRx := actSess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 8*time.Second {
+				// Tunnel received real frames recently; keep healthy high-RTT cellular link alive.
+			} else if _, perr := actSess.MeasurePingRTT(8 * time.Second); perr != nil {
+				if lastRx2 := actSess.LastActivityTime(); !lastRx2.IsZero() && time.Since(lastRx2) < 8*time.Second {
+					log.Printf("[RTX5TCP] resume main tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx2).Round(time.Millisecond))
+				} else {
+					_ = actSess.Close()
+					c.mu.Lock()
+					if c.activeMux == actSess {
+						c.activeMux = nil
+					}
+					c.mu.Unlock()
 				}
-				c.mu.Unlock()
 			}
 		}
-		_, _ = c.getOrDialSession()
+		_, actErr := c.getOrDialSession()
 
 		if ordSess != nil && ordSess != actSess {
 			if wasSuspended {
@@ -527,16 +535,24 @@ func EnsureMobileBridgeActive() bool {
 					c.orderMux = nil
 				}
 				c.mu.Unlock()
-			} else if _, perr := ordSess.MeasurePingRTT(3 * time.Second); perr != nil {
-				_ = ordSess.Close()
-				c.mu.Lock()
-				if c.orderMux == ordSess {
-					c.orderMux = nil
+			} else if lastRx := ordSess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 8*time.Second {
+				// Order tunnel received real frames recently; keep alive.
+			} else if _, perr := ordSess.MeasurePingRTT(8 * time.Second); perr != nil {
+				if lastRx2 := ordSess.LastActivityTime(); !lastRx2.IsZero() && time.Since(lastRx2) < 8*time.Second {
+					log.Printf("[RTX5TCP] resume order tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx2).Round(time.Millisecond))
+				} else {
+					_ = ordSess.Close()
+					c.mu.Lock()
+					if c.orderMux == ordSess {
+						c.orderMux = nil
+					}
+					c.mu.Unlock()
 				}
-				c.mu.Unlock()
 			}
 		}
-		_, _ = c.getOrDialOrderSession()
+		if actErr == nil && !c.suspended.Load() {
+			_, _ = c.getOrDialOrderSession()
+		}
 
 		if c.cfg.Kind != KindSuperAdmin && !c.suspended.Load() {
 			c.refreshBrokerDirectory(false)
@@ -544,6 +560,92 @@ func EnsureMobileBridgeActive() bool {
 	}()
 
 	return true
+}
+
+// NotifyMobileNetworkChanged triggers an immediate debounced liveness probe on
+// active upstream Binary TCP tunnels after an OS network handoff (Wi-Fi <-> Cellular)
+// so stale half-open sockets are recycled in ~4s instead of waiting 20-32s for the idle loop.
+func NotifyMobileNetworkChanged() {
+	ignoreSigPipe()
+	c := activeMobileClient.Load()
+	if c == nil {
+		return
+	}
+	c.NotifyMobileNetworkChanged()
+}
+
+func (c *DesktopClient) NotifyMobileNetworkChanged() {
+	if c == nil || c.suspended.Load() {
+		return
+	}
+	nowNano := time.Now().UnixNano()
+	prev := c.lastNetChangeUnixNano.Load()
+	if prev > 0 && nowNano-prev < int64(time.Second) {
+		return
+	}
+	if !c.lastNetChangeUnixNano.CompareAndSwap(prev, nowNano) {
+		return
+	}
+
+	go func() {
+		if c.suspended.Load() {
+			return
+		}
+		c.mu.RLock()
+		actSess := c.activeMux
+		ordSess := c.orderMux
+		c.mu.RUnlock()
+
+		probeAndRecycle := func(sess *rtx5tcp.MuxSession, isOrder bool) {
+			if sess == nil || c.suspended.Load() {
+				return
+			}
+			if lastRx := sess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 2*time.Second {
+				return
+			}
+			if _, perr := sess.MeasurePingRTT(4 * time.Second); perr != nil && !c.suspended.Load() {
+				if lastRx2 := sess.LastActivityTime(); !lastRx2.IsZero() && time.Since(lastRx2) < 2*time.Second {
+					return
+				}
+				_ = sess.Close()
+				c.mu.Lock()
+				if isOrder {
+					if c.orderMux == sess {
+						c.orderMux = nil
+					}
+				} else {
+					if c.activeMux == sess {
+						c.activeMux = nil
+					}
+				}
+				c.mu.Unlock()
+			}
+		}
+
+		var wg sync.WaitGroup
+		if actSess != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				probeAndRecycle(actSess, false)
+			}()
+		}
+		if ordSess != nil && ordSess != actSess {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				probeAndRecycle(ordSess, true)
+			}()
+		}
+		wg.Wait()
+
+		if c.suspended.Load() {
+			return
+		}
+		if _, err := c.getOrDialSession(); err == nil && !c.suspended.Load() {
+			_, _ = c.getOrDialOrderSession()
+		}
+	}()
 }
 
 // tcpNoDelayListener wraps the local 127.0.0.1 loopback net.Listener so every
@@ -1007,14 +1109,20 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 				}
 				c.mu.Unlock()
 			} else if perr != nil && !c.suspended.Load() {
-				// Close half-open zombie tunnel immediately on ping failure so subsequent
-				// RPCs/WebSockets do not hang for 90s waiting on a dead socket.
-				_ = sess.Close()
-				c.mu.Lock()
-				if c.activeMux == sess {
-					c.activeMux = nil
+				if lastRx := sess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 10*time.Second {
+					// Real encrypted frames arrived within the last 10s (e.g. heavy 2G/3G RPC download
+					// queuing Pong behind response chunks); skip closing so we do not trigger a ping death spiral.
+					log.Printf("[RTX5TCP] main tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx).Round(time.Millisecond))
+				} else {
+					// Close half-open zombie tunnel immediately on ping failure so subsequent
+					// RPCs/WebSockets do not hang for 90s waiting on a dead socket.
+					_ = sess.Close()
+					c.mu.Lock()
+					if c.activeMux == sess {
+						c.activeMux = nil
+					}
+					c.mu.Unlock()
 				}
-				c.mu.Unlock()
 			}
 		} else {
 			dialFailed = true
@@ -1023,18 +1131,22 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 		if firstBoot && warmOrderFastLane {
 			wg.Wait()
 			firstBoot = false
-		} else if warmOrderFastLane && !c.suspended.Load() {
+		} else if warmOrderFastLane && !c.suspended.Load() && !(c.cfg.Kind == KindMobile && dialFailed) {
 			c.mu.RLock()
 			actSess := c.activeMux
 			c.mu.RUnlock()
 			if orderSess, oerr := c.getOrDialOrderSession(); oerr == nil && orderSess != nil && orderSess != actSess {
 				if _, perr := orderSess.MeasurePingRTT(orderPingTimeout); perr != nil && !c.suspended.Load() {
-					_ = orderSess.Close()
-					c.mu.Lock()
-					if c.orderMux == orderSess {
-						c.orderMux = nil
+					if lastRx := orderSess.LastActivityTime(); !lastRx.IsZero() && time.Since(lastRx) < 10*time.Second {
+						log.Printf("[RTX5TCP] order tunnel ping timed out under active RX (%v ago); keeping tunnel alive", time.Since(lastRx).Round(time.Millisecond))
+					} else {
+						_ = orderSess.Close()
+						c.mu.Lock()
+						if c.orderMux == orderSess {
+							c.orderMux = nil
+						}
+						c.mu.Unlock()
 					}
-					c.mu.Unlock()
 				}
 			}
 		}
@@ -1046,6 +1158,8 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 			c.mu.RUnlock()
 			if hasCachedBrokers {
 				dirRefreshInterval = 60 * time.Second
+			} else {
+				dirRefreshInterval = 15 * time.Second
 			}
 		}
 		if c.cfg.Kind != KindSuperAdmin && !c.suspended.Load() && time.Since(lastDirRefresh) >= dirRefreshInterval {
@@ -1053,7 +1167,8 @@ func (c *DesktopClient) backgroundReconnectLoop() {
 			go c.refreshBrokerDirectory(false)
 		}
 		if dialFailed && c.cfg.Kind == KindMobile {
-			c.sleepOrSuspend(dialBackoff)
+			jitter := time.Duration(rand.Int64N(int64(dialBackoff/4) + 1))
+			c.sleepOrSuspend(dialBackoff + jitter)
 			if dialBackoff < 15*time.Second {
 				dialBackoff *= 2
 				if dialBackoff > 15*time.Second {
@@ -1284,7 +1399,7 @@ func (c *DesktopClient) querySuperAdminBrokerDirectory() ([]DiscoveredBroker, er
 
 	dialTimeout := 1200 * time.Millisecond
 	if c.cfg.Kind == KindMobile {
-		dialTimeout = 4000 * time.Millisecond
+		dialTimeout = 8 * time.Second
 	}
 
 	var lastErr error

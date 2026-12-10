@@ -2,13 +2,13 @@
 // FILE: historyFilterNavigationPerformanceSource.test.ts
 //
 // What this test file protects:
-// That the History date filter opens and closes instantly, and that its calendar stays accessible
-// and safe.
+// That the History date filter opens natively and responsively on iOS (`formSheet`) and Android
+// (`containedTransparentModal` with `default` transition), falls back cleanly to its retained host
+// on non-mobile platforms, and keeps its calendar accessible and safe.
 //
 // How it checks: it reads source files as text (History screen, filter host, filter controller,
-// filter screen and the root layout) and checks that the fast-open setup is still in place: the
-// clock button reacts on the first touch, the filter is shown by revealing an always-present layer
-// instead of moving to a new page, and the back button just hides that layer.
+// filter screen and the root layout) and checks the native route push on mobile, native sheet
+// presentation options in `app/_layout.tsx`, touch-down responsiveness, and calendar safety.
 // =============================================================================
 
 import assert from 'node:assert/strict';
@@ -20,9 +20,9 @@ import test from 'node:test';
 const readSource = (path: string) =>
   readFileSync(resolve(process.cwd(), path), 'utf8');
 
-// The clock button must open the filter layer on touch-down, without a page change, and the layer
-// must be placed in the root layout.
-test('History clock opens its retained filter host on touch-down (chart-options class)', () => {
+// The clock button opens `/history/filter` via native `router.push` on iOS & Android (with the
+// retained host preserved as fallback) and reacts on touch-down.
+test('History clock opens native /history/filter route on mobile touch-down with retained host fallback', () => {
   const source = readSource('src/features/history/HistoryScreen.tsx');
   const hostSource = readSource('src/features/history/HistoryFilterHost.tsx');
   const controllerSource = readSource(
@@ -40,19 +40,15 @@ test('History clock opens its retained filter host on touch-down (chart-options 
 
   assert.notEqual(clockStart, -1);
 
-  // Opening the filter goes through the timed fast action and shows the host layer, and does not
-  // push a new page.
-  assert.match(
-    source,
-    /const openHistoryFilter = useCallback\(\(\) => \{[\s\S]*runImmediateAction\('history\.filter\.open'[\s\S]*showHistoryFilterHost\(\);/,
+  // Opening the filter goes through the timed fast action, pushes `/history/filter` natively on
+  // iOS & Android, and falls back to `showHistoryFilterHost()` on non-mobile platforms.
+  const openHistoryFilterSource = source.slice(
+    source.indexOf('const openHistoryFilter'),
+    source.indexOf('const { historyRange'),
   );
-
-  assert.doesNotMatch(
-    source.slice(
-      source.indexOf('const openHistoryFilter'),
-      source.indexOf('const { historyRange'),
-    ),
-    /router\.push\(['"]\/history\/filter['"]\)/,
+  assert.match(
+    openHistoryFilterSource,
+    /const openHistoryFilter = useCallback\(\(\) => \{[\s\S]*runImmediateAction\('history\.filter\.open', \(\) => \{[\s\S]*if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{\s*router\.push\('\/history\/filter'\);\s*return;\s*\}[\s\S]*showHistoryFilterHost\(\);/,
   );
 
   // The clock button opens the filter and reacts on the very first touch with no delay.
@@ -61,8 +57,8 @@ test('History clock opens its retained filter host on touch-down (chart-options 
   assert.match(clockSource, /activateOnTouchStart/);
   assert.match(clockSource, /unstable_pressDelay=\{0\}/);
 
-  // The host builds the filter screen in hosted mode, changes the native view directly, the
-  // controller shows it at once, and the root layout includes the host.
+  // The retained fallback host builds the filter screen in hosted mode, changes the native view
+  // directly, the controller shows it at once, and the root layout includes the host.
   assert.match(
     hostSource,
     /HistoryFilterScreen[\s\S]*hosted[\s\S]*onHostedBack=\{closeHost\}/,
@@ -75,9 +71,9 @@ test('History clock opens its retained filter host on touch-down (chart-options 
   assert.match(rootSource, /<HistoryFilterHost \/>/);
 });
 
-// The filter's back button reacts on the first touch and, when hosted, only hides the layer. The
-// route version of the filter also opens without animation.
-test('History filter backs on touch-down via hosted hide (no stack pop lag)', () => {
+// The `/history/filter` route uses native `historyFilterSheetOptions` (`formSheet` on iOS,
+// `default` + `containedTransparentModal` on Android) and the back button reacts on touch-down.
+test('History filter uses native formSheet/modal options and backs immediately on touch-down', () => {
   const rootSource = readSource('app/_layout.tsx');
   const filterSource = readSource(
     'src/features/history/HistoryFilterScreen/HistoryFilterScreen.tsx',
@@ -85,12 +81,12 @@ test('History filter backs on touch-down via hosted hide (no stack pop lag)', ()
 
   assert.match(
     rootSource,
-    /const historyFilterScreenOptions = useMemo\(\(\) => \(\{[\s\S]*headerShown: false,[\s\S]*animation: isIosNativeStack \? \('ios_from_right' as const\) : \('none' as const\),[\s\S]*presentation: isIosNativeStack \? \('card' as const\) : \('containedTransparentModal' as const\),[\s\S]*gestureEnabled: isIosNativeStack,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},[\s\S]*\} as const\)/,
+    /const historyFilterSheetOptions = useMemo\(\(\) => \(\s*Platform\.OS === 'ios'\s*\?\s*\{\s*headerShown: false,\s*presentation: 'formSheet' as const,\s*sheetGrabberVisible: true,\s*sheetAllowedDetents: \[0\.75, 1\.0\],\s*gestureEnabled: true,\s*contentStyle: \{ backgroundColor: T\.bg \},\s*\}\s*:\s*\{\s*headerShown: false,\s*animation: 'default' as const,\s*presentation: 'containedTransparentModal' as const,\s*gestureEnabled: false,\s*contentStyle: \{ backgroundColor: T\.bg \},\s*\}\s*\), \[T\.bg\]\);/,
   );
 
   assert.match(
     rootSource,
-    /name='history\/filter' options=\{historyFilterScreenOptions\}/,
+    /name='history\/filter' options=\{historyFilterSheetOptions\}/,
   );
 
   assert.match(
@@ -100,7 +96,7 @@ test('History filter backs on touch-down via hosted hide (no stack pop lag)', ()
 
   assert.match(
     filterSource,
-    /const handleBack = useCallback\(\(\) => \{[\s\S]*if \(hosted && onHostedBack\) \{[\s\S]*onHostedBack\(\);/,
+    /const handleBack = useCallback\(\(\) => \{[\s\S]*if \(hosted && onHostedBack\) \{[\s\S]*onHostedBack\(\);[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/history'\);/,
   );
 });
 

@@ -47,10 +47,8 @@ import { useTheme } from '../../../ui/theme/useTheme';
 import { usePlaceOrderExecutor } from '../../../query/orders';
 import { createMarketOrderIntentId } from '../../../api/orders/marketOrderInFlight';
 import { ChartTradeReceiptStack } from '../../chart/components/ChartTradeReceiptStack';
-import { OneClickRiskDisclaimerOverlay } from '../../chart/components/OneClickRiskDisclaimerOverlay';
 import { useMarketTradeReceipts } from '../../trade/useMarketTradeReceipts';
 import { useInstrumentMeta } from '../../../query/instruments';
-import { useAlertsQuery } from '../../../query/alerts';
 import { useLatestDailyCandle } from '../../../domain/candles/query/candles';
 
 // Helpers: account number, price formatting, trade checks, error texts and navigation.
@@ -219,6 +217,11 @@ export function SymbolDetailsScreen() {
 
     backNavigationStartedRef.current = true;
 
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, '/(tabs)/quotes');
+      return;
+    }
+
     const coverRevision = beginQuoteInfoBackCover('details', symbol);
 
     scheduleBackNavigationAfterVisualFrame(() => {
@@ -284,10 +287,9 @@ export function SymbolDetailsInteractiveContent({
   // trading is on.
   const setChartSymbol = useUserPreferences((s) => s.setChartSymbol);
   const chartTimeframe = useUserPreferences((s) => s.chartTimeframe);
-  const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
-  const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
-  const setOneClickDisclaimerAccepted = useUserPreferences((s) => s.setOneClickDisclaimerAccepted);
-  const [pendingOneClickSide, setPendingOneClickSide] = useState<'buy' | 'sell' | null>(null);
+  const oneClickAccepted = useUserPreferences(
+    (s) => s.oneClickAccepted && s.oneClickDisclaimerAccepted,
+  );
 
   // True when the user is not logged in (only browsing). Then trade taps ask the user to log in.
   const isPublicDemoTradePrompt = useUserPreferences(
@@ -302,18 +304,12 @@ export function SymbolDetailsInteractiveContent({
   const isScreenFocused = useIsFocused();
   const active = activeOverride ?? isScreenFocused;
 
-  // The user's price alerts. The bell icon is filled when this symbol has an alert that has not
-  // fired yet.
-  const { data: alerts = [] } = useAlertsQuery({ enabled: active });
-  const alertOn = alerts.some((alert) => !alert.triggered && normalizeSymbol(alert.symbol) === symbol);
-
-  // Opens the Price Alerts screen for this symbol.
-  const handleOpenPriceAlerts = useCallback(() => {
-    router.push({ pathname: '/chart/alerts', params: { symbol } });
-  }, [symbol]);
-
-  // Opens dedicated Market Statistics via the instant UI-thread launch shell.
+  // Opens dedicated Market Statistics via native Stack push on iOS/Android or the launch shell fallback.
   const handleOpenMarketStatistics = useCallback(() => {
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      router.push({ pathname: '/quotes/market-statistics', params: { symbol } });
+      return;
+    }
     prepareQuoteInfoLaunch(symbol);
     const launchRevision = showQuoteInfoLaunch('market-statistics', symbol);
     scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
@@ -325,13 +321,17 @@ export function SymbolDetailsInteractiveContent({
     });
   }, [symbol]);
 
-  // Opens dedicated Properties (Contract Specification & Trading Hours) via the instant UI-thread launch shell.
+  // Opens dedicated Properties (Contract Specification & Trading Hours) via native Stack push on iOS/Android.
   const handleOpenProperties = useCallback(() => {
     void preloadDeferredRouteModule(
       SYMBOL_PROPERTIES_ROUTE_MODULE_CACHE_KEY,
       loadSymbolPropertiesScreenRoute,
     );
     prefetchSymbolSpecification(symbol);
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      router.push({ pathname: '/quotes/properties', params: { symbol } });
+      return;
+    }
     prepareQuoteInfoLaunch(symbol);
     const launchRevision = showQuoteInfoLaunch('properties', symbol);
     scheduleQuoteInfoLaunchNavigation(launchRevision, () => {
@@ -382,7 +382,7 @@ export function SymbolDetailsInteractiveContent({
   // Live price for the symbol (only while active), and whether trading with it is allowed right
   // now.
   const liveQuotes = useMarketData([symbol], active);
-  const liveSnapshot = useLiveQuoteSnapshot(symbol, active, Platform.OS === 'ios' ? 250 : 0);
+  const liveSnapshot = useLiveQuoteSnapshot(symbol, active, Platform.OS === 'ios' ? 33 : 0);
   const liveQuote = liveQuotes[symbol] as Partial<QuoteItem> | undefined;
   const quoteActionAvailability = resolveSessionQuoteActionAvailability(liveQuote);
 
@@ -579,10 +579,14 @@ export function SymbolDetailsInteractiveContent({
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
 
+    const oneClickState = useUserPreferences.getState();
+    const isOneClickTradingActive =
+      oneClickState.oneClickAccepted && oneClickState.oneClickDisclaimerAccepted !== false;
+
     // No valid trading session: the login pop-up opens (remembering what the user wanted to do),
     // and nothing else happens here.
     if (requestOrrnnDemoTradeAuth({
-      kind: useUserPreferences.getState().oneClickAccepted ? 'market-order' : 'order-ticket',
+      kind: isOneClickTradingActive ? 'market-order' : 'order-ticket',
       symbol,
       side,
       origin: 'quotes',
@@ -590,19 +594,11 @@ export function SymbolDetailsInteractiveContent({
       return;
     }
 
-    // One-click trading is off: open the order ticket for this symbol and side, and load its data.
-    if (!useUserPreferences.getState().oneClickAccepted) {
+    // One-click trading is off: open the order ticket directly with no One-Click popup.
+    if (!isOneClickTradingActive) {
       // Navigate before prefetching; opening the ticket never submits an order.
       router.navigate({ pathname: '/trade/order-ticket', params: { symbol, side, origin: 'quotes' } });
       prefetchOrderTicketData(resolveTradingLoginString(), symbol);
-      return;
-    }
-
-    if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
-      if (typeof setPendingOneClickSide === 'function') {
-        setPendingOneClickSide(side);
-      }
-
       return;
     }
 
@@ -682,6 +678,14 @@ export function SymbolDetailsInteractiveContent({
       return;
     }
 
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      // On iOS and Android, push directly onto the built-in native Stack so Order Ticket
+      // opens and pops natively without a competing JS launch cover.
+      router.push({ pathname: '/trade/order-ticket', params: { symbol, origin: 'quotes' } });
+      prefetchOrderTicketData(resolveTradingLoginString(), symbol);
+      return;
+    }
+
     // Show the ticket shell now, then open the real ticket after one frame. If opening fails, hide
     // the shell.
     // Same handoff as Quotes > New Order: paint the lightweight ticket shell
@@ -740,7 +744,6 @@ export function SymbolDetailsInteractiveContent({
     : `${spreadPointsText} ${t('pts')}`;
 
   // Live data-driven subtitles for the Instrument Data navigation rows (no generic boilerplate).
-  const activeAlertsCount = alerts.filter((alert) => !alert.triggered && normalizeSymbol(alert.symbol) === symbol).length;
   const previewLow = dailyRangeCandle?.low ?? (Number.isFinite(q.low) && q.low > 0 ? q.low : undefined);
   const previewHigh = dailyRangeCandle?.high ?? (Number.isFinite(q.high) && q.high > 0 ? q.high : undefined);
   const previewVolume = formatCompactVolume(liveQuote?.volume ?? liveSnapshot?.volume ?? dailyRangeCandle?.volume);
@@ -781,7 +784,7 @@ export function SymbolDetailsInteractiveContent({
         borderBottomWidth: QUOTE_DETAILS_IOS_PREMIUM ? 0 : StyleSheet.hairlineWidth,
         borderBottomColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)',
       }}>
-        {/* Bar row: back orb/arrow, centered title, and (on iOS) Price Alerts + Share toolbar icons. */}
+        {/* Bar row: back orb/arrow, centered title, and (on iOS) Share toolbar icon. */}
         <View style={QUOTE_DETAILS_IOS_PREMIUM ? s.ios.navBar : { height: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 }}>
           {/* Back button. Reacts on touch-down for speed. */}
           <View style={QUOTE_DETAILS_IOS_PREMIUM ? s.ios.navLeftSlot : undefined}>
@@ -822,17 +825,6 @@ export function SymbolDetailsInteractiveContent({
 
           {QUOTE_DETAILS_IOS_PREMIUM ? (
             <View style={s.ios.navRightSlot}>
-              <Pressable
-                style={s.ios.navIconBtn}
-                accessibilityRole="button"
-                accessibilityLabel={t('Price Alerts')}
-                activateOnPressIn
-                disabled={!active}
-                latencyLabel="quoteInfo.properties.priceAlerts"
-                onPress={handleOpenPriceAlerts}
-              >
-                <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={21} color={alertOn ? '#FACC15' : T.text} />
-              </Pressable>
               <Pressable
                 style={s.ios.navIconBtn}
                 accessibilityRole="button"
@@ -933,7 +925,6 @@ export function SymbolDetailsInteractiveContent({
                   disabled={tradeSideDisabled}
                   onPress={() => handleTrade('sell')}
                   activateOnPressIn={Platform.OS !== 'ios'}
-                  activateOnTouchStart={Platform.OS !== 'ios'}
                   unstable_pressDelay={0}
                   latencyLabel="symbolDetails.trade.sell"
                   latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -962,7 +953,6 @@ export function SymbolDetailsInteractiveContent({
                   disabled={tradeSideDisabled}
                   onPress={() => handleTrade('buy')}
                   activateOnPressIn={Platform.OS !== 'ios'}
-                  activateOnTouchStart={Platform.OS !== 'ios'}
                   unstable_pressDelay={0}
                   latencyLabel="symbolDetails.trade.buy"
                   latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -995,7 +985,6 @@ export function SymbolDetailsInteractiveContent({
               <Pressable
                 style={({ pressed }) => [s.ios.actionBtn, s.ios.actionPrimary, pressed && { opacity: 0.85 }]}
                 activateOnPressIn={Platform.OS !== 'ios'}
-                activateOnTouchStart={Platform.OS !== 'ios'}
                 unstable_pressDelay={0}
                 latencyLabel="quoteInfo.properties.tradeNow"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1008,7 +997,6 @@ export function SymbolDetailsInteractiveContent({
               <Pressable
                 style={({ pressed }) => [s.ios.actionBtn, s.ios.actionSecondary, pressed && { opacity: 0.8 }]}
                 activateOnPressIn={Platform.OS !== 'ios'}
-                activateOnTouchStart={Platform.OS !== 'ios'}
                 unstable_pressDelay={0}
                 latencyLabel="quoteInfo.properties.fullChart"
                 onPress={handleOpenFullChart}
@@ -1040,15 +1028,6 @@ export function SymbolDetailsInteractiveContent({
                 </View>
 
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 6, marginRight: -8 }}>
-                  <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }}
-                    accessibilityRole="button" accessibilityLabel={t('Price Alerts')}
-                    activateOnPressIn
-                    disabled={!active}
-                    latencyLabel="quoteInfo.properties.priceAlerts"
-                    onPress={handleOpenPriceAlerts}>
-                    <Ionicons name={alertOn ? 'notifications' : 'notifications-outline'} size={22} color={alertOn ? '#FACC15' : T.textSub} />
-                  </Pressable>
-
                   <Pressable style={{ paddingHorizontal: 6, paddingVertical: 4 }} onPress={handleShare}>
                     <Ionicons name="share-outline" size={22} color={T.textSub} />
                   </Pressable>
@@ -1082,7 +1061,6 @@ export function SymbolDetailsInteractiveContent({
                     disabled={tradeSideDisabled}
                     onPress={() => handleTrade('sell')}
                     activateOnPressIn={Platform.OS !== 'ios'}
-                    activateOnTouchStart={Platform.OS !== 'ios'}
                     unstable_pressDelay={0}
                     latencyLabel="symbolDetails.trade.sell"
                     latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1116,7 +1094,6 @@ export function SymbolDetailsInteractiveContent({
                     disabled={tradeSideDisabled}
                     onPress={() => handleTrade('buy')}
                     activateOnPressIn={Platform.OS !== 'ios'}
-                    activateOnTouchStart={Platform.OS !== 'ios'}
                     unstable_pressDelay={0}
                     latencyLabel="symbolDetails.trade.buy"
                     latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1157,7 +1134,6 @@ export function SymbolDetailsInteractiveContent({
               <Pressable
                 style={({ pressed }) => [s.act.btn, s.act.buyBtn, pressed && { opacity: 0.85 }]}
                 activateOnPressIn={Platform.OS !== 'ios'}
-                activateOnTouchStart={Platform.OS !== 'ios'}
                 unstable_pressDelay={0}
                 latencyLabel="quoteInfo.properties.tradeNow"
                 latencyBudgetMs={CRITICAL_TRADE_ACTION_MAX_LATENCY_MS}
@@ -1171,7 +1147,6 @@ export function SymbolDetailsInteractiveContent({
               <Pressable
                 style={({ pressed }) => [s.act.btn, s.act.chartBtn, pressed && { opacity: 0.85 }]}
                 activateOnPressIn={Platform.OS !== 'ios'}
-                activateOnTouchStart={Platform.OS !== 'ios'}
                 unstable_pressDelay={0}
                 latencyLabel="quoteInfo.properties.fullChart"
                 onPress={handleOpenFullChart}
@@ -1183,7 +1158,7 @@ export function SymbolDetailsInteractiveContent({
           </>
         )}
 
-        {/* Drill-down navigation to dedicated Market Statistics, Properties, and Price Alerts with live data previews. */}
+        {/* Drill-down navigation to dedicated Market Statistics and Properties with live data previews. */}
         <Text style={s.ios.linkSectionLabel}>{t('Instrument Data')}</Text>
         <View style={s.ios.card}>
           <Pressable
@@ -1229,55 +1204,9 @@ export function SymbolDetailsInteractiveContent({
             </View>
             <Ionicons name="chevron-forward" size={17} color={T.textMuted} />
           </Pressable>
-
-          <View style={s.ios.linkRowDivider} />
-
-          <Pressable
-            style={({ pressed }) => [s.ios.linkRow, pressed && s.ios.linkRowPressed]}
-            accessibilityRole="button"
-            accessibilityLabel={t('Manage Price Alerts')}
-            disabled={!active}
-            latencyLabel="quoteInfo.details.openPriceAlerts"
-            onPress={handleOpenPriceAlerts}
-          >
-            <View style={s.ios.linkIconBox}>
-              <Ionicons
-                name={alertOn ? 'notifications' : 'notifications-outline'}
-                size={17}
-                color={alertOn ? '#FACC15' : T.text}
-              />
-            </View>
-            <View style={s.ios.linkCopy}>
-              <Text style={s.ios.linkTitle} numberOfLines={1}>{t('Price Alerts')}</Text>
-              <Text style={[s.ios.linkSubtitle, alertOn && { color: '#FACC15' }]} numberOfLines={1}>
-                {activeAlertsCount > 0
-                  ? `${activeAlertsCount} ${t(activeAlertsCount === 1 ? 'active alert' : 'active alerts')}`
-                  : t('Set target price notification')}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={17} color={T.textMuted} />
-          </Pressable>
         </View>
 
       </ScrollView>
-      <OneClickRiskDisclaimerOverlay
-        visible={pendingOneClickSide !== null}
-        isDark={isDark}
-        onCancel={() => {
-          setPendingOneClickSide(null);
-          setOneClickDisclaimerAccepted(false);
-          setOneClickAccepted(false);
-        }}
-        onAccept={() => {
-          const confirmedSide = pendingOneClickSide;
-          setPendingOneClickSide(null);
-          setOneClickDisclaimerAccepted(true);
-          setOneClickAccepted(true);
-          if (confirmedSide) {
-            handleTrade(confirmedSide);
-          }
-        }}
-      />
 
       {/* Layer over the whole screen for the order receipt pop-ups. It lets touches pass through to
           the screen below. */}

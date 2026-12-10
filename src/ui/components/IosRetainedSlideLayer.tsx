@@ -30,6 +30,8 @@ import { registerInteractionLifecycleHandler } from '../../utils/interactionLife
 export interface IosRetainedSlideLayerProps {
   /** Whether this retained destination is currently revealed. */
   active: boolean;
+  /** Skip the right-to-left entry slide (used for Sidebar reveals that uncover cleanly behind the gliding drawer). */
+  disableEntrySlide?: boolean;
   /** Optional handler invoked when the user completes an iOS left-edge swipe back. */
   onSwipeBack?: () => void;
   children: ReactNode;
@@ -51,14 +53,17 @@ const resolveSlideStartOffset = (): number => {
 
 const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   active,
+  disableEntrySlide = false,
   onSwipeBack,
   children,
 }: IosRetainedSlideLayerProps) {
-  const translateX = useSharedValue(resolveSlideStartOffset());
-  const opacity = useSharedValue(0.94);
+  const translateX = useSharedValue(disableEntrySlide ? 0 : resolveSlideStartOffset());
+  const opacity = useSharedValue(disableEntrySlide ? 1 : 0.94);
   const wasActiveRef = useRef(false);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const disableEntrySlideRef = useRef(disableEntrySlide);
+  disableEntrySlideRef.current = disableEntrySlide;
   const swipeBackSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStartValid = useSharedValue(false);
 
@@ -78,7 +83,7 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
     swipeStartValid.value = false;
     cancelAnimation(translateX);
     cancelAnimation(opacity);
-    if (activeRef.current) {
+    if (activeRef.current || disableEntrySlideRef.current) {
       translateX.value = 0;
       opacity.value = 1;
     } else {
@@ -90,6 +95,16 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
   useLayoutEffect(() => {
     const prevActive = wasActiveRef.current;
     wasActiveRef.current = active;
+
+    if (disableEntrySlide) {
+      clearSwipeBackSettleTimer();
+      swipeStartValid.value = false;
+      cancelAnimation(translateX);
+      cancelAnimation(opacity);
+      translateX.value = 0;
+      opacity.value = 1;
+      return;
+    }
 
     if (active && !prevActive) {
       clearSwipeBackSettleTimer();
@@ -115,7 +130,7 @@ const IosRetainedSlideLayerImpl = memo(function IosRetainedSlideLayerImpl({
       translateX.value = resolveSlideStartOffset();
       opacity.value = 0.94;
     }
-  }, [active, clearSwipeBackSettleTimer, opacity, swipeStartValid, translateX]);
+  }, [active, clearSwipeBackSettleTimer, disableEntrySlide, opacity, swipeStartValid, translateX]);
 
   const triggerSwipeBackFromUI = useCallback(() => {
     clearSwipeBackSettleTimer();

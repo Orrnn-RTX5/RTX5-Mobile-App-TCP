@@ -309,6 +309,11 @@ export function arePositionListsEquivalent(
   return true;
 }
 
+// Identity-keyed signature cache. Position arrays are treated as immutable
+// snapshots (a changed ledger arrives as a new array), so the array reference
+// itself is a safe cache key and dead snapshots are released automatically.
+const openPositionsCacheSignatures = new WeakMap<PositionItem[], string>();
+
 /**
  * Builds the identity used to decide whether the recoverable open-position
  * ledger needs another AsyncStorage write. Live currentPrice / pnl ticks are
@@ -318,29 +323,84 @@ export function arePositionListsEquivalent(
  * SL/TP edits, and optimistic convergence are persisted promptly.
  */
 export function buildOpenPositionsCacheSignature(positions: PositionItem[]): string {
-  return JSON.stringify(
-    positions.map((position) => ({
-      id: String(position.id),
-      symbol: position.symbol,
-      side: position.side === 'sell' ? 'sell' : 'buy',
-      volume: Number(position.volume) || 0,
-      openPrice: Number(position.openPrice) || 0,
-      swap: Number(position.swap) || 0,
-      commission: Number(position.commission) || 0,
-      pnlReported: position.pnlReported,
-      openTime: position.openTime,
-      sl: Number(position.sl) || 0,
-      tp: Number(position.tp) || 0,
-      clientCreatedAt:
-        typeof position.clientCreatedAt === 'number' && Number.isFinite(position.clientCreatedAt)
-          ? position.clientCreatedAt
-          : null,
-      clientModifiedAt:
-        typeof position.clientModifiedAt === 'number' && Number.isFinite(position.clientModifiedAt)
-          ? position.clientModifiedAt
-          : null,
-    })),
-  );
+  const cachedSignature = openPositionsCacheSignatures.get(positions);
+  if (cachedSignature !== undefined) {
+    return cachedSignature;
+  }
+
+  if (positions.length === 0) {
+    openPositionsCacheSignatures.set(positions, '0:0:0');
+    return '0:0:0';
+  }
+
+  // Streaming dual 32-bit FNV-1a: two independent hashes are advanced code
+  // unit by code unit (h1 uses the standard FNV offset basis 2166136261 and
+  // prime 16777619; h2 uses a second offset basis and prime). Fields are
+  // picked one at a time into a plain string, so no temporary row objects
+  // are built per position. Each field mixes its length before its code
+  // units and a terminator after them, keeping field boundaries unambiguous.
+  let h1 = 2166136261;
+  let h2 = 0x1f2be47c;
+
+  for (let index = 0; index < positions.length; index += 1) {
+    const position = positions[index];
+
+    for (let field = 0; field < 13; field += 1) {
+      let fieldValue = '';
+
+      if (field === 0) {
+        fieldValue = String(position.id);
+      } else if (field === 1) {
+        fieldValue = String(position.symbol);
+      } else if (field === 2) {
+        fieldValue = position.side === 'sell' ? 'sell' : 'buy';
+      } else if (field === 3) {
+        fieldValue = String(Number(position.volume) || 0);
+      } else if (field === 4) {
+        fieldValue = String(Number(position.openPrice) || 0);
+      } else if (field === 5) {
+        fieldValue = String(Number(position.swap) || 0);
+      } else if (field === 6) {
+        fieldValue = String(Number(position.commission) || 0);
+      } else if (field === 7) {
+        fieldValue = String(position.pnlReported);
+      } else if (field === 8) {
+        fieldValue = String(position.openTime);
+      } else if (field === 9) {
+        fieldValue = String(Number(position.sl) || 0);
+      } else if (field === 10) {
+        fieldValue = String(Number(position.tp) || 0);
+      } else if (field === 11) {
+        fieldValue =
+          (typeof position.clientCreatedAt === 'number' &&
+          Number.isFinite(position.clientCreatedAt)
+            ? String(position.clientCreatedAt)
+            : null) ?? 'n';
+      } else {
+        fieldValue =
+          (typeof position.clientModifiedAt === 'number' &&
+          Number.isFinite(position.clientModifiedAt)
+            ? String(position.clientModifiedAt)
+            : null) ?? 'n';
+      }
+
+      h1 = Math.imul(h1 ^ fieldValue.length, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ fieldValue.length, 0x85ebca6b) >>> 0;
+
+      for (let characterIndex = 0; characterIndex < fieldValue.length; characterIndex += 1) {
+        const code = fieldValue.charCodeAt(characterIndex);
+        h1 = Math.imul(h1 ^ code, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+      }
+
+      h1 = Math.imul(h1 ^ 0xff, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ 0xff, 0x85ebca6b) >>> 0;
+    }
+  }
+
+  const signature = `${positions.length}:${h1.toString(16)}:${h2.toString(16)}`;
+  openPositionsCacheSignatures.set(positions, signature);
+  return signature;
 }
 
 // Returns `true` once `positionId` is authoritatively confirmed open (`expectedPresence: true`) or absent (`false`).

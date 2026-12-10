@@ -28,7 +28,7 @@
 
 import { usePathname, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { Alert, BackHandler, StyleSheet, View } from 'react-native';
+import { Alert, BackHandler, Platform, StyleSheet, View } from 'react-native';
 import {
   safeRouterBack,
   scheduleBackNavigationAfterVisualFrame,
@@ -36,7 +36,10 @@ import {
 import {
   showSidebarDestination,
 } from '../../ui/components/sidebarDestinationHostController';
-import { brokersLaunchController } from './brokersLaunchController';
+import {
+  brokersLaunchController,
+  consumeBrokersReturnToHostedAccounts,
+} from './brokersLaunchController';
 import { BrokersLaunchShell } from './BrokersLaunchShell';
 import {
   scheduleBrokerDetailLaunchNavigation,
@@ -116,10 +119,20 @@ export function BrokersLaunchHost() {
 
     pendingBackRevisionRef.current = null;
 
-    // The explicit route-sync owner survives stale/frozen tab pathname state.
-    showSidebarDestination('accounts', 'route-sync');
+    // Restore the hosted Accounts layer only when Brokers was launched from Sidebar -> Manage accounts
+    // (or non-mobile fallback). When launched from Settings -> Accounts, `/settings/accounts` stays
+    // natively underneath on the Stack.
+    const returnToHostedAccounts = consumeBrokersReturnToHostedAccounts();
+    const isNativeMobile = Platform.OS === 'ios' || Platform.OS === 'android';
+    if (returnToHostedAccounts || !isNativeMobile) {
+      showSidebarDestination('accounts', 'route-sync');
+    }
     brokersLaunchController.hide(revision);
     armBackGuard(700);
+    if (!returnToHostedAccounts && isNativeMobile) {
+      safeRouterBack(router, '/(tabs)/quotes');
+      return;
+    }
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, '/(tabs)/quotes');
     });
@@ -143,9 +156,12 @@ export function BrokersLaunchHost() {
     backInFlightRef.current = true;
     const navigationStarted = currentSnapshot.navigationStarted;
 
-    // Case 1: route push has not started — simply reveal Accounts again and hide this cover.
+    // Case 1: route push has not started — hide this cover (restoring hosted Accounts if opened from Sidebar).
     if (!navigationStarted) {
-      showSidebarDestination('accounts', 'route-sync');
+      const returnToHostedAccounts = consumeBrokersReturnToHostedAccounts();
+      if (returnToHostedAccounts || (Platform.OS !== 'ios' && Platform.OS !== 'android')) {
+        showSidebarDestination('accounts', 'route-sync');
+      }
       brokersLaunchController.hide(currentSnapshot.revision);
       armBackGuard(100);
 

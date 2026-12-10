@@ -78,7 +78,7 @@ import { ChartColorsConfig, ChartDisplaySettings } from '../../../state/userPref
 import { useInstrumentMeta } from '../../../query/instruments';
 import { useAppForeground } from '../../../hooks/useAppForeground';
 import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
-import { isIosScrollPaused } from '../../../utils/iosScrollPauseState';
+import { isIosScrollPaused, subscribeIosScrollPause } from '../../../utils/iosScrollPauseState';
 import { hasLiveQuoteFeedData, useMarketData } from '../../../query/websocket';
 import { getDevRefreshKey, hashDevRefreshSource } from '../../../dev/devRefreshKey';
 import {
@@ -163,14 +163,17 @@ const IOS_ONLY_PREVIEW_WEBVIEW_PROPS: Partial<WebViewProps> | undefined =
 // string in RAM before a split chart or settings preview is ever opened.
 let cachedPreviewHtml: string | null = null;
 let cachedLightweightPreviewHtml: string | null = null;
+let activePreviewMountCount = 0;
 registerMemoryPressureListener((reason) => {
   if (reason === 'memoryWarning') {
     cachedPreviewHtml = null;
     cachedLightweightPreviewHtml = null;
     return;
   }
-  cachedPreviewHtml = null;
-  cachedLightweightPreviewHtml = null;
+  if (reason === 'background' || reason === 'manual') {
+    cachedPreviewHtml = null;
+    cachedLightweightPreviewHtml = null;
+  }
 });
 function buildPreviewHtml(includeDrawingTools: boolean): string {
   return `
@@ -431,6 +434,16 @@ ${LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT}
           }
         } catch (_trimErr) {}
       };
+      document.addEventListener('visibilitychange', function() {
+        if (document.hidden && typeof window.trimPreviewMemoryForBackground === 'function') {
+          window.trimPreviewMemoryForBackground();
+        }
+      });
+      window.addEventListener('pagehide', function() {
+        if (typeof window.trimPreviewMemoryForBackground === 'function') {
+          window.trimPreviewMemoryForBackground();
+        }
+      });
 
       function setVolumeSeriesData(data) {
         if (!volumeSeries) return;
@@ -1419,16 +1432,42 @@ export default function LiveChartPreviewNative({
   // reloads an empty `about:blank` forever; remounting cleanly re-injects the inline HTML.
   const [webViewGeneration, setWebViewGeneration] = useState(0);
   const pendingProcessRecoveryRef = useRef(false);
-  // Skip parsing/JIT-compiling the 257KB drawing tools bundle in Schema & Colors previews
-  // where `fullChartParity` is false and no drawings are rendered.
-  const needsDrawingTools = fullChartParity || drawings.length > 0;
-  const previewSource = useMemo(
-    () => ({
-      html: needsDrawingTools ? getPreviewHtml() : getLightweightPreviewHtml(),
-      baseUrl: 'about:blank',
-    }),
-    [needsDrawingTools],
-  );
+  // Skip parsing/JIT-compiling the ~602 KB drawing tools bundle whenever the preview pane
+  // has zero drawings (including split-screen auxiliary panes), loading it only when needed.
+  const needsDrawingTools = drawings.length > 0;
+  // Latch the resolved `{ html, baseUrl }` object in a ref per `needsDrawingTools` mode so
+  // clearing module-level caches on `onLoadEnd` or `memoryWarning` never triggers a redundant
+  // compaction or swaps the `<WebView source>` identity on re-render/remount.
+  const mountedPreviewSourceRef = useRef<{
+    needsDrawingTools: boolean;
+    source: { html: string; baseUrl: string };
+  } | null>(null);
+  if (
+    !mountedPreviewSourceRef.current ||
+    mountedPreviewSourceRef.current.needsDrawingTools !== needsDrawingTools
+  ) {
+    mountedPreviewSourceRef.current = {
+      needsDrawingTools,
+      source: {
+        html: needsDrawingTools ? getPreviewHtml() : getLightweightPreviewHtml(),
+        baseUrl: 'about:blank',
+      },
+    };
+  }
+  const previewSource = mountedPreviewSourceRef.current.source;
+
+  // Share one compacted HTML string across concurrently mounted split panes and release
+  // module-level HTML caches once all preview instances unmount.
+  useEffect(() => {
+    activePreviewMountCount += 1;
+    return () => {
+      activePreviewMountCount = Math.max(0, activePreviewMountCount - 1);
+      if (activePreviewMountCount === 0) {
+        cachedPreviewHtml = null;
+        cachedLightweightPreviewHtml = null;
+      }
+    };
+  }, []);
 
   // Which account is logged in (a key) and its query session.
   const brokerCredentialScopeKey = useActiveBrokerCredentialScopeKey();
@@ -1499,6 +1538,7 @@ export default function LiveChartPreviewNative({
     length: number;
     firstTime: number | null;
     lastTime: number | null;
+    penultimateBar: PreviewSourceCandle | null;
   } | null>(null);
 
   // The current data context and its generation number.
@@ -1880,20 +1920,25 @@ export default function LiveChartPreviewNative({
 
   useEffect(() => {
     if (!runtimeActive) {
-      try {
-        webViewRef.current?.injectJavaScript(`
-          if (typeof window.trimPreviewMemoryForBackground === 'function') {
-            window.trimPreviewMemoryForBackground();
-          }
-          true;
-        `);
-      } catch (_trimErr) {}
+      // Only inject while foregrounded (e.g. tab switch); on true backgrounding (`!appForeground`)
+      // skip native->JS IPC so iOS WKWebView XPC is not woken — the in-document
+      // visibilitychange/pagehide listeners call `trimPreviewMemoryForBackground()` natively.
+      if (appForeground) {
+        try {
+          webViewRef.current?.injectJavaScript(`
+            if (typeof window.trimPreviewMemoryForBackground === 'function') {
+              window.trimPreviewMemoryForBackground();
+            }
+            true;
+          `);
+        } catch (_trimErr) {}
+      }
       return;
     }
     if (!pendingProcessRecoveryRef.current) return;
     pendingProcessRecoveryRef.current = false;
     setWebViewGeneration((generation) => generation + 1);
-  }, [runtimeActive]);
+  }, [appForeground, runtimeActive]);
 
   // A tap arrived: wait a short time; if no double tap comes, report it as a single tap.
   const schedulePaneSingleTap = useCallback((gesture: ChartWindowPaneGesture) => {
@@ -1962,6 +2007,7 @@ export default function LiveChartPreviewNative({
         length: mappedPreviewData.length,
         firstTime: mappedPreviewData.length > 0 ? Number(mappedPreviewData[0]?.time) : null,
         lastTime: mappedPreviewData.length > 0 ? Number(mappedPreviewData[mappedPreviewData.length - 1]?.time) : null,
+        penultimateBar: previewCandles.length >= 2 ? previewCandles[previewCandles.length - 2] : null,
       };
 
       return;
@@ -1987,6 +2033,20 @@ export default function LiveChartPreviewNative({
       const nextLastTime = nextLastBar ? Number(nextLastBar.time) : null;
       const nextPrevBar = nextLength >= 2 ? mappedPreviewData[nextLength - 2] : null;
       const nextPrevLastTime = nextPrevBar ? Number(nextPrevBar.time) : null;
+      const nextPenultimateCandle = previewCandles.length >= 2 ? previewCandles[previewCandles.length - 2] : null;
+      const prevPenultimateCandle = prevMeta?.penultimateBar ?? null;
+      const penultimateBarMatches =
+        (prevPenultimateCandle === null && nextPenultimateCandle === null) ||
+        (prevPenultimateCandle !== null &&
+          nextPenultimateCandle !== null &&
+          prevPenultimateCandle.time === nextPenultimateCandle.time &&
+          prevPenultimateCandle.open === nextPenultimateCandle.open &&
+          prevPenultimateCandle.high === nextPenultimateCandle.high &&
+          prevPenultimateCandle.low === nextPenultimateCandle.low &&
+          prevPenultimateCandle.close === nextPenultimateCandle.close &&
+          (prevPenultimateCandle.volume ?? 0) === (nextPenultimateCandle.volume ?? 0) &&
+          prevPenultimateCandle.tickVolume === nextPenultimateCandle.tickVolume &&
+          prevPenultimateCandle.realVolume === nextPenultimateCandle.realVolume);
 
       const isSameTailUpdate =
         chartType !== 'renko' &&
@@ -1999,7 +2059,8 @@ export default function LiveChartPreviewNative({
         prevMeta.firstTime === nextFirstTime &&
         nextLastBar !== null &&
         nextLength === prevMeta.length &&
-        prevMeta.lastTime === nextLastTime;
+        prevMeta.lastTime === nextLastTime &&
+        penultimateBarMatches;
 
       const isSingleAppendUpdate =
         chartType !== 'renko' &&
@@ -2037,6 +2098,7 @@ export default function LiveChartPreviewNative({
         length: nextLength,
         firstTime: nextFirstTime,
         lastTime: nextLastTime,
+        penultimateBar: nextPenultimateCandle,
       };
     }
   }, [
@@ -2132,11 +2194,18 @@ export default function LiveChartPreviewNative({
 
   const lastIosPriceLineInjectAtRef = useRef(0);
   const pendingIosPriceLineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingIosPriceLineScrollUnsubRef = useRef<(() => void) | null>(null);
+  const latestFlushPriceLinesRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => {
+    latestFlushPriceLinesRef.current = null;
     if (pendingIosPriceLineTimerRef.current !== null) {
       clearTimeout(pendingIosPriceLineTimerRef.current);
       pendingIosPriceLineTimerRef.current = null;
+    }
+    if (pendingIosPriceLineScrollUnsubRef.current !== null) {
+      pendingIosPriceLineScrollUnsubRef.current();
+      pendingIosPriceLineScrollUnsubRef.current = null;
     }
   }, []);
 
@@ -2150,6 +2219,15 @@ export default function LiveChartPreviewNative({
     // countdown timer so backgrounded/hidden previews do not tick forever.
     // (Skip injecting during true background so iOS WKWebView XPC is not woken.)
     if (!runtimeActive) {
+      latestFlushPriceLinesRef.current = null;
+      if (pendingIosPriceLineTimerRef.current !== null) {
+        clearTimeout(pendingIosPriceLineTimerRef.current);
+        pendingIosPriceLineTimerRef.current = null;
+      }
+      if (pendingIosPriceLineScrollUnsubRef.current !== null) {
+        pendingIosPriceLineScrollUnsubRef.current();
+        pendingIosPriceLineScrollUnsubRef.current = null;
+      }
       if (appForeground) {
         webViewRef.current.injectJavaScript(
           'window.setPreviewCandleCountdown && window.setPreviewCandleCountdown(null, false); true;',
@@ -2160,7 +2238,24 @@ export default function LiveChartPreviewNative({
 
     const flushPriceLinesScript = () => {
       if (!runtimeActiveRef.current || !webViewRef.current) return;
-      if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+      if (Platform.OS === 'ios' && isIosScrollPaused()) {
+        if (pendingIosPriceLineScrollUnsubRef.current === null) {
+          const unsubscribe = subscribeIosScrollPause((paused) => {
+            if (paused) return;
+            unsubscribe();
+            if (pendingIosPriceLineScrollUnsubRef.current === unsubscribe) {
+              pendingIosPriceLineScrollUnsubRef.current = null;
+            }
+            latestFlushPriceLinesRef.current?.();
+          });
+          pendingIosPriceLineScrollUnsubRef.current = unsubscribe;
+        }
+        return;
+      }
+      if (pendingIosPriceLineScrollUnsubRef.current !== null) {
+        pendingIosPriceLineScrollUnsubRef.current();
+        pendingIosPriceLineScrollUnsubRef.current = null;
+      }
 
       // Start with the caller's trade lines.
       const lines: PreviewOverlayPriceLine[] = [...overlayPriceLines];
@@ -2233,8 +2328,10 @@ export default function LiveChartPreviewNative({
       );
     };
 
+    latestFlushPriceLinesRef.current = flushPriceLinesScript;
+
     if (Platform.OS === 'ios') {
-      const IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS = 120;
+      const IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS = 33;
       const elapsed = Date.now() - lastIosPriceLineInjectAtRef.current;
       if (elapsed < IOS_PREVIEW_PRICE_LINE_MIN_INTERVAL_MS) {
         if (pendingIosPriceLineTimerRef.current !== null) {
@@ -2386,6 +2483,19 @@ export default function LiveChartPreviewNative({
         // The page starts loading (again): forget the old page state.
         onLoadStart={resetWebViewBridgeState}
 
+        // Release cached preview HTML after the WebView finishes loading when no sibling preview
+        // mount needs the shared compacted string, preventing duplicate compactions on split panes.
+        onLoadEnd={() => {
+          if (activePreviewMountCount <= 1) {
+            if (cachedPreviewHtml !== null) {
+              cachedPreviewHtml = null;
+            }
+            if (cachedLightweightPreviewHtml !== null) {
+              cachedLightweightPreviewHtml = null;
+            }
+          }
+        }}
+
         // iPhone / Android: the browser process died; reload the page.
         onContentProcessDidTerminate={recoverWebViewProcess}
         onRenderProcessGone={recoverWebViewProcess}
@@ -2404,7 +2514,7 @@ export default function LiveChartPreviewNative({
         thirdPartyCookiesEnabled={false}
         sharedCookiesEnabled={false}
         saveFormDataDisabled={true}
-        androidLayerType="hardware"
+        androidLayerType={runtimeActive && appForeground ? 'hardware' : 'none'}
         textZoom={Platform.OS === 'android' ? 100 : undefined}
       />
       </React.Fragment>

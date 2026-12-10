@@ -95,6 +95,19 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
         return !!(line && typeof line.id === 'string' && line.id.indexOf('open-') === 0);
       }
 
+      function snapPreviewOverlayLineY(rawY) {
+        if (typeof rawY !== 'number' || !isFinite(rawY)) return 0;
+        var dpr =
+          typeof window !== 'undefined' &&
+          typeof window.devicePixelRatio === 'number' &&
+          isFinite(window.devicePixelRatio) &&
+          window.devicePixelRatio > 0
+            ? Math.min(4, window.devicePixelRatio)
+            : 1;
+        var snapped = Math.round(rawY * dpr) / dpr;
+        return snapped === 0 ? 0 : snapped;
+      }
+
       function shouldRenderPreviewTradePriceBox(line) {
         if (!line || typeof line.id !== 'string') return false;
         return /^(open-|order-entry-|order-stop-limit-|order-sl-|order-tp-|sl-|tp-)/.test(line.id) ||
@@ -346,7 +359,8 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
             lineNode.style.transformOrigin = 'top left';
             lineNode.style.opacity = '0.9';
           }
-          var nextLineTop = Math.round(rowCenter) + 'px';
+          var nextLineY = rows[renderIndex].isOpenPosition ? rows[renderIndex].rawY : rowCenter;
+          var nextLineTop = snapPreviewOverlayLineY(nextLineY) + 'px';
           var nextLineTransform = isPreviewOpenPositionLine(item) ? 'scaleY(0.5)' : 'none';
           var nextBorderWidth = Math.max(1, Number(item.lineWidth) || 1) + 'px';
           var nextBorderStyle = item.lineStyle === 1 || item.lineStyle === 4
@@ -373,7 +387,7 @@ export const LIVE_CHART_PREVIEW_TRADE_OVERLAY_SCRIPT = String.raw`
               label.style.height = PREVIEW_TRADE_LABEL_HEIGHT + 'px';
               label.style.lineHeight = PREVIEW_TRADE_LABEL_HEIGHT + 'px';
               label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, sans-serif";
-              label.style.fontWeight = '700';
+              label.style.fontWeight = '500';
               label.style.whiteSpace = 'nowrap';
               label.style.overflow = 'hidden';
               label.style.textOverflow = 'ellipsis';

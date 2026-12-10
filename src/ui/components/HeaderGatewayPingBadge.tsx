@@ -18,11 +18,12 @@
 //     activate the hamburger drawer trigger cleanly.
 // =============================================================================
 
-import React, { memo, useContext, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, Platform, type StyleProp, type TextStyle } from 'react-native';
+import React, { memo, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { StyleSheet, Text, View, Platform, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { NavigationContext } from '@react-navigation/native';
 import { useAppForeground } from '../../hooks/useAppForeground';
 import { isIosScrollPaused } from '../../utils/iosScrollPauseState';
+import { isOfflineNetwork, subscribeNetworkQuality } from '../../utils/networkQuality';
 import { useTcpStatusPoller } from '../../hooks/useTcpStatusPoller';
 import { useTranslation } from '../../i18n/useTranslation';
 import { useIsDarkTheme } from '../../state/themeMode';
@@ -93,17 +94,32 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
   // Activate battery-safe 3 s `/api/tcp-client/status` polling + NetInfo/AppState only while focused and foregrounded.
   useTcpStatusPoller({ enabled: isLiveActive });
 
-  const connectionState = useConnectionTelemetryStore((s) => s.connectionState);
-  const tcpStatus = useConnectionTelemetryStore((s) => s.tcpStatus);
-  const tcpStatusFetchedAt = useConnectionTelemetryStore((s) => s.tcpStatusFetchedAt);
-  const wsLastLatencyMs = useConnectionTelemetryStore((s) => s.wsLastLatencyMs);
-  const wsLatencyMeasuredAt = useConnectionTelemetryStore((s) => s.wsLatencyMeasuredAt);
+  const isOnline = useConnectionTelemetryStore((s) => (isLiveActive ? s.isOnline : true));
+  const connectionState = useConnectionTelemetryStore((s) => (isLiveActive ? s.connectionState : 'connected'));
+  const tcpStatus = useConnectionTelemetryStore((s) => (isLiveActive ? s.tcpStatus : null));
+  const tcpStatusFetchedAt = useConnectionTelemetryStore((s) => (isLiveActive ? s.tcpStatusFetchedAt : 0));
+  const wsLastLatencyMs = useConnectionTelemetryStore((s) => (isLiveActive ? s.wsLastLatencyMs : 0));
+  const wsLatencyMeasuredAt = useConnectionTelemetryStore((s) => (isLiveActive ? s.wsLatencyMeasuredAt : 0));
+  const subscribeNetwork = useCallback(
+    (listener: () => void) => (isLiveActive ? subscribeNetworkQuality(listener) : () => {}),
+    [isLiveActive],
+  );
+  const getNetworkOffline = useCallback(
+    () => (isLiveActive ? isOfflineNetwork() : false),
+    [isLiveActive],
+  );
+  const networkOffline = useSyncExternalStore(
+    subscribeNetwork,
+    getNetworkOffline,
+    getNetworkOffline,
+  );
+  const isOffline = !isOnline || connectionState === 'offline' || networkOffline;
 
-  // Sync clock on activation or fresh sample arrival without running a 1Hz polling timer.
-  useEffect(() => {
-    if (!isLiveActive) return;
-    setNow(Date.now());
-  }, [isLiveActive, connectionState, tcpStatusFetchedAt, wsLatencyMeasuredAt]);
+  // Derive the effective evaluation clock directly during render so fresh RTT
+  // samples and tab refocuses never trigger a redundant second render via effect.
+  const sampleNow = isLiveActive
+    ? Math.max(now, Date.now(), tcpStatusFetchedAt ?? 0, wsLatencyMeasuredAt ?? 0)
+    : now;
 
   // Schedule a single exact-expiry timeout only when a fresh RTT sample could age out.
   // Defers briefly during active iOS scrolling so ScrollView/Chart gestures see zero renders.
@@ -111,7 +127,7 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
     if (!isLiveActive) return;
     const delayMs = computeNextRttExpiryDelayMs({
       connectionState,
-      now,
+      now: sampleNow,
       tcpStatus,
       tcpStatusFetchedAt,
       wsLastLatencyMs,
@@ -140,14 +156,35 @@ export const HeaderGatewayPingBadge = memo(function HeaderGatewayPingBadge({
     () =>
       resolveDisplayedRttMs({
         connectionState,
-        now,
+        now: sampleNow,
         tcpStatus,
         tcpStatusFetchedAt,
         wsLastLatencyMs,
         wsLatencyMeasuredAt,
       }),
-    [connectionState, now, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt],
+    [connectionState, sampleNow, tcpStatus, tcpStatusFetchedAt, wsLastLatencyMs, wsLatencyMeasuredAt],
   );
+
+  if (isOffline) {
+    const offlineDotColor = isDark ? '#F59E0B' : '#D97706';
+    const offlineTextColor = isDark ? '#FBBF24' : '#B45309';
+
+    return (
+      <View
+        pointerEvents="none"
+        style={[styles.offlineRow, style as StyleProp<ViewStyle>]}
+      >
+        <View style={[styles.offlineDot, { backgroundColor: offlineDotColor }]} />
+        <Text
+          numberOfLines={1}
+          allowFontScaling={false}
+          style={[styles.badge, styles.value, { color: offlineTextColor }]}
+        >
+          {t('Offline')}
+        </Text>
+      </View>
+    );
+  }
 
   const valueText = latencyMs === null ? '--' : formatWireLatency(latencyMs);
   const valueColor = latencyMs === null
@@ -182,5 +219,17 @@ const styles = StyleSheet.create({
   value: {
     fontWeight: FONT_WEIGHT.uiSemibold,
     fontVariant: ['tabular-nums'],
+  },
+  offlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 14,
+    flexShrink: 0,
+  },
+  offlineDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
 });

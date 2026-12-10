@@ -35,7 +35,6 @@
 // symbol name helpers, app state stores, session ("who is logged in") helpers, latency
 // diagnostics, and the snapshot helpers from the files next to this one.
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
 import { apiClient } from '../../api/apiClient';
 import {
   extractBackendQuoteVolume,
@@ -147,6 +146,11 @@ const QUOTE_SNAPSHOT_NOTIFICATION_PAUSE_MS = 2_500;
 // Quote snapshots are memory-only and scoped by the immutable active namespace.
 // Persisting a symbol-only volume cache could leak broker A display data into
 // broker B, so the bounded REST snapshot repair repopulates volume per session.
+// Cached namespace string keyed by the frozen active owner stamp reference so
+// hot-path tick reads avoid re-allocating `[...].join(':')` hundreds of times/sec.
+let cachedOwnerStampForNamespace: ReturnType<typeof captureActiveBrokerSessionOwnerStamp> = null;
+let cachedOwnerNamespaceString = '';
+
 const getQuoteCacheNamespace = (): string =>
   (() => {
     // Read the chosen broker and whether the user is logged in.
@@ -164,11 +168,16 @@ const getQuoteCacheNamespace = (): string =>
     // Build the key from the session's storage name plus the token generation and token identity,
     // so a renewed token gives a new key.
     if (owner) {
-      return [
-          owner.cacheNamespace,
-          owner.credentialGeneration,
-          owner.credentialIdentity,
-        ].join(':');
+      if (owner === cachedOwnerStampForNamespace) {
+        return cachedOwnerNamespaceString;
+      }
+      cachedOwnerStampForNamespace = owner;
+      cachedOwnerNamespaceString = [
+        owner.cacheNamespace,
+        owner.credentialGeneration,
+        owner.credentialIdentity,
+      ].join(':');
+      return cachedOwnerNamespaceString;
     }
 
     // No active session (for example during logout): no key.
@@ -290,6 +299,32 @@ subscribeIosScrollPause((paused) => {
   }
 });
 
+// Prune unsubscribed symbol snapshots on background/memoryWarning/manual pressure
+// while keeping snapshots that still have active listeners warm.
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const memoryPressureMod = require('../../utils/memoryPressure') as {
+    registerMemoryPressureListener?: (listener: (reason: 'background' | 'memoryWarning' | 'manual') => void) => () => void;
+  };
+  if (typeof memoryPressureMod?.registerMemoryPressureListener === 'function') {
+    memoryPressureMod.registerMemoryPressureListener((reason) => {
+      if (reason === 'background' || reason === 'memoryWarning' || reason === 'manual') {
+        for (const key of Array.from(snapshotsBySymbol.keys())) {
+          const listeners = listenersBySymbol.get(key);
+          if (!listeners || listeners.size === 0) {
+            snapshotsBySymbol.delete(key);
+          }
+        }
+        if (reason === 'memoryWarning' || reason === 'manual') {
+          pendingBackendVolumeBySymbol.clear();
+        }
+      }
+    });
+  }
+} catch {
+  // Sandboxed tests with custom module maps may omit memoryPressure.
+}
+
 // Read the current credential key (and clean the store if it changed). Used by the hook below.
 const getQuoteCacheNamespaceSnapshot = (): string =>
   synchronizeQuoteSnapshotScope();
@@ -323,7 +358,9 @@ const getTickSymbolKey = (tick: QuoteTickEvent): string =>
 const getSnapshotKeys = (symbol: string): string[] => {
   const rawKey = normalizeQuoteSymbolKey(symbol);
   const baseKey = normalizeSymbol(symbol);
-  return Array.from(new Set([rawKey, baseKey].filter(Boolean)));
+  if (!rawKey) return baseKey ? [baseKey] : [];
+  if (!baseKey || rawKey === baseKey) return [rawKey];
+  return [rawKey, baseKey];
 };
 
 // The same as above for a list of symbols, with duplicates removed.
@@ -1625,11 +1662,12 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
       : quotesWsService;
 
     // Subscribe and write each tick into the store (treated as a websocket tick if it does not
-    // say). Coalesce notifications on the 16ms frame batch timer so bursts do not saturate JS/UI.
+    // say). Deliver immediately on both iOS and Android; downstream `useLiveQuoteSnapshot` hooks
+    // enforce per-screen `renderIntervalMs` and `isIosScrollPaused()`.
     return socket.subscribeToSymbol(symbol, (tick) => {
       ingestLiveQuoteTick(
         tick.transport ? tick : { ...tick, transport: 'websocket' },
-        false,
+        true,
       );
     });
   }, [active, cacheNamespace, symbol, symbolKeysKey]);
@@ -1688,11 +1726,7 @@ export function useWatchlistLiveQuotes(
         return;
       }
 
-      if (Platform.OS === 'ios') {
-        ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, false);
-      } else {
-        ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
-      }
+      ingestLiveQuoteTick({ ...tick, transport: tick.transport ?? 'websocket' }, true);
     };
 
     // Guest public market: its socket takes the whole list in one call.
@@ -1794,15 +1828,17 @@ export function useLiveQuoteSnapshot(
         value: resolveSnapshot(normalizedSymbol),
       };
 
-      // The pending redraw timer, and a flag set on clean-up.
+      // The pending redraw timer, scroll pause listener, clean-up flag, and last commit timestamp.
       let renderTimer: ReturnType<typeof setTimeout> | null = null;
       let iosScrollUnsubscribe: (() => void) | null = null;
       let cancelled = false;
+      let lastCommittedAt = 0;
 
       const commitRenderSnapshot = () => {
         if (cancelled) {
           return;
         }
+        lastCommittedAt = Date.now();
         renderSnapshotRef.current = {
           scopeKey: renderScopeKey,
           value: resolveSnapshot(normalizedSymbol),
@@ -1810,19 +1846,59 @@ export function useLiveQuoteSnapshot(
         listener();
       };
 
-      // Called on every change. Starts one timer if none is running; when it fires, the newest
-      // value is saved and React is told to redraw once. Changes during the wait are covered by
-      // the same timer.
+      const deferForIosScrollPause = () => {
+        if (!iosScrollUnsubscribe) {
+          iosScrollUnsubscribe = subscribeIosScrollPause((paused) => {
+            if (!paused) {
+              iosScrollUnsubscribe?.();
+              iosScrollUnsubscribe = null;
+              if (cancelled) {
+                return;
+              }
+              if (isMarketOrderBurstActive()) {
+                notifyAtRenderCadence();
+                return;
+              }
+              commitRenderSnapshot();
+            }
+          });
+        }
+      };
+
+      // Called on every change. Commits immediately on the leading edge after a
+      // quiet period, and arms one trailing timer for burst ticks inside the
+      // cadence window so rapid updates coalesce into one trailing redraw.
       const notifyAtRenderCadence = () => {
-        if (renderTimer) {
+        if (renderTimer || iosScrollUnsubscribe) {
+          return;
+        }
+
+        const burstActive = isMarketOrderBurstActive();
+        if (!burstActive && isIosScrollPaused()) {
+          deferForIosScrollPause();
+          return;
+        }
+
+        const nowMs = Date.now();
+        const elapsedMs =
+          lastCommittedAt > 0 && nowMs >= lastCommittedAt
+            ? nowMs - lastCommittedAt
+            : safeRenderIntervalMs;
+
+        if (!burstActive && (safeRenderIntervalMs <= 0 || elapsedMs >= safeRenderIntervalMs)) {
+          if (deferUntilAndroidKeyboardGlideSettled(commitRenderSnapshot)) {
+            return;
+          }
+
+          commitRenderSnapshot();
           return;
         }
 
         const delayMs = isMarketOrderBurstActive()
           ? Math.max(safeRenderIntervalMs, getMarketOrderBurstRemainingMs() + 16)
-          : safeRenderIntervalMs;
+          : Math.max(1, safeRenderIntervalMs - elapsedMs);
 
-        // Leading ticks update the in-memory snapshot synchronously; one
+        // Burst ticks update the in-memory snapshot synchronously; one
         // trailing notification then commits the latest value to this screen.
         renderTimer = setTimeout(() => {
           renderTimer = null;
@@ -1836,15 +1912,7 @@ export function useLiveQuoteSnapshot(
           }
 
           if (isIosScrollPaused()) {
-            if (!iosScrollUnsubscribe) {
-              iosScrollUnsubscribe = subscribeIosScrollPause((paused) => {
-                if (!paused) {
-                  iosScrollUnsubscribe?.();
-                  iosScrollUnsubscribe = null;
-                  commitRenderSnapshot();
-                }
-              });
-            }
+            deferForIosScrollPause();
             return;
           }
 
@@ -1975,6 +2043,8 @@ export const resetLiveQuoteSnapshotRuntimeState = (): void => {
 
   // Empty the price store, scope, continuity copy, listeners and waiting list, and set the pause
   // count and sequence counter back to zero.
+  cachedOwnerStampForNamespace = null;
+  cachedOwnerNamespaceString = '';
   snapshotsBySymbol.clear();
   pendingBackendVolumeBySymbol.clear();
   snapshotCacheScope = { sessionKey: '', credentialKey: '' };

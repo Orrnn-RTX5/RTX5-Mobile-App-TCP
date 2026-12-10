@@ -353,12 +353,15 @@ test('quotes tab owns the full watchlist live feed snapshot path', () => {
 
   assert.match(quotesScreenSource, /const quoteRestFallbackActive = quoteCatalogActive && isLoggedIn/);
 
-  // Opening a symbol sheet pauses price notifications and reconnects, and releases them later.
+  // Opening a confirmed symbol sheet pauses price notifications and reconnects (without freezing prices on bare touch-down), and releases them later.
   assert.match(quotesScreenSource, /pauseLiveQuoteSnapshotNotifications/);
   assert.match(quotesScreenSource, /quotesWsService\.deferReconnectForInteraction\?\.\(durationMs\)/);
   assert.match(quotesScreenSource, /quotesWsService\.resumeReconnectAfterInteraction\?\.\(\)/);
   assert.match(quotesScreenSource, /pauseQuoteSheetFeed\(routeChange \? QUOTE_SHEET_ROUTE_FEED_PAUSE_MS : QUOTE_SHEET_OPTION_FEED_PAUSE_MS\)/);
-  assert.match(quotesScreenSource, /const handleSymbolPressIn = useCallback\([\s\S]*pauseQuoteSheetFeed\(\)/);
+  assert.match(
+    quotesScreenSource,
+    /const openQuotesSymbolSheet = useCallback\([\s\S]*pauseQuoteSheetFeed\(\);[\s\S]*presentQuotesSymbolActionSheet\(config\)/,
+  );
 
   // Only visible rows subscribe; hidden rows read the current price once instead of following
   // every tick.

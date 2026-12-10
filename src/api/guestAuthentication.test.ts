@@ -189,7 +189,7 @@ test('a timed-out native request reports a timeout and registration keeps its un
       assert.match(error.message, operation === 'login' ? /timed out/i : /may have been created/i); return true;
     });
 
-    t.mock.timers.tick(15000); await rejected;
+    t.mock.timers.tick(30000); await rejected;
   }
 });
 

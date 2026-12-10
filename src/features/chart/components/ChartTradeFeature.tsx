@@ -26,6 +26,7 @@ import { PendingExpirationPicker } from '../../trade/PendingOrderFields';
 import { PriceDragControl } from '../../trade/PriceDragControl';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { formatBackendPrice } from '../../../utils/backendPrice';
+import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { useTheme } from '../../../ui/theme/useTheme';
@@ -314,6 +315,14 @@ function ChartTradeVolumeSection({
 
   // When this section disappears, stop any timer that is still running.
   React.useEffect(() => () => stopVolumeHold(), [stopVolumeHold]);
+
+  // Cancel any active 45 ms volume hold auto-repeat on OS interruption / backgrounding
+  // so a dropped onPressOut can never leave the interval running in the background.
+  React.useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      stopVolumeHold();
+    }
+  }), [stopVolumeHold]);
 
   // Moves the volume one step down (-1) or up (+1). The step can be multiplied for faster moves.
   // It uses the symbol's own step, minimum, maximum and decimals, with safe defaults when missing.

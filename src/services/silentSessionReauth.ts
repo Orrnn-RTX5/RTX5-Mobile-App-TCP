@@ -31,7 +31,7 @@ export type SilentReauthSessionContext = Readonly<{
   apiBase: string;
 }>;
 
-const SILENT_REAUTH_TIMEOUT_MS = 8000;
+const SILENT_REAUTH_TIMEOUT_MS = 18000;
 
 /**
  * Attempts a silent `/auth/login` using the active account's saved password in

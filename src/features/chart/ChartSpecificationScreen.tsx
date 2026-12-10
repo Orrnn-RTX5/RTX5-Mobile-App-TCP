@@ -283,9 +283,9 @@ export function ChartSpecificationScreen() {
       {/* Top bar, pushed below the phone's status bar. */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerRow}>
-          {/* Back arrow: goes back to the chart. It reacts on touch-down so it feels instant. */}
+          {/* Back arrow: returns to Quotes (or previous screen on Stack). Reacts on touch-down. */}
           <Pressable
-            onPress={() => safeRouterBack(router, '/(tabs)/chart')}
+            onPress={() => safeRouterBack(router, '/(tabs)/quotes')}
             activateOnPressIn
             hitSlop={16}
             style={styles.headerBackBtn}

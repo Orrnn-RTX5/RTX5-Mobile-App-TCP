@@ -5,17 +5,14 @@
 // - ChartToolbarObjectsButton: the "layers" button that opens Objects (the list of drawings and
 //   indicators on the chart).
 // - ChartToolbarMoreButton: the three-dots "more" button.
-// - ChartToolbarMoreActionSheet: the bottom sheet the "more" button opens, with Remove from
-//   favorites, Trading calculator, Analytics and Specification (the symbol's trading details).
 // The Chart screen passes the theme, icon color and what each tap should do.
 // =============================================================================
 
-// Imports: the fast button, icons, the shared bottom sheet and the layers icon.
+// Imports: the fast button, icons, and the layers icon.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { ActionSheet } from '../../../ui/components/ActionSheet';
 import { TvLayers } from './ChartToolbarIcons';
 
 // Props of the two toolbar buttons: theme, tap action and icon color.
@@ -29,19 +26,6 @@ type ChartToolbarMoreButtonProps = {
   isDark: boolean;
   onPress: () => void;
   textMutedColor: string;
-};
-
-// Props of the "more" menu: open or not, close, one callback per menu row, and the icon color.
-type ChartToolbarMoreActionSheetProps = {
-  onClose: () => void;
-  onOpenAnalytics: () => void;
-  onOpenBarReplay?: () => void;
-  isReplayActive?: boolean;
-  onOpenSpecification: () => void;
-  onOpenTradingCalculator: () => void;
-  onRemoveFromFavorites: () => void;
-  textMutedColor: string;
-  visible: boolean;
 };
 
 // Styles shared by light and dark mode.
@@ -125,71 +109,5 @@ export function ChartToolbarMoreButton({
         <Ionicons name="ellipsis-vertical" size={16} color={textMutedColor} />
       </Pressable>
     </View>
-  );
-}
-
-/**
- * The "more" menu as a bottom sheet in the MT5 style, sized to its content.
- */
-export function ChartToolbarMoreActionSheet({
-  onClose,
-  onOpenAnalytics,
-  onOpenBarReplay,
-  isReplayActive = false,
-  onOpenSpecification,
-  onOpenTradingCalculator,
-  onRemoveFromFavorites,
-  textMutedColor,
-  visible,
-}: ChartToolbarMoreActionSheetProps) {
-  return (
-    <ActionSheet
-      visible={visible}
-      onClose={onClose}
-      presentation="mt5Plain"
-      showActionIcons
-      detent="adaptive"
-      instantOpen
-
-      // The menu rows: each has a label, an icon and the action to run.
-      actions={[
-        ...(onOpenBarReplay
-          ? [
-              {
-                label: isReplayActive ? 'Exit Bar Replay' : 'Bar Replay',
-                icon: <Ionicons name="play-back-outline" size={20} color={textMutedColor} />,
-                onPress: onOpenBarReplay,
-              },
-            ]
-          : []),
-        // Remove the current symbol from the favorites list.
-        {
-          label: 'Remove from favorites',
-          icon: <Ionicons name="star" size={20} color={textMutedColor} />,
-          onPress: onRemoveFromFavorites,
-        },
-
-        // Open the trading calculator.
-        {
-          label: 'Trading calculator',
-          icon: <Ionicons name="calculator-outline" size={20} color={textMutedColor} />,
-          onPress: onOpenTradingCalculator,
-        },
-
-        // Open analytics for the symbol.
-        {
-          label: 'Analytics',
-          icon: <Ionicons name="analytics-outline" size={20} color={textMutedColor} />,
-          onPress: onOpenAnalytics,
-        },
-
-        // Open the symbol specification (contract size, digits, trading hours and so on).
-        {
-          label: 'Specification',
-          icon: <Ionicons name="clipboard-outline" size={20} color={textMutedColor} />,
-          onPress: onOpenSpecification,
-        },
-      ]}
-    />
   );
 }

@@ -85,6 +85,7 @@ import { resetAcceptedMarketOrderSymbolCache } from '../api/orders/placeMarketOr
 import { resetAcceptedPendingOrderSymbolCache } from '../api/orders/placePendingOrder';
 import { resetOrderCommandRealtimeCache } from '../api/orders/orderCommands';
 import { clearSuperAdminBrokerLogoCache } from '../api/superAdminBrokerLogos';
+import { clearTradeHistoryPrewarmState } from './tradeHistoryPrewarm';
 import { clearEconomicCalendarCache } from '../api/economicCalendar';
 import { clearAllReplayLiveTradingBlocks } from '../features/bar-replay/liveOrderGuard';
 import { useReplayStore } from '../features/bar-replay/useReplayStore';
@@ -226,6 +227,19 @@ export const prewarmBrokerSessionRestoreReads = (): void => {
 
 const isLoopbackBrokerApiBase = (url: string): boolean =>
   /^https?:\/\/(?:127\.0\.0\.1|localhost|10\.0\.2\.2)(?::\d+)?(?:\/|$)/i.test(url);
+
+const isOfflineSessionNetwork = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nq = require('../utils/networkQuality') as { isOfflineNetwork?: () => boolean };
+    return Boolean(nq?.isOfflineNetwork?.());
+  } catch {
+    return false;
+  }
+};
+
+const LOCAL_BRIDGE_READY_BUDGET_MS = 1_200;
+const LOCAL_BRIDGE_POLL_TIMEOUT_MS = 300;
 
 const pickRestoreDirectoryMatch = (
   selectableServers: Awaited<ReturnType<typeof getBrokerDirectoryForBroker>>['selectableServers'],
@@ -514,6 +528,7 @@ export const teardownBrokerSessionRuntime = async (): Promise<void> => {
   resetPersistedCandleCacheSession();
   resetPendingOrdersSessionState();
   clearSuperAdminBrokerLogoCache();
+  clearTradeHistoryPrewarmState();
   clearOrderLatencyTelemetry();
   clearEconomicCalendarCache();
 
@@ -928,7 +943,8 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
     // to full synchronous directory + `switchTcpBroker` validation below.
     let deferredDirectoryReconcile = false;
     const isDirectCloudSession = !isLoopbackBrokerApiBase(manifest.apiBase);
-    const bridgeAlreadyLockedToBroker = isDirectCloudSession
+    const localProbeStartedAt = Date.now();
+    let bridgeAlreadyLockedToBroker = isDirectCloudSession
       ? true
       : await isTcpBridgeOnBroker(manifest.brokerId, '', undefined, {
         timeoutMs: 450,
@@ -936,8 +952,49 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
         useStartupCache: true,
       });
 
-    if (bridgeAlreadyLockedToBroker) {
+    // Give slow Android `System.loadLibrary("rtx5tcp")` initialization up to 1,200ms total
+    // using short 300ms local loopback probes so a late native bind does not fall into the
+    // remote directory path unnecessarily.
+    if (!bridgeAlreadyLockedToBroker && !isDirectCloudSession) {
+      while (Date.now() - localProbeStartedAt < LOCAL_BRIDGE_READY_BUDGET_MS) {
+        const attemptStartedAt = Date.now();
+        const remainingMs = LOCAL_BRIDGE_READY_BUDGET_MS - (attemptStartedAt - localProbeStartedAt);
+        if (remainingMs <= 0) break;
+        bridgeAlreadyLockedToBroker = await isTcpBridgeOnBroker(manifest.brokerId, '', undefined, {
+          timeoutMs: Math.min(LOCAL_BRIDGE_POLL_TIMEOUT_MS, remainingMs),
+          caseInsensitive: true,
+          useStartupCache: false,
+        });
+        if (bridgeAlreadyLockedToBroker) break;
+        const elapsedInAttempt = Date.now() - attemptStartedAt;
+        const remainingAfter = LOCAL_BRIDGE_READY_BUDGET_MS - (Date.now() - localProbeStartedAt);
+        if (elapsedInAttempt < 80 && remainingAfter > 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, Math.min(100, remainingAfter)));
+        }
+      }
+    }
+
+    const hasValidPersistedManifest = Boolean(manifest.brokerId && manifest.apiBase);
+    const offlineAtRestore = isOfflineSessionNetwork();
+
+    // Helper for bounded local loopback switch on fallback paths so we never hang the splash screen
+    // while still awaiting loopback alignment before activating session state.
+    const switchTcpBrokerBounded = async (brokerId: string, maxWaitMs = 500): Promise<void> => {
+      if (isDirectCloudSession) return;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), maxWaitMs) : null;
+      try {
+        await switchTcpBroker({ broker_id: brokerId }, controller?.signal).catch(() => undefined);
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
+    };
+
+    if (bridgeAlreadyLockedToBroker || (offlineAtRestore && hasValidPersistedManifest)) {
       deferredDirectoryReconcile = true;
+      if (!bridgeAlreadyLockedToBroker && !isDirectCloudSession) {
+        await switchTcpBrokerBounded(manifest.brokerId);
+      }
     } else {
       try {
         const DIRECTORY_RESTORE_RETRY_DELAYS_MS = [80, 250, 800, 1500] as const;
@@ -947,6 +1004,7 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
         } | null = null;
 
         for (let attempt = 0; attempt <= DIRECTORY_RESTORE_RETRY_DELAYS_MS.length; attempt++) {
+          let attemptFailed = false;
           try {
             const directory = await getBrokerDirectoryForBroker(manifest.brokerId, {
               skipAdditionalLogos: true,
@@ -957,7 +1015,17 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
               break;
             }
           } catch {
-            // Transient bridge warm-up or slow-network error; retry below.
+            // Transient bridge warm-up or slow-network error.
+            attemptFailed = true;
+          }
+
+          // When we already have a valid persisted manifest and the first remote directory
+          // attempt fails or times out (or the device went offline), immediately activate the
+          // restored session and reconcile asynchronously in background so the splash screen
+          // never blocks for 15–60s or trips `boot-crash-loop` Safe OTA Recovery.
+          if (hasValidPersistedManifest && (attemptFailed || isOfflineSessionNetwork() || attempt === 0)) {
+            deferredDirectoryReconcile = true;
+            break;
           }
 
           if (attempt < DIRECTORY_RESTORE_RETRY_DELAYS_MS.length) {
@@ -1011,13 +1079,15 @@ export const restoreBrokerSession = (): Promise<BrokerSessionRestoreResult> =>
           }
         } else {
           // Offline / slow network / temporary directory warm-up: keep the user logged in using
-          // their previously directory-validated SecureStore manifest (pinned to `servicesDomain`)
-          // and switch the local TCP bridge by `broker_id`.
-          await switchTcpBroker({ broker_id: manifest.brokerId }).catch(() => undefined);
+          // their previously directory-validated SecureStore manifest (pinned to `servicesDomain`),
+          // align local bridge with a bounded timeout, and reconcile directory in background.
+          deferredDirectoryReconcile = true;
+          await switchTcpBrokerBounded(manifest.brokerId);
         }
       } catch {
         // Never wipe a valid SecureStore session on transient directory/network errors during OTA reload.
-        await switchTcpBroker({ broker_id: manifest.brokerId }).catch(() => undefined);
+        deferredDirectoryReconcile = true;
+        await switchTcpBrokerBounded(manifest.brokerId);
       }
     }
 

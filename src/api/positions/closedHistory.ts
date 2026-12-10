@@ -341,6 +341,9 @@ export const POSITION_HISTORY_WINDOW_SECONDS = 90 * 24 * 60 * 60;
 // Maximum number of 90-day windows to walk back when the caller did not specify a `from` timestamp.
 export const POSITION_HISTORY_MAX_WINDOWS = 8;
 
+// Hard cap on collected closed-position rows kept in memory (newest 5,000 rows).
+export const POSITION_HISTORY_MAX_RECORDS = 5_000;
+
 /** Unbounded walks stop after this many consecutive empty windows. */
 // Stop walking further back in time after seeing 2 empty windows in a row (when `from` is omitted).
 export const POSITION_HISTORY_EMPTY_WINDOW_STOP = 2;
@@ -513,10 +516,31 @@ async function fetchClosedHistoryWindow(
  * order. It is used to notice a server that ignores the from/to times (such a
  * server sends the same page for every window).
  */
-// Joins the keys of all rows in a page with newlines so identical pages can be detected.
-const pageSignature = (rows: ClosedPosition[]): string =>
-  // Map each row to its unique fingerprint key and join them with `'\n'`.
-  rows.map((record, index) => buildClosedHistoryRecordKey(record, index)).join('\n');
+// Compact deterministic dual-32-bit FNV-1a hash over the row count and each row key, so identical pages match without retaining a large joined string per page.
+const pageSignature = (rows: ClosedPosition[]): string => {
+  let hashA = 2166136261;
+  let hashB = 2246822519;
+  const mixText = (text: string): void => {
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      hashA ^= code;
+      hashA = Math.imul(hashA, 16777619);
+      hashB ^= code;
+      hashB = Math.imul(hashB, 16777619);
+      hashB ^= hashB >>> 13;
+    }
+    hashA ^= 31;
+    hashA = Math.imul(hashA, 16777619);
+    hashB ^= 31;
+    hashB = Math.imul(hashB, 16777619);
+    hashB ^= hashB >>> 13;
+  };
+  mixText(String(rows.length));
+  rows.forEach((record, index) => {
+    mixText(buildClosedHistoryRecordKey(record, index));
+  });
+  return `${rows.length}:${(hashA >>> 0).toString(36)}:${(hashB >>> 0).toString(36)}`;
+};
 
 // ---------------------------------------------------------------------------
 // THE MAIN FUNCTION
@@ -646,6 +670,9 @@ export async function getPositionHistory(
     // Do not send a request for a load that was already replaced.
     stopIfSuperseded();
 
+    // Stop fetching further splits once the in-memory record cap is reached.
+    if (records.length >= POSITION_HISTORY_MAX_RECORDS) return [];
+
     // Load the window from the server (or test fake).
     const rows = await fetchWindow(login, from, to);
 
@@ -673,6 +700,9 @@ export async function getPositionHistory(
     // While loading that half we found out that the server ignores from/to:
     // splitting cannot help, so keep the rows we already have.
     if (serverIgnoresRange) return rows;
+
+    // Stop fetching the older split once the newer rows already fill the record cap.
+    if (records.length + newer.length >= POSITION_HISTORY_MAX_RECORDS) return newer;
 
     // Load the OLDER half: `[from, mid]` at `depth + 1`.
     const older = await collect(from, mid, depth + 1);
@@ -711,6 +741,9 @@ export async function getPositionHistory(
 
   // Walk backward for up to `maxWindows` windows.
   for (let windowIndex = 0; windowIndex < maxWindows; windowIndex += 1) {
+    // Stop fetching further windows once the in-memory record cap is reached.
+    if (records.length >= POSITION_HISTORY_MAX_RECORDS) break;
+
     // With a `from` date: stop once the windows have moved past it.
     if (lowerBound !== null && end < lowerBound) break;
 
@@ -802,8 +835,8 @@ export async function getPositionHistory(
   // End of window walk loop.
   }
 
-  // All unique rows, in the order they were found (newer windows first).
-  return records;
+  // All unique rows, in the order they were found (newer windows first), capped at the newest records.
+  return records.length > POSITION_HISTORY_MAX_RECORDS ? records.slice(0, POSITION_HISTORY_MAX_RECORDS) : records;
 
 // End of `getPositionHistory`.
 }

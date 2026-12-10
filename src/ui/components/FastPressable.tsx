@@ -156,6 +156,9 @@ const DEFAULT_HIT_SLOP = { top: 6, bottom: 6, left: 6, right: 6 } as const;
 // Default 20px finger-drift tolerance outside the button bounds before a held press is cancelled.
 const DEFAULT_PRESS_RETENTION_OFFSET = { top: 20, bottom: 20, left: 20, right: 20 } as const;
 
+// Default subtle native Material ripple for Android button controls when not explicitly configured or disabled.
+const DEFAULT_ANDROID_RIPPLE = { color: 'rgba(148, 163, 184, 0.16)', foreground: true } as const;
+
 // Extract the originating touch identifier from a React Native touch event so
 // multi-touch gestures (e.g. iPad two-handed grip) track this control's own
 // finger rather than global `touches.length`.
@@ -407,6 +410,14 @@ export const FastPressable = memo(function FastPressable({
       },
       handlePressIn: (event) => {
         const runPressAction = c.runPressAction;
+        if (!c.activateOnPressIn && !c.activateOnTouchStart) {
+          const onPressIn = c.onPressIn;
+          if (onPressIn) {
+            deliveredExplicitPressInRef.current = !c.onPress;
+            runPressAction(onPressIn, event);
+          }
+          return;
+        }
         if (!c.rawTouchActive && !c.sawPressIn && handledOnPressInRef.current) {
           c.sawPressIn = true;
           c.touchActive = false;
@@ -444,6 +455,18 @@ export const FastPressable = memo(function FastPressable({
       },
       handlePress: (event) => {
         const runPressAction = c.runPressAction;
+        if (!c.activateOnPressIn && !c.activateOnTouchStart && !handledOnPressInRef.current) {
+          const onPress = c.onPress;
+          const onPressIn = c.onPressIn;
+          if (onPress) {
+            runPressAction(onPress, event);
+          } else if (onPressIn && !deliveredExplicitPressInRef.current) {
+            runPressAction(onPressIn, event);
+          }
+          deliveredExplicitPressInRef.current = false;
+          return;
+        }
+
         c.touchActive = false;
         c.rawTouchActive = false;
         c.activeTouchId = null;
@@ -477,6 +500,13 @@ export const FastPressable = memo(function FastPressable({
         deliveredExplicitPressInRef.current = false;
       },
       handlePressOut: (event) => {
+        if (!c.activateOnPressIn && !c.activateOnTouchStart && !handledOnPressInRef.current) {
+          if (c.onPressOut) {
+            c.onPressOut(event);
+          }
+          return;
+        }
+
         c.sawPressOut = true;
         if (c.onPressOut) {
           c.onPressOut(event);
@@ -570,6 +600,15 @@ export const FastPressable = memo(function FastPressable({
   const handleTouchStart = useCallback((event: FastPressEvent) => {
     const c = controllerRef.current;
     if (!c) return;
+
+    if (!c.activateOnTouchStart && !c.activateOnPressIn) {
+      const onTouchStart = c.onTouchStart;
+      if (onTouchStart && (!disabledRef.current || onTouchStart !== c.onPress)) {
+        c.runPressAction(onTouchStart, event);
+      }
+      return;
+    }
+
     const incomingTouchId = getTouchIdentifier(event);
     const isDistinctTouchIdentifier =
       incomingTouchId !== null &&
@@ -633,23 +672,36 @@ export const FastPressable = memo(function FastPressable({
   } = ctrl;
 
   // Only attach the underlying Pressable handlers that are needed for the active prop combination.
+  // Standard taps without `activateOnPressIn`/`activateOnTouchStart` delegate directly to native `<Pressable>`
+  // without lifecycle subscriptions, raw touch listeners, or 120ms reset timers.
+  const isEarlyActivation = activateOnPressIn || activateOnTouchStart;
   const needsPressInHandler = activateOnPressIn || Boolean(onPressIn);
   const needsPressHandler = Boolean(onPress) || Boolean(onPressIn);
-  const needsTouchStartHandler = activateOnTouchStart || activateOnPressIn || Boolean(onTouchStart);
-  const needsPressOutHandler = Boolean(onPressOut) || activateOnPressIn || activateOnTouchStart || Boolean(onPressIn);
+  const needsTouchStartHandler = isEarlyActivation || Boolean(onTouchStart);
+  const needsTouchEndHandler = isEarlyActivation || Boolean(onTouchEnd);
+  const needsTouchCancelHandler = isEarlyActivation || Boolean(onTouchCancel);
+  const needsPressOutHandler = Boolean(onPressOut) || isEarlyActivation;
 
-  // Render the native `Pressable` configured for zero press delay, generous hit-slop, and stable ref-backed callbacks.
+  const hasExplicitAndroidRipple = Object.prototype.hasOwnProperty.call(props, 'android_ripple');
+  const resolvedAndroidRipple = hasExplicitAndroidRipple
+    ? props.android_ripple
+    : (props.accessibilityRole === 'button' && !disabled && Boolean(onPress)
+      ? DEFAULT_ANDROID_RIPPLE
+      : undefined);
+
+  // Render the native `Pressable` configured for zero press delay, generous hit-slop, native Android click sound/ripple, and stable ref-backed callbacks.
   return (
     <Pressable
       {...props}
       disabled={disabled}
-      android_disableSound={props.android_disableSound ?? true}
+      android_disableSound={props.android_disableSound ?? false}
+      android_ripple={resolvedAndroidRipple}
       style={style}
       onStartShouldSetResponder={onStartShouldSetResponder ? handleStartShouldSetResponder : undefined}
       onResponderGrant={onResponderGrant ? handleResponderGrant : undefined}
       onTouchStart={needsTouchStartHandler ? handleTouchStart : undefined}
-      onTouchEnd={needsTouchStartHandler || onTouchEnd ? handleTouchEnd : undefined}
-      onTouchCancel={needsTouchStartHandler || onTouchCancel ? handleTouchCancel : undefined}
+      onTouchEnd={needsTouchEndHandler ? handleTouchEnd : undefined}
+      onTouchCancel={needsTouchCancelHandler ? handleTouchCancel : undefined}
       onPressIn={needsPressInHandler ? handlePressIn : undefined}
       onPress={needsPressHandler ? handlePress : undefined}
       onPressOut={needsPressOutHandler ? handlePressOut : undefined}

@@ -24,7 +24,7 @@
 //   Till Date — expires at a user-picked calendar date & time).
 // =============================================================================
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type ComponentType } from 'react';
 import { Platform, Text, TextInput, View } from 'react-native';
 import { LightweightCalendar as Calendar } from '../../ui/components/LightweightCalendar';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -41,6 +41,39 @@ import {
   pendingExpiryWithLocalTime,
 } from './pendingExpirationDate';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
+
+type NativeDateTimePickerModule = {
+  default?: ComponentType<Record<string, any>>;
+  DateTimePickerAndroid?: {
+    open: (options: Record<string, any>) => void;
+    dismiss?: (mode: 'date' | 'time') => Promise<boolean>;
+  };
+};
+
+let cachedNativeDateTimePickerModule: NativeDateTimePickerModule | null | undefined;
+
+// Lazily loads `@react-native-community/datetimepicker` so pure-Node unit tests keep working without native modules.
+function getNativeDateTimePickerModule(): NativeDateTimePickerModule | null {
+  if (cachedNativeDateTimePickerModule !== undefined) {
+    return cachedNativeDateTimePickerModule;
+  }
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+    cachedNativeDateTimePickerModule = null;
+    return null;
+  }
+  if (typeof require !== 'function') {
+    cachedNativeDateTimePickerModule = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@react-native-community/datetimepicker') as NativeDateTimePickerModule;
+    cachedNativeDateTimePickerModule = mod && (mod.default || mod.DateTimePickerAndroid) ? mod : null;
+  } catch {
+    cachedNativeDateTimePickerModule = null;
+  }
+  return cachedNativeDateTimePickerModule;
+}
 
 // Chooses accent dot and text colors based on whether the row represents SL, TP, or entry price.
 function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Record<string, any>) {
@@ -69,10 +102,15 @@ function resolvePendingFieldAppearance(label: string, isBuyOrder: boolean, T: Re
   };
 }
 
-// Formats a live Bid/Ask reference quote to 2 decimal places, or an em-dash if unset.
-function formatDisplayPrice(value: number | undefined, _rules: PendingPriceRules): string {
+// Formats a live Bid/Ask reference quote using the instrument's decimal precision, or an em-dash if unset.
+function formatDisplayPrice(value: number | undefined, rules: PendingPriceRules): string {
   if (!value || !Number.isFinite(value) || value <= 0) return '—';
-  return value.toFixed(2);
+  const rawDigits = rules?.digits;
+  const digits =
+    typeof rawDigits === 'number' && Number.isFinite(rawDigits) && rawDigits >= 0
+      ? Math.max(0, Math.min(8, Math.trunc(rawDigits)))
+      : 2;
+  return value.toFixed(digits);
 }
 
 // Price input row with -/+ tick steppers, decimal keyboard entry, and optional clear button.
@@ -340,6 +378,102 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
           : 'SPECIFIED';
 
   const showsCalendar = value === 'GTD' || value === 'SPECIFIED_DAY';
+  const isDateTimeMode = value !== 'SPECIFIED_DAY' && specifiedMode === 'datetime';
+  const isDarkTheme = T.bg !== '#F2F4F8' && T.bg !== '#F2F2F7' && T.glass2 !== '#FFFFFF';
+  const nativePickerModule = showsCalendar ? getNativeDateTimePickerModule() : null;
+  const NativeIosDateTimePicker = Platform.OS === 'ios' ? (nativePickerModule?.default ?? null) : null;
+  const androidDateTimePicker = Platform.OS === 'android' ? (nativePickerModule?.DateTimePickerAndroid ?? null) : null;
+
+  const resolveMinimumPickerDate = () => {
+    const now = new Date();
+    if (value === 'SPECIFIED_DAY') {
+      return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
+    }
+    if (specifiedMode === 'day') {
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    }
+    return now;
+  };
+
+  const commitNativePickedDate = (pickedDate: Date | undefined) => {
+    if (disabled || !pickedDate || Number.isNaN(pickedDate.getTime())) return;
+    if (value === 'SPECIFIED_DAY') {
+      const utcSec = Math.floor(
+        Date.UTC(pickedDate.getUTCFullYear(), pickedDate.getUTCMonth(), pickedDate.getUTCDate(), 23, 59, 59) / 1000,
+      );
+      if (Number.isFinite(utcSec) && utcSec > 0) {
+        onChange('SPECIFIED_DAY', utcSec);
+      }
+      return;
+    }
+    if (specifiedMode === 'day') {
+      const endOfDay = new Date(
+        pickedDate.getFullYear(),
+        pickedDate.getMonth(),
+        pickedDate.getDate(),
+        23,
+        59,
+        59,
+        0,
+      );
+      const sec = Math.floor(endOfDay.getTime() / 1000);
+      if (Number.isFinite(sec) && sec > 0) {
+        onChange('GTD', sec);
+      }
+      return;
+    }
+    const next = new Date(pickedDate.getTime());
+    next.setSeconds(0, 0);
+    const sec = Math.floor(next.getTime() / 1000);
+    if (Number.isFinite(sec) && sec > 0) {
+      onChange('GTD', sec);
+    }
+  };
+
+  const openAndroidTimeDialog = (baseDate: Date) => {
+    if (disabled || !androidDateTimePicker) return;
+    androidDateTimePicker.open({
+      value: baseDate,
+      mode: 'time',
+      is24Hour: true,
+      onValueChange: (_event: unknown, pickedTime?: Date) => {
+        if (disabled || !pickedTime || Number.isNaN(pickedTime.getTime())) return;
+        const merged = new Date(baseDate.getTime());
+        merged.setHours(pickedTime.getHours(), pickedTime.getMinutes(), 0, 0);
+        commitNativePickedDate(merged);
+      },
+    });
+  };
+
+  const openAndroidDateDialog = () => {
+    if (disabled || !androidDateTimePicker) return;
+    const minDate = resolveMinimumPickerDate();
+    const initialDate = selectedDate.getTime() < minDate.getTime() ? minDate : selectedDate;
+    androidDateTimePicker.open({
+      value: initialDate,
+      mode: 'date',
+      minimumDate: minDate,
+      timeZoneName: value === 'SPECIFIED_DAY' ? 'UTC' : undefined,
+      onValueChange: (_event: unknown, pickedDate?: Date) => {
+        if (disabled || !pickedDate || Number.isNaN(pickedDate.getTime())) return;
+        if (value === 'SPECIFIED_DAY' || specifiedMode === 'day') {
+          commitNativePickedDate(pickedDate);
+          return;
+        }
+        const merged = new Date(
+          pickedDate.getFullYear(),
+          pickedDate.getMonth(),
+          pickedDate.getDate(),
+          selectedDate.getHours(),
+          selectedDate.getMinutes(),
+          0,
+          0,
+        );
+        commitNativePickedDate(merged);
+        openAndroidTimeDialog(merged);
+      },
+    });
+  };
 
   const options: ReadonlyArray<{ key: PendingExpirationOptionKey; label: string; flex: number }> = [
     { key: 'GTC', label: 'GTC', flex: 0.68 },
@@ -443,63 +577,154 @@ export const PendingExpirationPicker = memo(function PendingExpirationPicker({ v
     </View>
 
     {showsCalendar ? <View style={{ gap: 8, paddingTop: 4 }}>
-      <Calendar
-        current={selectedDay}
-        minDate={
-          value === 'SPECIFIED_DAY'
-            ? new Date().toISOString().slice(0, 10)
-            : formatPendingExpiryDate(new Date())
-        }
-        onDayPress={day => {
-          if (disabled) return;
-          if (value === 'SPECIFIED_DAY') {
-            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.dateString);
-            if (!match) return;
-            const [, y, m, d] = match.map(Number);
-            const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
-            if (!Number.isFinite(utcSec) || utcSec <= 0) return;
-            onChange(value, utcSec);
-            return;
-          }
-          const next = specifiedMode === 'day'
-            ? pendingExpiryEndOfLocalDate(day.dateString)
-            : pendingExpiryWithLocalDate(selectedDate, day.dateString);
-          if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
-        }}
-        markedDates={{ [selectedDay]: { selected: true, selectedColor: accentColor } }}
-        theme={{
-          calendarBackground: softBg,
-          dayTextColor: textColor,
-          monthTextColor: textColor,
-          textDisabledColor: textMuted,
-          arrowColor: accentColor,
-        }}
-      />
-      {value !== 'SPECIFIED_DAY' && specifiedMode === 'datetime' ? (
-        <TextInput
-          value={timeDraft}
-          editable={!disabled}
-          accessibilityLabel="Expiration time"
-          placeholder="HH:mm"
-          placeholderTextColor={textMuted}
-          style={{
-            color: textColor,
-            borderColor: borderColor,
-            borderWidth: 1,
-            borderRadius: 7,
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-            backgroundColor: softBg,
-            fontVariant: ['tabular-nums'],
-          }}
-          onChangeText={text => {
-            setTimeDraft(text);
-            const next = pendingExpiryWithLocalTime(selectedDate, text);
-            if (!disabled && next) onChange('GTD', Math.floor(next.getTime() / 1000));
-          }}
-          onBlur={() => setTimeDraft(formatPendingExpiryTime(selectedDate))}
-        />
-      ) : null}
+      {NativeIosDateTimePicker ? (
+        <View style={{
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: borderColor,
+          backgroundColor: softBg,
+          paddingHorizontal: 6,
+          paddingVertical: 4,
+          alignItems: 'center',
+        }}>
+          <NativeIosDateTimePicker
+            testID="pending-expiration-native-ios-picker"
+            value={selectedDate.getTime() < resolveMinimumPickerDate().getTime() ? resolveMinimumPickerDate() : selectedDate}
+            mode={isDateTimeMode ? 'datetime' : 'date'}
+            display="inline"
+            minimumDate={resolveMinimumPickerDate()}
+            timeZoneName={value === 'SPECIFIED_DAY' ? 'UTC' : undefined}
+            accentColor={accentColor}
+            themeVariant={isDarkTheme ? 'dark' : 'light'}
+            disabled={disabled}
+            onValueChange={(_event: unknown, pickedDate?: Date) => {
+              commitNativePickedDate(pickedDate);
+            }}
+          />
+        </View>
+      ) : androidDateTimePicker ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <FastPressable
+            testID="pending-expiration-android-date"
+            disabled={disabled}
+            onPress={openAndroidDateDialog}
+            accessibilityRole="button"
+            accessibilityLabel="Expiration date"
+            style={{
+              flex: 1.35,
+              minHeight: 38,
+              borderRadius: 7,
+              borderWidth: 1,
+              borderColor: borderColor,
+              backgroundColor: softBg,
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              opacity: disabled ? 0.5 : 1,
+            }}
+          >
+            <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium }}>
+              {value === 'SPECIFIED_DAY' ? 'Date (UTC)' : 'Date'}
+            </Text>
+            <Text style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
+              {selectedDay}
+            </Text>
+          </FastPressable>
+
+          {isDateTimeMode ? (
+            <FastPressable
+              testID="pending-expiration-android-time"
+              disabled={disabled}
+              onPress={() => openAndroidTimeDialog(selectedDate)}
+              accessibilityRole="button"
+              accessibilityLabel="Expiration time"
+              style={{
+                flex: 0.9,
+                minHeight: 38,
+                borderRadius: 7,
+                borderWidth: 1,
+                borderColor: borderColor,
+                backgroundColor: softBg,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                opacity: disabled ? 0.5 : 1,
+              }}
+            >
+              <Text style={{ color: textMuted, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium }}>
+                Time
+              </Text>
+              <Text style={{ color: textColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] }}>
+                {formatPendingExpiryTime(selectedDate)}
+              </Text>
+            </FastPressable>
+          ) : null}
+        </View>
+      ) : (
+        <>
+          <Calendar
+            current={selectedDay}
+            minDate={
+              value === 'SPECIFIED_DAY'
+                ? new Date().toISOString().slice(0, 10)
+                : formatPendingExpiryDate(new Date())
+            }
+            onDayPress={day => {
+              if (disabled) return;
+              if (value === 'SPECIFIED_DAY') {
+                const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.dateString);
+                if (!match) return;
+                const [, y, m, d] = match.map(Number);
+                const utcSec = Math.floor(Date.UTC(y, m - 1, d, 23, 59, 59) / 1000);
+                if (!Number.isFinite(utcSec) || utcSec <= 0) return;
+                onChange(value, utcSec);
+                return;
+              }
+              const next = specifiedMode === 'day'
+                ? pendingExpiryEndOfLocalDate(day.dateString)
+                : pendingExpiryWithLocalDate(selectedDate, day.dateString);
+              if (next) onChange('GTD', Math.floor(next.getTime() / 1000));
+            }}
+            markedDates={{ [selectedDay]: { selected: true, selectedColor: accentColor } }}
+            theme={{
+              calendarBackground: softBg,
+              dayTextColor: textColor,
+              monthTextColor: textColor,
+              textDisabledColor: textMuted,
+              arrowColor: accentColor,
+            }}
+          />
+          {value !== 'SPECIFIED_DAY' && specifiedMode === 'datetime' ? (
+            <TextInput
+              value={timeDraft}
+              editable={!disabled}
+              accessibilityLabel="Expiration time"
+              placeholder="HH:mm"
+              placeholderTextColor={textMuted}
+              style={{
+                color: textColor,
+                borderColor: borderColor,
+                borderWidth: 1,
+                borderRadius: 7,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                backgroundColor: softBg,
+                fontVariant: ['tabular-nums'],
+              }}
+              onChangeText={text => {
+                setTimeDraft(text);
+                const next = pendingExpiryWithLocalTime(selectedDate, text);
+                if (!disabled && next) onChange('GTD', Math.floor(next.getTime() / 1000));
+              }}
+              onBlur={() => setTimeDraft(formatPendingExpiryTime(selectedDate))}
+            />
+          ) : null}
+        </>
+      )}
     </View> : null}
   </View>;
 });

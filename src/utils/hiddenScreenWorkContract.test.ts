@@ -58,6 +58,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   const chartSpecificationSource = readSource('src/features/chart/ChartSpecificationScreen.tsx');
   const registerSource = readSource('app/register.tsx');
   const registerEntrySource = readSource('app/register-entry.tsx');
+  const authEntrySource = readSource('src/features/auth/AuthEntryScreen.tsx');
   const brokerDetailSource = readSource('src/features/settings/BrokerDetailScreen.tsx');
   const publicDemoSource = readSource('src/query/publicDemo.ts');
   const liveCandlesSource = readSource('src/domain/candles/hooks/useLiveCandles.ts');
@@ -119,7 +120,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(marketDataSource, /const isActive = active && isLoggedIn && Boolean\(activeSession\)/);
   assert.match(marketDataSource, /if \(safeCommitIntervalMs === 0\) \{[\s\S]*commit\(\);[\s\S]*return;[\s\S]*\}/);
   assert.match(marketDataSource, /safeCommitIntervalMs <= 16[\s\S]*scheduleAfterVisualFrame\(commit\)/);
-  assert.match(marketDataSource, /if \(safeCommitIntervalMs <= 16\) \{[\s\S]*updateLiveQuote\(\);[\s\S]*\} else \{[\s\S]*React\.startTransition\(updateLiveQuote\)/);
+  assert.match(marketDataSource, /if \(safeCommitIntervalMs <= 33\) \{[\s\S]*updateLiveQuote\(\);[\s\S]*\} else \{[\s\S]*React\.startTransition\(updateLiveQuote\)/);
   assert.match(marketDataSource, /if \(!isActive \|\| !activeSession \|\| !normalizedSymbol\)/);
   assert.doesNotMatch(marketDataSource, /skipAuth: true/);
   assert.match(marketSymbolsSource, /useActiveBrokerQuerySession/);
@@ -152,7 +153,11 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
   assert.match(registerSource, /useOrrnnDemoStatus\(registerDataActive\)/);
   assert.match(registerSource, /useOrrnnDemoGroups\(registerDataActive && isDemoServiceReady\)/);
   assert.match(registerSource, /if \(!isScreenFocused\) \{\s*return null;\s*\}\s*return \(/);
-  assert.match(registerEntrySource, /if \(!isScreenFocused\) \{\s*return null;\s*\}\s*return \(/);
+  assert.match(registerEntrySource, /return <AuthEntryScreen form="demo" \/>;/);
+  assert.doesNotMatch(registerEntrySource, /LegacyRegisterEntryScreen/);
+  assert.match(authEntrySource, /const focused = useIsFocused\(\)/);
+  assert.match(authEntrySource, /if \(!context \|\| !focused \|\|/);
+  assert.match(authEntrySource, /return null;\s*\}/);
   assert.match(brokerDetailSource, /if \(!isScreenFocused\) \{\s*return null;\s*\}\s*if \(!contentReady\)/);
   assert.match(publicDemoSource, /export function useOrrnnDemoStatus\(enabled = true\)/);
   assert.match(publicDemoSource, /refetchInterval: enabled \? 30 \* 1000 : false/);
@@ -235,7 +240,7 @@ test('hidden tab screens gate heavy work while a visited chart keeps one atomic 
 
   assert.match(chartTradeOverlayLiveBridgeSource, /hasLiveQuoteFeedData\(liveQuote\)/);
   assert.doesNotMatch(chartLiveHeadersSource, /useMarketData|useLiveTick/);
-  assert.match(chartTradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = (?:Platform\.OS === 'ios' \? 80 : )?16/);
+  assert.match(chartTradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;/);
   assert.match(chartTradeButtonsSource, /useExecutableQuote\(symbol, active, TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS\)/);
   assert.match(
     chartTradeButtonsSource,

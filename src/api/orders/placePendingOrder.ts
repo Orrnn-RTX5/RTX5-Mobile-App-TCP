@@ -373,24 +373,30 @@ export const placePendingOrder = async (
         // STEP 3: try the fast binary TCP connection first...
         response =
           (!hasBinaryUnsupportedExtras
-            ? await executeBinaryOrderAsHttpResponse({
-                action: BIN_ACTION_PLACE_PENDING,
-                side: binSide,
-                subType: binSubType,
-                login: fieldsRecord.account_login as number | string,
-                volume: fieldsRecord.volume as number | string,
-                price: fieldsRecord.price as number | string,
-                stopLimitPrice: fieldsRecord.price_limit as number | string | undefined,
-                sl: fieldsRecord.sl as number | string | null | undefined,
-                tp: fieldsRecord.tp as number | string | null | undefined,
-                expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
-                symbol: canonicalSymbol,
-                clientOrderId,
-                timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
-                ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
-                  ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
-                  : {}),
-              })
+            ? await executeBinaryOrderAsHttpResponse(
+                {
+                  action: BIN_ACTION_PLACE_PENDING,
+                  side: binSide,
+                  subType: binSubType,
+                  login: fieldsRecord.account_login as number | string,
+                  volume: fieldsRecord.volume as number | string,
+                  price: fieldsRecord.price as number | string,
+                  stopLimitPrice: fieldsRecord.price_limit as number | string | undefined,
+                  sl: fieldsRecord.sl as number | string | null | undefined,
+                  tp: fieldsRecord.tp as number | string | null | undefined,
+                  expiration: (fieldsRecord.expiry as number | null | undefined) ?? 0,
+                  symbol: canonicalSymbol,
+                  clientOrderId,
+                  timeType: pendingTimeTypeCode(fieldsRecord.time_in_force as PendingTimeInForce | undefined),
+                  ...(typeof fieldsRecord.execution_policy === 'string' && fieldsRecord.execution_policy in ORDER_FILL_POLICY_CODES
+                    ? { fillPolicyCode: ORDER_FILL_POLICY_CODES[fieldsRecord.execution_policy as OrderFillPolicy] }
+                    : {}),
+                },
+                {
+                  timeoutMs: 35_000,
+                  allowAmbiguousFallback: false,
+                },
+              )
             : null) ??
           // ...when it is not available (null), send the normal HTTPS request. The
           // "Idempotency-Key" header holds the same request ID. The request is not sent again
@@ -399,6 +405,7 @@ export const placePendingOrder = async (
             method: 'POST',
             headers: { 'Idempotency-Key': clientOrderId },
             body: serializedBody,
+            timeoutMs: 35_000,
             replayAfterAuthRefresh: false,
           }));
 

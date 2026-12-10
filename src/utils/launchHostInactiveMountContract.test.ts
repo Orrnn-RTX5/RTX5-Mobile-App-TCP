@@ -4,11 +4,11 @@
  * ============================================================================
  *
  * WHAT THIS FILE DOES (IN SIMPLE WORDS):
- * This is a static source-code contract test that verifies the four root-level
- * launch preview hosts (`BrokerDetailLaunchHost`, `RegisterLaunchHost`,
- * `BrokersLaunchHost`, and `OrderTicketLaunchHost`) render `null` for their
- * heavy inner shell components when inactive (`renderVisible` / `snapshot.visible`
- * is false).
+ * This is a static source-code contract test that verifies the remaining
+ * root-level launch preview hosts (`BrokersLaunchHost` and `ChartActionLaunchHost`)
+ * render `null` for their heavy inner shell components when inactive
+ * (`renderVisible` / `snapshot.visible` is false), and that deleted legacy launch
+ * hosts stay absent from `app/_layout.tsx`.
  *
  * Why this matters:
  * Keeping inactive launch hosts unmounted at startup avoids paying React tree
@@ -34,25 +34,11 @@ import test from 'node:test';
 // Helper to read a project source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-// Verify all four root launch hosts conditionally render their inner shell only when visible.
+// Verify all remaining root launch hosts conditionally render their inner shell only when visible.
 test('inactive root launch hosts keep only their lightweight wrapper mounted', () => {
-  // Read the four launch host component files.
-  const brokerDetailHost = readSource('src/features/settings/BrokerDetailLaunchHost.tsx');
-  const registerHost = readSource('src/features/settings/RegisterLaunchHost.tsx');
   const brokersHost = readSource('src/features/settings/BrokersLaunchHost.tsx');
-  const orderTicketHost = readSource('src/features/trade/OrderTicketLaunchHost.tsx');
-
-  // Verify BrokerDetailLaunchHost renders `<BrokerDetailLaunchShell>` only when `renderVisible` is truthy.
-  assert.match(
-    brokerDetailHost,
-    /\{renderVisible \? \(\s*<BrokerDetailLaunchShell[\s\S]*?\) : null\}/,
-  );
-
-  // Verify RegisterLaunchHost renders `<RegisterHandoffPreview>` only when `renderVisible` is truthy.
-  assert.match(
-    registerHost,
-    /\{renderVisible \? \(\s*<RegisterHandoffPreview[\s\S]*?\) : null\}/,
-  );
+  const chartActionHost = readSource('src/features/chart/ChartActionLaunchHost.tsx');
+  const rootLayout = readSource('app/_layout.tsx');
 
   // Verify BrokersLaunchHost renders `<BrokersLaunchShell>` only when `renderVisible` is truthy.
   assert.match(
@@ -60,9 +46,15 @@ test('inactive root launch hosts keep only their lightweight wrapper mounted', (
     /\{renderVisible \? \(\s*(?:<ThemeModeRenderPriorityContext\.Provider[^>]*>\s*)?<BrokersLaunchShell[\s\S]*?\) : null\}/,
   );
 
-  // Verify OrderTicketLaunchHost renders `<OrderTicketLaunchShell>` only when `snapshot.visible` is truthy.
+  // Verify ChartActionLaunchHost skips mounting its dormant `<ChartActionLaunchShell>` trees while closed.
   assert.match(
-    orderTicketHost,
-    /\{snapshot\.visible \? \(\s*<OrderTicketLaunchShell[\s\S]*?\) : null\}/,
+    chartActionHost,
+    /const skipInactiveShellMount = !snapshot\.visible;\s*if \(skipInactiveShellMount\) \{\s*return null;\s*\}/,
+  );
+
+  // Verify deleted dead launch hosts are no longer imported or mounted in root layout.
+  assert.doesNotMatch(
+    rootLayout,
+    /BrokerDetailLaunchHost|RegisterLaunchHost|OrderTicketLaunchHost|QuoteInfoLaunchHost/,
   );
 });

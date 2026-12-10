@@ -486,9 +486,13 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
     // Tap time for the Journal's order latency telemetry.
     markTradeIntent();
 
+    const oneClickState = useUserPreferences.getState();
+    const isOneClickTradingActive =
+      oneClickState.oneClickAccepted && oneClickState.oneClickDisclaimerAccepted !== false;
+
     // Not signed in: show the sign-in prompt instead of trading, and stop.
     if (requestOrrnnDemoTradeAuth({
-      kind: useUserPreferences.getState().oneClickAccepted ? 'market-order' : 'order-ticket',
+      kind: isOneClickTradingActive ? 'market-order' : 'order-ticket',
       symbol,
       side,
       origin: 'chart',
@@ -497,7 +501,7 @@ const LiveTradeButtons = React.memo(({ symbol, styles, displayDecimals, lotSize,
     }
 
     // One-click trading is off: open the order ticket screen for this symbol and side, and stop.
-    if (!useUserPreferences.getState().oneClickAccepted) {
+    if (!isOneClickTradingActive) {
       router.navigate({
         pathname: '/trade/order-ticket',
         params: { symbol, side, origin: 'chart' },
@@ -2641,17 +2645,6 @@ export function ChartScreen() {
 
                 <View style={styles.toolbarSeparator} />
 
-                {/* Objects page (the list of drawings on the chart). */}
-                {/* 5: FX / Indicators */}
-                <Pressable
-                  style={styles.toolbarIconButton}
-                  onPressIn={() => runImmediateAction('chart.web.objects.open', () => router.push('/chart/objects'))}
-                  unstable_pressDelay={0}
-                >
-                  <TvLayers color={isDark ? '#D1D4DC' : '#131722'} />
-                </Pressable>
-                <View style={styles.toolbarSeparator} />
-
                 {/* Templates menu. */}
                 {/* 6: Grid/Templates */}
                 <Pressable style={styles.toolbarIconButton} onPressIn={() => runImmediateAction('chart.web.templates.open', () => setShowTemplatesMenu(true))} unstable_pressDelay={0}>
@@ -3068,35 +3061,11 @@ export function ChartScreen() {
             }),
           },
 
-          // Remove this symbol from the favourite symbols (quotes list).
-          {
-            label: 'Remove from favorites',
-            icon: <Ionicons name="star" size={20} color={TEXT_MUTED} />,
-            onPress: () => {
-              setShowMoreMenu(false);
-              useUserPreferences.getState().removeQuoteSymbol(chartSymbol);
-            }
-          },
-
-          // Open the trading calculator for this symbol.
-          {
-            label: 'Trading calculator',
-            icon: <Ionicons name="calculator-outline" size={20} color={TEXT_MUTED} />,
-            onPress: () => { setShowMoreMenu(false); router.push({ pathname: '/chart/calculator', params: { symbol: chartSymbol } }); }
-          },
-
           // Open the analytics page for this symbol.
           {
             label: 'Analytics',
             icon: <Ionicons name="analytics-outline" size={20} color={TEXT_MUTED} />,
             onPress: () => { setShowMoreMenu(false); router.push({ pathname: '/chart/analytics', params: { symbol: chartSymbol } }); }
-          },
-
-          // Open the symbol specification page.
-          {
-            label: 'Specification',
-            icon: <Ionicons name="clipboard-outline" size={20} color={TEXT_MUTED} />,
-            onPress: () => { setShowMoreMenu(false); router.push({ pathname: '/chart/specification', params: { symbol: chartSymbol } }); }
           },
         ]}
       />

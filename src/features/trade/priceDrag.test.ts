@@ -62,13 +62,16 @@ test('decimal prices and bounds use accessibility text rather than native intege
   }
 });
 
-test('production gesture captures vertical drags, preserves taps and emits only draft prices', () => {
+test('production gesture uses non-capture vertical drags, yields to parent ScrollViews, preserves taps and emits only draft prices', () => {
   const control = mountDrag();
   const gestures = control.render();
   assert.equal(gestures.onStartShouldSetPanResponder(), false);
-  assert.equal(gestures.onMoveShouldSetPanResponderCapture({}, { dy: 2, dx: 0 }), false);
-  assert.equal(gestures.onMoveShouldSetPanResponderCapture({}, { dy: 10, dx: 20 }), false);
-  assert.equal(gestures.onMoveShouldSetPanResponderCapture({}, { dy: -16, dx: 1 }), true);
+  assert.equal(gestures.onStartShouldSetPanResponderCapture(), false);
+  assert.equal(gestures.onMoveShouldSetPanResponderCapture({}, { dy: -16, dx: 1 }), false);
+  assert.equal(gestures.onPanResponderTerminationRequest(), true);
+  assert.equal(gestures.onMoveShouldSetPanResponder({}, { dy: 2, dx: 0 }), false);
+  assert.equal(gestures.onMoveShouldSetPanResponder({}, { dy: 10, dx: 20 }), false);
+  assert.equal(gestures.onMoveShouldSetPanResponder({}, { dy: -16, dx: 1 }), true);
   gestures.onPanResponderGrant();
   gestures.onPanResponderMove({}, { dy: -16 });
   gestures.onPanResponderMove({}, { dy: -16 });

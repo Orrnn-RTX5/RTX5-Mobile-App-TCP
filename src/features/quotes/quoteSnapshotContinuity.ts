@@ -17,6 +17,35 @@
 // =============================================================================
 
 import type { LiveQuoteSnapshot } from './liveQuoteSnapshot';
+import {
+  registerMemoryPressureListener,
+  type MemoryPressureReason,
+} from '../../utils/memoryPressure';
+
+const MAX_RETAINED_QUOTE_SNAPSHOTS = 200;
+const BACKGROUND_RETAINED_QUOTE_SNAPSHOTS = 64;
+
+type ContinuityRef = { deref: () => QuoteSnapshotContinuity | undefined };
+const activeContinuityInstances = new Set<ContinuityRef>();
+
+function trackContinuityInstance(instance: QuoteSnapshotContinuity): void {
+  if (typeof WeakRef === 'function') {
+    activeContinuityInstances.add(new WeakRef(instance));
+  } else {
+    activeContinuityInstances.add({ deref: () => instance });
+  }
+}
+
+registerMemoryPressureListener((reason) => {
+  for (const ref of Array.from(activeContinuityInstances)) {
+    const instance = ref.deref();
+    if (!instance) {
+      activeContinuityInstances.delete(ref);
+      continue;
+    }
+    instance.trimForMemoryPressure(reason);
+  }
+});
 
 /**
  * Who the prices belong to:
@@ -56,6 +85,10 @@ export class QuoteSnapshotContinuity {
     quote: LiveQuoteSnapshot;
   }>();
 
+  constructor() {
+    trackContinuityInstance(this);
+  }
+
   // Makes sure the store belongs to the given session. If the session is different, empty the
   // store and switch to the new one. Returns false when the scope is incomplete (no session or no
   // token), which means "do not read or save anything".
@@ -77,8 +110,16 @@ export class QuoteSnapshotContinuity {
       return;
     }
 
-    // Remember the quote together with the token it was received with.
+    // Remember the quote together with the token it was received with, bounded to 200 entries (FIFO/LRU).
+    if (this.snapshots.has(symbol)) {
+      this.snapshots.delete(symbol);
+    }
     this.snapshots.set(symbol, { credentialKey: scope.credentialKey, quote });
+    while (this.snapshots.size > MAX_RETAINED_QUOTE_SNAPSHOTS) {
+      const oldestKey = this.snapshots.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.snapshots.delete(oldestKey);
+    }
   }
 
   // Gives back the kept price of a symbol for the given scope, or undefined.
@@ -95,6 +136,21 @@ export class QuoteSnapshotContinuity {
     return retained.credentialKey === scope.credentialKey
       ? retained.quote
       : markQuoteSnapshotUnavailable(retained.quote);
+  }
+
+  // Trims or clears cached snapshots on OS memory pressure / backgrounding.
+  trimForMemoryPressure(reason: MemoryPressureReason): void {
+    if (reason === 'memoryWarning' || reason === 'manual') {
+      this.snapshots.clear();
+      return;
+    }
+    if (reason === 'background') {
+      while (this.snapshots.size > BACKGROUND_RETAINED_QUOTE_SNAPSHOTS) {
+        const oldestKey = this.snapshots.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.snapshots.delete(oldestKey);
+      }
+    }
   }
 
   // Forgets the session and every kept price.

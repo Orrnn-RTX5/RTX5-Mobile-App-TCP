@@ -6,7 +6,8 @@
 // information with a scrollable body and an "OK" button to dismiss it.
 // =============================================================================
 
-import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Alert, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from '../../i18n/useTranslation';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -22,7 +23,46 @@ export function CertificationDialog({ visible, onClose }: {
   const T = useTheme();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  if (!visible) return null;
+  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
+  const isDark = T.bg !== '#F2F4F8' && T.bg !== '#F2F2F7' && T.glass2 !== '#FFFFFF';
+  const wasVisibleRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  const translateRef = useRef(t);
+  const isDarkRef = useRef(isDark);
+  onCloseRef.current = onClose;
+  translateRef.current = t;
+  isDarkRef.current = isDark;
+
+  useEffect(() => {
+    if (!isNativeAlertPlatform) return;
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
+    }
+    if (wasVisibleRef.current) return;
+    wasVisibleRef.current = true;
+
+    let settled = false;
+    const handleDismiss = () => {
+      if (settled) return;
+      settled = true;
+      onCloseRef.current();
+    };
+
+    const translate = translateRef.current;
+    Alert.alert(
+      translate('Certification'),
+      translate('Certification info will be displayed here.'),
+      [{ text: translate('OK'), onPress: handleDismiss }],
+      {
+        cancelable: true,
+        onDismiss: handleDismiss,
+        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
+      },
+    );
+  }, [isNativeAlertPlatform, visible]);
+
+  if (!visible || isNativeAlertPlatform) return null;
 
   return (
     <Modal {...OVERLAY_MODAL_PROPS} visible transparent animationType={Platform.OS === 'ios' ? 'none' : 'fade'} onRequestClose={onClose}>

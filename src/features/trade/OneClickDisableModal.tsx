@@ -6,8 +6,8 @@
 // switches off One-Click Trading in Settings or One-Click Terms.
 // =============================================================================
 
-import React, { memo } from 'react';
-import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useEffect, useRef } from 'react';
+import { Alert, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
@@ -62,9 +62,55 @@ export const OneClickDisableModal = memo(function OneClickDisableModal({
   onClose,
 }: OneClickDisableModalProps) {
   const insets = useSafeAreaInsets();
+  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
+  const alertedPromptRef = useRef<OneClickDisablePromptState | null>(null);
+  const onCloseRef = useRef(onClose);
+  const isDarkRef = useRef(isDark);
+  onCloseRef.current = onClose;
+  isDarkRef.current = isDark;
 
-  // Render nothing while there is no active confirmation request.
-  if (!prompt) {
+  useEffect(() => {
+    if (!isNativeAlertPlatform) return;
+    if (!prompt) {
+      alertedPromptRef.current = null;
+      return;
+    }
+    if (alertedPromptRef.current === prompt) return;
+    alertedPromptRef.current = prompt;
+
+    let settled = false;
+    const handleNativeCancel = () => {
+      if (settled) return;
+      settled = true;
+      const cancelCallback = prompt.onCancel;
+      onCloseRef.current();
+      cancelCallback?.();
+    };
+    const handleNativeConfirm = () => {
+      if (settled) return;
+      settled = true;
+      const confirmCallback = prompt.onConfirm;
+      onCloseRef.current();
+      confirmCallback?.();
+    };
+
+    Alert.alert(
+      prompt.title,
+      prompt.message,
+      [
+        { text: prompt.cancelText, style: 'cancel', onPress: handleNativeCancel },
+        { text: prompt.confirmText, onPress: handleNativeConfirm },
+      ],
+      {
+        cancelable: true,
+        onDismiss: handleNativeCancel,
+        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
+      },
+    );
+  }, [isNativeAlertPlatform, prompt]);
+
+  // Render nothing while inactive or when delegated to native Alert.alert on iOS/Android.
+  if (!prompt || isNativeAlertPlatform) {
     return null;
   }
 

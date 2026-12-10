@@ -47,6 +47,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
+import { router } from 'expo-router';
 import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { Screen } from '../../ui/components/Screen';
@@ -59,7 +60,7 @@ import { HistoryIosDetailsList } from './HistoryIosDetails';
 // The iPhone look of the controls: the date filter on the right of the "History" title.
 import { HISTORY_IOS_HEADER_ACTIONS_WIDTH, HistoryIosHeaderActions } from './HistoryIosHeaderActions';
 import { useUserPreferences } from '../../state/userPreferences';
-import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { useResolvedTradingLogin } from '../../state/tradingLogin';
 import { AccountPageGate } from '../auth/AccountPageGate';
@@ -99,6 +100,7 @@ import { showHistoryFilterHost } from './historyFilterHostController';
 import { useResponsiveLayout } from '../../ui/layout/useResponsiveLayout';
 import { shouldScrollTradingSummary } from '../trade/summaryViewport';
 import { useIosScrollPauseHandlers } from '../../utils/iosScrollPauseState';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 
 // The four list tabs, and the sort choices offered in the "Sort By" sheet.
 type Tab = 'Positions' | 'Orders' | 'Deals' | 'Deals & Orders';
@@ -175,11 +177,18 @@ function shouldShowHistoryStatus(status: string | undefined): status is string {
 // The comment the broker writes on a closing order by itself, such as "Close #1234567".
 const HISTORY_CLOSE_TICKET_NOTE = /^\s*\[?\s*clos(?:e|ed|ing)\b[^#]*#\s*\d+/i;
 
-// True when a row's comment line should be drawn. On iPhone the automatic "Close #number" comment
-// is left out; any other comment (a note typed by the user, a robot's name) still shows. Android
-// always draws the line.
+// Auto-generated bulk-close marker written on batch-closed positions (e.g. "bulk close",
+// "[bulk close]", "bulk_close", "bulk close all/profitable/losing"). Hidden on both iOS
+// and Android so History rows stay crisp while real user/EA comments remain visible.
+const HISTORY_BULK_CLOSE_NOTE =
+  /^\s*\[?\s*bulk[\s_-]+clos(?:e|ed|ing)(?:\s+(?:all|buy|sell|profitable|losing|positions?))?\s*\]?\s*$/i;
+
+// True when a row's comment line should be drawn. Auto-generated "bulk close" notes are
+// hidden on both iOS and Android; on iPhone the automatic "Close #number" comment is also
+// left out. Any other comment (a note typed by the user, a robot's name) still shows.
 function shouldShowHistoryNote(note: string | undefined): note is string {
   if (!note) return false;
+  if (HISTORY_BULK_CLOSE_NOTE.test(note)) return false;
   return !(HISTORY_IOS_PLAIN && HISTORY_CLOSE_TICKET_NOTE.test(note));
 }
 const SORT_OPTIONS: SortBy[] = ['Default', 'Symbol', 'Ticket', 'Type', 'Volume', 'Open Time', 'Close Time', 'Profit'];
@@ -213,8 +222,14 @@ const HISTORY_IOS_STICKY_HERO_DEFAULT_HEIGHT = 31;
 
 // A small memory of times already turned into text, so long lists do not format the same time
 // again and again. It is emptied when it reaches this size so it cannot grow forever.
-const MAX_FORMATTED_TIME_CACHE_ENTRIES = 2500;
+const MAX_FORMATTED_TIME_CACHE_ENTRIES = 500;
 const formattedBrokerTimeCache = new Map<number | string, string>();
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning' || reason === 'manual' || reason === 'background' || (reason as string) === 'tradeClose') {
+    formattedBrokerTimeCache.clear();
+  }
+});
 
 // Turns a time into broker-time text (for example "2024-05-08 14:02:00"). Returns "--" for missing
 // or broken times, and never throws.
@@ -638,11 +653,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const [tab, setTab] = useState<Tab>('Positions');
   const [sortBy, setSortBy] = useState<SortBy>('Default');
 
-  // Opens the date filter layer on top of this screen. useCallback keeps the same function between
-  // redraws so child parts do not redraw for nothing. The action is timed for speed checks.
+  // Opens the date filter screen natively on iOS (`formSheet`) and Android (`containedTransparentModal`).
   const openHistoryFilter = useCallback(() => {
-    // Chart-options-class retained host: first paint in this press turn, no stack push.
     runImmediateAction('history.filter.open', () => {
+      if (Platform.OS === 'ios' || Platform.OS === 'android') {
+        router.push('/history/filter');
+        return;
+      }
       showHistoryFilterHost();
     });
   }, []);
@@ -717,9 +734,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
 
   // The list follows theme changes right away while visible. While hidden it follows them a little
   // later (after a short delay) so a theme switch on another screen stays fast.
-  const isDark = useIsDarkTheme();
-  const listThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 560);
-  const listIsDark = isScreenFocused ? isDark : listThemeMode === 'dark';
+  const themeMode = useActiveOrDeferredThemeMode(isScreenFocused, 560);
+  const isDark = themeMode === 'dark';
+  const listIsDark = isDark;
 
   // Pick the color set and styles for the list. useMemo remembers a calculated value and only
   // recalculates it when the listed inputs change.
@@ -1052,6 +1069,9 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
 
   const { closedCommission, totalClosedPnl, deposit } = historyMoneySummary;
 
+  const isScreenFocusedRef = useRef(isScreenFocused);
+  isScreenFocusedRef.current = isScreenFocused;
+
   // Remembers the last list of each kind and the rows made from it. If the list has not changed,
   // the old rows are reused instead of being built again (faster tab switches).
   const mappedCacheRef = useRef<{
@@ -1069,6 +1089,44 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     positionsSrc: EMPTY_CLOSED_POSITIONS,
     positionsRows: [],
   });
+
+  // Release retained server arrays, mapped row caches, and formatted time strings as soon
+  // as the History tab blurs so React Query GC can reclaim thousands of deal/order objects
+  // immediately rather than waiting for an OS background transition.
+  const wasFocusedForCacheRef = useRef(isScreenFocused);
+  useEffect(() => {
+    if (wasFocusedForCacheRef.current && !isScreenFocused) {
+      mappedCacheRef.current = {
+        ordersSrc: EMPTY_ORDERS,
+        ordersRows: [],
+        dealsSrc: EMPTY_DEALS,
+        dealsRows: [],
+        positionsSrc: EMPTY_CLOSED_POSITIONS,
+        positionsRows: [],
+      };
+      formattedBrokerTimeCache.clear();
+    }
+    wasFocusedForCacheRef.current = isScreenFocused;
+  }, [isScreenFocused]);
+
+  // Release retained server arrays & mapped row caches while blurred on background/memory
+  // pressure so React Query GC can reclaim thousands of deal/order objects from Hermes heap.
+  useEffect(() => registerMemoryPressureListener((reason) => {
+    if (
+      !isScreenFocusedRef.current &&
+      (reason === 'background' || reason === 'memoryWarning' || reason === 'manual' || (reason as string) === 'tradeClose')
+    ) {
+      mappedCacheRef.current = {
+        ordersSrc: EMPTY_ORDERS,
+        ordersRows: [],
+        dealsSrc: EMPTY_DEALS,
+        dealsRows: [],
+        positionsSrc: EMPTY_CLOSED_POSITIONS,
+        positionsRows: [],
+      };
+      retainedRecentlyClosedRef.current = { recentlyClosedPositions: EMPTY_CLOSED_POSITIONS, recentlyClosedDeals: EMPTY_DEALS };
+    }
+  }), []);
 
   // Deduplicate all server history sources once per data update (not on every tab switch).
   const mergedUniqueHistoryRows = useMemo<HistoryRow[]>(() => {

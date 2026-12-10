@@ -602,11 +602,11 @@ test('broker detail login button shows text without a trailing arrow icon', () =
   assert.doesNotMatch(loginButtonSource, /arrow-forward|chevron-forward|<Ionicons/);
 });
 
-// Test 15: Verify `src/api/auth.ts` enforces an 8-second `AbortController` timeout on login requests.
+// Test 15: Verify `src/api/auth.ts` enforces a 20-second `AbortController` timeout on login requests.
 test('login auth request has a bounded frontend timeout', () => {
   const source = readSource('src/api/auth.ts');
 
-  assert.match(source, /const AUTH_LOGIN_TIMEOUT_MS = 8000/);
+  assert.match(source, /const AUTH_LOGIN_TIMEOUT_MS = 20000/);
   assert.match(source, /const controller = new AbortController\(\)/);
   assert.match(source, /controller\.abort\(\)/);
   assert.match(source, /signal: controller\.signal/);

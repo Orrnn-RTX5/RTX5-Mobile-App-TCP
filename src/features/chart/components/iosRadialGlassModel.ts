@@ -7,10 +7,9 @@
 // =============================================================================
 
 /**
- * Total evenly spaced slots around the 360° radial menu (9 timeframes + 6 tools).
- * Each slot occupies an exact 24° sector (`360 / 15 = 24`).
+ * Total slots around the 360° radial menu (9 timeframes + 5 chart tools).
  */
-export const IOS_RADIAL_SLOT_COUNT = 15;
+export const IOS_RADIAL_SLOT_COUNT = 14;
 export const IOS_RADIAL_SLOT_STEP_DEG = 360 / IOS_RADIAL_SLOT_COUNT;
 
 /**
@@ -214,6 +213,30 @@ export function resolveRadialSlotIndex(
   const step = 360 / slotCount;
   const normalized = normalizeAngle360(angleDeg);
   return Math.round(normalized / step) % slotCount;
+}
+
+/**
+ * Resolves the nearest radial slot's `slotIndex` by shortest angular distance to each
+ * slot's actual `angle`, supporting both uniform and mixed-spacing arcs (e.g. 24°
+ * timeframe slots on the right + 28° tool slots on the left).
+ */
+export function resolveNearestRadialSlotIndex(
+  angleDeg: number,
+  slots: ReadonlyArray<{ slotIndex: number; angle: number }>,
+): number {
+  if (slots.length === 0 || !Number.isFinite(angleDeg)) {
+    return 0;
+  }
+  let bestSlotIndex = slots[0].slotIndex;
+  let bestAbsDelta = Math.abs(shortestAngleDelta(angleDeg, slots[0].angle));
+  for (let i = 1; i < slots.length; i += 1) {
+    const absDelta = Math.abs(shortestAngleDelta(angleDeg, slots[i].angle));
+    if (absDelta < bestAbsDelta) {
+      bestAbsDelta = absDelta;
+      bestSlotIndex = slots[i].slotIndex;
+    }
+  }
+  return bestSlotIndex;
 }
 
 /**

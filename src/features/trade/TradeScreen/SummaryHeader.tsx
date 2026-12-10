@@ -684,7 +684,7 @@ export const TradeSummaryHeader = React.memo(({
     resolvedLogin,
     active,
     restAccountSummary,
-    quoteCommitIntervalMs: Platform.OS === 'ios' ? 100 : 0,
+    quoteCommitIntervalMs: Platform.OS === 'ios' ? 33 : 0,
   });
 
   // Keep the Animated.View style and layout callback referentially stable across live P/L ticks

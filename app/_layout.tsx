@@ -126,12 +126,6 @@ import { RetainedRoutePrewarmProvider } from '../src/ui/components/RetainedRoute
 // Import the retained host that opens the "Brokers" directory screen instantly without stack push lag.
 import { BrokersLaunchHost } from '../src/features/settings/BrokersLaunchHost';
 
-// Import the retained host for the Broker Detail screen launch preview.
-import { BrokerDetailLaunchHost } from '../src/features/settings/BrokerDetailLaunchHost';
-
-// Import the retained host for the Demo Account Registration launch preview.
-import { RegisterLaunchHost } from '../src/features/settings/RegisterLaunchHost';
-
 // Import the retained host for nested Chart configuration sub-screens (Colors, Price Source, Calculator, etc.).
 import { ChartConfigDestinationHost } from '../src/features/chart/ChartConfigDestinationHost';
 
@@ -144,8 +138,8 @@ import { AboutDetailDestinationHost } from '../src/features/settings/AboutDetail
 // Import the root listener/modal host that opens a bug report sheet when the user physically shakes their phone.
 import { ShakeToReportBugHost } from '../src/features/settings/shakeToReport/ShakeToReportBugHost';
 
-// Import the retained host that instantly opens Symbol Properties and Market Statistics from Quotes.
-import { QuoteInfoLaunchHost } from '../src/features/quotes/QuoteInfoLaunchHost';
+// Import the opt-in draggable floating live running RAM overlay (returns null with zero overhead when disabled).
+import { LiveRamOverlay } from '../src/ui/components/LiveRamOverlay';
 
 // Import the retained host that instantly opens the "+" Add Symbol search screen on the Quotes tab.
 import { QuotesAddSymbolHost } from '../src/features/quotes/QuotesScreen';
@@ -155,6 +149,9 @@ import { HistoryFilterHost } from '../src/features/history/HistoryFilterHost';
 
 // Import the retained host that handles Close Position, Close By, and Modify Position sheets with zero stack lag.
 import { TradePositionActionHost } from '../src/features/trade/TradePositionActionHost';
+
+// Import the retained host for the unified Modify Position modal (modify, partial close, and pending orders).
+import { ModifyPositionModalHost } from '../src/features/modify-position/ModifyPositionModalHost';
 
 // Import the host that manages logged-out guest mode, startup public quotes, and broker selection prompts.
 import { GuestFlowHost } from '../src/features/auth/GuestFlowHost';
@@ -296,10 +293,12 @@ const TABS_SCREEN_OPTIONS = {
   fullScreenGestureEnabled: false,
 } as const;
 
-// Screen options that hide the top header. On iOS, use Apple's native UIKit push slide + left-edge
-// interactivePopGestureRecognizer (`fullScreenGestureEnabled: false` avoids the react-native-screens
-// RNSPanGestureRecognizer cancel leak that can freeze UINavigationController transitions on iOS);
-// on Android, disable transition animations for instant opening.
+// Screen options that hide the top header and use each platform's built-in native transition:
+// - iOS: Apple UIKit UINavigationController `ios_from_right` push/pop + left-edge interactive
+//   swipe-back (`fullScreenGestureEnabled: false` avoids the react-native-screens cancel leak).
+// - Android: Android native ScreenStackFragment `default` transition (Material 3 slide+fade on
+//   Android 13+, native scale+fade on Android 7-12) with `containedTransparentModal` so `(tabs)`
+//   and the warm Chart WebView stay attached underneath with zero remount stall on Back.
 const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =
   Platform.OS === 'ios'
     ? ({
@@ -309,7 +308,11 @@ const NO_HEADER_NONE_ANIM_SCREEN_OPTIONS =
       gestureEnabled: true,
       fullScreenGestureEnabled: false,
     } as const)
-    : ({ headerShown: false, animation: 'none' } as const);
+    : ({
+      headerShown: false,
+      animation: 'default',
+      presentation: 'containedTransparentModal',
+    } as const);
 
 /**
  * Theme-bound navigator shell only. Retained hosts stay as siblings of this
@@ -337,9 +340,11 @@ function ThemedNavigatorShell() {
   // Select the pre-built React Navigation theme object matching the current light/dark state.
   const navigationTheme = isDark ? DARK_NAVIGATION_THEME : LIGHT_NAVIGATION_THEME;
 
-  // On iOS, use native UIKit UINavigationController horizontal push/pop transitions and
-  // interactive edge swipe-back so opening options feels natively smooth like system iOS apps.
-  // Android keeps its animation-free retained-modal stack behavior untouched.
+  // On iOS, use Apple's native UIKit UINavigationController horizontal push/pop (`ios_from_right`)
+  // + interactive left-edge swipe-back. On Android, use Android's built-in ScreenStackFragment
+  // transition (`default`: Material 3 slide+fade on Android 13+, native scale+fade on Android 7-12)
+  // paired with `containedTransparentModal` so `(tabs)` and the warm Chart WebView stay mounted
+  // underneath without detaching or remounting on Back.
   const isIosNativeStack = Platform.OS === 'ios';
 
   // Memoize screen options shared by Chart sub-pages so they open cleanly over the kept-alive Chart tab.
@@ -347,10 +352,10 @@ function ThemedNavigatorShell() {
     // Hide the built-in stack header because each Chart sub-page draws its own header.
     headerShown: false,
 
-    // Use native UIKit push slide on iOS; animation-free instant open on Android.
-    animation: isIosNativeStack ? ('ios_from_right' as const) : ('none' as const),
+    // Use native UIKit push slide on iOS and Android's built-in Fragment transition on Android.
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('default' as const),
 
-    // Native card push on iOS; keep previous screen mounted underneath on Android.
+    // Native card push on iOS; keep previous screen (and warm Chart WebView) mounted underneath on Android.
     presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
 
     // Enable native UIKit left-edge interactive swipe-back on iOS; keep full-screen pan
@@ -365,21 +370,56 @@ function ThemedNavigatorShell() {
     contentStyle: { backgroundColor: T.bg },
   } as const), [T.bg, isIosNativeStack]);
 
-  // Memoize screen options for History Filter and bulk-trade action routes.
+  // Memoize screen options for bulk-trade action routes.
   const historyFilterScreenOptions = useMemo(() => ({
     // Hide the default stack header because these screens render their own custom top bars.
     headerShown: false,
 
-    // Use native UIKit push slide on iOS; animation-free instant open on Android.
-    animation: isIosNativeStack ? ('ios_from_right' as const) : ('none' as const),
+    // Use native UIKit push slide on iOS and Android's built-in Fragment transition on Android.
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('default' as const),
 
-    // Native card push on iOS; keep the History tab attached behind this opaque route on Android.
+    // Native card push on iOS; keep the History/Trade tab attached behind this route on Android.
     presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
 
-    // Allow native swipe-back on iOS; disable on Android to avoid accidental drags on filter controls.
+    // Allow native left-edge swipe-back on iOS; Android uses system Back gesture / hardware Back natively.
     gestureEnabled: isIosNativeStack,
+    fullScreenGestureEnabled: false,
 
     // Paint the route background using the current theme background color.
+    contentStyle: { backgroundColor: T.bg },
+  } as const), [T.bg, isIosNativeStack]);
+
+  // Memoize screen options for History Filter: genuine native iOS UISheetPresentationController
+  // (`formSheet` with grabber + [0.75, 1.0] detents) on iOS, and native Android transition keeping
+  // `(tabs)` and the warm Chart WebView attached underneath on Android.
+  const historyFilterSheetOptions = useMemo(() => (
+    Platform.OS === 'ios'
+      ? {
+        headerShown: false,
+        presentation: 'formSheet' as const,
+        sheetGrabberVisible: true,
+        sheetAllowedDetents: [0.75, 1.0],
+        gestureEnabled: true,
+        contentStyle: { backgroundColor: T.bg },
+      }
+      : {
+        headerShown: false,
+        animation: 'default' as const,
+        presentation: 'containedTransparentModal' as const,
+        gestureEnabled: false,
+        contentStyle: { backgroundColor: T.bg },
+      }
+  ), [T.bg]);
+
+  // Memoize screen options for the Brokers directory route: native UIKit push slide + swipe-back
+  // on iOS and Android built-in ScreenStackFragment transition preserving `(tabs)` underneath.
+  const brokersScreenOptions = useMemo(() => ({
+    headerShown: false,
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('default' as const),
+    presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
+    gestureEnabled: isIosNativeStack,
+    fullScreenGestureEnabled: false,
+    freezeOnBlur: false,
     contentStyle: { backgroundColor: T.bg },
   } as const), [T.bg, isIosNativeStack]);
 
@@ -395,10 +435,10 @@ function ThemedNavigatorShell() {
         fullScreenGestureEnabled: false,
       }
       : {
-        // Open and close immediately with no animation delay on Android.
+        // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
         animation: 'none' as const,
-        // Keep the underlying tab screen mounted behind this modal layer on Android.
         presentation: 'containedTransparentModal' as const,
+        contentStyle: { backgroundColor: T.bg },
       }),
   } as const;
 
@@ -412,10 +452,10 @@ function ThemedNavigatorShell() {
         fullScreenGestureEnabled: false,
       }
       : {
-        // Open and close immediately with no slide animation on Android.
+        // Android uses no slide animation with an opaque theme background so the drawer-close swap is clean, with no ghosting, Journal left-shift, or delayed slide, while `(tabs)` and the warm Chart WebView stay attached underneath.
         animation: 'none' as const,
-        // Keep the underlying screen attached behind this route on Android.
         presentation: 'containedTransparentModal' as const,
+        contentStyle: { backgroundColor: T.bg },
       }),
   } as const;
 
@@ -468,7 +508,7 @@ function ThemedNavigatorShell() {
   const colorsScreenOptions = useMemo(() => ({ title: t('Colors') }), [t]);
 
   // Memoized options for the Accounts management screen (translated title + instant modal presentation).
-  const accountsScreenOptions = useMemo(() => ({ title: t('Accounts'), ...sidebarHeaderScreenOptions }), [t]);
+  const accountsScreenOptions = useMemo(() => ({ title: t('Accounts'), ...sidebarHeaderScreenOptions }), [t, T.bg]);
 
   // Memoized title option for the Chart Schema & Colors settings screen.
   const chartsScreenOptions = useMemo(() => ({ title: t('Chart Schema & Colors') }), [t]);
@@ -498,10 +538,11 @@ function ThemedNavigatorShell() {
 
   // Memoized default screenOptions applied to every <Stack.Screen> unless overridden individually below.
   const stackScreenOptions = useMemo(() => ({
-    // Native iOS UIKit horizontal push slide + interactive swipe-back on iOS; instant on Android.
-    animation: isIosNativeStack ? ('ios_from_right' as const) : ('none' as const),
+    // Native iOS UIKit horizontal push slide + interactive swipe-back on iOS;
+    // native Android ScreenStackFragment transition (`default`) on Android.
+    animation: isIosNativeStack ? ('ios_from_right' as const) : ('default' as const),
 
-    // Native card presentation on iOS; keep underlying screens attached behind pushed routes on Android.
+    // Native card presentation on iOS; keep underlying screens (and warm Chart WebView) attached on Android.
     presentation: isIosNativeStack ? ('card' as const) : ('containedTransparentModal' as const),
 
     // Enable interactive left-edge swipe-back natively on iOS; disable full-screen pan
@@ -549,16 +590,16 @@ function ThemedNavigatorShell() {
         <Stack.Screen name='(tabs)' options={TABS_SCREEN_OPTIONS} />
 
         {/* Quote Details (live quote & quick execution hub) screen opened from Quotes. */}
-        <Stack.Screen name='quotes/details' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='quotes/details' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Symbol Properties / Contract Specification screen opened from Quotes or Quote Details. */}
-        <Stack.Screen name='quotes/properties' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='quotes/properties' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Market Statistics screen (session OHLC, volume, high/low) opened from Quotes. */}
-        <Stack.Screen name='quotes/market-statistics' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='quotes/market-statistics' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Full Order Ticket screen for placing market or pending trades. */}
-        <Stack.Screen name='trade/order-ticket' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='trade/order-ticket' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Dedicated Pending Order entry screen. */}
         <Stack.Screen name='trade/pending-order' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
@@ -567,13 +608,13 @@ function ThemedNavigatorShell() {
         <Stack.Screen name='trade/one-click-terms' options={oneClickTermsScreenOptions} />
 
         {/* Close Position confirmation/partial-close screen. */}
-        <Stack.Screen name='trade/close-position' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='trade/close-position' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Close By (hedged opposite position closing) screen. */}
-        <Stack.Screen name='trade/close-by' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='trade/close-by' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Modify Stop Loss / Take Profit screen for open positions or pending orders. */}
-        <Stack.Screen name='trade/modify-position' options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name='trade/modify-position' options={NO_HEADER_NONE_ANIM_SCREEN_OPTIONS} />
 
         {/* Bulk Position Operations screen (Close All, Close Profitable, Close Losing, etc.). */}
         <Stack.Screen name='trade/bulk' options={historyFilterScreenOptions} />
@@ -641,14 +682,14 @@ function ThemedNavigatorShell() {
         {/* Radial / Chart toolbar menu-order customization screen. */}
         <Stack.Screen name='chart/menu-order' options={chartPageScreenOptions} />
 
-        {/* History date-range filter and Closed Trade Net P/L breakdown route. */}
-        <Stack.Screen name='history/filter' options={historyFilterScreenOptions} />
+        {/* History date-range filter route (native iOS formSheet / Android ScreenStackFragment). */}
+        <Stack.Screen name='history/filter' options={historyFilterSheetOptions} />
 
         {/* Saved Trading Accounts list and switcher screen. */}
         <Stack.Screen name='settings/accounts' options={accountsScreenOptions} />
 
         {/* Broker Directory search & selection screen ("Find Broker"). */}
-        <Stack.Screen name='settings/brokers' options={brokerFlowScreenOptions} />
+        <Stack.Screen name='settings/brokers' options={brokersScreenOptions} />
 
         {/* Selected Broker Detail screen (Login to Existing Account / Open Demo Account). */}
         <Stack.Screen name='settings/broker-detail' options={brokerFlowScreenOptions} />
@@ -691,6 +732,9 @@ function ThemedNavigatorShell() {
 
         {/* Contact Developer support screen. */}
         <Stack.Screen name='settings/contact-developer' options={sidebarDetailScreenOptions} />
+
+        {/* Memory & Performance diagnostics screen showing real-time device RAM, Hermes metrics, and optimization controls. */}
+        <Stack.Screen name='settings/memory-performance' options={sidebarDetailScreenOptions} />
 
         {/* About RTX5 screen (app version, build info, legal links). */}
         <Stack.Screen name='settings/about' options={sidebarDetailScreenOptions} />
@@ -895,20 +939,19 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
           {/* Root-level retained handoffs cover every native broker-flow route. */}
           <SidebarDestinationHost />
 
-          {/* About row details (Privacy / Contact / Deletion) — above About host. */}
-          <AboutDetailDestinationHost />
+          {/* About row details (Privacy / Contact / Deletion) — above About host.
+              On Android, About & Report Bug push native Stack routes directly, so skip mounting this unused host. */}
+          {Platform.OS !== 'android' ? <AboutDetailDestinationHost /> : null}
 
           {/* Pre-mounted Brokers list host for zero-lag opening from Sidebar, Login, or Accounts. */}
           <BrokersLaunchHost />
 
-          {/* Properties / Market Statistics — root-level so open/back covers the stack. */}
-          <QuoteInfoLaunchHost />
-
           {/* Quotes '+' Add Symbol — retained host for instant zero-lag open/back. */}
           <QuotesAddSymbolHost />
 
-          {/* History clock filter — retained host like Chart options. */}
-          <HistoryFilterHost />
+          {/* History clock filter — retained host like Chart options.
+              On Android, History Filter pushes `/history/filter` onto the native Stack directly, so skip mounting this unused host. */}
+          {Platform.OS !== 'android' ? <HistoryFilterHost /> : null}
 
           {/* Close / Close By / Modify — retained host (no stack push on open/back). */}
           <TradePositionActionHost />
@@ -927,10 +970,16 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
         <ShakeToReportBugHost />
       </ThemeModeRenderPriorityContext.Provider>
 
+      {/* Unified Modify Position modal host (modify / partial close / pending orders) opened from Trade and Chart. */}
+      <ModifyPositionModalHost />
+
       {/* Slide-out left navigation drawer wrapped in its own open-aware theme priority scope. */}
       <SidebarDrawerThemeScope>
         <SidebarDrawer />
       </SidebarDrawerThemeScope>
+
+      {/* Opt-in draggable floating live running RAM monitor (zero overhead when disabled). */}
+      <LiveRamOverlay />
     </>
   );
 });
@@ -1029,12 +1078,31 @@ import {
 
 // Import redaction helper that strips tokens/passwords from error objects before logging them to the console.
 import { redactDiagnosticValue } from '../src/utils/securityRedaction';
+import { waitForLoopbackBridgeReady } from '../src/utils/loopbackBridgeReady';
 
 // Register global unhandled-exception and unhandled-promise-rejection diagnostic listeners once when module loads.
 installGlobalStartupErrorHandlers();
 
 // Module-level flag remembering whether the initial SecureStore session restore already finished in this JS runtime.
 let initialSessionRestoreDone = false;
+
+// Module-level flag ensuring startup total-RAM tier probing runs at most once per process launch.
+let deviceRamProbeScheduled = false;
+
+// Waits briefly on foreground resume when using the embedded loopback bridge (`127.0.0.1:18404`)
+// so native `EnsureMobileBridgeActive()` finishes rebinding before `/auth/refresh` & WS reconnect.
+async function waitForLoopbackBridgeReadyOnResume(): Promise<void> {
+  const capture = captureActiveBrokerSession();
+  const apiBase = capture?.session.apiBase ?? '';
+  if (!apiBase) {
+    return;
+  }
+
+  await waitForLoopbackBridgeReady(apiBase, {
+    shouldContinue: () =>
+      AppState.currentState === 'active' && !isTimedFetchOtaReloadQuiesced(),
+  });
+}
 
 // Top-level Expo Router layout component wrapping providers, startup splash gating, lifecycle hooks, and OTA modal.
 function RootLayout() {
@@ -1163,21 +1231,46 @@ function RootLayout() {
   // Initialize Sentry native/JS SDK right after the first visual frame paints (with a
   // bounded fallback timer) so `RNSentry.initNativeSdk()` never blocks cold launch while
   // crash telemetry stays active immediately after first paint (and synchronously on any crash).
+  // Also schedule a single lightweight idle RAM probe so <= 4 GB phones activate
+  // `shouldConserveDeviceMemory()` during startup without visiting Memory & Performance.
   const startupReadyForTelemetry = hasHydrated && sessionRestoreComplete && fontsReady;
   useEffect(() => {
-    const fallbackTimer = setTimeout(() => {
+    let cancelRamProbe: (() => void) | undefined;
+    const initTelemetryAndRamTier = () => {
       ensureSentryInitialized();
+      if (!deviceRamProbeScheduled) {
+        deviceRamProbeScheduled = true;
+        cancelRamProbe = scheduleIdleWork(() => {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const mod = require('../src/services/memoryDiagnostics') as {
+              probeDeviceTotalRamOnce?: () => Promise<number | null> | number | null;
+            };
+            void mod?.probeDeviceTotalRamOnce?.();
+          } catch {
+            // Optional memory diagnostics module may be unavailable in pure test runtimes.
+          }
+        }, { delayMs: 150, timeoutMs: 2000 });
+      }
+    };
+
+    const fallbackTimer = setTimeout(() => {
+      initTelemetryAndRamTier();
     }, 1500);
     if (!startupReadyForTelemetry) {
-      return () => clearTimeout(fallbackTimer);
+      return () => {
+        clearTimeout(fallbackTimer);
+        cancelRamProbe?.();
+      };
     }
     const cancelFrame = scheduleAfterVisualFrame(() => {
       clearTimeout(fallbackTimer);
-      ensureSentryInitialized();
+      initTelemetryAndRamTier();
     });
     return () => {
       clearTimeout(fallbackTimer);
       cancelFrame();
+      cancelRamProbe?.();
     };
   }, [startupReadyForTelemetry]);
 
@@ -1256,6 +1349,9 @@ function RootLayout() {
       // Check whether the app is currently visible in the foreground and not tearing down for an OTA reload (`RTX5-MOBILE-4`).
       isForeground: () => AppState.currentState === 'active' && !isTimedFetchOtaReloadQuiesced(),
 
+      // Wait briefly for loopback `127.0.0.1:18404` rebind when resuming an embedded bridge session.
+      waitForBridgeReady: waitForLoopbackBridgeReadyOnResume,
+
       // Ensure we have a valid (non-expired) access token, refreshing it if needed before reconnecting sockets.
       validate: () => brokerApi.getValidAccessToken(false),
 
@@ -1312,9 +1408,13 @@ function RootLayout() {
     // Listen for OS foreground/background transitions to pause or recover live connections automatically.
     const subscription = AppState.addEventListener('change', (nextState) => {
       // On iOS, brief 'inactive' transitions (alerts, Face ID, notification banners,
-      // Control Center) keep the app visible on screen; only suspend sockets on true
-      // 'background' so trading feeds and fast-lane order sockets never thrash.
+      // Control Center) keep the app visible on screen so live WebSockets stay attached
+      // without thrashing, BUT we immediately gate brand-new GET/HEAD REST reads
+      // (`RTX5-MOBILE-3` / `RTX5-MOBILE-6`) so multi-page deals/orders/positions loops
+      // stop launching fresh loopback HTTP reads during the ~300ms swipe-home window
+      // right before `background`. Returning to `'active'` lifts the gate immediately.
       if (Platform.OS === 'ios' && nextState === 'inactive') {
+        setTimedFetchBackgroundSuspended(true);
         return;
       }
 
@@ -1338,7 +1438,7 @@ function RootLayout() {
 
     // Listen for network connectivity changes so reconnecting to Wi-Fi/cellular triggers session recovery.
     const unsubscribeNetwork = NetInfo.addEventListener((state) => {
-      if (state.isConnected === true && state.isInternetReachable !== false) recovery.request();
+      if (state.isConnected === true) recovery.request();
     });
 
     // Listen for account transitions (switching accounts) so old sockets suspend before the new session recovers.

@@ -108,6 +108,9 @@ export type PublicMarketSocketRuntime = {
 
   // Opens one socket for the given address.
   openSocket: (url: string) => WebSocket;
+
+  // Optional readiness hook for embedded loopback `127.0.0.1:18404` bridge wake-up.
+  waitForBridgeReady?: (url: string, shouldContinue: () => boolean) => Promise<void>;
 };
 
 // ----------------------------------------------------------------------------
@@ -161,6 +164,31 @@ import { setPublicMarketStatus } from '../../state/publicMarketStatus';
 
 // Tells listening screens "this symbol has no usable price any more".
 import { invalidatePublicQuote } from '../../state/publicQuoteAvailability';
+import {
+  isLinkDownNetwork,
+  isLowBandwidthNetwork,
+  reportNetworkSuccess,
+  reportObservedNetworkRttMs,
+  subscribeNetworkQuality,
+} from '../../utils/networkQuality';
+import {
+  isLoopbackBridgeUrl,
+  waitForLoopbackBridgeReady,
+} from '../../utils/loopbackBridgeReady';
+
+const findLoopbackTargetUrl = (context: PublicBrokerContext): string => {
+  for (const candidate of [
+    context.feedWsBase,
+    context.candleWsBase,
+    context.apiBase,
+    context.extendedApiBase,
+  ]) {
+    if (isLoopbackBridgeUrl(candidate)) {
+      return candidate;
+    }
+  }
+  return '';
+};
 
 // ----------------------------------------------------------------------------
 // SECTION 3: TYPES USED INSIDE THIS FILE
@@ -182,7 +210,7 @@ export type OrrnnDemoPublicCandleListener = (candle: CandleParams) => void;
 //   valid     : not checked yet (empty), found in the catalog (true) or not,
 //   controller: cancels the running candle web request, if there is one,
 //   polling   : true while a candle web request is running.
-type CandleDemand = { symbol: string; tf: string; listeners: Set<OrrnnDemoPublicCandleListener>; ack: boolean; rejected: boolean; valid?: boolean; controller?: AbortController; polling?: boolean };
+type CandleDemand = { symbol: string; tf: string; listeners: Set<OrrnnDemoPublicCandleListener>; ack: boolean; rejected: boolean; valid?: boolean; controller?: AbortController; polling?: boolean; lastPollAt?: number };
 
 // ----------------------------------------------------------------------------
 // SECTION 4: THE SERVICE CLASS
@@ -269,6 +297,13 @@ export class PublicMarketSocketService {
   // When we last sent a price subscribe request (ms).
   private subscribedAt = 0;
 
+  // True when reconnect was deferred because the device link is down.
+  private waitingForOnline = false;
+
+  // Set when entering background so loopback `127.0.0.1:18404` brokers wait
+  // briefly for native bridge listener rebind on foreground resume.
+  private needsLoopbackReadyCheckOnWake = false;
+
   // Functions that stop our outside listeners. All are called on dispose.
   private disposers: (() => void)[] = [];
 
@@ -284,9 +319,19 @@ export class PublicMarketSocketService {
 
     // Listen to app on screen / background changes. If nothing really
     // changed, do nothing. Otherwise store the new state; when the app went
-    // to the background show the offline status; then stop and connect
-    // again (the connect step does nothing while the app is not on screen).
-    this.disposers.push(runtime.subscribeVisibility(active => { if (active === this.active) return; this.active = active; if (!active) setPublicMarketStatus('offline'); this.restart(); }));
+    // to the background show the offline status and stop cleanly; on return
+    // reuse any valid cached catalog and wait for loopback bridge readiness.
+    this.disposers.push(runtime.subscribeVisibility(active => {
+      if (active === this.active) return;
+      this.active = active;
+      if (!active) {
+        this.needsLoopbackReadyCheckOnWake = true;
+        setPublicMarketStatus('offline');
+        this.stop();
+        return;
+      }
+      this.restartReusingCatalog();
+    }));
 
     // Listen to broker changes. Stop all old work, forget old retries and the
     // "first price arrived" flag, remove every old price from the store
@@ -296,6 +341,32 @@ export class PublicMarketSocketService {
     // Listen to login or broker choice changes. Then check the demand again:
     // a user who logged in is no longer a guest, so the work must stop.
     this.disposers.push(runtime.subscribeGuest(() => this.reconcileDemand()));
+
+    // Pause reconnect attempts ONLY on genuine OS link-down (`isConnected === false`)
+    // and auto-resume as soon as the link returns.
+    this.disposers.push(subscribeNetworkQuality((snapshot) => {
+      if (snapshot.isConnected === false) {
+        if (this.reconnect) {
+          clearTimeout(this.reconnect);
+          this.reconnect = null;
+          this.waitingForOnline = true;
+        }
+        return;
+      }
+
+      if (
+        this.waitingForOnline &&
+        this.eligible() &&
+        !this.feed &&
+        !this.candles &&
+        !this.connecting &&
+        !this.reconnect
+      ) {
+        this.waitingForOnline = false;
+        this.retries = 0;
+        void this.connect();
+      }
+    }));
   }
 
   // -------------------------------------------------------------------------
@@ -313,11 +384,81 @@ export class PublicMarketSocketService {
   // Stop everything, then start a fresh connect.
   private restart() { this.stop(); void this.connect(); }
 
+  // Silence restart: reuse the cached catalog when non-empty for the same broker
+  // instead of forcing a full `/instruments` + `/quotes` re-download.
+  private restartForSilence() {
+    this.restartReusingCatalog();
+  }
+
+  private restartReusingCatalog() {
+    const reusableContext = this.context;
+    const reusableCatalog =
+      this.catalog &&
+      this.catalog.instruments.length > 0 &&
+      reusableContext &&
+      isPublicBrokerContextCurrent(reusableContext)
+        ? this.catalog
+        : null;
+    const reusableInstrumentMetadata = reusableCatalog ? new Map(this.instrumentMetadata) : null;
+    const reusableSnapshotQuotes = reusableCatalog ? new Map(this.snapshotQuotesBySymbol) : null;
+
+    this.stop();
+
+    if (isLinkDownNetwork()) {
+      this.waitingForOnline = true;
+      setPublicMarketStatus('offline');
+      return;
+    }
+
+    if (
+      reusableCatalog &&
+      reusableContext &&
+      reusableInstrumentMetadata &&
+      reusableSnapshotQuotes &&
+      this.eligible() &&
+      isPublicBrokerContextCurrent(reusableContext)
+    ) {
+      const loopbackTargetUrl = this.needsLoopbackReadyCheckOnWake
+        ? findLoopbackTargetUrl(reusableContext)
+        : '';
+      this.needsLoopbackReadyCheckOnWake = false;
+      this.context = reusableContext;
+      this.catalog = reusableCatalog;
+      this.instrumentMetadata = reusableInstrumentMetadata;
+      this.snapshotQuotesBySymbol = reusableSnapshotQuotes;
+
+      if (loopbackTargetUrl) {
+        const lifecycle = this.lifecycle;
+        this.connecting = true;
+        const shouldContinue = () =>
+          this.eligible() &&
+          isPublicBrokerContextCurrent(reusableContext) &&
+          this.context === reusableContext &&
+          lifecycle === this.lifecycle;
+        const waitPromise = this.runtime.waitForBridgeReady
+          ? this.runtime.waitForBridgeReady(loopbackTargetUrl, shouldContinue)
+          : waitForLoopbackBridgeReady(loopbackTargetUrl, { shouldContinue });
+        void waitPromise.finally(() => {
+          if (lifecycle !== this.lifecycle) return;
+          this.connecting = false;
+          if (!shouldContinue()) return;
+          this.reconcileDemand();
+        });
+        return;
+      }
+
+      this.reconcileDemand();
+      return;
+    }
+
+    void this.connect();
+  }
+
   // Public Network Rescan entry: restarts active guest transport cleanly.
   public rescan(): void {
     if (!this.eligible()) return;
     this.retries = 0;
-    this.restart();
+    this.restartReusingCatalog();
   }
 
   // -------------------------------------------------------------------------
@@ -393,8 +534,10 @@ export class PublicMarketSocketService {
       // Build the price socket address and add the feed broker id to it.
       const url = new URL(context.feedWsBase); url.searchParams.set('broker_id', context.feedBrokerId);
 
-      // Start both clocks now, so the watch timer gives the new socket time.
-      this.subscribedAt = this.lastFeedMessage = Date.now();
+      // Start the silence clock now; `subscribedAt` is stamped inside `onopen`
+      // after the WebSocket handshake completes to prevent premature 3s resubscribe storms.
+      this.lastFeedMessage = Date.now();
+      this.subscribedAt = 0;
 
       // Open the socket. Its open handler subscribes to all wanted symbols.
       this.feed = this.open(url.toString(), context, 'feed');
@@ -471,6 +614,13 @@ export class PublicMarketSocketService {
     // running, or when a socket is already there.
     if (!this.eligible() || this.connecting || this.feed || this.candles) return;
 
+    if (isLinkDownNetwork()) {
+      this.waitingForOnline = true;
+      setPublicMarketStatus('offline');
+      return;
+    }
+    this.waitingForOnline = false;
+
     // Take the chosen broker (it must exist, the eligible check proved it),
     // remember it, and mark "connect is running".
     const context = getPublicBrokerContext()!; this.context = context; this.connecting = true;
@@ -486,6 +636,24 @@ export class PublicMarketSocketService {
     // cancel the download.
     const controller = new AbortController(); this.catalogController = controller;
     try {
+      const loopbackTargetUrl = this.needsLoopbackReadyCheckOnWake
+        ? findLoopbackTargetUrl(context)
+        : '';
+      this.needsLoopbackReadyCheckOnWake = false;
+      if (loopbackTargetUrl) {
+        const shouldContinue = () =>
+          this.eligible() &&
+          isPublicBrokerContextCurrent(context) &&
+          this.context === context &&
+          lifecycle === this.lifecycle;
+        if (this.runtime.waitForBridgeReady) {
+          await this.runtime.waitForBridgeReady(loopbackTargetUrl, shouldContinue);
+        } else {
+          await waitForLoopbackBridgeReady(loopbackTargetUrl, { shouldContinue });
+        }
+        if (!shouldContinue()) return;
+      }
+
       // Download the catalog of the chosen broker (this takes some time).
       const catalog = await getOrrnnDemoPublicMarketCatalog(controller.signal);
 
@@ -551,12 +719,15 @@ export class PublicMarketSocketService {
       // It is an old socket: close it and do nothing else.
       if (!current()) { socket.close(); return; }
 
-      // The connection works, so the next failure starts with a short wait.
+      // The connection works, so heal any stale offline state and reset retries.
+      reportNetworkSuccess();
       this.retries = 0;
 
-      // Price socket: subscribe to all wanted server symbols at once.
+      // Price socket: subscribe to all wanted server symbols at once and stamp
+      // `subscribedAt` now that the handshake has actually completed.
       if (kind === 'feed') {
         useConnectionTelemetryStore.getState().setConnectionState('connected');
+        this.subscribedAt = Date.now();
         socket.send(JSON.stringify({ type: 'subscribe', symbols: [...this.wireSymbols.values()] }));
       }
 
@@ -594,6 +765,7 @@ export class PublicMarketSocketService {
               const rttMs = monotonicNow() - this.lastFeedPingStartedAt;
               if (Number.isFinite(rttMs) && rttMs >= 0) {
                 useConnectionTelemetryStore.getState().recordWsLatency(rttMs, Date.now());
+                reportObservedNetworkRttMs(rttMs);
               }
               this.lastFeedPingSentAt = 0;
               this.lastFeedPingStartedAt = 0;
@@ -782,9 +954,12 @@ export class PublicMarketSocketService {
     // We have received at least one good price.
     this.hasReceivedQuote = true;
 
-    // A live socket price for a confirmed symbol proves the feed is live:
-    // show the live status.
-    if (transport === 'websocket' && this.acknowledged.has(raw)) setPublicMarketStatus('live');
+    // Any valid live WebSocket tick proves both subscription receipt and feed
+    // liveness even if the server omitted an explicit `subscribed` ACK frame.
+    if (transport === 'websocket') {
+      this.acknowledged.add(raw);
+      setPublicMarketStatus('live');
+    }
 
     // A short name for the cleaned update.
     const update = result.update;
@@ -846,7 +1021,7 @@ export class PublicMarketSocketService {
       useTradingState.getState().setQuote(symbol, patch);
       return;
     }
-    const flushDelayMs = platformOs === 'ios' ? 64 : 32;
+    const flushDelayMs = platformOs === 'ios' ? 33 : 32;
     this.pendingIosStoreQuotes.set(symbol, patch);
     if (this.pendingIosStoreFlushTimer !== null) return;
     this.pendingIosStoreFlushTimer = setTimeout(() => {
@@ -919,23 +1094,30 @@ export class PublicMarketSocketService {
       // The wanted symbols that the server has not confirmed yet.
       const missing = [...this.wireSymbols.values()].filter(symbol => !this.acknowledged.has(symbol));
 
-      // If some are missing and our last request is older than 3 seconds,
+      // If some are missing after the cooldown (8s normal, 15s low bandwidth),
       // ask for those symbols again and advance `subscribedAt` to avoid spamming.
-      if (missing.length && now - this.subscribedAt > 3000) {
+      const resubscribeCooldownMs = isLowBandwidthNetwork() ? 15_000 : 8_000;
+      if (missing.length && this.subscribedAt > 0 && now - this.subscribedAt > resubscribeCooldownMs) {
         this.subscribedAt = now;
         this.feed.send(JSON.stringify({ type: 'subscribe', symbols: missing }));
       }
 
-      // No message for 30 seconds: the socket is probably dead. Restart.
-      if (now - this.lastFeedMessage > 30000) { this.restart(); return; }
+      // No message for 30 seconds: the socket is probably dead. Restart reusing cached catalog.
+      if (now - this.lastFeedMessage > 30000) { this.restartForSilence(); return; }
     }
 
-    // The candle socket sent nothing for 60 seconds: restart.
-    if (this.candles && now - this.lastCandleMessage > 60000) { this.restart(); return; }
+    // The candle socket sent nothing for 60 seconds: restart reusing cached catalog.
+    if (this.candles && now - this.lastCandleMessage > 60000) { this.restartForSilence(); return; }
 
     // For every candle stream the server has not confirmed, load the latest
-    // candles by web request, so the chart still moves.
-    for (const demand of this.candleListeners.values()) if (!demand.ack) void this.poll(demand);
+    // candles by web request at a bounded cadence (10s normal, 15s low bandwidth).
+    const candlePollIntervalMs = isLowBandwidthNetwork() ? 15_000 : 10_000;
+    for (const demand of this.candleListeners.values()) {
+      if (!demand.ack && (!demand.lastPollAt || now - demand.lastPollAt >= candlePollIntervalMs)) {
+        demand.lastPollAt = now;
+        void this.poll(demand);
+      }
+    }
   }
 
   // Loads the latest 3 candles of one demand by a normal web request.
@@ -986,10 +1168,18 @@ export class PublicMarketSocketService {
     // Show the reconnecting status.
     setPublicMarketStatus('reconnecting');
 
+    if (isLinkDownNetwork()) {
+      this.waitingForOnline = true;
+      return;
+    }
+    this.waitingForOnline = false;
+
     // Wait, then clear the timer field and connect again. The wait is 750 ms
-    // doubled for every earlier retry (750, 1500, 3000, ...), never more than
-    // 30 seconds. The retry counter goes up by one after it is read.
-    this.reconnect = setTimeout(() => { this.reconnect = null; void this.connect(); }, Math.min(30000, 750 * 2 ** this.retries++));
+    // doubled for every earlier retry (750, 1500, 3000, ...), capped at 30 s,
+    // with ±25% random jitter to avoid synchronized reconnect storms.
+    const baseDelayMs = Math.min(30000, 750 * 2 ** this.retries++);
+    const jitteredDelayMs = Math.round(baseDelayMs * (0.75 + Math.random() * 0.5));
+    this.reconnect = setTimeout(() => { this.reconnect = null; void this.connect(); }, jitteredDelayMs);
   }
 
   // -------------------------------------------------------------------------
@@ -1046,7 +1236,7 @@ export class PublicMarketSocketService {
 
   // Ends the service for good: stop all work, stop listening to outside
   // changes, and forget all listeners.
-  dispose() { this.stop(); this.disposers.forEach(dispose => dispose()); this.quoteListeners.clear(); this.candleListeners.clear(); }
+  dispose() { this.waitingForOnline = false; this.needsLoopbackReadyCheckOnWake = false; this.stop(); this.disposers.forEach(dispose => dispose()); this.quoteListeners.clear(); this.candleListeners.clear(); }
 
   // Closes one socket safely.
   private closeSocket(socket: WebSocket | null) {
@@ -1115,7 +1305,7 @@ export class PublicMarketSocketService {
     // its running request, and clear the request fields.
     for (const demand of this.candleListeners.values()) {
       demand.ack = false; demand.valid = undefined; demand.controller?.abort();
-      demand.controller = undefined; demand.polling = false;
+      demand.controller = undefined; demand.polling = false; demand.lastPollAt = undefined;
     }
 
     // Close both sockets and forget them.

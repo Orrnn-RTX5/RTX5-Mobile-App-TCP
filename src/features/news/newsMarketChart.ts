@@ -19,6 +19,7 @@ import {
   type FetchNewsEndpointContext,
 } from './newsService';
 import type { NewsItem } from './types';
+import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 
 export interface NewsChartCandle {
   time: number;
@@ -634,3 +635,24 @@ export function clearNewsMarketChartCaches(): void {
   candleSeriesCache.clear();
   candleSeriesInFlight.clear();
 }
+
+/** Returns read-only diagnostics about the news chart cache sizes. */
+export function getNewsMarketChartCacheStats(): {
+  instrumentCatalogCount: number;
+  candleSeriesCount: number;
+} {
+  return {
+    instrumentCatalogCount: instrumentCatalogCache.size,
+    candleSeriesCount: candleSeriesCache.size,
+  };
+}
+
+// Register memory pressure listener to trim news chart caches on memory warnings or manual trims.
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning' || reason === 'manual') {
+    instrumentCatalogCache.clear();
+    instrumentCatalogInFlight.clear();
+    candleSeriesCache.clear();
+    candleSeriesInFlight.clear();
+  }
+});

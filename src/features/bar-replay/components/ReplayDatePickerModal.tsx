@@ -34,8 +34,63 @@ const MONTH_NAMES = [
 
 const MONDAY_FIRST_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
+const QUICK_REPLAY_PRESETS = [
+  { label: '1D ago', offsetMs: 86_400_000 },
+  { label: '1W ago', offsetMs: 7 * 86_400_000 },
+  { label: '1M ago', offsetMs: 30 * 86_400_000 },
+] as const;
+
+type NativeDateTimePickerModule = {
+  default?: React.ComponentType<Record<string, any>>;
+  DateTimePickerAndroid?: {
+    open: (options: Record<string, any>) => void;
+    dismiss?: (mode: 'date' | 'time') => Promise<boolean>;
+  };
+};
+
+let cachedReplayDateTimePickerModule: NativeDateTimePickerModule | null | undefined;
+
+function getNativeDateTimePickerModule(): NativeDateTimePickerModule | null {
+  if (cachedReplayDateTimePickerModule !== undefined) {
+    return cachedReplayDateTimePickerModule;
+  }
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+    cachedReplayDateTimePickerModule = null;
+    return null;
+  }
+  if (typeof require !== 'function') {
+    cachedReplayDateTimePickerModule = null;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('@react-native-community/datetimepicker') as NativeDateTimePickerModule;
+    cachedReplayDateTimePickerModule = mod && (mod.default || mod.DateTimePickerAndroid) ? mod : null;
+  } catch {
+    cachedReplayDateTimePickerModule = null;
+  }
+  return cachedReplayDateTimePickerModule;
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+function parseUtcDateFromInputs(dateInput: string, timeInput: string): Date {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateInput.trim());
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeInput.trim());
+  if (dateMatch && timeMatch) {
+    const y = Number(dateMatch[1]);
+    const mo = Number(dateMatch[2]) - 1;
+    const da = Number(dateMatch[3]);
+    const hh = Number(timeMatch[1]);
+    const mm = Number(timeMatch[2]);
+    if (mo >= 0 && mo <= 11 && da >= 1 && da <= 31 && hh <= 23 && mm <= 59) {
+      const ms = Date.UTC(y, mo, da, hh, mm, 0);
+      if (Number.isFinite(ms)) return new Date(ms);
+    }
+  }
+  return new Date(Date.now() - 86_400_000);
 }
 
 function buildMondayFirstCalendarCells(year: number, monthIndex: number): Array<number | null> {
@@ -101,6 +156,84 @@ export const ReplayDatePickerModal: React.FC = () => {
   const textPrimary = palette.textPrimary;
   const textMuted = palette.textMuted;
   const accent = palette.accent;
+
+  const nativePickerModule = getNativeDateTimePickerModule();
+  const NativeIosDateTimePicker = Platform.OS === 'ios' ? (nativePickerModule?.default ?? null) : null;
+  const androidDateTimePicker = Platform.OS === 'android' ? (nativePickerModule?.DateTimePickerAndroid ?? null) : null;
+  const currentUtcDate = parseUtcDateFromInputs(dateInput, timeInput);
+  const maxUtcDate = new Date();
+
+  const applyUtcDate = (nextDate: Date) => {
+    if (!nextDate || Number.isNaN(nextDate.getTime())) return;
+    const y = nextDate.getUTCFullYear();
+    const m = nextDate.getUTCMonth();
+    const day = nextDate.getUTCDate();
+    const hh = nextDate.getUTCHours();
+    const mm = nextDate.getUTCMinutes();
+    setViewYear(y);
+    setViewMonth(m);
+    setSelectedDay(day);
+    setDateInput(`${y}-${pad2(m + 1)}-${pad2(day)}`);
+    setTimeInput(`${pad2(hh)}:${pad2(mm)}`);
+    setError(null);
+  };
+
+  const handleSelectQuickPreset = (offsetMs: number) => {
+    triggerReplayHapticSelection();
+    const target = new Date(Date.now() - offsetMs);
+    target.setUTCSeconds(0, 0);
+    applyUtcDate(target);
+  };
+
+  const openAndroidTimeDialog = (baseUtcDate: Date) => {
+    if (!androidDateTimePicker) return;
+    androidDateTimePicker.open({
+      value: baseUtcDate,
+      mode: 'time',
+      is24Hour: true,
+      timeZoneName: 'UTC',
+      onValueChange: (_event: unknown, pickedTime?: Date) => {
+        if (!pickedTime || Number.isNaN(pickedTime.getTime())) return;
+        triggerReplayHapticSelection();
+        const merged = new Date(
+          Date.UTC(
+            baseUtcDate.getUTCFullYear(),
+            baseUtcDate.getUTCMonth(),
+            baseUtcDate.getUTCDate(),
+            pickedTime.getUTCHours(),
+            pickedTime.getUTCMinutes(),
+            0,
+          ),
+        );
+        applyUtcDate(merged);
+      },
+    });
+  };
+
+  const openAndroidDateDialog = () => {
+    if (!androidDateTimePicker) return;
+    androidDateTimePicker.open({
+      value: currentUtcDate,
+      mode: 'date',
+      maximumDate: maxUtcDate,
+      timeZoneName: 'UTC',
+      onValueChange: (_event: unknown, pickedDate?: Date) => {
+        if (!pickedDate || Number.isNaN(pickedDate.getTime())) return;
+        triggerReplayHapticSelection();
+        const merged = new Date(
+          Date.UTC(
+            pickedDate.getUTCFullYear(),
+            pickedDate.getUTCMonth(),
+            pickedDate.getUTCDate(),
+            currentUtcDate.getUTCHours(),
+            currentUtcDate.getUTCMinutes(),
+            0,
+          ),
+        );
+        applyUtcDate(merged);
+      },
+    });
+  };
 
   const shiftMonth = (delta: number) => {
     triggerReplayHapticSelection();
@@ -172,107 +305,177 @@ export const ReplayDatePickerModal: React.FC = () => {
               </Pressable>
             </View>
 
-            {/* YYYY-MM-DD + HH:MM inputs */}
-            <View style={styles.inputRow}>
-              <View style={styles.inputColWide}>
-                <Text style={[styles.label, { color: textMuted }]}>Date (YYYY-MM-DD)</Text>
-                <TextInput
-                  value={dateInput}
-                  onChangeText={(txt) => {
-                    setDateInput(txt);
-                    setError(null);
-                    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(txt.trim());
-                    if (m) {
-                      const yr = Number(m[1]);
-                      const mo = Number(m[2]) - 1;
-                      const da = Number(m[3]);
-                      if (mo >= 0 && mo <= 11 && da >= 1 && da <= 31) {
-                        setViewYear(yr);
-                        setViewMonth(mo);
-                        setSelectedDay(da);
-                      }
-                    }
-                  }}
-                  placeholder="2026-12-01"
-                  placeholderTextColor={textMuted}
-                  style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
-                />
-              </View>
-              <View style={styles.inputColTime}>
-                <Text style={[styles.label, { color: textMuted }]}>UTC Time</Text>
-                <TextInput
-                  value={timeInput}
-                  onChangeText={(txt) => {
-                    setTimeInput(txt);
-                    setError(null);
-                  }}
-                  placeholder="00:00"
-                  placeholderTextColor={textMuted}
-                  style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
-                />
-              </View>
-            </View>
-
-            {/* Month navigation */}
-            <View style={styles.monthHeader}>
-              <Pressable
-                onPress={() => shiftMonth(-1)}
-                style={[styles.navBtn, { backgroundColor: controlBg }]}
-                hitSlop={6}
-              >
-                <Ionicons name="chevron-back" size={18} color={textPrimary} />
-              </Pressable>
-              <Text style={[styles.monthTitle, { color: textPrimary }]}>
-                {MONTH_NAMES[viewMonth]} {viewYear}
-              </Text>
-              <Pressable
-                onPress={() => shiftMonth(1)}
-                style={[styles.navBtn, { backgroundColor: controlBg }]}
-                hitSlop={6}
-              >
-                <Ionicons name="chevron-forward" size={18} color={textPrimary} />
-              </Pressable>
-            </View>
-
-            {/* Monday-first weekday header */}
-            <View style={styles.weekRow}>
-              {MONDAY_FIRST_DAYS.map((wd) => (
-                <Text key={wd} style={[styles.weekCell, { color: textMuted }]}>
-                  {wd}
-                </Text>
+            {/* Quick UTC presets */}
+            <View style={styles.presetRow}>
+              {QUICK_REPLAY_PRESETS.map((preset) => (
+                <Pressable
+                  key={preset.label}
+                  onPress={() => handleSelectQuickPreset(preset.offsetMs)}
+                  style={[styles.presetBtn, { backgroundColor: controlBg, borderColor: borderCol }]}
+                >
+                  <Text style={[styles.presetBtnText, { color: textPrimary }]}>{preset.label}</Text>
+                </Pressable>
               ))}
             </View>
 
-            {/* Day cells */}
-            <View style={styles.daysGrid}>
-              {cells.map((day, idx) => {
-                if (day === null) {
-                  return <View key={`blank-${idx}`} style={styles.dayCell} />;
-                }
-                const isSelected =
-                  dateInput.trim() === `${viewYear}-${pad2(viewMonth + 1)}-${pad2(day)}` ||
-                  day === selectedDay;
-                return (
+            {NativeIosDateTimePicker ? (
+              <View style={[styles.nativeIosPickerBox, { backgroundColor: inputBg, borderColor: borderCol }]}>
+                <View style={styles.nativeIosSummaryRow}>
+                  <Text style={[styles.label, { color: textMuted }]}>Selected (UTC)</Text>
+                  <Text style={[styles.nativePickerValue, { color: textPrimary }]}>
+                    {dateInput} {timeInput}
+                  </Text>
+                </View>
+                <NativeIosDateTimePicker
+                  testID="replay-date-native-ios-picker"
+                  value={currentUtcDate.getTime() > maxUtcDate.getTime() ? maxUtcDate : currentUtcDate}
+                  mode="datetime"
+                  display="inline"
+                  maximumDate={maxUtcDate}
+                  timeZoneName="UTC"
+                  accentColor={accent}
+                  themeVariant={isDark ? 'dark' : 'light'}
+                  onValueChange={(_event: unknown, pickedDate?: Date) => {
+                    if (!pickedDate || Number.isNaN(pickedDate.getTime())) return;
+                    triggerReplayHapticSelection();
+                    applyUtcDate(pickedDate);
+                  }}
+                />
+              </View>
+            ) : androidDateTimePicker ? (
+              <View style={styles.inputRow}>
+                <View style={styles.inputColWide}>
+                  <Text style={[styles.label, { color: textMuted }]}>Date (UTC)</Text>
                   <Pressable
-                    key={`day-${day}`}
-                    onPress={() => handleSelectDay(day)}
-                    style={[
-                      styles.dayCell,
-                      isSelected && { backgroundColor: accent, borderRadius: 18 },
-                    ]}
+                    testID="replay-date-android-date"
+                    onPress={openAndroidDateDialog}
+                    accessibilityRole="button"
+                    accessibilityLabel="Select Replay Date (UTC)"
+                    style={[styles.nativePickerBtn, { backgroundColor: inputBg, borderColor: borderCol }]}
                   >
-                    <Text
-                      style={[
-                        styles.dayText,
-                        { color: isSelected ? '#FFFFFF' : textPrimary },
-                      ]}
-                    >
-                      {day}
-                    </Text>
+                    <Ionicons name="calendar-outline" size={16} color={accent} />
+                    <Text style={[styles.nativePickerValue, { color: textPrimary }]}>{dateInput}</Text>
                   </Pressable>
-                );
-              })}
-            </View>
+                </View>
+                <View style={styles.inputColTime}>
+                  <Text style={[styles.label, { color: textMuted }]}>UTC Time</Text>
+                  <Pressable
+                    testID="replay-date-android-time"
+                    onPress={() => openAndroidTimeDialog(currentUtcDate)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Select Replay Time (UTC)"
+                    style={[styles.nativePickerBtn, { backgroundColor: inputBg, borderColor: borderCol }]}
+                  >
+                    <Ionicons name="time-outline" size={16} color={accent} />
+                    <Text style={[styles.nativePickerValue, { color: textPrimary }]}>{timeInput}</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <>
+                {/* YYYY-MM-DD + HH:MM inputs (Web / fallback) */}
+                <View style={styles.inputRow}>
+                  <View style={styles.inputColWide}>
+                    <Text style={[styles.label, { color: textMuted }]}>Date (YYYY-MM-DD)</Text>
+                    <TextInput
+                      value={dateInput}
+                      onChangeText={(txt) => {
+                        setDateInput(txt);
+                        setError(null);
+                        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(txt.trim());
+                        if (m) {
+                          const yr = Number(m[1]);
+                          const mo = Number(m[2]) - 1;
+                          const da = Number(m[3]);
+                          if (mo >= 0 && mo <= 11 && da >= 1 && da <= 31) {
+                            setViewYear(yr);
+                            setViewMonth(mo);
+                            setSelectedDay(da);
+                          }
+                        }
+                      }}
+                      placeholder="2026-12-01"
+                      placeholderTextColor={textMuted}
+                      style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
+                    />
+                  </View>
+                  <View style={styles.inputColTime}>
+                    <Text style={[styles.label, { color: textMuted }]}>UTC Time</Text>
+                    <TextInput
+                      value={timeInput}
+                      onChangeText={(txt) => {
+                        setTimeInput(txt);
+                        setError(null);
+                      }}
+                      placeholder="00:00"
+                      placeholderTextColor={textMuted}
+                      style={[styles.input, { backgroundColor: inputBg, color: textPrimary, borderColor: borderCol }]}
+                    />
+                  </View>
+                </View>
+
+                {/* Month navigation */}
+                <View style={styles.monthHeader}>
+                  <Pressable
+                    onPress={() => shiftMonth(-1)}
+                    style={[styles.navBtn, { backgroundColor: controlBg }]}
+                    hitSlop={6}
+                  >
+                    <Ionicons name="chevron-back" size={18} color={textPrimary} />
+                  </Pressable>
+                  <Text style={[styles.monthTitle, { color: textPrimary }]}>
+                    {MONTH_NAMES[viewMonth]} {viewYear}
+                  </Text>
+                  <Pressable
+                    onPress={() => shiftMonth(1)}
+                    style={[styles.navBtn, { backgroundColor: controlBg }]}
+                    hitSlop={6}
+                  >
+                    <Ionicons name="chevron-forward" size={18} color={textPrimary} />
+                  </Pressable>
+                </View>
+
+                {/* Monday-first weekday header */}
+                <View style={styles.weekRow}>
+                  {MONDAY_FIRST_DAYS.map((wd) => (
+                    <Text key={wd} style={[styles.weekCell, { color: textMuted }]}>
+                      {wd}
+                    </Text>
+                  ))}
+                </View>
+
+                {/* Day cells */}
+                <View style={styles.daysGrid}>
+                  {cells.map((day, idx) => {
+                    if (day === null) {
+                      return <View key={`blank-${idx}`} style={styles.dayCell} />;
+                    }
+                    const isSelected =
+                      dateInput.trim() === `${viewYear}-${pad2(viewMonth + 1)}-${pad2(day)}` ||
+                      day === selectedDay;
+                    return (
+                      <Pressable
+                        key={`day-${day}`}
+                        onPress={() => handleSelectDay(day)}
+                        style={[
+                          styles.dayCell,
+                          isSelected && { backgroundColor: accent, borderRadius: 18 },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.dayText,
+                            { color: isSelected ? '#FFFFFF' : textPrimary },
+                          ]}
+                        >
+                          {day}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
 
             {/* Select the first available day CTA */}
             <Pressable
@@ -353,6 +556,56 @@ const styles = StyleSheet.create({
     borderRadius: IS_IOS ? 15 : 14,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: IS_IOS ? 8 : 6,
+    marginBottom: IS_IOS ? 12 : 10,
+  },
+  presetBtn: {
+    flex: 1,
+    height: IS_IOS ? 34 : 32,
+    borderRadius: IS_IOS ? 8 : 7,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetBtnText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    ...TEXT_METRICS,
+  },
+  nativeIosPickerBox: {
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 8,
+    paddingTop: 8,
+    paddingBottom: 4,
+    marginBottom: 12,
+    alignItems: 'center',
+  },
+  nativeIosSummaryRow: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 6,
+    paddingBottom: 4,
+  },
+  nativePickerBtn: {
+    height: IS_IOS ? 42 : 40,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: IS_IOS ? 9 : 8,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  nativePickerValue: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.uiSemibold,
+    fontVariant: TABULAR_NUMS,
+    ...TEXT_METRICS,
   },
   inputRow: {
     flexDirection: 'row',

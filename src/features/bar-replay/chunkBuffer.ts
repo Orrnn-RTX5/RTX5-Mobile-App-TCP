@@ -12,6 +12,7 @@
  * - Hermes-safe AbortError (never uses DOMException).
  */
 
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import { createAbortError, isAbortError } from './abortError';
 import { repairCandleOhlc } from './aggregation';
 import type { ReplayBaseTimeframe, ReplayCandle, ReplayHistoryFetcher } from './types';
@@ -152,9 +153,12 @@ export class ReplayChunkBuffer {
     this.baseTimeframe = options.baseTimeframe;
     this.fetcher = options.fetcher;
     this.nowSecProvider = options.nowSecProvider ?? (() => Math.floor(Date.now() / 1_000));
+    const defaultMaxCachedBars = shouldConserveDeviceMemory()
+      ? 8_000
+      : REPLAY_MAX_CACHED_BASE_BARS_PER_SYMBOL;
     this.maxCachedBars = Math.max(
       500,
-      Math.floor(options.maxCachedBars ?? REPLAY_MAX_CACHED_BASE_BARS_PER_SYMBOL),
+      Math.floor(options.maxCachedBars ?? defaultMaxCachedBars),
     );
     this.prefetchThresholdBars = Math.max(
       10,
@@ -214,6 +218,43 @@ export class ReplayChunkBuffer {
     this.inFlightForward = null;
     this.inFlightEarlier = null;
     this.bars = [];
+  }
+
+  /**
+   * Trims the cached bar array around `cursorSec` under memory pressure or backgrounding
+   * while preserving ~70% behind the cursor and ~30% lookahead so paused replay can resume cleanly.
+   */
+  trimToMemoryBudget(cursorSec: number | null, maxBars = 3_000): void {
+    if (this.disposed || this.bars.length === 0) return;
+    const budget = Math.max(500, Math.min(this.maxCachedBars, Math.floor(maxBars)));
+    if (this.bars.length <= budget) return;
+
+    const safeCursor =
+      cursorSec !== null && Number.isFinite(cursorSec)
+        ? Math.floor(cursorSec)
+        : this.bars[this.bars.length - 1].time;
+    const cursorIdx = lowerBoundTime(this.bars, safeCursor);
+    const keepBehind = Math.min(cursorIdx, Math.floor(budget * 0.7));
+    let startIdx = Math.max(0, cursorIdx - keepBehind);
+    let endIdx = startIdx + budget;
+    if (endIdx > this.bars.length) {
+      endIdx = this.bars.length;
+      startIdx = Math.max(0, endIdx - budget);
+    }
+
+    const droppedFront = startIdx > 0;
+    const droppedBack = endIdx < this.bars.length;
+    this.bars = this.bars.slice(startIdx, endIdx);
+    if (droppedFront) {
+      this.reachedDataStart = false;
+    }
+    if (droppedBack) {
+      this.reachedDataEnd = false;
+      const latest = this.getLatestBufferedTimeSec();
+      if (latest !== null) {
+        this.loadedToSec = Math.min(this.loadedToSec ?? latest, latest);
+      }
+    }
   }
 
   private ensureActive(): void {

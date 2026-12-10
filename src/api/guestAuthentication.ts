@@ -194,6 +194,11 @@ export function authenticationError(status: number, payload: any, retryAfter: st
   return new GuestAuthError(message, status, code, retryAt, ambiguous);
 }
 
+// Multi-step guest demo registration + login timeout (30s) and demo-groups lookup timeout (12s)
+// so slow 2G links do not create a server demo account and then abort before `/auth/login`.
+const GUEST_AUTH_TIMEOUT_MS = 30_000;
+const GUEST_DEMO_GROUPS_TIMEOUT_MS = 12_000;
+
 // Per-broker cache for resolved Manager demo group metadata (`GET /api/v1/public/demo-groups`).
 const cachedBrokerDemoGroups = new Map<string, { group: string; leverage?: number; currency?: string; expiresAt: number }>();
 
@@ -241,7 +246,7 @@ async function fetchManagerDemoGroup(
       credentials: 'omit',
       signal,
       headers: { Accept: 'application/json', 'X-Broker-ID': context.brokerId },
-    }, { label: 'auth.guest.demoGroups', method: 'GET', endpoint: '/api/v1/public/demo-groups', source: 'auth', timeoutMs: 5000 });
+    }, { label: 'auth.guest.demoGroups', method: 'GET', endpoint: '/api/v1/public/demo-groups', source: 'auth', timeoutMs: GUEST_DEMO_GROUPS_TIMEOUT_MS });
 
     if (response.ok) {
       const payload = await response.json().catch(() => ({}));
@@ -290,7 +295,7 @@ async function requestManagerDemoAccountCreate(
       last_name: fields.lastName,
       phone: fields.phone,
     }),
-  }, { label: 'auth.guest.register', method: 'POST', endpoint: '/api/v1/public/demo-account', source: 'auth', timeoutMs: 15000 });
+  }, { label: 'auth.guest.register', method: 'POST', endpoint: '/api/v1/public/demo-account', source: 'auth', timeoutMs: GUEST_AUTH_TIMEOUT_MS });
 
   const parsed = parseAuthJsonText(await response.text());
   const createdLogin = positiveAccountLogin(
@@ -353,7 +358,7 @@ async function registerPublicDemoViaManager(
     signal,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },
     body: loginRequestBody(createdLogin, password, context.brokerId),
-  }, { label: 'auth.guest.login', method: 'POST', endpoint: '/auth/login', source: 'auth', timeoutMs: 15000 });
+  }, { label: 'auth.guest.login', method: 'POST', endpoint: '/auth/login', source: 'auth', timeoutMs: GUEST_AUTH_TIMEOUT_MS });
 
   const loginParsed = parseAuthJsonText(await loginResponse.text());
   if (!loginParsed.ok && loginResponse.ok) {
@@ -390,14 +395,14 @@ async function registerPublicDemoViaManager(
   }, context.brokerId, 'register');
 }
 
-// Executes `/auth/login` or `/auth/register` against `context.extendedApiBase` with a 15-second timeout and broker-switch guard
+// Executes `/auth/login` or `/auth/register` against `context.extendedApiBase` with a 30-second timeout and broker-switch guard
 export async function authenticateGuest(context: PublicBrokerContext, operation: 'login' | 'register', body: string | Record<string, unknown>, signal: AbortSignal): Promise<GuestSession> {
   if (!isPublicBrokerContextCurrent(context)) throw new GuestAuthError('Broker selection changed.');
   if (signal.aborted) throw new GuestAuthError('Authentication was cancelled.', 0, 'AUTH_CANCELLED');
   const controller = new AbortController(); const abort = () => controller.abort();
   signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
   let timedOut = false;
-  const timeout = setTimeout(() => { timedOut = true; abort(); }, 15000);
+  const timeout = setTimeout(() => { timedOut = true; abort(); }, GUEST_AUTH_TIMEOUT_MS);
   try {
     const isLocalTcpBridge = Boolean(context.endpoints.tcpAddr) || context.extendedApiBase.includes('127.0.0.1:18404');
     if (isLocalTcpBridge) {
@@ -432,7 +437,7 @@ export async function authenticateGuest(context: PublicBrokerContext, operation:
       method: 'POST', credentials: 'omit', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Broker-ID': context.brokerId },
       body: typeof body === 'string' ? body : JSON.stringify(body),
-    }, { label: `auth.guest.${operation}`, method: 'POST', endpoint: `/auth/${operation}`, source: 'auth', timeoutMs: 15000 });
+    }, { label: `auth.guest.${operation}`, method: 'POST', endpoint: `/auth/${operation}`, source: 'auth', timeoutMs: GUEST_AUTH_TIMEOUT_MS });
 
     const text = await response.text();
 

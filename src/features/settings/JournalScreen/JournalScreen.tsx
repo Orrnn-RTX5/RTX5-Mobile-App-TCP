@@ -36,10 +36,12 @@
 
 import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import { Platform, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
+import { IosSettingsStackBackButton } from '../../../ui/components/IosSettingsStackBackButton';
 import { Screen } from '../../../ui/components/Screen';
 import { useRetainedRouteContentReady } from '../../../ui/components/DeferredRouteMount';
 import { useUIState } from '../../../state/uiState';
@@ -73,6 +75,8 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   const { t } = useTranslation();
   const styles = useMemo(() => makeJournalStyles(T), [T]);
   const insets = useSafeAreaInsets();
+  const routeParams = useLocalSearchParams<{ from?: string }>();
+  const showIosSettingsBack = (Platform.OS === 'ios' || Platform.OS === 'android') && routeParams.from === 'settings';
   const hideActionSheet = useUIState((state) => state.hideActionSheet);
 
   // Session scope: changes on login/logout, account or broker/server switch only.
@@ -90,17 +94,25 @@ export const JournalScreenInner = React.memo(function JournalScreenInner({ isScr
   return (
     <Screen noBottomInset style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
-        <Pressable
-          onPress={handleOpenMenu}
-          activateOnTouchStart={Platform.OS !== 'ios'}
-          hitSlop={15}
-          style={styles.backButton}
-          latencyLabel="journal.menu"
-          accessibilityRole="button"
-          accessibilityLabel={t('Open menu')}
-        >
-          <AppMenuIcon color={T.text} />
-        </Pressable>
+        {showIosSettingsBack ? (
+          <IosSettingsStackBackButton
+            color={T.text}
+            latencyLabel="journal.iosBack"
+            style={styles.backButton}
+          />
+        ) : (
+          <Pressable
+            onPress={handleOpenMenu}
+            activateOnTouchStart={Platform.OS !== 'ios'}
+            hitSlop={15}
+            style={styles.backButton}
+            latencyLabel="journal.menu"
+            accessibilityRole="button"
+            accessibilityLabel={t('Open menu')}
+          >
+            <AppMenuIcon color={T.text} />
+          </Pressable>
+        )}
         <View style={styles.headerTitleWrap}>
           <Text style={styles.headerTitle}>{t('Journal')}</Text>
           <Text style={styles.headerSub}>{t('Terminal logs and connection events')}</Text>

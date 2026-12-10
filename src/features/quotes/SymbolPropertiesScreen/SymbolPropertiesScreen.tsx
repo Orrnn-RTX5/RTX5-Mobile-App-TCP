@@ -118,6 +118,10 @@ export function SymbolPropertiesScreen() {
     }
 
     backNavigationStartedRef.current = true;
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, '/(tabs)/quotes');
+      return;
+    }
     const coverRevision = beginQuoteInfoBackCover('properties', symbol);
 
     scheduleBackNavigationAfterVisualFrame(() => {

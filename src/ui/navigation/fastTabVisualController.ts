@@ -89,10 +89,13 @@ type FastTabVisualController = {
 
   // Restores tab-bar chrome highlight back to the committed active tab after a cancelled scrub.
   clearChromePreview: () => void;
+
+  // Returns true when at least one `FastTabView` scene applier is registered (false under iOS 26 `NativeTabs`).
+  hasVisualAppliers: () => boolean;
 };
 
 // Version tag incremented whenever the `FastTabVisualController` shape changes across hot reloads.
-const FAST_TAB_VISUAL_CONTROLLER_VERSION = 9;
+const FAST_TAB_VISUAL_CONTROLLER_VERSION = 10;
 
 // Type extension on `globalThis` used to persist the singleton controller across Metro fast refreshes.
 type FastTabVisualGlobal = typeof globalThis & {
@@ -340,6 +343,7 @@ export function createFastTabVisualController(): FastTabVisualController {
         applySidebarChromeRoute(committedRoute);
       }
     },
+    hasVisualAppliers: () => visualAppliers.size > 0,
   };
 }
 
@@ -356,10 +360,26 @@ export const fastTabVisualController =
     && typeof existingController.registerSidebarChromeApplier === 'function'
     && typeof existingController.previewChrome === 'function'
     && typeof existingController.clearChromePreview === 'function'
+    && typeof existingController.hasVisualAppliers === 'function'
     ? existingController
     : createFastTabVisualController();
 
 controllerGlobal.__rtx5FastTabVisualController = fastTabVisualController;
+
+// Tracks whether Apple's native iOS 26 UITabBarController (`IosNativeLiquidGlassTabs`) is currently mounted.
+let iosNativeTabsMounted = false;
+
+export function setIosNativeTabsActive(active: boolean) {
+  iosNativeTabsMounted = active;
+}
+
+export function isIosNativeTabsActive(): boolean {
+  return iosNativeTabsMounted;
+}
+
+export function hasFastTabVisualAppliers(): boolean {
+  return fastTabVisualController.hasVisualAppliers();
+}
 
 /**
  * Highlights a hovered tab button's active icon + label chrome natively

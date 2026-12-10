@@ -91,6 +91,7 @@ import { payloadMatchesSocketIdentity } from './socketPayloadIdentity';
 
 // Hides secrets (tokens, passwords) before something is written to the log.
 import { redactDiagnosticValue } from '../../utils/securityRedaction';
+import { reportNetworkSuccess, updateNetworkQualityFromNetInfo } from '../../utils/networkQuality';
 
 // ----------------------------------------------------------------------------
 // SECTION 2: MESSAGE TYPES (what the app may send to the server)
@@ -336,6 +337,7 @@ export class WebSocketService {
 
         // The connection is ready.
         this.isConnected = true;
+        reportNetworkSuccess();
 
         // It worked, so forget the earlier failed tries.
         this.reconnectAttempts = 0;
@@ -556,17 +558,22 @@ export class WebSocketService {
       // The situation may have changed while we waited for the answer.
       if (this.isSuspended || !this.shouldReconnect || !isActiveBrokerSessionCurrent(identity)) return;
 
-      // The phone is offline. Retrying on a timer would only waste tries.
-      if (network.isConnected === false) {
+      updateNetworkQualityFromNetInfo(network);
+
+      // Pause reconnects ONLY on genuine OS link-down / airplane mode (`isConnected === false`).
+      // Flaky `isInternetReachable === false` probes must never hard-deadlock WS reconnects.
+      const linkDown = network.isConnected === false;
+      if (linkDown) {
         // Start listening for network changes, but only once.
         if (!this.netInfoUnsubscribe) {
           // The listener gives back a function that stops the listening.
           this.netInfoUnsubscribe = NetInfo.addEventListener((nextNetwork) => {
-            // Keep waiting while the app is in the background, the network
+            updateNetworkQualityFromNetInfo(nextNetwork);
+            // Keep waiting while the app is in the background, the network link
             // is still down, or the session is not current any more.
             if (
               this.isSuspended ||
-              !nextNetwork.isConnected ||
+              nextNetwork.isConnected !== true ||
               !isActiveBrokerSessionCurrent(identity)
             ) return;
 
@@ -576,7 +583,7 @@ export class WebSocketService {
           });
         }
 
-        // Do not start a timer while offline.
+        // Do not start a timer while link is down.
         return;
       }
 

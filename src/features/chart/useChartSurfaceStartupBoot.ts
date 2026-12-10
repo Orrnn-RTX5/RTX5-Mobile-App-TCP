@@ -11,11 +11,15 @@
 // WebView may be mounted.
 // =============================================================================
 
-// React hooks, the saved user settings store, and a helper that runs work when the phone is idle.
-import { useEffect, useState } from 'react';
+// React hooks, platform detection, the saved user settings store, and helpers for idle work and RAM conservation.
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { useUserPreferences } from '../../state/userPreferences';
 import { scheduleIdleWork } from '../../utils/startupScheduler';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import {
+  shouldConserveDeviceMemory,
+  subscribeDeviceMemoryConservation,
+} from '../../utils/devicePerformanceTier';
 
 // Wait at least 1 second; if the phone never becomes idle, run anyway after at most 3 seconds.
 /**
@@ -57,6 +61,14 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
   // True once the saved settings (like the last chart symbol and timeframe) are loaded from disk.
   const preferencesHydrated = useUserPreferences((state) => state.hasHydrated);
 
+  // Reactively observe memory conservation transitions (e.g. async startup RAM probe classifying
+  // a <= 4 GB device or an OS memoryWarning arriving before the idle boot timer fires).
+  const conserveDeviceMemory = useSyncExternalStore(
+    subscribeDeviceMemoryConservation,
+    shouldConserveDeviceMemory,
+    shouldConserveDeviceMemory,
+  );
+
   // useState is a value the hook remembers; changing it redraws. True once the early start fired.
   const [startupBooted, setStartupBooted] = useState(false);
 
@@ -69,23 +81,44 @@ export function useChartSurfaceStartupBoot(surfaceAlreadyActivated: boolean): bo
       return undefined;
     }
 
-    // On 2 GB-class / older devices (or after an OS memoryWarning), skip spinning up
+    // On Android, skip speculative idle background Chromium WebView boot (~100-140 MB PSS) so
+    // cold-start RAM stays minimal; the Chart WebView boots cleanly on demand when opened.
+    if (Platform.OS === 'android') {
+      return undefined;
+    }
+
+    // On <= 4 GB-class / older devices (or after an OS memoryWarning), skip spinning up
     // an invisible background Chart WebView (~80-120 MB) during idle startup; the Chart
     // WebView still boots cleanly on demand when the user opens the Chart tab.
     if (shouldConserveDeviceMemory()) {
       return undefined;
     }
 
+    if (conserveDeviceMemory) {
+      return undefined;
+    }
+
+    // Re-check right before committing so an async RAM probe completing during the idle delay
+    // never boots a background WebView on 3-4 GB devices.
+    const guardStartupBoot = (commitBoot: () => void) => () => {
+      if (Platform.OS === 'android' || shouldConserveDeviceMemory()) {
+        return;
+      }
+      commitBoot();
+    };
+
     // Plan the start for when the phone is idle (after the delay). The returned cancel function
     // runs if the inputs change first.
     return scheduleIdleWork(
-      () => setStartupBooted(true),
+      guardStartupBoot(
+        () => setStartupBooted(true),
+      ),
       {
         delayMs: CHART_SURFACE_STARTUP_BOOT_DELAY_MS,
         timeoutMs: CHART_SURFACE_STARTUP_BOOT_IDLE_TIMEOUT_MS,
       },
     );
-  }, [preferencesHydrated, startupBooted, surfaceAlreadyActivated]);
+  }, [conserveDeviceMemory, preferencesHydrated, startupBooted, surfaceAlreadyActivated]);
 
   // Tell the caller if the chart may start now.
   return startupBooted;

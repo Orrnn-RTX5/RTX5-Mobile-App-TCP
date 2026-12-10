@@ -33,6 +33,7 @@ import {
   isIosRadialOpeningDoubleTap,
   normalizeAngle360,
   resolveIosRadialGlassMode,
+  resolveNearestRadialSlotIndex,
   resolveRadialSlotIndex,
   resolveRadialTouchZone,
   shortestAngleDelta,
@@ -134,7 +135,7 @@ test('buildIosRadialGlassPalette matches IosLiquidGlassTabBar crystal tokens ide
   }
 });
 
-test('polar angle math, continuous unwrapping across 0°/360°, and 15-slot resolution are exact', () => {
+test('polar angle math, continuous unwrapping across 0°/360°, and 14-slot resolution are exact', () => {
   assert.equal(normalizeAngle360(-90), 270);
   assert.equal(normalizeAngle360(360), 0);
   assert.equal(normalizeAngle360(744), 24);
@@ -150,10 +151,21 @@ test('polar angle math, continuous unwrapping across 0°/360°, and 15-slot reso
   assert.equal(unwrapRadialAngle(5, 355), -5);
   assert.equal(unwrapRadialAngle(715, 10), 730);
 
-  for (let slot = 0; slot < IOS_RADIAL_SLOT_COUNT; slot += 1) {
-    assert.equal(resolveRadialSlotIndex(slot * 24, IOS_RADIAL_SLOT_COUNT), slot);
-    assert.equal(resolveRadialSlotIndex(slot * 24 + 11, IOS_RADIAL_SLOT_COUNT), slot);
-    assert.equal(resolveRadialSlotIndex(slot * 24 - 11, IOS_RADIAL_SLOT_COUNT), slot);
+  // Uniform slot helper still resolves cleanly for any explicit count.
+  for (let slot = 0; slot < 15; slot += 1) {
+    assert.equal(resolveRadialSlotIndex(slot * 24, 15), slot);
+    assert.equal(resolveRadialSlotIndex(slot * 24 + 11, 15), slot);
+    assert.equal(resolveRadialSlotIndex(slot * 24 - 11, 15), slot);
+  }
+
+  // Exact 14-slot mixed-arc layout (9 timeframes @ 24° + 5 tools @ 28° across 144°..312°).
+  assert.equal(IOS_RADIAL_SLOT_COUNT, 14);
+  const slotAngles = [0, 24, 48, 72, 96, 120, 144, 172, 200, 228, 256, 284, 312, 336];
+  const slots = slotAngles.map((angle, slotIndex) => ({ slotIndex, angle }));
+  for (const { slotIndex, angle } of slots) {
+    assert.equal(resolveNearestRadialSlotIndex(angle, slots), slotIndex);
+    assert.equal(resolveNearestRadialSlotIndex(angle + 10, slots), slotIndex);
+    assert.equal(resolveNearestRadialSlotIndex(angle - 10, slots), slotIndex);
   }
 });
 
@@ -183,9 +195,16 @@ test('iOS radial menu matches menubar clean Liquid Glass with zero shadow smudge
   const iosRadialSource = readSource('src/features/chart/components/IosLiquidGlassRadialMenu.tsx');
   const chartSource = readSource('src/features/chart/ChartScreen.native.tsx');
 
-  // 1. Strictly iOS-only branch in ChartTapRadialMenu; Android keeps original ring, inner dismiss & panHandlers.
+  // 1. Strictly iOS-only branch in ChartTapRadialMenu; Android keeps original ring, inner dismiss & UI-thread RNGH drag.
   assert.match(radialSource, /const isIOS = Platform\.OS === 'ios';/);
-  assert.match(radialSource, /\{\.\.\.\(isIOS \? undefined : panResponder\.panHandlers\)\}/);
+  assert.match(
+    radialSource,
+    /const androidDragGesture = React\.useMemo\([\s\S]*?Gesture\.Pan\(\)[\s\S]*?\.enabled\(!isIOS\)/,
+  );
+  assert.match(
+    radialSource,
+    /\{isIOS \? menuBox : \(\s*<GestureDetector gesture=\{androidDragGesture\}>\s*\{menuBox\}\s*<\/GestureDetector>\s*\)\}/,
+  );
   assert.match(
     radialSource,
     /\{isIOS \? \(\s*<IosLiquidGlassRadialMenu[\s\S]*?onSelectTimeframe=\{onSelectTimeframe\}[\s\S]*?onOutsideTap=\{handleBackdropPress\}[\s\S]*?\/>[\s\S]*?\) : \(\s*<>[\s\S]*?<View style=\{\[styles\.ring, \{ borderColor: accentColor \}\]\} \/>[\s\S]*?TIMEFRAME_ITEMS\.map[\s\S]*?actionItems\.map[\s\S]*?<\/>\s*\)\}/,
@@ -207,9 +226,13 @@ test('iOS radial menu matches menubar clean Liquid Glass with zero shadow smudge
   assert.match(iosRadialSource, /if \(zone === 'outside' \|\| zone === 'center'\) \{\s*dismissedOnGrantRef\.current = true;\s*callbacksRef\.current\.onOutsideTap\(\);/);
   assert.match(iosRadialSource, /dropletShell:\s*\{[\s\S]*?backgroundColor:\s*'transparent'/);
   assert.match(iosRadialSource, /borderWidth:\s*0\.75,\s*borderColor:\s*palette\.lensEdgeBorder/);
+  assert.match(iosRadialSource, /const panGesture = Gesture\.Pan\(\)/);
+  assert.match(iosRadialSource, /const tapGesture = Gesture\.Tap\(\)/);
+  assert.match(iosRadialSource, /return Gesture\.Exclusive\(panGesture, tapGesture\);/);
+  assert.match(iosRadialSource, /<GestureDetector gesture=\{composedGesture\}>/);
   assert.doesNotMatch(
     iosRadialSource,
-    /NativeGlassContainer|NativeGlassView|centerReadoutPill|dividerTick|shadowOpacity|shadowRadius|glassEffectStyle="clear"|dimezisBlurView|rimGradient/,
+    /PanResponder|NativeGlassContainer|NativeGlassView|centerReadoutPill|dividerTick|shadowOpacity|shadowRadius|glassEffectStyle="clear"|dimezisBlurView|rimGradient/,
   );
 
   // 3. ChartScreen keeps the iOS radial menu open on timeframe switches until the user taps outside it.

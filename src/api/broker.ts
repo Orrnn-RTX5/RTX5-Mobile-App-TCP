@@ -74,6 +74,8 @@ import {
   __clearSuperAdminBrokerLogoCacheForTests,
   buildSuperAdminBrokerLogoUrl,
   extractSuperAdminBrokerLogos,
+  getCachedSuperAdminLogoUri,
+  isDirectRenderableSuperAdminLogoUrl,
   isLocalBridgePlaceholderLogoUrl,
   isLoopbackOriginUrl,
   normalizeSuperAdminLogoUrl,
@@ -1318,11 +1320,10 @@ const BROKER_SERVERS_TIMEOUT_MS = 10000;
 export const BROKER_LIST_UNAVAILABLE_MESSAGE =
   'Broker list unavailable: the broker directory returned a non-JSON response.';
 
-// Matches the Settings/Accounts gate (SELECTED_BROKER_HEALTH_TIMEOUT_MS). The
-// first probe after logout pays a cold DNS + TCP + TLS handshake before the
-// backend responds, so a tighter budget false-fired "broker unavailable" on
-// healthy brokers; the probe additionally retries once on timeout only.
-const BROKER_HEALTH_TIMEOUT_MS = 3000;
+// Give 2G/3G cold 3-RTT DNS + TCP + TLS handshakes enough headroom so healthy
+// brokers never falsely fail login or account switching with "Selected broker is
+// unavailable". The probe additionally retries once on timeout only.
+const BROKER_HEALTH_TIMEOUT_MS = 8000;
 
 // Type guard that distinguishes a full BrokerConfigResponse from a BrokerConfigFallbackResponse
 export function isBrokerConfigFull(
@@ -1443,8 +1444,8 @@ const fetchBrokerDirectoryRawFromBase = async (
       timeoutMs: BROKER_SERVERS_TIMEOUT_MS,
     });
   } catch (networkError) {
-    // Convert AbortError into a user-friendly timeout error message
-    if (networkError instanceof Error && networkError.name === 'AbortError') {
+    // Convert AbortError / TimeoutError into a user-friendly timeout error message
+    if (networkError instanceof Error && (networkError.name === 'AbortError' || networkError.name === 'TimeoutError')) {
       throw new BrokerConfigError(
         0,
         'Broker list request timed out. Please check your connection and try again.',
@@ -1577,10 +1578,62 @@ const fetchAdditionalBrokerDirectoryAndLogos = async (
   return Object.freeze({ directory, logos });
 };
 
+type BrokerNetworkQualityModule = {
+  isOfflineNetwork?: () => boolean;
+  isLowBandwidthNetwork?: () => boolean;
+};
+
+let cachedBrokerNetworkQuality: BrokerNetworkQualityModule | null = null;
+const readBrokerNetworkQuality = (): BrokerNetworkQualityModule | null => {
+  if (cachedBrokerNetworkQuality) return cachedBrokerNetworkQuality;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedBrokerNetworkQuality = require('../utils/networkQuality') as BrokerNetworkQualityModule;
+    return cachedBrokerNetworkQuality;
+  } catch {
+    return null;
+  }
+};
+
+const shouldDeferBackgroundBrokerLogoWarmup = (): boolean => {
+  const nq = readBrokerNetworkQuality();
+  return Boolean(nq?.isOfflineNetwork?.() || nq?.isLowBandwidthNetwork?.());
+};
+
+const MAX_CONCURRENT_DIRECTORY_LOGO_RESOLVES = 2;
+
+const resolveLogoUrlsWithBoundedConcurrency = async (
+  urls: readonly string[],
+  forceRefresh: boolean,
+): Promise<Map<string, string>> => {
+  const resolved = new Map<string, string>();
+  let nextIndex = 0;
+  const workerCount = Math.min(MAX_CONCURRENT_DIRECTORY_LOGO_RESOLVES, urls.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < urls.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const url = urls[index];
+        const uri = await resolveRenderableSuperAdminLogoUri(url, { forceRefresh }).catch(() => url);
+        resolved.set(url, uri);
+      }
+    }),
+  );
+
+  return resolved;
+};
+
 /**
  * Attaches Super Admin broker logos onto directory rows that only carry dead
  * local TCP bridge placeholder paths (e.g. `127.0.0.1:18404/brand/terminal-icon.png`)
  * or no logo yet, without altering any routing endpoints.
+ *
+ * When `forceRefresh` is false (default on cold start / normal directory loads),
+ * never blocks directory resolution waiting on network logo downloads: returns
+ * cached or direct URLs immediately and warms `.ico` / extensionless logos in
+ * the background with bounded concurrency (max 2) only on non-constrained links.
  */
 const applySuperAdminBrokerLogosToDirectory = async (
   directory: BrokerDirectoryResult,
@@ -1628,16 +1681,38 @@ const applySuperAdminBrokerLogosToDirectory = async (
     return directory;
   }
 
+  const forceRefresh = options?.forceRefresh === true;
   const uniqueCandidateUrls = [...new Set(candidateByBrokerKey.values())];
-  const resolvedByCandidateUrl = new Map<string, string>();
-  await Promise.all(
-    uniqueCandidateUrls.map(async (url) => {
-      const renderableUri = await resolveRenderableSuperAdminLogoUri(url, {
-        forceRefresh: options?.forceRefresh,
-      });
-      resolvedByCandidateUrl.set(url, renderableUri);
-    }),
-  );
+  let resolvedByCandidateUrl: Map<string, string>;
+
+  if (forceRefresh) {
+    resolvedByCandidateUrl = await resolveLogoUrlsWithBoundedConcurrency(uniqueCandidateUrls, true);
+  } else {
+    resolvedByCandidateUrl = new Map<string, string>();
+    const backgroundResolveUrls: string[] = [];
+
+    for (const url of uniqueCandidateUrls) {
+      const cachedUri = getCachedSuperAdminLogoUri(url);
+      if (cachedUri !== null) {
+        resolvedByCandidateUrl.set(url, cachedUri);
+        continue;
+      }
+
+      if (isDirectRenderableSuperAdminLogoUrl(url)) {
+        resolvedByCandidateUrl.set(url, url);
+        continue;
+      }
+
+      // Return the direct normalized URL immediately without blocking cold start,
+      // and warm `.ico` / extensionless proxy endpoints asynchronously off-path.
+      resolvedByCandidateUrl.set(url, url);
+      backgroundResolveUrls.push(url);
+    }
+
+    if (backgroundResolveUrls.length > 0 && !shouldDeferBackgroundBrokerLogoWarmup()) {
+      void resolveLogoUrlsWithBoundedConcurrency(backgroundResolveUrls, false);
+    }
+  }
 
   const patchServerLogo = <T extends ValidatedBrokerServer>(server: T): T => {
     const currentLogo = server.logo_url?.trim() ?? '';
@@ -1764,8 +1839,20 @@ export const __clearBrokerDirectoryReadCacheForTests = () => {
   __clearSuperAdminBrokerLogoCacheForTests();
 };
 
+export interface GetBrokerDirectoryOptions {
+  /**
+   * When true, bypasses cached logo resolutions and awaits fresh cache-busted
+   * Super Admin logo downloads. Defaults to false so cold start and low-bandwidth
+   * directory loads never block on downloading every broker's logo binary.
+   */
+  forceRefresh?: boolean;
+}
+
 // Fetches the full broker directory (starting primary and optional secondary / Super Admin origins in parallel)
-export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
+export async function getBrokerDirectory(
+  options?: GetBrokerDirectoryOptions,
+): Promise<BrokerDirectoryResult> {
+  const forceRefresh = options?.forceRefresh === true;
   if (!PUBLIC_BROKER_DIRECTORY_BASE_URL) {
     throw new BrokerConfigError(
       0,
@@ -1814,7 +1901,7 @@ export async function getBrokerDirectory(): Promise<BrokerDirectoryResult> {
     merged,
     additional?.logos ?? EMPTY_SUPER_ADMIN_LOGOS,
     ADDITIONAL_BROKER_DIRECTORY_BASE_URL,
-    { forceRefresh: true },
+    { forceRefresh },
   );
 }
 
@@ -1925,7 +2012,7 @@ export async function getBrokerServers(): Promise<ValidatedBrokerServer[]> {
   return [...directory.selectableServers];
 }
 
-// Internal helper: sends a GET request to the broker's `/health` endpoint with a 3s timeout
+// Internal helper: sends a GET request to the broker's `/health` endpoint with bounded timeout
 const requestBrokerHealthUrl = (healthUrl: string): Promise<Response> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), BROKER_HEALTH_TIMEOUT_MS);
@@ -1938,12 +2025,13 @@ const requestBrokerHealthUrl = (healthUrl: string): Promise<Response> => {
     method: 'GET',
     endpoint: '/health',
     source: 'broker',
+    timeoutMs: BROKER_HEALTH_TIMEOUT_MS,
   }).finally(() => clearTimeout(timeout));
 };
 
-// Internal helper: checks if a health probe failure was caused by an AbortController timeout
+// Internal helper: checks if a health probe failure was caused by an AbortController or timedFetch timeout
 const isHealthProbeTimeout = (error: unknown): boolean =>
-  error instanceof Error && error.name === 'AbortError';
+  error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 
 // Timeout (1 second) for checking the local clientcore Binary TCP bridge status
 const TCP_BRIDGE_STATUS_TIMEOUT_MS = 1000;

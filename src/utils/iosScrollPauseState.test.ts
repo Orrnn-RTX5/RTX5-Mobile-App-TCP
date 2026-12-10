@@ -34,7 +34,7 @@ test('iosScrollPauseState enforces strict iOS-only gating so Android is untouche
 test('iosScrollPauseState uses ref-counted tokens, safety watchdog, and clean unmount release', () => {
   assert.match(
     source,
-    /SAFETY_WATCHDOG_MS = 2600/,
+    /SAFETY_WATCHDOG_MS = 1200/,
     'scroll pause must include a bounded safety watchdog so missed momentum-end events cannot strand live feeds',
   );
   assert.match(

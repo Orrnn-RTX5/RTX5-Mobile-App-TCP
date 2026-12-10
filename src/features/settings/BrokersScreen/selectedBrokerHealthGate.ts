@@ -27,7 +27,7 @@ import { timedFetch } from '../../../utils/apiLatency';
 import { confirmBrokerSignInAvailability, type BrokerAvailabilityRequester } from '../../../api/brokerSignInAvailability';
 
 export const SELECTED_BROKER_UNAVAILABLE_MESSAGE = 'Selected broker is unavailable';
-export const SELECTED_BROKER_HEALTH_TIMEOUT_MS = 3_000;
+export const SELECTED_BROKER_HEALTH_TIMEOUT_MS = 8_000;
 
 export type SelectedBrokerHealthProbe = (serverUrl: string) => Promise<boolean>;
 
@@ -73,7 +73,7 @@ const requestSelectedBrokerHealth: SelectedBrokerHealthRequester = (healthUrl) =
 );
 
 const isHealthProbeTimeout = (error: unknown): boolean =>
-  error instanceof Error && error.name === 'AbortError';
+  error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 
 const SELECTED_BROKER_HEALTH_CACHE_TTL_MS = 60_000;
 const selectedBrokerHealthCache = new Map<string, number>();

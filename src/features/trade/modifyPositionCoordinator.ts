@@ -10,7 +10,7 @@
 //
 // HOW IT WORKS:
 // - Creates one shared singleton `coordinator` instance with real network and
-//   store callbacks (10s request timeout, 6s reconciliation timeout).
+//   store callbacks (20s request timeout, 12s reconciliation timeout).
 // - Subscribes to active broker session transitions so switching accounts or
 //   brokers automatically cancels and resets stale in-flight modifications.
 // - Exposes `submitModifyPosition` which verifies the broker supports editing
@@ -58,13 +58,12 @@ import {
   handleModifyPositionSessionEvent,
 } from './modifyPositionSessionKey';
 
-// Maximum time to wait for the HTTP SL/TP modify request itself.
-const MODIFY_POSITION_REQUEST_TIMEOUT_MS = 10_000;
+// Maximum time to wait for the HTTP SL/TP modify request itself (20s for slow 2G/3G links).
+const MODIFY_POSITION_REQUEST_TIMEOUT_MS = 20_000;
 
-// Live device reads normally complete in 1-2.4s and the observed slow healthy
-// tail was just under 5s. Keep headroom without allowing reconciliation to
-// hold the UI behind the 30-40s auth/request stalls reproduced on-device.
-const MODIFY_POSITION_RECONCILIATION_TIMEOUT_MS = 6_000;
+// Live device reads normally complete in 1-2.4s, with slow cellular tails up to ~10s.
+// Keep headroom for low-bandwidth reconciliation without stalling behind 30-40s hangs.
+const MODIFY_POSITION_RECONCILIATION_TIMEOUT_MS = 12_000;
 
 // Builds a unique key identifying the current broker + account session, or null when signed out.
 export const captureModifyPositionSessionKey = (): string | null => {

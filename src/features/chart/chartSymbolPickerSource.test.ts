@@ -605,10 +605,10 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(drawingToolsConfigSource, /keepFullHeightOnKeyboard:\s*true/);
   assert.doesNotMatch(drawingToolsConfigSource, /entryMotion:\s*'instant'/);
 
-  // The drawing tools component and the drawing tool definitions provide icons for each row.
+  // The live chart screen builds Drawing Tools actions with icons, and the dead ChartDrawingToolsActionSheet is removed.
   assert.match(source, /title:\s*t\('Drawing Tools'\)[\s\S]*presentation:\s*'mt5Plain'/);
-  assert.match(drawingSource, /title=\{t\('Drawing Tools'\)\}[\s\S]*searchable[\s\S]*searchPlaceholder=\{t\('Search drawing tools\.\.\.'\)\}[\s\S]*maximumVisibleActionRows=\{12\}[\s\S]*detent="large"[\s\S]*entryMotion="mt5Slide"[\s\S]*keepFullHeightOnKeyboard/);
-  assert.match(drawingSource, /presentation="mt5Plain"[\s\S]*showActionIcons[\s\S]*actions=\{createDrawingToolsActionSheetActions/);
+  assert.match(source, /createDrawingToolsActionSheetActions\(\{/);
+  assert.doesNotMatch(drawingSource, /ChartDrawingToolsActionSheet/);
   assert.match(drawingTypesSource, /icon\?: ReactNode/);
   assert.match(drawingToolsSource, /DRAWING_SHEET_OPTIONS\.map\(\(definition\) => \(\{[\s\S]*icon: definition\.renderIcon\(iconColor\)/);
   assert.match(drawingToolsSource, /const buildCommandAction = \(definition: DrawingToolCommandDefinition\)[\s\S]*icon: definition\.renderIcon\(definition\.danger \? dangerIconColor : iconColor\)[\s\S]*historyCommands\.map\(buildCommandAction\)/);
@@ -670,8 +670,8 @@ test('native chart toolbar keeps fast action openers on reliable press surfaces'
   assert.match(chartSettingsSource, /CHART_SETTINGS_DISPLAY_ITEMS\.map\(\(item\) =>[\s\S]*title=\{item\.label\}[\s\S]*enabled=\{getChartDisplaySettingEnabled\(item\.key\)\}[\s\S]*onValueChange=\{\(value\) => handleToggleChartDisplaySetting\(item\.key, value\)\}/);
   assert.match(chartSettingsSource, /handleToggleChartDisplaySetting[\s\S]*setChartDisplaySetting\(key, value\)[\s\S]*setChartShowOnChartItem\(linkedShowOnChartKey, value\)/);
 
-  // Price Alerts opens from the SHOW ON CHART section through the config destination host.
-  assert.match(chartSettingsSource, />\{t\('SHOW ON CHART'\)\}<[\s\S]*label="Price Alerts"[\s\S]*onPress=\{handleOpenPriceAlerts\}/);
+  // The standalone Price Alerts row was removed from Chart Preferences while its config destination wiring stays intact.
+  assert.doesNotMatch(chartSettingsSource, /label="Price Alerts"/);
   assert.match(chartSettingsSource, /openConfigDestination\('alerts', 'alerts'\)/);
 
   // The menu order entry is gone from Preferences; its screen still exists but is stripped down.

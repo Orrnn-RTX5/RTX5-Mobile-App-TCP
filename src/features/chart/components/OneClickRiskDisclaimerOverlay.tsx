@@ -7,8 +7,8 @@
 // trade or enables One-Click Trading on the Chart / Trade screens.
 // =============================================================================
 
-import React, { memo, useEffect } from 'react';
-import { BackHandler, Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useEffect, useRef } from 'react';
+import { Alert, BackHandler, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
@@ -89,20 +89,68 @@ export const OneClickRiskDisclaimerOverlay = memo(function OneClickRiskDisclaime
   onAccept,
 }: OneClickRiskDisclaimerOverlayProps) {
   const { t } = useTranslation();
+  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
+  const wasVisibleRef = useRef(false);
+  const onCancelRef = useRef(onCancel);
+  const onAcceptRef = useRef(onAccept);
+  const translateRef = useRef(t);
+  const isDarkRef = useRef(isDark);
+  onCancelRef.current = onCancel;
+  onAcceptRef.current = onAccept;
+  translateRef.current = t;
+  isDarkRef.current = isDark;
 
-  // Intercept Android's hardware back button while open so pressing Back rejects
-  // the disclaimer cleanly instead of leaving the underlying screen.
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!isNativeAlertPlatform) return;
+    if (!visible) {
+      wasVisibleRef.current = false;
+      return;
+    }
+    if (wasVisibleRef.current) return;
+    wasVisibleRef.current = true;
+
+    let settled = false;
+    const handleNativeReject = () => {
+      if (settled) return;
+      settled = true;
+      onCancelRef.current();
+    };
+    const handleNativeAccept = () => {
+      if (settled) return;
+      settled = true;
+      onAcceptRef.current();
+    };
+
+    const translate = translateRef.current;
+    Alert.alert(
+      translate('One-Click Trading'),
+      translate(
+        'One-Click trading is highly risky. Orders execute immediately without confirmation. Are you sure you want to enable?',
+      ),
+      [
+        { text: translate('Reject'), style: 'cancel', onPress: handleNativeReject },
+        { text: translate('Accept'), onPress: handleNativeAccept },
+      ],
+      {
+        cancelable: true,
+        onDismiss: handleNativeReject,
+        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
+      },
+    );
+  }, [isNativeAlertPlatform, visible]);
+
+  // Intercept Android's hardware back button while the Web/fallback modal is open.
+  useEffect(() => {
+    if (!visible || isNativeAlertPlatform) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       onCancel();
       return true;
     });
 
     return () => subscription.remove();
-  }, [onCancel, visible]);
+  }, [isNativeAlertPlatform, onCancel, visible]);
 
-  if (!visible) {
+  if (!visible || isNativeAlertPlatform) {
     return null;
   }
 

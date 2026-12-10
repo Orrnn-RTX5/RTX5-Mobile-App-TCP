@@ -71,6 +71,9 @@ export const buildJournalRequestKey = (
 
 export const JOURNAL_AUTO_REFRESH_MS = 15_000;
 
+// Stagger foreground-return poll slightly so Frame 0 paints cleanly without competing with `bootstrapApp()`.
+const JOURNAL_FOREGROUND_RESUME_STAGGER_MS = 350;
+
 // Bounded server page size (server defaults to 1000 rows if omitted).
 export const JOURNAL_DEFAULT_LIMIT = 250;
 
@@ -112,6 +115,9 @@ function areJournalLogListsEquivalent(
  * request wins, stale responses are ignored, and the per-screen cache is
  * always cleared when the authenticated broker/account scope changes.
  */
+const sharedJournalCache = createJournalResultCache();
+let sharedJournalCacheScope: string | null = null;
+
 export function useServerJournal({
   active,
   prewarm = false,
@@ -146,10 +152,14 @@ export function useServerJournal({
     type,
     timeRangeHours > 0 ? `${filter.trim()}::h=${timeRangeHours}` : filter,
   );
-  const [state, setState] = useState<JournalLoadState>(INITIAL_STATE);
-  const cacheRef = useRef(createJournalResultCache());
-  const cacheScopeRef = useRef<string | null>(null);
-  const loadedScopeRef = useRef<string | null>(null);
+  const initialCached =
+    isAuthenticated && sharedJournalCacheScope === sessionScope
+      ? sharedJournalCache.get(requestKey)
+      : undefined;
+  const [state, setState] = useState<JournalLoadState>(() => (initialCached ? { serverLogs: initialCached, hasLoaded: true, loadedRequestKey: requestKey, loadedSessionScope: sessionScope, isLoading: false, isRefreshing: false, fetchError: null, errorRequestKey: null } : INITIAL_STATE));
+  const cacheRef = useRef(sharedJournalCache);
+  const cacheScopeRef = useRef<string | null>(sharedJournalCacheScope);
+  const loadedScopeRef = useRef<string | null>(initialCached ? sessionScope : null);
   const requestSequenceRef = useRef(0);
   const activeRequestRef = useRef<AbortController | null>(null);
   const loadRef = useRef<() => void>(() => { });
@@ -159,9 +169,14 @@ export function useServerJournal({
     // when they are hidden throughout an account switch or logout.
     if (cacheScopeRef.current !== sessionScope) {
       cacheRef.current.clear();
+      sharedJournalCacheScope = sessionScope;
       cacheScopeRef.current = sessionScope;
       loadedScopeRef.current = null;
       setState(INITIAL_STATE);
+    }
+    if (sharedJournalCacheScope !== sessionScope) {
+      sharedJournalCache.clear();
+      sharedJournalCacheScope = sessionScope;
     }
   }, [sessionScope]);
 
@@ -172,8 +187,9 @@ export function useServerJournal({
 
     let disposed = false;
     let requestInFlight = false;
-    if (cacheScopeRef.current !== sessionScope) {
+    if (cacheScopeRef.current !== sessionScope || sharedJournalCacheScope !== sessionScope) {
       cacheRef.current.clear();
+      sharedJournalCacheScope = sessionScope;
       cacheScopeRef.current = sessionScope;
     }
 
@@ -182,6 +198,19 @@ export function useServerJournal({
     let hasSuccessful = cached !== undefined || canReuse;
 
     setState((previous) => {
+      if (
+        cached &&
+        previous.serverLogs === cached &&
+        previous.hasLoaded &&
+        previous.loadedRequestKey === requestKey &&
+        previous.loadedSessionScope === sessionScope &&
+        !previous.isLoading &&
+        !previous.isRefreshing &&
+        previous.fetchError === null &&
+        previous.errorRequestKey === null
+      ) {
+        return previous;
+      }
       const base = { ...previous, fetchError: null, errorRequestKey: null, isRefreshing: false };
       if (cached) {
         return {
@@ -297,20 +326,40 @@ export function useServerJournal({
       }
     };
 
+    let autoRefreshTimer: ReturnType<typeof setInterval> | undefined;
+    let resumeLoadTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearResumeLoadTimer = () => {
+      if (resumeLoadTimer !== undefined) {
+        clearTimeout(resumeLoadTimer);
+        resumeLoadTimer = undefined;
+      }
+    };
+
     loadRef.current = () => {
+      clearResumeLoadTimer();
       void load(true);
     };
 
-    let autoRefreshTimer: ReturnType<typeof setInterval> | undefined;
-    const syncForeground = () => {
+    const syncForeground = (phase?: 'suspend' | 'resume') => {
       if (isAuthenticated && interactionLifecycle.isForeground()) {
         if (autoRefreshTimer !== undefined) return;
-        // Show refresh indicator on initial focus/resume refresh; keep 15s background polls silent.
-        void load(true);
+        if (phase === 'resume') {
+          clearResumeLoadTimer();
+          resumeLoadTimer = setTimeout(() => {
+            resumeLoadTimer = undefined;
+            if (!disposed && isAuthenticated && interactionLifecycle.isForeground()) {
+              void load(true);
+            }
+          }, JOURNAL_FOREGROUND_RESUME_STAGGER_MS);
+        } else {
+          // Show refresh indicator on initial focus refresh; keep 15s background polls silent.
+          void load(true);
+        }
         autoRefreshTimer = setInterval(() => {
           void load(false);
         }, JOURNAL_AUTO_REFRESH_MS);
       } else {
+        clearResumeLoadTimer();
         if (autoRefreshTimer !== undefined) clearInterval(autoRefreshTimer);
         autoRefreshTimer = undefined;
 
@@ -334,6 +383,7 @@ export function useServerJournal({
       activeRequestRef.current?.abort();
       activeRequestRef.current = null;
       unsubscribeForeground();
+      clearResumeLoadTimer();
       if (autoRefreshTimer !== undefined) clearInterval(autoRefreshTimer);
       loadRef.current = () => { };
     };
@@ -367,8 +417,9 @@ export function useServerJournal({
       getJournalLogs({ mode, type, filter, from: fromSec, limit }, { signal: controller.signal })
         .then((data) => {
           if (disposed || controller.signal.aborted || sequence !== requestSequenceRef.current) return;
-          if (cacheScopeRef.current !== sessionScope) {
+          if (cacheScopeRef.current !== sessionScope || sharedJournalCacheScope !== sessionScope) {
             cacheRef.current.clear();
+            sharedJournalCacheScope = sessionScope;
             cacheScopeRef.current = sessionScope;
           }
 

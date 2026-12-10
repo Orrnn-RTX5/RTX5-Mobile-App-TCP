@@ -5,11 +5,15 @@ const {
   withAndroidManifest,
   withAppDelegate,
   withDangerousMod,
+  withMainActivity,
   withMainApplication,
   withProjectBuildGradle,
 } = require('@expo/config-plugins');
 
 const BRIDGE_MARKER = 'rtx5-binary-tcp-bridge';
+const BRIDGE_ANDROID_V2_MARKER = 'rtx5-binary-tcp-bridge-v2';
+const BRIDGE_ANDROID_V3_MARKER = 'rtx5-binary-tcp-bridge-v3';
+const WEBVIEW_LIFECYCLE_MARKER = 'rtx5-webview-lifecycle';
 
 function withBridgeManifestAttributes(config) {
   return withAndroidManifest(config, async modConfig => {
@@ -28,6 +32,21 @@ function withBridgeManifestAttributes(config) {
         $: {
           'android:name': 'android.permission.ACTIVITY_RECOGNITION',
           'tools:node': 'remove',
+        },
+      });
+    }
+    // Keep SYSTEM_ALERT_WINDOW strictly in src/debug/AndroidManifest.xml so release
+    // Play Store builds do not request overlay permission.
+    manifest['uses-permission'] = manifest['uses-permission'].filter(
+      p => p?.$?.['android:name'] !== 'android.permission.SYSTEM_ALERT_WINDOW',
+    );
+    const hasAccessNetworkState = manifest['uses-permission'].some(
+      p => p?.$?.['android:name'] === 'android.permission.ACCESS_NETWORK_STATE',
+    );
+    if (!hasAccessNetworkState) {
+      manifest['uses-permission'].push({
+        $: {
+          'android:name': 'android.permission.ACCESS_NETWORK_STATE',
         },
       });
     }
@@ -125,6 +144,11 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
   // always ship the latest Go bridge memory limits and JNI hooks.
   const ndkBinDir = findAndroidNdkPrebuiltBinDir();
   if (!ndkBinDir || process.platform === 'win32') {
+    if (process.env.EAS_BUILD && process.platform !== 'win32') {
+      throw new Error(
+        '[RTX5TCP] Go bridge sources are newer than native/jniLibs/*/librtx5tcp.so and no Android NDK toolchain was found on EAS; refusing to ship stale prebuilt .so files.',
+      );
+    }
     console.warn('[RTX5TCP] Go bridge sources are newer than native/jniLibs/*/librtx5tcp.so; skipping local Windows/no-NDK auto-compile and using existing prebuilt .so files.');
     return false;
   }
@@ -186,6 +210,11 @@ function maybeBuildAndroidGoBridgeLibs(projectRoot, srcRoot, dstRoot) {
     console.log('[RTX5TCP] Built all 4 Android librtx5tcp.so binaries from updated Go sources.');
     return true;
   } catch (err) {
+    if (process.env.CI || process.env.EAS_BUILD) {
+      throw new Error(
+        `[RTX5TCP] Android Go bridge compilation failed in CI/EAS; refusing to ship stale prebuilt native/jniLibs/*/librtx5tcp.so: ${err?.message || err}`,
+      );
+    }
     console.warn('[RTX5TCP] Android Go auto-compile failed; falling back to prebuilt native/jniLibs/*/librtx5tcp.so:', err?.message || err);
     return false;
   }
@@ -240,8 +269,26 @@ function withBridgeJniLibsCopy(config) {
 function withBridgeMainApplicationLauncher(config) {
   return withMainApplication(config, modConfig => {
     let contents = modConfig.modResults.contents;
-    if (contents.includes(BRIDGE_MARKER)) {
+    if (contents.includes(BRIDGE_ANDROID_V3_MARKER)) {
       return modConfig;
+    }
+
+    if (
+      contents.includes(BRIDGE_ANDROID_V2_MARKER) ||
+      contents.includes(BRIDGE_MARKER) ||
+      contents.includes('rtx5-okhttp-concurrency')
+    ) {
+      // Upgrade stale v1/v2 MainApplication.kt files in-place during incremental
+      // `expo prebuild` by stripping legacy call sites and injected helper methods first.
+      contents = contents.replace(
+        /^[ \t]*(?:configureRtx5OkHttpDispatcher|startRtx5BinaryTcpBridge|registerRtx5BridgeLifecycleCallbacks|registerRtx5NetworkCallback)\(\)[ \t]*\r?\n/gm,
+        '',
+      );
+      const legacyStart = contents.search(/[ \t]*private external fun nativeStartRtx5Bridge\(/);
+      const legacyLastBrace = contents.lastIndexOf('}');
+      if (legacyStart !== -1 && legacyLastBrace > legacyStart) {
+        contents = contents.slice(0, legacyStart).replace(/\s+$/, '\n') + '\n}\n';
+      }
     }
 
     const helperMethod = `
@@ -249,18 +296,24 @@ function withBridgeMainApplicationLauncher(config) {
   private external fun nativeEnsureRtx5BridgeActive(dataDir: String): Boolean
   private external fun nativeSuspendRtx5Bridge()
   private external fun nativeTrimRtx5BridgeMemory()
+  private external fun nativeNotifyRtx5NetworkChanged()
 
   private val rtx5LifecycleExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
-  private var rtx5StartedActivities = 0
+  @Volatile private var rtx5HasStartedActivity = false
+  @Volatile private var rtx5StartedActivities = 0
+  @Volatile private var lastAndroidNetworkHandle = -1L
+  @Volatile private var lastAndroidNetworkChangeAtMs = 0L
+  @Volatile private var rtx5SharedOkHttpClient: okhttp3.OkHttpClient? = null
+  private val rtx5OkHttpLock = Any()
 
   private fun startRtx5BinaryTcpBridge() {
-    // ${BRIDGE_MARKER}
+    // ${BRIDGE_ANDROID_V3_MARKER}
     // Load librtx5tcp.so and wait for its local loopback listener off the
     // Android Main UI Thread so Application.onCreate() never stalls cold start
     // (previously blocked up to 1,200ms before React Native could boot).
     // Because rtx5LifecycleExecutor is a single-thread serial executor, later
-    // lifecycle hooks (onActivityStarted / onTrimMemory) naturally queue after
-    // nativeStartRtx5Bridge completes.
+    // lifecycle hooks (onActivityStarted / onTrimMemory / network handoffs)
+    // naturally queue after nativeStartRtx5Bridge completes.
     val bridgeDataDir = filesDir.absolutePath
     rtx5LifecycleExecutor.execute {
       try {
@@ -293,6 +346,7 @@ function withBridgeMainApplicationLauncher(config) {
     registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
       override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
       override fun onActivityStarted(activity: android.app.Activity) {
+        rtx5HasStartedActivity = true
         val wasBackground = rtx5StartedActivities == 0
         rtx5StartedActivities += 1
         if (wasBackground) {
@@ -324,6 +378,59 @@ function withBridgeMainApplicationLauncher(config) {
       override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
       override fun onActivityDestroyed(activity: android.app.Activity) {}
     })
+    registerRtx5NetworkCallback()
+  }
+
+  private fun registerRtx5NetworkCallback() {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+      return
+    }
+    try {
+      val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+      cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+          val handle = try {
+            network.networkHandle
+          } catch (_: Throwable) {
+            network.hashCode().toLong()
+          }
+          val prev = lastAndroidNetworkHandle
+          lastAndroidNetworkHandle = handle
+          if (prev == -1L || prev == handle) {
+            return
+          }
+          if (rtx5StartedActivities <= 0) {
+            return
+          }
+          val nowMs = android.os.SystemClock.elapsedRealtime()
+          if (nowMs - lastAndroidNetworkChangeAtMs < 1_000L) {
+            return
+          }
+          lastAndroidNetworkChangeAtMs = nowMs
+          rtx5LifecycleExecutor.execute {
+            try {
+              nativeNotifyRtx5NetworkChanged()
+            } catch (_: UnsatisfiedLinkError) {
+              // Older prebuilt librtx5tcp.so without network-change hook.
+            } catch (_: Throwable) {
+            }
+          }
+        }
+      })
+    } catch (err: Throwable) {
+      android.util.Log.w("RTX5TCP", "Failed to register ConnectivityManager default network callback", err)
+    }
+  }
+
+  private fun emitJsMemoryWarning() {
+    if (!rtx5HasStartedActivity) return
+    try {
+      val reactContext = reactHost.currentReactContext ?: return
+      if (reactContext.hasActiveReactInstance()) {
+        reactContext.emitDeviceEvent("memoryWarning", null)
+      }
+    } catch (_: Throwable) {
+    }
   }
 
   override fun onTrimMemory(level: Int) {
@@ -337,6 +444,9 @@ function withBridgeMainApplicationLauncher(config) {
         }
       }
     }
+    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+      emitJsMemoryWarning()
+    }
   }
 
   override fun onLowMemory() {
@@ -348,16 +458,27 @@ function withBridgeMainApplicationLauncher(config) {
       } catch (_: Throwable) {
       }
     }
+    emitJsMemoryWarning()
   }
 
   private fun configureRtx5OkHttpDispatcher() {
     // rtx5-okhttp-concurrency
     try {
       com.facebook.react.modules.network.OkHttpClientProvider.setOkHttpClientFactory {
-        val client = com.facebook.react.modules.network.OkHttpClientProvider.createClientBuilder(this).build()
-        client.dispatcher.maxRequests = 48
-        client.dispatcher.maxRequestsPerHost = 16
-        client
+        rtx5SharedOkHttpClient ?: synchronized(rtx5OkHttpLock) {
+          rtx5SharedOkHttpClient ?: run {
+            val client = com.facebook.react.modules.network.OkHttpClientProvider.createClientBuilder(this)
+              .connectionPool(okhttp3.ConnectionPool(8, 25, java.util.concurrent.TimeUnit.SECONDS))
+              .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+              .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+              .readTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+              .build()
+            client.dispatcher.maxRequests = 48
+            client.dispatcher.maxRequestsPerHost = 16
+            rtx5SharedOkHttpClient = client
+            client
+          }
+        }
       }
     } catch (err: Throwable) {
       android.util.Log.w("RTX5TCP", "Failed to configure OkHttp Dispatcher concurrency", err)
@@ -375,6 +496,61 @@ function withBridgeMainApplicationLauncher(config) {
       contents =
         contents.slice(0, lastBrace) +
         helperMethod +
+        '\n}\n';
+    }
+
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+}
+
+function withBridgeMainActivityWebViewLifecycle(config) {
+  return withMainActivity(config, modConfig => {
+    let contents = modConfig.modResults.contents;
+    if (contents.includes(WEBVIEW_LIFECYCLE_MARKER)) {
+      return modConfig;
+    }
+
+    const webViewLifecycleMethods = `
+  // ${WEBVIEW_LIFECYCLE_MARKER}
+  private fun setWebViewsPaused(root: android.view.View?, paused: Boolean) {
+    if (root == null) return
+    if (root is android.webkit.WebView) {
+      try {
+        if (paused) {
+          root.onPause()
+        } else {
+          root.onResume()
+        }
+      } catch (_: Throwable) {
+      }
+      return
+    }
+    if (root is android.view.ViewGroup) {
+      for (i in 0 until root.childCount) {
+        setWebViewsPaused(root.getChildAt(i), paused)
+      }
+    }
+  }
+
+  override fun onPause() {
+    super.onPause()
+    if (!isChangingConfigurations) {
+      setWebViewsPaused(window?.decorView, true)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    setWebViewsPaused(window?.decorView, false)
+  }
+`;
+
+    const lastBrace = contents.lastIndexOf('}');
+    if (lastBrace !== -1) {
+      contents =
+        contents.slice(0, lastBrace) +
+        webViewLifecycleMethods +
         '\n}\n';
     }
 
@@ -532,6 +708,8 @@ function withIosBinaryTcpBridge(config) {
       const objcLoaderContent = [
         '#import <Foundation/Foundation.h>',
         '#import <UIKit/UIKit.h>',
+        '#import <Network/Network.h>',
+        '#import <objc/runtime.h>',
         '#include <dlfcn.h>',
         '#include <signal.h>',
         '#include <sys/socket.h>',
@@ -545,6 +723,14 @@ function withIosBinaryTcpBridge(config) {
         'extern int Rtx5EnsureMobileBridgeActive(const char* cDataDir);',
         'extern void Rtx5SuspendMobileBridge(void);',
         'extern void Rtx5TrimMobileBridgeMemory(void);',
+        'extern void Rtx5NotifyMobileNetworkChanged(void);',
+        '',
+        'static nw_path_monitor_t gRtx5PathMonitor = nil;',
+        'static BOOL gRtx5AppInBackground = NO;',
+        'static BOOL gRtx5HasInitialPath = NO;',
+        'static nw_path_status_t gRtx5LastPathStatus = nw_path_status_invalid;',
+        'static int gRtx5LastInterfaceMask = -1;',
+        'static CFAbsoluteTime gRtx5LastNetNotifyAt = 0.0;',
         '',
         'typedef NSURLSessionConfiguration * _Nullable (^Rtx5URLSessionConfigProvider)(void);',
         'typedef void (*Rtx5SetRCTSessionProviderFn)(Rtx5URLSessionConfigProvider);',
@@ -674,6 +860,42 @@ function withIosBinaryTcpBridge(config) {
         '  });',
         '}',
         '',
+        '+ (dispatch_queue_t)webSocketDelegateQueue {',
+        '  static dispatch_queue_t queue = nil;',
+        '  static dispatch_once_t onceToken;',
+        '  dispatch_once(&onceToken, ^{',
+        '    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(',
+        '      DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);',
+        '    queue = dispatch_queue_create("com.rtx5.websocket.delegate", attr);',
+        '  });',
+        '  return queue;',
+        '}',
+        '',
+        '+ (void)configureWebSocketDelegateQueue {',
+        '  static dispatch_once_t onceToken;',
+        '  dispatch_once(&onceToken, ^{',
+        '    // Offload RCTWebSocketModule (and SRWebSocket delegateDispatchQueue) off',
+        '    // dispatch_get_main_queue() onto a dedicated serial background queue so',
+        '    // market/order WebSocket frames and base64 decoding never stall the 120Hz',
+        '    // UIKit Main Thread. Verified thread-safe in RN 0.88: RCTWebSocketModule',
+        '    // touches zero UIKit APIs, RCTBlobManager serializes on methodQueue +',
+        '    // std::mutex, and RCTEventEmitter invokes JS via thread-safe RuntimeExecutor.',
+        '    Class wsCls = NSClassFromString(@"RCTWebSocketModule");',
+        '    if (!wsCls) {',
+        '      return;',
+        '    }',
+        '    Method methodQueueMethod = class_getInstanceMethod(wsCls, @selector(methodQueue));',
+        '    if (!methodQueueMethod) {',
+        '      return;',
+        '    }',
+        '    dispatch_queue_t wsQueue = [self webSocketDelegateQueue];',
+        '    IMP offloadedImp = imp_implementationWithBlock(^dispatch_queue_t(__unused id selfObj) {',
+        '      return wsQueue;',
+        '    });',
+        '    method_setImplementation(methodQueueMethod, offloadedImp);',
+        '  });',
+        '}',
+        '',
         '+ (dispatch_queue_t)lifecycleQueue {',
         '  static dispatch_queue_t queue = nil;',
         '  static dispatch_once_t onceToken;',
@@ -683,15 +905,73 @@ function withIosBinaryTcpBridge(config) {
         '  return queue;',
         '}',
         '',
+        '+ (int)interfaceTypeMaskForPath:(nw_path_t)path {',
+        '  if (path == nil) {',
+        '    return 0;',
+        '  }',
+        '  int mask = 0;',
+        '  if (nw_path_uses_interface_type(path, nw_interface_type_wifi)) {',
+        '    mask |= 1;',
+        '  }',
+        '  if (nw_path_uses_interface_type(path, nw_interface_type_cellular)) {',
+        '    mask |= 2;',
+        '  }',
+        '  if (nw_path_uses_interface_type(path, nw_interface_type_wired)) {',
+        '    mask |= 4;',
+        '  }',
+        '  return mask;',
+        '}',
+        '',
+        '+ (void)startNetworkPathMonitorIfNeeded {',
+        '  static dispatch_once_t monitorOnce;',
+        '  dispatch_once(&monitorOnce, ^{',
+        '    nw_path_monitor_t monitor = nw_path_monitor_create();',
+        '    if (monitor == nil) {',
+        '      return;',
+        '    }',
+        '    gRtx5PathMonitor = monitor;',
+        '    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t _Nonnull path) {',
+        '      nw_path_status_t status = nw_path_get_status(path);',
+        '      int ifaceMask = [self interfaceTypeMaskForPath:path];',
+        '      if (!gRtx5HasInitialPath) {',
+        '        gRtx5HasInitialPath = YES;',
+        '        gRtx5LastPathStatus = status;',
+        '        gRtx5LastInterfaceMask = ifaceMask;',
+        '        return;',
+        '      }',
+        '      BOOL changed = (status != gRtx5LastPathStatus) || (ifaceMask != gRtx5LastInterfaceMask);',
+        '      gRtx5LastPathStatus = status;',
+        '      gRtx5LastInterfaceMask = ifaceMask;',
+        '      if (!changed || status != nw_path_status_satisfied) {',
+        '        return;',
+        '      }',
+        '      if (gRtx5AppInBackground) {',
+        '        return;',
+        '      }',
+        '      CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();',
+        '      if (gRtx5LastNetNotifyAt > 0.0 && (now - gRtx5LastNetNotifyAt) < 1.0) {',
+        '        return;',
+        '      }',
+        '      gRtx5LastNetNotifyAt = now;',
+        '      signal(SIGPIPE, SIG_IGN);',
+        '      Rtx5NotifyMobileNetworkChanged();',
+        '    });',
+        '    nw_path_monitor_set_queue(monitor, [self lifecycleQueue]);',
+        '    nw_path_monitor_start(monitor);',
+        '  });',
+        '}',
+        '',
         '+ (BOOL)startBridgeOnceIfNeeded {',
         '  signal(SIGPIPE, SIG_IGN);',
         '  [self configureURLSessionConcurrency];',
+        '  [self configureWebSocketDelegateQueue];',
         '  static dispatch_once_t startOnce;',
         '  __block BOOL didColdStart = NO;',
         '  dispatch_once(&startOnce, ^{',
         '    didColdStart = YES;',
         '    NSString *docsDir = [self bridgeDataDir];',
         '    Rtx5StartMobileBridge([docsDir UTF8String]);',
+        '    [self startNetworkPathMonitorIfNeeded];',
         '    // Poll local listener readiness on the serial lifecycle queue instead of',
         '    // sleeping up to 2.0s on the UIKit Main Thread during app launch.',
         '    dispatch_async([self lifecycleQueue], ^{',
@@ -739,6 +1019,7 @@ function withIosBinaryTcpBridge(config) {
         '    finishBgTaskOnMain();',
         '  }];',
         '  dispatch_async([self lifecycleQueue], ^{',
+        '    gRtx5AppInBackground = YES;',
         '    Rtx5SuspendMobileBridge();',
         '    finishBgTaskOnMain();',
         '  });',
@@ -753,12 +1034,13 @@ function withIosBinaryTcpBridge(config) {
         '+ (void)handleForegroundResume {',
         '  signal(SIGPIPE, SIG_IGN);',
         '  BOOL didColdStart = [self startBridgeOnceIfNeeded];',
-        '  if (!didColdStart) {',
-        '    NSString *docsDir = [self bridgeDataDir];',
-        '    dispatch_async([self lifecycleQueue], ^{',
+        '  dispatch_async([self lifecycleQueue], ^{',
+        '    gRtx5AppInBackground = NO;',
+        '    if (!didColdStart) {',
+        '      NSString *docsDir = [self bridgeDataDir];',
         '      Rtx5EnsureMobileBridgeActive([docsDir UTF8String]);',
-        '    });',
-        '  }',
+        '    }',
+        '  });',
         '}',
         '',
         '@end',
@@ -779,9 +1061,9 @@ function withIosBinaryTcpBridge(config) {
         '  s.source       = { :path => "." }',
         '  s.source_files = "Rtx5BinaryTcpBridgeLoader.m"',
         '  s.vendored_libraries = "librtx5tcp.a"',
-        '  s.frameworks   = "Foundation", "CoreFoundation", "Security", "UIKit"',
+        '  s.frameworks   = "Foundation", "CoreFoundation", "Security", "UIKit", "Network"',
         '  s.user_target_xcconfig = {',
-        '    "OTHER_LDFLAGS" => "$(inherited) -ObjC -Wl,-u,_Rtx5StartMobileBridge -Wl,-u,_Rtx5EnsureMobileBridgeActive -Wl,-u,_Rtx5SuspendMobileBridge -Wl,-u,_Rtx5TrimMobileBridgeMemory -Wl,-u,_OBJC_CLASS_$_Rtx5BinaryTcpBridgeLoader"',
+        '    "OTHER_LDFLAGS" => "$(inherited) -ObjC -Wl,-u,_Rtx5StartMobileBridge -Wl,-u,_Rtx5EnsureMobileBridgeActive -Wl,-u,_Rtx5SuspendMobileBridge -Wl,-u,_Rtx5TrimMobileBridgeMemory -Wl,-u,_Rtx5NotifyMobileNetworkChanged -Wl,-u,_OBJC_CLASS_$_Rtx5BinaryTcpBridgeLoader"',
         '  }',
         'end',
         '',
@@ -814,6 +1096,7 @@ module.exports = function withRtx5BinaryTcpBridge(config) {
   config = withBridgeManifestAttributes(config);
   config = withBridgeJniLibsCopy(config);
   config = withBridgeMainApplicationLauncher(config);
+  config = withBridgeMainActivityWebViewLifecycle(config);
   config = withWindowsShortCxxPath(config);
   config = withIosAppDelegateBridgeLauncher(config);
   config = withIosBinaryTcpBridge(config);

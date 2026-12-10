@@ -3,18 +3,18 @@
 // ============================================================================
 //
 // WHAT THIS FILE DOES (in simple words):
-//   Renders Apple's REAL built-in iOS 26 Liquid Glass `UITabBarController`
-//   via `expo-router/native-tabs` (`react-native-screens` `RNSTabsHostIOS`)
-//   when running on iOS 26+ with an Xcode 26+ binary.
+//   Renders Apple's REAL built-in `UITabBarController` via
+//   `expo-router/native-tabs` (`react-native-screens` `RNSTabsHostIOS`) across
+//   ALL iOS 16.4–26+ devices whose binary links native Fabric tabs.
 //
-//   This gives the app the authentic system-built-in iOS 26 Liquid Glass tab
-//   bar (identical to Apple Photos, Music, App Store, and Rapido):
-//     - Real WindowServer optical refraction & liquid lens magnification
-//     - Real native live blue highlight while gliding without lifting finger
-//     - Real native Apple Taptic Engine haptics
-//     - Real native Dark / Light Liquid Glass switching via `colorScheme`
-//     - MT5-style live floating P/L label on the Trade tab when positions open
-//     - Native `UITabBar` hiding for Chart fullscreen, search, & trade sheets
+//   - On iOS 26+ (`isLiquidGlass === true`): authentic system-built-in Liquid
+//     Glass `UITabBarController` (WindowServer optical refraction, live drag
+//     highlight, adaptive luminance vibrancy, and Apple Taptic Engine haptics).
+//   - On iOS 16.4–18 (`isLiquidGlass === false`): crisp native UIKit `UITabBar`
+//     with system chrome material blur, solid theme-matched tint/background,
+//     subtle hairline shadow, and zero scroll-edge transparency glitches.
+//   - On all iOS versions: MT5-style live floating P/L label on the Trade tab
+//     and native `UITabBar` hiding for Chart fullscreen, search, & trade sheets.
 // ============================================================================
 
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
@@ -37,10 +37,11 @@ import {
   registerSidebarTabNavigationHandler,
   type SidebarMountedTabPath,
 } from '../components/sidebarDrawerController';
-import { setFastTabActualRoute } from './fastTabVisualController';
+import { setFastTabActualRoute, setIosNativeTabsActive } from './fastTabVisualController';
 
 export type IosNativeLiquidGlassTabsProps = {
   NativeTabs: typeof NativeTabsComponent;
+  isLiquidGlass?: boolean;
   isDark: boolean;
   containerBg: string;
   activeColor: string;
@@ -59,6 +60,7 @@ export type IosNativeLiquidGlassTabsProps = {
 
 export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   NativeTabs,
+  isLiquidGlass = true,
   isDark,
   containerBg,
   activeColor,
@@ -71,6 +73,15 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   const router = useRouter();
   const pathname = usePathname();
   const floatingPnl = useTradeTabFloatingPnlValue();
+
+  // Mark native iOS UITabBarController active while mounted so SidebarDrawer dispatches
+  // tab switches synchronously without waiting on FastTabView visual appliers that are not mounted.
+  useEffect(() => {
+    setIosNativeTabsActive(true);
+    return () => {
+      setIosNativeTabsActive(false);
+    };
+  }, []);
 
   // Keep Sidebar Drawer tab links working identically against native UITabBarController.
   useEffect(
@@ -116,6 +127,18 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
     [containerBg, isDark],
   );
 
+  // Crisp native UIKit UITabBar appearance for iOS 16.4–18; left undefined on iOS 26+
+  // so Apple's built-in WindowServer Liquid Glass material renders completely untouched.
+  const classicIosBlurEffect = !isLiquidGlass
+    ? (isDark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight')
+    : undefined;
+  const classicIosBackgroundColor = !isLiquidGlass
+    ? (isDark ? 'rgba(13, 17, 23, 0.84)' : 'rgba(255, 255, 255, 0.88)')
+    : undefined;
+  const classicIosShadowColor = !isLiquidGlass
+    ? (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.08)')
+    : undefined;
+
   // MT5 parity: show live floating P/L on the Trade tab while positions are open;
   // restore the localized "Trade" label when flat. Derive the sign color first so
   // `tradeSelectedLabelStyle` only changes on profit/loss/flat transitions and never
@@ -129,13 +152,17 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   );
 
   // Omit static `iconColor` / `labelStyle` overrides so Apple's built-in iOS 26 Liquid Glass
-  // applies authentic adaptive luminance vibrancy to unselected tabs while `tintColor` drives
-  // our trading blue selection and sliding droplet highlight.
+  // applies authentic adaptive luminance vibrancy (and iOS 16–18 uses native UIKit system
+  // unselected label/icon tinting) while `tintColor` drives our trading blue active highlight.
   return (
     <BottomTabBarHeightContext.Provider value={tabBarHeight}>
       <NativeTabs
         backBehavior="initialRoute"
         tintColor={activeColor}
+        blurEffect={classicIosBlurEffect}
+        backgroundColor={classicIosBackgroundColor}
+        shadowColor={classicIosShadowColor}
+        disableTransparentOnScrollEdge={!isLiquidGlass ? true : undefined}
         hidden={hidden}
         disableHiddenAnimation={false}
         minimizeBehavior="never"

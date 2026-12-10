@@ -5,8 +5,8 @@
  *
  * WHAT THIS FILE DOES (IN SIMPLE WORDS):
  * This file tests the retained overlay host architecture used for instant sub-screen
- * transitions (Chart Actions, Quote Info, History Filter, Chart Settings, Chart
- * Config destinations, About Detail destinations, and Trade Position Actions):
+ * transitions (Chart Actions, History Filter, Chart Settings, Chart Config
+ * destinations, About Detail destinations, and Trade Position Actions):
  *   1. Retained launch shells keep their lightweight header bar mounted for
  *      instant visual feedback, but unmount heavy placeholder bodies when inactive.
  *   2. Retained interactive hosts keep their outer native `View` layer (`collapsable={false}`
@@ -43,13 +43,13 @@ import { createTradePositionActionHostController } from '../features/trade/trade
 // Helper to read a workspace-relative source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-// Test 1: Verify `ChartActionLaunchShell` and `QuoteInfoLaunchShell` keep their header mounted but gate their body on `active`.
+// Test 1: Verify `ChartActionLaunchShell` keeps its header mounted but gates its body on `active`
+// and `ChartActionLaunchHost` skips dormant mounts when inactive.
 test('retained launch shells keep their instant header but drop inactive preview bodies', () => {
   const chartHost = readSource('src/features/chart/ChartActionLaunchHost.tsx');
   const chartShell = readSource('src/features/chart/ChartActionLaunchShell.tsx');
-  const quoteHost = readSource('src/features/quotes/QuoteInfoLaunchHost.tsx');
-  const quoteShell = readSource('src/features/quotes/QuoteInfoLaunchShell.tsx');
 
+  assert.match(chartHost, /const skipInactiveShellMount = !snapshot\.visible;\s*if \(skipInactiveShellMount\) \{\s*return null;\s*\}/);
   assert.match(chartHost, /<ChartActionLaunchShell\s+active=\{visualActive\}/);
   assert.match(chartShell, /<View\s+style=\{\[\s*styles\.header/);
 
@@ -60,16 +60,6 @@ test('retained launch shells keep their instant header but drop inactive preview
   const chartHeaderIndex = chartShell.search(/<View\s+style=\{\[\s*styles\.header/);
   const chartActiveIndex = chartShell.indexOf('{active ? (');
   assert.ok(chartHeaderIndex >= 0 && chartActiveIndex > chartHeaderIndex);
-
-  assert.equal((quoteHost.match(/<QuoteInfoLaunchShell/g) ?? []).length, 3);
-  assert.match(quoteHost, /active=\{propertiesActive\}/);
-  assert.match(quoteHost, /active=\{statisticsActive\}/);
-  assert.match(quoteHost, /active=\{detailsActive\}/);
-  assert.match(quoteShell, /<View\s+style=\{\[\s*styles\.header/);
-  assert.match(quoteShell, /\{active \? \(\s*<View style=\{styles\.body\}>/);
-  const quoteHeaderIndex = quoteShell.search(/<View\s+style=\{\[\s*styles\.header/);
-  const quoteActiveIndex = quoteShell.indexOf('{active ? (');
-  assert.ok(quoteHeaderIndex >= 0 && quoteActiveIndex > quoteHeaderIndex);
 });
 
 // Test 2: Verify retained interactive hosts keep their outer native layer (`collapsable={false}`) but unmount inner screens when inactive.

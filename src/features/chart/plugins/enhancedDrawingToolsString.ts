@@ -838,7 +838,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       if (isHorizontalLevelPair || (isFiniteNumber(a.time) && a.time === b.time)) {
         // Level tools encode their direction as a synthetic +1s (or same-time)
         // helper point. That time is never bar-aligned, and time scales resolve
-        // it inconsistently (null, interpolated, or a bogus 0) — pin it to the
+        // it inconsistently (null, interpolated, or a bogus 0) -- pin it to the
         // anchor and let extendLineSegment's orientation fallback extend it.
         p2x = p1x;
       } else {
@@ -2043,14 +2043,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     this._hidden = false;
     this._locked = false;
     this._sticky = false;
-    // Chart Preferences → "Show object descriptions". When false, drawing
+    // Chart Preferences -> "Show object descriptions". When false, drawing
     // price/text labels stay off on both iOS and Android.
     this._showObjectDescriptions = true;
     this._crosshairLocked = false;
     this._crosshairVisible = false;
     // True once a touch gesture has ever had >=2 fingers down (a pinch/zoom).
     // Stays true until every finger lifts, so the whole gesture is treated as a
-    // zoom and never shows/locks the crosshair — even though a real pinch puts
+    // zoom and never shows/locks the crosshair -- even though a real pinch puts
     // one finger down a frame before the second.
     this._gestureHadMultitouch = false;
     // Time-based suppression window. Lightweight-charts drives the crosshair via
@@ -3451,7 +3451,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
       return;
     }
     if (this._isPinchActive()) {
-      // Trailing click that lightweight-charts fires when a pinch ends — must not
+      // Trailing click that lightweight-charts fires when a pinch ends -- must not
       // toggle/lock the crosshair.
       return;
     }
@@ -3559,7 +3559,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   AdvancedDrawingToolsManager.prototype.refreshCrosshairData = function () {
-    // Live data changed → autoscale may have shifted price coordinates.
+    // Live data changed -> autoscale may have shifted price coordinates.
     this._refreshDrawingBadges();
     if (this._regularCrosshairSeedPending && this._showCenteredCrosshair()) {
       return;
@@ -4681,7 +4681,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   AdvancedDrawingToolsManager.prototype._handleTouchStart = function (event) {
     var activeTouchCount = (event.touches && typeof event.touches.length === 'number') ? event.touches.length : 1;
     if (activeTouchCount >= 2) {
-      // A second finger landed → this gesture is a pinch/zoom. Mark it and undo
+      // A second finger landed -> this gesture is a pinch/zoom. Mark it and undo
       // any crosshair the first finger transiently showed (unless the user had
       // already locked it on purpose). Kept true until all fingers lift.
       this._markPinch();
@@ -4901,7 +4901,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
   AdvancedDrawingToolsManager.prototype._handleTouchMove = function (event) {
     if (this._gestureHadMultitouch || (event.touches && event.touches.length > 1)) {
-      // Pinch/zoom in progress — never drive the crosshair or a drawing from it.
+      // Pinch/zoom in progress -- never drive the crosshair or a drawing from it.
       this._markPinch();
       return;
     }
@@ -5008,7 +5008,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
         this._hideCrosshairOverlay();
       }
       if (remainingTouches === 0) {
-        // Whole gesture finished — arm the next one as a fresh single touch.
+        // Whole gesture finished -- arm the next one as a fresh single touch.
         this._gestureHadMultitouch = false;
         this._gestureToolActed = false;
       }
@@ -5016,7 +5016,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     }
 
     // A clean (non-pinch) gesture is ending. Once the last finger lifts, the tool
-    // action is committed and final — clear the rollback arm so a later
+    // action is committed and final -- clear the rollback arm so a later
     // simultaneous two-finger pinch can never undo this finished drawing.
     if (remainingTouches === 0) {
       this._gestureToolActed = false;
@@ -5221,14 +5221,14 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
 
     this._bindTouchBridge();
     // An in-progress drag-edit of an existing drawing owns the gesture just
-    // like drawing-tool creation does — the chart must not pan beneath it.
+    // like drawing-tool creation does -- the chart must not pan beneath it.
     var drawingMode = this._isDrawingToolActive() || !!this._lineEditState;
     var interactionLocked = drawingMode || this._activeTool === 'crosshair';
 
     if (this._chartHost && !this._lineEditState) {
       // Never rewrite touch-action while a drag-edit gesture is live: the
       // browser cancels the active pointer stream when the value flips,
-      // which aborts the edit. Crosshair mode needs 'none' as well — with
+      // which aborts the edit. Crosshair mode needs 'none' as well -- with
       // 'manipulation' the WebView claims drawing drag-edits as a native
       // gesture and fires pointercancel mid-drag.
       try {
@@ -5963,7 +5963,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
     var currentSnapshot = this._createRecordsSnapshot();
     var nextSnapshot = this._redoSnapshots.pop();
     this._undoSnapshots.push(currentSnapshot);
-    if (this._undoSnapshots.length > 50) {
+    if (this._undoSnapshots.length > 20) {
       this._undoSnapshots.shift();
     }
     this._restoreRecordsFromSnapshot(nextSnapshot);
@@ -6751,7 +6751,7 @@ export const ENHANCED_DRAWING_TOOLS_JS = `
   };
 
   /**
-   * Apply Chart Preferences → Show object descriptions to every live drawing.
+   * Apply Chart Preferences -> Show object descriptions to every live drawing.
    * Safe to call repeatedly from the RN bridge on both platforms.
    */
   AdvancedDrawingToolsManager.prototype._applyObjectDescriptionVisibilityToPrimitive = function (primitive) {

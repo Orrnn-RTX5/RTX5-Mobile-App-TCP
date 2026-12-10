@@ -177,8 +177,8 @@ test('anonymous quotes validate catalog, preserve flags and sequence, heartbeat 
   // After 3 seconds the watch timer sends a ping with the current time.
   t.mock.timers.tick(3000); assert.ok(sockets[0].sent.some(row => row.type === 'ping' && row.timestamp === 1800000003000));
 
-  // The socket drops. After 750 ms a new socket is opened and subscribes again.
-  sockets[0].close(); t.mock.timers.tick(750); await settle(); assert.equal(sockets.length, 2); sockets[1].open(); assert.deepEqual(sockets[1].sent[0].symbols, ['EURUSD.pro']);
+  // The socket drops. Within the jittered ~750 ms window (563-938 ms) a new socket opens and subscribes again.
+  sockets[0].close(); t.mock.timers.tick(1000); await settle(); assert.equal(sockets.length, 2); sockets[1].open(); assert.deepEqual(sockets[1].sent[0].symbols, ['EURUSD.pro']);
 
   // App to the background: the socket is closed and no new one is opened.
   visibility(false); assert.equal(sockets[1].readyState, 3); t.mock.timers.tick(60000); assert.equal(sockets.length, 2);
@@ -220,8 +220,8 @@ test('unacknowledged/rejected candle channels poll latest three bars every three
   // for the latest 3 candles.
   t.mock.timers.tick(3000); await settle(); assert.equal(bars.length, 1); assert.equal(bars[0].closed, true); assert.ok(requests.at(-1)?.endsWith('limit=3'));
 
-  // After 3 more seconds: one more web request, one more candle.
-  t.mock.timers.tick(3000); await settle(); assert.equal(bars.length, 2);
+  // After 10 more seconds (low-bandwidth-safe poll cadence): one more web request, one more candle.
+  t.mock.timers.tick(10000); await settle(); assert.equal(bars.length, 2);
 
   // The server confirms the channel: no more web requests.
   sockets[0].message({ type: 'subscribed', channel: 'candles.EURUSD.pro.a.M1' }); t.mock.timers.tick(3000); await settle(); assert.equal(bars.length, 2);
@@ -327,8 +327,8 @@ test('reconnect retains the newest price without replaying the catalog snapshot 
   sockets[0].message({ symbol: 'EURUSD.pro', bid: 1.2, ask: 1.3, time_ms: 1800000000000, stale: false, tradable: true });
   const live = useTradingState.getState().quotes['EURUSD.PRO'];
 
-  // The socket drops and comes back.
-  sockets[0].close(); t.mock.timers.tick(750); await settle(); sockets[1].open();
+  // The socket drops and comes back within the jittered ~750 ms window.
+  sockets[0].close(); t.mock.timers.tick(1000); await settle(); sockets[1].open();
   assert.equal(getPublicMarketStatus(), 'reconnecting');
 
   // The live price is still there, with the same times, and no catalog replay.
@@ -371,8 +371,8 @@ test('a socket construction failure during new demand recovers without leaking p
   // Everything was stopped, so the price socket is closed too.
   assert.equal(sockets[0].readyState, 3);
 
-  // After the 750 ms wait, both sockets are opened again.
-  t.mock.timers.tick(750); await settle();
+  // After the jittered ~750 ms wait, both sockets are opened again.
+  t.mock.timers.tick(1000); await settle();
   assert.equal(sockets.length, 3); assert.ok(sockets[2].url.endsWith('/ws/v2'));
 
   // Both subscribe what is wanted.

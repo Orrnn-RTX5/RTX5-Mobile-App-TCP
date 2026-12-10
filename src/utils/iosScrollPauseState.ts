@@ -14,9 +14,9 @@ import { registerInteractionLifecycleHandler } from './interactionLifecycle';
 
 type ScrollPauseListener = (paused: boolean) => void;
 
-const DEFAULT_SETTLE_MS = 90;
-const SAFETY_WATCHDOG_MS = 2600;
-const DRAG_TO_MOMENTUM_GRACE_MS = 64;
+const DEFAULT_SETTLE_MS = 32;
+const SAFETY_WATCHDOG_MS = 1200;
+const DRAG_TO_MOMENTUM_GRACE_MS = 32;
 
 let activeScrollCount = 0;
 let pausedState = false;

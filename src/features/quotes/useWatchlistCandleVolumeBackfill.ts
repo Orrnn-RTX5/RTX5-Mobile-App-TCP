@@ -31,11 +31,13 @@ import {
   getCurrentLiveQuoteSnapshot,
   ingestLiveQuoteVolumeUpdate,
 } from './useLiveQuotes';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import { isLowBandwidthNetwork, isOfflineNetwork } from '../../utils/networkQuality';
 
-// Give direct WS ticks and REST /quotes a brief head start before fetching D1
-// candle volume for any symbol that still has no positive backend volume.
-const CANDLE_VOLUME_BACKFILL_DELAY_MS = 600;
-const CANDLE_VOLUME_BACKFILL_CONCURRENCY = 4;
+// Give direct WS ticks and REST /quotes a head start out of the cold-start
+// critical path before fetching D1 candle volume for symbols lacking volume.
+const CANDLE_VOLUME_BACKFILL_DELAY_MS = 2_000;
+const CANDLE_VOLUME_BACKFILL_CONCURRENCY = 2;
 const CANDLE_VOLUME_BACKFILL_MAX_SYMBOLS = 24;
 
 // Tracks `(scopeKey|SYMBOL)` pairs already backfilled in this session so each
@@ -110,7 +112,13 @@ export function useWatchlistCandleVolumeBackfill(
   const symbolsKey = symbols.join('|');
 
   useEffect(() => {
-    if (!active || symbols.length === 0) {
+    if (
+      !active ||
+      symbols.length === 0 ||
+      isLowBandwidthNetwork() ||
+      isOfflineNetwork() ||
+      shouldConserveDeviceMemory()
+    ) {
       return;
     }
 
@@ -125,7 +133,13 @@ export function useWatchlistCandleVolumeBackfill(
     const abortController = new AbortController();
 
     const runBackfill = async () => {
-      if (cancelled || resolveBackfillScopeKey(isPublicDemoMarket) !== scopeKey) {
+      if (
+        cancelled ||
+        isLowBandwidthNetwork() ||
+        isOfflineNetwork() ||
+        shouldConserveDeviceMemory() ||
+        resolveBackfillScopeKey(isPublicDemoMarket) !== scopeKey
+      ) {
         return;
       }
 
@@ -172,7 +186,14 @@ export function useWatchlistCandleVolumeBackfill(
       }
 
       const isScopeStillCurrent = () => {
-        if (cancelled) return false;
+        if (
+          cancelled ||
+          isLowBandwidthNetwork() ||
+          isOfflineNetwork() ||
+          shouldConserveDeviceMemory()
+        ) {
+          return false;
+        }
         if (isPublicDemoMarket) {
           return Boolean(publicContext && isPublicBrokerContextCurrent(publicContext));
         }

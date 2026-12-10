@@ -16,10 +16,48 @@
 // =============================================================================
 
 import type { JournalLogEntry } from './journalModel';
+import { registerMemoryPressureListener } from '../../../../utils/memoryPressure';
 
 // Safety caps keeping cached filter responses bounded in memory.
 export const JOURNAL_CACHE_MAX_ENTRIES = 8;
 export const JOURNAL_CACHE_MAX_ROWS = 4_000;
+
+type TrackedJournalCacheHandle = {
+  clear: () => void;
+  getStats: () => { entryCount: number; rowCount: number };
+};
+
+// Tracks only non-empty cache instances (added lazily on `set`, removed on `clear`)
+// so discarded `useRef(createJournalResultCache())` shells never accumulate.
+const activeJournalCaches = new Set<TrackedJournalCacheHandle>();
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'background' || reason === 'memoryWarning' || reason === 'manual') {
+    for (const cache of Array.from(activeJournalCaches)) {
+      cache.clear();
+    }
+  }
+});
+
+/** Returns aggregate read-only diagnostics across all active server journal caches. */
+export function getJournalResultCacheStats(): {
+  cacheInstances: number;
+  entryCount: number;
+  rowCount: number;
+} {
+  let entryCount = 0;
+  let rowCount = 0;
+  for (const cache of activeJournalCaches) {
+    const stats = cache.getStats();
+    entryCount += stats.entryCount;
+    rowCount += stats.rowCount;
+  }
+  return {
+    cacheInstances: activeJournalCaches.size,
+    entryCount,
+    rowCount,
+  };
+}
 
 /** Retain recent filters without retaining every response from a long search session. */
 export function createJournalResultCache() {
@@ -33,7 +71,7 @@ export function createJournalResultCache() {
     entries.delete(key);
   };
 
-  return {
+  const cache = {
     // Looks up cached rows and refreshes their recency so least-used entries get evicted first.
     get(key: string) {
       const rows = entries.get(key);
@@ -51,11 +89,19 @@ export function createJournalResultCache() {
 
       // The active screen still renders the full response; only optional cached
       // copies are bounded. Never truncate journal results to fit the cache.
-      if (rows.length > JOURNAL_CACHE_MAX_ROWS) return;
+      if (rows.length > JOURNAL_CACHE_MAX_ROWS) {
+        if (entries.size === 0) activeJournalCaches.delete(cache);
+        return;
+      }
       entries.set(key, rows);
       rowCount += rows.length;
       while (entries.size > JOURNAL_CACHE_MAX_ENTRIES || rowCount > JOURNAL_CACHE_MAX_ROWS) {
         remove(entries.keys().next().value!);
+      }
+      if (entries.size > 0) {
+        activeJournalCaches.add(cache);
+      } else {
+        activeJournalCaches.delete(cache);
       }
     },
 
@@ -63,6 +109,14 @@ export function createJournalResultCache() {
     clear() {
       entries.clear();
       rowCount = 0;
+      activeJournalCaches.delete(cache);
+    },
+
+    /** Returns read-only diagnostics about the journal result cache. */
+    getStats(): { entryCount: number; rowCount: number } {
+      return { entryCount: entries.size, rowCount };
     },
   };
+
+  return cache;
 }

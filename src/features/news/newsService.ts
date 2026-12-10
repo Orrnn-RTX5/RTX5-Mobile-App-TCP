@@ -5,7 +5,7 @@
  * Parity & security guarantees:
  * - Public / unauthenticated endpoint (`GET {API_ROOT_BASE_URL}/api/v1/news`) with
  *   `Accept: application/json` (strips any trailing `/api/v2` from broker API base).
- * - Combined 15s request timeout + caller `AbortSignal` cancellation (Hermes-safe).
+ * - Combined 25s request timeout + caller `AbortSignal` cancellation (Hermes-safe).
  * - HTTP 404/502/503 -> `NewsServiceError('unavailable')` ("News is not available");
  *   all other HTTP errors, network failures, JSON parse errors, or timeouts -> `'failed'`.
  * - Strictly allows only absolute `http:` and `https:` URLs; drops items with blank
@@ -14,14 +14,16 @@
 
 import { captureActiveBrokerSession } from '../../state/activeBrokerSession';
 import { getPublicBrokerContext } from '../../state/publicBrokerContext';
+import { isLowBandwidthNetwork } from '../../utils/networkQuality';
 import { formatNewsText } from './newsTextFormatter';
 import type { NewsErrorKind, NewsItem, NewsQuery } from './types';
 
 export const NEWS_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 export const NEWS_READ_STORAGE_KEY = 'rtx.news.read.v1';
 export const NEWS_MAX_ITEMS = 200;
-export const NEWS_DEFAULT_LIMIT = 200;
-export const NEWS_REQUEST_TIMEOUT_MS = 15_000;
+export const NEWS_DEFAULT_LIMIT = 60;
+export const NEWS_LOW_BANDWIDTH_DEFAULT_LIMIT = 25;
+export const NEWS_REQUEST_TIMEOUT_MS = 25_000;
 
 export const MAX_TITLE_LENGTH = 500;
 export const MAX_BODY_LENGTH = 20_000;
@@ -197,9 +199,12 @@ export function deriveSymbolCurrencies(symbol: string | null | undefined): strin
 }
 
 export function clampNewsLimit(limit: number | undefined): number {
-  if (limit === undefined) return NEWS_DEFAULT_LIMIT;
+  const defaultLimit = isLowBandwidthNetwork()
+    ? NEWS_LOW_BANDWIDTH_DEFAULT_LIMIT
+    : NEWS_DEFAULT_LIMIT;
+  if (limit === undefined) return defaultLimit;
   const value = Math.trunc(limit);
-  if (!Number.isFinite(value) || value < 1) return NEWS_DEFAULT_LIMIT;
+  if (!Number.isFinite(value) || value < 1) return defaultLimit;
   return Math.min(value, NEWS_MAX_ITEMS);
 }
 
@@ -265,7 +270,7 @@ export interface FetchNewsRuntimeOptions {
 
 /**
  * Public / unauthenticated fetch against `GET {API_ROOT_BASE_URL}/api/v1/news`.
- * Honors both the caller's `AbortSignal` and a 15-second request timeout.
+ * Honors both the caller's `AbortSignal` and a 25-second request timeout.
  */
 export async function fetchNews(
   query: NewsQuery = {},

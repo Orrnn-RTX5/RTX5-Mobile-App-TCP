@@ -41,12 +41,13 @@ test('shared ActionSheet surfaces use the instant host contract', () => {
   ];
 
   // Mailbox/News/Community screens removed — fewer mounts and no News sheet scope.
+  // Dead ChartToolbarMoreActionSheet and ChartDrawingToolsActionSheet were deleted (-2 mounts).
   // Quotes now owns a dedicated implementation and is deliberately excluded
   // from both the shared mounts and the shared scoped-call inventory.
   // The retained auth form contributes country and leverage pickers.
   // Login also keeps broker selection inside its retained form.
   // Pending Orders shares the Trade host with Positions rather than mounting another sheet.
-  assert.equal(actionSheetMounts.length, 22);
+  assert.equal(actionSheetMounts.length, 20);
 
   // Chart position controls contribute the details and grouped-position sheets,
   // and TradeScreen contributes the Bulk Operations sheet.

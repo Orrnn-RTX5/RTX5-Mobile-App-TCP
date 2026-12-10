@@ -20,13 +20,14 @@
 //    `Limits` (tappable to Modify SL/TP), `OPEN` price, `Swap`, and `Ticket` ID.
 //    Long-pressing opens the position menu sheet.
 // 4. Cross-Platform Swipe-to-Reveal Action Drawer:
-//    Uses Reanimated `translateX` (`0` = open, `270` = closed) driven by
-//    `Gesture.Pan()` on Android/Web and a capture-phase `PanResponder` on iOS
-//    (`iosSwipePanResponder`) to slide in `OverlayActions` from the right edge.
+//    Uses Reanimated `translateX` (`0` = open, `270` = closed) driven by a
+//    unified UI-thread RNGH `Gesture.Pan()` worklet on both iOS and Android
+//    (`activeOffsetX([-14, 14]).failOffsetY([-12, 12])`) to slide in
+//    `OverlayActions` from the right edge while preserving native vertical list scrolling.
 // =============================================================================
 
 // Low-latency pressable wrapper used for the card body and the tappable Limits text.
-import { FastPressable as Pressable } from '../FastPressable';
+import { FastPressable, FastPressable as Pressable } from '../FastPressable';
 
 /**
  * Optimized list item rendering an individual Open Position.
@@ -39,8 +40,8 @@ import { FastPressable as Pressable } from '../FastPressable';
 // React hooks for memoization, lifecycle cleanup, refs, and local UI state.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-// Core React Native UI primitives, platform detection, and iOS PanResponder.
-import { Alert, StyleSheet, Text, View, Platform, PanResponder } from 'react-native';
+// Core React Native UI primitives and platform detection.
+import { Alert, StyleSheet, Text, View, Platform } from 'react-native';
 
 // Ionicons icon set used for the `->` price progression arrow (`arrow-forward-outline`).
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -51,7 +52,7 @@ import { router } from 'expo-router';
 // Reanimated primitives for smooth 60fps spring-driven horizontal swipe drawer translation.
 import Animated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
-// Gesture Handler primitives used for horizontal swipe detection on Android and Web.
+// Gesture Handler primitives used for unified UI-thread horizontal swipe detection across iOS, Android, and Web.
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 
 // Domain model type representing an open trading position item.
@@ -166,11 +167,11 @@ function formatTradeLimits(item: PositionItem): string {
 // Width in pixels (270px) of the right-hand swipe-to-reveal action drawer (`OverlayActions`).
 const TRADE_ROW_ACTIONS_WIDTH = 270;
 
-// Horizontal drag distance in pixels required before the swipe gesture activates (`±10px` on iOS, `±18px` on Android).
-const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: [number, number] = Platform.OS === 'ios' ? [-10, 10] : [-18, 18];
+// Horizontal drag distance in pixels required before the unified UI-thread swipe gesture activates.
+const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: [number, number] = [-14, 14];
 
-// Vertical movement threshold in pixels that cancels the horizontal swipe so vertical list scrolling wins.
-const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: [number, number] = Platform.OS === 'ios' ? [-28, 28] : [-10, 10];
+// Vertical movement threshold in pixels that fails the horizontal swipe so native FlatList vertical scrolling wins.
+const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
 
 // Cooldown window (ms) after a swipe gesture during which trailing taps/long-presses must not toggle `expanded`.
 const TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS = 350;
@@ -193,18 +194,6 @@ const TRADE_ROW_SWIPE_OPEN_VELOCITY_X = Platform.OS === 'ios' ? -360 : -500;
 
 // Rightward fling velocity threshold (px/s) that snaps the action drawer closed cleanly on swipe-back.
 const TRADE_ROW_SWIPE_CLOSE_VELOCITY_X = Platform.OS === 'ios' ? 360 : 500;
-
-// Minimum horizontal movement (8px) on iOS before `iosSwipePanResponder` claims the touch in capture phase.
-const TRADE_ROW_IOS_SWIPE_CLAIM_DISTANCE = 8;
-
-// Ratio by which horizontal travel must exceed vertical travel (`dx > dy * 1.15`) to claim an iOS swipe.
-const TRADE_ROW_IOS_SWIPE_VERTICAL_RATIO = 1.15;
-
-// Leftward gesture velocity threshold (`vx < -0.35`) on iOS `PanResponder` that springs the drawer open on release.
-const TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X = -0.35;
-
-// Rightward gesture velocity threshold (`vx > 0.35`) on iOS `PanResponder` that springs the drawer closed on release.
-const TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X = 0.35;
 
 // O(1) position lookup cache keyed by immutable positions array reference so N visible
 // rows avoid O(N^2) linear scans on every store notification when many trades are open.
@@ -289,27 +278,22 @@ function TradePositionRowComponent({
 
   // Local UI state tracking whether the 2x2 bottom details grid (`Limits`, `OPEN`, `Swap`, `Ticket`) is expanded.
   const [expanded, setExpanded] = useState(false);
+  const [overlayMounted, setOverlayMounted] = useState(false);
 
-  // Pure JS mirror of whether the swipe drawer is currently open/partially visible so
-  // `onMoveShouldSetPanResponderCapture` never synchronously reads `translateX.value`
-  // on every vertical scroll pixel on iOS.
+  // Pure JS mirror of whether the swipe drawer is currently open/partially visible.
   const overlayOpenRef = useRef(false);
 
-  // Tracks whether an open/close spring animation is currently running on iOS.
+  // Tracks whether an open/close spring animation is currently running.
   const overlayAnimatingRef = useRef(false);
 
-  // Stable string key for this row used by single-open-row swipe coordination and FlatList scroll-lock handoff.
+  // Stable string key for this row used by multi-open-row swipe coordination.
   const rowId = String(item.id);
 
-  // Tracks whether this row currently holds the parent FlatList vertical scroll lock during a horizontal swipe.
+  // Tracks whether a UI-thread horizontal swipe is currently active on this row (suppresses tap-to-expand/long-press).
   const swipeActiveRef = useRef(false);
 
   // Timestamp of the last horizontal swipe interaction so trailing taps/long-presses never toggle `expanded` and shift rows.
   const lastSwipeInteractionAtRef = useRef(0);
-
-  // Captures `gestureState.dx` at the exact instant iOS `PanResponder` claims the swipe so
-  // the 8px claim threshold never causes a snap/shrink jump on the first move frame.
-  const claimDxRef = useRef(0);
 
   // Local UI state that disables swipe-drawer buttons briefly after a tap so the user cannot double-trigger actions.
   const [overlayActionLocked, setOverlayActionLocked] = useState(false);
@@ -317,16 +301,17 @@ function TradePositionRowComponent({
   // Synchronous ref mirror of `overlayActionLocked` so same-frame double taps are blocked immediately before React re-renders.
   const overlayActionLockRef = useRef(false);
 
+  // UI-thread mirror of `overlayActionLockRef` so RNGH pan ignores drags while an action tap is settling.
+  const overlayActionLockedShared = useSharedValue(false);
+
   // Timer ref holding the 320ms cooldown timeout that unlocks swipe-drawer buttons after an action runs.
   const overlayActionReleaseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Tracks finger start coordinates on the card body so vertical scroll drags do not accidentally trigger `toggleExpand`.
   const rowTouchStartRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
-  // Plain JS mirrors of the iOS horizontal swipe offset so 60-120Hz `onPanResponderMove`
-  // never synchronously reads Reanimated SharedValues across `WorkletRuntime::runtimeMutex_`.
-  const iosStartXRef = useRef(TRADE_ROW_ACTIONS_WIDTH);
-  const iosCurrentXRef = useRef(TRADE_ROW_ACTIONS_WIDTH);
+  // Timestamp of the last card-body tap so a second tap within 320ms opens Modify Position (double-tap).
+  const lastCardTapAtRef = useRef(0);
 
   // Shared Reanimated horizontal offset for the swipe drawer (`270` = hidden off the right edge, `0` = fully open).
   const translateX = useSharedValue(TRADE_ROW_ACTIONS_WIDTH); // Start deeply closed (pushed right)
@@ -334,23 +319,17 @@ function TradePositionRowComponent({
   // Shared value storing `translateX.value` at the start of a swipe gesture so drag deltas add smoothly.
   const startX = useSharedValue(0);
 
-  // Shared value storing `event.translationX` at Android pan activation so the ±18px offset never jumps on frame 1.
+  // Shared value storing `event.translationX` at pan activation so the ±14px offset never jumps on frame 1.
   const startDragX = useSharedValue(0);
 
-  // Shared UI-thread guard tracking whether the current Android pan gesture engaged the swipe drawer & locked FlatList scroll.
-  const panLockedList = useSharedValue(false);
+  // Shared UI-thread guard tracking whether the current pan gesture engaged the swipe drawer.
+  const panActiveShared = useSharedValue(false);
 
   // Shared value mirroring whether the drawer is open on the UI thread so right-swiping a closed row is a smooth no-op.
   const overlayOpenShared = useSharedValue(false);
 
-  // Notifies the parent FlatList when this row starts/ends a horizontal swipe so vertical scrolling never shifts rows mid-swipe.
-  const notifySwipeActive = useCallback((nextActive: boolean) => {
-    if (swipeActiveRef.current === nextActive) {
-      return;
-    }
-    swipeActiveRef.current = nextActive;
-    onSwipeActiveChange?.(nextActive, rowId);
-  }, [onSwipeActiveChange, rowId]);
+  // Keep prop retained for parent contract compatibility; RNGH handles horizontal/vertical arbitration natively on UI thread without locking FlatList scrollEnabled.
+  void onSwipeActiveChange;
 
   // Records a swipe gesture timestamp and marks any active card touch as moved so `toggleExpand` cannot fire and resize the row.
   const markSwipeInteraction = useCallback(() => {
@@ -362,22 +341,20 @@ function TradePositionRowComponent({
 
   // Finalizes closed-drawer refs on JS only after the closing spring actually settles.
   const markOverlayClosed = useCallback(() => {
+    setOverlayMounted(false);
     overlayOpenRef.current = false;
     overlayAnimatingRef.current = false;
-    iosCurrentXRef.current = TRADE_ROW_ACTIONS_WIDTH;
     openSwipeRowIds.delete(rowId);
   }, [rowId]);
 
   // Clears the in-flight animation flag once an opening spring finishes.
   const markOverlayOpenSettled = useCallback(() => {
     overlayAnimatingRef.current = false;
-    iosCurrentXRef.current = 0;
   }, []);
 
   // Springs the right-hand action drawer back to its closed position (`translateX = 270`).
   const closeOverlay = useCallback(() => {
     overlayAnimatingRef.current = true;
-    iosCurrentXRef.current = TRADE_ROW_ACTIONS_WIDTH;
     overlayOpenShared.value = false;
     openSwipeRowIds.delete(rowId);
     translateX.value = withSpring(
@@ -391,45 +368,28 @@ function TradePositionRowComponent({
     );
   }, [markOverlayClosed, overlayOpenShared, rowId, translateX]);
 
-  // Springs the right-hand action drawer into its fully visible open position (`translateX = 0`).
-  const openOverlay = useCallback(() => {
-    openSwipeRowIds.add(rowId);
-    overlayOpenRef.current = true;
-    overlayAnimatingRef.current = true;
-    iosCurrentXRef.current = 0;
-    overlayOpenShared.value = true;
-    translateX.value = withSpring(
-      0,
-      { damping: 20, stiffness: 200, overshootClamping: true },
-      (finished) => {
-        if (finished) {
-          runOnJS(markOverlayOpenSettled)();
-        }
-      },
-    );
-  }, [markOverlayOpenSettled, overlayOpenShared, rowId, translateX]);
-
-  // Shared swipe-start bookkeeping on JS: suppress tap-to-expand and lock FlatList scroll
-  // while leaving any other open swipe drawers open so multiple rows stay open simultaneously.
+  // Shared swipe-start bookkeeping on JS: suppress tap-to-expand without triggering FlatList scrollEnabled re-renders.
   const handleSwipeGestureStart = useCallback(() => {
+    setOverlayMounted(true);
+    swipeActiveRef.current = true;
     markSwipeInteraction();
-    notifySwipeActive(true);
-  }, [markSwipeInteraction, notifySwipeActive]);
+  }, [markSwipeInteraction]);
 
-  // Shared swipe-end bookkeeping on JS: suppress trailing tap-to-expand, unlock FlatList scroll, and sync open-row state.
+  // Shared swipe-end bookkeeping on JS: suppress trailing tap-to-expand and sync open-row state.
   const handleSwipeGestureEnd = useCallback((opened: boolean) => {
+    swipeActiveRef.current = false;
     markSwipeInteraction();
-    notifySwipeActive(false);
     overlayOpenRef.current = opened;
     overlayAnimatingRef.current = false;
     if (opened) {
+      setOverlayMounted(true);
       openSwipeRowIds.add(rowId);
     } else {
       openSwipeRowIds.delete(rowId);
     }
-  }, [markSwipeInteraction, notifySwipeActive, rowId]);
+  }, [markSwipeInteraction, rowId]);
 
-  // Register this row's close handler for tab-blur/background cleanup and guarantee scroll-lock release on unmount.
+  // Register this row's close handler for tab-blur/background cleanup.
   useEffect(() => {
     swipeRowCloseHandlers.set(rowId, closeOverlay);
     return () => {
@@ -437,76 +397,44 @@ function TradePositionRowComponent({
         swipeRowCloseHandlers.delete(rowId);
       }
       openSwipeRowIds.delete(rowId);
-      notifySwipeActive(false);
+      swipeActiveRef.current = false;
     };
-  }, [closeOverlay, notifySwipeActive, rowId]);
+  }, [closeOverlay, rowId]);
 
-  // Release any scroll lock when the row leaves the active viewport/tab, collapsing only rows
-  // that are no longer registered as intentionally open (tab blur/background clears `openSwipeRowIds`).
+  // Collapse only rows that are no longer registered as intentionally open when leaving the active viewport/tab.
   useEffect(() => {
     if (!active) {
       if (!openSwipeRowIds.has(rowId)) {
+        setOverlayMounted(false);
         cancelAnimation(translateX);
         overlayOpenRef.current = false;
         overlayAnimatingRef.current = false;
-        iosStartXRef.current = TRADE_ROW_ACTIONS_WIDTH;
-        iosCurrentXRef.current = TRADE_ROW_ACTIONS_WIDTH;
         overlayOpenShared.value = false;
-        panLockedList.value = false;
+        panActiveShared.value = false;
         translateX.value = TRADE_ROW_ACTIONS_WIDTH;
       }
-      notifySwipeActive(false);
+      swipeActiveRef.current = false;
     }
-  }, [active, notifySwipeActive, overlayOpenShared, panLockedList, rowId, translateX]);
+  }, [active, overlayOpenShared, panActiveShared, rowId, translateX]);
 
-  const iosSwipeInactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearIosSwipeInactivityTimer = useCallback(() => {
-    if (iosSwipeInactivityTimerRef.current !== null) {
-      clearTimeout(iosSwipeInactivityTimerRef.current);
-      iosSwipeInactivityTimerRef.current = null;
-    }
-  }, []);
-
-  const armIosSwipeInactivityWatchdog = useCallback(() => {
-    clearIosSwipeInactivityTimer();
-    iosSwipeInactivityTimerRef.current = setTimeout(() => {
-      iosSwipeInactivityTimerRef.current = null;
-      if (!swipeActiveRef.current) {
-        return;
-      }
-      notifySwipeActive(false);
-      if (iosCurrentXRef.current < TRADE_ROW_ACTIONS_WIDTH / 2) {
-        openOverlay();
-      } else {
-        closeOverlay();
-      }
-    }, 1800);
-  }, [clearIosSwipeInactivityTimer, closeOverlay, notifySwipeActive, openOverlay]);
-
-  // Release any parent FlatList scroll lock if the OS interrupts an in-flight swipe
+  // Settle cleanly if the OS interrupts an in-flight swipe
   // (e.g., iOS Face ID, Control Center, notification sheet, or backgrounding).
   useEffect(() => {
     return registerInteractionLifecycleHandler((phase) => {
-      clearIosSwipeInactivityTimer();
       if (phase !== 'suspend' || !swipeActiveRef.current) return;
-      notifySwipeActive(false);
-      if (iosCurrentXRef.current < TRADE_ROW_ACTIONS_WIDTH / 2) {
-        openOverlay();
-      } else {
-        closeOverlay();
-      }
+      swipeActiveRef.current = false;
+      panActiveShared.value = false;
+      closeOverlay();
     });
-  }, [clearIosSwipeInactivityTimer, closeOverlay, notifySwipeActive, openOverlay]);
+  }, [closeOverlay, panActiveShared]);
 
   // Clear any pending drawer-unlock timeout if the row unmounts while locked.
   useEffect(() => () => {
-    clearIosSwipeInactivityTimer();
     if (overlayActionReleaseTimeoutRef.current) {
       clearTimeout(overlayActionReleaseTimeoutRef.current);
       overlayActionReleaseTimeoutRef.current = null;
     }
-  }, [clearIosSwipeInactivityTimer]);
+  }, []);
 
   // Releases the swipe-drawer button lock either immediately (`delay = 0`) or after `delay` milliseconds.
   const releaseOverlayActionLock = (delay = 0) => {
@@ -517,6 +445,7 @@ function TradePositionRowComponent({
 
     const finalize = () => {
       overlayActionLockRef.current = false;
+      overlayActionLockedShared.value = false;
       setOverlayActionLocked(false);
       overlayActionReleaseTimeoutRef.current = null;
     };
@@ -540,6 +469,7 @@ function TradePositionRowComponent({
     }
 
     overlayActionLockRef.current = true;
+    overlayActionLockedShared.value = true;
     if (options?.skipCloseAnimation) {
       action();
       releaseOverlayActionLock(320);
@@ -558,48 +488,52 @@ function TradePositionRowComponent({
     releaseOverlayActionLock(320);
   };
 
-  // Horizontal pan gesture for Android/Web (disabled on iOS where `iosSwipePanResponder` handles FlatList touch capture).
+  // Unified UI-thread horizontal pan gesture across iOS, Android, and Web.
+  // Vertical list scrolling is preserved natively by RNGH (`failOffsetY([-12, 12])`) without locking FlatList scrollEnabled.
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
-
-        // Disable RNGH Pan on iOS so the iOS PanResponder fallback below owns horizontal swipe capture inside FlatList.
-        .enabled(Platform.OS !== 'ios')
-
-        // Activate only after horizontal movement exceeds `TRADE_ROW_SWIPE_ACTIVE_OFFSET_X`.
+        // Activate only after horizontal movement exceeds `TRADE_ROW_SWIPE_ACTIVE_OFFSET_X` (±14px).
         .activeOffsetX(TRADE_ROW_SWIPE_ACTIVE_OFFSET_X)
 
-        // Fail and yield to vertical FlatList scrolling if vertical movement exceeds `TRADE_ROW_SWIPE_FAIL_OFFSET_Y`.
+        // Fail and yield natively to vertical FlatList scrolling if vertical movement exceeds `TRADE_ROW_SWIPE_FAIL_OFFSET_Y` (±12px).
         .failOffsetY(TRADE_ROW_SWIPE_FAIL_OFFSET_Y)
 
-        // Capture the drawer's current `translateX` and activation drag offset while locking parent FlatList vertical scroll.
+        // Capture the drawer's current `translateX` and activation drag offset cleanly on the UI thread.
         .onStart((event) => {
           'worklet';
+          if (overlayActionLockedShared.value) {
+            panActiveShared.value = false;
+            return;
+          }
           if (!overlayOpenShared.value && translateX.value >= TRADE_ROW_ACTIONS_WIDTH - 1 && event.translationX >= 0) {
             startX.value = TRADE_ROW_ACTIONS_WIDTH;
             startDragX.value = event.translationX;
-            panLockedList.value = false;
+            panActiveShared.value = false;
             return;
           }
           cancelAnimation(translateX);
           startX.value = translateX.value;
           startDragX.value = event.translationX;
-          panLockedList.value = true;
+          panActiveShared.value = true;
           runOnJS(handleSwipeGestureStart)();
         })
 
-        // Clamp `translateX` between `0` (fully open) and `270` (fully closed) as the finger drags horizontally.
+        // Clamp `translateX` between `0` (fully open) and `270` (fully closed) at 120Hz on the UI thread.
         // Ignore rightward drags when the drawer is already closed so closed rows never jitter.
         .onUpdate((event) => {
           'worklet';
-          if (!panLockedList.value) {
+          if (overlayActionLockedShared.value) {
+            return;
+          }
+          if (!panActiveShared.value) {
             if (!overlayOpenShared.value && startX.value >= TRADE_ROW_ACTIONS_WIDTH - 1 && event.translationX >= 0) {
               return;
             }
             cancelAnimation(translateX);
             startX.value = translateX.value;
             startDragX.value = event.translationX;
-            panLockedList.value = true;
+            panActiveShared.value = true;
             runOnJS(handleSwipeGestureStart)();
           }
           const deltaX = event.translationX - startDragX.value;
@@ -612,7 +546,7 @@ function TradePositionRowComponent({
         // Snap the drawer closed on a rightward fling, open on a leftward fling or past the halfway mark, else closed.
         .onEnd((event) => {
           'worklet';
-          if (!panLockedList.value) {
+          if (!panActiveShared.value) {
             return;
           }
           let shouldOpen = false;
@@ -625,129 +559,42 @@ function TradePositionRowComponent({
           translateX.value = withSpring(
             shouldOpen ? 0 : TRADE_ROW_ACTIONS_WIDTH,
             { damping: 20, stiffness: 200, overshootClamping: true },
+            (finished) => {
+              if (finished) {
+                runOnJS(shouldOpen ? markOverlayOpenSettled : markOverlayClosed)();
+              }
+            },
           );
-          panLockedList.value = false;
+          panActiveShared.value = false;
           runOnJS(handleSwipeGestureEnd)(shouldOpen);
         })
 
-        // Always settle interrupted/cancelled Android gestures cleanly so the drawer never freezes half-shrunk and FlatList never stays locked.
+        // Always settle interrupted/cancelled gestures cleanly on the UI thread so the drawer never freezes half-open.
         .onFinalize((_event, success) => {
           'worklet';
-          if (!panLockedList.value) {
+          if (!panActiveShared.value) {
             return;
           }
-          panLockedList.value = false;
+          panActiveShared.value = false;
           if (!success) {
             const shouldOpen = translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2;
             overlayOpenShared.value = shouldOpen;
             translateX.value = withSpring(
               shouldOpen ? 0 : TRADE_ROW_ACTIONS_WIDTH,
               { damping: 20, stiffness: 200, overshootClamping: true },
+              (finished) => {
+                if (finished) {
+                  runOnJS(shouldOpen ? markOverlayOpenSettled : markOverlayClosed)();
+                }
+              },
             );
             runOnJS(handleSwipeGestureEnd)(shouldOpen);
           } else {
-            runOnJS(notifySwipeActive)(false);
+            runOnJS(handleSwipeGestureEnd)(overlayOpenShared.value);
           }
         }),
-    [handleSwipeGestureEnd, handleSwipeGestureStart, notifySwipeActive, overlayOpenShared, panLockedList, startDragX, startX, translateX],
+    [handleSwipeGestureEnd, handleSwipeGestureStart, markOverlayClosed, markOverlayOpenSettled, overlayActionLockedShared, overlayOpenShared, panActiveShared, startDragX, startX, translateX],
   );
-
-  // iOS-specific PanResponder fallback so horizontal row swipes reliably claim touches inside an iOS FlatList.
-  const iosSwipePanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        // Do not claim touch-down immediately so normal taps and long-presses on the row still work.
-        onStartShouldSetPanResponder: () => false,
-
-        // Intercept move events in capture phase on iOS when the user drags horizontally across the row.
-        onMoveShouldSetPanResponderCapture: (_event, gestureState) => {
-          if (Platform.OS !== 'ios' || overlayActionLockRef.current) {
-            return false;
-          }
-
-          const horizontalDistance = Math.abs(gestureState.dx);
-          const verticalDistance = Math.abs(gestureState.dy);
-
-          // Require at least 8px horizontal drag and a predominantly horizontal angle (`dx > dy * 1.15`).
-          const isHorizontalSwipe =
-            horizontalDistance >= TRADE_ROW_IOS_SWIPE_CLAIM_DISTANCE &&
-            horizontalDistance > verticalDistance * TRADE_ROW_IOS_SWIPE_VERTICAL_RATIO;
-
-          // Check whether the drawer is already partially or fully open via JS ref (zero synchronous Reanimated read during vertical scrolling).
-          const overlayIsVisible = overlayOpenRef.current;
-
-          // Claim the gesture when swiping left (`dx < 0` to open) or when the drawer is already visible (to swipe it closed).
-          return isHorizontalSwipe && (gestureState.dx < 0 || overlayIsVisible);
-        },
-
-        // Record the drawer's starting X offset, suppress tap-to-expand, and lock parent FlatList scroll on iOS swipe claim.
-        onPanResponderGrant: (_event, gestureState) => {
-          handleSwipeGestureStart();
-          armIosSwipeInactivityWatchdog();
-          cancelAnimation(translateX);
-          overlayAnimatingRef.current = false;
-          claimDxRef.current = gestureState.dx;
-          const initialX = overlayOpenRef.current ? iosCurrentXRef.current : TRADE_ROW_ACTIONS_WIDTH;
-          iosStartXRef.current = initialX;
-          iosCurrentXRef.current = initialX;
-          startX.value = initialX;
-        },
-
-        // Follow the user's finger horizontally between `0` (open) and `270` (closed) relative to claimDx with zero 8px jump.
-        onPanResponderMove: (_event, gestureState) => {
-          markSwipeInteraction();
-          armIosSwipeInactivityWatchdog();
-          const deltaX = gestureState.dx - claimDxRef.current;
-          const nextX = Math.max(0, Math.min(TRADE_ROW_ACTIONS_WIDTH, iosStartXRef.current + deltaX));
-          iosCurrentXRef.current = nextX;
-          translateX.value = nextX;
-          const isOpen = nextX < TRADE_ROW_ACTIONS_WIDTH - 1;
-          overlayOpenRef.current = isOpen;
-          overlayOpenShared.value = isOpen;
-        },
-
-        // Spring open or closed symmetrically when the user lifts their finger on iOS and unlock FlatList scroll.
-        onPanResponderRelease: (_event, gestureState) => {
-          clearIosSwipeInactivityTimer();
-          markSwipeInteraction();
-          notifySwipeActive(false);
-          const shouldClose =
-            gestureState.vx > TRADE_ROW_IOS_SWIPE_CLOSE_VELOCITY_X ||
-            (gestureState.vx >= TRADE_ROW_IOS_SWIPE_OPEN_VELOCITY_X && iosCurrentXRef.current >= TRADE_ROW_ACTIONS_WIDTH / 2);
-          if (shouldClose) {
-            closeOverlay();
-          } else {
-            openOverlay();
-          }
-        },
-
-        // Settle cleanly by position (never blindly collapsing an opened drawer) if iOS terminates the responder mid-gesture.
-        onPanResponderTerminate: () => {
-          clearIosSwipeInactivityTimer();
-          markSwipeInteraction();
-          notifySwipeActive(false);
-          if (translateX.value < TRADE_ROW_ACTIONS_WIDTH / 2) {
-            openOverlay();
-          } else {
-            closeOverlay();
-          }
-        },
-
-        onPanResponderReject: () => {
-          clearIosSwipeInactivityTimer();
-          notifySwipeActive(false);
-        },
-
-        // Refuse responder termination AND block the native iOS UIScrollView only while a horizontal swipe is active
-        // so vertical scrolling is never blocked when idle and active row swipes cannot be stolen.
-        onPanResponderTerminationRequest: () => false,
-        onShouldBlockNativeResponder: () => swipeActiveRef.current,
-      }),
-    [armIosSwipeInactivityWatchdog, clearIosSwipeInactivityTimer, closeOverlay, handleSwipeGestureStart, markSwipeInteraction, notifySwipeActive, openOverlay, overlayOpenShared, startX, translateX],
-  );
-
-  // Attach the PanResponder handlers to the card `Animated.View` only on iOS.
-  const iosSwipePanHandlers = Platform.OS === 'ios' ? iosSwipePanResponder.panHandlers : {};
 
   // Reanimated style that translates `OverlayActions` horizontally along the X axis (`0` to `270px`).
   const overlayStyle = useAnimatedStyle(() => {
@@ -841,6 +688,29 @@ function TradePositionRowComponent({
     openPositionAction('modify');
   };
 
+  // Card-body tap: a single tap toggles the expanded details grid, while a second tap
+  // within 320ms opens Modify Position straight away (matching double-click on the web
+  // terminal). A tap that moved, started during a swipe, or lands inside the swipe
+  // suppress window never counts as the second tap and simply runs the normal toggle.
+  const handleCardPress = () => {
+    const moved = Boolean(rowTouchStartRef.current?.moved);
+    const now = Date.now();
+    if (
+      !moved &&
+      !swipeActiveRef.current &&
+      now - lastSwipeInteractionAtRef.current >= TRADE_ROW_SWIPE_PRESS_SUPPRESS_MS &&
+      lastCardTapAtRef.current > 0 &&
+      now - lastCardTapAtRef.current <= 320
+    ) {
+      lastCardTapAtRef.current = 0;
+      navigateToModifyPosition();
+      return;
+    }
+
+    lastCardTapAtRef.current = now;
+    toggleExpand();
+  };
+
   // Navigates to the Order Ticket screen pre-filled with this position's symbol and prefetches ticket data.
   const navigateToOrderTicket = () => {
     if (requestOrrnnDemoTradeAuth({
@@ -926,7 +796,6 @@ function TradePositionRowComponent({
   const cardContent = (
     /* Outer rounded position card container with theme surface and border (no tap/card shadow). */
     <Animated.View
-      {...iosSwipePanHandlers}
       collapsable={false}
       style={[
         styles.row,
@@ -970,7 +839,7 @@ function TradePositionRowComponent({
             rowTouchStartRef.current.moved = true;
           }
         }}
-        onPress={toggleExpand}
+        onPress={handleCardPress}
         onLongPress={() => {
           if (
             rowTouchStartRef.current?.moved ||
@@ -1076,21 +945,22 @@ function TradePositionRowComponent({
           </View>
         </View>
 
-        {/* Optional inline SL / TP badge bar rendered when Stop Loss or Take Profit is set on the position. */}
+        {/* Optional inline SL / TP badge bar rendered when Stop Loss or Take Profit is set on the position.
+            Tapping a badge opens Modify Position directly, without expanding the card first. */}
         {(!!item.sl || !!item.tp) && (
           <View style={styles.slTpRow}>
             {/* Stop Loss pill badge (accent color). */}
             {!!item.sl && (
-              <View style={styles.slTpBadge}>
+              <FastPressable onPress={navigateToModifyPosition} hitSlop={6} style={styles.slTpBadge}>
                 <Text style={[styles.slTpText, plain && styles.slTpTextPlain, { color: T.accent }]}>SL {formatBackendPrice(item.sl)}</Text>
-              </View>
+              </FastPressable>
             )}
 
             {/* Take Profit pill badge (green `#388E3C`). */}
             {!!item.tp && (
-              <View style={styles.slTpBadge}>
+              <FastPressable onPress={navigateToModifyPosition} hitSlop={6} style={styles.slTpBadge}>
                 <Text style={[styles.slTpText, plain && styles.slTpTextPlain, { color: '#388E3C' }]}>TP {formatBackendPrice(item.tp)}</Text>
-              </View>
+              </FastPressable>
             )}
           </View>
         )}
@@ -1149,7 +1019,7 @@ function TradePositionRowComponent({
       )}
 
       {/* Render overlay on top within a clipping wrapper so shadows stay intact */}
-      {active ? (
+      {active && overlayMounted ? (
         // Rounded clipping mask (`overflow: 'hidden'`) with `removeClippedSubviews={false}` so Android never detaches/clips the drawer mid-translation.
         <View
           collapsable={false}
@@ -1176,13 +1046,8 @@ function TradePositionRowComponent({
     </Animated.View>
   );
 
-  // On iOS, `iosSwipePanResponder` owns horizontal swipes so skip mounting an extra RNGH GestureDetector wrapper per row.
-  if (Platform.OS === 'ios') {
-    return cardContent;
-  }
-
   return (
-    // Wrap the card in RNGH `GestureDetector` for horizontal swipe-to-reveal on Android/Web (`touchAction="pan-y"` lets vertical scrolls pass through cleanly).
+    // Wrap the card in unified UI-thread RNGH `GestureDetector` across iOS, Android, and Web (`touchAction="pan-y"` lets vertical scrolls pass through cleanly).
     <GestureDetector gesture={panGesture} touchAction="pan-y">
       {cardContent}
     </GestureDetector>

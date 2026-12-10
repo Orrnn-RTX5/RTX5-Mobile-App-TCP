@@ -18,12 +18,28 @@ import { registerMemoryPressureListener } from './memoryPressure';
 
 let observedMemoryWarning = false;
 let cachedStaticLowEndTier: boolean | null = null;
+let observedTotalDeviceRamBytes: number | null = null;
+const memoryConservationListeners = new Set<() => void>();
+
+function notifyDeviceMemoryConservationListeners(): void {
+  memoryConservationListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Keep subscriber failures isolated.
+    }
+  });
+}
 
 // Latch low-memory conservation mode for the rest of the session if the OS ever
 // fires a real low-memory warning (`memoryWarning`).
 registerMemoryPressureListener((reason) => {
-  if (reason === 'memoryWarning') {
+  if (reason === 'memoryWarning' && !observedMemoryWarning) {
+    const prev = shouldConserveDeviceMemory();
     observedMemoryWarning = true;
+    if (!prev) {
+      notifyDeviceMemoryConservationListeners();
+    }
   }
 });
 
@@ -105,16 +121,59 @@ export function hasObservedMemoryPressure(): boolean {
   return observedMemoryWarning;
 }
 
+const FOUR_GB_CONSERVATION_THRESHOLD_BYTES = 4.25 * 1024 * 1024 * 1024;
+
+/**
+ * Reports the observed total device RAM in bytes. Used for tier detection on <= 4 GB-class devices.
+ */
+export function reportObservedTotalDeviceRamBytes(totalBytes: number): void {
+  if (typeof totalBytes === 'number' && Number.isFinite(totalBytes) && totalBytes > 0) {
+    const prev = shouldConserveDeviceMemory();
+    observedTotalDeviceRamBytes = totalBytes;
+    if (shouldConserveDeviceMemory() !== prev) {
+      notifyDeviceMemoryConservationListeners();
+    }
+  }
+}
+
+/**
+ * Subscribes to transitions in `shouldConserveDeviceMemory()` (e.g., when async
+ * total-RAM probing classifies a <= 4 GB phone or an OS `memoryWarning` fires).
+ */
+export function subscribeDeviceMemoryConservation(listener: () => void): () => void {
+  memoryConservationListeners.add(listener);
+  return () => {
+    memoryConservationListeners.delete(listener);
+  };
+}
+
+/**
+ * Returns the observed total device RAM in bytes, or null if not yet observed.
+ */
+export function getObservedTotalDeviceRamBytes(): number | null {
+  return observedTotalDeviceRamBytes;
+}
+
 /**
  * True when the app should skip speculative background prewarming and lower
- * sensor/cache footprints to prevent OOM kills or hangs on 2 GB-class devices.
+ * sensor/cache footprints to prevent OOM kills or hangs on <= 4 GB-class devices.
  */
 export function shouldConserveDeviceMemory(): boolean {
-  return observedMemoryWarning || isLowEndDeviceTier();
+  if (observedMemoryWarning || isLowEndDeviceTier()) {
+    return true;
+  }
+  if (
+    observedTotalDeviceRamBytes !== null &&
+    observedTotalDeviceRamBytes <= FOUR_GB_CONSERVATION_THRESHOLD_BYTES
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Test-only reset helper. */
 export function __resetDevicePerformanceTierForTests(overrideStatic?: boolean | null): void {
   observedMemoryWarning = false;
   cachedStaticLowEndTier = overrideStatic === undefined ? null : overrideStatic;
+  observedTotalDeviceRamBytes = null;
 }

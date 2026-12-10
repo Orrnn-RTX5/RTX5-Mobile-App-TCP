@@ -20,7 +20,7 @@
 
 // Imports: React and React Native building blocks, app stores and queries (preferences, quotes,
 // instrument details, market status), and chart helpers shared with the main chart.
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   StyleSheet,
@@ -59,9 +59,7 @@ import type { ChartWindowPaneGesture } from '../chartWindowRadialMenu';
 import { buildAuxiliaryChartTradeOverlayPriceLines } from '../auxiliaryChartTradeOverlays';
 import { chartConfigDestinationController } from '../chartConfigDestinationController';
 import { chartSettingsHostController } from '../chartSettingsHostController';
-import LiveChartPreviewNative, {
-  type PreviewOverlayPriceLine,
-} from '../preview/LiveChartPreview.native';
+import type { PreviewOverlayPriceLine } from '../preview/LiveChartPreview.native';
 import type { PreviewSourceCandle } from '../preview/chartPreviewShared';
 import {
   resolveAuxiliaryChartPaneDensity,
@@ -75,6 +73,26 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 // Redraw the auxiliary pane's live quote at most ~6.6Hz so split-screen charts
 // stay responsive without thrashing the JS thread on low-end 4GB devices.
 const QUOTE_RENDER_INTERVAL_MS = 150;
+
+// Lazily load `LiveChartPreview.native` only when the auxiliary pane actually mounts its
+// live preview so single-chart mode never evaluates the secondary preview module upfront.
+type LiveChartPreviewNativeModule = typeof import('../preview/LiveChartPreview.native');
+type LiveChartPreviewNativeComponent = LiveChartPreviewNativeModule['default'];
+let cachedLiveChartPreviewNative: LiveChartPreviewNativeComponent | null = null;
+function getLiveChartPreviewNative(): LiveChartPreviewNativeComponent {
+  if (!cachedLiveChartPreviewNative) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedLiveChartPreviewNative = (
+      require('../preview/LiveChartPreview.native') as LiveChartPreviewNativeModule
+    ).default;
+  }
+  return cachedLiveChartPreviewNative;
+}
+
+function LiveChartPreviewNative(props: React.ComponentProps<LiveChartPreviewNativeComponent>) {
+  const PreviewComponent = getLiveChartPreviewNative();
+  return <PreviewComponent {...props} />;
+}
 
 /**
  * Everything a Sell / Buy / lot button press needs to know about this pane:
@@ -620,10 +638,11 @@ const AuxiliaryChartPaneSessionScoped = memo(function AuxiliaryChartPaneSessionS
         onLayout={handleChartSurfaceLayout}
         testID={`${testID}-surface`}
       >
-        {/* While the screen is focused, keep the live chart WebView mounted and pause runtime work while backgrounded. */}
+        {/* While the screen is focused and foregrounded, keep the live chart WebView mounted;
+            unmount on blur, background, or Schema & Colors overlay so Android never holds a 2nd Chromium WebView in background. */}
         {/* Keep the pane-local type unchanged. The shared preview owns the
             Area gradient and the Renko history transformation. */}
-        {isRouteFocused && !schemaColorsOverlayVisible ? (
+        {isRouteFocused && appForeground && !schemaColorsOverlayVisible ? (
           // The live chart for this pane. Most props pass on the user's chart settings (colors,
           // chart type, volume pane, auto scale, drawings, lines).
           <LiveChartPreviewNative

@@ -41,6 +41,7 @@ export type ChartLiveTickAccumulator = Readonly<{
   timeframe: string;
   quoteOrderMs: number | null;
   quoteMonotonicOrderMs: number | null;
+  quoteRef?: ExactChartQuoteSnapshot;
   candle: Candle;
   bid: number;
 }>;
@@ -104,6 +105,17 @@ const mergeOptionalMaxVolume = (left?: number, right?: number): number | undefin
   if (!hasLeft && !hasRight) return undefined;
   return Math.max(hasLeft ? left! : 0, hasRight ? right! : 0);
 };
+
+const isSameCandleValues = (left: Candle, right: Candle): boolean =>
+  left.time === right.time &&
+  left.open === right.open &&
+  left.high === right.high &&
+  left.low === right.low &&
+  left.close === right.close &&
+  left.volume === right.volume &&
+  left.tickVolume === right.tickVolume &&
+  left.realVolume === right.realVolume &&
+  left.closed === right.closed;
 
 // A new candle made from one live price tick: starts with volume=1, tickVolume=1, closed=false.
 const makeTickCandle = (time: number, bid: number): Candle => ({
@@ -222,6 +234,46 @@ export const accumulateChartBidTick = (
     return previous;
   }
 
+  // Exact duplicate quote replay (for example: retainLatestChartTradeDisplayQuote ->
+  // paintCanonicalLiveTick -> LiveCandleStreamManager echo using the same retained
+  // quote snapshot). Return the previous accumulator unchanged so volume/tickVolume
+  // are never incremented 2x-3x for a single market tick. Two distinct ticks in the
+  // same ms with a different bid (or different feed/monotonic timestamp) still apply.
+  const isDuplicateQuote =
+    sameContext &&
+    previous !== null &&
+    previous !== undefined &&
+    previous.bid === bid &&
+    (
+      previous.quoteRef === input.quote ||
+      ((bothHaveMonotonicOrder
+        ? quoteMonotonicOrderMs === previous.quoteMonotonicOrderMs
+        : previous.quoteMonotonicOrderMs === quoteMonotonicOrderMs &&
+          quoteOrderMs !== null &&
+          quoteOrderMs === previous.quoteOrderMs) &&
+        (previous.quoteRef === undefined ||
+          normalizeQuoteTickTimestampToMs(previous.quoteRef.feedTickAt) ===
+            normalizeQuoteTickTimestampToMs(input.quote.feedTickAt)))
+    );
+
+  if (isDuplicateQuote && previous) {
+    if (input.canonicalTail?.time === previous.candle.time) {
+      const reconciled = mergeBidIntoCandle(
+        previous.candle,
+        bid,
+        input.canonicalTail,
+        false,
+      );
+      if (!isSameCandleValues(previous.candle, reconciled)) {
+        return {
+          ...previous,
+          candle: reconciled,
+        };
+      }
+    }
+    return previous;
+  }
+
   // Slot of the receive time, slot of the server tick time, and slot of the stored newest candle.
   const receiptBucketTime = getBucketStart(input.quote.receivedAt, timeframe);
   const feedBucketTime =
@@ -293,6 +345,7 @@ export const accumulateChartBidTick = (
     timeframe,
     quoteOrderMs,
     quoteMonotonicOrderMs,
+    quoteRef: input.quote,
     candle: mergeBidIntoCandle(base, bid, input.canonicalTail, !isNewBucketCandle),
     bid,
   };

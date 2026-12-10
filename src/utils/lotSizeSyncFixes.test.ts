@@ -138,15 +138,16 @@ test('OrderTicketScreen: stale onBlur after preset 0.05 never reverts to 0.01 an
   assert.equal(stateInput, '0.11');
 });
 
-test('useTradeHandler: immediate Buy/Sell executes volumeOverride (0.05) instead of stale lotSize (0.01), including disclaimer retry', () => {
+test('useTradeHandler: non-one-click Buy/Sell opens Order Ticket with no one-click popup, and one-click executes volumeOverride (0.05) instead of stale lotSize (0.01)', () => {
   const path = 'src/features/chart/components/ChartTradeButtonsFeature/useTradeHandler.ts';
   const executeCode = extractVarExpression(path, 'executeTrade');
   const handleCode = extractVarExpression(path, 'handleTrade');
 
   const orders: any[] = [];
-  let disclaimerAccept: (() => void) | null = null;
+  const navigations: any[] = [];
+  let disclaimerCalls = 0;
   const state = {
-    oneClickAccepted: true,
+    oneClickAccepted: false,
     oneClickDisclaimerAccepted: false,
     chartSymbol: 'EURUSD',
     accountDetails: { credentials: { accessToken: 'test-only' } },
@@ -177,8 +178,13 @@ test('useTradeHandler: immediate Buy/Sell executes volumeOverride (0.05) instead
     getChartTradeAction,
     createMarketOrderIntentId,
     resolveTradingLogin: () => 123,
-    requestOneClickRiskDisclaimer: (onAccept: () => void) => {
-      disclaimerAccept = onAccept;
+    router: {
+      navigate: (route: any) => {
+        navigations.push(route);
+      },
+    },
+    requestOneClickRiskDisclaimer: () => {
+      disclaimerCalls += 1;
     },
     resolveCurrentQuoteActionAvailability: () => ({ allowed: true, bid: 1.1, ask: 1.1002 }),
     emitTradeResult: () => {},
@@ -207,19 +213,46 @@ test('useTradeHandler: immediate Buy/Sell executes volumeOverride (0.05) instead
   scope.executeTrade = runInNewContext(executeCode, scope);
   const handleTrade = runInNewContext(handleCode, scope);
 
-  // First call hits risk disclaimer while passing override 0.05; accepting must keep 0.05.
+  // Trading without One-Click (default OFF) opens Order Ticket directly with no One-Click popup.
   handleTrade('buy', 0.05);
   assert.equal(orders.length, 0);
-  assert.ok(disclaimerAccept, 'expected one-click risk disclaimer callback');
+  assert.equal(disclaimerCalls, 0, 'non-one-click trade must never show the One-Click popup');
+  assert.equal(navigations.length, 1);
+  assert.equal(navigations[0].pathname, '/trade/order-ticket');
+  assert.equal(navigations[0].params.side, 'buy');
+  assert.equal(scope.pendingVolumeOverrideRef.current, null);
+
+  // Even a legacy half-state (oneClickAccepted=true, oneClickDisclaimerAccepted=false)
+  // opens Order Ticket directly without popping up the One-Click disclaimer.
+  state.oneClickAccepted = true;
+  state.oneClickDisclaimerAccepted = false;
+  handleTrade('sell');
+  assert.equal(orders.length, 0);
+  assert.equal(disclaimerCalls, 0, 'legacy unaccepted disclaimer state must not show One-Click popup on Buy/Sell');
+  assert.equal(navigations.length, 2);
+  assert.equal(navigations[1].params.side, 'sell');
+
+  // Once the user explicitly turns One-Click ON (both flags true), immediate Buy/Sell executes volumeOverride 0.05.
+  state.oneClickAccepted = true;
   state.oneClickDisclaimerAccepted = true;
-  (disclaimerAccept as () => void)();
+  handleTrade('buy', 0.05);
   assert.equal(orders.length, 1);
-  assert.equal(orders[0].volume, 0.05, 'disclaimer retry must preserve volumeOverride 0.05');
+  assert.equal(orders[0].volume, 0.05, 'one-click trade must preserve volumeOverride 0.05');
+  assert.equal(disclaimerCalls, 0);
 
   // Next call without override must not leak previous override and should fall back to lotSize.
   handleTrade('sell');
   assert.equal(orders.length, 2);
   assert.equal(orders[1].volume, 0.01, 'subsequent trade without override must clear pendingVolumeOverrideRef');
+
+  // Contract check: neither chart Buy/Sell nor SymbolDetails Buy/Sell imports or opens the One-Click popup,
+  // while ChartScreen's explicit One-Click toolbar icon still opens the disclaimer when enabling One-Click.
+  const tradeHandlerSrc = readSource(path);
+  const symbolDetailsSrc = readSource('src/features/quotes/SymbolDetailsScreen/SymbolDetailsScreen.tsx');
+  const chartScreenSrc = readSource('src/features/chart/ChartScreen.native.tsx');
+  assert.doesNotMatch(tradeHandlerSrc, /requestOneClickRiskDisclaimer/);
+  assert.doesNotMatch(symbolDetailsSrc, /OneClickRiskDisclaimerOverlay/);
+  assert.match(chartScreenSrc, /oneClick:\s*\(\)\s*=>\s*\{[\s\S]*?requestOneClickRiskDisclaimer\(\);/);
 });
 
 test('ChartScreen.native.tsx guards GPU glide drafts, cancels stale close timers, and flushes pending edits on transitions', () => {

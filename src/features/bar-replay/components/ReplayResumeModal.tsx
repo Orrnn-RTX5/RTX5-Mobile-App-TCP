@@ -1,5 +1,5 @@
-import React from 'react';
-import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { Alert, Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import { OVERLAY_MODAL_PROPS } from '../../../ui/overlayModalProps';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TABULAR_NUMS, TEXT_METRICS } from '../../../ui/theme/typography';
@@ -23,7 +23,67 @@ export const ReplayResumeModal: React.FC = () => {
   const continueSavedSession = useReplayStore((s) => s.continueSavedSession);
   const startNewSession = useReplayStore((s) => s.startNewSession);
 
-  if (!saved) return null;
+  const isNativeAlertPlatform = Platform.OS === 'ios' || Platform.OS === 'android';
+  const alertedSessionRef = useRef<typeof saved>(null);
+  const continueRef = useRef(continueSavedSession);
+  const startNewRef = useRef(startNewSession);
+  const isDarkRef = useRef(isDark);
+  continueRef.current = continueSavedSession;
+  startNewRef.current = startNewSession;
+  isDarkRef.current = isDark;
+
+  useEffect(() => {
+    if (!isNativeAlertPlatform) return;
+    if (!saved) {
+      alertedSessionRef.current = null;
+      return;
+    }
+    if (alertedSessionRef.current === saved) return;
+    alertedSessionRef.current = saved;
+
+    const intervalText = formatUpdateIntervalLabel(
+      saved.autoSelectInterval ? 'auto' : saved.updateInterval,
+      saved.timeframe,
+    );
+    const cursorText = formatReplayAxisDateUtc(saved.cursorSec).replace(/^Re:\s*/, '');
+    const message = [
+      'You have a saved replay position for this account. Continue where you left off or start a new session.',
+      '',
+      `${saved.symbol} · ${saved.timeframe}`,
+      `UTC: ${cursorText}`,
+      `Speed: ${saved.speed}x · ${intervalText}`,
+    ].join('\n');
+
+    let settled = false;
+    const handleStartNew = () => {
+      if (settled) return;
+      settled = true;
+      triggerReplayHapticImpact('light');
+      startNewRef.current();
+    };
+    const handleContinue = () => {
+      if (settled) return;
+      settled = true;
+      triggerReplayHapticImpact('medium');
+      void continueRef.current();
+    };
+
+    Alert.alert(
+      'Resume saved Bar Replay?',
+      message,
+      [
+        { text: 'Start new', style: 'cancel', onPress: handleStartNew },
+        { text: 'Continue', onPress: handleContinue },
+      ],
+      {
+        cancelable: true,
+        onDismiss: handleStartNew,
+        userInterfaceStyle: isDarkRef.current ? 'dark' : 'light',
+      },
+    );
+  }, [isNativeAlertPlatform, saved]);
+
+  if (!saved || isNativeAlertPlatform) return null;
 
   const surfaceBg = palette.sheetBg;
   const borderCol = palette.border;

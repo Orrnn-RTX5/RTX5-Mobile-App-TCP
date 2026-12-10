@@ -10,9 +10,15 @@ import type {
   JsonRecord,
 } from './types';
 
+export const CLOSE_BY_HTTP_TIMEOUT_MS = 35_000;
+
+export type CloseByRequestInit = RequestInit & {
+  timeoutMs?: number;
+};
+
 export type CloseByRequester = (
   endpoint: string,
-  options?: RequestInit,
+  options?: CloseByRequestInit,
 ) => Promise<Response>;
 
 const toPositiveInt = (value: unknown): number => {
@@ -158,6 +164,7 @@ export async function executeCloseBy(
     method: 'POST',
     body: JSON.stringify(body),
     signal: options.signal,
+    timeoutMs: CLOSE_BY_HTTP_TIMEOUT_MS,
   });
 
   const data = await parseJsonSafe(response);
@@ -186,6 +193,7 @@ export async function executeCloseByMultiple(
     method: 'POST',
     body: JSON.stringify(body),
     signal: options.signal,
+    timeoutMs: CLOSE_BY_HTTP_TIMEOUT_MS,
   });
 
   const data = await parseJsonSafe(response);

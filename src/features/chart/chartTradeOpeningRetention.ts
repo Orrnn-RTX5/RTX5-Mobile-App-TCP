@@ -77,7 +77,7 @@ export const retainChartTradeOpenings = (
   state: ChartTradeOpeningRetentionState,
   scopeKey: string,
   currentPositions: readonly ChartTradeHistoryOpenPosition[],
-  maxEntries = 2_000,
+  maxEntries = 250,
 ): ChartTradeHistoryOpenPosition[] => {
   // No account session (for example logged out): forget everything and show no marks.
   if (!scopeKey) {
@@ -115,4 +115,30 @@ export const retainChartTradeOpenings = (
 
   // Return all remembered openings as a list.
   return [...state.openings.values()];
+};
+
+// Drops remembered openings that are no longer open, keeping every active
+// opening plus only the newest few closed ones. Used when memory is tight or
+// the chart is hidden, so closed-trade arrows do not pin memory for long.
+export const pruneChartTradeOpenings = (
+  state: ChartTradeOpeningRetentionState,
+  activePositions: readonly ChartTradeHistoryOpenPosition[],
+  maxClosedEntries = 40,
+): void => {
+  const activeKeys = new Set<string>();
+  activePositions.forEach((position) => {
+    activeKeys.add(buildOpeningKey(position));
+  });
+
+  // Closed keys in map order, oldest first.
+  const closedKeys: string[] = [];
+  for (const key of state.openings.keys()) {
+    if (!activeKeys.has(key)) closedKeys.push(key);
+  }
+
+  const limit = Math.max(0, Math.floor(maxClosedEntries));
+  const excess = closedKeys.length - limit;
+  for (let index = 0; index < excess; index += 1) {
+    state.openings.delete(closedKeys[index]);
+  }
 };

@@ -59,6 +59,9 @@ export class CandleMemoryCache {
     }
 
     entry.updatedAt = this.nextUpdatedAt();
+    // Refresh Map insertion order so LRU eviction is O(1) without sorting.
+    this.entries.delete(key);
+    this.entries.set(key, entry);
 
     return entry.candles.map((candle) => ({ ...candle }));
   }
@@ -72,6 +75,7 @@ export class CandleMemoryCache {
           ? candles.slice(-this.maxCandlesPerEntry)
           : (candles as Candle[]))
       : sanitizeCandlesForChart(candles, { timeframe }).slice(-this.maxCandlesPerEntry);
+    this.entries.delete(key);
     this.entries.set(key, {
       key,
       candles: safeCandles,
@@ -91,6 +95,7 @@ export class CandleMemoryCache {
     const stored = sanitizedCandles.length > this.maxCandlesPerEntry
       ? sanitizedCandles.slice(-this.maxCandlesPerEntry)
       : (sanitizedCandles as Candle[]);
+    this.entries.delete(key);
     this.entries.set(key, {
       key,
       candles: stored,
@@ -115,12 +120,11 @@ export class CandleMemoryCache {
       return;
     }
 
-    const ordered = Array.from(this.entries.values()).sort((left, right) => right.updatedAt - left.updatedAt);
-    const keep = new Set(ordered.slice(0, limit).map((entry) => entry.key));
-    for (const key of this.entries.keys()) {
-      if (!keep.has(key)) {
-        this.entries.delete(key);
-      }
+    // `this.entries` is maintained in oldest-to-newest LRU insertion order.
+    while (this.entries.size > limit) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.entries.delete(oldestKey);
     }
   }
 
@@ -136,17 +140,7 @@ export class CandleMemoryCache {
 
   // Enforces the LRU memory cap by keeping only the `maxEntries` most recently accessed charts.
   private trim(): void {
-    if (this.entries.size <= this.maxEntries) {
-      return;
-    }
-
-    const ordered = Array.from(this.entries.values()).sort((left, right) => right.updatedAt - left.updatedAt);
-    const keep = new Set(ordered.slice(0, this.maxEntries).map((entry) => entry.key));
-    for (const key of this.entries.keys()) {
-      if (!keep.has(key)) {
-        this.entries.delete(key);
-      }
-    }
+    this.trimToRecent(this.maxEntries);
   }
 
   // Returns a strictly increasing sequence number for LRU ordering (more reliable
@@ -155,11 +149,24 @@ export class CandleMemoryCache {
     this.updateSequence += 1;
     return this.updateSequence;
   }
+
+  /** Returns read-only statistics about cached chart entries. */
+  getStats(): { entryCount: number; maxEntries: number; totalCandles: number } {
+    let totalCandles = 0;
+    for (const entry of this.entries.values()) {
+      totalCandles += entry.candles.length;
+    }
+    return {
+      entryCount: this.entries.size,
+      maxEntries: this.maxEntries,
+      totalCandles,
+    };
+  }
 }
 
 // Shared singleton instance used across chart prefetching and live streams.
 export const candleMemoryCache = new CandleMemoryCache();
 
 registerMemoryPressureListener((reason) => {
-  candleMemoryCache.trimToRecent(reason === 'memoryWarning' ? 1 : 2);
+  candleMemoryCache.trimToRecent(reason === 'memoryWarning' || reason === 'manual' ? 1 : 2);
 });

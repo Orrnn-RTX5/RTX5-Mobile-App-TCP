@@ -25,7 +25,7 @@ import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
 // Import React Native's native popup Alert dialog to notify the user if a chosen broker server is unreachable.
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 
 // Import the fast first-frame Brokers directory preview shell shown while the full screen finishes mounting.
 import { BrokersLaunchShell } from '../../src/features/settings/BrokersLaunchShell';
@@ -34,6 +34,9 @@ import { BrokersLaunchShell } from '../../src/features/settings/BrokersLaunchShe
 import {
   // Singleton controller tracking whether the root-level Brokers launch cover is currently visible.
   brokersLaunchController,
+
+  // Consumes whether Brokers was opened from Sidebar -> Manage accounts (hosted layer) vs Settings -> Accounts (Stack).
+  consumeBrokersReturnToHostedAccounts,
 
   // Hides the root-level Brokers launch cover.
   hideBrokersLaunch,
@@ -187,6 +190,14 @@ export default function BrokersRoute() {
 
           // Handle taps on the preview's top-left Back arrow.
           onBack={() => {
+            const returnToHostedAccounts = consumeBrokersReturnToHostedAccounts();
+            if (!returnToHostedAccounts && (Platform.OS === 'ios' || Platform.OS === 'android')) {
+              if (brokersLaunchController.isVisible()) {
+                hideBrokersLaunch();
+              }
+              safeRouterBack(router, '/(tabs)/quotes');
+              return;
+            }
             // Re-reveal the retained "Accounts" layer right away so returning to Accounts looks instantaneous.
             showSidebarDestination('accounts', 'route-sync');
 

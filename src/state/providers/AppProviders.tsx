@@ -68,7 +68,16 @@ import { abortInFlightSuperAdminLogoFetches } from '../../api/superAdminBrokerLo
 import { abortStartupIoPrewarmFetch } from '../../utils/startupIoPrewarm';
 import { clearEconomicCalendarCache } from '../../api/economicCalendar';
 import { candleMemoryCache } from '../../domain/candles/stream/candleMemoryCache';
-import { dispatchMemoryPressureTrim, type MemoryPressureReason } from '../../utils/memoryPressure';
+import { useTradingState } from '../tradingState';
+import { usePositionsState } from '../positionsState';
+import { isMarketOrderBurstActive } from '../../api/orders/marketOrderInFlight';
+import { hasProtectedPositionsMutation } from '../positionsMutationBarrier';
+import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import { dispatchMemoryPressureTrim, getMemoryPressureDiagnostics, type MemoryPressureReason } from '../../utils/memoryPressure';
+import {
+  isLowBandwidthNetwork,
+  updateNetworkQualityFromNetInfo,
+} from '../../utils/networkQuality';
 
 // Floating top UI alert banner that shows triggered/cancelled pending order notifications.
 import { PendingOrderEventBanner } from '../../ui/components/PendingOrderEventBanner';
@@ -244,6 +253,8 @@ function getQueryErrorStatus(error: unknown): number | undefined {
 }
 
 // Pure logic helper: decides whether a failed React Query request should be retried.
+// Note: `TimeoutError` from `timedFetch` has `isAbortOrLifecycleSuspensionError(err) === false`,
+// so slow-network timeouts receive 1 bounded retry while genuine user/lifecycle aborts do not.
 function shouldRetryQuery(failureCount: number, error: unknown) {
   // Never retry intentionally aborted requests or fire retries while suspended in background / OTA reload (`RTX5-MOBILE-6`, `RTX5-MOBILE-4`).
   if (
@@ -262,9 +273,34 @@ function shouldRetryQuery(failureCount: number, error: unknown) {
     return false;
   }
 
-  // Retry transient network or 5xx/408/429 errors at most once (`failureCount === 0`).
+  // Retry transient network, TimeoutError, or 5xx/408/429 errors at most once (`failureCount === 0`).
   return failureCount < 1;
 }
+
+const isBulkyHistoricalQueryHead = (head: unknown): boolean =>
+  head === 'candles' ||
+  head === 'deals' ||
+  head === 'accountDeals' ||
+  head === 'positionHistory' ||
+  head === 'ordersByLogin' ||
+  head === 'accountOrders' ||
+  head === 'transactions';
+
+const isHeavyMemoryQueryHead = (head: unknown): boolean =>
+  isBulkyHistoricalQueryHead(head) ||
+  head === 'equityHistory' ||
+  head === 'history' ||
+  head === 'orders' ||
+  head === 'market' ||
+  head === 'instrument' ||
+  head === 'instruments' ||
+  head === 'alerts' ||
+  head === 'positions' ||
+  head === 'pendingOrders' ||
+  head === 'accountSummary' ||
+  head === 'accounts' ||
+  head === 'broker' ||
+  head === 'calculators';
 
 // Global singleton React Query client shared across all screens and session-reset utilities.
 export const appQueryClient = new QueryClient({
@@ -273,12 +309,16 @@ export const appQueryClient = new QueryClient({
       // Keep fetched data fresh for 5 seconds so quick tab/screen switches reuse cached data.
       staleTime: 5_000,
 
-      // Retain unused query cache entries in memory for 3 minutes before garbage collection
-      // so large historical/candle payloads do not linger across tab switches on mobile devices.
+      // Retain unused query cache entries in memory for 3 minutes on iOS (60s on Android below)
+      // before garbage collection so large historical/candle payloads do not linger on mobile devices.
       gcTime: 3 * 60_000,
 
       // Use the status-aware retry rule defined above.
       retry: shouldRetryQuery,
+
+      // Back off retries more gently on low-bandwidth 2G/3G links so congested sockets can recover.
+      retryDelay: (attempt) =>
+        Math.min((isLowBandwidthNetwork() ? 2_500 : 1_000) * 2 ** attempt, 15_000),
 
       // Disable automatic refetch on window focus, background intervals, and NetInfo reconnect flaps so
       // foregroundSessionRecovery stays the single coordinated resume path (prevents
@@ -289,10 +329,24 @@ export const appQueryClient = new QueryClient({
     },
     mutations: {
       // Never auto-retry mutations (such as placing or closing orders) to prevent duplicate executions.
+      // Keep `networkMode: 'always'` so flaky NetInfo `isInternetReachable` probes never silently
+      // freeze trade execution buttons when the transport is actually reachable.
       retry: 0,
+      networkMode: 'always',
     },
   },
 });
+
+if (Platform.OS === 'android') {
+  const defaults = appQueryClient.getDefaultOptions();
+  appQueryClient.setDefaultOptions({
+    ...defaults,
+    queries: {
+      ...defaults.queries,
+      gcTime: 60_000,
+    },
+  });
+}
 
 // Root provider component that wraps the entire app tree with gesture, safe-area, query cache, and notification banner support.
 export function AppProviders({ children }: PropsWithChildren) {
@@ -312,12 +366,14 @@ export function AppProviders({ children }: PropsWithChildren) {
       let disposedOnline = false;
       onlineManager.setEventListener((setOnline) => {
         const unsubscribeNetInfo = NetInfo.addEventListener((state) => {
+          updateNetworkQualityFromNetInfo(state);
           if (!disposedOnline) {
             setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
           }
         });
         void NetInfo.fetch()
           .then((state) => {
+            updateNetworkQualityFromNetInfo(state);
             if (!disposedOnline) {
               setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
             }
@@ -336,56 +392,51 @@ export function AppProviders({ children }: PropsWithChildren) {
       };
     }
 
-    const isHeavyMemoryQueryHead = (head: unknown): boolean =>
-      head === 'candles' ||
-      head === 'deals' ||
-      head === 'accountDeals' ||
-      head === 'positionHistory' ||
-      head === 'ordersByLogin' ||
-      head === 'accountOrders' ||
-      head === 'equityHistory' ||
-      head === 'transactions' ||
-      head === 'history' ||
-      head === 'orders' ||
-      head === 'market' ||
-      head === 'instrument' ||
-      head === 'alerts';
-
     const trimInactiveQueryCaches = (reason: MemoryPressureReason) => {
       try {
-        appQueryClient.removeQueries({
-          type: 'inactive',
-          predicate: (query) => {
-            const head = query.queryKey[0];
-            return (
-              head === 'candles' ||
-              head === 'deals' ||
-              head === 'accountDeals' ||
-              head === 'positionHistory' ||
-              head === 'ordersByLogin' ||
-              head === 'accountOrders' ||
-              head === 'equityHistory' ||
-              head === 'transactions' ||
-              head === 'history' ||
-              head === 'orders' ||
-              head === 'market' ||
-              head === 'instrument' ||
-              head === 'alerts'
-            );
-          },
-        });
+        if (reason === 'memoryWarning' || reason === 'manual') {
+          appQueryClient.removeQueries({
+            type: 'inactive',
+            predicate: (query) => isHeavyMemoryQueryHead(query.queryKey[0]),
+          });
+        } else {
+          // On routine `'background'` transitions, preserve core hydrated trading/catalog caches
+          // (`instrument`, `instruments`, `market`, `broker`, `accountSummary`, `positions`,
+          // `pendingOrders`, `accounts`) unless the device is in memory-conservation mode so
+          // returning to foreground on slow 2G/3G networks avoids a cold-refetch waterfall.
+          const conserveMemory = shouldConserveDeviceMemory();
+          const isAndroid = Platform.OS === 'android';
+          const staleCutoffMs = Date.now() - 60_000;
+          appQueryClient.removeQueries({
+            type: 'inactive',
+            predicate: (query) => {
+              const head = query.queryKey[0];
+              if (conserveMemory) {
+                return isHeavyMemoryQueryHead(head);
+              }
+              if (isAndroid && isBulkyHistoricalQueryHead(head)) {
+                return true;
+              }
+              return (
+                isBulkyHistoricalQueryHead(head) &&
+                query.state.dataUpdatedAt > 0 &&
+                query.state.dataUpdatedAt < staleCutoffMs
+              );
+            },
+          });
+        }
       } catch {
         // Best-effort memory trimming must never throw.
       }
-      if (reason === 'memoryWarning') {
+      if (reason === 'memoryWarning' || reason === 'manual') {
         clearEconomicCalendarCache();
       }
       dispatchMemoryPressureTrim(reason);
     };
 
-    // On iOS, proactively shed inactive caches + hidden retained trees when the OS
-    // raises a memory warning so Jetsam is far less likely to terminate the app.
-    const memoryWarningSubscription = Platform.OS === 'ios'
+    // On both iOS and Android, proactively shed inactive caches + hidden retained trees when the OS
+    // raises a memory warning so Jetsam / Android LMK are far less likely to terminate the app.
+    const memoryWarningSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('memoryWarning', () => {
         trimInactiveQueryCaches('memoryWarning');
       })
@@ -402,6 +453,13 @@ export function AppProviders({ children }: PropsWithChildren) {
     // true background so dirty RAM drops immediately instead of triggering OS background kills.
     const backgroundTrimSubscription = Platform.OS !== 'web'
       ? AppState.addEventListener('change', (state) => {
+        if (Platform.OS === 'ios' && state === 'inactive') {
+          // Gate brand-new background GET/HEAD loopback reads as soon as the user begins
+          // swiping home (`inactive -> background`, `RTX5-MOBILE-3` / `RTX5-MOBILE-6`),
+          // without suspending live WebSockets or trimming caches during brief overlays.
+          setTimedFetchBackgroundSuspended(true);
+          return;
+        }
         if (state === 'background') {
           setTimedFetchBackgroundSuspended(true);
           abortInFlightGatewayLatencyProbe();
@@ -416,8 +474,8 @@ export function AppProviders({ children }: PropsWithChildren) {
       })
       : null;
 
-    // Periodic foreground idle sweep: every 90s while active, prune inactive stale heavy queries
-    // (>90s old, zero active observers) and trim excess symbol candle caches so long 1-2h sessions
+    // Periodic foreground idle sweep: every 60s while active, prune inactive stale heavy queries
+    // (>60s old, zero active observers) and trim excess symbol candle caches so long 1-2h sessions
     // stay flat in RAM with zero visible impact or latency penalty. Armed ONLY while foregrounded
     // so zero repeating timers stay registered in TimingModule while the app is backgrounded.
     let foregroundIdleSweepInterval: ReturnType<typeof setInterval> | null = null;
@@ -434,20 +492,45 @@ export function AppProviders({ children }: PropsWithChildren) {
           stopForegroundIdleSweep();
           return;
         }
-        const staleCutoffMs = Date.now() - 90_000;
+        const now = Date.now();
+        const staleCutoffMs = now - 60_000;
+        const androidBulkyCutoffMs = now - 45_000;
+        const isAndroid = Platform.OS === 'android';
         try {
           appQueryClient.removeQueries({
             type: 'inactive',
-            predicate: (query) =>
-              isHeavyMemoryQueryHead(query.queryKey[0]) &&
-              query.state.dataUpdatedAt > 0 &&
-              query.state.dataUpdatedAt < staleCutoffMs,
+            predicate: (query) => {
+              const head = query.queryKey[0];
+              if (query.state.dataUpdatedAt <= 0) return false;
+              if (
+                isAndroid &&
+                isBulkyHistoricalQueryHead(head) &&
+                query.state.dataUpdatedAt < androidBulkyCutoffMs
+              ) {
+                return true;
+              }
+              return (
+                isHeavyMemoryQueryHead(head) &&
+                query.state.dataUpdatedAt < staleCutoffMs
+              );
+            },
           });
-          candleMemoryCache.trimToRecent(6);
+          if (isAndroid) {
+            candleMemoryCache.trimToRecent(4);
+          } else {
+            candleMemoryCache.trimToRecent(6);
+          }
+          useTradingState.setState((tradingState) => {
+            const candleEntries = Object.entries(tradingState.candles);
+            if (candleEntries.length <= 2) {
+              return tradingState;
+            }
+            return { candles: Object.fromEntries(candleEntries.slice(-2)) };
+          });
         } catch {
           // Best-effort foreground housekeeping must never throw.
         }
-      }, 90_000);
+      }, 60_000);
     };
 
     if (Platform.OS !== 'web' && AppState.currentState === 'active') {
@@ -464,6 +547,114 @@ export function AppProviders({ children }: PropsWithChildren) {
       })
       : null;
 
+    // Debounced post-trade-close memory reclamation watcher: after positions are closed,
+    // reclaim bulky historical caches and excess candle RAM once the trade burst settles.
+    let prevOpenCount = usePositionsState.getState().positions.length;
+    let peakOpenCountSinceTrim = prevOpenCount;
+    let postCloseTrimTimer: ReturnType<typeof setTimeout> | null = null;
+    let postCloseTrimRetried = false;
+    let postClosePositionsUnsubscribe: (() => void) | null = null;
+
+    const clearPostCloseTrimTimer = () => {
+      if (postCloseTrimTimer !== null) {
+        clearTimeout(postCloseTrimTimer);
+        postCloseTrimTimer = null;
+      }
+    };
+
+    const runPostCloseTrim = () => {
+      postCloseTrimTimer = null;
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      if (isMarketOrderBurstActive() || hasProtectedPositionsMutation()) {
+        if (!postCloseTrimRetried) {
+          postCloseTrimRetried = true;
+          postCloseTrimTimer = setTimeout(runPostCloseTrim, 1200);
+        }
+        return;
+      }
+      postCloseTrimRetried = false;
+      try {
+        appQueryClient.removeQueries({ type: 'inactive', predicate: (query) => isBulkyHistoricalQueryHead(query.queryKey[0]) });
+      } catch {
+        // Best-effort memory trimming must never throw.
+      }
+      try {
+        candleMemoryCache.trimToRecent(Platform.OS === 'android' ? 3 : 4);
+      } catch {
+        // Best-effort memory trimming must never throw.
+      }
+      try {
+        useTradingState.setState((tradingState) => {
+          const candleEntries = Object.entries(tradingState.candles);
+          if (candleEntries.length <= 2) {
+            return tradingState;
+          }
+          return { candles: Object.fromEntries(candleEntries.slice(-2)) };
+        });
+      } catch {
+        // Best-effort memory trimming must never throw.
+      }
+      dispatchMemoryPressureTrim('tradeClose');
+      try {
+        if (typeof (globalThis as any).gc === 'function') {
+          (globalThis as any).gc?.();
+        } else {
+          (globalThis as any).HermesInternal?.gc?.();
+        }
+      } catch {
+        // Best-effort GC trigger must never throw.
+      }
+      peakOpenCountSinceTrim = usePositionsState.getState().positions.length;
+    };
+
+    const schedulePostCloseTrim = () => {
+      clearPostCloseTrimTimer();
+      postCloseTrimRetried = false;
+      postCloseTrimTimer = setTimeout(runPostCloseTrim, 1800);
+    };
+
+    const startPostCloseWatcher = () => {
+      if (Platform.OS === 'web' || postClosePositionsUnsubscribe !== null) return;
+      prevOpenCount = usePositionsState.getState().positions.length;
+      peakOpenCountSinceTrim = Math.max(peakOpenCountSinceTrim, prevOpenCount);
+      postClosePositionsUnsubscribe = usePositionsState.subscribe((state) => {
+        const nextCount = state.positions.length;
+        if (nextCount > prevOpenCount) {
+          peakOpenCountSinceTrim = Math.max(peakOpenCountSinceTrim, nextCount);
+        }
+        if (
+          nextCount < prevOpenCount &&
+          ((nextCount === 0 && peakOpenCountSinceTrim >= 1) || peakOpenCountSinceTrim - nextCount >= 5)
+        ) {
+          schedulePostCloseTrim();
+        }
+        prevOpenCount = nextCount;
+      });
+    };
+
+    const stopPostCloseWatcher = () => {
+      clearPostCloseTrimTimer();
+      postCloseTrimRetried = false;
+      if (postClosePositionsUnsubscribe !== null) {
+        postClosePositionsUnsubscribe();
+        postClosePositionsUnsubscribe = null;
+      }
+    };
+
+    let postCloseStateSubscription: { remove: () => void } | null = null;
+    if (Platform.OS !== 'web') {
+      startPostCloseWatcher();
+      postCloseStateSubscription = AppState.addEventListener('change', (state) => {
+        if (state === 'background') {
+          stopPostCloseWatcher();
+        } else if (state === 'active') {
+          startPostCloseWatcher();
+        }
+      });
+    }
+
     // Clean up native listeners and any queued scroll query callbacks when unmounting.
     return () => {
       unbindInteractions();
@@ -473,6 +664,8 @@ export function AppProviders({ children }: PropsWithChildren) {
       backgroundTrimSubscription?.remove();
       idleSweepStateSubscription?.remove();
       stopForegroundIdleSweep();
+      stopPostCloseWatcher();
+      postCloseStateSubscription?.remove();
       resetPendingIosScrollQueryCallbacks();
     };
   }, []);
@@ -490,4 +683,83 @@ export function AppProviders({ children }: PropsWithChildren) {
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
+}
+
+/**
+ * Runs app-level memory optimization passes on demand (for example when triggered
+ * manually from the Memory & Performance screen or under memory pressure).
+ * Removes inactive React Query entries, clears optional caches, dispatches the
+ * cross-subsystem memory-pressure trim bus, and triggers GC if exposed by the runtime.
+ */
+export function runAppMemoryOptimization(
+  reason: MemoryPressureReason = 'manual',
+): { removedQueries: number; gcInvoked: boolean } {
+  let removedQueries = 0;
+  try {
+    const queryCache = appQueryClient.getQueryCache();
+    const allQueries = queryCache.getAll();
+    const aggressive = reason === 'manual' || reason === 'memoryWarning';
+    const conserveMemory = shouldConserveDeviceMemory();
+    const staleCutoffMs = Date.now() - 60_000;
+    for (const query of allQueries) {
+      if (query.getObserversCount() !== 0) {
+        continue;
+      }
+      const head = query.queryKey[0];
+      const shouldRemove =
+        aggressive ||
+        (reason === 'tradeClose' && isBulkyHistoricalQueryHead(head)) ||
+        (conserveMemory && isHeavyMemoryQueryHead(head)) ||
+        (isBulkyHistoricalQueryHead(head) &&
+          query.state.dataUpdatedAt > 0 &&
+          query.state.dataUpdatedAt < staleCutoffMs);
+      if (shouldRemove) {
+        queryCache.remove(query);
+        removedQueries += 1;
+      }
+    }
+  } catch {
+    // Best-effort memory trimming must never throw.
+  }
+
+  if (reason === 'memoryWarning' || reason === 'manual') {
+    try {
+      clearEconomicCalendarCache();
+    } catch {
+      // Best-effort cache clearing.
+    }
+  }
+
+  dispatchMemoryPressureTrim(reason);
+
+  let gcInvoked = false;
+  try {
+    const globalWithGc = globalThis as {
+      gc?: () => void;
+      HermesInternal?: { gc?: () => void };
+    };
+    if (typeof globalWithGc.gc === 'function') {
+      globalWithGc.gc();
+      gcInvoked = true;
+    } else if (typeof globalWithGc.HermesInternal?.gc === 'function') {
+      globalWithGc.HermesInternal.gc();
+      gcInvoked = true;
+    }
+  } catch {
+    // Production Hermes release builds may not expose explicit GC; ignore safely.
+  }
+
+  return { removedQueries, gcInvoked };
+}
+
+/**
+ * Returns read-only diagnostics about memory pressure trim activity across the app.
+ * Combines memoryPressure diagnostics with app-specific cache states.
+ */
+export function getAppMemoryDiagnostics(): {
+  memoryPressure: ReturnType<typeof getMemoryPressureDiagnostics>;
+} {
+  return {
+    memoryPressure: getMemoryPressureDiagnostics(),
+  };
 }

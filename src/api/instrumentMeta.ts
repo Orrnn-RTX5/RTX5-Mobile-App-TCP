@@ -133,7 +133,7 @@ const MAX_INSTRUMENT_META_CACHE_ENTRIES = 600;
 const instrumentMetaCache = new Map<string, InstrumentMetaDTO>();
 
 registerMemoryPressureListener((reason) => {
-  if (reason === 'memoryWarning') {
+  if (reason === 'memoryWarning' || reason === 'manual') {
     instrumentMetaCache.clear();
     return;
   }
@@ -725,14 +725,51 @@ export const normalizeInstrumentMetaPayload = (
     ? normalizeInstrumentExecutionModeValue(rawExecutionMode)
     : undefined;
 
-  // Construct the base DTO while preserving extra properties from `record`.
-  const meta: InstrumentMetaDTO = {
-    ...(typeof record.trade_mode === 'string' || typeof record.trade_mode === 'number' ? { tradeMode: record.trade_mode } : {}),
-    ...(typeof record.visible === 'boolean' ? { visible: record.visible } : {}),
-    ...(typeof record.enabled === 'boolean' ? { enabled: record.enabled } : {}),
-    ...(record as Partial<InstrumentMetaDTO>),
-    symbol,
-  };
+  // Construct the DTO explicitly with only known InstrumentMetaDTO fields and
+  // lightweight scalar compatibility aliases (avoid blindly spreading arbitrary
+  // huge raw backend catalog properties into the 600-entry Hermes cache).
+  const meta: InstrumentMetaDTO = { symbol };
+  const rawMeta = meta as unknown as Record<string, unknown>;
+
+  if (typeof record.Symbol === 'string') rawMeta.Symbol = record.Symbol;
+  if (typeof record.Digits === 'string' || typeof record.Digits === 'number') rawMeta.Digits = record.Digits;
+  if (typeof record.tick_size === 'string' || typeof record.tick_size === 'number') rawMeta.tick_size = record.tick_size;
+  if (typeof record.tick_value === 'string' || typeof record.tick_value === 'number') rawMeta.tick_value = record.tick_value;
+  if (typeof record.contract_size === 'string' || typeof record.contract_size === 'number') rawMeta.contract_size = record.contract_size;
+  if (typeof record.point_size === 'string' || typeof record.point_size === 'number') rawMeta.point_size = record.point_size;
+  if (typeof record.lotDivisor === 'string' || typeof record.lotDivisor === 'number') rawMeta.lotDivisor = record.lotDivisor;
+  if (typeof record.lot_divisor === 'string' || typeof record.lot_divisor === 'number') rawMeta.lot_divisor = record.lot_divisor;
+  if (typeof record.spreadPoints === 'string' || typeof record.spreadPoints === 'number') rawMeta.spreadPoints = record.spreadPoints;
+  if (typeof record.spread_points === 'string' || typeof record.spread_points === 'number') rawMeta.spread_points = record.spread_points;
+  if (typeof record.fixedSpreadPoints === 'string' || typeof record.fixedSpreadPoints === 'number') rawMeta.fixedSpreadPoints = record.fixedSpreadPoints;
+  if (typeof record.fixed_spread_points === 'string' || typeof record.fixed_spread_points === 'number') rawMeta.fixed_spread_points = record.fixed_spread_points;
+  if (typeof record.commissionPerLot === 'string' || typeof record.commissionPerLot === 'number') rawMeta.commissionPerLot = record.commissionPerLot;
+  if (typeof record.commission_per_lot === 'string' || typeof record.commission_per_lot === 'number') rawMeta.commission_per_lot = record.commission_per_lot;
+  if (typeof record.bid === 'number' || typeof record.bid === 'string') rawMeta.bid = record.bid;
+  if (typeof record.ask === 'number' || typeof record.ask === 'string') rawMeta.ask = record.ask;
+
+  const rawTradeMode = record.tradeMode ?? record.trade_mode;
+  if (typeof rawTradeMode === 'string' || typeof rawTradeMode === 'number') {
+    meta.tradeMode = rawTradeMode;
+  }
+  if (typeof record.visible === 'boolean') {
+    meta.visible = record.visible;
+  }
+  if (typeof record.enabled === 'boolean') {
+    meta.enabled = record.enabled;
+  }
+  if (typeof record.name === 'string') {
+    meta.name = record.name;
+  }
+  if (typeof record.category === 'string') {
+    meta.category = record.category;
+  }
+  if (typeof record.sector === 'string') {
+    meta.sector = record.sector;
+  }
+  if (Array.isArray(record.sessions)) {
+    meta.sessions = record.sessions as Array<[string, string]>;
+  }
 
   // Assign normalized numeric and string properties only when defined.
   if (point !== undefined) {
@@ -841,6 +878,11 @@ export const normalizeInstrumentMetaPayload = (
   return meta;
 };
 
+/** Returns read-only diagnostics about the instrument metadata cache size. */
+export const getInstrumentMetaCacheStats = (): { entryCount: number } => {
+  return { entryCount: instrumentMetaCache.size };
+};
+
 // Recursively traverse arrays and nested list keys (`instruments`, `data`, etc.) to collect raw instrument rows.
 const collectInstrumentItems = (value: unknown, items: unknown[], visited: Set<unknown>): void => {
   // Guard against null/primitives and cyclic object references.
@@ -878,15 +920,11 @@ const collectInstrumentItems = (value: unknown, items: unknown[], visited: Set<u
   }
 };
 
-/**
- * Primes the in-memory `instrumentMetaCache` for `scope` from a raw `/instruments` catalog payload.
- * Uses a `WeakMap` keyed by `payload` so multiple consumers of the same response object
- * normalize the catalog only once and share identical `InstrumentMetaDTO` references.
- */
-export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, scope?: string): void => {
-  if (!payload || typeof payload !== 'object') return;
+const getNormalizedCatalogItems = (payload: unknown): readonly InstrumentMetaDTO[] => {
+  if (!payload || typeof payload !== 'object') {
+    return [];
+  }
 
-  // Reuse already-normalized DTOs if this exact response object was already processed.
   let normalized = normalizedCatalogs.get(payload);
   if (!normalized) {
     const items: unknown[] = [];
@@ -894,6 +932,17 @@ export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, sco
     normalized = items.map((item) => normalizeInstrumentMetaPayload(item)).filter((meta) => Boolean(meta.symbol));
     normalizedCatalogs.set(payload, normalized);
   }
+
+  return normalized;
+};
+
+/**
+ * Primes the in-memory `instrumentMetaCache` for `scope` from a raw `/instruments` catalog payload.
+ * Uses a `WeakMap` keyed by `payload` so multiple consumers of the same response object
+ * normalize the catalog only once and share identical `InstrumentMetaDTO` references.
+ */
+export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, scope?: string): void => {
+  const normalized = getNormalizedCatalogItems(payload);
 
   // Populate the session-scoped lookup map with each normalized instrument.
   for (const meta of normalized) {
@@ -903,6 +952,8 @@ export const primeInstrumentMetaCacheFromCatalogPayload = (payload: unknown, sco
 
 /**
  * Searches a raw `/instruments` catalog payload for a specific `symbol` without requiring prior cache priming.
+ * Reuses the `normalizedCatalogs` WeakMap so repeated lookups on the same payload avoid re-walking and
+ * re-normalizing every catalog row from scratch.
  * Prefers an exact case-sensitive match on the quote symbol key and falls back to case-insensitive matching.
  * Never strips or invents broker suffixes (e.g., `BTCUSD` will not match `BTCUSDm`).
  */
@@ -916,16 +967,11 @@ export const findInstrumentMetaInCatalogPayload = (
     return undefined;
   }
 
-  const items: unknown[] = [];
-  collectInstrumentItems(payload, items, new Set());
+  const normalized = getNormalizedCatalogItems(payload);
   let normalizedMatch: InstrumentMetaDTO | undefined;
 
-  for (const item of items) {
-    const meta = normalizeInstrumentMetaPayload(item);
-    if (!meta.symbol) {
-      continue;
-    }
-
+  for (let i = 0; i < normalized.length; i += 1) {
+    const meta = normalized[i];
     const exactKey = normalizeQuoteSymbolKey(meta.symbol);
     const normalizedKey = normalizeSymbol(meta.symbol);
 

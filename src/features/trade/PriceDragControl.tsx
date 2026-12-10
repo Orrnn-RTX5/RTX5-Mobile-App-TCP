@@ -28,7 +28,8 @@ export function PriceDragControl(props: Props) {
   const drag = useRef<{ value: number; step: number; decimals: number; min?: number; max?: number; last: number } | null>(null);
   const enabled = () => latest.current.enabled !== false && Number.isFinite(latest.current.step) && latest.current.step > 0;
 
-  // Create one stable PanResponder that activates only on clearly vertical drags (>6px vertically).
+  // Create one stable non-capture PanResponder that yields cleanly to parent vertical ScrollViews
+  // while still supporting intentional vertical price drags in exact broker ticks.
   const responder = useMemo(() => {
     // Emits a tick-aligned price update whenever vertical drag crosses into a new tick.
     const move = (dy: number) => {
@@ -40,7 +41,9 @@ export function PriceDragControl(props: Props) {
 
     return PanResponder.create({
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponderCapture: (_event, gesture) => enabled() && Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onStartShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponderCapture: () => false,
+      onMoveShouldSetPanResponder: (_event, gesture) => enabled() && Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
       onPanResponderGrant: () => {
         latest.current.onDragStart?.();
         const current = latest.current;
@@ -50,7 +53,7 @@ export function PriceDragControl(props: Props) {
       onPanResponderMove: (_event, gesture) => move(gesture.dy),
       onPanResponderRelease: (_event, gesture) => { move(gesture.dy); drag.current = null; },
       onPanResponderTerminate: () => { drag.current = null; },
-      onPanResponderTerminationRequest: () => false,
+      onPanResponderTerminationRequest: () => true,
     });
   }, []);
 

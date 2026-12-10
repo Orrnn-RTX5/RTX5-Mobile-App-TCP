@@ -146,6 +146,75 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
         // Look up any existing quote entry for this symbol.
         const existing = state.quotes[normalizedSymbol];
 
+        const now = Date.now();
+        const existingAny = existing as Record<string, unknown> | undefined;
+        const dataAny = data as Record<string, unknown>;
+        const changePctChanged =
+          'changePct' in data && data.changePct !== existing?.changePct;
+        const effectiveNow =
+          typeof data.lastReceivedAt === 'number' && Number.isFinite(data.lastReceivedAt)
+            ? data.lastReceivedAt
+            : now;
+
+        // Early return: if existing healthy quote has identical bid/ask, OHLC, volume,
+        // metadata, no status changes, and a fresh receipt timestamp (<1s), skip object
+        // allocations to cut Hermes GC churn during high-frequency duplicate WS ticks.
+        if (
+          existing &&
+          !changePctChanged &&
+          data.transport !== 'rest_snapshot' &&
+          !existing.stale &&
+          !existing.degraded &&
+          existing.tradable !== false &&
+          data.bid === existing.bid &&
+          data.ask === existing.ask &&
+          (data.transport === undefined || data.transport === existing.transport) &&
+          (data.degradationReason === undefined || data.degradationReason === existing.degradationReason) &&
+          (data.digits === undefined || data.digits === existing.digits) &&
+          (data.point === undefined || data.point === existing.point) &&
+          (data.tickSize === undefined || data.tickSize === existing.tickSize) &&
+          (data.volume === undefined || data.volume === existing.volume) &&
+          (data.tickVolume === undefined || data.tickVolume === existing.tickVolume) &&
+          (data.realVolume === undefined || data.realVolume === existing.realVolume) &&
+          (data.volumeSource === undefined || data.volumeSource === existing.volumeSource) &&
+          (data.sequence === undefined || data.sequence === existing.sequence) &&
+          (data.tickId === undefined || data.tickId === existing.tickId) &&
+          (data.source === undefined || data.source === existing.source) &&
+          (data.authority === undefined || data.authority === existing.authority) &&
+          (data.high === undefined || data.high === existing.high) &&
+          (data.low === undefined || data.low === existing.low) &&
+          (data.open === undefined || data.open === existing.open) &&
+          (data.close === undefined || data.close === existing.close) &&
+          (dataAny.bidHigh === undefined || dataAny.bidHigh === existingAny?.bidHigh) &&
+          (dataAny.bidLow === undefined || dataAny.bidLow === existingAny?.bidLow) &&
+          (dataAny.dailyOpen === undefined || dataAny.dailyOpen === existingAny?.dailyOpen) &&
+          (dataAny.previousClose === undefined || dataAny.previousClose === existingAny?.previousClose) &&
+          (dataAny.askHigh === undefined || dataAny.askHigh === existingAny?.askHigh) &&
+          (dataAny.askLow === undefined || dataAny.askLow === existingAny?.askLow) &&
+          (dataAny.high24h === undefined || dataAny.high24h === existingAny?.high24h) &&
+          (dataAny.low24h === undefined || dataAny.low24h === existingAny?.low24h) &&
+          (dataAny.dailyChange === undefined || dataAny.dailyChange === existingAny?.dailyChange) &&
+          (dataAny.bidVolume === undefined || dataAny.bidVolume === existingAny?.bidVolume) &&
+          (dataAny.askVolume === undefined || dataAny.askVolume === existingAny?.askVolume) &&
+          (dataAny.last === undefined || dataAny.last === existingAny?.last) &&
+          typeof existing.lastReceivedAt === 'number' &&
+          now >= existing.lastReceivedAt &&
+          effectiveNow >= existing.lastReceivedAt &&
+          effectiveNow - existing.lastReceivedAt < 1_000
+        ) {
+          const hasMeaningfulUpdate =
+            data.stale !== undefined ||
+            data.tradable !== undefined ||
+            data.degraded !== undefined ||
+            data.marketState !== undefined ||
+            data.ageMs !== undefined ||
+            data.ageSec !== undefined;
+
+          if (!hasMeaningfulUpdate) {
+            return state;
+          }
+        }
+
         // Normalize the upstream broker/feed tick timestamp into epoch milliseconds.
         const feedTickAt = normalizeTimestampToMs(
           data.feedTickAt ?? data.lastTickAt ?? (data as Record<string, unknown>).timestamp ?? (data as Record<string, unknown>).time ?? (data as Record<string, unknown>).t,
@@ -185,12 +254,14 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           const newQuote = {
             ...data,
             symbol: normalizedSymbol,
-            ...(digits === undefined ? {} : { digits }),
             feedTickAt: feedTickAt ?? undefined,
             lastTickAt,
             lastReceivedAt,
             lastPriceChangedAt,
           } as QuoteItem;
+          if (digits !== undefined) {
+            newQuote.digits = digits;
+          }
 
           // Do not seed live quote volume from static specs; volume is meaningful
           // only when the backend sends it for this quote stream.
@@ -254,19 +325,6 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           ...existing,
           ...data,
           symbol: normalizedSymbol,
-          ...(isLivePricedTick
-            ? {
-              transport: data.transport ?? (existing.transport === 'rest_snapshot' ? undefined : existing.transport),
-              stale: data.stale,
-              tradable: data.tradable,
-              degraded: data.degraded,
-              degradationReason: data.degradationReason,
-              marketState: data.marketState,
-              ageMs: data.ageMs,
-              ageSec: data.ageSec,
-            }
-            : {}),
-          ...(digits === undefined ? {} : { digits }),
           feedTickAt: feedTickAt ?? undefined,
           lastTickAt,
           lastReceivedAt,
@@ -277,6 +335,20 @@ export const useTradingState = create<TradingState>((set, _get, api) => (
           prevBid: prevBidState,
           prevAsk: prevAskState,
         } as QuoteItem;
+
+        if (isLivePricedTick) {
+          updatedQuote.transport = data.transport ?? (existing.transport === 'rest_snapshot' ? undefined : existing.transport);
+          updatedQuote.stale = data.stale;
+          updatedQuote.tradable = data.tradable;
+          updatedQuote.degraded = data.degraded;
+          updatedQuote.degradationReason = data.degradationReason;
+          updatedQuote.marketState = data.marketState;
+          updatedQuote.ageMs = data.ageMs;
+          updatedQuote.ageSec = data.ageSec;
+        }
+        if (digits !== undefined) {
+          updatedQuote.digits = digits;
+        }
 
         // Keep an old backend volume if the next tick omits it, but remove any
         // value that came from static/default data.
@@ -390,8 +462,8 @@ export const markQuoteMarketDataUnavailable = (symbol?: string): void => {
 // and cap the live quote dictionary so 198-symbol broker feeds do not bloat RAM on 2 GB devices
 // (disk + REST + live WS repopulate seamlessly as symbols are revisited).
 registerMemoryPressureListener((reason) => {
-  const maxKeepCandles = reason === 'memoryWarning' ? 1 : 2;
-  const maxKeepQuotes = reason === 'memoryWarning' ? 60 : 80;
+  const maxKeepCandles = reason === 'memoryWarning' || reason === 'manual' ? 1 : 2;
+  const maxKeepQuotes = reason === 'memoryWarning' || reason === 'manual' ? 60 : 80;
   useTradingState.setState((state) => {
     const candleEntries = Object.entries(state.candles);
     const quoteEntries = Object.entries(state.quotes);
@@ -416,3 +488,27 @@ registerMemoryPressureListener((reason) => {
     return nextPatch;
   });
 });
+
+/** Returns read-only diagnostics about trading state memory usage. */
+export const getTradingStateMemoryStats = (): {
+  quoteCount: number;
+  candleEntryCount: number;
+  candleSeriesCount: number;
+  totalCandleBars: number;
+} => {
+  const state = useTradingState.getState();
+  const candleSeries = Object.values(state.candles);
+  let totalCandleBars = 0;
+  for (let i = 0; i < candleSeries.length; i += 1) {
+    const arr = candleSeries[i];
+    if (Array.isArray(arr)) {
+      totalCandleBars += arr.length;
+    }
+  }
+  return {
+    quoteCount: Object.keys(state.quotes).length,
+    candleEntryCount: candleSeries.length,
+    candleSeriesCount: candleSeries.length,
+    totalCandleBars,
+  };
+};

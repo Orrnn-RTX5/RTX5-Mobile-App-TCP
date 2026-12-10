@@ -23,21 +23,18 @@ const settingsStyles = readFileSync(
   'utf8',
 );
 
-test('theme rows use the animated slide toggle instead of the platform Switch', () => {
+test('theme rows use the native platform Switch with visible dark off-track', () => {
+  assert.doesNotMatch(settings, /AnimatedSlideToggle/);
+  assert.match(settings, /import \{[\s\S]*\bSwitch\b[\s\S]*\} from 'react-native';/);
+
   assert.match(
     settings,
-    /import \{ AnimatedSlideToggle \} from '\.\.\/\.\.\/\.\.\/ui\/components\/AnimatedSlideToggle';/,
+    /<Switch[\s\S]*testID="settings-search-theme-toggle"[\s\S]*value=\{themeMode === 'light'\}[\s\S]*onValueChange=\{\(nextLight\) => applyThemeMode\(nextLight \? 'light' : 'dark'\)\}/,
   );
-
-  assert.equal(
-    settings.match(/<AnimatedSlideToggle/g)?.length,
-    2,
-    'both Theme rows (search result and Preferences) must use the animated toggle',
+  assert.match(
+    settings,
+    /<Switch[\s\S]*testID="settings-theme-toggle"[\s\S]*value=\{themeMode === 'light'\}[\s\S]*onValueChange=\{\(nextLight\) => applyThemeMode\(nextLight \? 'light' : 'dark'\)\}/,
   );
-
-  // The platform Switch survives only for the One-Click preference, whose
-  // wiring the one-click confirmation contract pins.
-  assert.equal(settings.match(/<Switch/g)?.length, 1);
   assert.match(settings, /onValueChange=\{handleOneClickPreferenceChange\}/);
 
   // The dark off-track used to equal the card background, which made the
@@ -48,10 +45,13 @@ test('theme rows use the animated slide toggle instead of the platform Switch', 
   );
 });
 
-test('theme rows activate immediately on press-in and pause background live feeds', () => {
-  assert.match(settings, /activateOnPressIn=\{isThemeItem\}/);
-  assert.match(settings, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}[\s\S]*activateOnPressIn/);
-  assert.match(settings, /onPress=\{toggleThemeMode\}/);
+test('scrollable theme rows activate on press release without touch-down firing and pause background live feeds', () => {
+  assert.doesNotMatch(settings, /activateOnPressIn|activateOnTouchStart/);
+  assert.match(settings, /title=\{t\('Theme'\)\}[\s\S]*onPress=\{toggleThemeMode\}/);
+  assert.match(
+    settings,
+    /onPress=\{isThemeItem \? toggleThemeMode : routePath \|\| item\.action \? \(\) => handleSearchResultPress\(item\) : undefined\}/,
+  );
   assert.match(settings, /pauseLiveWorkForThemeToggle\(\)/);
 });
 

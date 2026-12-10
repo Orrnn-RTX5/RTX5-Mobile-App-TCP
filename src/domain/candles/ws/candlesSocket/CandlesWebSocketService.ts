@@ -346,9 +346,14 @@ export class CandlesWebSocketService {
           return;
         }
 
-        // The app came back to the screen: continue.
+        // The app came back to the screen: when an authenticated broker session is
+        // active, `app/_layout.tsx`'s `foregroundSessionRecovery` validates the
+        // access token first and calls `resume()`, so avoid racing an un-refreshed
+        // reconnect at t=0ms here.
         if (nextState === 'active') {
-          this.resume();
+          if (!captureActiveBrokerSession()) {
+            this.resume();
+          }
 
         // The app went to the background (or non-active on Android): pause.
         } else if (nextState === 'background' || nextState === 'inactive') {
@@ -937,10 +942,13 @@ export class CandlesWebSocketService {
     // and tell the server to stop sending it.
     this.sendUnsubscription(normalizedSymbol, normalizedTimeframe);
 
-    // That was the last stream and a socket exists: close the socket to save
-    // battery and data.
-    if (this.subscriptions.size === 0 && this.ws) {
-      this.tearDownSocketSafe();
+    // That was the last stream: release pinned candle cache and close any open
+    // socket to save battery and memory.
+    if (this.subscriptions.size === 0) {
+      this.candleCache = [];
+      if (this.ws) {
+        this.tearDownSocketSafe();
+      }
     }
   }
 

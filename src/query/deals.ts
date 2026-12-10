@@ -101,12 +101,41 @@ type PollingQueryOptions = {
 // Options accepted by `useChartDealsQuery` (deliberately omits `from`, `to`, and `login`).
 type ChartDealsQueryOptions = Omit<PollingQueryOptions, 'from' | 'to' | 'login'>;
 
+const LOW_BANDWIDTH_DEALS_POLL_MS = 60_000;
+
+type DealsNetworkQualityModule = {
+  isOfflineNetwork?: () => boolean;
+  isLowBandwidthNetwork?: () => boolean;
+};
+
+let cachedDealsNetworkQuality: DealsNetworkQualityModule | null = null;
+const readDealsNetworkQuality = (): DealsNetworkQualityModule | null => {
+  if (cachedDealsNetworkQuality) return cachedDealsNetworkQuality;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedDealsNetworkQuality = require('../utils/networkQuality') as DealsNetworkQualityModule;
+    return cachedDealsNetworkQuality;
+  } catch {
+    return null;
+  }
+};
+
 // Computes the effective polling interval when `enabled` is true, or `false` when disabled.
+// Dynamically backs off to 60s on low-bandwidth links (and pauses while offline) when no explicit override is set.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
   override?: number | false,
-) => (enabled ? (override ?? fallbackMs) : false);
+): number | false | (() => number | false) => {
+  if (!enabled) return false;
+  if (override !== undefined) return override;
+  return () => {
+    const nq = readDealsNetworkQuality();
+    if (nq?.isOfflineNetwork?.()) return false;
+    if (nq?.isLowBandwidthNetwork?.()) return Math.max(fallbackMs, LOW_BANDWIDTH_DEALS_POLL_MS);
+    return fallbackMs;
+  };
+};
 
 // Calls the fallback `/deals/{login}` endpoint and retries without `from`/`to` if the server rejects range params.
 const getLoginDealsWithRangeFallback = async (
@@ -306,10 +335,10 @@ export function useAccountDealsQuery(options: PollingQueryOptions = {}) {
     placeholderData: resolvePlaceholderData,
     enabled,
     structuralSharing: false,
-    refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
+    refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
-    staleTime: options.staleTime ?? 15_000,
+    staleTime: options.staleTime ?? 30_000,
     subscribed: options.subscribed,
   });
 
@@ -405,7 +434,7 @@ export function useDealsQuery(
     ),
     enabled,
     structuralSharing: false,
-    refetchInterval: resolvePollingRefetchInterval(enabled, 5000, options.refetchInterval),
+    refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
     staleTime: options.staleTime,

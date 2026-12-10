@@ -16,8 +16,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
+import { useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, View, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
@@ -25,6 +26,7 @@ import { useUIState } from '../../state/uiState';
 import { Screen } from '../../ui/components/Screen';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { FastPressable } from '../../ui/components/FastPressable';
+import { IosSettingsStackBackButton } from '../../ui/components/IosSettingsStackBackButton';
 import { AppLogo } from '../../ui/components/AppLogo';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
 import { makeUserGuideStyles, type UserGuideStyles } from './UserGuideScreen.styles';
@@ -47,6 +49,9 @@ const USER_GUIDE_BODY_PREWARM_DELAY_MS = 0;
  */
 export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
   const insets = useSafeAreaInsets();
+  const routeParams = useLocalSearchParams<{ from?: string }>();
+  const showIosStackBack = (Platform.OS === 'ios' || Platform.OS === 'android')
+    && (routeParams.from === 'settings' || routeParams.from === 'about');
   const isDark = useIsDarkTheme();
   const bodyThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 880);
   const bodyIsDark = isScreenFocused ? isDark : bodyThemeMode === 'dark';
@@ -55,25 +60,35 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
 
   // Separate header styles (always live-themed) from body styles (deferred while hidden for fast theme switches).
   const styles = useMemo(() => makeUserGuideStyles(isDark), [isDark]);
-  const bodyStyles = useMemo(() => makeUserGuideStyles(bodyIsDark), [bodyIsDark]);
+  const bodyStyles = useMemo(() => (bodyIsDark === isDark ? styles : makeUserGuideStyles(bodyIsDark)), [bodyIsDark, isDark, styles]);
   const summary = useMemo(() => buildGuideSummary(), []);
   const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
+  const [allSectionsReady, setAllSectionsReady] = useState(Platform.OS !== 'android');
+  useEffect(() => {
+    if (allSectionsReady) return undefined;
+    const frameId = requestAnimationFrame(() => setAllSectionsReady(true));
+    return () => cancelAnimationFrame(frameId);
+  }, [allSectionsReady]);
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, USER_GUIDE_BODY_PREWARM_DELAY_MS,
   );
 
-  // Only populate chapter cards while focused, narrowed to the selected topic chip (or all 8 chapters).
+  // On iOS and Android, UserGuideScreen runs as a pushed native Stack route (unmounted on pop),
+  // so keep sections populated while sliding out instead of blanking mid-transition.
+  const keepSectionsPopulated = isScreenFocused || Platform.OS === 'ios' || Platform.OS === 'android';
+
+  // Only populate chapter cards while focused (or popping on iOS), narrowed to the selected topic chip (or all 8 chapters).
   const visibleSections = useMemo(() => {
-    if (!isScreenFocused) {
+    if (!keepSectionsPopulated) {
       return [];
     }
 
     if (selectedSectionId === 'all') {
-      return GUIDE_MANUAL_SECTIONS;
+      return allSectionsReady ? GUIDE_MANUAL_SECTIONS : GUIDE_MANUAL_SECTIONS.slice(0, 2);
     }
 
     return GUIDE_MANUAL_SECTIONS.filter((section) => section.id === selectedSectionId);
-  }, [isScreenFocused, selectedSectionId]);
+  }, [allSectionsReady, keepSectionsPopulated, selectedSectionId]);
 
   const menuIconColor = isDark ? '#F8FAFC' : '#050505';
   const sectionIconColor = isDark ? '#60A5FA' : '#0A6EEB';
@@ -95,7 +110,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
         style={bodyStyles.scroll}
         contentContainerStyle={[
           bodyStyles.scrollContent,
-          Platform.OS === 'ios' && { paddingBottom: Math.max(24, insets.bottom + 24) },
+          { paddingBottom: Math.max(24, insets.bottom + 24) },
         ]}
         showsVerticalScrollIndicator={false}
       >
@@ -173,7 +188,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
               </Text>
             </FastPressable>
 
-            {(isScreenFocused ? GUIDE_MANUAL_SECTIONS : []).map((section) => {
+            {(keepSectionsPopulated ? GUIDE_MANUAL_SECTIONS : []).map((section) => {
               const active = selectedSectionId === section.id;
 
               return (
@@ -229,7 +244,7 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
       bodySectionIconColor,
       bodyStyles,
       insets.bottom,
-      isScreenFocused,
+      keepSectionsPopulated,
       selectedSectionId,
       summary.bulletCount,
       summary.localStateLabel,
@@ -244,17 +259,25 @@ export const UserGuideScreenInner = memo(function UserGuideScreenInner({ isScree
       {/* Sticky header bar with sidebar drawer trigger, screen title, and MANUAL badge */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerLeft}>
-          <FastPressable
-            onPress={handleOpenMenu}
-            activateOnTouchStart={Platform.OS !== 'ios'}
-            latencyLabel="userGuide.menu"
-            hitSlop={12}
-            style={styles.menuButton}
-            accessibilityRole="button"
-            accessibilityLabel="Open menu"
-          >
-            <AppMenuIcon color={menuIconColor} />
-          </FastPressable>
+          {showIosStackBack ? (
+            <IosSettingsStackBackButton
+              color={menuIconColor}
+              latencyLabel="userGuide.back"
+              style={styles.menuButton}
+            />
+          ) : (
+            <FastPressable
+              onPress={handleOpenMenu}
+              activateOnTouchStart={Platform.OS !== 'ios'}
+              latencyLabel="userGuide.menu"
+              hitSlop={12}
+              style={styles.menuButton}
+              accessibilityRole="button"
+              accessibilityLabel="Open menu"
+            >
+              <AppMenuIcon color={menuIconColor} />
+            </FastPressable>
+          )}
           <Text style={styles.headerTitle} numberOfLines={1}>{t('User Guide')}</Text>
         </View>
         <View style={styles.headerBadge}>

@@ -28,8 +28,11 @@ import {
 // Import the shared deferred route module cache preloader.
 import { preloadDeferredRouteModule } from '../ui/components/DeferredRouteMount';
 
+import { Platform } from 'react-native';
+
 // Import the idle scheduler so module preloading never competes with animations or user touches.
 import { scheduleIdleWork } from './startupScheduler';
+import { shouldConserveDeviceMemory } from './devicePerformanceTier';
 
 // Delay before warming the first Sidebar destination module (0ms -> next idle slot).
 const SIDEBAR_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS = 0;
@@ -61,7 +64,9 @@ let sidebarRouteModuleWarmupStarted = false;
 
 // Starts idle-sliced preloading of all Sidebar destination modules and returns a cancel function.
 export function warmSidebarRouteModules() {
-  if (sidebarRouteModuleWarmupStarted) {
+  // On Android (or memory-conservation devices), skip speculative idle route-module warmups
+  // so Metro `inlineRequires` loads unvisited Sidebar screens on demand instead of pinning heap.
+  if (Platform.OS === 'android' || sidebarRouteModuleWarmupStarted || shouldConserveDeviceMemory()) {
     return () => {};
   }
 

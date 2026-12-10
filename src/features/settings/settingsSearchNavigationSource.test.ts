@@ -31,12 +31,12 @@ test('settings search results reuse the same routes as settings rows', () => {
   assert.match(source, /item\.action === 'charts'[\s\S]*handleOpenCharts\(\)/);
   assert.match(source, /openReadySettingsRoute\(item\.routePath\)/);
   assert.match(source, /const isThemeItem = item\.title === 'Theme'/);
-  assert.match(source, /rightElement=\{[\s\S]*isThemeItem \? \([\s\S]*<AnimatedSlideToggle[\s\S]*value=\{themeMode === 'light'\}/);
+  assert.match(source, /rightElement=\{[\s\S]*isThemeItem \? \([\s\S]*<Switch[\s\S]*testID="settings-search-theme-toggle"[\s\S]*value=\{themeMode === 'light'\}/);
   assert.match(source, /const routePath = item\.routePath/);
   assert.match(source, /onPress=\{isThemeItem \? toggleThemeMode : routePath \|\| item\.action \? \(\) => handleSearchResultPress\(item\) : undefined\}/);
   assert.match(source, /onPressIn=\{routePath \? \(\) => prepareReadySettingsRoute\(routePath\) : undefined\}/);
   assert.doesNotMatch(source, /onTouchStart=\{routePath \? \(\) => showRouteLaunchPreview\(routePath\) : undefined\}/);
-  assert.doesNotMatch(source, /activateOnPressIn=\{isThemeItem \|\| Boolean\(routePath\)\}/);
+  assert.doesNotMatch(source, /activateOnPressIn|activateOnTouchStart/);
   assert.match(source, /title=\{t\('Support'\)\}[\s\S]*sub=\{supportEmail\}[\s\S]*onPress=\{handleEmailSupport\}/);
   assert.match(source, /title=\{t\('Help'\)\}[\s\S]*sub=\{t\('FAQ'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/help'\)\}/);
   assert.match(source, /title=\{t\('Economic Calender'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/economic-calendar'\)\}/);

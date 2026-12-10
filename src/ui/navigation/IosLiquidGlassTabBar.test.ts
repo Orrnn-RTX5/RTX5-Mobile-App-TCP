@@ -371,8 +371,9 @@ test('native iOS 26 Liquid Glass tab bar fixes all 8 Swift-verified defects and 
     /previous\.descriptor\.options\.sceneStyle === next\.descriptor\.options\.sceneStyle/,
   );
 
-  // Quotes sheet blur-target contract, Chart iOS bottom dock reserve, and 120Hz UI-thread blue scrub highlight remain intact.
-  assert.match(layoutSource, /import \{ BlurTargetView \} from 'expo-blur'/);
+  // Tabs layout omits Android BlurTargetView wrapper (no-FBO frosted surface on Android), while
+  // Chart iOS bottom dock reserve and 120Hz UI-thread blue scrub highlight remain intact.
+  assert.doesNotMatch(layoutSource, /BlurTargetView/);
   assert.match(layoutSource, /Platform\.OS === 'ios' && !shouldHideMenu[\s\S]*paddingBottom: tabBarHeight/);
   assert.match(layoutSource, /const IosLiquidGlassFastTabLayers = memo/);
   assert.match(layoutSource, /highlightedIndexShared\.value === slotIndex \? 1 : 0/);
@@ -386,24 +387,23 @@ test('native iOS 26 Liquid Glass tab bar fixes all 8 Swift-verified defects and 
   assert.match(iosBarSource, /borderWidth:\s*0\.75,\s*borderColor:\s*glass\.lensEdgeBorder/);
 });
 
-test('iOS 26 built-in NativeTabs Liquid Glass runtime activates safely on iOS 26+ binaries and stays strictly off on Android/Web/legacy iOS', () => {
+test('iOS built-in NativeTabs runtime activates safely on iOS 16.4–26+ binaries (classic UIKit on iOS 16–18, Liquid Glass on iOS 26+) and stays strictly off on Android/Web/legacy binaries', () => {
   const fakeNativeTabs = (() => null) as any;
 
   // Android and Web NEVER load native iOS tabs.
   assert.equal(resolveIosNativeLiquidGlassTabsRuntime('android'), null);
   assert.equal(resolveIosNativeLiquidGlassTabsRuntime('web'), null);
 
-  // iOS < 26 (no native Liquid Glass) stays on FastTabs + IosLiquidGlassTabBar fallback.
-  assert.equal(
-    resolveIosNativeLiquidGlassTabsRuntime('ios', {
-      isIos26LiquidGlassAvailable: () => false,
-      hasNativeComponent: () => true,
-      loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
-    }),
-    null,
-  );
+  // iOS 16.4–18 binary with RNSTabsHostIOS + RNSTabsScreenIOS (no Liquid Glass) activates Apple's native UITabBarController with classic UIKit styling.
+  const resolvedClassic = resolveIosNativeLiquidGlassTabsRuntime('ios', {
+    isIos26LiquidGlassAvailable: () => false,
+    hasNativeComponent: (name) => name === 'RNSTabsHostIOS' || name === 'RNSTabsScreenIOS',
+    loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
+  });
+  assert.equal(resolvedClassic?.NativeTabs, fakeNativeTabs);
+  assert.equal(resolvedClassic?.isLiquidGlass, false);
 
-  // Older App Store iOS binary missing RNSTabsHostIOS / RNSTabsScreenIOS never crashes via OTA.
+  // Older App Store iOS binary missing RNSTabsHostIOS or RNSTabsScreenIOS never crashes via OTA.
   assert.equal(
     resolveIosNativeLiquidGlassTabsRuntime('ios', {
       isIos26LiquidGlassAvailable: () => true,
@@ -412,18 +412,30 @@ test('iOS 26 built-in NativeTabs Liquid Glass runtime activates safely on iOS 26
     }),
     null,
   );
+  assert.equal(
+    resolveIosNativeLiquidGlassTabsRuntime('ios', {
+      isIos26LiquidGlassAvailable: () => false,
+      hasNativeComponent: () => false,
+      loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
+    }),
+    null,
+  );
 
-  // iOS 26+ binary with Liquid Glass + RNSTabsHostIOS + RNSTabsScreenIOS activates Apple's real UITabBarController.
+  // iOS 26+ binary with Liquid Glass + RNSTabsHostIOS + RNSTabsScreenIOS activates Apple's real UITabBarController with native Liquid Glass.
   const resolved = resolveIosNativeLiquidGlassTabsRuntime('ios', {
     isIos26LiquidGlassAvailable: () => true,
     hasNativeComponent: (name) => name === 'RNSTabsHostIOS' || name === 'RNSTabsScreenIOS',
     loadNativeTabsModule: () => ({ NativeTabs: fakeNativeTabs }),
   });
   assert.equal(resolved?.NativeTabs, fakeNativeTabs);
+  assert.equal(resolved?.isLiquidGlass, true);
 
   const nativeTabsSource = readSource('src/ui/navigation/IosNativeLiquidGlassTabs.tsx');
+  assert.match(nativeTabsSource, /isLiquidGlass = true/);
   assert.match(nativeTabsSource, /colorScheme:\s*\(isDark \? 'dark' : 'light'\)/);
   assert.match(nativeTabsSource, /tintColor=\{activeColor\}/);
+  assert.match(nativeTabsSource, /blurEffect=\{classicIosBlurEffect\}/);
+  assert.match(nativeTabsSource, /disableTransparentOnScrollEdge=\{!isLiquidGlass \? true : undefined\}/);
   assert.match(nativeTabsSource, /hidden=\{hidden\}/);
   assert.match(nativeTabsSource, /minimizeBehavior="never"/);
   assert.match(nativeTabsSource, /disableAutomaticContentInsets/);
@@ -434,5 +446,5 @@ test('iOS 26 built-in NativeTabs Liquid Glass runtime activates safely on iOS 26
   assert.doesNotMatch(nativeTabsSource, /\biconColor=|\blabelStyle=/);
   assert.match(nativeTabsSource, /\[tradePnlColor\]/);
   assert.match(layoutSource, /loadIosNativeLiquidGlassTabsRuntime\(Platform\.OS\)/);
-  assert.match(layoutSource, /<IosNativeLiquidGlassTabs/);
+  assert.match(layoutSource, /<IosNativeLiquidGlassTabs[\s\S]*isLiquidGlass=\{iosNativeTabsRuntime\.isLiquidGlass\}/);
 });

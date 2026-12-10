@@ -74,6 +74,7 @@ import {
   clearFastTabChromePreview,
   fastTabVisualController,
   previewFastTabChrome,
+  registerFastTabSidebarChromeApplier,
   showFastTabVisual,
   type FastTabRouteName,
 } from './fastTabVisualController';
@@ -592,15 +593,27 @@ export const IosLiquidGlassTabBar = memo(function IosLiquidGlassTabBar({
   }, [animateToIndex, highlightedIndexShared, lensCenterX, slotWidth, state.index, tabCount]);
 
   useEffect(() => {
-    return fastTabVisualController.subscribe(() => {
-      if (isTouchingRef.current || isScrubbingRef.current) return;
-      const visualName = fastTabVisualController.getSnapshot().routeName;
-      if (!visualName) return;
+    const syncChromeRoute = (visualName: FastTabRouteName | null) => {
+      if (isTouchingRef.current || isScrubbingRef.current || !visualName) return;
       const idx = routesRef.current.findIndex((r) => r.name === visualName);
       if (idx >= 0 && idx !== activeIndexRef.current) {
         animateToIndex(idx, true);
       }
+    };
+
+    const unsubscribeSnapshot = fastTabVisualController.subscribe(() => {
+      syncChromeRoute(fastTabVisualController.getSnapshot().routeName);
     });
+    // Also listen to imperative sidebar-chrome flips (`notifySubscribers = false`) so
+    // tapping Trade/Settings from the Sidebar animates the iOS glass capsule on Frame 0.
+    const unregisterChrome = registerFastTabSidebarChromeApplier((routeName) => {
+      syncChromeRoute(routeName);
+    });
+
+    return () => {
+      unsubscribeSnapshot();
+      unregisterChrome();
+    };
   }, [animateToIndex]);
 
   const commitTabAtIndex = useCallback((index: number) => {

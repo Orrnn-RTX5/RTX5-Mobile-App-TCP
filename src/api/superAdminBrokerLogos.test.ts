@@ -215,7 +215,7 @@ test('getBrokerDirectory replaces dead local TCP bridge placeholder logos with r
     throw new Error(`Unexpected fetch URL: ${url}`);
   }) as typeof globalThis.fetch;
 
-  const directory = await getBrokerDirectory();
+  const directory = await getBrokerDirectory({ forceRefresh: true });
   assert.equal(directory.selectableServers.length, 1);
 
   const orrnn = directory.selectableServers[0];
@@ -310,7 +310,7 @@ test('Super Admin logo updates sync immediately on the next getBrokerDirectory r
     throw new Error(`Unexpected fetch URL: ${url}`);
   }) as typeof globalThis.fetch;
 
-  const first = await getBrokerDirectory();
+  const first = await getBrokerDirectory({ forceRefresh: true });
   const firstLogo = first.selectableServers[0].logo_url;
   assert.ok(firstLogo?.startsWith('data:image/png;base64,'));
 
@@ -318,7 +318,7 @@ test('Super Admin logo updates sync immediately on the next getBrokerDirectory r
   activeIco = buildPngIco(PNG_V2);
   activeEtag = 'W/"1002"';
 
-  const second = await getBrokerDirectory();
+  const second = await getBrokerDirectory({ forceRefresh: true });
   const secondLogo = second.selectableServers[0].logo_url;
   assert.ok(secondLogo?.startsWith('data:image/png;base64,'));
   assert.notEqual(secondLogo, firstLogo, 'next directory refresh must immediately return the updated Super Admin logo');

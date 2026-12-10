@@ -189,6 +189,15 @@ const parseStorage = (
   }
 };
 
+const isAndroidPersistedCacheRuntime: boolean = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return (require('react-native') as { Platform?: { OS?: string } })?.Platform?.OS === 'android';
+  } catch {
+    return false;
+  }
+})();
+
 let storageSnapshot: PersistedCandleCacheState | null = null;
 let storageReadPromise: Promise<PersistedCandleCacheState> | null = null;
 let storageWriteQueue: Promise<void> = Promise.resolve();
@@ -199,6 +208,7 @@ const pendingWrites = new Map<string, PendingPersistedCandleWrite>();
 const writeTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const lastWriteAt = new Map<string, number>();
 const lastScheduledSignature = new Map<string, string>();
+const lastRawInputSignature = new Map<string, string>();
 const hydrationPromises = new Map<string, Promise<Candle[]>>();
 
 // Cancels all pending write timers, clears in-memory snapshots/queues, and
@@ -213,6 +223,7 @@ const clearPersistedCandleCacheRuntime = (): void => {
   pendingWrites.clear();
   lastWriteAt.clear();
   lastScheduledSignature.clear();
+  lastRawInputSignature.clear();
   hydrationPromises.clear();
   storageSnapshot = null;
   storageReadPromise = null;
@@ -340,14 +351,26 @@ const flushPersistedEntry = (key: string, scheduledScope: CandleCacheScope) => {
         };
 
         await AsyncStorage.setItem(getPersistedCandleStorageKey(scope.cacheNamespace), JSON.stringify(nextState));
-        if (isCandleCacheScopeCurrent(scope)) storageSnapshot = nextState;
+        if (isCandleCacheScopeCurrent(scope)) {
+          // On Android, release the in-memory duplicate of up to 8x500=4,000 persisted
+          // candles once AsyncStorage completes and no new dirty writes are queued.
+          if (isAndroidPersistedCacheRuntime && pendingWrites.size === 0 && writeTimers.size === 0) {
+            storageSnapshot = null;
+            storageReadPromise = null;
+          } else {
+            storageSnapshot = nextState;
+          }
+        }
       });
 
       storageWriteQueue = operation.catch(() => undefined);
       return operation;
     }, (error, batch) => {
       for (const [entryKey, item] of batch) {
-        if (isCandleCacheScopeCurrent(item.scope)) lastScheduledSignature.delete(entryKey);
+        if (isCandleCacheScopeCurrent(item.scope)) {
+          lastScheduledSignature.delete(entryKey);
+          lastRawInputSignature.delete(entryKey);
+        }
       }
 
       console.error('[persistedCandleCache] Failed to write candle cache', error);
@@ -387,6 +410,18 @@ const buildSignature = (candles: Candle[]): string => {
 };
 
 /**
+ * Cheap pre-sanitization signature (length + first/last timestamp & close) so
+ * unchanged candle series skip expensive `sanitizeCandles` sorting and cloning.
+ */
+const buildRawInputSignature = (candles: Candle[]): string => {
+  const len = candles.length;
+  if (len === 0) return 'empty';
+  const first = candles[0];
+  const last = candles[len - 1];
+  return `${len}:${first.time}:${first.close}:${last.time}:${last.open}:${last.high}:${last.low}:${last.close}:${last.volume}`;
+};
+
+/**
  * Queues an array of historical candles to be saved to device storage.
  * - Rejects empty arrays or data lacking enough candles to bootstrap a chart.
  * - Deduplicates writes using a string signature of the latest candle.
@@ -408,6 +443,11 @@ export const persistCanonicalCandleCache = (
     return;
   }
 
+  const rawSignature = buildRawInputSignature(candles);
+  if (lastRawInputSignature.get(normalized.key) === rawSignature) {
+    return;
+  }
+
   const safeCandles = sanitizeCandles(candles, normalized.timeframe);
   if (!isTrustworthyCandleBootstrapSeed(safeCandles, normalized.timeframe)) {
     return;
@@ -415,9 +455,11 @@ export const persistCanonicalCandleCache = (
 
   const signature = buildSignature(safeCandles);
   if (lastScheduledSignature.get(normalized.key) === signature) {
+    lastRawInputSignature.set(normalized.key, rawSignature);
     return;
   }
 
+  lastRawInputSignature.set(normalized.key, rawSignature);
   lastScheduledSignature.set(normalized.key, signature);
   pendingWrites.set(normalized.key, {
     scope,

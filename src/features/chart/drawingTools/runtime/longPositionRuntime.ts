@@ -254,7 +254,7 @@ export const longPositionEnhancedDrawingToolRuntime: EnhancedDrawingToolRuntime 
       var stop = resolvePositionPlanStop(points[0].price, points[1].price, source._options.plan.stopPrice, direction);
       var riskReward = resolvePositionPlanRiskReward(points[0].price, points[1].price, stop, direction);
       var prefix = direction === 'short' ? 'Short' : 'Long';
-      return prefix + ' RR ' + (riskReward === null ? '—' : riskReward.toFixed(2));
+      return prefix + ' RR ' + (riskReward === null ? '\\u2014' : riskReward.toFixed(2));
     }
 
     function drawPositionBubble(ctx, x, y, text, backgroundColor, textColor, ratioX) {

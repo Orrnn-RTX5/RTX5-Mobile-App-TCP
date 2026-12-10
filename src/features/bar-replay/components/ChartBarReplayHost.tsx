@@ -108,6 +108,8 @@ export interface ChartBarReplayHostProps {
   /** Height of the inline bottom Buy/Sell bar when mounted below the chart (0 when at top or hidden). */
   bottomQuickTradeHeight?: number;
   showSyncAllCharts?: boolean;
+  /** Whether the hosting Chart screen is currently focused; losing focus pauses active playback. */
+  isScreenFocused?: boolean;
   onQueryTimeAtX: (x: number, commit?: boolean) => void;
   onCommitCutTime: (timeSec: number) => void;
 }
@@ -129,6 +131,7 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
   bottomInsetOffset,
   bottomQuickTradeHeight = 0,
   showSyncAllCharts = false,
+  isScreenFocused = true,
   onQueryTimeAtX,
   onCommitCutTime,
 }) => {
@@ -174,6 +177,16 @@ export const ChartBarReplayHost: React.FC<ChartBarReplayHostProps> = React.memo(
     });
     return () => sub.remove();
   }, [isOwnedByPanel, pause, saveCursorSnapshotNow]);
+
+  // 2b. Pause playback & persist cursor whenever the Chart tab loses focus (tab switch / stack push)
+  useEffect(() => {
+    if (!isOwnedByPanel || isScreenFocused) return;
+    const cur = useReplayStore.getState();
+    if (cur.status === 'playing' || cur.status === 'buffering') {
+      pause();
+      void saveCursorSnapshotNow();
+    }
+  }, [isOwnedByPanel, isScreenFocused, pause, saveCursorSnapshotNow]);
 
   // 3. NetInfo -> keep buffered replay alive offline; surface retryable warning if offline during buffering
   useEffect(() => {

@@ -2,16 +2,17 @@
 // FILE: src/ui/components/TradePositionRow/tradePositionRowIosGesture.test.ts
 //
 // What this file does in the UI (in simple words):
-// Source-contract regression test verifying that iOS swipe-to-reveal gestures
-// work reliably on `TradePositionRow` cards rendered inside `TradeScreen`'s
-// `FlatList`:
-//   1. Disables `react-native-gesture-handler`'s `Gesture.Pan()` on iOS so it
-//      does not lose touch competition against the native iOS `UIScrollView`.
-//   2. Uses a React Native `PanResponder` fallback (`iosSwipePanResponder`) that
-//      claims horizontal drags in the capture phase (`onMoveShouldSetPanResponderCapture`)
-//      when swiping left (`dx < 0`) or when the action drawer is already open,
-//      and refuses responder termination (`onPanResponderTerminationRequest: () => false`).
-//   3. Verifies that `TradeScreen`'s `FlatList` enables `canCancelContentTouches`
+// Source-contract regression test verifying that cross-platform swipe-to-reveal
+// gestures work reliably on `TradePositionRow` cards rendered inside `TradeScreen`'s
+// `FlatList` on both iOS and Android:
+//   1. Uses a unified UI-thread `react-native-gesture-handler` `Gesture.Pan()`
+//      worklet on both iOS and Android (no JS-thread `PanResponder` fallback and
+//      no `.enabled(Platform.OS !== 'ios')` bypass).
+//   2. Configures `activeOffsetX([-14, 14])` and `failOffsetY([-12, 12])` so
+//      horizontal swipes activate smoothly at 120Hz while vertical list scrolling
+//      yields natively to `FlatList` without locking `scrollEnabled`.
+//   3. Wraps the card in `<GestureDetector gesture={panGesture} touchAction="pan-y">`
+//      and keeps `TradeScreen`'s `FlatList` configured with `canCancelContentTouches`
 //      on iOS so vertical list scrolling still works when starting on a row.
 // =============================================================================
 
@@ -30,41 +31,44 @@ import test from 'node:test';
 // Helper that reads a project source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-// Verify that `TradePositionRow.tsx` and `TradeScreen.tsx` preserve the iOS swipe gesture contract.
-test('trade row keeps an iOS responder fallback for swipe actions inside FlatList', () => {
+// Verify that `TradePositionRow.tsx` and `TradeScreen.tsx` preserve the unified UI-thread swipe gesture contract.
+test('trade row uses unified UI-thread RNGH Gesture.Pan across iOS and Android inside FlatList', () => {
   // Read `TradePositionRow.tsx` source code.
   const rowSource = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
 
   // Read `TradeScreen.tsx` source code.
   const tradeSource = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
 
-  // 1. `PanResponder` must be imported from `react-native`.
-  assert.match(rowSource, /import \{[^}]*PanResponder[^}]*\} from 'react-native'/);
+  // 1. Imports `GestureDetector` and `Gesture` from `react-native-gesture-handler`, with no JS-thread `PanResponder`.
+  assert.match(rowSource, /import \{[^}]*GestureDetector[^}]*Gesture[^}]*\} from 'react-native-gesture-handler'/);
+  assert.doesNotMatch(rowSource, /PanResponder|iosSwipePanResponder/);
 
-  // 2. RNGH `Gesture.Pan()` must be disabled on iOS so `iosSwipePanResponder` handles iOS swipes.
-  assert.match(rowSource, /\.enabled\(Platform\.OS !== 'ios'\)/);
+  // 2. RNGH `Gesture.Pan()` stays enabled on both iOS and Android (not disabled on iOS).
+  assert.doesNotMatch(rowSource, /\.enabled\(Platform\.OS !== 'ios'\)/);
 
-  // 3. `iosSwipePanResponder` must be memoized and created via `PanResponder.create`.
-  assert.match(rowSource, /const iosSwipePanResponder = useMemo\([\s\S]*PanResponder\.create\(\{/);
+  // 3. Configures exact horizontal activation offset `[-14, 14]` and vertical fail offset `[-12, 12]`.
+  assert.match(rowSource, /const TRADE_ROW_SWIPE_ACTIVE_OFFSET_X: \[number, number\] = \[-14, 14\];/);
+  assert.match(rowSource, /const TRADE_ROW_SWIPE_FAIL_OFFSET_Y: \[number, number\] = \[-12, 12\];/);
+  assert.match(
+    rowSource,
+    /const panGesture = useMemo\([\s\S]*Gesture\.Pan\(\)[\s\S]*\.activeOffsetX\(TRADE_ROW_SWIPE_ACTIVE_OFFSET_X\)[\s\S]*\.failOffsetY\(TRADE_ROW_SWIPE_FAIL_OFFSET_Y\)/,
+  );
 
-  // 4. Must intercept horizontal drags during the capture phase on move.
-  assert.match(rowSource, /onMoveShouldSetPanResponderCapture: \(_event, gestureState\) => \{/);
+  // 4. Ignores rightward drags when the drawer is already closed so closed rows never jitter.
+  assert.match(
+    rowSource,
+    /if \(!overlayOpenShared\.value && translateX\.value >= TRADE_ROW_ACTIONS_WIDTH - 1 && event\.translationX >= 0\)/,
+  );
 
-  // 5. Must require horizontal distance to exceed vertical distance * `TRADE_ROW_IOS_SWIPE_VERTICAL_RATIO`.
-  assert.match(rowSource, /horizontalDistance > verticalDistance \* TRADE_ROW_IOS_SWIPE_VERTICAL_RATIO/);
+  // 5. Runs gesture lifecycle callbacks on the UI thread (`'worklet'`) and settles interrupted swipes in `.onFinalize`.
+  assert.match(rowSource, /\.onStart\(\(event\) => \{\s*'worklet';/);
+  assert.match(rowSource, /\.onUpdate\(\(event\) => \{\s*'worklet';/);
+  assert.match(rowSource, /\.onEnd\(\(event\) => \{\s*'worklet';/);
+  assert.match(rowSource, /\.onFinalize\(\(_event, success\) => \{\s*'worklet';/);
 
-  // 6. Must claim the gesture only on leftward swipe (`dx < 0`) or while the action drawer is already visible.
-  assert.match(rowSource, /return isHorizontalSwipe && \(gestureState\.dx < 0 \|\| overlayIsVisible\)/);
+  // 6. Wraps the card in `<GestureDetector gesture={panGesture} touchAction="pan-y">`.
+  assert.match(rowSource, /<GestureDetector gesture=\{panGesture\} touchAction="pan-y">/);
 
-  // 7. Must refuse responder termination so the parent FlatList does not steal an active horizontal swipe.
-  assert.match(rowSource, /onPanResponderTerminationRequest: \(\) => false/);
-
-  // 8. Must attach `iosSwipePanResponder.panHandlers` only when `Platform.OS === 'ios'`.
-  assert.match(rowSource, /const iosSwipePanHandlers = Platform\.OS === 'ios' \? iosSwipePanResponder\.panHandlers : \{\}/);
-
-  // 9. Must spread `iosSwipePanHandlers` onto the row's outer `<Animated.View>`.
-  assert.match(rowSource, /<Animated\.View[\s\S]*\{\.\.\.iosSwipePanHandlers\}/);
-
-  // 10. `TradeScreen`'s `FlatList` must keep `keyboardShouldPersistTaps="always"` and `canCancelContentTouches={Platform.OS === 'ios'}`.
+  // 7. `TradeScreen`'s `FlatList` must keep `keyboardShouldPersistTaps="always"` and `canCancelContentTouches={Platform.OS === 'ios'}`.
   assert.match(tradeSource, /<FlatList[\s\S]*keyboardShouldPersistTaps="always"[\s\S]*canCancelContentTouches=\{Platform\.OS === 'ios'\}/);
 });

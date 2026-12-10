@@ -221,8 +221,8 @@ test('History screen: iPhone rows drop the FILLED / CLOSED tag and the "Close #n
   assert.equal(iphone.shouldShowHistoryStatus(undefined), false);
   assert.equal(iphone.shouldShowHistoryStatus(''), false);
 
-  // Only the automatic "Close #number" comment is left out.
-  for (const note of ['Close #1234567', 'close #12', '[close #99]', 'Closed position #55', 'Close by #7']) {
+  // Automatic "Close #number" and "bulk close" system comments are left out on iPhone.
+  for (const note of ['Close #1234567', 'close #12', '[close #99]', 'Closed position #55', 'Close by #7', 'bulk close', 'Bulk Close', '[bulk close]', 'bulk_close', 'bulk close all']) {
     assert.equal(iphone.shouldShowHistoryNote(note), false, `"${note}" must be hidden`);
   }
   for (const note of ['EA close', 'scalper v2', 'close', 'Close at market', 'tp #3 reached']) {
@@ -230,12 +230,16 @@ test('History screen: iPhone rows drop the FILLED / CLOSED tag and the "Close #n
   }
   assert.equal(iphone.shouldShowHistoryNote(undefined), false);
 
-  // Android draws every tag and every comment, as before.
+  // Android hides auto-generated "bulk close" markers too, while keeping other tags/comments.
   const android = load(false);
   for (const status of ['filled', 'closed', 'canceled']) {
     assert.equal(android.shouldShowHistoryStatus(status), true);
   }
+  for (const note of ['bulk close', 'Bulk Close', '[bulk close]', 'bulk-close', 'bulk close profitable']) {
+    assert.equal(android.shouldShowHistoryNote(note), false, `Android must hide "${note}"`);
+  }
   assert.equal(android.shouldShowHistoryNote('Close #1234567'), true);
+  assert.equal(android.shouldShowHistoryNote('scalper v2'), true);
   assert.equal(android.shouldShowHistoryNote(undefined), false);
   assert.equal(android.shouldShowHistoryStatus(undefined), false);
 });

@@ -62,8 +62,20 @@ type TargetResolver func(targetService string, pathWithQuery string) (localBaseU
 type ControlFrameHandler func(sess *MuxSession, frameType uint8, streamID uint32, flags uint8, payload []byte)
 
 type rpcWaiter struct {
-	hdrCh   chan RPCResponseMeta
-	chunkCh chan rpcChunk
+	hdrCh      chan RPCResponseMeta
+	chunkCh    chan rpcChunk
+	done       chan struct{}
+	cancelOnce sync.Once
+	aborted    atomic.Bool
+}
+
+func (w *rpcWaiter) cancel() {
+	if w == nil || w.done == nil {
+		return
+	}
+	w.cancelOnce.Do(func() {
+		close(w.done)
+	})
 }
 
 type rpcChunk struct {
@@ -179,6 +191,15 @@ func (s *MuxSession) allocStreamID() uint32 {
 func (s *MuxSession) Tunnel() *TunnelConn     { return s.tunnel }
 func (s *MuxSession) Done() <-chan struct{}   { return s.doneCh }
 
+// LastActivityTime returns the timestamp of the last successfully decrypted frame
+// received over the underlying encrypted tunnel.
+func (s *MuxSession) LastActivityTime() time.Time {
+	if s == nil || s.tunnel == nil {
+		return time.Time{}
+	}
+	return s.tunnel.LastRxTime()
+}
+
 func (s *MuxSession) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
@@ -191,6 +212,7 @@ func (s *MuxSession) Close() error {
 			case w.chunkCh <- rpcChunk{err: io.EOF, fin: true}:
 			default:
 			}
+			w.cancel()
 			delete(s.rpcWaiters, id)
 		}
 		s.rpcMu.Unlock()
@@ -356,14 +378,33 @@ func (s *MuxSession) ServeLoop() error {
 				chunk := rpcChunk{data: chunkCopy, fin: fin, err: chunkErr}
 				select {
 				case w.chunkCh <- chunk:
+				case <-w.done:
 				default:
-					t := time.NewTimer(50 * time.Millisecond)
+					chunkWaitTimeout := 150 * time.Millisecond
+					t := time.NewTimer(chunkWaitTimeout)
 					select {
 					case w.chunkCh <- chunk:
+						t.Stop()
+					case <-w.done:
+						t.Stop()
 					case <-s.doneCh:
+						t.Stop()
 					case <-t.C:
+						// Consumer stalled past chunkWaitTimeout (150ms) while chunkCh was full:
+						// abort only this RPC explicitly so the client retries cleanly instead of
+						// HOL-blocking live quotes/orders in ServeLoop() or silently dropping a
+						// chunk (corrupting JSON/binary candles or losing FlagFIN).
+						w.aborted.Store(true)
+						w.cancel()
+						s.rpcMu.Lock()
+						if s.rpcWaiters[sid] == w {
+							delete(s.rpcWaiters, sid)
+						}
+						s.rpcMu.Unlock()
+						go func(streamID uint32) {
+							_ = s.tunnel.WriteMuxFrame(FrameRPCAbort, streamID, FlagFIN, nil)
+						}(sid)
 					}
-					t.Stop()
 				}
 			}
 
@@ -394,14 +435,16 @@ func (s *MuxSession) ServeLoop() error {
 				select {
 				case ws.msgCh <- wsMsg:
 				default:
-					t := time.NewTimer(50 * time.Millisecond)
+					// Non-blocking drop-oldest so a sluggish WS consumer never stalls
+					// ServeLoop() or head-of-line blocks other RPCs/streams on this mux.
+					select {
+					case <-ws.msgCh:
+					default:
+					}
 					select {
 					case ws.msgCh <- wsMsg:
-					case <-ws.doneCh:
-					case <-s.doneCh:
-					case <-t.C:
+					default:
 					}
-					t.Stop()
 				}
 			}
 
@@ -458,6 +501,8 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 		}
 	}
 
+	// Preserve non-hop-by-hop client headers (including Accept-Encoding: gzip when
+	// requested by the client) verbatim without altering binary stream routes.
 	hdrs := make(map[string][]string, len(r.Header))
 	for k, vals := range r.Header {
 		if isHopByHopHeader(k) {
@@ -485,17 +530,19 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 	sid := s.allocStreamID()
 	chunkCap := 128
 	if isMobileMuxRuntime {
-		chunkCap = 16
+		chunkCap = 64
 	}
 	waiter := &rpcWaiter{
 		hdrCh:   make(chan RPCResponseMeta, 1),
 		chunkCh: make(chan rpcChunk, chunkCap),
+		done:    make(chan struct{}),
 	}
 	s.rpcMu.Lock()
 	s.rpcWaiters[sid] = waiter
 	s.rpcMu.Unlock()
 
 	defer func() {
+		waiter.cancel()
 		s.rpcMu.Lock()
 		delete(s.rpcWaiters, sid)
 		s.rpcMu.Unlock()
@@ -512,6 +559,9 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 	defer hdrTimer.Stop()
 	select {
 	case respMeta = <-waiter.hdrCh:
+	case <-waiter.done:
+		http.Error(w, "upstream RPC aborted over binary TCP", http.StatusBadGateway)
+		return
 	case <-r.Context().Done():
 		_ = s.tunnel.WriteMuxFrame(FrameRPCAbort, sid, FlagFIN, nil)
 		return
@@ -560,6 +610,11 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 	}
 
 	for {
+		if waiter.aborted.Load() {
+			// Abort the chunked HTTP response abruptly so net/http closes the loopback
+			// connection without writing a 0\r\n\r\n EOF chunk (forcing clean client retry).
+			panic(http.ErrAbortHandler)
+		}
 		select {
 		case ch := <-waiter.chunkCh:
 			if len(ch.data) > 0 && ch.err == nil {
@@ -573,6 +628,11 @@ func (s *MuxSession) ProxyHTTP(w http.ResponseWriter, r *http.Request, targetSer
 			if ch.fin || ch.err != nil {
 				return
 			}
+		case <-waiter.done:
+			if waiter.aborted.Load() {
+				panic(http.ErrAbortHandler)
+			}
+			return
 		case <-r.Context().Done():
 			_ = s.tunnel.WriteMuxFrame(FrameRPCAbort, sid, FlagFIN, nil)
 			return
@@ -602,11 +662,13 @@ func (s *MuxSession) RoundTripRPC(targetService, method, pathWithQuery string, h
 	waiter := &rpcWaiter{
 		hdrCh:   make(chan RPCResponseMeta, 1),
 		chunkCh: make(chan rpcChunk, 64),
+		done:    make(chan struct{}),
 	}
 	s.rpcMu.Lock()
 	s.rpcWaiters[sid] = waiter
 	s.rpcMu.Unlock()
 	defer func() {
+		waiter.cancel()
 		s.rpcMu.Lock()
 		delete(s.rpcWaiters, sid)
 		s.rpcMu.Unlock()
@@ -622,6 +684,8 @@ func (s *MuxSession) RoundTripRPC(targetService, method, pathWithQuery string, h
 	var respMeta RPCResponseMeta
 	select {
 	case respMeta = <-waiter.hdrCh:
+	case <-waiter.done:
+		return 0, nil, nil, errors.New("RPC aborted over binary TCP")
 	case <-s.doneCh:
 		return 0, nil, nil, io.EOF
 	case <-timer.C:
@@ -630,6 +694,9 @@ func (s *MuxSession) RoundTripRPC(targetService, method, pathWithQuery string, h
 
 	var buf bytes.Buffer
 	for {
+		if waiter.aborted.Load() {
+			return respMeta.StatusCode, respMeta.Headers, buf.Bytes(), errors.New("RPC response aborted due to consumer backpressure")
+		}
 		select {
 		case ch := <-waiter.chunkCh:
 			if ch.err != nil {
@@ -641,6 +708,8 @@ func (s *MuxSession) RoundTripRPC(targetService, method, pathWithQuery string, h
 			if ch.fin {
 				return respMeta.StatusCode, respMeta.Headers, buf.Bytes(), nil
 			}
+		case <-waiter.done:
+			return respMeta.StatusCode, respMeta.Headers, buf.Bytes(), errors.New("RPC response aborted due to consumer backpressure")
 		case <-s.doneCh:
 			return respMeta.StatusCode, respMeta.Headers, buf.Bytes(), io.EOF
 		case <-timer.C:
@@ -807,7 +876,7 @@ func (s *MuxSession) proxyWebSocketClient(w http.ResponseWriter, r *http.Request
 	sid := s.allocStreamID()
 	wsMsgCap := 2048
 	if isMobileMuxRuntime {
-		wsMsgCap = 128
+		wsMsgCap = 256
 	}
 	wsStream := &wsTunnelStream{
 		id:     sid,

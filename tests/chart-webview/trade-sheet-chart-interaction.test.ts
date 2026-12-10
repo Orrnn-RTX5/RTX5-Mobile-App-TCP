@@ -645,8 +645,8 @@ test('SL/TP sheet is hosted above app tabs and clipped at the system-safe bounda
 
   assertSourceContains(
     tabsLayoutSource,
-    /<ThemedTabsChrome[\s\S]*<ChartTradeSheetPortalHost \/>[\s\S]*<OrderTicketLaunchHost \/>[\s\S]*<GlobalActionSheetHost \/>/,
-    'the chart sheet host must sit above tab chrome and below higher-priority launch/action hosts',
+    /<ThemedTabsChrome[\s\S]*<ChartTradeSheetPortalHost \/>[\s\S]*<ChartTradeFeedbackPortalHost \/>[\s\S]*<GlobalActionSheetHost \/>/,
+    'the chart sheet host must sit above tab chrome and below feedback/action hosts',
   );
 
   assertSourceContains(

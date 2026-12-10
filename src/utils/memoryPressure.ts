@@ -13,13 +13,18 @@
 // under OS memory pressure or backgrounding.
 // =============================================================================
 
-export type MemoryPressureReason = 'background' | 'memoryWarning' | 'manual';
+export type MemoryPressureReason = 'background' | 'memoryWarning' | 'manual' | 'tradeClose';
 
 export type MemoryPressureListener = (reason: MemoryPressureReason) => void;
 
 const listeners = new Set<MemoryPressureListener>();
 let lastBackgroundTrimAtMs = 0;
+let lastTradeCloseTrimAtMs = 0;
+let trimCount = 0;
+let lastTrimReason: MemoryPressureReason | null = null;
+let lastTrimAtMs = 0;
 const BACKGROUND_TRIM_COOLDOWN_MS = 500;
+const TRADE_CLOSE_TRIM_COOLDOWN_MS = 1500;
 
 /**
  * Registers a callback invoked when the app trims memory (iOS memoryWarning or
@@ -36,6 +41,7 @@ export function registerMemoryPressureListener(listener: MemoryPressureListener)
  * Dispatches a memory-trim pass to all registered listeners.
  * - `'memoryWarning'` and `'manual'` always execute immediately.
  * - `'background'` coalesces bursts within 500ms so duplicate lifecycle hooks do not thrash.
+ * - `'tradeClose'` coalesces bursts within 1500ms so rapid post-close trims do not thrash.
  */
 export function dispatchMemoryPressureTrim(reason: MemoryPressureReason): void {
   if (reason === 'background') {
@@ -44,7 +50,17 @@ export function dispatchMemoryPressureTrim(reason: MemoryPressureReason): void {
       return;
     }
     lastBackgroundTrimAtMs = now;
+  } else if (reason === 'tradeClose') {
+    const now = Date.now();
+    if (now - lastTradeCloseTrimAtMs < TRADE_CLOSE_TRIM_COOLDOWN_MS) {
+      return;
+    }
+    lastTradeCloseTrimAtMs = now;
   }
+
+  trimCount++;
+  lastTrimReason = reason;
+  lastTrimAtMs = Date.now();
 
   for (const listener of Array.from(listeners)) {
     try {
@@ -55,7 +71,33 @@ export function dispatchMemoryPressureTrim(reason: MemoryPressureReason): void {
   }
 }
 
+/**
+ * Diagnostics object for monitoring memory pressure trim activity.
+ */
+export type MemoryPressureDiagnostics = {
+  listenerCount: number;
+  trimCount: number;
+  lastTrimReason: MemoryPressureReason | null;
+  lastTrimAtMs: number;
+};
+
+/**
+ * Returns read-only diagnostics about memory pressure trim activity.
+ */
+export function getMemoryPressureDiagnostics(): MemoryPressureDiagnostics {
+  return {
+    listenerCount: listeners.size,
+    trimCount,
+    lastTrimReason,
+    lastTrimAtMs,
+  };
+}
+
 /** Test helper to inspect active listener count and reset background cooldown. */
 export function __resetMemoryPressureForTests(): void {
   lastBackgroundTrimAtMs = 0;
+  lastTradeCloseTrimAtMs = 0;
+  trimCount = 0;
+  lastTrimReason = null;
+  lastTrimAtMs = 0;
 }

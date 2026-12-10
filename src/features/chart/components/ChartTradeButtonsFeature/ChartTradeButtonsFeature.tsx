@@ -72,8 +72,8 @@ const LOT_VALUE_HIT_SLOP = { top: 8, bottom: 8, left: 0, right: 0 } as const;
 // Move the lot arrows a little toward the middle on wide screens.
 const LOT_CHEVRON_INWARD_MARGIN = 20;
 
-// Frame-rate commits on Android; ~12.5Hz on iOS to prevent 60Hz CoreText re-layout during chart pan/zoom.
-const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = Platform.OS === 'ios' ? 80 : 16;
+// Frame-rate (60Hz) commits on both Android and iOS for crisp live Bid/Ask execution buttons.
+const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;
 
 // Prices are always white on the colored tiles.
 const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF';
@@ -633,7 +633,9 @@ const ChartTradeButtonsSessionScoped = React.memo(function ChartTradeButtonsSess
 
   // Not logged in (public demo), and whether one-click trading is on.
   const isPublicDemoTradePrompt = useUserPreferences((state) => !state.isLoggedIn);
-  const oneClickAccepted = useUserPreferences((state) => state.oneClickAccepted);
+  const oneClickAccepted = useUserPreferences(
+    (state) => state.oneClickAccepted && state.oneClickDisclaimerAccepted,
+  );
 
   // With one-click trading OFF, a tap opens the Order Ticket. Load that screen's code and data in
   // advance so it opens fast. useEffect = runs after the screen is drawn and again when the listed

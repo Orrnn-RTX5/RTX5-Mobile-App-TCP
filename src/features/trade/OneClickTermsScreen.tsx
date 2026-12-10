@@ -39,7 +39,9 @@ export function OneClickTermsScreen() {
   const router = useRouter();
 
   // Read and update the persisted One-Click Trading acceptance flag from user preferences.
-  const oneClickAccepted = useUserPreferences((s) => s.oneClickAccepted);
+  const oneClickAccepted = useUserPreferences(
+    (s) => s.oneClickAccepted && s.oneClickDisclaimerAccepted,
+  );
   const setOneClickAccepted = useUserPreferences((s) => s.setOneClickAccepted);
   const T = useTheme();
   const isDark = useIsDarkTheme();

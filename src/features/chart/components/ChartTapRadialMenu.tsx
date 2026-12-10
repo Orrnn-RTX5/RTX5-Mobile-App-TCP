@@ -21,7 +21,9 @@
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
-import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Platform, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import {
   TvRadialIndicators,
   TvFx,
@@ -84,7 +86,7 @@ type ChartTapRadialMenuProps = {
   onDismiss: () => void;
   onSelectTimeframe: (timeframe: string) => void;
   onOpenChartWindows: () => void;
-  onOpenObjects: () => void;
+  onOpenObjects?: () => void;
   onOpenDrawingTools: () => void;
   onOpenIndicators: () => void;
 
@@ -431,7 +433,6 @@ function ChartTapRadialMenuComponent({
   onDismiss,
   onSelectTimeframe,
   onOpenChartWindows,
-  onOpenObjects,
   onOpenDrawingTools,
   onOpenIndicators,
   onOpenSymbolPicker,
@@ -547,9 +548,32 @@ function ChartTapRadialMenuComponent({
   // keeps a value between redraws without causing a redraw.
   const menuViewRef = React.useRef<View>(null);
 
-  // Latest position (always up to date, even mid-drag) and the position when the drag started.
+  // Latest anchor base position and committed UI-thread drag offset.
   const menuPositionRef = React.useRef(menuPosition);
-  const dragOriginRef = React.useRef(menuPosition);
+  const dragCommittedOffsetRef = React.useRef({ dx: 0, dy: 0 });
+
+  // UI-thread Reanimated shared values driving Android drag-to-reposition at 60/120fps without JS bridge chatter.
+  const dragTranslateX = useSharedValue(0);
+  const dragTranslateY = useSharedValue(0);
+  const dragOffsetX = useSharedValue(0);
+  const dragOffsetY = useSharedValue(0);
+  const baseLeftShared = useSharedValue(menuPosition.left);
+  const baseTopShared = useSharedValue(menuPosition.top);
+  const containerWidthShared = useSharedValue(containerWidth);
+  const containerHeightShared = useSharedValue(containerHeight);
+
+  React.useLayoutEffect(() => {
+    containerWidthShared.value = containerWidth;
+    containerHeightShared.value = containerHeight;
+  }, [containerHeight, containerHeightShared, containerWidth, containerWidthShared]);
+
+  const resetDragOffset = React.useCallback(() => {
+    dragCommittedOffsetRef.current = { dx: 0, dy: 0 };
+    dragTranslateX.value = 0;
+    dragTranslateY.value = 0;
+    dragOffsetX.value = 0;
+    dragOffsetY.value = 0;
+  }, [dragOffsetX, dragOffsetY, dragTranslateX, dragTranslateY]);
 
   // Time from which a backdrop tap may close the menu.
   const dismissReadyAtRef = React.useRef(Date.now() + CHART_TAP_MENU_DISMISS_GRACE_MS);
@@ -630,11 +654,14 @@ function ChartTapRadialMenuComponent({
         top + CHART_TAP_MENU_SIZE / 2,
       );
 
-      // Remember the newest position.
+      // Remember the newest base position and mirror to UI-thread shared values.
       menuPositionRef.current = nextPosition;
+      baseLeftShared.value = nextPosition.left;
+      baseTopShared.value = nextPosition.top;
+      resetDragOffset();
 
-      // Move the native view immediately during a drag. React state is synced
-      // at most once per frame so dragging does not queue a render per event.
+      // Move the native view immediately when opening imperatively. React state is synced
+      // at most once per frame when committed.
       menuViewRef.current?.setNativeProps({
         style: { top: nextPosition.top, left: nextPosition.left },
       });
@@ -644,11 +671,11 @@ function ChartTapRadialMenuComponent({
         return nextPosition;
       }
 
-      // Drag finished: save the final position now.
+      // Save the final position now.
       if (commitToState) {
         setMenuPosition(nextPosition);
 
-      // Still dragging: save the position on the next frame, at most once per frame.
+      // Save the position on the next frame, at most once per frame.
       } else if (syncFrameRef.current === null) {
         syncFrameRef.current = requestAnimationFrame(() => {
           syncFrameRef.current = null;
@@ -658,7 +685,7 @@ function ChartTapRadialMenuComponent({
 
       return nextPosition;
     },
-    [resolveMenuPosition],
+    [baseLeftShared, baseTopShared, resetDragOffset, resolveMenuPosition],
   );
 
   // Clean-up when the menu is removed from the screen. useLayoutEffect = like useEffect, but runs
@@ -687,6 +714,7 @@ function ChartTapRadialMenuComponent({
     if (!visible) {
       wasVisibleRef.current = false;
       lastAnchorKeyRef.current = 'hidden';
+      resetDragOffset();
       if (nativeOpenedAnchorRef.current !== null) {
         nativeOpenedAnchorRef.current = null;
         layerRef.current?.setNativeProps({
@@ -711,6 +739,9 @@ function ChartTapRadialMenuComponent({
       lastAnchorKeyRef.current = anchorKey;
       const nextPosition = computeAnchorPosition();
       menuPositionRef.current = nextPosition;
+      baseLeftShared.value = nextPosition.left;
+      baseTopShared.value = nextPosition.top;
+      resetDragOffset();
     }
 
     // WebView/layout bounds can settle again after the menu becomes visible.
@@ -739,10 +770,13 @@ function ChartTapRadialMenuComponent({
     anchorKey,
     anchorX,
     anchorY,
+    baseLeftShared,
+    baseTopShared,
     cancelHiddenResetFrame,
     computeAnchorPosition,
     entranceProgress,
     recordIosOpenSession,
+    resetDragOffset,
     resetIosOpenSession,
     startEntranceAnimation,
     visible,
@@ -900,60 +934,71 @@ function ChartTapRadialMenuComponent({
     }
   }), [cancelHiddenResetFrame, onDismiss, resetIosOpenSession, styles]);
 
-  // Touch handler for dragging the menu by its ring. PanResponder = React Native's tool for
-  // following a finger as it moves.
-  const panResponder = React.useMemo(
+  const commitDragOffset = React.useCallback((dx: number, dy: number) => {
+    dragCommittedOffsetRef.current = { dx, dy };
+  }, []);
+
+  // UI-thread RNGH pan gesture for dragging the menu by its ring on Android/Web.
+  // Requires 12px travel before activating so taps on timeframe labels and action icons stay untouched.
+  const androidDragGesture = React.useMemo(
     () =>
-      PanResponder.create({
-        // Never claim the initial touch — children (timeframes/actions) own taps.
-        onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: () => false,
+      Gesture.Pan()
+        .enabled(!isIOS)
+        .minDistance(CHART_TAP_MENU_DRAG_CLAIM_PX)
+        .onUpdate((event) => {
+          'worklet';
+          const cw = containerWidthShared.value;
+          const ch = containerHeightShared.value;
+          const minRequired = CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2;
+          const fitsWidth = !(cw > 0 && cw < minRequired);
+          const fitsHeight = !(ch > 0 && ch < minRequired);
 
-        // Take over only when the finger has clearly moved (a drag), not for a tap.
-        onMoveShouldSetPanResponder: (_event, gestureState) =>
-          Math.abs(gestureState.dx) > CHART_TAP_MENU_DRAG_CLAIM_PX
-          || Math.abs(gestureState.dy) > CHART_TAP_MENU_DRAG_CLAIM_PX,
+          const rawLeft = baseLeftShared.value + dragOffsetX.value + event.translationX;
+          const rawTop = baseTopShared.value + dragOffsetY.value + event.translationY;
 
-        // Do not capture moves: capturing cancelled FastPressable presses on
-        // Android before timeframe onPress could run.
-        onMoveShouldSetPanResponderCapture: () => false,
+          const maxLeft = Math.max(CHART_TAP_MENU_PADDING, cw - CHART_TAP_MENU_SIZE - CHART_TAP_MENU_PADDING);
+          const maxTop = Math.max(CHART_TAP_MENU_PADDING, ch - CHART_TAP_MENU_SIZE - CHART_TAP_MENU_PADDING);
 
-        // Drag starts: remember where the menu was.
-        onPanResponderGrant: () => {
-          dragOriginRef.current = menuPositionRef.current;
-        },
+          const clampedLeft = fitsWidth
+            ? Math.round(Math.min(Math.max(rawLeft, CHART_TAP_MENU_PADDING), maxLeft))
+            : Math.round(cw / 2 - CHART_TAP_MENU_SIZE / 2);
+          const clampedTop = fitsHeight
+            ? Math.round(Math.min(Math.max(rawTop, CHART_TAP_MENU_PADDING), maxTop))
+            : Math.round(ch / 2 - CHART_TAP_MENU_SIZE / 2);
 
-        // While dragging: move the menu by the finger distance.
-        onPanResponderMove: (_event, gestureState) => {
-          applyMenuPosition(
-            dragOriginRef.current.left + gestureState.dx,
-            dragOriginRef.current.top + gestureState.dy,
-            false,
-          );
-        },
-
-        // Finger lifted: place the menu and save the final position.
-        onPanResponderRelease: (_event, gestureState) => {
-          applyMenuPosition(
-            dragOriginRef.current.left + gestureState.dx,
-            dragOriginRef.current.top + gestureState.dy,
-            true,
-          );
-        },
-
-        // The drag was taken over by something else: still save where the menu is.
-        onPanResponderTerminate: (_event, gestureState) => {
-          applyMenuPosition(
-            dragOriginRef.current.left + gestureState.dx,
-            dragOriginRef.current.top + gestureState.dy,
-            true,
-          );
-        },
-
-        // Allow Pressable children to keep the responder for clean taps.
-        onPanResponderTerminationRequest: () => true,
-      }),
-    [applyMenuPosition],
+          dragTranslateX.value = clampedLeft - baseLeftShared.value;
+          dragTranslateY.value = clampedTop - baseTopShared.value;
+        })
+        .onEnd(() => {
+          'worklet';
+          const finalDx = dragTranslateX.value;
+          const finalDy = dragTranslateY.value;
+          dragOffsetX.value = finalDx;
+          dragOffsetY.value = finalDy;
+          runOnJS(commitDragOffset)(finalDx, finalDy);
+        })
+        .onFinalize((_event, success) => {
+          'worklet';
+          if (!success) {
+            const finalDx = dragTranslateX.value;
+            const finalDy = dragTranslateY.value;
+            dragOffsetX.value = finalDx;
+            dragOffsetY.value = finalDy;
+            runOnJS(commitDragOffset)(finalDx, finalDy);
+          }
+        }),
+    [
+      baseLeftShared,
+      baseTopShared,
+      commitDragOffset,
+      containerHeightShared,
+      containerWidthShared,
+      dragOffsetX,
+      dragOffsetY,
+      dragTranslateX,
+      dragTranslateY,
+      isIOS,
+    ],
   );
 
   // Called when the user taps outside the ring or in its empty middle. Closes the menu.
@@ -991,8 +1036,8 @@ function ChartTapRadialMenuComponent({
     onPress();
   }, [hideLayerNow]);
 
-  // The icons on the left part of the ring: name, angle, box size, screen reader label, how to
-  // draw the icon and what happens on tap.
+  // The 5 tool icons evenly spaced across the 168° left arc (28° step from MN at 144° to M1 at 312°):
+  // Indicators (172°), Select Symbol (200°), Chart Options (228°), Drawing Tools (256°), Tile Windows (284°).
   const actionItems: Array<{
     key: string;
     angle: number;
@@ -1004,27 +1049,17 @@ function ChartTapRadialMenuComponent({
     // Tile windows: split the chart into two windows.
     {
       key: 'windows',
-      angle: 288,
+      angle: 284,
       boxSize: 24,
       accessibilityLabel: t('Tile windows'),
       render: (color) => <TvTileWindows color={color} />,
       onPress: onOpenChartWindows,
     },
 
-    // Objects: the list of drawings and indicators on the chart.
-    {
-      key: 'objects',
-      angle: 264,
-      boxSize: 26,
-      accessibilityLabel: t('Objects'),
-      render: (color) => <TvLayers color={color} />,
-      onPress: onOpenObjects,
-    },
-
     // Drawing tools.
     {
       key: 'draw',
-      angle: 240,
+      angle: 256,
       boxSize: 24,
       accessibilityLabel: t('Drawing Tools'),
       render: (color) => <TvRadialPencil color={color} />,
@@ -1034,7 +1069,7 @@ function ChartTapRadialMenuComponent({
     // Chart options (scale and display settings).
     {
       key: 'scale',
-      angle: 216,
+      angle: 228,
       boxSize: 24,
       accessibilityLabel: `${t('Chart')} ${t('Options')}`,
       onPress: onOpenScaleControls,
@@ -1044,7 +1079,7 @@ function ChartTapRadialMenuComponent({
     // Select symbol.
     {
       key: 'symbol',
-      angle: 192,
+      angle: 200,
       boxSize: 24,
       accessibilityLabel: t('Select Symbol'),
       render: (color) => <TvFx color={color} />,
@@ -1054,7 +1089,7 @@ function ChartTapRadialMenuComponent({
     // Indicators.
     {
       key: 'indicators',
-      angle: 168,
+      angle: 172,
       boxSize: 24,
       accessibilityLabel: t('Indicators'),
       render: (color) => <TvRadialIndicators color={color} />,
@@ -1071,6 +1106,167 @@ function ChartTapRadialMenuComponent({
   const splitPaneScale = minContainerBound < CHART_TAP_MENU_SIZE + CHART_TAP_MENU_PADDING * 2
     ? Math.max(0.55, (minContainerBound - CHART_TAP_MENU_PADDING * 2) / CHART_TAP_MENU_SIZE)
     : 1;
+
+  // UI-thread Reanimated transform combining Android drag-to-reposition offset and split-pane scale.
+  const menuDragAnimatedStyle = useAnimatedStyle(() => ({
+    transform: splitPaneScale < 1
+      ? [
+          { translateX: dragTranslateX.value },
+          { translateY: dragTranslateY.value },
+          { scale: splitPaneScale },
+        ]
+      : [
+          { translateX: dragTranslateX.value },
+          { translateY: dragTranslateY.value },
+        ],
+  }), [splitPaneScale]);
+
+  const menuBox = (
+    <Reanimated.View
+      ref={menuViewRef as any}
+      collapsable={false}
+      style={[
+        styles.menu,
+        {
+          top: renderedMenuPosition.top,
+          left: renderedMenuPosition.left,
+        },
+        menuDragAnimatedStyle,
+      ]}
+    >
+      {/* The part that grows and turns during the opening. */}
+      {/* Animate the complete ring and its icons as one Android hardware
+          texture. Transform-only motion avoids an extra fade/compositing pass
+          and keeps every option synchronized with the measured MT5 curve. */}
+      <Animated.View
+        accessibilityLabel={timeframeMenuLabel}
+        renderToHardwareTextureAndroid={visible}
+        style={[
+          styles.menuContent,
+          {
+            transform: [
+              { scale: entranceScale },
+              { rotate: entranceRotation },
+            ],
+          },
+        ]}
+      >
+        {/* iOS renders an interactive Apple Liquid Glass radial dial with 360° gliding droplet;
+            Android keeps the original flat theme ring and UI-thread drag-to-reposition. */}
+        {isIOS ? (
+          <IosLiquidGlassRadialMenu
+            size={CHART_TAP_MENU_SIZE}
+            ringWidth={CHART_TAP_RING_WIDTH}
+            visible={visible}
+            anchorKey={anchorKey}
+            openSessionRef={iosOpenSessionRef}
+            splitPaneScale={splitPaneScale}
+            activeTimeframe={activeTimeframe}
+            mutedColor={mutedColor}
+            isDark={isDark}
+            timeframeItems={TIMEFRAME_ITEMS}
+            actionItems={actionItems}
+            timeframeMenuLabel={timeframeMenuLabel}
+            onSelectTimeframe={onSelectTimeframe}
+            onSelectAction={handleIosActionSelect}
+            onOutsideTap={handleBackdropPress}
+          />
+        ) : (
+          <>
+            {/* The colored ring in the application theme color (borderless, hollow center). */}
+            <View style={[styles.ring, { borderColor: accentColor }]} />
+
+            {/* The empty middle of the ring. */}
+            {/* Tapping inside the empty inner circle dismisses the menu. */}
+            <Pressable
+              style={styles.innerDismissArea}
+              onPressIn={handleBackdropPress}
+              unstable_pressDelay={0}
+            />
+
+            {/* One button per timeframe, placed on the ring and turned to follow it. */}
+            {TIMEFRAME_ITEMS.map((item) => {
+              const position = getRadialItemPosition(
+                item.angle,
+                CHART_TAP_OUTER_ITEM_RADIUS,
+                item.width,
+                CHART_TAP_TIMEFRAME_HEIGHT,
+              );
+
+              // Mark the timeframe the chart uses now.
+              const isActive = String(activeTimeframe ?? '').toUpperCase() === item.key;
+
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${timeframeMenuLabel} ${item.key}`}
+                  accessibilityState={{ selected: isActive }}
+
+                  // Same fast-press path as action icons — plain onPress alone
+                  // dropped many Android taps over the WebView chart surface.
+                  onPress={(event) => handleActionItemPress(event, () => onSelectTimeframe(item.key))}
+                  activateOnPressIn
+                  activateOnTouchStart
+
+                  // Bigger touch area than the label, and no press delay.
+                  hitSlop={CHART_TAP_TIMEFRAME_HIT_SLOP}
+                  unstable_pressDelay={0}
+                  style={[
+                    styles.timeframeItem,
+                    position,
+                    {
+                      width: item.width,
+                      transform: [{ rotate: getRadialTextRotation(item.angle) }],
+                    },
+                  ]}
+                >
+                  {/* The timeframe name. */}
+                  <Text
+                    style={[
+                      styles.timeframeText,
+                      { color: mutedColor },
+                      isActive && styles.timeframeTextActive,
+                    ]}
+                  >
+                    {item.key}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            {/* One button per icon on the left part of the ring. */}
+            {actionItems.map((item) => {
+              // Icon box size (30 points when the item does not set one) and its place on the ring.
+              const itemBoxSize = item.boxSize ?? 30;
+              const position = getRadialItemPosition(
+                item.angle,
+                CHART_TAP_ACTION_RADIUS,
+                itemBoxSize,
+              );
+
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.accessibilityLabel}
+                  onPress={(event) => handleActionItemPress(event, item.onPress)}
+                  activateOnPressIn
+                  activateOnTouchStart
+                  hitSlop={CHART_TAP_ACTION_HIT_SLOP}
+                  unstable_pressDelay={0}
+                  style={[styles.actionItem, position, { width: itemBoxSize, height: itemBoxSize }]}
+                >
+                  {/* Draw the icon in the muted color. */}
+                  {item.render(mutedColor)}
+                </Pressable>
+              );
+            })}
+          </>
+        )}
+      </Animated.View>
+    </Reanimated.View>
+  );
 
   // What the menu draws.
   // Keep this native subtree mounted between taps. Opacity, pointer events and
@@ -1096,155 +1292,12 @@ function ChartTapRadialMenuComponent({
         unstable_pressDelay={0}
       />
 
-      {/* The menu box at the tap point. Android attaches menu drag here; iOS uses radial glass scrubbing inside. */}
-      <View
-        ref={menuViewRef}
-        collapsable={false}
-        style={[
-          styles.menu,
-          {
-            top: renderedMenuPosition.top,
-            left: renderedMenuPosition.left,
-          },
-          splitPaneScale < 1 && { transform: [{ scale: splitPaneScale }] },
-        ]}
-        {...(isIOS ? undefined : panResponder.panHandlers)}
-      >
-        {/* The part that grows and turns during the opening. */}
-        {/* Animate the complete ring and its icons as one Android hardware
-            texture. Transform-only motion avoids an extra fade/compositing pass
-            and keeps every option synchronized with the measured MT5 curve. */}
-        <Animated.View
-          accessibilityLabel={timeframeMenuLabel}
-          renderToHardwareTextureAndroid={visible}
-          style={[
-            styles.menuContent,
-            {
-              transform: [
-                { scale: entranceScale },
-                { rotate: entranceRotation },
-              ],
-            },
-          ]}
-        >
-          {/* iOS renders an interactive Apple Liquid Glass radial dial with 360° gliding droplet;
-              Android keeps the original flat theme ring and press/drag interaction untouched. */}
-          {isIOS ? (
-            <IosLiquidGlassRadialMenu
-              size={CHART_TAP_MENU_SIZE}
-              ringWidth={CHART_TAP_RING_WIDTH}
-              visible={visible}
-              anchorKey={anchorKey}
-              openSessionRef={iosOpenSessionRef}
-              splitPaneScale={splitPaneScale}
-              activeTimeframe={activeTimeframe}
-              mutedColor={mutedColor}
-              isDark={isDark}
-              timeframeItems={TIMEFRAME_ITEMS}
-              actionItems={actionItems}
-              timeframeMenuLabel={timeframeMenuLabel}
-              onSelectTimeframe={onSelectTimeframe}
-              onSelectAction={handleIosActionSelect}
-              onOutsideTap={handleBackdropPress}
-            />
-          ) : (
-            <>
-              {/* The colored ring in the application theme color (borderless, hollow center). */}
-              <View style={[styles.ring, { borderColor: accentColor }]} />
-
-              {/* The empty middle of the ring. */}
-              {/* Tapping inside the empty inner circle dismisses the menu. Without
-                  this, the ring's containing View absorbs the touch but the
-                  panResponder only claims drags — so taps in the centre fall into
-                  a dead zone instead of reaching the backdrop Pressable behind. */}
-              <Pressable
-                style={styles.innerDismissArea}
-                onPressIn={handleBackdropPress}
-                unstable_pressDelay={0}
-              />
-
-              {/* One button per timeframe, placed on the ring and turned to follow it. */}
-              {TIMEFRAME_ITEMS.map((item) => {
-                const position = getRadialItemPosition(
-                  item.angle,
-                  CHART_TAP_OUTER_ITEM_RADIUS,
-                  item.width,
-                  CHART_TAP_TIMEFRAME_HEIGHT,
-                );
-
-                // Mark the timeframe the chart uses now.
-                const isActive = String(activeTimeframe ?? '').toUpperCase() === item.key;
-
-                return (
-                  <Pressable
-                    key={item.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${timeframeMenuLabel} ${item.key}`}
-                    accessibilityState={{ selected: isActive }}
-
-                    // Same fast-press path as action icons — plain onPress alone
-                    // dropped many Android taps over the WebView chart surface.
-                    onPress={(event) => handleActionItemPress(event, () => onSelectTimeframe(item.key))}
-                    activateOnPressIn
-                    activateOnTouchStart
-
-                    // Bigger touch area than the label, and no press delay.
-                    hitSlop={CHART_TAP_TIMEFRAME_HIT_SLOP}
-                    unstable_pressDelay={0}
-                    style={[
-                      styles.timeframeItem,
-                      position,
-                      {
-                        width: item.width,
-                        transform: [{ rotate: getRadialTextRotation(item.angle) }],
-                      },
-                    ]}
-                  >
-                    {/* The timeframe name. */}
-                    <Text
-                      style={[
-                        styles.timeframeText,
-                        { color: mutedColor },
-                        isActive && styles.timeframeTextActive,
-                      ]}
-                    >
-                      {item.key}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-
-              {/* One button per icon on the left part of the ring. */}
-              {actionItems.map((item) => {
-                // Icon box size (30 points when the item does not set one) and its place on the ring.
-                const itemBoxSize = item.boxSize ?? 30;
-                const position = getRadialItemPosition(
-                  item.angle,
-                  CHART_TAP_ACTION_RADIUS,
-                  itemBoxSize,
-                );
-
-                return (
-                  <Pressable
-                    key={item.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.accessibilityLabel}
-                    onPress={(event) => handleActionItemPress(event, item.onPress)}
-                    activateOnPressIn
-                    activateOnTouchStart
-                    hitSlop={CHART_TAP_ACTION_HIT_SLOP}
-                    unstable_pressDelay={0}
-                    style={[styles.actionItem, position, { width: itemBoxSize, height: itemBoxSize }]}
-                  >
-                    {/* Draw the icon in the muted color. */}
-                    {item.render(mutedColor)}
-                  </Pressable>
-                );
-              })}
-            </>
-          )}
-        </Animated.View>
-      </View>
+      {/* The menu box at the tap point. Android attaches UI-thread RNGH drag here; iOS uses radial glass scrubbing inside. */}
+      {isIOS ? menuBox : (
+        <GestureDetector gesture={androidDragGesture}>
+          {menuBox}
+        </GestureDetector>
+      )}
     </View>
   );
 }

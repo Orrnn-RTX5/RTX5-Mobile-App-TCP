@@ -1450,6 +1450,15 @@ export const AccountsScreenInner = React.memo(function AccountsScreenInner({
    * Navigates the user to the Brokers screen to search for and connect a new trading account.
    */
   const handleConnectAccount = React.useCallback(() => {
+    // On iOS and Android, push `/settings/brokers` directly onto the native Stack
+    // (UIKit UINavigationController / Android ScreenStackFragment) instead of
+    // revealing the JS BrokersLaunchHost cover.
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      router.push('/settings/brokers');
+      hideSidebarDestination();
+      return;
+    }
+
     // Show the ready-made Brokers cover at once. It returns a version number.
     // The root-level Brokers shell covers Accounts synchronously. Deactivate
     // Accounts only after the retained Brokers frame has had two paints. It
@@ -3415,6 +3424,9 @@ function BrokerLogoAvatar({
 
       // fit the whole logo inside the box,
       resizeMode="contain"
+
+      // downsample large remote PNGs in Fresco on Android instead of decoding full-res bitmaps,
+      resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
 
       // when loading fails, report it (the letters are shown from then on).
       onError={() => onError(logoUri)}

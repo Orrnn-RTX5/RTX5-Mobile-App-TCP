@@ -18,7 +18,6 @@
 // - Fill Policy (market order) or Expiration (pending order; tap to choose).
 // - The big live sell and buy prices. Blue after the price went up, red after it went down.
 // - Market order: "Sell" and "Buy". Pending order: one button showing the chosen order type (e.g. "Buy Limit").
-// - The live price graph.
 //
 // Parts: small helpers, the rows, the screen layout, and the still preview shown for a moment
 // while the real screen loads.
@@ -55,7 +54,6 @@ import {
   FILL_POLICY_LABELS,
   type OrderFillPolicy,
 } from './fillPolicy';
-import { LiveOrderTickExecutionGraph } from './OrderTickExecutionGraph';
 import type { OrderTicketReceiptAnchor } from './orderTicketReceiptAnchor';
 import {
   formatPendingExpiryDate,
@@ -465,16 +463,11 @@ export type OrderTicketIosLayoutProps = Readonly<{
   bid: number;
   ask: number;
   priceDecimals: number;
-  tickTimestamp: number | null;
   tradeUnavailable: boolean;
   isSideDisabled: (side: TradeSide) => boolean;
   isSideBusy: (side: TradeSide) => boolean;
   onPlaceMarket: (side: TradeSide) => void;
   quoteUnavailableMessage: string;
-
-  // The live price graph under the buttons.
-  graphReady: boolean;
-  graphHeight: number;
 
   // Tells the receipt popups where the buttons are, and pauses live redraws while scrolling.
   receiptAnchor: OrderTicketReceiptAnchor;
@@ -548,23 +541,6 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
     })),
     [props.supportedFillPolicies, t],
   );
-
-  // Measure ScrollView height and graph section position so the full-bleed Live Tick
-  // canvas fills the remaining viewport cleanly down to the bottom safe area.
-  const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
-  const [graphSectionTopY, setGraphSectionTopY] = useState(0);
-  const [graphHeaderHeight, setGraphHeaderHeight] = useState(30);
-  const resolvedGraphHeight = useMemo(() => {
-    if (scrollViewportHeight > 0 && graphSectionTopY > 0) {
-      const availableSvgHeight = Math.floor(
-        scrollViewportHeight - graphSectionTopY - graphHeaderHeight - 2,
-      );
-      if (availableSvgHeight > props.graphHeight) {
-        return availableSvgHeight;
-      }
-    }
-    return props.graphHeight;
-  }, [scrollViewportHeight, graphSectionTopY, graphHeaderHeight, props.graphHeight]);
 
   const isBuyPending = orderType.startsWith('Buy');
 
@@ -662,10 +638,6 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
           receiptAnchor.update({
             viewportTop: nativeEvent.layout.y, viewportHeight: nativeEvent.layout.height,
           });
-          const nextHeight = Math.round(nativeEvent.layout.height);
-          if (nextHeight > 0) {
-            setScrollViewportHeight((current) => (current === nextHeight ? current : nextHeight));
-          }
         }}
         onScroll={({ nativeEvent }) => receiptAnchor.update({ scrollOffset: nativeEvent.contentOffset.y })}
         onScrollBeginDrag={(event) => {
@@ -1128,87 +1100,6 @@ export function OrderTicketIosLayout(props: OrderTicketIosLayoutProps) {
         {isPending && props.pendingPlacementLocked ? (
           <Text style={[styles.attention, { color: colors.sub }]}>{t(PENDING_ORDER_PREVIEW_MESSAGE)}</Text>
         ) : null}
-
-        {/* Full-bleed native live tick execution section matched strictly to the app theme. */}
-        {props.graphReady ? (() => {
-          const graphSurface = isDark ? T.bg : T.chart.background;
-          const graphDivider = T.borderSubtle;
-          const bidTraceColor = isDark ? T.up : T.trading.buy.primary;
-          const askTraceColor = isDark ? T.down : T.trading.sell.primary;
-          const hasLiveQuote =
-            Number.isFinite(props.bid) &&
-            Number.isFinite(props.ask) &&
-            props.bid > 0 &&
-            props.ask >= props.bid;
-          const spreadPoints = hasLiveQuote
-            ? Math.max(0, Math.round((props.ask - props.bid) * Math.pow(10, Math.max(0, priceDecimals))))
-            : null;
-
-          return (
-            <View
-              onLayout={({ nativeEvent }) => {
-                const nextY = Math.round(nativeEvent.layout.y);
-                if (nextY > 0) {
-                  setGraphSectionTopY((current) => (current === nextY ? current : nextY));
-                }
-              }}
-              style={[
-                styles.graphSection,
-                {
-                  backgroundColor: graphSurface,
-                  borderTopColor: graphDivider,
-                },
-              ]}
-            >
-              <View
-                onLayout={({ nativeEvent }) => {
-                  const nextHeaderHeight = Math.round(nativeEvent.layout.height);
-                  if (nextHeaderHeight > 0) {
-                    setGraphHeaderHeight((current) => (current === nextHeaderHeight ? current : nextHeaderHeight));
-                  }
-                }}
-                style={[styles.graphTelemetryBar, { borderBottomColor: graphDivider }]}
-              >
-                <View style={styles.graphTelemetryLeft}>
-                  <View style={styles.graphSpreadInline}>
-                    <Text style={[styles.graphSpreadLabel, { color: colors.faint }]}>{t('Spread')}</Text>
-                    <Text style={[styles.graphSpreadValue, { color: colors.text }]}>
-                      {spreadPoints !== null ? `${spreadPoints} ${t('pts')}` : '--'}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.graphTelemetryRight}>
-                  <View style={styles.graphLegendItem}>
-                    <View style={[styles.graphLegendSwatch, { backgroundColor: askTraceColor }]} />
-                    <Text style={[styles.graphLegendText, { color: colors.sub }]}>{t('Ask')}</Text>
-                  </View>
-                  <View style={styles.graphLegendItem}>
-                    <View style={[styles.graphLegendSwatch, { backgroundColor: bidTraceColor }]} />
-                    <Text style={[styles.graphLegendText, { color: colors.sub }]}>{t('Bid')}</Text>
-                  </View>
-                </View>
-              </View>
-
-              <LiveOrderTickExecutionGraph
-                symbol={symbol}
-                bid={props.bid}
-                ask={props.ask}
-                timestamp={props.tickTimestamp}
-                priceDecimals={priceDecimals}
-                bidColor={bidTraceColor}
-                askColor={askTraceColor}
-                stopLoss={props.slPrice > 0 ? props.slPrice : null}
-                takeProfit={props.tpPrice > 0 ? props.tpPrice : null}
-                entryPrice={isPending ? (isStopLimit && props.pendingStopLimitPrice > 0 ? props.pendingStopLimitPrice : props.pendingPrice > 0 ? props.pendingPrice : null) : null}
-                height={resolvedGraphHeight}
-                isDark={isDark}
-                backgroundColor={graphSurface}
-                borderRadius={0}
-              />
-            </View>
-          );
-        })() : null}
       </ScrollView>
     </>
   );
@@ -1387,7 +1278,7 @@ const styles = StyleSheet.create({
 
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 0,
+    paddingBottom: 16,
   },
 
   // The form band and its rows.
@@ -1605,71 +1496,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: FONT_SIZE.base,
     lineHeight: 19,
-  },
-
-  graphSection: {
-    width: '100%',
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-
-  graphTelemetryBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    columnGap: 10,
-  },
-
-  graphTelemetryLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minWidth: 0,
-    flexShrink: 1,
-  },
-
-  graphSpreadInline: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 4,
-  },
-
-  graphTelemetryRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 12,
-    flexShrink: 0,
-  },
-
-  graphLegendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    columnGap: 5,
-  },
-
-  graphLegendSwatch: {
-    width: 10,
-    height: 2,
-    borderRadius: 1,
-  },
-
-  graphLegendText: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.semibold,
-    letterSpacing: 0.35,
-    textTransform: 'uppercase',
-  },
-
-  graphSpreadLabel: {
-    fontSize: FONT_SIZE.micro,
-    fontWeight: FONT_WEIGHT.medium,
-  },
-
-  graphSpreadValue: {
-    fontSize: FONT_SIZE.xs,
-    fontWeight: FONT_WEIGHT.semibold,
-    fontVariant: ['tabular-nums'],
   },
 
   // The still preview's order type row.

@@ -60,11 +60,19 @@ test('persisted user preferences are normalized before second-launch hydration r
   assert.match(storeSource, /const normalizeChartVisualType = \(value: unknown\): ChartVisualType => \{[\s\S]*if \(value === 'bars'\) return 'candles';[\s\S]*value === 'candles' \|\| value === 'line' \|\| value === 'area' \|\| value === 'hollow' \|\| value === 'renko'/);
   assert.match(storeSource, /chartVisualType: normalizeChartVisualType\(state\.chartVisualType\)/);
 
-  // Vertical scroll lock and auto-scale flags default to `false`; One-Click trading defaults to `true`.
+  // Vertical scroll lock, auto-scale, and One-Click trading flags default to `false`
+  // so trading without One-Click opens the Order Ticket directly without showing a popup.
   assert.match(storeSource, /chartVerticalScrollingLocked: asBoolean\(state\.chartVerticalScrollingLocked, false\)/);
   assert.match(storeSource, /chartAutoScaleEnabled: asBoolean\(state\.chartAutoScaleEnabled, false\)/);
-  assert.match(storeSource, /oneClickAccepted: asBoolean\(state\.oneClickAccepted, true\)/);
-  assert.match(storeSource, /oneClickAccepted: true/);
+  assert.match(
+    storeSource,
+    /oneClickAccepted:\s*asBoolean\(state\.oneClickAccepted, false\) && asBoolean\(state\.oneClickDisclaimerAccepted, false\)/,
+  );
+  assert.match(storeSource, /oneClickAccepted: false/);
+  assert.match(
+    storeSource,
+    /setOneClickAccepted: \(accepted\) =>\s*set\(\{\s*oneClickAccepted: accepted,\s*oneClickDisclaimerAccepted: accepted,\s*\}\)/,
+  );
 
   // Legacy `showBidPriceLine` migrates to `showLivePriceLine` while `showAskPriceLine` defaults to `false`.
   assert.match(storeSource, /hasPersistedLivePriceLine = typeof record\.showLivePriceLine === 'boolean'/);

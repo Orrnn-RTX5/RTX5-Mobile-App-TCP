@@ -56,10 +56,13 @@ function mount(focused = true, foreground = true) {
 
   const requests: Array<(events: EconomicEvent[]) => void> = [];
   const intervals = new Map<number, () => void>();
-  const timers = new Map<number, () => void>();
+  const timers = new Map<number, { task: () => void; delay: number }>();
   let timerId = 0;
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
+    'react-native': { Platform: { OS: 'ios' } },
+    'expo-router': { useLocalSearchParams: () => ({}) },
+    '../../../ui/components/IosSettingsStackBackButton': { IosSettingsStackBackButton: () => null },
     '../../../hooks/useAppForeground': { useAppForeground: () => foreground },
     '../../../ui/components/DeferredRouteMount': { useRetainedRouteContentReady: () => true },
     '../../../ui/theme/useTheme': { useTheme: () => ({}) },
@@ -82,7 +85,7 @@ function mount(focused = true, foreground = true) {
   runInNewContext(compiled, {
     exports,
     require: (name: string) => { assert.ok(name in modules, name); return modules[name]; },
-    setTimeout: (task: () => void) => { timers.set(++timerId, task); return timerId; },
+    setTimeout: (task: () => void, delay = 0) => { timers.set(++timerId, { task, delay }); return timerId; },
     clearTimeout: (id: number) => timers.delete(id),
     setInterval: (task: () => void) => { intervals.set(++timerId, task); return timerId; },
     clearInterval: (id: number) => intervals.delete(id),
@@ -105,7 +108,17 @@ function mount(focused = true, foreground = true) {
 
   return {
     render, requests, timers, intervals,
-    prewarm: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(task => task()); },
+    prewarm: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach(({ task }) => task()); },
+    runShortTimers: (maxDelayMs = 1000) => {
+      const pending: Array<() => void> = [];
+      for (const [id, entry] of timers.entries()) {
+        if (entry.delay <= maxDelayMs) {
+          timers.delete(id);
+          pending.push(entry.task);
+        }
+      }
+      pending.forEach(task => task());
+    },
     dispose: () => effects.forEach(effect => effect.cleanup?.()),
   };
 }
@@ -121,6 +134,8 @@ test('calendar background pauses polling/prewarm; late responses cannot replace 
   f.render().refresh();
   assert.equal(f.requests.length, 1, 'background retry is inert');
   f.render(true, true);
+  assert.equal(f.requests.length, 1, 'foreground resume staggers calendar reload off Frame 0');
+  f.runShortTimers(500);
   assert.equal(f.requests.length, 2);
   f.requests[0]([{ id: 'stale' } as EconomicEvent]);
   await Promise.resolve();

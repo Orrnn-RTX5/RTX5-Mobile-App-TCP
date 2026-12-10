@@ -241,22 +241,20 @@ test('order ticket accepts route-seeded SL and TP only when market protection is
   assert.match(source, /const \[tpEnabled, setTpEnabled\] = useState\(initialTpPrice > 0\)/);
 });
 
-test('order ticket graph uses the screen background instead of a white card', () => {
+test('order screen omits the below tick graph across Android, iOS, and launch shell', () => {
   const source = readOrderTicketSource();
-  const graphStart = source.indexOf('<LiveOrderTickExecutionGraph');
-  const graphEnd = source.indexOf('/>', graphStart);
-  const stylesStart = source.indexOf('executionGraphWrap: {');
-  const stylesEnd = source.indexOf('pendingSubmitPlaceholder:', stylesStart);
-  assert.notEqual(graphStart, -1, 'order ticket graph must be rendered');
-  assert.notEqual(graphEnd, -1, 'order ticket graph props boundary must exist');
-  assert.notEqual(stylesStart, -1, 'graph wrapper style must exist');
-  assert.notEqual(stylesEnd, -1, 'graph wrapper style boundary must exist');
+  const iosLayoutSource = readFileSync(
+    resolve(process.cwd(), 'src/features/trade/OrderTicketIosLayout.tsx'),
+    'utf8',
+  );
+  const launchShellSource = readFileSync(
+    resolve(process.cwd(), 'src/features/trade/OrderTicketLaunchShell.tsx'),
+    'utf8',
+  );
 
-  const graphProps = source.slice(graphStart, graphEnd);
-  const graphWrapStyle = source.slice(stylesStart, stylesEnd);
-  assert.match(graphProps, /backgroundColor=\{T\.bg\}/);
-  assert.match(graphWrapStyle, /backgroundColor:\s*BG/);
-  assert.doesNotMatch(graphWrapStyle, /#FFFFFF/);
+  assert.doesNotMatch(source, /LiveOrderTickExecutionGraph|executionGraphWrap|executionGraphPlaceholder/);
+  assert.doesNotMatch(iosLayoutSource, /LiveOrderTickExecutionGraph|graphSection|graphTelemetryBar/);
+  assert.doesNotMatch(launchShellSource, /executionGraphPlaceholder/);
 });
 
 test('order ticket buy and sell buttons use blue and red trading colors', () => {
@@ -264,7 +262,7 @@ test('order ticket buy and sell buttons use blue and red trading colors', () => 
   const actionsStart = source.indexOf('const tradeButtonActions: readonly OrderTicketTradeAction[] = [');
   const actionsEnd = source.indexOf('const handlePlaceOrder =', actionsStart);
   const stylesStart = source.indexOf('execSell: {');
-  const stylesEnd = source.indexOf('executionGraphWrap:', stylesStart);
+  const stylesEnd = source.indexOf('pendingSubmitPlaceholder:', stylesStart);
   assert.notEqual(actionsStart, -1, 'trade action config must exist');
   assert.notEqual(actionsEnd, -1, 'trade action config boundary must exist');
   assert.notEqual(stylesStart, -1, 'execution button styles must exist');

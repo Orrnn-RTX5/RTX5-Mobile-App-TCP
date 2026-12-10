@@ -126,12 +126,41 @@ type PollingQueryOptions = {
   subscribed?: boolean;
 };
 
+const LOW_BANDWIDTH_ORDERS_POLL_MS = 60_000;
+
+type OrdersNetworkQualityModule = {
+  isOfflineNetwork?: () => boolean;
+  isLowBandwidthNetwork?: () => boolean;
+};
+
+let cachedOrdersNetworkQuality: OrdersNetworkQualityModule | null = null;
+const readOrdersNetworkQuality = (): OrdersNetworkQualityModule | null => {
+  if (cachedOrdersNetworkQuality) return cachedOrdersNetworkQuality;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedOrdersNetworkQuality = require('../utils/networkQuality') as OrdersNetworkQualityModule;
+    return cachedOrdersNetworkQuality;
+  } catch {
+    return null;
+  }
+};
+
 // Computes the effective polling interval when `enabled` is true, or `false` when disabled.
+// Dynamically backs off to 60s on low-bandwidth links (and pauses while offline) when no explicit override is set.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
   override?: number | false,
-) => (enabled ? (override ?? fallbackMs) : false);
+): number | false | (() => number | false) => {
+  if (!enabled) return false;
+  if (override !== undefined) return override;
+  return () => {
+    const nq = readOrdersNetworkQuality();
+    if (nq?.isOfflineNetwork?.()) return false;
+    if (nq?.isLowBandwidthNetwork?.()) return Math.max(fallbackMs, LOW_BANDWIDTH_ORDERS_POLL_MS);
+    return fallbackMs;
+  };
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TanStack Query hook for login-based order history.
@@ -200,7 +229,7 @@ export function useOrdersByLoginQuery(
     enabled,
     structuralSharing: false,
     subscribed: options.subscribed,
-    refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
+    refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
   });
@@ -237,7 +266,7 @@ export function useAccountOrdersQuery(options: PollingQueryOptions = {}) {
     enabled,
     structuralSharing: false,
     subscribed: options.subscribed,
-    refetchInterval: resolvePollingRefetchInterval(enabled, 10_000, options.refetchInterval),
+    refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
   });
 }

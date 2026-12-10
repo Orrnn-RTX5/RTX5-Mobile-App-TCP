@@ -54,7 +54,6 @@ import {
   isNewMarketOrderProtectionBackendLocked,
   SLTP_COMING_SOON_TITLE,
 } from '../../../trade/tradeBackendCapabilities';
-import { requestOneClickRiskDisclaimer } from '../OneClickRiskDisclaimerOverlay';
 import type { ChartTradeQueueEvent } from '../ChartTradeReceiptStack';
 import { requestOrrnnDemoTradeAuth } from '../../../trade/tradeAuthPrompt';
 import { blockInvestorTradeAction } from '../../../../hooks/useInvestorReadOnlySession';
@@ -611,10 +610,14 @@ export function useTradeHandler({
       return;
     }
 
+    const oneClickState = useUserPreferences.getState();
+    const isOneClickTradingActive =
+      oneClickState.oneClickAccepted && oneClickState.oneClickDisclaimerAccepted !== false;
+
     // Not logged in (public demo): show the sign-in prompt instead of trading.
     if (requestOrrnnDemoTradeAuth({
       // Tell the prompt what the user tried to do, so it can continue after sign-in.
-      kind: useUserPreferences.getState().oneClickAccepted ? 'market-order' : 'order-ticket',
+      kind: isOneClickTradingActive ? 'market-order' : 'order-ticket',
       symbol,
       side,
       origin: 'chart',
@@ -628,9 +631,12 @@ export function useTradeHandler({
       return;
     }
 
-    // One-click trading is OFF: open the Order Ticket screen with this symbol and side.
+    // One-click trading is OFF: open the Order Ticket screen directly with no One-Click popup.
     // Read at tap time so a retained chart callback respects setting changes.
-    if (!useUserPreferences.getState().oneClickAccepted) {
+    if (!isOneClickTradingActive) {
+      if (typeof pendingVolumeOverrideRef !== 'undefined') {
+        pendingVolumeOverrideRef.current = null;
+      }
       router.navigate({
         pathname: '/trade/order-ticket',
         params: {
@@ -645,20 +651,6 @@ export function useTradeHandler({
           ...(comment?.trim() ? { comment: comment.trim() } : {}),
         },
       });
-
-      return;
-    }
-
-    // First-time one-click trade before disclaimer acceptance: open the short risk disclaimer.
-    if (useUserPreferences.getState().oneClickDisclaimerAccepted === false) {
-      if (typeof requestOneClickRiskDisclaimer === 'function') {
-        requestOneClickRiskDisclaimer(() => {
-          if (typeof pendingVolumeOverrideRef !== 'undefined') {
-            pendingVolumeOverrideRef.current = volumeOverride;
-          }
-          executeTrade(side);
-        });
-      }
 
       return;
     }

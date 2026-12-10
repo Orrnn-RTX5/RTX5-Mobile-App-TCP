@@ -25,18 +25,59 @@ import type { ChartOverlayCandle } from './chartOverlays';
  * internal convergence timestamps) do not change chart-line geometry, so they
  * must not wake the full Chart screen.
  */
+// Cache by array reference: the store re-runs this selector on every publication,
+// and the same array reference is often presented again. A hit returns the
+// remembered signature in O(1) without building any new text.
+const chartPositionStructuralSignatureCache = new WeakMap<readonly PositionItem[], string>();
+
 export const buildChartPositionStructuralSignature = (
   positions: readonly PositionItem[],
 ): string => {
-  let signature = `${positions.length}\u001e`;
+  const cached = chartPositionStructuralSignatureCache.get(positions);
+  if (cached !== undefined) return cached;
+
+  // Streaming dual FNV-1a hash over the same ten structural fields as the old
+  // joined signature (id, symbol, side, volume, open price, swap, commission,
+  // open time, stop loss, take profit). Price, profit/loss and local timestamps
+  // are left out on purpose. Field separators are mixed in so field boundaries
+  // can never be confused. The first hash reads forward, the second backward.
+  let h1 = 2_166_136_261;
+  let h2 = (2_166_136_261 ^ 0x9e3779b9) >>> 0;
+  const mix = (text: string): void => {
+    for (let index = 0; index < text.length; index += 1) {
+      h1 = Math.imul(h1 ^ text.charCodeAt(index), 16_777_619) >>> 0;
+    }
+    for (let index = text.length - 1; index >= 0; index -= 1) {
+      h2 = Math.imul(h2 ^ text.charCodeAt(index), 16_777_619) >>> 0;
+    }
+  };
+
   for (let index = 0; index < positions.length; index += 1) {
     const position = positions[index];
-    signature +=
-      `${position.id}\u001f${position.symbol}\u001f${position.side}\u001f${position.volume}\u001f` +
-      `${position.openPrice}\u001f${position.swap}\u001f${position.commission ?? 'n'}\u001f` +
-      `${position.openTime}\u001f${position.sl ?? 'n'}\u001f${position.tp ?? 'n'}\u001e`;
+    mix(String(position.id));
+    mix('\u001f');
+    mix(String(position.symbol));
+    mix('\u001f');
+    mix(String(position.side));
+    mix('\u001f');
+    mix(String(position.volume));
+    mix('\u001f');
+    mix(String(position.openPrice));
+    mix('\u001f');
+    mix(String(position.swap));
+    mix('\u001f');
+    mix(String(position.commission ?? 'n'));
+    mix('\u001f');
+    mix(String(position.openTime));
+    mix('\u001f');
+    mix(String(position.sl ?? 'n'));
+    mix('\u001f');
+    mix(String(position.tp ?? 'n'));
+    mix('\u001e');
   }
 
+  const signature = `${positions.length}:${h1.toString(16)}:${h2.toString(16)}`;
+  chartPositionStructuralSignatureCache.set(positions, signature);
   return signature;
 };
 

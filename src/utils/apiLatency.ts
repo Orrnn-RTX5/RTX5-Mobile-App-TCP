@@ -59,6 +59,7 @@ type TimedFetchMeta = {
   endpoint?: string;
   source?: ApiLatencySource;
   timeoutMs?: number;
+  bodyTimeoutMs?: number;
 };
 
 // Maximum number of latency samples retained in memory.
@@ -70,10 +71,10 @@ const API_LATENCY_WARN_MS = 1000;
 // Threshold (3000ms) above which a request is classified as 'slow' in dev logs.
 const API_LATENCY_SLOW_MS = 3000;
 
-// Default frontend HTTP timeout (7000ms unless overridden by `EXPO_PUBLIC_API_FETCH_TIMEOUT_MS`, minimum 1000ms).
+// Default frontend HTTP timeout (15000ms unless overridden by `EXPO_PUBLIC_API_FETCH_TIMEOUT_MS`, minimum 1000ms).
 export const API_FETCH_TIMEOUT_MS = Math.max(
   1000,
-  Number(process.env.EXPO_PUBLIC_API_FETCH_TIMEOUT_MS) || 7000,
+  Number(process.env.EXPO_PUBLIC_API_FETCH_TIMEOUT_MS) || 15_000,
 );
 
 // Opt-in flag to also log fast ('ok') API responses in Metro when `EXPO_PUBLIC_DEBUG_API_LATENCY === 'true'`.
@@ -97,11 +98,119 @@ const activeTimedFetches = new Set<TrackedTimedFetchEntry>();
 let timedFetchBackgroundSuspended = false;
 let timedFetchOtaReloadQuiesced = false;
 
-const createLifecycleAbortError = (message: string): Error => {
+export const createLifecycleAbortError = (message: string): Error => {
   const error = new Error(message);
   error.name = 'AbortError';
   return error;
 };
+
+const LOOPBACK_BRIDGE_HTTP_URL_PATTERN =
+  /^https?:\/\/(?:127\.0\.0\.1|localhost):(?:18404|18414)(?:\/|\?|$)/i;
+
+let cachedRuntimePlatformOs: string | null = null;
+
+function getRuntimePlatformOs(): string {
+  if (cachedRuntimePlatformOs !== null) {
+    return cachedRuntimePlatformOs;
+  }
+  try {
+    // Lazy require keeps this module pure-Node-safe for unit tests while resolving
+    // `Platform.OS` cleanly in React Native / Metro bundles.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as { Platform?: { OS?: unknown } } | null;
+    cachedRuntimePlatformOs = typeof rn?.Platform?.OS === 'string' ? rn.Platform.OS : '';
+  } catch {
+    cachedRuntimePlatformOs = '';
+  }
+  return cachedRuntimePlatformOs;
+}
+
+function extractRequestUrlString(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  if (input && typeof input === 'object' && 'url' in input && typeof input.url === 'string') {
+    return input.url;
+  }
+  return '';
+}
+
+/**
+ * Returns true when `input` targets the embedded mobile loopback HTTP bridge
+ * (`http(s)://127.0.0.1:18404|18414` or `localhost:18404|18414`).
+ */
+export function isLoopbackBridgeHttpUrl(input: RequestInfo | URL): boolean {
+  const url = extractRequestUrlString(input).trim();
+  return url.length > 0 && LOOPBACK_BRIDGE_HTTP_URL_PATTERN.test(url);
+}
+
+/**
+ * On iOS, adds `Connection: close` to HTTP requests targeting the embedded local
+ * Go loopback bridge (`127.0.0.1:18404` / `18414`) unless the caller already set
+ * a `Connection` header.
+ *
+ * Why (`RTX5-MOBILE-7` / `RTX5-MOBILE-3` / `RTX5-MOBILE-6`):
+ * iOS reclaims idle BSD loopback sockets pooled by `NSURLSession` while the app
+ * is suspended in background. Even on already-shipped App Store binaries (`#43`),
+ * Go's `net/http.Server` honors `Connection: close` and closes the loopback fd
+ * cleanly after each response (~0.08ms loopback reconnect cost), ensuring ZERO
+ * idle loopback sockets survive into iOS suspension to trigger `SIGPIPE` on wake.
+ */
+export function applyIosLoopbackConnectionCloseHeader(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  platformOs: string = getRuntimePlatformOs(),
+): RequestInit | undefined {
+  if (platformOs !== 'ios' || !isLoopbackBridgeHttpUrl(input)) {
+    return init;
+  }
+
+  const existingHeaders = init?.headers;
+  if (!existingHeaders) {
+    return {
+      ...init,
+      headers: { Connection: 'close' },
+    };
+  }
+
+  if (typeof Headers !== 'undefined' && existingHeaders instanceof Headers) {
+    if (existingHeaders.has('connection')) {
+      return init;
+    }
+    const nextHeaders = new Headers(existingHeaders);
+    nextHeaders.set('Connection', 'close');
+    return {
+      ...init,
+      headers: nextHeaders,
+    };
+  }
+
+  if (Array.isArray(existingHeaders)) {
+    const hasConnection = existingHeaders.some(
+      (entry) => Array.isArray(entry) && typeof entry[0] === 'string' && entry[0].toLowerCase() === 'connection',
+    );
+    if (hasConnection) {
+      return init;
+    }
+    return {
+      ...init,
+      headers: [...existingHeaders, ['Connection', 'close']],
+    };
+  }
+
+  const headerRecord = existingHeaders as Record<string, string>;
+  const hasConnection = Object.keys(headerRecord).some((key) => key.toLowerCase() === 'connection');
+  if (hasConnection) {
+    return init;
+  }
+
+  return {
+    ...init,
+    headers: {
+      ...headerRecord,
+      Connection: 'close',
+    },
+  };
+}
 
 /** Marks whether the native app is currently suspended in OS background. */
 export function setTimedFetchBackgroundSuspended(suspended: boolean): void {
@@ -126,7 +235,8 @@ export function isTimedFetchOtaReloadQuiesced(): boolean {
 /** Returns true when an error came from an intentional AbortController / lifecycle suspension. */
 export function isAbortOrLifecycleSuspensionError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
-  const record = error as { name?: unknown; message?: unknown };
+  const record = error as { name?: unknown; message?: unknown; isTimeout?: unknown };
+  if (record.isTimeout === true || record.name === 'TimeoutError') return false;
   if (record.name === 'AbortError') return true;
   if (typeof record.message === 'string') {
     return (
@@ -260,12 +370,100 @@ export function clearApiLatencySamples() {
   samples = [];
 }
 
-// Builds an `AbortError` describing the client timeout duration.
-const createTimeoutError = (timeoutMs: number) => {
-  const error = new Error(`Request timed out after ${timeoutMs}ms`);
-  error.name = 'AbortError';
+export type ApiTimeoutError = Error & { isTimeout?: boolean };
+
+// Builds a `TimeoutError` describing the client timeout duration so timeout
+// failures remain distinguishable from caller/lifecycle `AbortError` cancellations.
+const createTimeoutError = (timeoutMs: number): ApiTimeoutError => {
+  const error = new Error(`Request timed out after ${timeoutMs}ms`) as ApiTimeoutError;
+  error.name = 'TimeoutError';
+  error.isTimeout = true;
   return error;
 };
+
+const GUARDED_BODY_TIMEOUT_METHODS = new Set<PropertyKey>([
+  'json',
+  'text',
+  'arrayBuffer',
+  'blob',
+  'bytes',
+]);
+
+// Wraps a `Response` via `Proxy` so body-reading calls (`.json()`, `.text()`,
+// `.arrayBuffer()`, etc.) remain bounded on stalled 2G/3G sockets after HTTP
+// headers have arrived, without breaking prototype getters (`ok`, `status`,
+// `headers`, `clone()`) or raw streaming `response.body` consumers.
+function wrapResponseWithBodyTimeout(
+  response: Response,
+  controller: AbortController,
+  bodyTimeoutMs: number,
+  source: ApiLatencySource,
+  shouldReportNetworkQuality: boolean,
+): Response {
+  if (typeof Proxy === 'undefined' || !response || typeof response !== 'object') {
+    return response;
+  }
+
+  return new Proxy(response, {
+    get(target, property) {
+      if (property === 'clone' && typeof target.clone === 'function') {
+        return () =>
+          wrapResponseWithBodyTimeout(
+            target.clone(),
+            controller,
+            bodyTimeoutMs,
+            source,
+            shouldReportNetworkQuality,
+          );
+      }
+
+      const value = Reflect.get(target, property, target);
+      if (GUARDED_BODY_TIMEOUT_METHODS.has(property) && typeof value === 'function') {
+        return async (...args: unknown[]) => {
+          const trackedEntry: TrackedTimedFetchEntry = { controller, source };
+          activeTimedFetches.add(trackedEntry);
+          let bodyTimer: ReturnType<typeof setTimeout> | null = null;
+          let bodyTimedOut = false;
+
+          const readPromise = Promise.resolve().then(() => Reflect.apply(value, target, args));
+          // Prevent late unhandled rejections if the body timeout rejects first.
+          readPromise.catch(() => undefined);
+
+          const bodyTimeoutPromise = new Promise<never>((_resolve, reject) => {
+            bodyTimer = setTimeout(() => {
+              bodyTimedOut = true;
+              try {
+                controller.abort();
+              } catch {
+                // Ignore abort errors on already-settled sockets.
+              }
+              if (shouldReportNetworkQuality) {
+                reportNetworkTimeout();
+              }
+              reject(createTimeoutError(bodyTimeoutMs));
+            }, bodyTimeoutMs);
+          });
+
+          try {
+            return await Promise.race([readPromise, bodyTimeoutPromise]);
+          } catch (error) {
+            if (bodyTimedOut) {
+              throw createTimeoutError(bodyTimeoutMs);
+            }
+            throw error;
+          } finally {
+            if (bodyTimer !== null) {
+              clearTimeout(bodyTimer);
+            }
+            activeTimedFetches.delete(trackedEntry);
+          }
+        };
+      }
+
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
 
 // Wraps a `RequestInit` with a linked `AbortController` (tracked in `activeTimedFetches`)
 // and an optional client timeout timer so caller aborts, lifecycle aborts, and timeouts all work.
@@ -292,6 +490,7 @@ function createTimedFetchInit(
   if (typeof AbortController === 'undefined') {
     return {
       init,
+      controller: null as AbortController | null,
       state,
       timeoutPromise: hasClientTimeout ? createTimeoutPromise(() => undefined) : null,
       cleanup: () => {
@@ -318,6 +517,7 @@ function createTimedFetchInit(
       ...init,
       signal: controller.signal,
     },
+    controller,
     state,
     timeoutPromise: hasClientTimeout ? createTimeoutPromise(() => controller.abort()) : null,
     cleanup: () => {
@@ -338,7 +538,7 @@ export async function timedFetch(
   const method = (meta.method ?? init?.method ?? 'GET').toUpperCase();
   const endpoint = meta.endpoint ?? String(input);
   const source: ApiLatencySource = meta.source ?? 'unknown';
-  const timeoutMs = meta.timeoutMs ?? API_FETCH_TIMEOUT_MS;
+  const requestedTimeoutMs = meta.timeoutMs ?? API_FETCH_TIMEOUT_MS;
 
   // Reject brand-new native HTTP requests while an OTA reload is actively tearing down the
   // old Hermes runtime (`RTX5-MOBILE-4`) or while read/polling requests fire after iOS/Android
@@ -353,8 +553,15 @@ export async function timedFetch(
   // timeoutMs <= 0 (or non-finite) disables the client-side abort entirely.
   // Chart candle history uses this: a slow backend must be awaited, not failed
   // with "Request timed out". The caller's own AbortSignal and lifecycle aborts still cancel.
-  const hasClientTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
-  const timedRequest = createTimedFetchInit(init, timeoutMs, hasClientTimeout, source);
+  const hasClientTimeout = Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0;
+  const effectiveTimeoutMs =
+    hasClientTimeout && requestedTimeoutMs > 1_500 && isLowBandwidthNetwork()
+      ? getAdaptiveTimeoutMs(requestedTimeoutMs, 1.75, 45_000)
+      : requestedTimeoutMs;
+  const shouldReportNetworkQuality =
+    !endpoint.includes('/api/tcp-client/status') && meta.label !== 'tcp.status';
+  const normalizedInit = applyIosLoopbackConnectionCloseHeader(input, init);
+  const timedRequest = createTimedFetchInit(normalizedInit, effectiveTimeoutMs, hasClientTimeout, source);
 
   try {
     const fetchPromise = fetch(input, timedRequest.init);
@@ -364,6 +571,10 @@ export async function timedFetch(
     const response = timedRequest.timeoutPromise
       ? await Promise.race([fetchPromise, timedRequest.timeoutPromise])
       : await fetchPromise;
+
+    if (shouldReportNetworkQuality && response.ok) {
+      reportNetworkSuccess();
+    }
 
     // Record latency for completed HTTP responses.
     recordApiLatency({
@@ -376,10 +587,31 @@ export async function timedFetch(
       durationMs: getApiLatencyNow() - startedAtMs,
     });
 
-    return response;
+    const bodyTimeoutMs =
+      meta.bodyTimeoutMs !== undefined &&
+      Number.isFinite(meta.bodyTimeoutMs) &&
+      meta.bodyTimeoutMs > 0
+        ? meta.bodyTimeoutMs
+        : Math.max(effectiveTimeoutMs, 15_000);
+
+    return hasClientTimeout && timedRequest.controller
+      ? wrapResponseWithBodyTimeout(
+          response,
+          timedRequest.controller,
+          bodyTimeoutMs,
+          source,
+          shouldReportNetworkQuality,
+        )
+      : response;
   } catch (error) {
-    // Normalize timeout aborts to our standard `Request timed out after ${timeoutMs}ms` error before recording and rethrowing.
-    const resolvedError = timedRequest.state.didTimeout ? createTimeoutError(timeoutMs) : error;
+    if (timedRequest.state.didTimeout && shouldReportNetworkQuality) {
+      reportNetworkTimeout();
+    }
+
+    // Normalize timeout aborts to our standard `Request timed out after ${effectiveTimeoutMs}ms` error before recording and rethrowing.
+    const resolvedError = timedRequest.state.didTimeout
+      ? createTimeoutError(effectiveTimeoutMs)
+      : error;
     recordApiLatency({
       label: meta.label,
       method,
@@ -398,4 +630,10 @@ export async function timedFetch(
   }
 }
 
+import {
+  getAdaptiveTimeoutMs,
+  isLowBandwidthNetwork,
+  reportNetworkSuccess,
+  reportNetworkTimeout,
+} from './networkQuality';
 import { redactSensitiveString } from './securityRedaction';

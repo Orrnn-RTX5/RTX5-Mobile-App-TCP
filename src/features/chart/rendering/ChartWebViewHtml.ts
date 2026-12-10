@@ -235,9 +235,10 @@ export const CH_HTML = `
         transform: scaleY(0.55) !important;
       }
       .rtx5-anchored-trade-line[data-rtx5-open-position="true"][data-rtx5-line-style="dashed"] {
-        height: 1.5px !important;
-        background-size: 10px 1.5px !important;
-        transform: none !important;
+        height: 1px !important;
+        background-size: 10px 1px !important;
+        transform-origin: top left !important;
+        transform: scaleY(0.55) !important;
       }
       .rtx5-anchored-trade-line[data-rtx5-line-style="dotted"] {
         border-top-width: 0px !important;
@@ -348,24 +349,24 @@ export const CH_HTML = `
     <svg id="rtx5-period-separators" aria-hidden="true"></svg>
     <svg id="rtx5-axis-dividers" aria-hidden="true"></svg>
     <script>
-      // ─────────────────────────────────────────────────────────────────
+      // -----------------------------------------------------------------
       //   Minimal, fresh candle pipeline
       //
       //   Contract with the React Native host:
-      //     • host calls initChart(opts, chartType, candles, displayDecimals)
+      //     - host calls initChart(opts, chartType, candles, displayDecimals)
       //         once per (symbol, timeframe, type) change
-      //     • host calls updateChartData(candles) whenever the canonical
+      //     - host calls updateChartData(candles) whenever the canonical
       //         history+live candle array changes
-      //     • host may still call updateTick(candle) for narrow live patches,
+      //     - host may still call updateTick(candle) for narrow live patches,
       //         but the chart no longer depends on a second websocket delta
       //         bridge to stay in sync
-      //     • host calls setLivePriceLine(price) for the single live Bid line
+      //     - host calls setLivePriceLine(price) for the single live Bid line
       //
       //   Native candlesticks use the RTX5 custom series so wick/body
       //   geometry stays centered and stable on mobile WebView pixel grids.
       //   Line and OHLC bars still use the standard lightweight-charts
       //   series implementations. Pre-existing gaps in the data stay visible.
-      // ─────────────────────────────────────────────────────────────────
+      // -----------------------------------------------------------------
       // Diagnostic: verify library loaded
       if (typeof LightweightCharts === 'undefined') {
         try {
@@ -390,7 +391,7 @@ export const CH_HTML = `
       // causing history to blank on bucket updates).
       var directionPriceLine = null;
       var directionPriceLineVisible = true;
-      // Same idea on the move-bars pane — horizontal line at the live bar's
+      // Same idea on the move-bars pane -- horizontal line at the live bar's
       // move magnitude, tinted blue / red in lockstep with the candle.
       var moveDirectionPriceLine = null;
       var lastBarTime = 0;
@@ -417,6 +418,19 @@ export const CH_HTML = `
           return false;
         }
       })();
+      var isAndroidWebView = (function() {
+        try {
+          var ua = typeof navigator !== 'undefined' && navigator.userAgent ? navigator.userAgent : '';
+          return /Android/i.test(ua);
+        } catch (_androidDetectErr) {
+          return false;
+        }
+      })();
+      var _pendingResizeOnResume = false;
+      var _collapsedChartWidth = 0;
+      var _collapsedChartHeight = 0;
+      var _collapsedVisibleLogicalRange = null;
+      var _chartCollapsedForHiddenAndroid = false;
       var resetChartTapGestureState = null;
       var cachedChartContextSnapshots = Object.create(null);
       var cachedChartContextLru = [];
@@ -441,6 +455,8 @@ export const CH_HTML = `
       // Comparing against the applied identity keeps an old symbol's numeric
       // price window from leaking into a newer init request.
       var appliedChartDataContextSig = '';
+      var appliedChartDataDisplayDecimals = null;
+      var previousDisplayDecimalsBeforeChange = null;
       var lastRequestedDisplayDecimals = 2;
       var lastLivePrice = null;
       var lastBidPrice = null;
@@ -486,7 +502,7 @@ export const CH_HTML = `
       var chartWindowSplitModeRevision = 0;
       var pendingPointerTap = null;
       var suppressChartTapUntil = 0;
-      var lastPriceLineDirection = null; // 'up' | 'down' — last colour applied
+      var lastPriceLineDirection = null; // 'up' | 'down' -- last colour applied
       var overlayRefreshRaf = 0;
       var marketPriceScaleDomRefreshRaf = 0;
       var marketPriceScaleDomRefreshFallbackHandle = 0;
@@ -1495,7 +1511,7 @@ export const CH_HTML = `
         if (isValidPriceRange(syntheticRightPriceScaleFallbackRange)) {
           return normalizePriceRange(syntheticRightPriceScaleFallbackRange);
         }
-        // Prefer the COORDINATE range — it is the exact inverse of the
+        // Prefer the COORDINATE range -- it is the exact inverse of the
         // series.priceToCoordinate() mapping used to POSITION the labels, so the
         // generated label range always matches where labels actually land and
         // the axis fills top-to-bottom. getVisibleRange() is the scale's logical
@@ -1729,12 +1745,12 @@ export const CH_HTML = `
         return resolveRightPriceScaleFallbackNiceStepFromRaw(rawStep, preferDense === true);
       }
 
-      // Snap an exact "ideal" step to the NEAREST nice step (1/2/2.5/5/10 ×10ⁿ),
-      // measuring distance in log space. The nice fractions jump by up to ×2, so
-      // "pick the coarsest step ≥ ideal" (the old approach) lands the label gap
-      // anywhere from ~0.6× to ~2× the target depending on where a symbol's price
-      // span happens to fall between two steps — cramped for some symbols, sparse
-      // for others. Nearest-in-log instead keeps the rendered gap within ~×1.41
+      // Snap an exact "ideal" step to the NEAREST nice step (1/2/2.5/5/10 x10^n),
+      // measuring distance in log space. The nice fractions jump by up to x2, so
+      // "pick the coarsest step >= ideal" (the old approach) lands the label gap
+      // anywhere from ~0.6x to ~2x the target depending on where a symbol's price
+      // span happens to fall between two steps -- cramped for some symbols, sparse
+      // for others. Nearest-in-log instead keeps the rendered gap within ~x1.41
       // of the target for EVERY symbol and zoom, so the scale is uniformly
       // professional (never too close, never too wide) without per-symbol tuning.
       function resolveRightPriceScaleFallbackNearestNiceStep(idealStep) {
@@ -1905,7 +1921,7 @@ export const CH_HTML = `
         // Dynamic, symbol-agnostic step: derive the exact step that would place
         // labels exactly targetLabelGap px apart for THIS symbol's price span and
         // pane height, then snap it to the nearest nice step. This bounds the
-        // rendered gap to ~×1.41 of the target for every symbol — no per-symbol
+        // rendered gap to ~x1.41 of the target for every symbol -- no per-symbol
         // tuning, never cramped, never sparse.
         var idealStep = (span * targetLabelGap) / plotHeightPx;
         var step = resolveRightPriceScaleFallbackNearestNiceStep(idealStep);
@@ -2023,7 +2039,7 @@ export const CH_HTML = `
         }
         // Bottom boundary label must YIELD to round-number labels, not cull them.
         // forceEdge=true here used to delete the nearest round label within
-        // minTickGap to seat the exact range.from value — but that boundary label
+        // minTickGap to seat the exact range.from value -- but that boundary label
         // sits behind the live-price tag and is invisible, so as the live range
         // drifted it intermittently erased a real round label (e.g. 0.70755) and
         // left a visible gap. forceEdge=false keeps the round label and only adds
@@ -4584,7 +4600,7 @@ export const CH_HTML = `
 
       function isDrawingToolInteractionActive() {
         // While a drawing tool is armed (or an existing drawing is being
-        // drag-edited), the finger owns the drawing point — the chart body
+        // drag-edited), the finger owns the drawing point -- the chart body
         // must not vertically pan underneath it, otherwise the price under
         // the finger never changes and every dragged line comes out flat.
         try {
@@ -4974,7 +4990,7 @@ export const CH_HTML = `
 
       function lockVisiblePriceScaleRange(forceAutoScale, attempt) {
         // Previously this function snapshot the current visible price range
-        // and called setAutoScale(false) + setVisibleRange(snapshot) — i.e.
+        // and called setAutoScale(false) + setVisibleRange(snapshot) -- i.e.
         // it FROZE the price axis. That was fine for the initial bootstrap
         // but became a real bug for horizontal panning: scrolling left
         // exposes older bars at different prices, but the frozen range
@@ -5087,7 +5103,7 @@ export const CH_HTML = `
       }
 
       function postChartGeometry() {
-        if (!chart) {
+        if (!chart || _chartCollapsedForHiddenAndroid) {
           return;
         }
         try {
@@ -5354,7 +5370,7 @@ export const CH_HTML = `
           cancelGestureRightPriceScaleFallbackRefresh();
         }
         // Full DOM rebuilds wait for gesture idle, but trade markers must not
-        // drift off their real prices meanwhile — keep positions glued.
+        // drift off their real prices meanwhile -- keep positions glued.
         scheduleTradeOverlayReposition();
       }
 
@@ -5656,7 +5672,7 @@ export const CH_HTML = `
           }, 90);
         };
 
-        // ── Vertical candle panning state ──
+        // -- Vertical candle panning state --
         // When the user drags vertically on the chart area, we disable
         // auto-scale and shift the visible price range. This makes the
         // candles move up/down while the chart container stays fixed.
@@ -5666,7 +5682,7 @@ export const CH_HTML = `
         var activePointerCount = 0;
         var multiTouchPriceScaleState = null;
         var CHART_SCALE_TAP_SUPPRESSION_MS = 1200;
-        // Set when ≥2 fingers are ever down in a single gesture; cleared when
+        // Set when >=2 fingers are ever down in a single gesture; cleared when
         // all fingers lift. Prevents a tap firing after a slow pinch-zoom where
         // the time-based suppression window already expired.
         var gestureHadMultitouch = false;
@@ -6137,7 +6153,7 @@ export const CH_HTML = `
           var newestIdx = (state.velHead - 1 + VERT_PAN_VEL_BUFFER_SIZE) % VERT_PAN_VEL_BUFFER_SIZE;
           var newestT = state.velT[newestIdx];
           if (typeof newestT !== 'number' || now - newestT > 95) {
-            // The finger paused on the glass before lifting — settle cleanly without a fling.
+            // The finger paused on the glass before lifting -- settle cleanly without a fling.
             return { vy: 0, vx: 0 };
           }
           var newestY = state.velY[newestIdx];
@@ -6365,7 +6381,7 @@ export const CH_HTML = `
                   ? 0.55 * instantVelocity + 0.45 * vertPanState.velocityPxMs
                   : instantVelocity;
             } else if (moveDt >= 120) {
-              // The finger paused — a lift now is a place, not a fling.
+              // The finger paused -- a lift now is a place, not a fling.
               vertPanState.velocityPxMs = 0;
             }
           }
@@ -6792,7 +6808,7 @@ export const CH_HTML = `
 
         var resetAutoScale = function() {
           // Aggressively re-enable autoScale on the right price axis. Use
-          // applyOptions({autoScale: true}) AND setAutoScale(true) — the
+          // applyOptions({autoScale: true}) AND setAutoScale(true) -- the
           // first forces lightweight-charts to reset its internal pinch /
           // pan price-range cache; the second is the older API that some
           // chart builds still respond to. Without both, a previous pinch
@@ -7750,7 +7766,7 @@ export const CH_HTML = `
             // on each move drops the WebView far below MT5-like frame cadence.
             scheduleGestureRightPriceScaleFallbackRefresh();
             // Position-only trade-marker tracking is cheap enough to run per
-            // pinch frame — markers stay pinned to their real prices while
+            // pinch frame -- markers stay pinned to their real prices while
             // the scale changes under them.
             scheduleTradeOverlayReposition();
             return;
@@ -7777,7 +7793,7 @@ export const CH_HTML = `
             lastVertPanClientX = point.x;
           }
           if (point && vertPanState) {
-            // Already in a vertical/2D pan — continue it
+            // Already in a vertical/2D pan -- continue it
             continueVerticalPan(point.y);
             stopChartEvent(event);
             return;
@@ -8057,7 +8073,7 @@ export const CH_HTML = `
           if (Date.now() <= suppressChartTapUntil) {
             if (activePointerCount <= 0) {
               // Same manual-window restore / unowned auto-fit when a pinch
-              // is cancelled — see onPointerUp for the full rationale.
+              // is cancelled -- see onPointerUp for the full rationale.
               if (gestureHadMultitouch) {
                 settlePinchPriceScale();
               }
@@ -8921,7 +8937,7 @@ export const CH_HTML = `
       }
 
       function requestHistoryPaginationForVisibleRange(range) {
-        if (!shouldPaginateForVisibleLogicalRange(range)) {
+        if (_chartCollapsedForHiddenAndroid || !shouldPaginateForVisibleLogicalRange(range)) {
           return;
         }
         var now = Date.now();
@@ -8969,6 +8985,9 @@ export const CH_HTML = `
             typeof displayDecimals === 'number' && isFinite(displayDecimals) && displayDecimals >= 0
               ? Math.max(0, Math.min(10, Math.round(displayDecimals)))
               : lastDisplayDecimals;
+          if (decimals !== lastDisplayDecimals) {
+            previousDisplayDecimalsBeforeChange = lastDisplayDecimals;
+          }
           lastRequestedDisplayDecimals = decimals;
           lastDisplayDecimals = decimals;
           var priceFormat = makePriceFormat(decimals);
@@ -9400,7 +9419,7 @@ export const CH_HTML = `
         return direction;
       }
 
-      // Pending init args — stored so the ResizeObserver or rAF retry
+      // Pending init args -- stored so the ResizeObserver or rAF retry
       // can re-run chart creation if the container had zero dimensions
       // on the first attempt (common on Android light theme first load).
       var _pendingInit = null;
@@ -9479,7 +9498,7 @@ export const CH_HTML = `
         var h = viewportSize.height;
 
         // If the container has zero dimensions, the browser hasn't laid out
-        // the WebView yet. Defer to the next animation frame — the
+        // the WebView yet. Defer to the next animation frame -- the
         // ResizeObserver will also catch it as a fallback.
         if (w === 0 || h === 0) {
           if (!_pendingInit) {
@@ -9568,6 +9587,8 @@ export const CH_HTML = `
         }
         clearMovingVerticalGrid();
         clearChartAxisDividers();
+        _chartCollapsedForHiddenAndroid = false;
+        _collapsedVisibleLogicalRange = null;
         if (chart) {
           // Series-marker primitives survive setData, but a full chart rebuild
           // destroys their owner. Detach while the old series is still valid so
@@ -9754,12 +9775,13 @@ export const CH_HTML = `
             typeof chart.timeScale().subscribeVisibleLogicalRangeChange === 'function'
           ) {
             chart.timeScale().subscribeVisibleLogicalRangeChange(function(range) {
+              if (_chartCollapsedForHiddenAndroid) return;
               if (keepTradeLineDragTimeScaleLocked(false)) return;
               if (clampVisibleLogicalRangeToLiveEdge(range)) {
                 return;
               }
               // Any visible-range change (pan, momentum, zoom, autoscroll
-              // follow, history load) can shift the autoscaled price range —
+              // follow, history load) can shift the autoscaled price range --
               // recompute trade-marker positions from their real prices every
               // time so markers never drift or stick at stale pixels.
               scheduleTradeOverlayReposition();
@@ -9827,7 +9849,7 @@ export const CH_HTML = `
         // We render our own direction-coloured price line via
         // directionPriceLine (created post-data-load), so the series'
         // built-in last-price line is suppressed (priceLineVisible: false).
-        // lastValueVisible: false removes its right-axis label too —
+        // lastValueVisible: false removes its right-axis label too --
         // otherwise the axis showed two labels stacked at the same price.
         if (seriesType === 'line') {
           series = chart.addSeries(LightweightCharts.LineSeries, {
@@ -9952,7 +9974,7 @@ export const CH_HTML = `
           ensureDirectionPriceLine();
         }
 
-        // Initialize the drawing tools manager — this wires up all
+        // Initialize the drawing tools manager -- this wires up all
         // toolbar tools (trendline, fib, brush, text, pitchfork, etc.)
         // to real canvas-level drawing primitives via the enhanced bundle.
         try {
@@ -9964,7 +9986,7 @@ export const CH_HTML = `
                 downColor: colors.down,
               }));
             }
-            // Restore Chart Preferences → object descriptions before first paint.
+            // Restore Chart Preferences -> object descriptions before first paint.
             if (
               window._drawingManager &&
               typeof window._drawingManager.setShowObjectDescriptions === 'function'
@@ -10004,6 +10026,7 @@ export const CH_HTML = `
         } catch (_chartTapErr) {}
 
         appliedChartDataContextSig = resolvedDataContextSig;
+        appliedChartDataDisplayDecimals = lastDisplayDecimals;
         applyOverlayPayload(_overlayPayload);
         setLivePriceLine(lastLivePrice);
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
@@ -10067,7 +10090,7 @@ export const CH_HTML = `
 
           // Defer to requestAnimationFrame so the browser completes layout
           // before we measure the container. This is the core fix for the
-          // "light theme first load" bug — on Android, the WebView container
+          // "light theme first load" bug -- on Android, the WebView container
           // has 0x0 dimensions until the first paint cycle completes.
           var initDispatched = false;
           var runDeferredInitChart = function() {
@@ -10285,12 +10308,16 @@ export const CH_HTML = `
         }
       }
 
-      // ResizeObserver — auto-resize the chart when the WebView container
+      // ResizeObserver -- auto-resize the chart when the WebView container
       // dimensions change (orientation, tab switch, delayed layout).
-      // Also catches the zero-dimension → real-dimension transition.
+      // Also catches the zero-dimension -> real-dimension transition.
       try {
         if (typeof ResizeObserver === 'function') {
           var _resizeObserver = new ResizeObserver(function(entries) {
+          if (!chartRuntimeActive && !_pendingInit) {
+            _pendingResizeOnResume = true;
+            return;
+          }
           var entry = entries[0];
           if (!entry) return;
           var viewportSize = resolveChartViewportSize(entry.contentRect.width, entry.contentRect.height);
@@ -10298,7 +10325,7 @@ export const CH_HTML = `
           var h = viewportSize.height;
           if (w > 0 && h > 0) {
             if (_pendingInit) {
-              // Container just got real dimensions — run the deferred init.
+              // Container just got real dimensions -- run the deferred init.
               _doInitChart(
                 _pendingInit.opts,
                 _pendingInit.chartType,
@@ -10311,7 +10338,7 @@ export const CH_HTML = `
                 _pendingInit.initRequestGeneration
               );
             } else if (chart) {
-              // Chart exists — just resize it to match.
+              // Chart exists -- just resize it to match.
               try {
                 chart.resize(w, h);
                 updateChartPaneBackgroundLayer();
@@ -10329,7 +10356,7 @@ export const CH_HTML = `
         if (chartElForResize) _resizeObserver.observe(chartElForResize);
         }
       } catch(_) {
-        // ResizeObserver not available on very old WebViews — the rAF
+        // ResizeObserver not available on very old WebViews -- the rAF
         // fallback in _doInitChart handles it.
       }
 
@@ -10803,7 +10830,7 @@ export const CH_HTML = `
         var effectiveSnapshotCapacity = (typeof isIosWebView !== 'undefined' && isIosWebView)
           ? Math.min(2, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
           : isAndroidWebView
-            ? Math.min(4, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
+            ? Math.min(2, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY)
             : CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY;
         while (cachedChartContextLru.length > effectiveSnapshotCapacity) {
           var evictedContextSig = cachedChartContextLru.shift();
@@ -11102,6 +11129,13 @@ export const CH_HTML = `
           cancelPendingTickFlush();
           pendingTick = null;
           lastAppliedLiveTickRevision = 0;
+          var previousDataContextSig = appliedChartDataContextSig || lastInitDataContextSig || '';
+          var previousDisplayDecimals =
+            typeof appliedChartDataDisplayDecimals === 'number' && isFinite(appliedChartDataDisplayDecimals)
+              ? appliedChartDataDisplayDecimals
+              : (typeof previousDisplayDecimalsBeforeChange === 'number' && isFinite(previousDisplayDecimalsBeforeChange)
+                ? previousDisplayDecimalsBeforeChange
+                : lastDisplayDecimals);
           var previousRawSeriesData = lastRawSeriesData && lastRawSeriesData.length > 0
             ? lastRawSeriesData.slice()
             : [];
@@ -11147,15 +11181,40 @@ export const CH_HTML = `
             // the applied context so a later same-context shell rebuild keeps
             // this context's legitimate manual price window.
             appliedChartDataContextSig = paintedDataContextSig;
+            if (mapped.length > 0) {
+              appliedChartDataDisplayDecimals = lastDisplayDecimals;
+            } else if (previousDataContextSig !== paintedDataContextSig) {
+              appliedChartDataDisplayDecimals = null;
+            }
           }
-          if (mapped.length > 0 && paintedDataContextSig && !replayModeActive && updateOptions.replayMode !== true) {
+          if (paintedDataContextSig && !replayModeActive && updateOptions.replayMode !== true) {
             try {
-              rememberCachedChartContextSnapshot(
-                paintedDataContextSig,
-                seriesType,
-                lastRawSeriesData,
-                lastDisplayDecimals
-              );
+              // Cache the outgoing context when switching away (including iOS cold-switch
+              // clears where mapped.length === 0) instead of duplicating the currently active
+              // context (already held in lastRawSeriesData), preserving LRU slots for inactive
+              // contexts.
+              var hasIncomingReplacementData = mapped.length > 0 && paintedDataContextSig;
+              if (
+                previousDataContextSig &&
+                previousDataContextSig !== paintedDataContextSig &&
+                previousRawSeriesData.length > 0
+              ) {
+                rememberCachedChartContextSnapshot(
+                  previousDataContextSig,
+                  seriesType,
+                  previousRawSeriesData,
+                  typeof previousDisplayDecimals === 'number'
+                    ? previousDisplayDecimals
+                    : lastDisplayDecimals
+                );
+              }
+              if (hasIncomingReplacementData && cachedChartContextSnapshots[paintedDataContextSig]) {
+                delete cachedChartContextSnapshots[paintedDataContextSig];
+                var activeLruIdx = cachedChartContextLru.indexOf(paintedDataContextSig);
+                if (activeLruIdx >= 0) {
+                  cachedChartContextLru.splice(activeLruIdx, 1);
+                }
+              }
             } catch (_contextCacheUpdateError) {}
           }
           if (mapped.length > 0 && paintedDataContextSig && paintToken) {
@@ -11166,6 +11225,9 @@ export const CH_HTML = `
             // setData() has completed synchronously at this point; acknowledge
             // the applied, non-empty, tokenized series now so cached A -> B -> A
             // revisits can reveal the replacement immediately.
+            if (_chartCollapsedForHiddenAndroid) {
+              _collapsedVisibleLogicalRange = null;
+            }
             postChartDataPainted(paintedDataContextSig, paintToken);
           }
           // Area direction is presentation-only. Keep it downstream from the
@@ -11242,7 +11304,7 @@ export const CH_HTML = `
             healCollapsedPriceScaleRange(priceScaleReason, true);
           }
           if (shouldPreserveManualPriceScale) {
-            // setData can disturb the fixed scale — reassert the user's
+            // setData can disturb the fixed scale -- reassert the user's
             // locked price range and reposition trade markers against it.
             applyManualVerticalPanLockedRange();
             scheduleOverlayDomRefresh();
@@ -11803,7 +11865,7 @@ export const CH_HTML = `
       }
 
       /**
-       * IMPORTANT — DO NOT SEPARATE OR BYPASS THIS ATOMIC WEBVIEW TRANSACTION.
+       * IMPORTANT -- DO NOT SEPARATE OR BYPASS THIS ATOMIC WEBVIEW TRANSACTION.
        * Native has already placed the latest backend Bid into the forming
        * candle's close. This function deliberately reads the ONE live Bid line
        * from that accepted candle, then queues the candle and line together.
@@ -11875,7 +11937,7 @@ export const CH_HTML = `
       }
 
       // Create the dedicated direction-coloured price line at the live close
-      // if it doesn't exist yet. Safe to call repeatedly — no-ops once the
+      // if it doesn't exist yet. Safe to call repeatedly -- no-ops once the
       // instance is bound.
       function ensureDirectionPriceLine() {
         try {
@@ -11896,8 +11958,8 @@ export const CH_HTML = `
       }
 
       // Re-price and re-tint the direction line on every tick. Only calls
-      // applyOptions on the price-line instance we own — never on the main
-      // series — so it can't trigger a history redraw. If applyOptions
+      // applyOptions on the price-line instance we own -- never on the main
+      // series -- so it can't trigger a history redraw. If applyOptions
       // fails (e.g. the series was torn down underneath) we null the ref
       // so the next tick recreates a fresh instance on the live series.
       function refreshDirectionPriceLine() {
@@ -11926,7 +11988,7 @@ export const CH_HTML = `
         refreshDirectionPriceLine();
       }
 
-      // Current move magnitude for the active bar (|close − open|). This is
+      // Current move magnitude for the active bar (|close - open|). This is
       // the y-value the move-bars pane plots, and where its direction line
       // should sit.
       function pickLiveMoveValue() {
@@ -12474,7 +12536,7 @@ export const CH_HTML = `
       // Re-tint the live price line in place when the active candle flips
       // direction mid-bucket. Uses the current bull/bear candle colors.
       // We intentionally don't touch the candle series' or move-bars' own
-      // options — applyOptions on the main series can cause a full redraw
+      // options -- applyOptions on the main series can cause a full redraw
       // of the data, which was blanking history on some rebuilds.
       function refreshBidPriceLineColor() {
         if (!bidPriceLine) return;
@@ -12618,7 +12680,7 @@ export const CH_HTML = `
           window._drawingManager.zoomToFit();
         }
       }
-      // ── Position / Trade Level Lines ──────────────────────────────
+      // -- Position / Trade Level Lines ------------------------------
       // Manages entry price, TP, and SL horizontal lines on the chart.
       // Called from React Native whenever positions change or the user
       // toggles the "Show Trade Levels" setting.
@@ -12636,7 +12698,7 @@ export const CH_HTML = `
       var _tradeHistoryCanvasPrimitiveSeries = null;
       var _tradeHistoryCanvasRequestUpdate = null;
       // Stable DOM nodes for trade labels/lines/boxes. Never wipe the whole
-      // overlay layer on quote ticks — that was the visible horizontal blink
+      // overlay layer on quote ticks -- that was the visible horizontal blink
       // (open-trade lines are DOM-only with native lineVisible:false).
       var _overlayDomNodesByKey = Object.create(null);
       var activeTradeLineDrag = null;
@@ -12649,7 +12711,7 @@ export const CH_HTML = `
       // is redrawn by refreshOverlayDomLabels. Its text and price value remain
       // hidden until the drag finishes.
       // scheduleTradeLineDragDomRefresh already coalesces through requestAnimationFrame,
-      // so this can never rebuild more than once per frame — lowering the floor to
+      // so this can never rebuild more than once per frame -- lowering the floor to
       // one frame (~60fps) keeps the visible horizontal guide tracking the finger.
       var CHART_TRADE_LINE_DRAG_DOM_REFRESH_INTERVAL_MS = 16;
       var TRADE_LINE_MAGNIFIER_SIZE = 120;
@@ -12872,7 +12934,7 @@ export const CH_HTML = `
           syncOverlayLabelLayerPaneClip(_overlayLabelLayer);
           return _overlayLabelLayer;
         }
-        // Layer was recreated (chart re-init) — drop stale node refs.
+        // Layer was recreated (chart re-init) -- drop stale node refs.
         _overlayDomNodesByKey = Object.create(null);
         el.style.position = 'relative';
         _overlayLabelLayer = document.createElement('div');
@@ -12956,14 +13018,14 @@ export const CH_HTML = `
       // above the date/time scale. Price-scale margins reserve space inside
       // this pane; they are not the pane boundary. Trade markers whose real
       // price maps outside these bounds are CLIPPED (visibility:hidden), never
-      // removed — MT5 parity: an open trade may be off-viewport while the
+      // removed -- MT5 parity: an open trade may be off-viewport while the
       // market is far from its entry, and must reappear at its exact entry
       // price as soon as panning/zooming brings that price back on screen.
       function resolveTradeOverlayPaneBounds() {
         var metrics = resolvePrimaryPaneMetrics();
         var paneHeight = Math.max(0, Math.round(metrics.paneHeight || 0));
         if (!(paneHeight > 4)) {
-          // Metrics unavailable (layout still settling) — never hide markers
+          // Metrics unavailable (layout still settling) -- never hide markers
           // on bad data.
           return null;
         }
@@ -13750,8 +13812,8 @@ export const CH_HTML = `
       // Position-only pass over the trade-anchored overlay DOM (entry/SL/TP
       // dotted lines, their BUY/SELL labels, right-axis price boxes). It
       // recomputes each node's y from the trade's REAL price via
-      // series.priceToCoordinate on every visible-range change — including
-      // active pan / pinch / momentum frames — so markers stay glued to their
+      // series.priceToCoordinate on every visible-range change -- including
+      // active pan / pinch / momentum frames -- so markers stay glued to their
       // price while the chart moves. The position action bars use the same
       // price projection as their entry lines and axis boxes. Price-line nodes are never rebuilt here;
       // keyed closed-trade connectors are recalculated from their two exact
@@ -13794,6 +13856,36 @@ export const CH_HTML = `
           var anchoredLabelRecords = [];
           var anchoredLabelLane = resolveAnchoredOverlayLabelLane(_overlayLabelLayer, false);
           var openPositionLabelLane = resolveAnchoredOverlayLabelLane(_overlayLabelLayer, true);
+          var repositionPaneMetrics = typeof resolvePrimaryPaneMetrics === 'function'
+            ? resolvePrimaryPaneMetrics()
+            : null;
+          var repositionAxisMetrics = typeof resolveMarketPriceScaleAxisMetrics === 'function'
+            ? resolveMarketPriceScaleAxisMetrics(_overlayLabelLayer)
+            : null;
+          var repositionLineLeft = repositionPaneMetrics
+            ? Math.max(0, Math.round(repositionPaneMetrics.leftAxisWidth || 0))
+            : null;
+          var repositionLineWidth =
+            repositionLineLeft !== null
+              ? (
+                  repositionAxisMetrics &&
+                  typeof repositionAxisMetrics.axisLeft === 'number' &&
+                  isFinite(repositionAxisMetrics.axisLeft) &&
+                  repositionAxisMetrics.axisLeft > repositionLineLeft
+                    ? Math.max(0, Math.round(repositionAxisMetrics.axisLeft - repositionLineLeft))
+                    : Math.max(0, Math.round((repositionPaneMetrics && repositionPaneMetrics.paneWidth) || 0))
+                )
+              : 0;
+          var repositionLineLeftStr = repositionLineLeft !== null ? (repositionLineLeft + 'px') : null;
+          var repositionLineWidthStr = repositionLineWidth > 0 ? (repositionLineWidth + 'px') : null;
+          var repositionBoxLeftStr =
+            repositionAxisMetrics && typeof repositionAxisMetrics.axisLeft === 'number' && isFinite(repositionAxisMetrics.axisLeft)
+              ? (Math.round(repositionAxisMetrics.axisLeft) + 'px')
+              : null;
+          var repositionBoxWidthStr =
+            repositionAxisMetrics && typeof repositionAxisMetrics.axisWidth === 'number' && isFinite(repositionAxisMetrics.axisWidth) && repositionAxisMetrics.axisWidth > 0
+              ? (Math.round(repositionAxisMetrics.axisWidth) + 'px')
+              : null;
           for (var i = 0; i < lines.length; i++) {
             var ln = lines[i];
             if (!ln || !ln.id || typeof ln.price !== 'number' || !isFinite(ln.price)) continue;
@@ -13808,14 +13900,29 @@ export const CH_HTML = `
             var isOpenPosition = isOpenPositionOverlayLine(ln);
             if (lineNode) {
               if (!isOpenPosition) {
-                var nextNonOpenLineTop = Math.round(y) + 'px';
+                var nextNonOpenLineY = typeof snapOverlayLineY === 'function'
+                  ? snapOverlayLineY(y)
+                  : Math.round(y);
+                var nextNonOpenLineTop = nextNonOpenLineY + 'px';
                 if (lineNode._rtx5LastTop !== nextNonOpenLineTop) {
                   lineNode._rtx5LastTop = nextNonOpenLineTop;
-                  lineNode.style.top = Math.round(y) + 'px';
+                  if (typeof snapOverlayLineY === 'function') {
+                    lineNode.style.top = nextNonOpenLineTop;
+                  } else {
+                    lineNode.style.top = Math.round(y) + 'px';
+                  }
                 }
                 if (lineNode._rtx5LastVis !== visibility) {
                   lineNode._rtx5LastVis = visibility;
                   lineNode.style.visibility = visibility;
+                }
+                if (repositionLineLeftStr && lineNode._rtx5LastLeft !== repositionLineLeftStr) {
+                  lineNode._rtx5LastLeft = repositionLineLeftStr;
+                  lineNode.style.left = repositionLineLeftStr;
+                }
+                if (repositionLineWidthStr && lineNode._rtx5LastWidth !== repositionLineWidthStr) {
+                  lineNode._rtx5LastWidth = repositionLineWidthStr;
+                  lineNode.style.width = repositionLineWidthStr;
                 }
               }
             }
@@ -13869,6 +13976,14 @@ export const CH_HTML = `
                 if (boxNode._rtx5LastVis !== visibility) {
                   boxNode._rtx5LastVis = visibility;
                   boxNode.style.visibility = visibility;
+                }
+                if (repositionBoxLeftStr && boxNode._rtx5LastBoxLeft !== repositionBoxLeftStr) {
+                  boxNode._rtx5LastBoxLeft = repositionBoxLeftStr;
+                  boxNode.style.left = repositionBoxLeftStr;
+                }
+                if (repositionBoxWidthStr && boxNode._rtx5LastBoxWidth !== repositionBoxWidthStr) {
+                  boxNode._rtx5LastBoxWidth = repositionBoxWidthStr;
+                  boxNode.style.width = repositionBoxWidthStr;
                 }
               }
             }
@@ -13973,6 +14088,9 @@ export const CH_HTML = `
             }
             if (record.isOpenPosition) {
               var rowY = record.y;
+              rowY = typeof snapOverlayLineY === 'function'
+                ? snapOverlayLineY(rowY)
+                : Math.round(rowY);
               var rowOutcomeColor =
                 (overlapState && overlapState.isCluster && overlapState.clusterColor)
                   ? overlapState.clusterColor
@@ -13982,6 +14100,14 @@ export const CH_HTML = `
                 if (record.lineNode._rtx5LastTop !== rowYStr) {
                   record.lineNode._rtx5LastTop = rowYStr;
                   record.lineNode.style.top = rowY + 'px';
+                }
+                if (repositionLineLeftStr && record.lineNode._rtx5LastLeft !== repositionLineLeftStr) {
+                  record.lineNode._rtx5LastLeft = repositionLineLeftStr;
+                  record.lineNode.style.left = repositionLineLeftStr;
+                }
+                if (repositionLineWidthStr && record.lineNode._rtx5LastWidth !== repositionLineWidthStr) {
+                  record.lineNode._rtx5LastWidth = repositionLineWidthStr;
+                  record.lineNode.style.width = repositionLineWidthStr;
                 }
                 if (typeof applyOpenPositionLineStroke === 'function') {
                   applyOpenPositionLineStroke(record.lineNode, rowOutcomeColor);
@@ -14014,6 +14140,14 @@ export const CH_HTML = `
                 if (record.boxNode._rtx5LastTop !== boxTopStr) {
                   record.boxNode._rtx5LastTop = boxTopStr;
                   record.boxNode.style.top = Math.round(rowY - OVERLAY_POSITION_BOX_HEIGHT / 2) + 'px';
+                }
+                if (repositionBoxLeftStr && record.boxNode._rtx5LastBoxLeft !== repositionBoxLeftStr) {
+                  record.boxNode._rtx5LastBoxLeft = repositionBoxLeftStr;
+                  record.boxNode.style.left = repositionBoxLeftStr;
+                }
+                if (repositionBoxWidthStr && record.boxNode._rtx5LastBoxWidth !== repositionBoxWidthStr) {
+                  record.boxNode._rtx5LastBoxWidth = repositionBoxWidthStr;
+                  record.boxNode.style.width = repositionBoxWidthStr;
                 }
                 if (record.boxNode._rtx5LastBoxColor !== rowOutcomeColor) {
                   record.boxNode._rtx5LastBoxColor = rowOutcomeColor;
@@ -14984,6 +15118,9 @@ export const CH_HTML = `
         if (label.style.width !== 'auto') {
           label.style.width = 'auto';
         }
+        if (label.style.textAlign !== 'left') {
+          label.style.textAlign = 'left';
+        }
         var haloColor =
           (typeof lastChartBackgroundColor === 'string' && lastChartBackgroundColor.trim())
             ? lastChartBackgroundColor.trim()
@@ -15002,14 +15139,16 @@ export const CH_HTML = `
         label.style.display = 'inline-flex';
         label.style.width = 'auto';
         label.style.alignItems = 'center';
+        label.style.flexWrap = 'nowrap';
+        label.style.textAlign = 'left';
         label.style.height = OVERLAY_LABEL_LINE_HEIGHT + 'px';
         label.style.lineHeight = OVERLAY_LABEL_LINE_HEIGHT + 'px';
-        label.style.marginTop = '0';
+        label.style.marginTop = '-1px';
         label.style.backgroundColor = 'transparent';
         label.style.border = 'none';
         label.style.borderLeft = 'none';
         label.style.borderRadius = '0';
-        label.style.padding = '0';
+        label.style.padding = '1px 2px';
         label.style.boxSizing = 'content-box';
       }
 
@@ -15033,10 +15172,10 @@ export const CH_HTML = `
           : paneLeft + Math.max(0, Math.round(metrics.paneWidth || 0));
         paneRight = Math.max(paneLeft, Math.min(layerWidth, paneRight));
         var paneWidth = Math.max(0, paneRight - paneLeft);
-        var laneWidth = Math.min(
-          OVERLAY_ANCHORED_LABEL_LANE_WIDTH,
-          Math.max(0, paneWidth - OVERLAY_ANCHORED_LABEL_LEFT * 2)
-        );
+        var availablePaneWidth = Math.max(0, paneWidth - OVERLAY_ANCHORED_LABEL_LEFT * 2);
+        var laneWidth = leftBiased === true
+          ? availablePaneWidth
+          : Math.min(OVERLAY_ANCHORED_LABEL_LANE_WIDTH, availablePaneWidth);
         if (laneWidth < 80) {
           laneWidth = Math.min(80, paneWidth);
         }
@@ -15116,7 +15255,7 @@ export const CH_HTML = `
         var edge = upsertOverlayDomNode(layer, edgeKey, 'rtx5-pending-order-edge-label');
         if (!edge) return;
         var above = !bounds || y < bounds.top;
-        edge.textContent = (line.title || 'STOP LIMIT PRICE') + (above ? ' ▲' : ' ▼');
+        edge.textContent = (line.title || 'STOP LIMIT PRICE') + (above ? ' \\u25B2' : ' \\u25BC');
         edge.style.position = 'absolute';
         edge.style.left = paneLeft + 'px';
         edge.style.width = Math.max(0, paneWidth - 3) + 'px';
@@ -15167,6 +15306,24 @@ export const CH_HTML = `
 
       function resolveAnchoredOverlayRowY(labelTop) {
         return Math.round(labelTop + OVERLAY_LABEL_LINE_HEIGHT + OVERLAY_LABEL_LINE_GAP);
+      }
+
+      // Snaps a horizontal trade line's CSS top coordinate to the nearest exact
+      // physical device pixel (Android 2x/2.5x/2.75x/3x/3.5x and iOS 2x/3x) so
+      // thin scaleY(0.55) dashed lines never straddle half-pixel boundaries and
+      // refreshOverlayDomLabels() and repositionTradeOverlayDomNodes() always
+      // write the exact same top coordinate without tick-to-tick jumping.
+      function snapOverlayLineY(rawY) {
+        if (typeof rawY !== 'number' || !isFinite(rawY)) return 0;
+        var dpr =
+          typeof window !== 'undefined' &&
+          typeof window.devicePixelRatio === 'number' &&
+          isFinite(window.devicePixelRatio) &&
+          window.devicePixelRatio > 0
+            ? Math.min(4, window.devicePixelRatio)
+            : 1;
+        var snapped = Math.round(rawY * dpr) / dpr;
+        return snapped === 0 ? 0 : snapped;
       }
 
       var OVERLAY_OPEN_POSITION_CLUSTER_GAP_PX = OVERLAY_LABEL_LINE_HEIGHT + 8;
@@ -15350,10 +15507,10 @@ export const CH_HTML = `
             var count = clusterIndices.length;
             var lotLabel = formatOverlayClusterLots(totalLots);
             var sideHeader = allBuy
-              ? ('BUY ' + lotLabel + ' (×' + count + ')')
+              ? ('BUY ' + lotLabel + ' (\\u00D7' + count + ')')
               : (allSell
-                ? ('SELL ' + lotLabel + ' (×' + count + ')')
-                : (totalLots > 0 ? (lotLabel + ' (×' + count + ')') : ('(×' + count + ')')));
+                ? ('SELL ' + lotLabel + ' (\\u00D7' + count + ')')
+                : (totalLots > 0 ? (lotLabel + ' (\\u00D7' + count + ')') : ('(\\u00D7' + count + ')')));
             var valueText = validPnlCount > 0
               ? formatOverlayClusterPnl(totalPnl, currency)
               : (items[leaderIdx].labelValueText || '');
@@ -15365,7 +15522,7 @@ export const CH_HTML = `
             var clusterValueColor = validPnlCount > 0
               ? (totalPnl < 0 ? lossColor : profitColor)
               : (items[leaderIdx].labelValueColor || clusterSideColor);
-            // A group shows only ONE line: the leader's line with the "(×N)"
+            // A group shows only ONE line: the leader's line with the "(xN)"
             // label. Every other trade in the group hides both its label and
             // its line, so no faded "shadow" lines pile up under the leader.
             // When the user zooms the price scale in far enough, the trades
@@ -15498,34 +15655,68 @@ export const CH_HTML = `
           return;
         }
         var metrics = resolvePrimaryPaneMetrics();
-        var paneWidth = Math.max(0, Math.round(metrics.paneWidth || 0));
+        var lineLeft = Math.max(0, Math.round(metrics.leftAxisWidth || 0));
+        var lineAxisMetrics = typeof resolveMarketPriceScaleAxisMetrics === 'function'
+          ? resolveMarketPriceScaleAxisMetrics(layer)
+          : null;
+        var paneWidth =
+          lineAxisMetrics &&
+          typeof lineAxisMetrics.axisLeft === 'number' &&
+          isFinite(lineAxisMetrics.axisLeft) &&
+          lineAxisMetrics.axisLeft > lineLeft
+            ? Math.max(0, Math.round(lineAxisMetrics.axisLeft - lineLeft))
+            : Math.max(0, Math.round(metrics.paneWidth || 0));
         if (paneWidth <= 0) {
           return;
         }
 
         // Keep the visible open-trade line locked to the same payload and
         // coordinate as the live BUY/SELL lot + P/L text label.
-        // Upsert in place — never destroy/recreate the line on every quote tick
+        // Upsert in place -- never destroy/recreate the line on every quote tick
         // (that blanked the horizontal trade line and caused the chart blink).
         var lineKey = nodeKey || ('line:' + (item.id || item.y));
         var line = upsertOverlayDomNode(layer, lineKey, 'rtx5-anchored-trade-line');
         if (!line) return;
-        line.setAttribute('data-rtx5-role', 'anchored-trade-line');
-        line.style.position = 'absolute';
-        line.style.left = Math.max(0, Math.round(metrics.leftAxisWidth || 0)) + 'px';
+        if (!line._rtx5AnchoredStaticStyled) {
+          line._rtx5AnchoredStaticStyled = true;
+          line.setAttribute('data-rtx5-role', 'anchored-trade-line');
+          line.style.position = 'absolute';
+          line.style.height = '0px';
+          line.style.transformOrigin = 'top left';
+          line.style.pointerEvents = 'none';
+        }
+        var nextLineLeft = Math.max(0, Math.round(metrics.leftAxisWidth || 0)) + 'px';
+        if (line._rtx5LastLeft !== nextLineLeft) {
+          line.style.left = Math.max(0, Math.round(metrics.leftAxisWidth || 0)) + 'px';
+          line._rtx5LastLeft = line.style.left;
+        }
         var lineY = typeof displayY === 'number' && isFinite(displayY) ? displayY : item.y;
-        line.style.top = Math.round(lineY) + 'px';
-        line._rtx5LastTop = line.style.top;
-        // Viewport clipping + dense-overlap line deduplication — off-pane or
+        var snappedLineY = typeof snapOverlayLineY === 'function'
+          ? snapOverlayLineY(lineY)
+          : Math.round(lineY);
+        var nextLineTop = snappedLineY + 'px';
+        if (line._rtx5LastTop !== nextLineTop) {
+          line.style.top = nextLineTop;
+          line._rtx5LastTop = line.style.top;
+        }
+        // Viewport clipping + dense-overlap line deduplication -- off-pane or
         // pixel-identical duplicate lines stay in the DOM at their true
         // coordinate and reappear automatically when scrolled/zoomed apart.
         var lineInsidePane = isTradeOverlayYInsidePane(item.y, resolveTradeOverlayPaneBounds());
-        line.style.visibility = lineInsidePane && item._overlapLineOccluded !== true
+        var nextLineVis = lineInsidePane && item._overlapLineOccluded !== true
           ? 'visible'
           : 'hidden';
-        line._rtx5LastVis = line.style.visibility;
-        line.style.width = paneWidth + 'px';
-        line.style.height = '0px';
+        if (line._rtx5LastVis !== nextLineVis) {
+          line.style.visibility = lineInsidePane && item._overlapLineOccluded !== true
+            ? 'visible'
+            : 'hidden';
+          line._rtx5LastVis = line.style.visibility;
+        }
+        var nextLineWidth = paneWidth + 'px';
+        if (line._rtx5LastWidth !== nextLineWidth) {
+          line.style.width = paneWidth + 'px';
+          line._rtx5LastWidth = line.style.width;
+        }
         // Render a thin, crisp trade entry and SL/TP stroke.
         var lineColor = item.color || '#2962FF';
         var isPendingDraft = isPendingOrderDraftLine(item);
@@ -15541,14 +15732,23 @@ export const CH_HTML = `
             ? 'dashed'
             : resolveOverlayDomLineBorderStyle(item.lineStyle);
         var isOpenLine = isOpenPositionOverlayLine(item);
-        line.setAttribute('data-rtx5-line-style', borderStyle);
-        line.setAttribute('data-rtx5-open-position', isOpenLine ? 'true' : 'false');
-        line.style.transformOrigin = 'top left';
+        if (line._rtx5LastBorderStyle !== borderStyle) {
+          line._rtx5LastBorderStyle = borderStyle;
+          line.setAttribute('data-rtx5-line-style', borderStyle);
+        }
+        var openPositionAttr = isOpenLine ? 'true' : 'false';
+        if (line._rtx5LastOpenAttr !== openPositionAttr) {
+          line._rtx5LastOpenAttr = openPositionAttr;
+          line.setAttribute('data-rtx5-open-position', openPositionAttr);
+        }
         if (isOpenLine && borderStyle === 'dashed') {
-          line.style.transform = 'none';
+          if (line._rtx5LastTransform !== 'scaleY(0.55)') {
+            line._rtx5LastTransform = 'scaleY(0.55)';
+            line.style.transform = 'scaleY(0.55)';
+          }
           if (typeof applyOpenPositionLineStroke === 'function') {
             applyOpenPositionLineStroke(line, lineColor);
-          } else {
+          } else if (line._rtx5LastLineColor !== lineColor) {
             line._rtx5LastLineColor = lineColor;
             line.style.borderTop = '1px dashed ' + lineColor;
             line.style.backgroundImage =
@@ -15557,27 +15757,41 @@ export const CH_HTML = `
         } else {
           // Scale down both dashed (SL/TP) and solid trade
           // lines vertically so they render as a crisp, thinner stroke on high-DPI screens.
-          line.style.transform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
+          var nextNonOpenTransform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
+          if (line._rtx5LastTransform !== nextNonOpenTransform) {
+            line._rtx5LastTransform = nextNonOpenTransform;
+            line.style.transform = borderStyle === 'dashed' ? 'scaleY(0.55)' : 'scaleY(0.65)';
+          }
           var effectiveLineWidth = 1;
-          line.style.borderTop =
-            effectiveLineWidth + 'px ' +
-            borderStyle + ' ' +
-            lineColor;
-          var dashedStrokeColor = lineColor;
-          line.style.backgroundImage = borderStyle === 'dashed'
-            ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 4px, transparent 4px, transparent 8px)'
-            : (borderStyle === 'dotted'
-              ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
-              : 'none');
-          line.style.boxShadow = 'none';
-          line._rtx5LastLineColor = lineColor;
+          var nonOpenStrokeKey = borderStyle + '|' + lineColor;
+          if (line._rtx5LastNonOpenStrokeKey !== nonOpenStrokeKey) {
+            line._rtx5LastNonOpenStrokeKey = nonOpenStrokeKey;
+            line.style.borderTop =
+              effectiveLineWidth + 'px ' +
+              borderStyle + ' ' +
+              lineColor;
+            var dashedStrokeColor = lineColor;
+            line.style.backgroundImage = borderStyle === 'dashed'
+              ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 4px, transparent 4px, transparent 8px)'
+              : (borderStyle === 'dotted'
+                ? 'repeating-linear-gradient(to right, ' + dashedStrokeColor + ' 0px, ' + dashedStrokeColor + ' 2.4px, transparent 2.4px, transparent 6px)'
+                : 'none');
+            line.style.boxShadow = 'none';
+            line._rtx5LastLineColor = lineColor;
+          }
         }
-        line.style.opacity = typeof item._overlapLineOpacity === 'string'
+        var nextLineOpacity = typeof item._overlapLineOpacity === 'string'
           ? item._overlapLineOpacity
           : '1';
-        line._rtx5LastOpacity = line.style.opacity;
-        line.style.pointerEvents = 'none';
-        line.style.zIndex = isOpenLine ? '8' : '7';
+        if (line._rtx5LastOpacity !== nextLineOpacity) {
+          line.style.opacity = nextLineOpacity;
+          line._rtx5LastOpacity = line.style.opacity;
+        }
+        var nextLineZIndex = isOpenLine ? '8' : '7';
+        if (line._rtx5LastZIndex !== nextLineZIndex) {
+          line._rtx5LastZIndex = nextLineZIndex;
+          line.style.zIndex = nextLineZIndex;
+        }
       }
 
       function clearMarketPriceScaleExtensions(layer) {
@@ -15902,7 +16116,7 @@ export const CH_HTML = `
           }
           badges[i].top = nextTop;
         }
-        // Update live badge(s) in place — do not wipe then recreate (tick flash).
+        // Update live badge(s) in place -- do not wipe then recreate (tick flash).
         for (var badgeIndex = 0; badgeIndex < badges.length; badgeIndex++) {
           renderMarketPriceScaleBadge(layer, badges[badgeIndex], axisMetrics);
         }
@@ -15949,7 +16163,7 @@ export const CH_HTML = `
           // NEVER wipe the whole overlay layer on routine refreshes.
           // Open-trade horizontal lines are DOM-only (native lineVisible:false).
           // clearOverlayDomLabels() + rebuild on every quote tick blanked those
-          // lines for a frame — the clear horizontal chart blink after place-order.
+          // lines for a frame -- the clear horizontal chart blink after place-order.
           if (!series) {
             clearOverlayDomLabels();
             clearRightPriceScaleFallbackLabels();
@@ -16026,6 +16240,9 @@ export const CH_HTML = `
               openPositionRowYById[anchoredRowItem.id] = resolveAnchoredOverlayRowY(
                 anchoredTops[anchoredRowIndex]
               );
+              if (typeof snapOverlayLineY === 'function') {
+                openPositionRowYById[anchoredRowItem.id] = snapOverlayLineY(anchoredRowItem.y);
+              }
               var rowOverlap = anchoredOverlapPresentation[anchoredRowIndex];
               if (rowOverlap) {
                 anchoredRowItem._overlapPresentation = rowOverlap;
@@ -16088,6 +16305,12 @@ export const CH_HTML = `
                 label.appendChild(sideSpan);
                 label.appendChild(separatorSpan);
                 label.appendChild(valueSpan);
+                label._rtx5SplitSpansStyled = false;
+                label._rtx5LastSideText = '';
+                label._rtx5LastSepText = '';
+                label._rtx5LastValText = '';
+                label._rtx5LastColor = '';
+                label._rtx5LastValColor = '';
               }
               var overlapMeta = item._overlapPresentation || null;
               label._rtx5ClusterMemberIds =
@@ -16102,58 +16325,84 @@ export const CH_HTML = `
                 overlapMeta && overlapMeta.isCluster ? (overlapMeta.clusterLossColor || '#DC2626') : '';
               // Trade line & side tag keep side color (BUY=blue, SELL=red),
               // while the live P/L value uses blue (profit >= 0) / red (loss < 0).
-              sideSpan.textContent = item.labelSideText;
-              sideSpan.style.color = item.labelSideColor || item.color;
-              sideSpan.style.fontWeight = isOpenPositionTradeLabel ? '700' : '500';
-              separatorSpan.textContent = isPendingEntryLabel ? ' ' : ', ';
-              separatorSpan.style.color = sideSpan.style.color;
-              separatorSpan.style.fontWeight = isOpenPositionTradeLabel ? '600' : '500';
-              separatorSpan.style.opacity = isOpenPositionTradeLabel ? '0.88' : '1';
-              valueSpan.textContent = item.labelValueText;
-              valueSpan.style.color = item.labelValueColor || item.color;
-              if (overlapMeta && overlapMeta.isCluster) {
-                if (overlapMeta.clusterSideText) {
+              var resolvedSideText = (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterSideText)
+                ? overlapMeta.clusterSideText
+                : item.labelSideText;
+              var resolvedValueText = (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterValueText)
+                ? overlapMeta.clusterValueText
+                : item.labelValueText;
+              var resolvedSideColor = (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterColor)
+                ? overlapMeta.clusterColor
+                : (item.labelSideColor || item.color);
+              var resolvedValueColor = (overlapMeta && overlapMeta.isCluster && (overlapMeta.clusterValueColor || overlapMeta.clusterColor))
+                ? (overlapMeta.clusterValueColor || overlapMeta.clusterColor)
+                : (item.labelValueColor || item.color);
+              var resolvedSepText = isPendingEntryLabel ? ' ' : ', ';
+              if (label._rtx5LastSideText !== resolvedSideText || sideSpan.textContent !== resolvedSideText) {
+                if (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterSideText) {
                   sideSpan.textContent = overlapMeta.clusterSideText;
+                } else {
+                  sideSpan.textContent = item.labelSideText;
                 }
-                if (overlapMeta.clusterValueText) {
+                label._rtx5LastSideText = resolvedSideText;
+              }
+              if (label._rtx5LastSepText !== resolvedSepText || separatorSpan.textContent !== resolvedSepText) {
+                separatorSpan.textContent = isPendingEntryLabel ? ' ' : ', ';
+                label._rtx5LastSepText = resolvedSepText;
+              }
+              if (label._rtx5LastValText !== resolvedValueText || valueSpan.textContent !== resolvedValueText) {
+                if (overlapMeta && overlapMeta.isCluster && overlapMeta.clusterValueText) {
                   valueSpan.textContent = overlapMeta.clusterValueText;
+                } else {
+                  valueSpan.textContent = item.labelValueText;
                 }
-                if (overlapMeta.clusterColor) {
-                  sideSpan.style.color = overlapMeta.clusterColor;
-                  separatorSpan.style.color = overlapMeta.clusterColor;
-                }
-                if (overlapMeta.clusterValueColor || overlapMeta.clusterColor) {
+                label._rtx5LastValText = resolvedValueText;
+              }
+              if (label._rtx5LastColor !== resolvedSideColor || sideSpan.style.color !== resolvedSideColor) {
+                sideSpan.style.color = resolvedSideColor;
+                separatorSpan.style.color = resolvedSideColor;
+                label._rtx5LastColor = resolvedSideColor;
+              }
+              if (label._rtx5LastValColor !== resolvedValueColor || valueSpan.style.color !== resolvedValueColor) {
+                if (overlapMeta && overlapMeta.isCluster && (overlapMeta.clusterValueColor || overlapMeta.clusterColor)) {
                   valueSpan.style.color = overlapMeta.clusterValueColor || overlapMeta.clusterColor;
+                } else {
+                  valueSpan.style.color = item.labelValueColor || item.color;
                 }
+                label._rtx5LastValColor = resolvedValueColor;
               }
-              label._rtx5LastSideText = sideSpan.textContent;
-              label._rtx5LastValText = valueSpan.textContent;
-              label._rtx5LastColor = sideSpan.style.color;
-              label._rtx5LastValColor = valueSpan.style.color;
-              valueSpan.style.fontWeight = isOpenPositionTradeLabel ? '700' : '500';
-              valueSpan.style.marginLeft = isOpenPositionTradeLabel ? '2px' : '0';
-              // Keep the text transparent without a dark/black background box.
-              sideSpan.style.backgroundColor = separatorSpan.style.backgroundColor = 'transparent';
-              sideSpan.style.padding = '0';
-              sideSpan.style.borderRadius = '0';
-              sideSpan.style.fontVariantNumeric = 'tabular-nums';
-              valueSpan.style.backgroundColor = 'transparent';
-              valueSpan.style.padding = '0';
-              valueSpan.style.borderRadius = '0';
-              valueSpan.style.fontVariantNumeric = 'tabular-nums';
-              var tradeSpans = [sideSpan, separatorSpan, valueSpan];
-              for (var tradeSpanIndex = 0; tradeSpanIndex < tradeSpans.length; tradeSpanIndex++) {
-                tradeSpans[tradeSpanIndex].style.display = isOpenPositionTradeLabel ? 'block' : 'inline';
-                tradeSpans[tradeSpanIndex].style.height = isOpenPositionTradeLabel ? '100%' : 'auto';
-                tradeSpans[tradeSpanIndex].style.boxSizing = 'border-box';
+              if (!label._rtx5SplitSpansStyled || label._rtx5SplitSpansOpen !== isOpenPositionTradeLabel) {
+                label._rtx5SplitSpansStyled = true;
+                label._rtx5SplitSpansOpen = isOpenPositionTradeLabel;
+                sideSpan.style.fontWeight = '500';
+                separatorSpan.style.fontWeight = '500';
+                separatorSpan.style.opacity = isOpenPositionTradeLabel ? '0.78' : '1';
+                valueSpan.style.fontWeight = '500';
+                valueSpan.style.marginLeft = isOpenPositionTradeLabel ? '3px' : '0';
+                // Keep the text transparent without a dark/black background box.
+                sideSpan.style.backgroundColor = separatorSpan.style.backgroundColor = 'transparent';
+                sideSpan.style.padding = isOpenPositionTradeLabel ? '0 0 0 1px' : '0';
+                sideSpan.style.borderRadius = '0';
+                sideSpan.style.fontVariantNumeric = 'tabular-nums';
+                valueSpan.style.backgroundColor = 'transparent';
+                valueSpan.style.padding = isOpenPositionTradeLabel ? '0 2px 0 0' : '0';
+                valueSpan.style.borderRadius = '0';
+                valueSpan.style.fontVariantNumeric = 'tabular-nums';
+                var tradeSpans = [sideSpan, separatorSpan, valueSpan];
+                for (var tradeSpanIndex = 0; tradeSpanIndex < tradeSpans.length; tradeSpanIndex++) {
+                  tradeSpans[tradeSpanIndex].style.display = isOpenPositionTradeLabel ? 'block' : 'inline';
+                  tradeSpans[tradeSpanIndex].style.height = isOpenPositionTradeLabel ? '100%' : 'auto';
+                  tradeSpans[tradeSpanIndex].style.boxSizing = 'border-box';
+                  tradeSpans[tradeSpanIndex].style.whiteSpace = 'nowrap';
+                }
+                sideSpan.style.flex = separatorSpan.style.flex = '0 0 auto';
+                sideSpan.style.textAlign = isOpenPositionTradeLabel ? 'left' : 'inherit';
+                valueSpan.style.flex = isOpenPositionTradeLabel ? '0 0 auto' : '0 1 auto';
+                valueSpan.style.minWidth = isOpenPositionTradeLabel ? 'auto' : '0';
+                valueSpan.style.textAlign = isOpenPositionTradeLabel ? 'left' : 'inherit';
+                valueSpan.style.overflow = 'visible';
+                valueSpan.style.textOverflow = isOpenPositionTradeLabel ? 'clip' : 'ellipsis';
               }
-              sideSpan.style.flex = separatorSpan.style.flex = '0 0 auto';
-              sideSpan.style.textAlign = isOpenPositionTradeLabel ? 'left' : 'inherit';
-              valueSpan.style.flex = '0 1 auto';
-              valueSpan.style.minWidth = '0';
-              valueSpan.style.textAlign = isOpenPositionTradeLabel ? 'left' : 'inherit';
-              valueSpan.style.overflow = isOpenPositionTradeLabel ? 'hidden' : 'visible';
-              valueSpan.style.textOverflow = 'ellipsis';
             } else {
               if (label.childNodes.length !== 1 || label.firstChild.nodeType !== 3) {
                 label.textContent = item.text;
@@ -16161,10 +16410,20 @@ export const CH_HTML = `
                 label.textContent = item.text;
               }
             }
-            label.style.position = 'absolute';
-            label.style.display = isOpenPositionTradeLabel && hasSplitTradeLabel ? 'flex' : 'block';
-            label.style.alignItems = 'stretch';
-            label.style.justifyContent = 'flex-start';
+            var keepOpenBadgeChrome = isOpenPositionTradeLabel && hasSplitTradeLabel && label._rtx5OpenBadgeChromeApplied === true;
+            if (!label._rtx5LabelStaticStyled) {
+              label._rtx5LabelStaticStyled = true;
+              label.style.position = 'absolute';
+              label.style.justifyContent = 'flex-start';
+              label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
+              label.style.whiteSpace = 'nowrap';
+              label.style.textOverflow = 'ellipsis';
+              label.style.textShadow = 'none';
+            }
+            if (!keepOpenBadgeChrome) {
+              label.style.display = isOpenPositionTradeLabel && hasSplitTradeLabel ? 'flex' : 'block';
+              label.style.alignItems = 'stretch';
+            }
             if (isAnchoredTradeLabel) {
               applyAnchoredOverlayLabelLane(
                 label,
@@ -16177,30 +16436,43 @@ export const CH_HTML = `
               label.style.textAlign = 'left';
             }
             if (isPendingDraftLabel || isPendingEntryLabel) applyPendingOrderDraftLabelLayout(label);
-            label.style.top = top + 'px';
-            label.style.color =
+            var nextLabelTopStr = top + 'px';
+            if (label._rtx5LastTop !== nextLabelTopStr) {
+              label.style.top = nextLabelTopStr;
+              label._rtx5LastTop = nextLabelTopStr;
+            }
+            var nextLabelColor =
               (item._overlapPresentation && item._overlapPresentation.isCluster && item._overlapPresentation.clusterColor)
                 ? item._overlapPresentation.clusterColor
                 : (item.labelSideColor || item.color);
+            if (label.style.color !== nextLabelColor) {
+              label.style.color =
+                (item._overlapPresentation && item._overlapPresentation.isCluster && item._overlapPresentation.clusterColor)
+                  ? item._overlapPresentation.clusterColor
+                  : (item.labelSideColor || item.color);
+            }
             if (!hasSplitTradeLabel) {
               label._rtx5LastColor = label.style.color;
             }
-            label.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Roboto', 'Segoe UI', Helvetica, Arial, sans-serif";
-            label.style.fontSize = isPendingEntryLabel ? '11px' : hasSplitTradeLabel ? '11.5px' : '11.5px';
-            label.style.fontWeight = '500';
-            label.style.letterSpacing = isOpenPositionTradeLabel ? '0.15px' : '0.1px';
-            if (isPendingDraftLabel) label.style.fontWeight = '500';
-            label.style.height = OVERLAY_LABEL_LINE_HEIGHT + 'px';
-            label.style.lineHeight = OVERLAY_LABEL_LINE_HEIGHT + 'px';
-            label.style.boxSizing = 'content-box';
-            label.style.backgroundColor = 'transparent';
-            label.style.border = 'none';
-            label.style.borderRadius = '0';
-            label.style.padding = '0';
-            label.style.marginTop = '0';
-            label._rtx5LastTop = top + 'px';
-            label._rtx5OpenBadgeChromeApplied = false;
-            label._rtx5OpenBadgeChromeKey = '';
+            var nextFontSize = isPendingEntryLabel ? '11px' : hasSplitTradeLabel ? '11.5px' : '11.5px';
+            if (label.style.fontSize !== nextFontSize) {
+              label.style.fontSize = isPendingEntryLabel ? '11px' : hasSplitTradeLabel ? '11.5px' : '11.5px';
+            }
+            if (label.style.fontWeight !== '500') label.style.fontWeight = '500';
+            var nextLetterSpacing = isOpenPositionTradeLabel ? '0.15px' : '0.1px';
+            if (label.style.letterSpacing !== nextLetterSpacing) label.style.letterSpacing = nextLetterSpacing;
+            if (!keepOpenBadgeChrome) {
+              label.style.height = OVERLAY_LABEL_LINE_HEIGHT + 'px';
+              label.style.lineHeight = OVERLAY_LABEL_LINE_HEIGHT + 'px';
+              label.style.boxSizing = 'content-box';
+              label.style.backgroundColor = 'transparent';
+              label.style.border = 'none';
+              label.style.borderRadius = '0';
+              label.style.padding = '0';
+              label.style.marginTop = '0';
+              label._rtx5OpenBadgeChromeApplied = false;
+              label._rtx5OpenBadgeChromeKey = '';
+            }
             if (isOpenPositionTradeLabel && hasSplitTradeLabel) {
               var badgeAccentColor =
                 (item._overlapPresentation && item._overlapPresentation.isCluster && item._overlapPresentation.clusterColor)
@@ -16212,12 +16484,12 @@ export const CH_HTML = `
               label.setAttribute('aria-label', item.text);
               label.setAttribute('title', item.text);
             }
-            label.style.whiteSpace = 'nowrap';
-            label.style.overflow = item.pendingOrderControl ? 'visible' : 'hidden';
-            label.style.textOverflow = 'ellipsis';
-            label.style.textShadow = 'none';
-            label.style.zIndex = isAnchoredTradeLabel ? '18' : '11';
-            label.style.pointerEvents = item.pendingOrderControl ? 'auto' : 'none';
+            var nextOverflow = item.pendingOrderControl ? 'visible' : 'hidden';
+            if (label.style.overflow !== nextOverflow) label.style.overflow = nextOverflow;
+            var nextLabelZIndex = isAnchoredTradeLabel ? '18' : '11';
+            if (label.style.zIndex !== nextLabelZIndex) label.style.zIndex = nextLabelZIndex;
+            var nextPointerEvents = item.pendingOrderControl ? 'auto' : 'none';
+            if (label.style.pointerEvents !== nextPointerEvents) label.style.pointerEvents = nextPointerEvents;
             if (item.pendingOrderControl) {
               label.setAttribute('data-pending-order', String(item.pendingOrderControl.ticket));
               label.style.cursor = 'pointer';
@@ -16411,9 +16683,11 @@ export const CH_HTML = `
             // scale, not floating beside it. Use the same measured axis strip
             // as the bid/ask badges so panning the chart cannot detach them.
             boxEl.style.left = (positionBoxMetrics ? positionBoxMetrics.axisLeft : Math.max(0, (layer.clientWidth || 0) - 72)) + 'px';
+            boxEl._rtx5LastBoxLeft = boxEl.style.left;
             boxEl.style.top = Math.round(box.pendingDraft ? box.y - renderedBoxHeight / 2 : box.top) + 'px';
             boxEl._rtx5LastTop = boxEl.style.top;
             boxEl.style.width = (positionBoxMetrics ? positionBoxMetrics.axisWidth : Math.min(72, layer.clientWidth || 72)) + 'px';
+            boxEl._rtx5LastBoxWidth = boxEl.style.width;
             boxEl.style.background = lastChartBackgroundColor || '#FFFFFF';
             boxEl.style.color = box.color;
             boxEl.style.border = '1px solid ' + box.color;
@@ -16445,7 +16719,7 @@ export const CH_HTML = `
               : 'hidden';
             boxEl._rtx5LastVis = boxEl.style.visibility;
           }
-          // Drop closed/stale trade nodes only — never blank the whole layer.
+          // Drop closed/stale trade nodes only -- never blank the whole layer.
           pruneOverlayDomNodes(liveOverlayKeys);
         } catch (labelErr) {
           postError('refreshOverlayDomLabels', labelErr);
@@ -16553,7 +16827,7 @@ export const CH_HTML = `
             markersAttachedToCurrentSeries;
 
           if (nativeGeometryUnchanged) {
-            // Tick P/L label refresh only — keep horizontal candle scale stable.
+            // Tick P/L label refresh only -- keep horizontal candle scale stable.
             _appliedOverlayPayload = payload;
             refreshOverlayDomLabels(_appliedOverlayPayload);
             return;
@@ -16681,15 +16955,11 @@ export const CH_HTML = `
       function patchOverlayTradeLabelPayload(payload, patchById) {
         if (!payload || typeof payload !== 'object') return payload;
         var lines = Array.isArray(payload.priceLines) ? payload.priceLines : [];
-        var changed = false;
-        var nextLines = new Array(lines.length);
         for (var i = 0; i < lines.length; i++) {
           var line = lines[i];
-          var patch = line && patchById[String(line.id || '')];
-          if (!patch) {
-            nextLines[i] = line;
-            continue;
-          }
+          if (!line) continue;
+          var patch = patchById[String(line.id || '')];
+          if (!patch) continue;
           var nextColor = typeof patch.color === 'string' && patch.color ? patch.color : line.color;
           var nextSideColor = typeof patch.labelSideColor === 'string' && patch.labelSideColor
             ? patch.labelSideColor
@@ -16701,32 +16971,18 @@ export const CH_HTML = `
             line.labelValueText === patch.labelValueText &&
             line.labelValueColor === patch.labelValueColor
           ) {
-            nextLines[i] = line;
             continue;
           }
-          var nextLine = {};
-          for (var lineKey in line) {
-            if (Object.prototype.hasOwnProperty.call(line, lineKey)) {
-              nextLine[lineKey] = line[lineKey];
-            }
-          }
-          nextLine.title = patch.title;
-          nextLine.color = nextColor;
-          nextLine.labelSideColor = nextSideColor;
-          nextLine.labelValueText = patch.labelValueText;
-          nextLine.labelValueColor = patch.labelValueColor;
-          nextLines[i] = nextLine;
-          changed = true;
+          // Zero-allocation in-place patch: mutate the live line directly and
+          // return the same payload object. Cloning every line and the whole
+          // payload on each tick allocated thousands of objects per second.
+          line.title = patch.title;
+          line.color = nextColor;
+          line.labelSideColor = nextSideColor;
+          line.labelValueText = patch.labelValueText;
+          line.labelValueColor = patch.labelValueColor;
         }
-        if (!changed) return payload;
-        var nextPayload = {};
-        for (var payloadKey in payload) {
-          if (Object.prototype.hasOwnProperty.call(payload, payloadKey)) {
-            nextPayload[payloadKey] = payload[payloadKey];
-          }
-        }
-        nextPayload.priceLines = nextLines;
-        return nextPayload;
+        return payload;
       }
 
       // Tick-fast open-position P/L patch. Updates the live P/L text and the
@@ -16742,8 +16998,13 @@ export const CH_HTML = `
             if (!patch || typeof patch.id !== 'string' || !patch.id) continue;
             patchById[patch.id] = patch;
           }
-          _overlayPayload = patchOverlayTradeLabelPayload(_overlayPayload, patchById);
-          _appliedOverlayPayload = patchOverlayTradeLabelPayload(_appliedOverlayPayload, patchById);
+          if (_overlayPayload === _appliedOverlayPayload) {
+            _overlayPayload = patchOverlayTradeLabelPayload(_overlayPayload, patchById);
+            _appliedOverlayPayload = _overlayPayload;
+          } else {
+            _overlayPayload = patchOverlayTradeLabelPayload(_overlayPayload, patchById);
+            _appliedOverlayPayload = patchOverlayTradeLabelPayload(_appliedOverlayPayload, patchById);
+          }
 
           var scaleGestureActive = typeof chartScaleGestureActive !== 'undefined' && chartScaleGestureActive;
           if (isHorizontalScrollMotionActive() || verticalPricePanGestureActive || scaleGestureActive) {
@@ -16890,9 +17151,11 @@ export const CH_HTML = `
           if (!isChartOverlayWriteContextCurrent(arguments[1])) return false;
           if (!Array.isArray(closedPositionIds) || closedPositionIds.length === 0) return false;
           var closedLineIds = Object.create(null);
+          var closedRawIds = Object.create(null);
           for (var i = 0; i < closedPositionIds.length; i++) {
             var rawId = String(closedPositionIds[i] || '').trim();
             if (!rawId) continue;
+            closedRawIds[rawId] = true;
             closedLineIds['open-' + rawId] = true;
             closedLineIds['sl-' + rawId] = true;
             closedLineIds['tp-' + rawId] = true;
@@ -16930,7 +17193,7 @@ export const CH_HTML = `
           // Immediately drop closed DOM nodes even if a gesture is temporarily active.
           for (var closedId in closedLineIds) {
             if (!Object.prototype.hasOwnProperty.call(closedLineIds, closedId)) continue;
-            var domKeys = ['line:' + closedId, 'label:anchored:' + closedId, 'label:float:' + closedId, 'box:' + closedId];
+            var domKeys = ['line:' + closedId, 'label:anchored:' + closedId, 'label:float:' + closedId, 'box:' + closedId, 'label:anchored:' + closedId + ':connector', 'label:float:' + closedId + ':connector'];
             for (var dk = 0; dk < domKeys.length; dk++) {
               var domNode = _overlayDomNodesByKey[domKeys[dk]];
               if (domNode && domNode.parentNode) {
@@ -16939,6 +17202,43 @@ export const CH_HTML = `
               delete _overlayDomNodesByKey[domKeys[dk]];
             }
           }
+
+          // Purge closed tickets from the position control maps so closed
+          // ticket ids never accumulate in WebView JS memory.
+          var purgeClosedFromMap = function(map) {
+            for (var mapKey in map) {
+              if (!Object.prototype.hasOwnProperty.call(map, mapKey)) continue;
+              var purgeEntry = map[mapKey];
+              if (purgeEntry && typeof purgeEntry === 'object') {
+                if (purgeEntry.positionId && closedRawIds[String(purgeEntry.positionId || '')]) {
+                  delete map[mapKey];
+                  continue;
+                }
+                if (purgeEntry.positionKey) {
+                  var purgeEntryKey = String(purgeEntry.positionKey);
+                  for (var closedCheck in closedRawIds) {
+                    if (!Object.prototype.hasOwnProperty.call(closedRawIds, closedCheck)) continue;
+                    if (closedRawIds[closedCheck] && (purgeEntryKey.indexOf(':' + closedCheck) !== -1 || purgeEntryKey.indexOf('"' + closedCheck + '"') !== -1)) {
+                      delete map[mapKey];
+                      break;
+                    }
+                  }
+                  continue;
+                }
+              }
+              for (var closedKeyCheck in closedRawIds) {
+                if (!Object.prototype.hasOwnProperty.call(closedRawIds, closedKeyCheck)) continue;
+                if (closedRawIds[closedKeyCheck] && (mapKey.indexOf(':' + closedKeyCheck) !== -1 || mapKey.indexOf('"' + closedKeyCheck + '"') !== -1)) {
+                  delete map[mapKey];
+                  break;
+                }
+              }
+            }
+          };
+          if (typeof positionControlPending === 'object' && positionControlPending) purgeClosedFromMap(positionControlPending);
+          if (typeof positionControlModifyPending === 'object' && positionControlModifyPending) purgeClosedFromMap(positionControlModifyPending);
+          if (typeof positionControlMutationPending === 'object' && positionControlMutationPending) purgeClosedFromMap(positionControlMutationPending);
+          if (typeof positionControlScopedStates === 'object' && positionControlScopedStates) purgeClosedFromMap(positionControlScopedStates);
 
           // Fast surgical removal: detach any closed native SL/TP price lines directly
           // without tearing down and rebuilding unrelated history markers/DOM nodes.
@@ -16981,6 +17281,14 @@ export const CH_HTML = `
             } else if (typeof applyOverlayPayload === 'function' && !removedNativeLine && typeof repositionTradeOverlayDomNodes !== 'function') {
               applyOverlayPayload(_overlayPayload || { priceLines: [], markers: [], tradeHistorySegments: [] });
             }
+            if (remainingLines.length === 0 && _overlayPayload && typeof _overlayPayload === 'object') {
+              var remainingMarkers = Array.isArray(_overlayPayload.markers) ? _overlayPayload.markers : [];
+              var remainingSegments = Array.isArray(_overlayPayload.tradeHistorySegments) ? _overlayPayload.tradeHistorySegments : [];
+              if (remainingMarkers.length === 0 && remainingSegments.length === 0) {
+                _lastAppliedOverlayNativeSignature = '';
+                _appliedOverlayPayload = _overlayPayload;
+              }
+            }
           }
           return true;
         } catch (removeErr) {
@@ -17016,7 +17324,7 @@ export const CH_HTML = `
             refreshOverlayDomLabels(_appliedOverlayPayload);
             return;
           }
-          // Geometry drifted (new trade race) — full apply once.
+          // Geometry drifted (new trade race) -- full apply once.
           applyOverlayPayload(nextPayload);
         } catch (e) {
           postError('updateOverlayTradeLabels', e);
@@ -17042,7 +17350,7 @@ export const CH_HTML = `
         applyOverlayPayload(_overlayPayload);
       }
 
-      // ── Self-healing overlay resync ──────────────────────────────
+      // -- Self-healing overlay resync ------------------------------
       // Every 4 seconds, re-apply the cached overlay payload. This
       // guarantees that even if a setChartOverlays call races with
       // initChart's requestAnimationFrame (series=null at call time),
@@ -17058,8 +17366,8 @@ export const CH_HTML = `
           // Stranded-gesture watchdog. A dropped pointerup/pointercancel
           // (Android WebView can tear down a touch stream mid-gesture) leaves
           // the gesture flags that defer overlay DOM work set forever. Every
-          // overlay apply — quote ticks, the native 5s resync, Chart
-          // Preferences toggles — then early-returns, freezing open-trade
+          // overlay apply -- quote ticks, the native 5s resync, Chart
+          // Preferences toggles -- then early-returns, freezing open-trade
           // markers at stale pixel positions until they drift out of the
           // viewport and never come back. If deferral state is still active
           // long after both touch input and range-change activity stopped,
@@ -17127,7 +17435,7 @@ export const CH_HTML = `
           }
         }, 4000);
       }
-      function trimChartMemoryForBackground() {
+      function trimChartMemoryForBackground(aggressive) {
         try {
           if (typeof resetChartTapGestureState === 'function') {
             resetChartTapGestureState();
@@ -17150,10 +17458,66 @@ export const CH_HTML = `
             }
           }
           var keepSig = appliedChartDataContextSig || lastInitDataContextSig || '';
+          var liveOpenPositionIds = Object.create(null);
+          var livePositionKeys = Object.create(null);
+          var hasLiveOverlayPayload = false;
+          if (_overlayPayload && typeof _overlayPayload === 'object' && Array.isArray(_overlayPayload.priceLines)) {
+            hasLiveOverlayPayload = true;
+            for (var liveIdx = 0; liveIdx < _overlayPayload.priceLines.length; liveIdx++) {
+              var liveLine = _overlayPayload.priceLines[liveIdx];
+              if (!liveLine || typeof liveLine.id !== 'string') continue;
+              if (liveLine.id.indexOf('open-') === 0) {
+                var liveRawId = liveLine.id.slice(5);
+                if (liveRawId) liveOpenPositionIds[liveRawId] = true;
+              }
+              if (liveLine.positionControl && liveLine.positionControl.positionKey) {
+                livePositionKeys[String(liveLine.positionControl.positionKey)] = true;
+                if (liveLine.positionControl.positionId) {
+                  liveOpenPositionIds[String(liveLine.positionControl.positionId)] = true;
+                }
+              }
+            }
+          }
+          var isLivePositionKey = function(key) {
+            if (!key) return false;
+            var keyText = String(key);
+            if (livePositionKeys[keyText]) return true;
+            for (var liveIdKey in liveOpenPositionIds) {
+              if (!Object.prototype.hasOwnProperty.call(liveOpenPositionIds, liveIdKey)) continue;
+              if (!liveOpenPositionIds[liveIdKey]) continue;
+              if (keyText.indexOf('"' + liveIdKey + '"') !== -1 || keyText.indexOf(':' + liveIdKey) !== -1) return true;
+              if (keyText.indexOf('\\"' + liveIdKey + '\\"') !== -1) return true;
+            }
+            return false;
+          };
+          var pruneStalePendingMap = function(map) {
+            for (var pendingKey in map) {
+              if (!Object.prototype.hasOwnProperty.call(map, pendingKey)) continue;
+              if (isLivePositionKey(pendingKey)) continue;
+              if (!map[pendingKey] || aggressive === true) {
+                delete map[pendingKey];
+              }
+            }
+          };
+          if (hasLiveOverlayPayload) {
+            if (typeof positionControlPending === 'object' && positionControlPending) pruneStalePendingMap(positionControlPending);
+            if (typeof positionControlModifyPending === 'object' && positionControlModifyPending) pruneStalePendingMap(positionControlModifyPending);
+            if (typeof positionControlMutationPending === 'object' && positionControlMutationPending) pruneStalePendingMap(positionControlMutationPending);
+          }
           if (typeof positionControlScopedStates === 'object' && positionControlScopedStates) {
             for (var posStateKey in positionControlScopedStates) {
               var posState = positionControlScopedStates[posStateKey];
-              if (!posState || (keepSig && posState.dataContextSig !== keepSig)) {
+              var posStateIsLive = false;
+              if (posState) {
+                if (posState.positionId && liveOpenPositionIds[String(posState.positionId || '')]) {
+                  posStateIsLive = true;
+                } else if (posState.positionKey && isLivePositionKey(posState.positionKey)) {
+                  posStateIsLive = true;
+                } else if (isLivePositionKey(posStateKey)) {
+                  posStateIsLive = true;
+                }
+              }
+              if (!posState || (keepSig && posState.dataContextSig !== keepSig) || (hasLiveOverlayPayload && !posStateIsLive)) {
                 delete positionControlScopedStates[posStateKey];
               }
             }
@@ -17162,8 +17526,133 @@ export const CH_HTML = `
           // release all redundant context snapshot clones on background/memoryWarning.
           cachedChartContextSnapshots = Object.create(null);
           cachedChartContextLru = [];
+          // Aggressive trimming when chart is off-screen or document is hidden and memory pressure is high
+          if (aggressive === true && (!chartRuntimeActive || document.hidden)) {
+            // Trim lastRawSeriesData to keep only last 1200 bars when off-screen,
+            // resyncing LWC series, currentSeriesLength, and right-edge-relative
+            // visible logical range in lockstep so returning never teleports into the past.
+            if (
+              Array.isArray(lastRawSeriesData) &&
+              lastRawSeriesData.length > 1200 &&
+              series &&
+              typeof series.setData === 'function'
+            ) {
+              var previousLengthBeforeTrim = lastRawSeriesData.length;
+              var visibleRangeBeforeTrim =
+                (_chartCollapsedForHiddenAndroid && _collapsedVisibleLogicalRange)
+                  ? _collapsedVisibleLogicalRange
+                  : getVisibleLogicalRangeSnapshot();
+              var trimmedRawSeries = lastRawSeriesData.slice(-1200);
+              var trimmedMapped = mapForSeries(trimmedRawSeries, true);
+              if (trimmedMapped.length > 0) {
+                lastRawSeriesData = trimmedRawSeries;
+                series.setData(trimmedMapped);
+                currentSeriesLength = lastRawSeriesData.length;
+                if (typeof syncVolumeSeriesPresentation === 'function') {
+                  try { syncVolumeSeriesPresentation(true); } catch (_volTrimErr) {}
+                }
+                if (window._drawingManager && typeof window._drawingManager.refreshCrosshairData === 'function') {
+                  try { window._drawingManager.refreshCrosshairData(); } catch (_trimCrosshairErr) {}
+                }
+                var droppedBarCount = previousLengthBeforeTrim - lastRawSeriesData.length;
+                if (
+                  visibleRangeBeforeTrim &&
+                  droppedBarCount > 0 &&
+                  chart &&
+                  chart.timeScale &&
+                  typeof chart.timeScale().setVisibleLogicalRange === 'function'
+                ) {
+                  var nextFrom = visibleRangeBeforeTrim.from - droppedBarCount;
+                  var nextTo = visibleRangeBeforeTrim.to - droppedBarCount;
+                  if (nextTo <= 0) {
+                    var preservedSpan = Math.max(1, visibleRangeBeforeTrim.to - visibleRangeBeforeTrim.from);
+                    nextFrom = 0;
+                    nextTo = preservedSpan;
+                  }
+                  if (isFinite(nextFrom) && isFinite(nextTo) && nextTo > nextFrom) {
+                    if (_chartCollapsedForHiddenAndroid) {
+                      _collapsedVisibleLogicalRange = { from: nextFrom, to: nextTo };
+                    } else {
+                      try {
+                        chart.timeScale().setVisibleLogicalRange({
+                          from: nextFrom,
+                          to: nextTo,
+                        });
+                      } catch (_trimRangeErr) {}
+                    }
+                  }
+                }
+              }
+            }
+            // Trim undo snapshots to max 2 when aggressively trimming
+            if (window._drawingManager && Array.isArray(window._drawingManager._undoSnapshots)) {
+              if (window._drawingManager._undoSnapshots.length > 2) {
+                window._drawingManager._undoSnapshots.splice(0, window._drawingManager._undoSnapshots.length - 2);
+              }
+            }
+            // Trim oversized overlay history so hidden Chromium V8 can free the
+            // large old marker and segment copies instead of holding them all.
+            var didTrimOverlayHistory = false;
+            if (_overlayPayload && Array.isArray(_overlayPayload.markers) && _overlayPayload.markers.length > 200) {
+              _overlayPayload.markers = _overlayPayload.markers.slice(-200);
+              didTrimOverlayHistory = true;
+            }
+            if (_overlayPayload && Array.isArray(_overlayPayload.tradeHistorySegments) && _overlayPayload.tradeHistorySegments.length > 100) {
+              _overlayPayload.tradeHistorySegments = _overlayPayload.tradeHistorySegments.slice(-100);
+              didTrimOverlayHistory = true;
+            }
+            if (didTrimOverlayHistory) {
+              _appliedOverlayPayload = _overlayPayload;
+              _lastAppliedOverlayNativeSignature = '';
+            }
+            if (typeof collapseHiddenAndroidChartCanvases === 'function') {
+              collapseHiddenAndroidChartCanvases();
+            }
+          }
         } catch (_trimErr) {}
       }
+
+      // Post WebView memory statistics for diagnostics
+      window.postRtx5ChartWebViewMemoryStats = function () {
+        try {
+          var perfMem = window.performance && window.performance.memory ? window.performance.memory : null;
+          var usedJSHeapSize = perfMem && typeof perfMem.usedJSHeapSize === 'number' ? perfMem.usedJSHeapSize : null;
+          var totalJSHeapSize = perfMem && typeof perfMem.totalJSHeapSize === 'number' ? perfMem.totalJSHeapSize : null;
+          var jsHeapSizeLimit = perfMem && typeof perfMem.jsHeapSizeLimit === 'number' ? perfMem.jsHeapSizeLimit : null;
+
+          // Count canvas elements and sum their bitmap sizes
+          var canvasCount = 0;
+          var canvasBitmapBytes = 0;
+          var canvases = document.getElementsByTagName('canvas');
+          for (var i = 0; i < canvases.length; i++) {
+            canvasCount++;
+            canvasBitmapBytes += (canvases[i].width || 0) * (canvases[i].height || 0) * 4;
+          }
+
+          var rawCandlesCount = Array.isArray(lastRawSeriesData) ? lastRawSeriesData.length : 0;
+          var snapshotCacheCount = Array.isArray(cachedChartContextLru) ? cachedChartContextLru.length : 0;
+          var domNodeCount = document.getElementsByTagName('*').length;
+          var drawingCount = (window._drawingManager && Array.isArray(window._drawingManager._records)) ? window._drawingManager._records.length : 0;
+          var undoSnapshotCount = (window._drawingManager && Array.isArray(window._drawingManager._undoSnapshots)) ? window._drawingManager._undoSnapshots.length : 0;
+          var dpr = typeof window.devicePixelRatio === 'number' ? window.devicePixelRatio : null;
+
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'WEBVIEW_MEMORY_STATS',
+            sampledAtMs: Date.now(),
+            usedJSHeapSize: usedJSHeapSize,
+            totalJSHeapSize: totalJSHeapSize,
+            jsHeapSizeLimit: jsHeapSizeLimit,
+            canvasCount: canvasCount,
+            canvasBitmapBytes: canvasBitmapBytes,
+            rawCandlesCount: rawCandlesCount,
+            snapshotCacheCount: snapshotCacheCount,
+            domNodeCount: domNodeCount,
+            drawingCount: drawingCount,
+            undoSnapshotCount: undoSnapshotCount,
+            dpr: dpr,
+          }));
+        } catch (_e) {}
+      };
 
       function syncChartRuntimeTimers() {
         stopOverlayResync();
@@ -17181,13 +17670,98 @@ export const CH_HTML = `
         }
       }
 
+      function collapseHiddenAndroidChartCanvases() {
+        if (!isAndroidWebView || (chartRuntimeActive && !document.hidden) || !chart || _chartCollapsedForHiddenAndroid) {
+          return;
+        }
+        try {
+          var currentSize = resolveChartViewportSize(0, 0);
+          if (currentSize.width > 32 && currentSize.height > 32) {
+            _collapsedChartWidth = currentSize.width;
+            _collapsedChartHeight = currentSize.height;
+          }
+          _collapsedVisibleLogicalRange = getVisibleLogicalRangeSnapshot();
+          _chartCollapsedForHiddenAndroid = true;
+          chart.resize(1, 1);
+        } catch (_collapseErr) {
+          _chartCollapsedForHiddenAndroid = false;
+        }
+      }
+
+      function restoreHiddenAndroidChartCanvases() {
+        if (!chart) {
+          _chartCollapsedForHiddenAndroid = false;
+          _collapsedVisibleLogicalRange = null;
+          return;
+        }
+        var wasCollapsed = _chartCollapsedForHiddenAndroid;
+        var needsRestore = wasCollapsed || _pendingResizeOnResume;
+        if (!needsRestore) {
+          return;
+        }
+        _chartCollapsedForHiddenAndroid = false;
+        _pendingResizeOnResume = false;
+        var savedRange = _collapsedVisibleLogicalRange;
+        _collapsedVisibleLogicalRange = null;
+        try {
+          var liveSize = resolveChartViewportSize(0, 0);
+          var w = liveSize.width > 32 ? liveSize.width : _collapsedChartWidth;
+          var h = liveSize.height > 32 ? liveSize.height : _collapsedChartHeight;
+          if (w > 32 && h > 32) {
+            chart.resize(w, h);
+            if (
+              wasCollapsed &&
+              savedRange &&
+              isFinite(savedRange.from) &&
+              isFinite(savedRange.to) &&
+              savedRange.to > savedRange.from &&
+              chart.timeScale &&
+              typeof chart.timeScale().setVisibleLogicalRange === 'function'
+            ) {
+              try {
+                chart.timeScale().setVisibleLogicalRange({
+                  from: savedRange.from,
+                  to: savedRange.to,
+                });
+              } catch (_restoreRangeErr) {}
+            }
+            updateChartPaneBackgroundLayer();
+            syncVolumeSeriesPresentation();
+            schedulePeriodSeparatorsUpdate();
+            schedulePriceScaleHealthCheck('resume_restore', false);
+            scheduleRightPriceScaleLayoutRecovery('resume_restore', 4);
+            refreshOverlayDomLabels(_overlayPayload);
+            postChartGeometry();
+          }
+        } catch (_restoreErr) {}
+      }
+
       function setChartRuntimeActive(active) {
         var nextActive = active === true;
         if (chartRuntimeActive === nextActive) return;
         chartRuntimeActive = nextActive;
+        if (nextActive) {
+          if (typeof restoreHiddenAndroidChartCanvases === 'function') {
+            restoreHiddenAndroidChartCanvases();
+          }
+        } else {
+          if (typeof collapseHiddenAndroidChartCanvases === 'function') {
+            collapseHiddenAndroidChartCanvases();
+          }
+        }
         syncChartRuntimeTimers();
       }
-      document.addEventListener('visibilitychange', syncChartRuntimeTimers);
+      document.addEventListener('visibilitychange', function() {
+        syncChartRuntimeTimers();
+        if (document.hidden && typeof trimChartMemoryForBackground === 'function') {
+          trimChartMemoryForBackground(true);
+        }
+      });
+      window.addEventListener('pagehide', function() {
+        if (typeof trimChartMemoryForBackground === 'function') {
+          trimChartMemoryForBackground(true);
+        }
+      });
 
       function setReplayModeActive(enabled) {
         replayModeActive = enabled === true;

@@ -41,6 +41,7 @@ import {
 
 // Import telemetry recorder to log `health_transition` events when the public snapshot changes.
 import { recordMarketDataEvent } from './marketDataTelemetry';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 // Callback signature for subscribers registered via `subscribeFeedHealth`.
 type FeedHealthListener = () => void;
@@ -58,6 +59,14 @@ let snapshot: FeedHealthState = initialFeedHealthState;
 
 // Always-current state (including per-tick timestamp updates) used by logic guards and timers.
 let latestState: FeedHealthState = initialFeedHealthState;
+
+// Zero-allocation scalar timestamp recording coalesced healthy websocket ticks
+// within the 250ms throttle window; materialized lazily into `latestState` on read/transition.
+let pendingHealthyTickAt = 0;
+
+// Throttle window (ms) during which repeated healthy ticks record `pendingHealthyTickAt`
+// instead of allocating frozen state snapshots in `reduceFeedHealth`.
+const HEALTHY_TICK_REDUCER_COALESCE_MS = 250;
 
 // Handle for the single active freshness evaluation timer, or `null` when none is armed.
 let evaluationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -167,8 +176,30 @@ const publish = (next: FeedHealthState): void => {
   }
 };
 
+// Materializes any pending coalesced healthy tick timestamp into `latestState`
+// before imperative reads or non-coalesced state transitions.
+const flushPendingHealthyTick = (): void => {
+  if (pendingHealthyTickAt <= 0) {
+    return;
+  }
+  const ts = pendingHealthyTickAt;
+  pendingHealthyTickAt = 0;
+  if (
+    latestState.identity &&
+    latestState.status === 'healthy' &&
+    ts > (latestState.lastLocalTickAt ?? 0)
+  ) {
+    latestState = Object.freeze({
+      ...latestState,
+      lastLocalTickAt: ts,
+      lastSuccessAt: ts,
+    });
+  }
+};
+
 // Runs `reduceFeedHealth(latestState, event)`, publishes the result, and returns `latestState`.
 export const dispatchFeedHealthEvent = (event: FeedHealthEvent): FeedHealthState => {
+  flushPendingHealthyTick();
   publish(reduceFeedHealth(latestState, event));
   return latestState;
 };
@@ -178,7 +209,10 @@ export const dispatchFeedHealthEvent = (event: FeedHealthEvent): FeedHealthState
  * Timestamps here move on every tick — never hand this to useSyncExternalStore.
  */
 // Returns `latestState` with exact up-to-the-millisecond tick timestamps for imperative checks.
-export const getFeedHealthSnapshot = (): FeedHealthState => latestState;
+export const getFeedHealthSnapshot = (): FeedHealthState => {
+  flushPendingHealthyTick();
+  return latestState;
+};
 
 /**
  * Notify-gated state for React subscribers: identity only changes when
@@ -236,7 +270,43 @@ export const reportFeedLocalTick = (
     stale?: boolean;
     degraded?: boolean;
   }>,
-): FeedHealthState => dispatchFeedHealthEvent({ type: 'LOCAL_TICK', identity, ...tick });
+): FeedHealthState => {
+  // Fast path: when already healthy on the matching session and a valid live
+  // websocket tick arrives within 250ms of the last reduced state, record its
+  // exact timestamp as a scalar without allocating reducer/frozen objects.
+  if (
+    latestState.status === 'healthy' &&
+    latestState.identity !== null &&
+    tick.transport === 'websocket' &&
+    tick.stale !== true &&
+    tick.degraded !== true &&
+    Number.isFinite(tick.bid) &&
+    tick.bid > 0 &&
+    Number.isFinite(tick.ask) &&
+    tick.ask > 0 &&
+    Number.isFinite(tick.receivedAt) &&
+    tick.receivedAt > 0 &&
+    sameFeedHealthIdentity(latestState.identity, identity)
+  ) {
+    const committedTickAt = latestState.lastLocalTickAt ?? 0;
+    const latestTickAt = pendingHealthyTickAt > committedTickAt ? pendingHealthyTickAt : committedTickAt;
+    const staleWindowMs = resolveLocalTickStaleAfterMs(latestState);
+    if (
+      tick.receivedAt >= latestTickAt &&
+      tick.receivedAt - latestTickAt < staleWindowMs &&
+      tick.receivedAt - committedTickAt < HEALTHY_TICK_REDUCER_COALESCE_MS
+    ) {
+      pendingHealthyTickAt = tick.receivedAt;
+      if (evaluationTimer === null) {
+        flushPendingHealthyTick();
+        scheduleFreshnessEvaluation();
+      }
+      return latestState;
+    }
+  }
+
+  return dispatchFeedHealthEvent({ type: 'LOCAL_TICK', identity, ...tick });
+};
 
 /** Diagnostic /ws/feed/status verdict. Live ticks still win over it. */
 // Reports an on-demand `/ws/feed/status` probe result for `identity`.
@@ -271,6 +341,7 @@ export const reportFeedCredentialsRefreshed = (
  */
 // Validates whether `identity` can safely retry right now and dispatches `RETRY_REQUESTED`.
 export const requestFeedHealthRetry = (identity: FeedHealthIdentity): boolean => {
+  flushPendingHealthyTick();
   // Reject retry if `identity` does not match the active session or if the current state is not retryable.
   if (!sameFeedHealthIdentity(latestState.identity, identity) || !feedHealthCanSafelyRetry(latestState)) {
     return false;
@@ -282,9 +353,18 @@ export const requestFeedHealthRetry = (identity: FeedHealthIdentity): boolean =>
   return true;
 };
 
+// Disarm the 8s freshness timer when entering background so no wake-up timer fires
+// while the app is suspended in background.
+registerMemoryPressureListener((reason) => {
+  if (reason === 'background') {
+    clearEvaluationTimer();
+  }
+});
+
 // Test-only helper that clears timers, resets state to `initialFeedHealthState`, and removes all listeners.
 export const __resetFeedHealthRuntimeForTests = (): void => {
   clearEvaluationTimer();
+  pendingHealthyTickAt = 0;
   snapshot = initialFeedHealthState;
   latestState = initialFeedHealthState;
   listeners.clear();

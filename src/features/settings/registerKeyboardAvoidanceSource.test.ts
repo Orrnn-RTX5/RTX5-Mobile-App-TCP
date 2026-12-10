@@ -6,7 +6,7 @@
 //   Source-contract tests for the Demo Account registration form. Protects
 //   scrolling focused lower fields above the keyboard, optional last name and
 //   country-code phone formatting, broker route preflighting, consistent
-//   compact header layout with the launch preview, and searchable sheet sizing.
+//   compact header layout, and searchable sheet sizing.
 // ============================================================================
 
 import assert from 'node:assert/strict';
@@ -96,17 +96,14 @@ test('register demo form preflights the broker route and keeps contract metadata
   assert.doesNotMatch(source, /handleOpenCurrencyPicker/);
 });
 
-// Verify both the real register screen and its instant launch preview share the exact same header styling
-test('register demo form and handoff preview use the same compact Demo Account heading without a card', () => {
+// Verify the register screen uses the compact Demo Account heading without a hero card
+test('register demo form uses the compact Demo Account heading without a card', () => {
   const source = readSource('app/register.tsx');
-  const previewSource = readSource('src/features/settings/RegisterHandoffPreview.tsx');
 
-  for (const headingSource of [source, previewSource]) {
-    assert.match(headingSource, /<Text style=\{styles\.headerTitle\} numberOfLines=\{1\}>Demo Account<\/Text>/);
-    assert.doesNotMatch(headingSource, /heroSection|stats-chart-outline|Open Demo Account/);
-    assert.match(headingSource, /headerBackButton:\s*\{[\s\S]*?width: 44,[\s\S]*?height: 44,[\s\S]*?alignItems: 'center'/);
-    assert.doesNotMatch(headingSource, /headerBackButton:\s*\{[^}]*?(?:backgroundColor|borderColor|borderRadius|borderWidth)/);
-  }
+  assert.match(source, /<Text style=\{styles\.headerTitle\} numberOfLines=\{1\}>Demo Account<\/Text>/);
+  assert.doesNotMatch(source, /heroSection|stats-chart-outline|Open Demo Account/);
+  assert.match(source, /headerBackButton:\s*\{[\s\S]*?width: 44,[\s\S]*?height: 44,[\s\S]*?alignItems: 'center'/);
+  assert.doesNotMatch(source, /headerBackButton:\s*\{[^}]*?(?:backgroundColor|borderColor|borderRadius|borderWidth)/);
 
   assert.match(source, /inputLabel:\s*\{[\s\S]*fontSize: FONT_SIZE\.base,[\s\S]*fontWeight: FONT_WEIGHT\.medium/);
   assert.match(source, /input:\s*\{[\s\S]*fontSize: FONT_SIZE\.xl,[\s\S]*fontWeight: FONT_WEIGHT\.regular/);

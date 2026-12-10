@@ -12,7 +12,7 @@
 //     foreground or recovering network connectivity.
 // =============================================================================
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import {
@@ -21,6 +21,10 @@ import {
   subscribeConnectionLatency,
 } from '../state/connectionLatency';
 import { interactionLifecycle } from '../utils/interactionLifecycle';
+import {
+  isOfflineNetwork,
+  updateNetworkQualityFromNetInfo,
+} from '../utils/networkQuality';
 import { useAppForeground } from './useAppForeground';
 
 export interface UseTcpStatusPollerOptions {
@@ -38,15 +42,24 @@ export interface UseTcpStatusPollerOptions {
 }
 
 const SHARED_PROBE_DEBOUNCE_MS = 1_500;
+const FOREGROUND_RESUME_PROBE_STAGGER_MS = 350;
 
 let sharedSubscribers = 0;
 let sharedOnline = true;
 let sharedAppState: AppStateStatus = AppState.currentState;
 let sharedNetInfoUnsub: (() => void) | null = null;
 let sharedAppStateSub: { remove: () => void } | null = null;
+let sharedResumeProbeTimer: ReturnType<typeof setTimeout> | null = null;
 let sharedNetInfoFetchGeneration = 0;
 let lastSharedProbeAt = 0;
 let latestSharedProbeOptions: Omit<UseTcpStatusPollerOptions, 'enabled'> | undefined;
+
+const clearSharedResumeProbeTimer = () => {
+  if (sharedResumeProbeTimer !== null) {
+    clearTimeout(sharedResumeProbeTimer);
+    sharedResumeProbeTimer = null;
+  }
+};
 
 const isAppStateForeground = (state: AppStateStatus): boolean =>
   Platform.OS === 'ios' ? state !== 'background' : state === 'active';
@@ -55,7 +68,12 @@ const triggerSharedProbe = (
   options?: Omit<UseTcpStatusPollerOptions, 'enabled'>,
   force = false,
 ): Promise<void> => {
-  if (!sharedOnline || !interactionLifecycle.isForeground() || !isAppStateForeground(sharedAppState)) {
+  if (
+    !sharedOnline ||
+    isOfflineNetwork() ||
+    !interactionLifecycle.isForeground() ||
+    !isAppStateForeground(sharedAppState)
+  ) {
     return Promise.resolve();
   }
   const now = Date.now();
@@ -83,6 +101,7 @@ const acquireSharedTcpStatusLifecycle = (
         if (fetchGeneration !== sharedNetInfoFetchGeneration || sharedSubscribers === 0) {
           return;
         }
+        updateNetworkQualityFromNetInfo(state);
         const online = Boolean(state.isConnected && state.isInternetReachable !== false);
         sharedOnline = online;
         setConnectionNetworkOnline(online);
@@ -92,6 +111,7 @@ const acquireSharedTcpStatusLifecycle = (
       });
 
     sharedNetInfoUnsub = NetInfo.addEventListener((state) => {
+      updateNetworkQualityFromNetInfo(state);
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
       sharedOnline = online;
       setConnectionNetworkOnline(online);
@@ -106,8 +126,25 @@ const acquireSharedTcpStatusLifecycle = (
         return;
       }
       sharedAppState = nextState;
-      if (nextState === 'active' && sharedOnline && interactionLifecycle.isForeground()) {
-        void triggerSharedProbe(latestSharedProbeOptions);
+      if (nextState !== 'active') {
+        clearSharedResumeProbeTimer();
+        return;
+      }
+      if (sharedOnline && interactionLifecycle.isForeground()) {
+        // Stagger foreground-return probe by 350ms so Frame 0 paints cleanly
+        // without competing against `bootstrapApp()`.
+        clearSharedResumeProbeTimer();
+        sharedResumeProbeTimer = setTimeout(() => {
+          sharedResumeProbeTimer = null;
+          if (
+            sharedSubscribers > 0 &&
+            sharedOnline &&
+            interactionLifecycle.isForeground() &&
+            isAppStateForeground(sharedAppState)
+          ) {
+            void triggerSharedProbe(latestSharedProbeOptions);
+          }
+        }, FOREGROUND_RESUME_PROBE_STAGGER_MS);
       }
     });
   }
@@ -119,6 +156,7 @@ const acquireSharedTcpStatusLifecycle = (
     sharedSubscribers = Math.max(0, sharedSubscribers - 1);
     if (sharedSubscribers === 0) {
       sharedNetInfoFetchGeneration += 1;
+      clearSharedResumeProbeTimer();
       sharedNetInfoUnsub?.();
       sharedNetInfoUnsub = null;
       sharedAppStateSub?.remove();
@@ -135,6 +173,7 @@ export function useTcpStatusPoller({
   sessionId,
 }: UseTcpStatusPollerOptions = {}) {
   const appForeground = useAppForeground();
+  const prevAppForegroundRef = useRef(appForeground);
   const effectiveEnabled = enabled && appForeground;
 
   const refreshNow = useCallback(async () => {
@@ -143,6 +182,8 @@ export function useTcpStatusPoller({
   }, [baseUrl, brokerId, effectiveEnabled, sessionId]);
 
   useEffect(() => {
+    const wasForeground = prevAppForegroundRef.current;
+    prevAppForegroundRef.current = appForeground;
     if (!effectiveEnabled) return;
 
     const unsubscribeLatency = subscribeConnectionLatency(() => {});
@@ -152,15 +193,27 @@ export function useTcpStatusPoller({
       sessionId,
     });
 
+    let resumeStaggerTimer: ReturnType<typeof setTimeout> | null = null;
     if (baseUrl || brokerId || sessionId) {
-      void triggerSharedProbe({ baseUrl, brokerId, sessionId });
+      if (!wasForeground && appForeground) {
+        resumeStaggerTimer = setTimeout(() => {
+          resumeStaggerTimer = null;
+          void triggerSharedProbe({ baseUrl, brokerId, sessionId });
+        }, FOREGROUND_RESUME_PROBE_STAGGER_MS);
+      } else {
+        void triggerSharedProbe({ baseUrl, brokerId, sessionId });
+      }
     }
 
     return () => {
+      if (resumeStaggerTimer !== null) {
+        clearTimeout(resumeStaggerTimer);
+        resumeStaggerTimer = null;
+      }
       unsubscribeLatency();
       releaseSharedLifecycle();
     };
-  }, [baseUrl, brokerId, effectiveEnabled, sessionId]);
+  }, [appForeground, baseUrl, brokerId, effectiveEnabled, sessionId]);
 
   return { refreshNow };
 }

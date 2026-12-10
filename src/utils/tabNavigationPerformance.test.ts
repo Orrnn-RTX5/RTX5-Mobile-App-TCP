@@ -224,7 +224,9 @@ test('tab layout declares only the five primary cached scenes', () => {
   assert.match(rootSource, /<SidebarDestinationHost \/>[\s\S]*<BrokersLaunchHost \/>[\s\S]*<SidebarDrawer \/>/);
   assert.match(source, /detachInactiveScreens=\{false\}/);
   assert.match(source, /<Tabs[\s\S]*backBehavior='firstRoute'[\s\S]*detachInactiveScreens=\{false\}/);
-  assert.match(source, /lazy: false/);
+  assert.match(source, /const shouldLazyMountTab = Platform\.OS === 'android'/);
+  assert.match(source, /lazy: shouldLazyMountTab/);
+  assert.match(source, /<Tabs\.Screen name='quotes' options=\{\{ title: t\('Quotes'\), lazy: false \}\} \/>/);
   assert.doesNotMatch(source, /<Tabs\.Screen name='(?:journal|economic-calendar|user-guide|help|about)'/);
 });
 

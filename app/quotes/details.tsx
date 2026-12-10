@@ -7,16 +7,16 @@
 // the Quotes tab (for example, "/quotes/details?symbol=EURUSD").
 //
 // Why it is structured this way:
-// 1. The full Symbol Details screen is heavy to build all at once, so this
-//    route uses DeferredRouteModule to load the real screen in the background
-//    while instantly showing a fast, lightweight preview (QuoteInfoLaunchShell).
-// 2. Because this route sits in the root navigation stack above the bottom
-//    tabs, it also renders OrderTicketStackLaunchCover so tapping "Trade Now"
-//    inside Quote Details can immediately paint a fast Order Ticket preview.
+// The full Symbol Details screen is heavy to build all at once, so this
+// route uses DeferredRouteModule to load the real screen in the background
+// while instantly showing a fast, lightweight preview (QuoteInfoLaunchShell).
+// Tapping "Trade Now" pushes "/trade/order-ticket" directly onto the native
+// Stack without any redundant JS launch cover.
 // =============================================================================
 
 // Import "router" for screen navigation and "useLocalSearchParams" to read URL query parameters (like ?symbol=EURUSD).
 import { router, useLocalSearchParams } from 'expo-router';
+import { Platform } from 'react-native';
 
 // Import the fast, lightweight preview shell shown while the full Symbol Details screen finishes loading.
 import { QuoteInfoLaunchShell } from '../../src/features/quotes/QuoteInfoLaunchShell';
@@ -38,9 +38,6 @@ import {
   // Function that dynamically imports and returns the heavy SymbolDetailsScreen component.
   loadSymbolDetailsScreenRoute,
 } from '../../src/features/quotes/quotesRoutePreloads';
-
-// Import the Order Ticket launch cover used by stack screens that sit above the main tab navigator.
-import { OrderTicketStackLaunchCover } from '../../src/features/trade/OrderTicketStackLaunchCover';
 
 // Import the wrapper component that renders a fast fallback UI first and swaps in the lazy-loaded screen when ready.
 import { DeferredRouteModule } from '../../src/ui/components/DeferredRouteMount';
@@ -64,56 +61,52 @@ export default function DetailsRoute() {
 
   // Return the UI elements to display for this route.
   return (
-    // Use a React Fragment (<>...</>) to group the screen loader and the ticket cover without adding an extra View.
-    <>
-      {/* Lazy-load and cache the full SymbolDetailsScreen while showing the lightweight preview shell until it is ready. */}
-      <DeferredRouteModule
+    /* Lazy-load and cache the full SymbolDetailsScreen while showing the lightweight preview shell until it is ready. */
+    <DeferredRouteModule
 
-        // Save and look up the loaded SymbolDetailsScreen component under this fixed cache key.
-        cacheKey={SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY}
+      // Save and look up the loaded SymbolDetailsScreen component under this fixed cache key.
+      cacheKey={SYMBOL_DETAILS_ROUTE_MODULE_CACHE_KEY}
 
-        // Tell DeferredRouteModule how to dynamically import the real SymbolDetailsScreen code.
-        load={loadSymbolDetailsScreenRoute}
+      // Tell DeferredRouteModule how to dynamically import the real SymbolDetailsScreen code.
+      load={loadSymbolDetailsScreenRoute}
 
-        // Provide the temporary preview UI to show immediately if the real screen module is not loaded yet.
-        fallback={(
-          // Render the fast Quote Details preview shell with live price updates and working Back navigation.
-          <QuoteInfoLaunchShell
+      // Provide the temporary preview UI to show immediately if the real screen module is not loaded yet.
+      fallback={(
+        // Render the fast Quote Details preview shell with live price updates and working Back navigation.
+        <QuoteInfoLaunchShell
 
-            // Enable live bid/ask tick updates while this preview shell is visible on screen.
-            active
+          // Enable live bid/ask tick updates while this preview shell is visible on screen.
+          active
 
-            // Configure the shell to look like the "Quote Details" screen (shows live SELL/BUY prices).
-            destination="details"
+          // Configure the shell to look like the "Quote Details" screen (shows live SELL/BUY prices).
+          destination="details"
 
-            // Pass the resolved trading symbol (such as "EURUSD") so the shell displays the right instrument and prices.
-            symbol={resolvedSymbol}
+          // Pass the resolved trading symbol (such as "EURUSD") so the shell displays the right instrument and prices.
+          symbol={resolvedSymbol}
 
-            // Tag name used by app performance monitoring to measure Back button response speed on this preview.
-            backLatencyLabel="quoteInfo.route.properties.back"
+          // Tag name used by app performance monitoring to measure Back button response speed on this preview.
+          backLatencyLabel="quoteInfo.route.properties.back"
 
-            // Define what happens if the user taps the Back arrow before the heavy screen has finished loading.
-            onBack={() => {
-              // Immediately place the retained cover shell over the stack so going back looks smooth, and store its revision number.
-              const coverRevision = beginQuoteInfoBackCover('details', resolvedSymbol);
+          // Define what happens if the user taps the Back arrow before the heavy screen has finished loading.
+          onBack={() => {
+            if (Platform.OS === 'ios' || Platform.OS === 'android') {
+              safeRouterBack(router, '/(tabs)/quotes');
+              return;
+            }
+            // Immediately place the retained cover shell over the stack so going back looks smooth, and store its revision number.
+            const coverRevision = beginQuoteInfoBackCover('details', resolvedSymbol);
 
-              // Let one visual frame paint the button press first, then run the actual back navigation on the next frame.
-              scheduleBackNavigationAfterVisualFrame(() => {
-                // Pop back to the previous screen if possible, or jump safely to "/(tabs)/quotes" if there is no back stack.
-                safeRouterBack(router, '/(tabs)/quotes');
+            // Let one visual frame paint the button press first, then run the actual back navigation on the next frame.
+            scheduleBackNavigationAfterVisualFrame(() => {
+              // Pop back to the previous screen if possible, or jump safely to "/(tabs)/quotes" if there is no back stack.
+              safeRouterBack(router, '/(tabs)/quotes');
 
-                // Remove the temporary Back cover once the Quotes screen underneath has had two frames to paint cleanly.
-                scheduleQuoteInfoBackCoverRemoval(coverRevision);
-              });
-            }}
-          />
-        )}
-      />
-
-      {/* Because "/quotes/details" sits above the bottom tabs (covering the tabs-level OrderTicketLaunchHost),
-          we render OrderTicketStackLaunchCover right here at the route level. When the user taps "Trade Now",
-          this paints a fast Order Ticket preview shell immediately on top of both the fallback shell and the full screen. */}
-      <OrderTicketStackLaunchCover />
-    </>
+              // Remove the temporary Back cover once the Quotes screen underneath has had two frames to paint cleanly.
+              scheduleQuoteInfoBackCoverRemoval(coverRevision);
+            });
+          }}
+        />
+      )}
+    />
   );
 }

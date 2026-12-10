@@ -231,6 +231,12 @@ const storePendingVisibility = (
 /** Records one accepted websocket tick after it has been committed to the row cache. */
 // Records `receiptToCache` and `sourceToReceipt` samples and stages a pending entry for `recordQuoteRowVisible`.
 export const recordQuoteCacheCommit = (timing: QuoteCacheCommitTiming): void => {
+  // Release builds skip quote visibility reporting (`QuotesScreen` guards `recordQuoteRowVisible`
+  // with `__DEV__`), so return early here to avoid allocating 512 unconsumed timing objects per burst.
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) {
+    return;
+  }
+
   if (!bindSession(timing.sessionKey) || !isValidUpdateSeq(timing.updateSeq)) {
     rejectedSampleCount += 1;
     return;

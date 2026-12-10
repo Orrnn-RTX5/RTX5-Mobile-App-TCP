@@ -27,8 +27,9 @@
 //   - Interactive 120Hz UI-thread drag-to-dismiss + elastic upward rubber-band
 //     stretch via Reanimated + Gesture Handler so dragging the glass card moves
 //     it 1:1 over the live Quotes list just like built-in iOS sheets.
-//   - Android: keeps its existing `BlurView` (`dimezisBlurView` + shared
-//     `quotesSymbolActionSheetBlurTargetRef`) completely untouched.
+//   - Android: renders a crisp, high-contrast frosted translucent surface
+//     (`rgba(20, 24, 34, 0.94)` dark / `rgba(255, 255, 255, 0.96)` light +
+//     subtle Fresnel border rim) with zero BlurView/RenderEffect FBO cost.
 //
 // It belongs to Quotes only: it does not use the app's shared ActionSheet or
 // the shared UI store, so other screens keep their own sheet appearance and
@@ -426,6 +427,7 @@ type LiquidGlassThemeSpec = Readonly<{
   closeOrbIconColor: string;
   closeOrbPressedColor: string;
   reducedTransparencyBg: string;
+  androidFrostedSurfaceBg: string;
 }>;
 
 const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
@@ -438,7 +440,7 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
       // iOS 16–18 fallback: full-strength UIKit `systemThinMaterialDark` at intensity 94
       // (fractionComplete = 0.94) renders real silky Apple frosted glass bokeh so background
       // quote prices melt softly instead of bleeding through like bare transparency.
-      // Android keeps its existing `systemUltraThinMaterialDark` + `dimezisBlurView` unchanged.
+      // Android renders a no-FBO frosted translucent surface instead of mounting BlurView.
       blurTint: isIOS ? 'systemThinMaterialDark' : 'systemUltraThinMaterialDark',
       blurIntensity: isIOS ? 94 : 46,
       blurReductionFactor: 3.8,
@@ -460,7 +462,7 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
         ],
       bodyGradient: isIOS
         ? ['rgba(255, 255, 255, 0.09)', 'rgba(22, 26, 38, 0.34)']
-        : ['rgba(18, 22, 32, 0.16)', 'rgba(14, 18, 26, 0.20)'],
+        : ['rgba(255, 255, 255, 0.04)', 'rgba(14, 18, 26, 0.08)'],
       innerBevelBorderColor: isIOS ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.10)',
       outerContactBorderColor: 'rgba(0, 0, 0, 0.46)',
       shadowColor: '#000000',
@@ -478,6 +480,7 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
       closeOrbIconColor: '#FFFFFF',
       closeOrbPressedColor: 'rgba(255, 255, 255, 0.18)',
       reducedTransparencyBg: 'rgba(20, 24, 34, 0.96)',
+      androidFrostedSurfaceBg: 'rgba(20, 24, 34, 0.94)',
     };
   }
 
@@ -523,6 +526,7 @@ const buildLiquidGlassTheme = (isDark: boolean): LiquidGlassThemeSpec => {
     closeOrbIconColor: '#0B1220',
     closeOrbPressedColor: 'rgba(15, 23, 42, 0.08)',
     reducedTransparencyBg: 'rgba(248, 250, 252, 0.97)',
+    androidFrostedSurfaceBg: 'rgba(255, 255, 255, 0.96)',
   };
 };
 
@@ -561,12 +565,6 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
 
   const [reduceMotion, setReduceMotion] = useState(false);
   const [reduceTransparency, setReduceTransparency] = useState(false);
-
-  // On Android, ExpoBlurView resolves `blurTargetId` inside BlurView.componentDidMount
-  // via setState. Switching `blurMethod` from 'none' -> 'dimezisBlurViewSdk31Plus' on the next
-  // animation frame guarantees native `setBlurMethod` runs with a non-null `blurTarget`,
-  // clearing the fallback backgroundColor to TRANSPARENT and enabling live optical glass blur.
-  const [androidBlurActive, setAndroidBlurActive] = useState(false);
 
   const [isClosing, setIsClosing] = useState(false);
   const isClosingRef = useRef(false);
@@ -610,26 +608,6 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
       closeTimerRef.current = null;
     }
   }, []);
-
-  useEffect(() => {
-    if (Platform.OS !== 'android') {
-      return undefined;
-    }
-
-    if (!current.visible || !config) {
-      setAndroidBlurActive(false);
-      return undefined;
-    }
-
-    setAndroidBlurActive(false);
-    const rafId = requestAnimationFrame(() => {
-      setAndroidBlurActive(true);
-    });
-
-    return () => {
-      cancelAnimationFrame(rafId);
-    };
-  }, [config, current.revision, current.visible]);
 
   useEffect(() => {
     let mounted = true;
@@ -1225,7 +1203,8 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
   //     `.clear` transparency or nested `GlassContainer` interference.
   //   - iOS 16–18: Full-intensity UIKit frosted `<BlurView>` (`systemThinMaterialDark`/`Light`
   //     at intensity 94/96) + frosted wash + 1px diagonal Fresnel specular rim.
-  //   - Android: Unchanged `BlurView` (`dimezisBlurView` + shared `quotesSymbolActionSheetBlurTargetRef`).
+  //   - Android: High-contrast frosted translucent surface (`rgba(20, 24, 34, 0.94)` dark /
+  //     `rgba(255, 255, 255, 0.96)` light + subtle Fresnel rim) with zero BlurView/RenderEffect FBO cost.
   const renderMainGlassCard = () => {
     if (NativeGlassView) {
       return (
@@ -1284,9 +1263,19 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
               },
             ]}
           >
-            {/* Live crystal optical lens blur clipped strictly inside the Liquid Glass card.
-                Respects iOS Reduce Transparency accessibility mode with a solid high-contrast backing. */}
-            {reduceTransparency ? (
+            {/* Live crystal optical lens blur clipped strictly inside the Liquid Glass card on iOS.
+                On Android, render a crisp high-contrast frosted translucent surface with zero
+                BlurView/RenderEffect FBO texture allocation. Respects iOS Reduce Transparency mode. */}
+            {Platform.OS === 'android' ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  localStyles.mainBlurLayer,
+                  { backgroundColor: glass.androidFrostedSurfaceBg },
+                ]}
+                testID="quotes-symbol-action-sheet-android-frosted-surface"
+              />
+            ) : reduceTransparency ? (
               <View
                 pointerEvents="none"
                 style={[
@@ -1299,16 +1288,6 @@ export const QuotesSymbolActionSheetHost = memo(function QuotesSymbolActionSheet
                 intensity={glass.blurIntensity}
                 tint={glass.blurTint}
                 blurReductionFactor={glass.blurReductionFactor}
-                blurMethod={
-                  Platform.OS === 'android'
-                    ? (androidBlurActive ? 'dimezisBlurViewSdk31Plus' : 'none')
-                    : undefined
-                }
-                blurTarget={
-                  Platform.OS === 'android'
-                    ? quotesSymbolActionSheetBlurTargetRef
-                    : undefined
-                }
                 style={localStyles.mainBlurLayer}
               />
             )}

@@ -64,6 +64,8 @@ import { isOrrnnDemoPublicMarketSelection } from '../../api/orrnnDemoPublicMarke
 import { getPublicBrokerContext, subscribePublicBrokerContext } from '../../state/publicBrokerContext';
 import { getPublicMarketStatus, subscribePublicMarketStatus } from '../../state/publicMarketStatus';
 import { formatLatencyWithUnit, useConnectionLatency } from '../../state/connectionLatency';
+import { useConnectionTelemetryStore } from '../../state/useConnectionTelemetryStore';
+import { prefetchBrokerServers } from '../../query/broker';
 
 // Theme colors and server data: the list of symbols the broker offers and the user's saved
 // watchlist on the server (read, add, remove, replace).
@@ -108,7 +110,8 @@ import { OVERLAY_MODAL_PROPS } from '../../ui/overlayModalProps';
 
 // Helpers that open other screens quickly: the chart, the new order ticket, the Properties and
 // Market Statistics screens, the login / demo account forms and the tab switcher.
-import { prefetchChartSelectionHistory } from '../../utils/navigationPrefetch';
+import { prefetchChartSelectionHistory, prefetchOrderTicketData } from '../../utils/navigationPrefetch';
+import { resolveTradingLoginString } from '../../state/tradingLogin';
 import {
   hideOrderTicketLaunch,
   prepareOrderTicketLaunch,
@@ -223,11 +226,9 @@ import {
   showQuotesAddSymbolHost,
 } from './quotesAddSymbolHostController';
 
-// Runs a job later, when the app is not busy.
-import { scheduleIdleWork } from '../../utils/startupScheduler';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
-import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
+import { isOfflineNetwork, subscribeNetworkQuality } from '../../utils/networkQuality';
 import { FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_METRICS } from '../../ui/theme/typography';
 
 /* ───── Helpers ───── */
@@ -1052,13 +1053,13 @@ const QuoteCard = React.memo(function QuoteCard({
   // The name to look up in the price store: the broker's name when known.
   const liveSymbol = feedSymbol ?? symbol;
 
-  // Follows the latest price of this symbol while the row is live. On iOS, cap per-card
-  // React/Fabric commits to ~12.5Hz (80ms) and on Android to ~30Hz (33ms) so active
-  // multi-symbol tick bursts never saturate layout/touch dispatch.
+  // Follows the latest price of this symbol while the row is live. Cap per-card
+  // React/Fabric commits to ~30Hz (33ms) on both iOS and Android so active
+  // multi-symbol tick bursts stay smooth without saturating layout/touch dispatch.
   const observedLiveItem = useLiveQuoteSnapshot(
     liveSymbol,
     liveUpdatesActive,
-    Platform.OS === 'ios' ? 80 : 33,
+    33,
   );
 
   // The price to show: the followed one, or, for a paused row, the last price still in memory.
@@ -2187,8 +2188,8 @@ const classifyMarketSymbol = (symbol: string): SymbolKind => {
   if (cached !== undefined) return cached;
   const resolved = classifyCleanSymbol(resolveSymbolAnalysisBase(symbol));
 
-  // Keep memory small: forget everything after 4,000 entries.
-  if (classifiedMarketSymbolCache.size > 4_000) {
+  // Keep memory small: forget everything after 500 entries.
+  if (classifiedMarketSymbolCache.size > 500) {
     classifiedMarketSymbolCache.clear();
   }
 
@@ -2199,6 +2200,35 @@ const classifyMarketSymbol = (symbol: string): SymbolKind => {
 
 // Remembers the description line of each symbol.
 const describedMarketSymbolCache = new Map<string, string>();
+
+// Keep background symbol metadata caches bounded on OS memory pressure / backgrounding.
+const MAX_BACKGROUND_SYMBOL_METADATA_CACHE_ENTRIES = 250;
+
+registerMemoryPressureListener((reason) => {
+  if (reason === 'memoryWarning' || reason === 'manual') {
+    classifiedMarketSymbolCache.clear();
+    describedMarketSymbolCache.clear();
+    return;
+  }
+  if (reason === 'background') {
+    if (classifiedMarketSymbolCache.size > MAX_BACKGROUND_SYMBOL_METADATA_CACHE_ENTRIES) {
+      let excess = classifiedMarketSymbolCache.size - MAX_BACKGROUND_SYMBOL_METADATA_CACHE_ENTRIES;
+      for (const key of classifiedMarketSymbolCache.keys()) {
+        if (excess <= 0) break;
+        classifiedMarketSymbolCache.delete(key);
+        excess -= 1;
+      }
+    }
+    if (describedMarketSymbolCache.size > MAX_BACKGROUND_SYMBOL_METADATA_CACHE_ENTRIES) {
+      let excess = describedMarketSymbolCache.size - MAX_BACKGROUND_SYMBOL_METADATA_CACHE_ENTRIES;
+      for (const key of describedMarketSymbolCache.keys()) {
+        if (excess <= 0) break;
+        describedMarketSymbolCache.delete(key);
+        excess -= 1;
+      }
+    }
+  }
+});
 
 // Builds a short description line for a symbol, for example "Euro vs US Dollar", "Gold Spot",
 // "Bitcoin / US Dollar" or "Cash index CFD". (A CFD is a contract that follows a price without
@@ -2249,7 +2279,7 @@ const describeMarketSymbol = (symbol: string): string => {
   }
 
   // Keep memory small, then remember the result.
-  if (describedMarketSymbolCache.size > 4_000) {
+  if (describedMarketSymbolCache.size > 500) {
     describedMarketSymbolCache.clear();
   }
 
@@ -3122,6 +3152,44 @@ const quotesAddSymbolHostStyles = StyleSheet.create({
   },
 });
 
+// Active-only body for QuotesAddSymbolHost so watchlist/mutation/theme hooks
+// never stay subscribed while the "Add symbol" layer is closed.
+const QuotesAddSymbolHostActiveBody = React.memo(function QuotesAddSymbolHostActiveBody() {
+  const hostThemeMode = useActiveOrDeferredThemeMode(true, 440);
+  const isDark = hostThemeMode === 'dark';
+  const T = isDark ? GDark : GLight;
+
+  const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
+  const addQuoteSymbol = useUserPreferences((st) => st.addQuoteSymbol);
+  const isLoggedIn = useUserPreferences((st) => st.isLoggedIn);
+  const { mutate: serverAdd } = useAddToWatchlistMutation();
+
+  const handleClose = useCallback(() => {
+    Keyboard.dismiss();
+    hideQuotesAddSymbolHost();
+  }, []);
+
+  const handleAddSymbol = useCallback((symbol: string) => {
+    addQuoteSymbol(symbol);
+    if (isLoggedIn) {
+      serverAdd(symbol);
+    }
+  }, [addQuoteSymbol, isLoggedIn, serverAdd]);
+
+  return (
+    <AddSymbolModal
+      hosted
+      prewarmed={false}
+      visible
+      onClose={handleClose}
+      onAdd={handleAddSymbol}
+      T={T}
+      isDark={isDark}
+      existingSymbols={quoteSymbols}
+    />
+  );
+});
+
 /**
  * An always-mounted full-screen layer that holds the "Add symbol" screen. It is placed once in the
  * app's root layout. Showing it only flips the layer to visible, so the screen opens in the same
@@ -3140,41 +3208,7 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     quotesAddSymbolHostController.getSnapshot,
   );
 
-  // Becomes true once the hidden screen has been drawn in advance.
-  const [prewarmed, setPrewarmed] = useState(false);
   const active = snapshot.visible;
-
-  // Theme for the layer. While hidden, theme changes reach it a little later (440 ms), so a theme
-  // switch elsewhere does not do extra work here right away.
-  const hostThemeMode = useActiveOrDeferredThemeMode(active, 440);
-  const isDark = hostThemeMode === 'dark';
-  const T = isDark ? GDark : GLight;
-
-  // The saved watchlist, the "add" action, the login state and the server "add" request.
-  const quoteSymbols = useUserPreferences((st) => st.quoteSymbols);
-  const addQuoteSymbol = useUserPreferences((st) => st.addQuoteSymbol);
-  const isLoggedIn = useUserPreferences((st) => st.isLoggedIn);
-  const { mutate: serverAdd } = useAddToWatchlistMutation();
-
-  // Draw the hidden screen once, in a quiet moment about 320 ms after start, so it is ready.
-  // On 2 GB-class / low-memory devices, defer mounting until the user opens Add Symbol.
-  useEffect(() => {
-    if (prewarmed || shouldConserveDeviceMemory()) return undefined;
-
-    return scheduleIdleWork(() => {
-      setPrewarmed(true);
-    }, { delayMs: 320 });
-  }, [prewarmed]);
-
-  // Release the hidden AddSymbolModal React tree under OS memory pressure or backgrounding.
-  useEffect(() => registerMemoryPressureListener((reason) => {
-    if (
-      (reason === 'memoryWarning' || reason === 'background') &&
-      !quotesAddSymbolHostController.getSnapshot().visible
-    ) {
-      setPrewarmed(false);
-    }
-  }), []);
 
   // Shows or hides the layer by changing the native view directly, without waiting for React. It
   // also hides the layer from screen readers and from touches while hidden.
@@ -3202,21 +3236,6 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
     }
   }), [writeVisibilityNow]);
 
-  // Close: hide the keyboard and the layer.
-  const handleClose = useCallback(() => {
-    Keyboard.dismiss();
-    hideQuotesAddSymbolHost();
-  }, []);
-
-  // Add: put the symbol in the local watchlist at once; when logged in, also save it on the
-  // server.
-  const handleAddSymbol = useCallback((symbol: string) => {
-    addQuoteSymbol(symbol);
-    if (isLoggedIn) {
-      serverAdd(symbol);
-    }
-  }, [addQuoteSymbol, isLoggedIn, serverAdd]);
-
   return (
     // The full-screen host. "box-none" lets touches pass through to the app below, except on the
     // layer.
@@ -3239,19 +3258,8 @@ export const QuotesAddSymbolHost = React.memo(function QuotesAddSymbolHost() {
         ]}
         testID="quotes-add-symbol-host-layer"
       >
-        {/* Draw the "Add symbol" screen when it is open or kept ready in advance. */}
-        {active || prewarmed ? (
-          <AddSymbolModal
-            hosted
-            prewarmed={prewarmed}
-            visible={active}
-            onClose={handleClose}
-            onAdd={handleAddSymbol}
-            T={T}
-            isDark={isDark}
-            existingSymbols={quoteSymbols}
-          />
-        ) : null}
+        {/* Mount the heavy AddSymbolModal body + subscriptions strictly on demand when opened. */}
+        {active ? <QuotesAddSymbolHostActiveBody /> : null}
       </View>
     </View>
   );
@@ -3561,6 +3569,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const {
     data: apiSymbols = [],
     isLoading: catalogIsLoading,
+    refetch: refetchSymbols,
   } = useMarketSymbols(quoteCatalogActive);
 
   // The broker symbol list used to match saved names to the broker's exact names.
@@ -3573,7 +3582,26 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const {
     data: serverWatchlist,
     isLoading: watchlistIsLoading,
+    refetch: refetchWatchlist,
   } = useWatchlistQuery(quoteWatchlistActive);
+
+  // Track offline state via boolean-only selectors so 3s RTT ticks never re-render QuotesScreenInner.
+  const telemetryOnline = useConnectionTelemetryStore((st) => st.isOnline);
+  const networkOffline = useSyncExternalStore(
+    subscribeNetworkQuality,
+    isOfflineNetwork,
+    isOfflineNetwork,
+  );
+  const isNetworkOffline = !telemetryOnline || networkOffline;
+
+  const handleRetryQuotesCatalog = useCallback(() => {
+    void refetchSymbols();
+    void prefetchBrokerServers();
+    if (quoteWatchlistActive) {
+      void refetchWatchlist();
+    }
+    retryActiveFeed();
+  }, [quoteWatchlistActive, refetchSymbols, refetchWatchlist, retryActiveFeed]);
 
   // Show grey loading rows only during the very first load, when there is no row to show yet.
   const showInitialQuotesSkeleton = shouldShowInitialQuotesSkeleton({
@@ -4178,6 +4206,20 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   ) => {
     // Runs as a sheet option that opens another screen.
     runQuoteSheetOption(() => {
+      if (Platform.OS === 'ios' || Platform.OS === 'android') {
+        // On iOS and Android, push directly onto the built-in native Stack (UIKit on iOS;
+        // Android ScreenStackFragment on Android) so open and Back animate natively without
+        // a competing JS launch overlay.
+        if (destination === 'details') {
+          router.push({ pathname: '/quotes/details', params: { symbol: sym } });
+        } else if (destination === 'properties') {
+          router.push({ pathname: '/quotes/properties', params: { symbol: sym } });
+        } else {
+          router.push({ pathname: '/quotes/market-statistics', params: { symbol: sym } });
+        }
+        return;
+      }
+
       // The settled-sheet preparation normally makes this a no-op.
       // Reassert the symbol so an unusually fast option tap cannot reveal a
       // retained shell prepared for another row.
@@ -4224,6 +4266,13 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   const openMarketStatisticsForSymbol = useCallback((sym: string) => {
     openQuoteInfoForSymbol('market-statistics', sym);
   }, [openQuoteInfoForSymbol]);
+
+  const openSpecificationForSymbol = useCallback((sym: string) => {
+    prefetchSymbolSpecification(sym);
+    runQuoteSheetOption(() => {
+      router.push({ pathname: '/chart/specification', params: { symbol: sym } });
+    }, { routeChange: true });
+  }, [router, runQuoteSheetOption]);
 
   // Chart option: switch to the Chart tab, showing this symbol.
   const openChartTabForSymbol = useCallback((sym: string) => {
@@ -4285,6 +4334,15 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
     // Runs as a sheet option that opens another screen.
     runQuoteSheetOption(() => {
+      if (Platform.OS === 'ios' || Platform.OS === 'android') {
+        // On iOS and Android, push directly onto the built-in native Stack so Order Ticket
+        // opens and pops natively (with progressive Frame-0 shell inside OrderTicketScreen)
+        // without the competing JS OrderTicketLaunchHost cover.
+        router.push({ pathname: '/trade/order-ticket', params: { symbol: sym, origin: 'quotes' } });
+        prefetchOrderTicketData(resolveTradingLoginString(), sym);
+        return;
+      }
+
       // Show a ready, ticket-shaped screen immediately.
       // Reassert the symbol so an unusually fast option tap cannot reveal a
       // retained shell prepared for another row.
@@ -4307,14 +4365,19 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }, { routeChange: true });
   }, [quoteFeedSymbolByDisplay, router, runQuoteSheetOption]);
 
-  // The options sheet for a normal tap, built in advance for every watchlist symbol, so a tap only
-  // has to look it up. The sheet shows the title "EURUSD: Euro vs US Dollar", then:
-  // New Order (or Create Demo Account and Login for guests), Chart, Properties, Market Statistics,
-  // and the two view modes.
+  // On-demand tap action sheet config lookup (builds and caches configs strictly when a row is
+  // tapped instead of eagerly allocating ~400 configs + ~2,200 closures for the entire watchlist).
   const quoteTapActionSheetConfigs = useMemo(() => {
     const configs = new Map<string, QuotesSymbolActionSheetConfig>();
+    const allowedSymbols = new Set<string>();
+    quoteSymbols.forEach((sym) => {
+      allowedSymbols.add(sym);
+    });
+    cryptoFallbackState.extraDisplaySymbols.forEach((sym) => {
+      allowedSymbols.add(sym);
+    });
 
-    const buildTapConfig = (sym: string): QuotesSymbolActionSheetConfig => {
+    const buildQuoteTapActionSheetConfig = (sym: string): QuotesSymbolActionSheetConfig => {
       const displayName = fmt.symbol(sym);
       return {
         // Title: the symbol name and its description.
@@ -4333,6 +4396,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
           t('Quote Details'),
           t('Market Statistics'),
           t('Properties'),
+          t('Specification'),
           t('Simple view mode'),
           t('Advanced view mode'),
         ].join('|'),
@@ -4400,6 +4464,14 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
             onPress: () => openPropertiesForSymbol(sym),
           },
 
+          // Opens contract specification & trading hours screen (moved from Chart 3-dot menu).
+          {
+            label: t('Specification'),
+            icon: 'clipboard-outline' as const,
+            activateOnPressIn: true,
+            onPress: () => openSpecificationForSymbol(sym),
+          },
+
           // Both view modes are listed; the currently-active one is shown
           // disabled (via `selected`) and you tap the other to switch.
           // The quotes rows treat viewMode === 'table' as the simple view.
@@ -4433,28 +4505,40 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       };
     };
 
-    // One sheet per symbol (watchlist + any active 24x7 crypto fallback rows).
-    quoteSymbols.forEach((sym) => {
-      configs.set(sym, buildTapConfig(sym));
-    });
-    cryptoFallbackState.extraDisplaySymbols.forEach((sym) => {
-      if (!configs.has(sym)) {
-        configs.set(sym, buildTapConfig(sym));
-      }
-    });
-
-    // A map from symbol to its sheet.
-    return configs;
+    return {
+      get(sym: string): QuotesSymbolActionSheetConfig | undefined {
+        if (!allowedSymbols.has(sym)) {
+          return undefined;
+        }
+        let config = configs.get(sym);
+        if (!config) {
+          if (configs.size >= 16) {
+            configs.clear();
+          }
+          config = buildQuoteTapActionSheetConfig(sym);
+          configs.set(sym, config);
+        }
+        return config;
+      },
+    };
 
     // Rebuilt only when the watchlist, fallback rows, view mode, login or language changes.
-  }, [cryptoFallbackState.extraDisplaySymbols, goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
+  }, [cryptoFallbackState.extraDisplaySymbols, goDetail, handleQuotesSymbolSheetClosed, isLoggedIn, openChartTabForSymbol, openGuestAccountEntryForSymbol, openMarketStatisticsForSymbol, openOrderTicketForSymbol, openPropertiesForSymbol, openSpecificationForSymbol, quoteSymbols, quoteViewMode, runQuoteSheetOption, setQuoteViewMode, t]);
 
-  // The shorter menu for a long press on a row: Chart, Properties and Hide.
+  // On-demand shorter menu for a long press on a row: Chart, Properties and Hide.
   const quoteLongPressActionSheetConfigs = useMemo(() => {
     const configs = new Map<string, QuotesSymbolActionSheetConfig>();
-    const watchlistSymbolSet = new Set(quoteSymbols);
+    const watchlistSymbolSet = new Set<string>();
+    const allowedSymbols = new Set<string>();
+    quoteSymbols.forEach((sym) => {
+      watchlistSymbolSet.add(sym);
+      allowedSymbols.add(sym);
+    });
+    cryptoFallbackState.extraDisplaySymbols.forEach((sym) => {
+      allowedSymbols.add(sym);
+    });
 
-    const buildLongPressConfig = (sym: string): QuotesSymbolActionSheetConfig => ({
+    const buildQuoteLongPressActionSheetConfig = (sym: string): QuotesSymbolActionSheetConfig => ({
       // Title: only the symbol name.
       title: fmt.symbol(sym),
 
@@ -4499,16 +4583,22 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       ],
     });
 
-    quoteSymbols.forEach((sym) => {
-      configs.set(sym, buildLongPressConfig(sym));
-    });
-    cryptoFallbackState.extraDisplaySymbols.forEach((sym) => {
-      if (!configs.has(sym)) {
-        configs.set(sym, buildLongPressConfig(sym));
-      }
-    });
-
-    return configs;
+    return {
+      get(sym: string): QuotesSymbolActionSheetConfig | undefined {
+        if (!allowedSymbols.has(sym)) {
+          return undefined;
+        }
+        let config = configs.get(sym);
+        if (!config) {
+          if (configs.size >= 16) {
+            configs.clear();
+          }
+          config = buildQuoteLongPressActionSheetConfig(sym);
+          configs.set(sym, config);
+        }
+        return config;
+      },
+    };
   }, [cryptoFallbackState.extraDisplaySymbols, dismissFallbackSymbol, handleQuotesSymbolSheetClosed, openChartTabForSymbol, openPropertiesForSymbol, quoteSymbols, removeQuoteSymbol, runQuoteSheetOption, syncServerRemove, t]);
 
   // After the sheet has opened and settled (one frame plus 300 ms), quietly prepare the screens
@@ -4613,6 +4703,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     // Open the sheet now (the timing helper reports slow taps), then start the delayed preparation
     // of the option screens. Chart history is only loaded for a normal tap.
     runImmediateAction(actionName, () => {
+      pauseQuoteSheetFeed();
       presentQuotesSymbolActionSheet(config);
       prepareSymbolDestinationShellsAfterSheetSettle(
         sym,
@@ -4620,6 +4711,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       );
     });
   }, [
+    pauseQuoteSheetFeed,
     prepareSymbolDestinationShellsAfterSheetSettle,
     releaseQuoteSheetFeedPause,
   ]);
@@ -4654,8 +4746,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     return true;
   }, [releaseQuoteSheetFeedPause]);
 
-  // Finger down on a row. Record the new press and pause price redraws, so the coming tap and
-  // sheet are smooth. Nothing opens yet; that waits for a confirmed tap.
+  // Finger down on a row. Record the new press without freezing live watchlist prices so
+  // browsing or starting a scroll never stalls live ticks; pausing waits for a confirmed tap.
   const handleSymbolPressIn = useCallback((sym: string, event: GestureResponderEvent) => {
     // Stop timers and preparation left over from an older press.
     clearQuoteSheetPressOutTimer();
@@ -4670,12 +4762,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
       accepted: false,
       cancelled: false,
     };
-
-    pauseQuoteSheetFeed();
   }, [
     cancelPendingQuoteSheetDestinationPreparation,
     clearQuoteSheetPressOutTimer,
-    pauseQuoteSheetFeed,
   ]);
 
   // Finger moving on a row: after more than 10 px it is a scroll, so give the press up.
@@ -4812,6 +4901,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   >>;
 
   // Memoize empty / loading state so FlatList doesn't re-reconcile its empty slot on every render.
+  const showCatalogEmptyRetry = !search.trim() && !isEditing && feedAwareSymbols.length === 0 && !catalogIsLoading;
   const quotesListEmptyComponent = useMemo(
     () =>
       showInitialQuotesSkeleton ? (
@@ -4834,7 +4924,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
               ? t('No matching instruments')
               : isEditing
                 ? t('Watchlist is empty')
-                : t('Awaiting live instruments')}
+                : showCatalogEmptyRetry
+                  ? (isNetworkOffline ? t('No internet connection') : t('Unable to load market quotes'))
+                  : t('Awaiting live instruments')}
           </Text>
 
           <Text style={[s.emptyText, { color: palette.secondaryText }]}>
@@ -4842,19 +4934,53 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
               ? t('Try a broader search term or add another instrument to the desk.')
               : isEditing
                 ? t('Add instruments to start building the quotes watchlist.')
-                : t('Instruments will appear here as soon as fresh quotes start streaming.')}
+                : showCatalogEmptyRetry
+                  ? (isNetworkOffline
+                      ? t('Check your internet connection and tap Retry to load market quotes.')
+                      : t('Connection is slow or timed out. Tap Retry to reload market quotes.'))
+                  : t('Instruments will appear here as soon as fresh quotes start streaming.')}
           </Text>
+
+          {showCatalogEmptyRetry ? (
+            <FastPressable
+              onPress={handleRetryQuotesCatalog}
+              unstable_pressDelay={0}
+              latencyLabel="quotes.catalog.retry"
+              accessibilityRole="button"
+              accessibilityLabel={t('Retry')}
+              style={[
+                s.emptyRetryBtn,
+                {
+                  borderColor: isDark ? 'rgba(96,165,250,0.45)' : T.trading.buy.primary,
+                  backgroundColor: isDark ? 'rgba(59,130,246,0.14)' : 'rgba(37,99,235,0.08)',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  s.emptyRetryText,
+                  { color: isDark ? '#60A5FA' : T.trading.buy.primary },
+                ]}
+              >
+                {t('Retry')}
+              </Text>
+            </FastPressable>
+          ) : null}
         </View>
       ),
     [
       T.text,
+      T.trading.buy.primary,
       animatedCardBackground,
+      handleRetryQuotesCatalog,
       isDark,
       isEditing,
+      isNetworkOffline,
       palette,
       quoteCardLayout,
       quoteViewMode,
       search,
+      showCatalogEmptyRetry,
       showInitialQuotesSkeleton,
       t,
     ],
@@ -5112,7 +5238,7 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
 
             // Draw bounded batches per cycle while visible, and trim offscreen window when hidden.
             maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : 8}
-            updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+            updateCellsBatchingPeriod={16}
             windowSize={isScreenFocused ? 7 : 2}
 
             // Shown when the list has no rows: the grey loading rows during the first load,
@@ -5507,6 +5633,8 @@ const s = StyleSheet.create({
   // Label text ("Ping:" / "Trade Time:") and latency value text ("14 ms").
   subGrey: { fontWeight: FONT_WEIGHT.regular, letterSpacing: 0 },
   subLive: { fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0, fontVariant: ['tabular-nums'] },
+  pingOfflineRow: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 18 },
+  pingOfflineDot: { width: 6, height: 6, borderRadius: 3 },
 
   // The feed warning banner: box, icon circle, texts and the Retry button.
   feedHealthBanner: {
@@ -5613,6 +5741,23 @@ const s = StyleSheet.create({
     fontWeight: FONT_WEIGHT.regular,
     lineHeight: 19,
     textAlign: 'center',
+  },
+
+  emptyRetryBtn: {
+    marginTop: 16,
+    minWidth: 108,
+    minHeight: 38,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  emptyRetryText: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.uiSemibold,
   },
 });
 
@@ -5899,25 +6044,46 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
 
   // One text built from the names, so the timer only restarts when the names really change.
   const symbolsKey = symbols.join('|');
+  const symbolList = useMemo(
+    () => (symbolsKey ? symbolsKey.split('|').filter(Boolean) : []),
+    [symbolsKey],
+  );
 
-  // While the screen is visible and app is foregrounded: read the time now and then every second.
+  // While the screen is visible and app is foregrounded: read the time now and periodically.
   useEffect(() => {
     // Hidden screen or backgrounded app: no timer at all.
     if (!active || !appForeground) return;
 
+    const isAndroid = Platform.OS === 'android';
+    const androidSnapshotBuffer = isAndroid
+      ? new Array<ReturnType<typeof getCurrentLiveQuoteSnapshot>>(symbolList.length)
+      : null;
+
     // Reads the newest broker tick time of the watchlist symbols from the price store.
     const readServerTime = () => {
       if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+      if (androidSnapshotBuffer) {
+        for (let i = 0; i < symbolList.length; i += 1) {
+          androidSnapshotBuffer[i] = getCurrentLiveQuoteSnapshot(symbolList[i]);
+        }
+        setUpdatedTime(formatQuoteUpdatedTime(androidSnapshotBuffer));
+        return;
+      }
       setUpdatedTime(formatQuoteUpdatedTime(
-        symbolsKey.split('|').filter(Boolean).map(getCurrentLiveQuoteSnapshot),
+        symbolList.map(getCurrentLiveQuoteSnapshot),
       ));
     };
 
     readServerTime();
-    const id = setInterval(readServerTime, 1000);
+    const id = setInterval(readServerTime, isAndroid ? 2000 : 1000);
 
-    return () => clearInterval(id);
-  }, [active, appForeground, symbolsKey]);
+    return () => {
+      clearInterval(id);
+      if (androidSnapshotBuffer) {
+        androidSnapshotBuffer.length = 0;
+      }
+    };
+  }, [active, appForeground, symbolList]);
 
   // One line of text that shrinks a little if it does not fit (skip CoreText binary-search on iOS).
   return <Text style={style} numberOfLines={1} adjustsFontSizeToFit={Platform.OS !== 'ios'} minimumFontScale={0.75}>{t('Server Time')}: {updatedTime}</Text>;
@@ -5927,7 +6093,7 @@ function BrokerQuoteUpdatedTime({ style, active, symbols }: { style: any; active
 // - Default: shows `Ping: <gatewayTime>` (Binary TCP wire RTT / gateway ping).
 // - On tap/click: toggles to show `Trade Time: <tradeTime>` (latest order execution latency).
 // - Tap again to return to gateway ping.
-function QuotesPingControl({
+const QuotesPingControl = React.memo(function QuotesPingControl({
   T,
   palette,
   active,
@@ -5939,10 +6105,27 @@ function QuotesPingControl({
   generationKey: string;
 }) {
   const { t } = useTranslation();
+  const isDark = useIsDarkTheme();
   const appForeground = useAppForeground();
   const [showTradeTime, setShowTradeTime] = useState(false);
   useTcpStatusPoller({ enabled: active && appForeground });
   const { gatewayLatencyMs, tradeLatencyMs } = useConnectionLatency(active);
+  const telemetryOnline = useConnectionTelemetryStore((st) => (active ? st.isOnline : true));
+  const connectionState = useConnectionTelemetryStore((st) => (active ? st.connectionState : 'connected'));
+  const subscribeNetwork = useCallback(
+    (listener: () => void) => (active ? subscribeNetworkQuality(listener) : () => {}),
+    [active],
+  );
+  const getNetworkOffline = useCallback(
+    () => (active ? isOfflineNetwork() : false),
+    [active],
+  );
+  const networkOffline = useSyncExternalStore(
+    subscribeNetwork,
+    getNetworkOffline,
+    getNetworkOffline,
+  );
+  const isOffline = !telemetryOnline || connectionState === 'offline' || networkOffline;
 
   // Reset back to gateway ping view whenever the broker/account session changes.
   useEffect(() => {
@@ -5963,6 +6146,8 @@ function QuotesPingControl({
       : '#F59E0B';
 
   const labelText = showTradeTime ? t('Trade Time') : t('Ping');
+  const offlineDotColor = isDark ? '#F59E0B' : '#D97706';
+  const offlineTextColor = isDark ? '#FBBF24' : '#B45309';
 
   return (
     <FastPressable
@@ -5971,14 +6156,28 @@ function QuotesPingControl({
       unstable_pressDelay={0}
       latencyLabel="quotes.ping.toggle"
       accessibilityRole="button"
-      accessibilityLabel={`${labelText}: ${formattedLatency}`}
+      accessibilityLabel={isOffline ? t('Offline') : `${labelText}: ${formattedLatency}`}
       style={s.pingToggleButton}
     >
-      <Text style={s.subRight} numberOfLines={1} adjustsFontSizeToFit={Platform.OS !== 'ios'} minimumFontScale={0.75}>
-        <Text style={[s.subGrey, { color: palette.secondaryText }]}>{labelText}:</Text>
-        {' '}
-        <Text style={[s.subLive, { color: valueColor }]}>{formattedLatency}</Text>
-      </Text>
+      {isOffline ? (
+        <View style={s.pingOfflineRow}>
+          <View style={[s.pingOfflineDot, { backgroundColor: offlineDotColor }]} />
+          <Text
+            style={[s.subRight, s.subLive, { color: offlineTextColor }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit={Platform.OS !== 'ios'}
+            minimumFontScale={0.75}
+          >
+            {t('Offline')}
+          </Text>
+        </View>
+      ) : (
+        <Text style={s.subRight} numberOfLines={1} adjustsFontSizeToFit={Platform.OS !== 'ios'} minimumFontScale={0.75}>
+          <Text style={[s.subGrey, { color: palette.secondaryText }]}>{labelText}:</Text>
+          {' '}
+          <Text style={[s.subLive, { color: valueColor }]}>{formattedLatency}</Text>
+        </Text>
+      )}
     </FastPressable>
   );
-}
+});

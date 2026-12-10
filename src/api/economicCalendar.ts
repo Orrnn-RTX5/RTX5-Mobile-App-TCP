@@ -17,8 +17,9 @@
 //        values).
 // ============================================================================
 
-// Import latency-instrumented fetch wrapper
+// Import latency-instrumented fetch wrapper and adaptive network timeout helper
 import { timedFetch } from '../utils/apiLatency';
+import { getAdaptiveTimeoutMs } from '../utils/networkQuality';
 
 // Severity/impact classification for an economic calendar event
 export type ImpactLevel = 'high' | 'medium' | 'low' | 'holiday';
@@ -118,6 +119,9 @@ let _pendingEvents: Promise<EconomicEvent[]> | null = null;
 // Cache time-to-live: 5 minutes (aligned with EconomicCalendarScreen 5-min foreground poll)
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
+// Base fetch timeout: 18s (scaled adaptively on slow/2G links so cold TLS succeeds)
+const ECONOMIC_CALENDAR_TIMEOUT_MS = 18_000;
+
 // Maps raw feed items into normalized `EconomicEvent` objects for the UI
 function mapRawToEvents(raw: RawCalendarEvent[]): EconomicEvent[] {
   const seenKeys = new Map<string, number>();
@@ -182,13 +186,21 @@ export async function fetchEconomicCalendarData(
   }
 }
 
-// Internal helper: fetches, validates, and caches the economic calendar JSON feed with an 8s timeout
+// Internal helper: fetches, validates, and caches the economic calendar JSON feed with an adaptive 18s timeout
 async function loadEconomicCalendarData(): Promise<EconomicEvent[]> {
+  const timeoutMs =
+    typeof getAdaptiveTimeoutMs === 'function'
+      ? getAdaptiveTimeoutMs(ECONOMIC_CALENDAR_TIMEOUT_MS)
+      : ECONOMIC_CALENDAR_TIMEOUT_MS;
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
 
-    const response = await timedFetch(API_URL, { signal: controller.signal }, { label: 'economicCalendar.feed', source: 'unknown', timeoutMs: 8000 });
+    const response = await timedFetch(
+      API_URL,
+      { signal: controller.signal },
+      { label: 'economicCalendar.feed', source: 'unknown', timeoutMs },
+    );
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);

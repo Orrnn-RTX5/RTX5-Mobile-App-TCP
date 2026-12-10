@@ -24,7 +24,7 @@
 // =============================================================================
 
 import { formatBackendPrice } from '../../utils/backendPrice';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, PanResponder, StyleSheet, Text, View } from 'react-native';
 import Svg, {
   Circle,
@@ -59,6 +59,8 @@ const HORIZONTAL_PADDING = 6;
 const VERTICAL_PADDING = 14;
 const TRIGGER_PILL_WIDTH = 96;
 const TRIGGER_PILL_HEIGHT = 28;
+const TRIGGER_HANDLE_MIN_HEIGHT = 44;
+const TRIGGER_DRAG_INTENT_THRESHOLD_PX = 6;
 
 // Props supplied by the Order Ticket to render the live price preview and handle trigger drags.
 type OrderTypePreviewCardProps = {
@@ -188,6 +190,21 @@ export function OrderTypePreviewCard({
     chartBottomY - TRIGGER_PILL_HEIGHT - 4,
     Math.max(chartTopY + 4, triggerY - TRIGGER_PILL_HEIGHT - 6),
   );
+  const triggerHandleTop = Math.max(
+    0,
+    Math.min(CHART_HEIGHT - TRIGGER_HANDLE_MIN_HEIGHT, Math.min(triggerPillY - 4, triggerY - 18)),
+  );
+  const triggerHandleBottom = Math.min(
+    CHART_HEIGHT,
+    Math.max(
+      triggerHandleTop + TRIGGER_HANDLE_MIN_HEIGHT,
+      Math.max(triggerPillY + TRIGGER_PILL_HEIGHT + 4, triggerY + 18),
+    ),
+  );
+  const triggerHandleHeight = triggerHandleBottom - triggerHandleTop;
+  const triggerYRef = useRef(triggerY);
+  triggerYRef.current = triggerY;
+  const dragStartYRef = useRef(triggerY);
 
   const spreadText =
     Number.isFinite(ask) && Number.isFinite(bid) && ask > bid
@@ -232,17 +249,24 @@ export function OrderTypePreviewCard({
     ],
   );
 
-  // Captures vertical finger drags over the chart when a pending order type is active.
+  // Claims drags ONLY on the draggable trigger handle after explicit gesture intent
+  // (never stealing touch-start from parent ScrollView scrolling outside the handle).
   const pendingLinePanResponder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => isPendingOrder && layoutWidth > 0,
-        onStartShouldSetPanResponderCapture: () => isPendingOrder && layoutWidth > 0,
-        onMoveShouldSetPanResponder: () => isPendingOrder && layoutWidth > 0,
-        onMoveShouldSetPanResponderCapture: () => isPendingOrder && layoutWidth > 0,
-        onPanResponderGrant: (event) => applyPendingEntryFromTouchY(event.nativeEvent.locationY),
-        onPanResponderMove: (event) => applyPendingEntryFromTouchY(event.nativeEvent.locationY),
-        onPanResponderRelease: (event) => applyPendingEntryFromTouchY(event.nativeEvent.locationY),
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_event, gestureState) =>
+          isPendingOrder &&
+          layoutWidth > 0 &&
+          (Math.abs(gestureState.dy) >= TRIGGER_DRAG_INTENT_THRESHOLD_PX ||
+            Math.abs(gestureState.dx) >= TRIGGER_DRAG_INTENT_THRESHOLD_PX),
+        onPanResponderGrant: () => {
+          dragStartYRef.current = triggerYRef.current;
+        },
+        onPanResponderMove: (_event, gestureState) =>
+          applyPendingEntryFromTouchY(dragStartYRef.current + gestureState.dy),
+        onPanResponderRelease: (_event, gestureState) =>
+          applyPendingEntryFromTouchY(dragStartYRef.current + gestureState.dy),
         onPanResponderTerminationRequest: () => false,
       }),
     [applyPendingEntryFromTouchY, isPendingOrder, layoutWidth],
@@ -382,7 +406,15 @@ export function OrderTypePreviewCard({
           </Svg>
         ) : null}
 
-        {isPendingOrder ? <View style={styles.dragLayer} {...pendingLinePanResponder.panHandlers} /> : null}
+        {isPendingOrder ? (
+          <View
+            style={[
+              styles.dragHandleBand,
+              { top: triggerHandleTop, height: triggerHandleHeight },
+            ]}
+            {...pendingLinePanResponder.panHandlers}
+          />
+        ) : null}
       </View>
 
       <Text style={styles.footerText}>
@@ -504,8 +536,10 @@ function makeStyles(T: ThemeColors, isDark: boolean) {
       backgroundColor: isDark ? 'rgba(15,23,42,0.3)' : 'rgba(255,255,255,0.55)',
     },
 
-    dragLayer: {
-      ...StyleSheet.absoluteFillObject,
+    dragHandleBand: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
     },
 
     footerText: {

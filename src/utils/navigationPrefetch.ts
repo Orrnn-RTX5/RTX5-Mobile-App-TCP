@@ -98,6 +98,7 @@ import { getMarginCalculationQueryKey } from '../query/calculators';
 
 // Import volume normalization helper so prefetched margin uses the same clamped lot size as Order Ticket.
 import { normalizeTradeVolume } from './tradeVolume';
+import { isLowBandwidthNetwork, isOfflineNetwork } from './networkQuality';
 
 // Prefetches the account summary for `login` into the active broker session's React Query cache.
 export function prefetchAccountSummary(login?: string) {
@@ -225,7 +226,7 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
   // Require an active authenticated broker session for private broker history prefetching.
   const capture = captureActiveBrokerSession();
   const cacheNamespace = capture?.session.cacheNamespace ?? '';
-  if (!capture) {
+  if (!capture || isOfflineNetwork()) {
     return Promise.resolve(0);
   }
 
@@ -240,6 +241,12 @@ export function prefetchChartSelectionHistory(symbol: string, timeframe: string)
     normalizedTimeframe,
     initialLimit,
   );
+
+  // On slow 2G/3G or high-RTT networks, avoid launching a concurrent market-status
+  // probe + duplicate 500-bar upgrade alongside the initial 120-bar download.
+  if (isLowBandwidthNetwork()) {
+    return initialHistoryPromise;
+  }
 
   // Concurrently fetch/verify the symbol's market status (`quote_open`).
   const statusPromise = appQueryClient.fetchQuery({

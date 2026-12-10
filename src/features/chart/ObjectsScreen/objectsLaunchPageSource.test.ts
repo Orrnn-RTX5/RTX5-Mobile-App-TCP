@@ -213,8 +213,9 @@ test('the Objects copy is built before the tap and outlives the launch', () => {
   assert.match(body, /return scheduleIdleWork\(\(\) => setBuilt\(true\), \{/);
 
   // Once built (or when active), the copy is shown; before that only the header is shown.
+  // Normal close keeps the built body mounted; only OS/manual memory pressure releases it while hidden.
   assert.match(body, /return built \|\| active\s*\? <ObjectsLaunchPage isDark=\{isDark\} onBack=\{onBack\} \/>\s*: header;/);
-  assert.doesNotMatch(body, /setBuilt\(false\)/);
+  assert.match(body, /registerMemoryPressureListener\(\(reason\) => \{[\s\S]*!activeRef\.current[\s\S]*setBuilt\(false\);/);
 
   // The Objects body must appear before the block that only renders while a launch is active.
   // It is mounted outside the block that drops the other placeholder bodies.

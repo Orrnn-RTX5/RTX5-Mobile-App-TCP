@@ -19,11 +19,12 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused } from '@react-navigation/native';
-import { router } from 'expo-router';
-import React, { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import React, { memo, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Easing,
   FlatList,
   Platform,
@@ -37,12 +38,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
-import { useActiveOrDeferredThemeMode, useIsDarkTheme } from '../../state/themeMode';
+import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { FastPressable as Pressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
+import { SidebarHostedDestinationContext } from '../../ui/components/sidebarHostedDestinationContext';
 import {
   hideSidebarDestination,
   sidebarDestinationController,
@@ -86,6 +88,7 @@ export interface NewsScreenInnerProps {
 export const NewsScreenInner = memo(function NewsScreenInner({
   isScreenFocused,
 }: NewsScreenInnerProps) {
+  const hostedInSidebar = useContext(SidebarHostedDestinationContext);
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused,
     NEWS_BODY_PREWARM_DELAY_MS,
@@ -94,9 +97,8 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   const insets = useSafeAreaInsets();
   const { t } = useTranslation();
 
-  const isDark = useIsDarkTheme();
-  const deferredThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 640);
-  const effectiveIsDark = isScreenFocused ? isDark : deferredThemeMode === 'dark';
+  const themeMode = useActiveOrDeferredThemeMode(isScreenFocused, 640);
+  const effectiveIsDark = themeMode === 'dark';
   const palette = useMemo(() => getNewsPalette(effectiveIsDark), [effectiveIsDark]);
 
   const hideActionSheet = useUIState((state) => state.hideActionSheet);
@@ -146,18 +148,32 @@ export const NewsScreenInner = memo(function NewsScreenInner({
   // Allow hardware Back / swipe Back to dismiss an open article reader before exiting News.
   useEffect(() => {
     if (!isScreenFocused) return undefined;
-    return sidebarDestinationController.registerBackHandler('news', () => {
+    const unregisterHost = sidebarDestinationController.registerBackHandler('news', () => {
       if (selectedIdRef.current !== null) {
         closeReaderRef.current();
         return true;
       }
       return false;
     });
+    const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selectedIdRef.current !== null) {
+        closeReaderRef.current();
+        return true;
+      }
+      return false;
+    });
+    return () => {
+      unregisterHost();
+      backSub.remove();
+    };
   }, [isScreenFocused]);
 
+  const routeParams = useLocalSearchParams<{ source?: string }>();
   const hostSnapshot = sidebarDestinationController.getSnapshot();
   const openedFromSidebar =
-    hostSnapshot.activeDestination === 'news' && hostSnapshot.source === 'sidebar';
+    hostedInSidebar
+    || routeParams.source === 'sidebar'
+    || (hostSnapshot.activeDestination === 'news' && hostSnapshot.source === 'sidebar');
 
   const handleOpenMenu = useCallback(() => {
     openSidebarDrawerImmediately();
@@ -644,10 +660,10 @@ export const NewsScreenInner = memo(function NewsScreenInner({
               keyboardShouldPersistTaps="always"
               canCancelContentTouches={Platform.OS === 'ios'}
               showsVerticalScrollIndicator={isTablet}
-              initialNumToRender={14}
-              maxToRenderPerBatch={12}
+              initialNumToRender={6}
+              maxToRenderPerBatch={6}
               updateCellsBatchingPeriod={16}
-              windowSize={9}
+              windowSize={5}
               removeClippedSubviews={Platform.OS === 'android'}
               refreshControl={
                 <RefreshControl

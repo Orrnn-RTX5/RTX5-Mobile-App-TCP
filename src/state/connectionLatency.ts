@@ -45,6 +45,7 @@ import {
 } from '../market/feedHealthRuntime';
 import { interactionLifecycle } from '../utils/interactionLifecycle';
 import {
+  applyIosLoopbackConnectionCloseHeader,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
 } from '../utils/apiLatency';
@@ -56,9 +57,15 @@ import {
   resolveDisplayedRttMs,
   type TcpWireStatus,
 } from '../utils/rttFormat';
+import {
+  isOfflineNetwork,
+  reportObservedNetworkRttMs,
+  subscribeNetworkQuality,
+} from '../utils/networkQuality';
 
-// Poll `/api/tcp-client/status` every 3 seconds (matches web-terminal-server's 3 s wire ping).
+// Poll `/api/tcp-client/status` every 10 seconds locally; gate remote HTTPS fallback to once per 60s.
 export const GATEWAY_PING_POLL_INTERVAL_MS = TCP_STATUS_POLL_INTERVAL_MS;
+export const EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS = 60_000;
 
 // Default local Binary TCP bridge origin on Android/iOS standalone builds.
 const DEFAULT_LOCAL_BRIDGE_ORIGIN = 'http://127.0.0.1:18404';
@@ -315,6 +322,9 @@ let inFlightProbePromise: Promise<void> | null = null;
 let probeGeneration = 0;
 let runtimeSubscriptionsBound = false;
 let runtimeUnsubscribers: Array<() => void> = [];
+let lastExternalStatusFallbackAt = 0;
+let lastReportedWsLatencyMeasuredAt = 0;
+let lastObservedNetworkQualityOnline: boolean | null = null;
 
 let activeSessionScope = '';
 let activeAccountLogin: string | undefined;
@@ -357,6 +367,16 @@ const commitSnapshot = (next: ConnectionLatencySnapshot): void => {
 
 const syncGatewaySnapshotFromTelemetry = (): void => {
   const telemetry = useConnectionTelemetryStore.getState();
+  if (
+    telemetry.wsLatencyMeasuredAt !== null &&
+    telemetry.wsLatencyMeasuredAt > lastReportedWsLatencyMeasuredAt &&
+    Number.isFinite(telemetry.wsLastLatencyMs) &&
+    telemetry.wsLastLatencyMs > 0
+  ) {
+    lastReportedWsLatencyMeasuredAt = telemetry.wsLatencyMeasuredAt;
+    reportObservedNetworkRttMs(telemetry.wsLastLatencyMs);
+  }
+
   const resolved = resolveDisplayedRttMs({
     connectionState: telemetry.connectionState,
     now: Date.now(),
@@ -427,6 +447,8 @@ const syncSessionIdentity = (): boolean => {
   sessionActivatedAtMs = Date.now();
   latestJournalTradeEntry = undefined;
   probeGeneration += 1;
+  lastExternalStatusFallbackAt = 0;
+  lastReportedWsLatencyMeasuredAt = 0;
   probeAbortController?.abort();
   probeAbortController = null;
   inFlightProbePromise = null;
@@ -498,12 +520,13 @@ const fetchWithTimeout = async (
   (timeoutId as { unref?: () => void }).unref?.();
 
   try {
-    return await fetch(url, {
+    const requestInit = applyIosLoopbackConnectionCloseHeader(url, {
       method: 'GET',
       cache: 'no-store',
       headers,
       signal: controller.signal,
     });
+    return await fetch(url, requestInit);
   } finally {
     clearTimeout(timeoutId);
     parentSignal.removeEventListener('abort', abortFromParent);
@@ -630,6 +653,7 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
     !interactionLifecycle.isForeground() ||
     isTimedFetchBackgroundSuspended() ||
     isTimedFetchOtaReloadQuiesced() ||
+    isOfflineNetwork() ||
     !useConnectionTelemetryStore.getState().isOnline
   ) {
     return Promise.resolve();
@@ -701,17 +725,33 @@ export function probeGatewayLatencyOnce(options?: GatewayProbeOptions): Promise<
       }
 
       if (!hasPositiveWireRtt(parsed) && fallbackStatusUrl && fallbackStatusUrl !== statusUrl) {
-        const fallbackParsed = await tryFetchStatus(fallbackStatusUrl);
-        if (generation !== probeGeneration || controller.signal.aborted) {
-          return;
-        }
-        if (fallbackParsed) {
-          parsed = fallbackParsed;
+        const isFallbackLocalBridge = resolveBridgeOriginFromApiBase(fallbackStatusUrl) !== null;
+        const nowMs = Date.now();
+        const canTryFallback =
+          isFallbackLocalBridge ||
+          (!isOfflineNetwork() &&
+            (lastExternalStatusFallbackAt === 0 ||
+              nowMs - lastExternalStatusFallbackAt >= EXTERNAL_STATUS_FALLBACK_COOLDOWN_MS));
+        if (canTryFallback) {
+          if (!isFallbackLocalBridge) {
+            lastExternalStatusFallbackAt = nowMs;
+          }
+          const fallbackParsed = await tryFetchStatus(fallbackStatusUrl);
+          if (generation !== probeGeneration || controller.signal.aborted) {
+            return;
+          }
+          if (fallbackParsed) {
+            parsed = fallbackParsed;
+          }
         }
       }
 
       if (parsed) {
         useConnectionTelemetryStore.getState().setTcpStatus(parsed, Date.now());
+        const measuredWireRtt = extractBridgeGatewayLatencyMs(parsed);
+        if (measuredWireRtt !== undefined) {
+          reportObservedNetworkRttMs(measuredWireRtt);
+        }
       }
     } catch {
       // Ignore abort/transient errors; freshness guard expires stale wireRttMs after 15 s
@@ -760,6 +800,7 @@ const syncPollingLifecycle = (): void => {
     !interactionLifecycle.isForeground() ||
     isTimedFetchBackgroundSuspended() ||
     isTimedFetchOtaReloadQuiesced() ||
+    isOfflineNetwork() ||
     !useConnectionTelemetryStore.getState().isOnline
   ) {
     stopPolling();
@@ -775,12 +816,29 @@ const syncPollingLifecycle = (): void => {
   }
 };
 
+// Keep `useConnectionTelemetryStore.isOnline` synchronized globally across ALL tabs
+// (Trade, History, Settings, Login), not only when Quotes or Chart mounts `useTcpStatusPoller`.
+subscribeNetworkQuality((snapshot) => {
+  if (lastObservedNetworkQualityOnline === snapshot.isOnline) {
+    return;
+  }
+  lastObservedNetworkQualityOnline = snapshot.isOnline;
+  if (useConnectionTelemetryStore.getState().isOnline !== snapshot.isOnline) {
+    useConnectionTelemetryStore.getState().setOnline(snapshot.isOnline);
+    syncPollingLifecycle();
+    syncGatewaySnapshotFromTelemetry();
+  }
+});
+
 const ensureRuntimeSubscriptions = (): void => {
   if (runtimeSubscriptionsBound) {
     return;
   }
 
   runtimeSubscriptionsBound = true;
+  if (isOfflineNetwork() && useConnectionTelemetryStore.getState().isOnline) {
+    useConnectionTelemetryStore.getState().setOnline(false);
+  }
   syncSessionIdentity();
   syncFeedHealthIntoTelemetry();
   refreshTradeLatency();
@@ -886,6 +944,9 @@ export function __resetConnectionLatencyForTests(): void {
   runtimeUnsubscribers = [];
   runtimeSubscriptionsBound = false;
   probeGeneration += 1;
+  lastExternalStatusFallbackAt = 0;
+  lastReportedWsLatencyMeasuredAt = 0;
+  lastObservedNetworkQualityOnline = null;
   activeSessionScope = '';
   activeAccountLogin = undefined;
   sessionActivatedAtMs = Date.now();

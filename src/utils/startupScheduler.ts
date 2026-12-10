@@ -70,9 +70,83 @@ let cancelIdleTurn: (() => void) | null = null;
 // Earliest deadline (epoch ms) among all jobs currently armed in `readyIdleWork`.
 let scheduledIdleDeadline = Infinity;
 
+// Minimal native AppState shape loaded lazily so pure Node unit tests never require `react-native`.
+type MinimalNativeAppState = {
+  currentState?: string | null;
+  addEventListener?: (
+    event: 'change',
+    listener: (nextState: string) => void,
+  ) => { remove?: () => void };
+};
+
+let cachedNativeAppState: MinimalNativeAppState | null | undefined;
+let backgroundResumeSubscription: { remove?: () => void } | null = null;
+
+function getNativeAppState(): MinimalNativeAppState | null {
+  if (cachedNativeAppState !== undefined) {
+    return cachedNativeAppState;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require('react-native') as {
+      AppState?: MinimalNativeAppState;
+      Platform?: { OS?: string };
+    };
+    if (rn?.Platform?.OS && rn.Platform.OS !== 'web' && rn.AppState) {
+      cachedNativeAppState = rn.AppState;
+      return cachedNativeAppState;
+    }
+  } catch {
+    // Pure Node unit tests run without React Native.
+  }
+  cachedNativeAppState = null;
+  return null;
+}
+
+function isNativeAppBackgrounded(): boolean {
+  const appState = getNativeAppState();
+  return appState?.currentState === 'background';
+}
+
+function ensureBackgroundResumeSubscription(): void {
+  if (backgroundResumeSubscription) return;
+  const appState = getNativeAppState();
+  if (!appState || typeof appState.addEventListener !== 'function') return;
+  try {
+    backgroundResumeSubscription = appState.addEventListener('change', (nextState: string) => {
+      if (nextState === 'background') {
+        if (cancelIdleTurn) {
+          cancelIdleTurn();
+          cancelIdleTurn = null;
+          scheduledIdleDeadline = Infinity;
+        }
+        return;
+      }
+      if (nextState === 'active' && readyIdleWork.size > 0) {
+        scheduleIdleTurn();
+      }
+    });
+  } catch {
+    backgroundResumeSubscription = null;
+  }
+}
+
 // Arms the next idle turn (via `requestIdleCallback` + fallback timer, or `scheduleAfterFirstFrame`).
 function scheduleIdleTurn(): void {
   if (readyIdleWork.size === 0) return;
+
+  // Pause idle queue draining while backgrounded on native so queued warmups never
+  // wake JS timers or mount hidden trees while suspended; resume cleanly on `'active'`.
+  if (isNativeAppBackgrounded()) {
+    ensureBackgroundResumeSubscription();
+    if (cancelIdleTurn) {
+      cancelIdleTurn();
+      cancelIdleTurn = null;
+      scheduledIdleDeadline = Infinity;
+    }
+    return;
+  }
+
   const idleGlobal = globalThis as IdleCapableGlobal;
 
   // If `requestIdleCallback` is not supported in this runtime, fall back to one visual frame per job.
@@ -115,6 +189,11 @@ function scheduleIdleTurn(): void {
 // Pops and runs a single job from `readyIdleWork`, then schedules the next idle turn if more remain.
 function runIdleTurn(): void {
   cancelIdleTurn = null;
+  scheduledIdleDeadline = Infinity;
+  if (isNativeAppBackgrounded()) {
+    ensureBackgroundResumeSubscription();
+    return;
+  }
   const entry = readyIdleWork.entries().next().value;
   if (!entry) return;
   const [key, job] = entry;
@@ -132,6 +211,8 @@ export function scheduleIdleWork(
   const key = Symbol();
   let cancelled = false;
   let delayHandle: ReturnType<typeof setTimeout> | null = null;
+
+  ensureBackgroundResumeSubscription();
 
   // Enqueues the job into `readyIdleWork` once its initial `delayMs` has elapsed.
   const request = () => {
@@ -162,6 +243,7 @@ export function scheduleIdleWork(
     if (readyIdleWork.size === 0) {
       cancelIdleTurn?.();
       cancelIdleTurn = null;
+      scheduledIdleDeadline = Infinity;
     }
   };
 }

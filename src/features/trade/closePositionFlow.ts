@@ -90,6 +90,76 @@ const runBatchedUpdates = (fn: () => void): void => {
 
 const roundMoney2 = (value: number): number => Math.round(value * 100) / 100;
 
+const CLOSE_TIMEOUT_VERIFY_OPEN_TICKETS_MS = 8_000;
+
+const isLowBandwidthNetworkSafe = (): boolean => {
+  try {
+    // Lazy require keeps VM-sandboxed unit tests isolated while Metro statically bundles the module.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('../../utils/networkQuality') as { isLowBandwidthNetwork?: () => boolean };
+    return Boolean(mod?.isLowBandwidthNetwork?.());
+  } catch {
+    return false;
+  }
+};
+
+const isAmbiguousCloseTimeoutError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as {
+    name?: unknown;
+    isTimeout?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+    message?: unknown;
+    response?: { status?: unknown };
+  };
+  if (record.isTimeout === true || record.name === 'TimeoutError') return true;
+  const status =
+    typeof record.status === 'number'
+      ? record.status
+      : typeof record.statusCode === 'number'
+        ? record.statusCode
+        : typeof record.response?.status === 'number'
+          ? record.response.status
+          : undefined;
+  if (status === 504) return true;
+  return typeof record.message === 'string' && /timed out|timeout|\b504\b/i.test(record.message);
+};
+
+async function verifyTicketAlreadyClosedOnBroker(
+  accountLogin: string | null | undefined,
+  ticketId: string | number,
+): Promise<boolean> {
+  if (typeof positionsApi.getPositions !== 'function') return false;
+  const numericLogin = Number(accountLogin);
+  if (!Number.isSafeInteger(numericLogin) || numericLogin <= 0) return false;
+
+  let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const openPositionsPromise = positionsApi.getPositions(numericLogin);
+    openPositionsPromise.catch(() => undefined);
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timeoutHandle = setTimeout(() => resolve(null), CLOSE_TIMEOUT_VERIFY_OPEN_TICKETS_MS);
+    });
+    const openPositions = await Promise.race([openPositionsPromise, timeoutPromise]);
+    if (!Array.isArray(openPositions)) return false;
+
+    const targetTicket = String(ticketId).trim();
+    const stillOpen = openPositions.some((row) => {
+      const record = row as unknown as Record<string, unknown>;
+      const rowTicket = record?.ticket ?? record?.id ?? record?.position_ticket;
+      return rowTicket !== undefined && rowTicket !== null && String(rowTicket).trim() === targetTicket;
+    });
+    return !stillOpen;
+  } catch {
+    return false;
+  } finally {
+    if (timeoutHandle !== null) {
+      clearTimeout(timeoutHandle);
+    }
+  }
+}
+
 // Resolves the best available account leverage for estimating freed margin on an optimistic close.
 export function resolveCurrentAccountLeverage(
   cacheNamespace?: string,
@@ -530,6 +600,19 @@ const CLOSE_INVALIDATION_KEYS = [
   'accountSummary',
   'transactions',
 ];
+const CLOSE_FAST_INVALIDATION_KEYS = ['positions', 'accountSummary'];
+const CLOSE_HISTORY_INVALIDATION_KEYS = ['positionHistory', 'accountDeals', 'deals', 'ordersByLogin', 'transactions'];
+let pendingSingleCloseHistoryInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleCoalescedSingleCloseHistoryInvalidation(provenance: ReturnType<typeof getActiveBrokerSessionProvenance>, delayMs = 500): void {
+  if (pendingSingleCloseHistoryInvalidationTimer) {
+    clearTimeout(pendingSingleCloseHistoryInvalidationTimer);
+  }
+  pendingSingleCloseHistoryInvalidationTimer = setTimeout(() => {
+    pendingSingleCloseHistoryInvalidationTimer = null;
+    if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
+    void invalidateSessionQueryRoots(appQueryClient, provenance.cacheNamespace, CLOSE_HISTORY_INVALIDATION_KEYS);
+  }, delayMs);
+}
 
 /**
  * Closes a single open position right away without opening the Close Position
@@ -699,31 +782,64 @@ export function closePositionImmediately(
         ticketIds: [ticketId],
       });
 
-      // Refresh account/history query caches immediately and again after a brief settlement delay.
+      // Refresh account/history query caches immediately; on normal links also run a delayed
+      // settlement refresh, but skip the redundant second 7-query burst on low-bandwidth networks.
       void invalidateSessionQueryRoots(
         appQueryClient,
         actionProvenance.cacheNamespace,
-        CLOSE_INVALIDATION_KEYS,
+        CLOSE_FAST_INVALIDATION_KEYS,
       );
+      scheduleCoalescedSingleCloseHistoryInvalidation(actionProvenance, 500);
 
-      setTimeout(() => {
-        if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
-        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
-          bypassInFlight: true,
-          ticketIds: [ticketId],
-        });
-        void invalidateSessionQueryRoots(
-          appQueryClient,
-          actionProvenance.cacheNamespace,
-          CLOSE_INVALIDATION_KEYS,
-        );
-      }, 1200);
+      if (!isLowBandwidthNetworkSafe()) {
+        setTimeout(() => {
+          if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
+          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
+            bypassInFlight: true,
+            ticketIds: [ticketId],
+          });
+          scheduleCoalescedSingleCloseHistoryInvalidation(actionProvenance, 1200);
+        }, 1200);
+      }
 
       if (options.resolvedLogin) {
         void state.refreshPositions(options.resolvedLogin);
       }
     })
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
+      if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) {
+        releaseBarrierOnce();
+        return;
+      }
+
+      // On a TimeoutError / 504, perform one bounded broker check before rolling back:
+      // if the broker already closed the ticket on a slow 2G/3G link, finalize cleanly
+      // instead of resurrecting a closed position and alerting a false failure.
+      if (isAmbiguousCloseTimeoutError(error)) {
+        const alreadyClosed = await verifyTicketAlreadyClosedOnBroker(effectiveLogin, ticketId);
+        if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) {
+          releaseBarrierOnce();
+          return;
+        }
+        if (alreadyClosed) {
+          usePositionsState.getState().finishOptimisticClose(ticketId);
+          releaseBarrierOnce();
+          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
+            bypassInFlight: true,
+            ticketIds: [ticketId],
+          });
+          void invalidateSessionQueryRoots(
+            appQueryClient,
+            actionProvenance.cacheNamespace,
+            CLOSE_INVALIDATION_KEYS,
+          );
+          if (options.resolvedLogin) {
+            void usePositionsState.getState().refreshPositions(options.resolvedLogin);
+          }
+          return;
+        }
+      }
+
       releaseBarrierOnce();
       // On broker rejection, put the position back into the open list and revert optimistic balance/margin delta.
       if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
@@ -932,6 +1048,7 @@ export function closeBulkPositionsImmediately(
       let rollbackMarginDelta = 0;
 
       runBatchedUpdates(() => {
+        const confirmedClosedBatch: Array<{ position: PositionItem; details: { closePrice?: number; profit?: number; swap: number; commission: number; fee: number; dealTicket?: number | string; orderTicket?: number | string; closeTimeSeconds?: number; accountLogin?: string } }> = [];
         summary.results.forEach((result, index) => {
           const snapshot = snapshots[index];
           const ticketKey = String(snapshot.id);
@@ -942,16 +1059,19 @@ export function closeBulkPositionsImmediately(
               result.value,
               fallbackClosePriceByTicket.get(ticketKey),
             );
-            latest.recordClosedPosition(snapshot, {
-              closePrice: confirmed.closePrice,
-              profit: confirmed.grossProfit ?? estimatedGrossProfitByTicket.get(ticketKey),
-              swap: confirmed.swap,
-              commission: confirmed.commission,
-              fee: confirmed.fee,
-              dealTicket: confirmed.dealTicket,
-              orderTicket: confirmed.orderTicket,
-              closeTimeSeconds: confirmed.closeTimeSeconds,
-              accountLogin: loginString,
+            confirmedClosedBatch.push({
+              position: snapshot,
+              details: {
+                closePrice: confirmed.closePrice,
+                profit: confirmed.grossProfit ?? estimatedGrossProfitByTicket.get(ticketKey),
+                swap: confirmed.swap,
+                commission: confirmed.commission,
+                fee: confirmed.fee,
+                dealTicket: confirmed.dealTicket,
+                orderTicket: confirmed.orderTicket,
+                closeTimeSeconds: confirmed.closeTimeSeconds,
+                accountLogin: loginString,
+              },
             });
             if (confirmed.settledNetPnl !== undefined) {
               pennyDelta += confirmed.settledNetPnl - (estimatedPnlByTicket.get(ticketKey) ?? 0);
@@ -960,6 +1080,14 @@ export function closeBulkPositionsImmediately(
             failedSnapshots.push(snapshot);
           }
         });
+
+        if (confirmedClosedBatch.length > 0) {
+          if (typeof latest.recordClosedPositionsBatch === 'function') {
+            latest.recordClosedPositionsBatch(confirmedClosedBatch);
+          } else {
+            confirmedClosedBatch.forEach((entry) => latest.recordClosedPosition(entry.position, entry.details));
+          }
+        }
 
         // Confirm all closed tickets in one zero-re-render pass instead of N separate store updates.
         if (fulfilledIds.length > 0) {
@@ -1027,5 +1155,10 @@ export function closeBulkPositionsImmediately(
     .finally(() => {
       releaseBulkBarrierOnce();
       directBulkCloseInFlight = false;
+      estimatedPnlByTicket.clear();
+      estimatedMarginByTicket.clear();
+      fallbackClosePriceByTicket.clear();
+      estimatedGrossProfitByTicket.clear();
+      snapshots.length = 0;
     });
 }

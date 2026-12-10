@@ -242,7 +242,7 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
       actions.forEach(function(action) {
         var button = document.createElement('button');
         button.type = 'button'; button._positionAction = action;
-        button.textContent = {share:'Share', add:'Add', reverse:'Reverse', tp:'TP', sl:'SL', close:'×'}[action] || '';
+        button.textContent = {share:'Share', add:'Add', reverse:'Reverse', tp:'TP', sl:'SL', close:'\\u00D7'}[action] || '';
         if (action === 'tp' || action === 'sl') {
           var chip = document.createElement('span'); chip.textContent = action.toUpperCase();
           button.textContent = ''; button.appendChild(chip); button._positionChip = chip;
@@ -277,7 +277,7 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
       if (reason) button.title = reason; else button.removeAttribute('title');
       Object.assign(button.style, {pointerEvents:'auto', touchAction:'none', border:'0', borderRadius:'5px',
         background:'transparent', color:foreground, fontFamily:'inherit', fontSize:positionTextSize,
-        fontWeight:action === 'details' || action === 'tp' || action === 'sl' ? '600' : '500',
+        fontWeight:action === 'tp' || action === 'sl' ? '600' : '500',
         minWidth:'48px', minHeight:layout.targetHeight+'px', padding:'0 6px', margin:'0', boxSizing:'border-box', cursor:'pointer',
         opacity: reason ? '0.45' : '1', flex:action === 'details' ? '1 1 auto' : '0 0 auto',
         display:'flex', alignItems:'center', justifyContent:'center', gap:'5px', whiteSpace:'normal',
@@ -287,10 +287,10 @@ export const POSITION_CONTROLS_WEBVIEW_JS = String.raw`
         button.style.gap = '3px'; button.style.padding = '0 2px';
         label._rtx5SideSpan.textContent = grouped ? item.groupPositionIds.length + ' positions' : item.labelSideText;
         label._rtx5SideSpan.style.color = item.labelSideColor;
-        label._rtx5ValueSpan.textContent = grouped ? 'Select a ticket  ›' : item.labelValueText;
+        label._rtx5ValueSpan.textContent = grouped ? 'Select a ticket  \\u203A' : item.labelValueText;
         label._rtx5ValueSpan.style.color = item.labelValueColor;
         label._rtx5SideSpan.style.fontSize = label._rtx5ValueSpan.style.fontSize = positionTextSize;
-        label._rtx5SideSpan.style.fontWeight = label._rtx5ValueSpan.style.fontWeight = '600';
+        label._rtx5SideSpan.style.fontWeight = label._rtx5ValueSpan.style.fontWeight = '500';
         label._rtx5SideSpan.style.whiteSpace = label._rtx5ValueSpan.style.whiteSpace = 'nowrap';
         // Fit actual phone panes without moving TP/SL into a chart-covering row.
         // Full lots/profit remain in the details button's accessible label.

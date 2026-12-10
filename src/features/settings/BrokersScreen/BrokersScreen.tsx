@@ -81,6 +81,7 @@ import {
 import { type ValidatedBrokerServer } from '../../../api/broker';
 import {
   brokersLaunchController,
+  consumeBrokersReturnToHostedAccounts,
   hideBrokersLaunch,
   scheduleBrokersLaunchCoverRemoval,
 } from '../brokersLaunchController';
@@ -463,12 +464,22 @@ function BrokerDirectoryScreen({ isScreenFocused, onSelectBroker, onBack, select
   const handleBack = useCallback(() => {
     if (onBack) { onBack(); return; }
 
-    // Restore the already-mounted Accounts pixels immediately, while its
-    // focus/query work waits until after the native Brokers pop.
-    showSidebarDestination('accounts', 'route-sync');
     if (brokersLaunchController.isVisible()) {
       hideBrokersLaunch();
     }
+
+    // When Brokers was opened from Settings -> Accounts (native Stack), Accounts is already
+    // underneath on the Stack. When opened from Sidebar -> Manage accounts (SidebarDestinationHost),
+    // restore the retained Accounts layer cleanly before popping Brokers.
+    const returnToHostedAccounts = consumeBrokersReturnToHostedAccounts();
+    if (!returnToHostedAccounts && (Platform.OS === 'ios' || Platform.OS === 'android')) {
+      safeRouterBack(routerInstance, '/(tabs)/quotes');
+      return;
+    }
+
+    // Restore the already-mounted Accounts pixels immediately, while its
+    // focus/query work waits until after the native Brokers pop.
+    showSidebarDestination('accounts', 'route-sync');
 
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(routerInstance, '/(tabs)/quotes');
@@ -836,6 +847,7 @@ function BrokerAvatar({
         source={{ uri: logoUri }}
         style={styles.avatarImage}
         resizeMode="contain"
+        resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
         fadeDuration={0}
         onError={() => onError(logoUri)}
       />

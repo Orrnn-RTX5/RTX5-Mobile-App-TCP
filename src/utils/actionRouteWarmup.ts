@@ -42,6 +42,7 @@ import {
 } from '../features/trade/orderTicketScreenPreload';
 import { preloadDeferredRouteModule } from '../ui/components/DeferredRouteMount';
 import { prefetchBrokerServers } from '../query/broker';
+import { shouldConserveDeviceMemory } from './devicePerformanceTier';
 import { scheduleIdleWork } from './startupScheduler';
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from './startupWorkGate';
 import { createStartupWorkQueue } from './startupWorkQueue';
@@ -88,8 +89,10 @@ let unsubscribeWorkGate: (() => void) | null = null;
 
 // Sequential idle work queue that evaluates at most one deferred route module per idle turn.
 const moduleWarmupQueue = createStartupWorkQueue({
-  tasks: ACTION_DEFERRED_MODULE_WARMUPS.map(module => () =>
-    preloadDeferredRouteModule(module.cacheKey, module.load)),
+  tasks: ACTION_DEFERRED_MODULE_WARMUPS.map(module => () => {
+    if (shouldConserveDeviceMemory()) return;
+    return preloadDeferredRouteModule(module.cacheKey, module.load);
+  }),
   canRun: isStartupBackgroundWorkAllowed,
   schedule: (work, index) => scheduleIdleWork(work, {
     delayMs: index === 0 ? ACTION_DEFERRED_MODULE_WARMUP_DELAY_MS : 0,
@@ -105,6 +108,12 @@ export function warmActionRoutes() {
     // Directory reads are coalesced independently from optional module work;
     // the initial broker picker needs this data while auth prewarming pauses.
     void prefetchBrokerServers().catch(() => undefined);
+  }
+
+  // Skip speculative background module preloading on <= 4 GB / memory-constrained devices
+  // so unvisited route modules are not eagerly allocated into the Hermes heap.
+  if (shouldConserveDeviceMemory()) {
+    return () => {};
   }
 
   // Increment active owner count and activate the idle module queue on the first owner.

@@ -211,7 +211,7 @@ test('Schema & Colors primes Bid immediately while deferring candles and WebView
 
   // Until ready, the preview area shows a placeholder that fills it; the preview is 240 high.
   assert.notEqual(previewHostStart, -1);
-  assert.match(previewHostSource, /\{previewContentReady \? \([\s\S]*<LiveChartPreview/);
+  assert.match(previewHostSource, /\{previewContentReady && isScreenFocused \? \([\s\S]*<LiveChartPreview/);
   assert.match(previewHostSource, /testID="chart-live-preview-placeholder"[\s\S]*style=\{StyleSheet\.absoluteFillObject\}/);
   assert.match(source, /previewChart: \{\s*height: 240,/);
 

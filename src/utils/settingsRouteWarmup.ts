@@ -43,8 +43,11 @@ import {
 // Import the shared deferred route module cache preloader.
 import { preloadDeferredRouteModule } from '../ui/components/DeferredRouteMount';
 
+import { Platform } from 'react-native';
+
 // Import the idle scheduler so module preloading yields to animations and touch events.
 import { scheduleIdleWork } from './startupScheduler';
+import { shouldConserveDeviceMemory } from './devicePerformanceTier';
 
 // Delay before warming the first Settings destination module (0ms -> next idle slot).
 const SETTINGS_ROUTE_MODULE_WARMUP_INITIAL_DELAY_MS = 0;
@@ -75,7 +78,9 @@ let settingsRouteWarmupStarted = false;
 
 // Starts idle-sliced preloading of all Settings sub-route modules and returns a cancel function.
 export function warmSettingsRouteModules() {
-  if (settingsRouteWarmupStarted) {
+  // On Android, skip speculative idle route-module warmups so Metro `inlineRequires`
+  // loads unvisited Settings screens on demand instead of pinning ~8-15 MB in Hermes heap.
+  if (Platform.OS === 'android' || settingsRouteWarmupStarted || shouldConserveDeviceMemory()) {
     return () => {};
   }
 
@@ -86,7 +91,7 @@ export function warmSettingsRouteModules() {
 
   // Loads one module per idle slice, then schedules the next slice until all modules are warm.
   const warmNextModule = () => {
-    if (cancelled) {
+    if (cancelled || shouldConserveDeviceMemory()) {
       return;
     }
 

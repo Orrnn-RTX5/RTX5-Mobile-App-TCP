@@ -109,7 +109,7 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
 
   // Render the look-alike Order Ticket layout so the handoff to the real ticket looks seamless:
   // 1. Header with interactive Back button and symbol name
-  // 2. Non-interactive placeholders matching Order Type, Volume, SL/TP, Execution Graph, Metrics, and SELL/BUY CTAs
+  // 2. Non-interactive placeholders matching Order Type, Volume, SL/TP, Metrics, and SELL/BUY CTAs
   return (
     <View
       style={[styles.root, { paddingBottom: insets.bottom }]}
@@ -215,8 +215,6 @@ export const OrderTicketLaunchShell = memo(function OrderTicketLaunchShell({
           <Text style={styles.rowValue}>{t('Immediate or Cancel')}</Text>
         </View>
         <View style={styles.hairline} />
-
-        <View style={styles.executionGraphPlaceholder} />
 
         <View style={styles.infoRow}>
           <Text style={styles.rowLabel}>{t('Spread')}</Text>
@@ -468,14 +466,6 @@ function createOrderTicketShellStyles(T: ThemeColors, isDark: boolean) {
       fontSize: FONT_SIZE.base,
       fontWeight: FONT_WEIGHT.medium,
       fontVariant: ['tabular-nums'],
-    },
-
-    executionGraphPlaceholder: {
-      height: 185,
-      width: '100%',
-      marginTop: 6,
-      borderRadius: 12,
-      backgroundColor: T.bg,
     },
 
     execRow: {

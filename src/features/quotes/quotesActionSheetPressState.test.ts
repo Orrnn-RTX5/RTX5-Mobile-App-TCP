@@ -186,8 +186,8 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
     'Quotes must not depend on Chart/retained-preview reveal ownership',
   );
 
-  // Press-in only records where the finger went down and pauses the feed; it must never show the
-  // sheet.
+  // Press-in only records where the finger went down without freezing live prices or showing the
+  // sheet; feed pause happens only once a confirmed tap opens the sheet.
   const pressInStart = source.indexOf('const handleSymbolPressIn = useCallback');
   const pressMoveStart = source.indexOf('const handleSymbolPressMove = useCallback');
   const pressInSource = source.slice(pressInStart, pressMoveStart);
@@ -195,14 +195,14 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   assert.notEqual(pressMoveStart, -1);
   assert.match(
     pressInSource,
-    /start: getQuoteSheetPressPoint\(event\)[\s\S]*accepted: false[\s\S]*cancelled: false[\s\S]*pauseQuoteSheetFeed\(\)/,
-    'press-in records only gesture state and pauses feed work',
+    /start: getQuoteSheetPressPoint\(event\)[\s\S]*accepted: false[\s\S]*cancelled: false/,
+    'press-in records only gesture state without stalling live watchlist prices',
   );
 
   assert.doesNotMatch(
     pressInSource,
-    /presentQuotesSymbolActionSheet|openQuotesSymbolSheet|showActionSheet|preloadActionSheet/,
-    'press-in must not publish sheet state before React confirms onPress',
+    /pauseQuoteSheetFeed|presentQuotesSymbolActionSheet|openQuotesSymbolSheet|showActionSheet|preloadActionSheet/,
+    'press-in must not freeze live prices or publish sheet state before React confirms onPress',
   );
 
   // Moving too far, or releasing without a tap, cancels the press after the short delay.
@@ -304,8 +304,8 @@ test('quote symbol action sheets stay Quotes-private and open synchronously on c
   assert.notEqual(openerEnd, -1);
   assert.match(
     openerSource,
-    /currentGestureIsAccepted[\s\S]*runImmediateAction\(actionName, \(\) => \{[\s\S]*presentQuotesSymbolActionSheet\(config\);[\s\S]*prepareSymbolDestinationShellsAfterSheetSettle\(\s*sym,\s*actionName === 'quotes\.symbolSheet\.tap\.open',\s*\)/,
-    'the accepted config must publish synchronously through the dedicated Quotes presenter',
+    /currentGestureIsAccepted[\s\S]*runImmediateAction\(actionName, \(\) => \{[\s\S]*pauseQuoteSheetFeed\(\);[\s\S]*presentQuotesSymbolActionSheet\(config\);[\s\S]*prepareSymbolDestinationShellsAfterSheetSettle\(\s*sym,\s*actionName === 'quotes\.symbolSheet\.tap\.open',\s*\)/,
+    'the accepted config must pause feed work and publish synchronously through the dedicated Quotes presenter',
   );
 
   assert.doesNotMatch(
@@ -399,16 +399,21 @@ test('quotes symbol action sheet renders a Quotes-only translucent frosted-glass
     'the Quotes translucent sheet owns its glass styling independently of the shared ActionSheet',
   );
 
-  // Tabs layout supplies the Android BlurTargetView ref exclusively for the Quotes action sheet.
+  // Android drops permanent BlurTargetView wrapping tabs chrome (saving steady HWUI RenderNode
+  // + RenderEffect FBO spikes) while keeping the ref export for backward compatibility.
   assert.match(sheetSource, /export const quotesSymbolActionSheetBlurTargetRef = createRef/);
-  assert.match(tabsLayoutSource, /import \{ BlurTargetView \} from 'expo-blur'/);
-  assert.match(tabsLayoutSource, /<BlurTargetView ref=\{quotesSymbolActionSheetBlurTargetRef\} style=\{styles\.root\}>/);
+  assert.doesNotMatch(tabsLayoutSource, /BlurTargetView/);
 
-  // Light and dark Liquid Glass definitions (true frosted glass material, Fresnel rim, zero white top haze), top drag pill, leading icons, tap-outside transparent backdrop dismiss, and NO Cancel button below.
+  // Light and dark Liquid Glass definitions (iOS true frosted glass material, Android crisp no-FBO
+  // frosted translucent surface with Fresnel rim, zero white top haze), top drag pill, leading icons,
+  // tap-outside transparent backdrop dismiss, and NO Cancel button below.
   assert.match(sheetSource, /systemThinMaterialDark/);
   assert.match(sheetSource, /systemThinMaterialLight/);
   assert.match(sheetSource, /systemUltraThinMaterialDark/);
-  assert.match(sheetSource, /dimezisBlurView/);
+  assert.match(sheetSource, /androidFrostedSurfaceBg:\s*'rgba\(20, 24, 34, 0\.94\)'/);
+  assert.match(sheetSource, /androidFrostedSurfaceBg:\s*'rgba\(255, 255, 255, 0\.96\)'/);
+  assert.match(sheetSource, /testID="quotes-symbol-action-sheet-android-frosted-surface"/);
+  assert.doesNotMatch(sheetSource, /dimezisBlurView/);
   assert.match(sheetSource, /testID="quotes-symbol-action-sheet-liquid-rim"/);
   assert.doesNotMatch(sheetSource, /topSpecularBand|bottomCausticBand/);
   assert.match(sheetSource, /testID="quotes-symbol-action-sheet-handle"/);
@@ -481,20 +486,21 @@ test('quote details paints an exact shell before mounting its focused heavy body
   );
 });
 
-// Once built, the Properties content stays built when another screen opens on top of it (for
-// example Price Alerts), and the alert bell reacts on press-in.
-test('quote details keeps its body mounted under a stacked route and opens Price Alerts on touch-down', () => {
+// Once built, the Quote Details content stays built when another screen opens on top of it,
+// and Price Alerts entries are removed from Quote Details and Chart Preferences.
+test('quote details keeps its body mounted under a stacked route and omits retired Price Alerts controls', () => {
   const source = readSymbolDetailsSource();
+  const chartSettingsSource = readFileSync(
+    resolve(process.cwd(), 'src/features/chart/ChartSettingsScreen.tsx'),
+    'utf8',
+  );
   const wrapperStart = source.indexOf('export function SymbolDetailsScreen() {');
   const wrapperSource = source.slice(wrapperStart, source.indexOf('export type SymbolDetailsInteractiveContentProps'));
-  const bellStart = source.indexOf("accessibilityLabel={t('Price Alerts')}");
-  const bellSource = source.slice(source.lastIndexOf('<Pressable', bellStart), source.indexOf('</Pressable>', bellStart));
 
   assert.notEqual(wrapperStart, -1);
-  assert.notEqual(bellStart, -1);
 
-  // Price Alerts and the order ticket stack on top of this route. Resetting the
-  // latch on blur unmounted the whole body inside the commit that opens the
+  // Stacked routes (Order Ticket, Market Statistics, Properties) sit on top of Quote Details.
+  // Resetting the latch on blur unmounted the whole body inside the commit that opens the
   // incoming screen and rebuilt it inside the commit that returns here.
   assert.match(
     wrapperSource,
@@ -507,23 +513,16 @@ test('quote details keeps its body mounted under a stacked route and opens Price
     'a blur caused by a stacked route must not tear the interactive body down',
   );
 
-  assert.match(
-    bellSource,
-    /activateOnPressIn[\s\S]*disabled=\{!active\}[\s\S]*latencyLabel="quoteInfo\.properties\.priceAlerts"[\s\S]*onPress=\{handleOpenPriceAlerts\}/,
-  );
-
-  assert.doesNotMatch(bellSource, /activateOnTouchStart/);
+  // Price Alerts UI entries are removed from both Quote Details and Chart Preferences.
+  assert.doesNotMatch(source, /Price Alerts|Manage Price Alerts|handleOpenPriceAlerts/);
+  assert.doesNotMatch(chartSettingsSource, /label="Price Alerts"/);
 });
 
-// "Trade Now" shows the order ticket shell first and only then opens the order ticket page; the
-// Properties route itself draws that shell.
+// "Trade Now" pushes directly onto the native Stack on mobile without a redundant JS cover
+// (OrderTicketScreen paints its own Frame-0 shell), while keeping the fallback launch path for non-mobile.
 test('quote details Trade Now paints the ticket shell before mounting the heavy ticket route', () => {
   const source = readSymbolDetailsSource();
   const detailsRouteSource = readFileSync(resolve(process.cwd(), 'app/quotes/details.tsx'), 'utf8');
-  const coverSource = readFileSync(
-    resolve(process.cwd(), 'src/features/trade/OrderTicketStackLaunchCover.tsx'),
-    'utf8',
-  );
 
   const tradeNowStart = source.indexOf('const handleTradeNow = useCallback');
   const tradeNowSource = source.slice(tradeNowStart, source.indexOf('\n\n  return (', tradeNowStart));
@@ -531,16 +530,14 @@ test('quote details Trade Now paints the ticket shell before mounting the heavy 
   assert.notEqual(tradeNowStart, -1);
   assert.match(
     tradeNowSource,
-    /requestOrrnnDemoTradeAuth\([\s\S]*prepareOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*const launchRevision = showOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*scheduleOrderTicketLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.navigate\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\);[\s\S]*hideOrderTicketLaunch\(launchRevision\)/,
-    'the route push must wait behind the painted shell and release it if navigation throws',
+    /requestOrrnnDemoTradeAuth\([\s\S]*if \(Platform\.OS === 'ios' \|\| Platform\.OS === 'android'\) \{[\s\S]*router\.push\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\);[\s\S]*prefetchOrderTicketData\(resolveTradingLoginString\(\), symbol\);[\s\S]*return;[\s\S]*\}[\s\S]*prepareOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*const launchRevision = showOrderTicketLaunch\(symbol, 'quotes'\);[\s\S]*scheduleOrderTicketLaunchNavigation\(launchRevision, \(\) => \{[\s\S]*router\.navigate\(\{ pathname: '\/trade\/order-ticket', params: \{ symbol, origin: 'quotes' \} \}\);[\s\S]*hideOrderTicketLaunch\(launchRevision\)/,
+    'mobile Trade Now pushes directly onto the native Stack while non-mobile keeps the fallback launch shell',
   );
 
-  // The tabs-level OrderTicketLaunchHost is covered by this root-stack route,
-  // so the route itself must render the shell the controller reveals.
-  assert.match(detailsRouteSource, /<DeferredRouteModule[\s\S]*\/>\s*\{\/\*[\s\S]*\*\/\}\s*<OrderTicketStackLaunchCover \/>/);
-  assert.match(coverSource, /orderTicketLaunchController\.subscribe,/);
-  assert.match(coverSource, /if \(!snapshot\.visible\) \{\s*ownsLaunchRef\.current = false;\s*\} else if \(isFocused\) \{\s*ownsLaunchRef\.current = true;/);
-  assert.match(coverSource, /if \(!ownsLaunchRef\.current\) \{\s*return null;\s*\}[\s\S]*<OrderTicketLaunchShell[\s\S]*symbol=\{snapshot\.symbol\}/);
+  // Native Stack renders OrderTicketScreen's own Frame-0 shell, so the Quote Details route mounts
+  // DeferredRouteModule cleanly without the retired OrderTicketStackLaunchCover JS overlay.
+  assert.match(detailsRouteSource, /<DeferredRouteModule[\s\S]*<QuoteInfoLaunchShell[\s\S]*destination="details"/);
+  assert.doesNotMatch(detailsRouteSource, /OrderTicketStackLaunchCover/);
 });
 
 // The specification shows the symbol's point and routes contract details to Properties without

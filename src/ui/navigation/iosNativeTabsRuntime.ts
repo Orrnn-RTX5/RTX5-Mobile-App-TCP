@@ -4,18 +4,21 @@
 //
 // WHAT THIS FILE DOES (in simple words):
 //   Safely probes at runtime whether the running iOS device & binary support
-//   Apple's real built-in iOS 26 Liquid Glass `UITabBarController` via
-//   `expo-router/native-tabs` (`react-native-screens` `RNSTabsHostIOS` +
-//   `RNSTabsScreenIOS`).
+//   Apple's real built-in `UITabBarController` via `expo-router/native-tabs`
+//   (`react-native-screens` `RNSTabsHostIOS` + `RNSTabsScreenIOS`) across ALL
+//   iOS 16.4–26+ versions.
 //
 //   OTA SAFETY:
-//   - Always returns `null` on Android, Web, Node tests, iOS < 26, or any older
-//     App Store iOS binary compiled without Xcode 26 / `RNSTabsHostIOS`.
-//   - When returning non-null (iOS 26+ on an Xcode 26+ binary), the app renders
-//     Apple's genuine system-native Liquid Glass `UITabBarController` (exact
-//     native refraction lens, live blue highlight during drag, and Apple Taptic
-//     Engine haptics). Otherwise, it seamlessly falls back to `FastTabs` +
-//     `IosLiquidGlassTabBar` with zero crashes.
+//   - Always returns `null` on Android (protecting Android's Chart WebView from
+//     `TabsContainer.kt`'s `Fragment.detach()`), Web, Node tests, or any older
+//     App Store iOS binary compiled without `RNSTabsHostIOS` / `RNSTabsScreenIOS`.
+//   - On iOS 16.4–18 binaries with `RNSTabsHostIOS` + `RNSTabsScreenIOS` linked,
+//     returns `{ NativeTabs, isLiquidGlass: false }` so the app renders Apple's
+//     crisp native `UITabBarController` with native material styling instead of
+//     the heavy JS `IosLiquidGlassTabBar`.
+//   - On iOS 26+ binaries with native Liquid Glass active, returns
+//     `{ NativeTabs, isLiquidGlass: true }` for authentic WindowServer Liquid
+//     Glass refraction, live drag highlight, and Apple Taptic Engine haptics.
 // ============================================================================
 
 import type { NativeTabs as NativeTabsComponent } from 'expo-router/native-tabs';
@@ -23,6 +26,7 @@ import { loadNativeIosGlassRuntime } from './iosLiquidGlassRuntime';
 
 export type IosNativeLiquidGlassTabsRuntime = Readonly<{
   NativeTabs: typeof NativeTabsComponent;
+  isLiquidGlass: boolean;
 }>;
 
 export type ResolveIosNativeTabsDeps = {
@@ -50,6 +54,12 @@ function defaultHasNativeComponent(componentName: string): boolean {
   }
 }
 
+function hasNativeTabsHostConfig(
+  hasNativeComponent: (componentName: string) => boolean = defaultHasNativeComponent,
+): boolean {
+  return hasNativeComponent('RNSTabsHostIOS') && hasNativeComponent('RNSTabsScreenIOS');
+}
+
 function defaultLoadNativeTabsModule(): { NativeTabs?: typeof NativeTabsComponent } | null {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -60,8 +70,9 @@ function defaultLoadNativeTabsModule(): { NativeTabs?: typeof NativeTabsComponen
 }
 
 /**
- * Pure, testable capability resolver for Apple's built-in iOS 26 Liquid Glass
- * `UITabBarController` (`expo-router/native-tabs`).
+ * Pure, testable capability resolver for Apple's built-in `UITabBarController`
+ * (`expo-router/native-tabs`) across ALL iOS 16.4–26+ devices whose binary links
+ * `RNSTabsHostIOS` and `RNSTabsScreenIOS`.
  */
 export function resolveIosNativeLiquidGlassTabsRuntime(
   platform: string,
@@ -77,14 +88,10 @@ export function resolveIosNativeLiquidGlassTabsRuntime(
   const loadNativeTabsModule = deps.loadNativeTabsModule ?? defaultLoadNativeTabsModule;
 
   try {
-    // Step 1: Confirm iOS 26+ native Liquid Glass is actually active on this device & binary.
-    if (!isIos26LiquidGlassAvailable()) {
-      return null;
-    }
-
-    // Step 2: Confirm `react-native-screens` v4.30+ native Fabric tabs components are linked
-    // in this iOS binary before loading `expo-router/native-tabs`.
-    if (!hasNativeComponent('RNSTabsHostIOS') || !hasNativeComponent('RNSTabsScreenIOS')) {
+    // Step 1: Confirm `react-native-screens` v4.30+ native Fabric tabs components are linked
+    // in this iOS binary before loading `expo-router/native-tabs` (100% OTA-safe on older
+    // App Store binaries). Applies across ALL iOS 16.4–26+ versions.
+    if (!hasNativeTabsHostConfig(hasNativeComponent)) {
       return null;
     }
 
@@ -93,15 +100,25 @@ export function resolveIosNativeLiquidGlassTabsRuntime(
       return null;
     }
 
-    return { NativeTabs: mod.NativeTabs };
+    // Step 2: Detect iOS 26+ native Liquid Glass solely to select native UITabBar
+    // appearance styling (iOS 16–18 crisp material bar vs. iOS 26+ WindowServer glass).
+    let isLiquidGlass = false;
+    try {
+      isLiquidGlass = Boolean(isIos26LiquidGlassAvailable());
+    } catch {
+      isLiquidGlass = false;
+    }
+
+    return { NativeTabs: mod.NativeTabs, isLiquidGlass };
   } catch {
     return null;
   }
 }
 
 /**
- * Cached runtime loader for Apple's built-in iOS 26 Liquid Glass `NativeTabs`.
- * Always returns `null` on Android, Web, iOS < 26, or legacy iOS binaries.
+ * Cached runtime loader for Apple's built-in `UITabBarController` (`NativeTabs`).
+ * Active on all iOS 16.4–26+ binaries linking `RNSTabsHostIOS` / `RNSTabsScreenIOS`;
+ * always returns `null` on Android, Web, or legacy App Store iOS binaries.
  */
 export function loadIosNativeLiquidGlassTabsRuntime(
   platform: string,
@@ -116,4 +133,22 @@ export function loadIosNativeLiquidGlassTabsRuntime(
 
   cachedNativeTabsRuntime = resolveIosNativeLiquidGlassTabsRuntime(platform);
   return cachedNativeTabsRuntime;
+}
+
+/**
+ * Boolean capability helper indicating whether native iOS `UITabBarController`
+ * (`NativeTabs`) should be used for the given platform and runtime binary.
+ */
+export function shouldUseIosNativeLiquidGlassTabs(
+  platform: string,
+  deps?: ResolveIosNativeTabsDeps,
+): boolean {
+  if (platform !== 'ios') {
+    return false;
+  }
+  return Boolean(
+    deps
+      ? resolveIosNativeLiquidGlassTabsRuntime(platform, deps)
+      : loadIosNativeLiquidGlassTabsRuntime(platform),
+  );
 }

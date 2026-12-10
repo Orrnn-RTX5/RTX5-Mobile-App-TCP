@@ -10,6 +10,8 @@
 // =============================================================================
 
 import { create } from 'zustand';
+import { captureActiveBrokerSession } from './activeBrokerSession';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 import {
   ALERT_METADATA_STORAGE_KEY_PREFIX,
   normalizeAlertExtendedMetadata,
@@ -204,6 +206,7 @@ export const usePriceAlertMetadataStore = create<PriceAlertMetadataStoreState>((
 
 const hydrationInFlight = new Map<string, Promise<void>>();
 const dirtyNamespaces = new Set<string>();
+let lastAccessedNamespace = '';
 
 function persistBucket(cacheNamespace: string, bucket: ScopedAlertParityBucket): void {
   if (!cacheNamespace) return;
@@ -213,6 +216,9 @@ function persistBucket(cacheNamespace: string, bucket: ScopedAlertParityBucket):
 }
 
 function getBucket(cacheNamespace: string): ScopedAlertParityBucket {
+  if (cacheNamespace) {
+    lastAccessedNamespace = cacheNamespace;
+  }
   return usePriceAlertMetadataStore.getState().buckets[cacheNamespace] ?? EMPTY_ALERT_PARITY_BUCKET;
 }
 
@@ -221,6 +227,7 @@ function updateBucket(
   updater: (current: ScopedAlertParityBucket) => ScopedAlertParityBucket,
 ): ScopedAlertParityBucket {
   if (!cacheNamespace) return EMPTY_ALERT_PARITY_BUCKET;
+  lastAccessedNamespace = cacheNamespace;
   let nextBucket = EMPTY_ALERT_PARITY_BUCKET;
   let didChange = false;
   usePriceAlertMetadataStore.setState((state) => {
@@ -246,6 +253,7 @@ function updateBucket(
 
 export async function hydrateAlertMetadataScope(cacheNamespace: string): Promise<void> {
   if (!cacheNamespace) return;
+  lastAccessedNamespace = cacheNamespace;
   if (usePriceAlertMetadataStore.getState().hydratedNamespaces[cacheNamespace]) return;
   const existing = hydrationInFlight.get(cacheNamespace);
   if (existing) return existing;
@@ -565,5 +573,58 @@ export function resetPriceAlertMetadataStoreForTests(): void {
   memoryFallbackMap.clear();
   hydrationInFlight.clear();
   dirtyNamespaces.clear();
+  lastAccessedNamespace = '';
   usePriceAlertMetadataStore.setState({ buckets: {}, hydratedNamespaces: {}, rearmRevisions: {} });
 }
+
+// Evict inactive session alert-metadata namespaces under memory pressure or
+// backgrounding; persisted buckets re-hydrate lazily when revisited.
+registerMemoryPressureListener((reason) => {
+  if (reason !== 'memoryWarning' && reason !== 'manual' && reason !== 'background') {
+    return;
+  }
+
+  const activeNamespace = captureActiveBrokerSession()?.session.cacheNamespace || lastAccessedNamespace;
+  usePriceAlertMetadataStore.setState((state) => {
+    const bucketKeys = Object.keys(state.buckets);
+    const hydratedKeys = Object.keys(state.hydratedNamespaces);
+    const revisionKeys = Object.keys(state.rearmRevisions);
+
+    const hasInactive =
+      bucketKeys.some((ns) => ns !== activeNamespace) ||
+      hydratedKeys.some((ns) => ns !== activeNamespace) ||
+      revisionKeys.some((ns) => ns !== activeNamespace);
+
+    if (!hasInactive) {
+      return state;
+    }
+
+    const nextBuckets: Record<string, ScopedAlertParityBucket> = {};
+    const nextHydrated: Record<string, boolean> = {};
+    const nextRevisions: Record<string, number> = {};
+
+    if (activeNamespace) {
+      if (state.buckets[activeNamespace]) {
+        nextBuckets[activeNamespace] = state.buckets[activeNamespace];
+      }
+      if (state.hydratedNamespaces[activeNamespace]) {
+        nextHydrated[activeNamespace] = state.hydratedNamespaces[activeNamespace];
+      }
+      if (state.rearmRevisions[activeNamespace] !== undefined) {
+        nextRevisions[activeNamespace] = state.rearmRevisions[activeNamespace];
+      }
+    }
+
+    for (const ns of Array.from(dirtyNamespaces)) {
+      if (ns !== activeNamespace) {
+        dirtyNamespaces.delete(ns);
+      }
+    }
+
+    return {
+      buckets: nextBuckets,
+      hydratedNamespaces: nextHydrated,
+      rearmRevisions: nextRevisions,
+    };
+  });
+});

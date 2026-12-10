@@ -50,13 +50,17 @@ import {
   recordMarketDataEvent,
 } from '../market/marketDataTelemetry';
 
-// Maximum time (8 seconds) allowed for a login HTTP request before aborting
-const AUTH_LOGIN_TIMEOUT_MS = 8000;
+// Maximum time (20 seconds) allowed for a login HTTP request before aborting on slow 2G/3G links
+const AUTH_LOGIN_TIMEOUT_MS = 20000;
 
-// Checks whether an unknown error was caused by an AbortController abort
+// Separate bounded budget for local TCP bridge switching before the login HTTP timeout starts
+const AUTH_BRIDGE_SWITCH_TIMEOUT_MS = 8000;
+
+// Checks whether an unknown error was caused by an AbortController abort or timedFetch timeout
 const isAbortError = (error: unknown) =>
   error instanceof Error && (
     error.name === 'AbortError' ||
+    error.name === 'TimeoutError' ||
     error.message.toLowerCase().includes('aborted')
   );
 
@@ -310,25 +314,25 @@ export const loginAPI = async (
   credentials: LoginRequest,
   options: LoginRequestOptions = {},
 ): Promise<unknown> => {
-  // Create an internal AbortController that combines caller cancellation and the 8s timeout
+  // Create an internal AbortController that combines caller cancellation and the login timeout
   const controller = new AbortController();
+  const bridgeController = new AbortController();
   let didCallerAbort = Boolean(options.signal?.aborted);
   const abortFromCaller = () => {
     didCallerAbort = true;
+    bridgeController.abort();
     controller.abort();
   };
 
   if (options.signal?.aborted) {
+    bridgeController.abort();
     controller.abort();
   } else {
     options.signal?.addEventListener('abort', abortFromCaller, { once: true });
   }
 
-  // Start the 8-second login timeout timer
-  const timeout = setTimeout(() => {
-    controller.abort();
-  }, AUTH_LOGIN_TIMEOUT_MS);
-
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let bridgeTimeout: ReturnType<typeof setTimeout> | undefined;
   let response: Response;
   let apiHostFingerprint = 'unresolved';
   try {
@@ -341,11 +345,29 @@ export const loginAPI = async (
     const apiBaseUrl = buildBrokerApiBaseUrl(options.serverUrl);
     apiHostFingerprint = fingerprintMarketDataHost(apiBaseUrl);
 
-    // Point the local TCP bridge at the selected broker before authenticating
-    await switchTcpBroker(
-      { brokerId: credentials.broker_id, ...(options.tcpAddr ? { tcpAddr: options.tcpAddr } : {}) },
-      controller.signal,
-    );
+    // Point the local TCP bridge at the selected broker on its own timeout budget BEFORE
+    // starting the login HTTP timeout so slow bridge switching does not starve `/auth/login`.
+    bridgeTimeout = setTimeout(() => {
+      bridgeController.abort();
+    }, AUTH_BRIDGE_SWITCH_TIMEOUT_MS);
+    try {
+      await switchTcpBroker(
+        { brokerId: credentials.broker_id, ...(options.tcpAddr ? { tcpAddr: options.tcpAddr } : {}) },
+        bridgeController.signal,
+      );
+    } finally {
+      clearTimeout(bridgeTimeout);
+      bridgeTimeout = undefined;
+    }
+
+    if (didCallerAbort || controller.signal.aborted) {
+      throw new LoginRequestAbortedError();
+    }
+
+    // Start the 20-second login HTTP timeout timer now that bridge switching finished
+    timeout = setTimeout(() => {
+      controller.abort();
+    }, AUTH_LOGIN_TIMEOUT_MS);
 
     const rawOtp = credentials.otp_code ?? credentials.totp_code ?? credentials.code;
     const trimmedOtp = typeof rawOtp === 'string' ? rawOtp.trim() : '';
@@ -376,6 +398,7 @@ export const loginAPI = async (
       method: 'POST',
       endpoint: '/auth/login',
       source: 'auth',
+      timeoutMs: AUTH_LOGIN_TIMEOUT_MS,
     });
   } catch (error) {
     // Distinguish caller cancellation from internal timeout when aborted
@@ -405,7 +428,8 @@ export const loginAPI = async (
 
     throw error;
   } finally {
-    // Always clean up timeout and abort listener
+    // Always clean up timeouts and abort listener
+    clearTimeout(bridgeTimeout);
     clearTimeout(timeout);
     options.signal?.removeEventListener('abort', abortFromCaller);
   }

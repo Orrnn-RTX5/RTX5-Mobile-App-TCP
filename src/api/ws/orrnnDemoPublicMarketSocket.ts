@@ -63,6 +63,8 @@ import { getPublicBrokerContext } from '../../state/publicBrokerContext';
 
 // The class that does the real socket work.
 import { PublicMarketSocketService } from './publicMarketSocketCore';
+import { waitForLoopbackBridgeReady } from '../../utils/loopbackBridgeReady';
+import { isTimedFetchOtaReloadQuiesced } from '../../utils/apiLatency';
 
 // Pass on the type of a live candle listener, so other files can import it
 // from here.
@@ -101,5 +103,16 @@ export const orrnnDemoPublicMarketSocket = new PublicMarketSocketService({
   // How to open a socket: always through the safe feed socket helper, with
   // the platform name of this device.
   openSocket: socketUrl => createFeedWebSocket(socketUrl, Platform.OS),
+
+  // Wait briefly for embedded loopback `127.0.0.1:18404` bridge rebind on wake.
+  waitForBridgeReady: (url, shouldContinue) =>
+    waitForLoopbackBridgeReady(url, {
+      shouldContinue: () =>
+        (Platform.OS === 'ios'
+          ? AppState.currentState !== 'background'
+          : AppState.currentState === 'active') &&
+        !isTimedFetchOtaReloadQuiesced() &&
+        shouldContinue(),
+    }),
 });
 

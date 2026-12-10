@@ -15,12 +15,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
+import { useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActiveOrDeferredThemeMode } from '../../state/themeMode';
 import { useUIState } from '../../state/uiState';
 import { FastPressable } from '../../ui/components/FastPressable';
+import { IosSettingsStackBackButton } from '../../ui/components/IosSettingsStackBackButton';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { Screen } from '../../ui/components/Screen';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
@@ -56,6 +58,8 @@ const CATEGORY_ICONS: Record<HelpFaqCategory, keyof typeof Ionicons.glyphMap> = 
  */
 export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }: { isScreenFocused: boolean }) {
   const insets = useSafeAreaInsets();
+  const routeParams = useLocalSearchParams<{ from?: string }>();
+  const showIosSettingsBack = (Platform.OS === 'ios' || Platform.OS === 'android') && routeParams.from === 'settings';
   const screenThemeMode = useActiveOrDeferredThemeMode(isScreenFocused, 800);
   const isDark = screenThemeMode === 'dark';
   const T = isDark ? GDark : GLight;
@@ -70,6 +74,12 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   const [faqQuery, setFaqQuery] = useState('');
   const [expandedFaqId, setExpandedFaqId] = useState<string>('connect-account');
   const [questionFormOpen, setQuestionFormOpen] = useState(false);
+  const [allFaqsReady, setAllFaqsReady] = useState(Platform.OS !== 'android');
+  useEffect(() => {
+    if (allFaqsReady) return undefined;
+    const frameId = requestAnimationFrame(() => setAllFaqsReady(true));
+    return () => cancelAnimationFrame(frameId);
+  }, [allFaqsReady]);
   const routeBodyReady = useRetainedRouteContentReady(
     isScreenFocused, HELP_BODY_PREWARM_DELAY_MS,
   );
@@ -78,10 +88,13 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
   const categoryCounts = useMemo(() => getHelpCategoryCounts(), []);
 
   // Recompute the matching FAQ rows whenever the user changes topic or types a query.
-  const visibleFaqItems = useMemo(
-    () => selectHelpFaqItems({ category: selectedCategory, query: faqQuery }),
-    [faqQuery, selectedCategory],
-  );
+  const visibleFaqItems = useMemo(() => {
+    const matched = selectHelpFaqItems({ category: selectedCategory, query: faqQuery });
+    if (!allFaqsReady && selectedCategory === 'All' && !faqQuery.trim()) {
+      return matched.slice(0, 3);
+    }
+    return matched;
+  }, [allFaqsReady, faqQuery, selectedCategory]);
 
   // The FAQ rows and topic chips stay mounted in the hidden retained layer, so
   // a Settings/sidebar tap reveals the finished page instead of building the
@@ -140,17 +153,25 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
       {/* Top navigation bar with menu drawer trigger, title, and support badge */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
         <View style={styles.headerLeft}>
-          <FastPressable
-            onPress={handleOpenMenu}
-            activateOnTouchStart={Platform.OS !== 'ios'}
-            latencyLabel="help.menu"
-            hitSlop={12}
-            style={styles.menuButton}
-            accessibilityRole="button"
-            accessibilityLabel="Open menu"
-          >
-            <AppMenuIcon color={menuIconColor} />
-          </FastPressable>
+          {showIosSettingsBack ? (
+            <IosSettingsStackBackButton
+              color={menuIconColor}
+              latencyLabel="help.back"
+              style={styles.menuButton}
+            />
+          ) : (
+            <FastPressable
+              onPress={handleOpenMenu}
+              activateOnTouchStart={Platform.OS !== 'ios'}
+              latencyLabel="help.menu"
+              hitSlop={12}
+              style={styles.menuButton}
+              accessibilityRole="button"
+              accessibilityLabel="Open menu"
+            >
+              <AppMenuIcon color={menuIconColor} />
+            </FastPressable>
+          )}
           <Text style={styles.headerTitle} numberOfLines={1}>{t('Help')}</Text>
         </View>
         <View style={styles.headerBadge}>
@@ -167,7 +188,7 @@ export const HelpScreenInner = memo(function HelpScreenInner({ isScreenFocused }
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          Platform.OS === 'ios' && { paddingBottom: Math.max(24, insets.bottom + 24) },
+          { paddingBottom: Math.max(24, insets.bottom + 24) },
         ]}
         showsVerticalScrollIndicator={false}
       >

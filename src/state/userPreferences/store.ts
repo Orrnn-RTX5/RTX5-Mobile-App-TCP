@@ -735,11 +735,14 @@ export function normalizePersistedUserPreferencesState(
     priceSource: isPriceSource(state.priceSource) ? state.priceSource : 'bid',
     openOrderMode: isOpenOrderMode(state.openOrderMode) ? state.openOrderMode : 'Regular',
 
-    // One-click trading is the product default. An explicitly persisted false
-    // still wins, so a user who turns it off keeps the Order Ticket flow after
-    // every restart.
-    oneClickAccepted: asBoolean(state.oneClickAccepted, true),
-    oneClickDisclaimerAccepted: asBoolean(state.oneClickDisclaimerAccepted, false),
+    // One-click trading starts OFF until the user explicitly enables it and
+    // accepts the disclaimer. Any legacy persisted `{ oneClickAccepted: true,
+    // oneClickDisclaimerAccepted: false }` state normalizes to OFF so trading
+    // without One-Click opens the Order Ticket directly with no One-Click popup.
+    oneClickAccepted:
+      asBoolean(state.oneClickAccepted, false) && asBoolean(state.oneClickDisclaimerAccepted, false),
+    oneClickDisclaimerAccepted:
+      asBoolean(state.oneClickAccepted, false) && asBoolean(state.oneClickDisclaimerAccepted, false),
     historyRange: nextHistoryRange,
     historyFromMs: asFiniteNumber(state.historyFromMs, null),
     historyToMs: asFiniteNumber(state.historyToMs, null),
@@ -1111,10 +1114,10 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI: Default order ticket mode (`'Regular'`).
       openOrderMode: 'Regular',
 
-      // UI: Enable One-Click trading by default.
-      oneClickAccepted: true,
+      // UI: One-Click trading starts OFF until explicitly enabled by the user.
+      oneClickAccepted: false,
 
-      // UI: Require one-time acceptance of the One-Click disclaimer modal (`false` initially).
+      // UI: Tracks explicit acceptance of the One-Click disclaimer modal (`false` initially).
       oneClickDisclaimerAccepted: false,
 
       // UI: Default History tab period filter (`'All time'`).
@@ -1205,7 +1208,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
             ...(sameAccount
               ? {}
               : {
-                oneClickAccepted: true,
+                oneClickAccepted: false,
                 oneClickDisclaimerAccepted: false,
               }),
             ...toAccountEnvironmentPatch(accountEnvironment),
@@ -1239,7 +1242,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
           accountEnvironmentSource: 'unknown',
           accountEnvironmentKey: '',
           isDemoAccount: false,
-          oneClickAccepted: true,
+          oneClickAccepted: false,
           oneClickDisclaimerAccepted: false,
           quoteSymbols: [],
           hasSetInitialSymbols: false,
@@ -1439,7 +1442,7 @@ export const useUserPreferences = create<UserPreferencesState>()(
       setOneClickAccepted: (accepted) =>
         set({
           oneClickAccepted: accepted,
-          ...(accepted ? {} : { oneClickDisclaimerAccepted: false }),
+          oneClickDisclaimerAccepted: accepted,
         }),
 
       // UI Action: Records acceptance of the One-Click trading disclaimer modal.

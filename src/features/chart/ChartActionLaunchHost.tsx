@@ -380,6 +380,14 @@ export function ChartActionLaunchHost() {
     return () => subscription.remove();
   }, [closeLaunch]);
 
+  // Skip mounting the 5 dormant <ChartActionLaunchShell> trees (`objects`, `calculator`,
+  // `analytics`, `specification`, `indicators`) while closed so they do not sit permanently
+  // in idle root RAM (matching QuoteInfoLaunchHost's inactive-shell guard).
+  const skipInactiveShellMount = !snapshot.visible;
+  if (skipInactiveShellMount) {
+    return null;
+  }
+
   // The host covers the whole app. It lets touches pass through its empty areas.
   return (
     <View
@@ -387,9 +395,12 @@ export function ChartActionLaunchHost() {
       style={styles.hostRoot}
       testID="chart-action-launch-host"
     >
-      {/* One full-screen layer per destination, each holding its light page copy. Only the active
-          layer is visible and touchable. */}
+      {/* Render only the active destination shell matching `snapshot.destination` while visible,
+          avoiding mounting all 5 <ChartActionLaunchShell> trees simultaneously. */}
       {CHART_ACTION_LAUNCH_DESTINATIONS.map((destination) => {
+        if (destination !== snapshot.destination) {
+          return null;
+        }
         const visualActive = nativeVisualDestinationRef.current === destination;
 
         return (

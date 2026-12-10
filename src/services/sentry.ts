@@ -103,6 +103,16 @@ const sentryEnvironment = resolveSentryEnvironment();
 // `EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV=true` is explicitly enabled (`RTX5-MOBILE-5`).
 export const isSentryEnabled = resolveSentryEnabled({ dsn: sentryDsn });
 
+export const isLocalTcpBridgeBreadcrumb = (
+  breadcrumb: Pick<Sentry.Breadcrumb, 'data'> | null | undefined,
+): boolean => {
+  const url = breadcrumb?.data?.url;
+  return (
+    typeof url === 'string' &&
+    (url.startsWith('http://127.0.0.1:18404') || url.startsWith('http://localhost:18404'))
+  );
+};
+
 let sentryInitialized = false;
 
 /**
@@ -122,11 +132,44 @@ export const ensureSentryInitialized = (): void => {
       environment: sentryEnvironment,
       enableNativeNagger: false,
       enableLogs: false,
+      enableAutoPerformanceTracing: false,
+      enableNativeFramesTracking: false,
+      enableAppStartTracking: false,
+      enableStallTracking: false,
+      enableAutoSessionTracking: false,
+      sendClientReports: false,
       maxBreadcrumbs: 25,
       sendDefaultPii: false,
+      // Disable TurboModuleContext to avoid 18 native Sentry scope writes + disk
+      // persistence per RNSentry.fetchNativeDeviceContexts() call (sentry-react-native#6886).
+      integrations: (defaults) =>
+        defaults.filter((integration) => integration.name !== 'TurboModuleContext'),
       beforeSend: (event) => redactDiagnosticValue(event) as typeof event,
-      beforeBreadcrumb: (breadcrumb) =>
-        redactDiagnosticValue(breadcrumb) as typeof breadcrumb,
+      beforeBreadcrumb: (breadcrumb) => {
+        // Drop internal loopback TCP bridge HTTP polling breadcrumbs before redaction/persistence.
+        if (isLocalTcpBridgeBreadcrumb(breadcrumb)) {
+          return null;
+        }
+        // Drop high-frequency noisy breadcrumbs before deep-cloning / regex redaction / RN bridge crossing.
+        const category = breadcrumb?.category;
+        if (category === 'touch' || category === 'ui.click') {
+          return null;
+        }
+        if (
+          category === 'console' &&
+          breadcrumb.level !== 'error' &&
+          breadcrumb.level !== 'fatal'
+        ) {
+          return null;
+        }
+        if (category === 'xhr' || category === 'fetch' || category === 'http') {
+          const statusCode = breadcrumb.data?.status_code ?? breadcrumb.data?.statusCode;
+          if (typeof statusCode === 'number' && statusCode >= 200 && statusCode < 400) {
+            return null;
+          }
+        }
+        return redactDiagnosticValue(breadcrumb) as typeof breadcrumb;
+      },
     });
     Sentry.setTag('ota_version', APP_DISPLAY_VERSION);
     try {

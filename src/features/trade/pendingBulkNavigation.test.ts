@@ -118,6 +118,11 @@ function mount(component: 'PendingBulkOperationScreen' | 'PendingOrdersSection',
       },
     },
     '../quotes/useLiveQuotes': { useLiveQuoteSubscription() {}, useLiveQuoteSnapshot: () => undefined },
+    '../modify-position/modifyPositionModalController': { openModifyPositionModal: () => 0 },
+    '../modify-position/utils/modifyPositionRuntimeDeps': {
+      pendingOrderToModifyTarget: (order: PendingOrderReadModel) => ({ id: order.ticket }),
+      positionItemToModifyTarget: (item: { id: string | number }) => ({ id: Number(item.id) }),
+    },
   };
 
   const exports: Record<string, (props?: object) => Element> = {};

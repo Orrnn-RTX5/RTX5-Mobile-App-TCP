@@ -93,9 +93,19 @@ import {
 // Proactive refresh window: refresh access credentials when within 60 seconds of expiry
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 
-// Contract v3 recommends 8 s. A refresh that times out is retried by the next
-// caller; a premature abort there only wastes a rotation round trip.
-export const AUTH_REFRESH_TIMEOUT_MS = 8000;
+// Allow 18s for single-use `/auth/refresh` rotation on slow 2G/3G links so we do
+// not abort right after the server rotates and invalidates the previous refresh token.
+export const AUTH_REFRESH_TIMEOUT_MS = 18000;
+
+const isOfflineBrokerApiNetwork = (): boolean => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nq = require('../utils/networkQuality') as { isOfflineNetwork?: () => boolean };
+    return Boolean(nq?.isOfflineNetwork?.());
+  } catch {
+    return false;
+  }
+};
 
 // Standard error message when a refresh rotation fails or expires
 const AUTH_SESSION_EXPIRED_MESSAGE = 'Refresh token invalid or expired.';
@@ -875,7 +885,8 @@ export class BrokerAPI {
     const shouldRefresh = forceRefresh || (
       Boolean(current.credentials.refreshToken) &&
       expiresAtMs > 0 &&
-      expiresAtMs - Date.now() < TOKEN_REFRESH_SKEW_MS
+      expiresAtMs - Date.now() < TOKEN_REFRESH_SKEW_MS &&
+      !(isOfflineBrokerApiNetwork() && expiresAtMs > Date.now())
     );
 
     if (!shouldRefresh) {
@@ -1039,8 +1050,9 @@ export class BrokerAPI {
     }
 
     const request = this.createInFlightRequest(capture);
+    let response: Response | null = null;
     try {
-      const response = await timedFetch(`${session.apiBase}/auth/refresh`, createBrokerRefreshRequestInit(
+      response = await timedFetch(`${session.apiBase}/auth/refresh`, createBrokerRefreshRequestInit(
         credentials.refreshToken,
         request.controller.signal,
       ), {
@@ -1080,6 +1092,21 @@ export class BrokerAPI {
 
       return await commitRotatedCredentials(normalized, 'accepted', response.status);
     } catch (error) {
+      // Single-use refresh token rotation guard: if `POST /auth/refresh` failed due to a
+      // network/timeout error (`!response`), NEVER wipe SecureStore or log out the user;
+      // preserve tokens intact so `foregroundSessionRecovery` can retry on reconnect.
+      if (!response) {
+        if (!refreshOutcomeRecorded) {
+          recordRefreshOutcome(
+            error instanceof StaleBrokerSessionError ? 'stale_session' : 'request_failed',
+          );
+        }
+        if (!isActiveBrokerSessionOwnerStampCurrent(refreshOwner)) {
+          throw new StaleBrokerSessionError();
+        }
+        throw error;
+      }
+
       if (!refreshOutcomeRecorded) {
         recordRefreshOutcome(
           error instanceof StaleBrokerSessionError ? 'stale_session' : 'request_failed',

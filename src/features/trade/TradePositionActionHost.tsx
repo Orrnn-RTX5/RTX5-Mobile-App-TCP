@@ -11,9 +11,9 @@
 //   (`close`, `close-by`, or `modify`) and `positionId` are currently active.
 // - Registers a `writeVisibilityNow` visual applier that uses native
 //   `setNativeProps` to toggle opacity, zIndex, and touch handling immediately.
-// - Mounts only the active screen (`ClosePositionScreen`, `CloseByScreen`, or
-//   `ModifyPositionScreen`) in `hosted` mode and intercepts the Android
-//   hardware Back button to dismiss the overlay cleanly.
+// - Mounts only the active screen (`HostedModifyPositionModal` for Close and
+//   Modify, `CloseByScreen` for Close By) in `hosted` mode and intercepts the
+//   Android hardware Back button to dismiss the overlay cleanly.
 //
 // WORDS USED:
 // - Retained host: A root overlay view kept permanently mounted so switching it
@@ -23,8 +23,7 @@
 import { memo, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { CloseByScreen } from './CloseByScreen';
-import { ClosePositionScreen } from './ClosePositionScreen';
-import { ModifyPositionScreen } from './ModifyPositionScreen';
+import { HostedModifyPositionModal } from '../modify-position/ModifyPositionModalHost';
 import { IosRetainedSlideLayer } from '../../ui/components/IosRetainedSlideLayer';
 import { registerInteractionLifecycleHandler } from '../../utils/interactionLifecycle';
 import {
@@ -97,7 +96,8 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
   const positionId = snapshot.positionId;
 
   // Render the permanently mounted overlay shell and mount only the active destination panel
-  // (`close` -> ClosePositionScreen, `close-by` -> CloseByScreen, `modify` -> ModifyPositionScreen).
+  // (`close` -> HostedModifyPositionModal in close mode, `close-by` -> CloseByScreen,
+  //  `modify` -> HostedModifyPositionModal in modify mode).
   return (
     <View
       pointerEvents="box-none"
@@ -120,12 +120,7 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
                 pointerEvents="auto"
                 style={styles.panelVisible}
               >
-                <ClosePositionScreen
-                  hosted
-                  hostedActive
-                  hostedPositionId={positionId}
-                  onHostedBack={closeHost}
-                />
+                <HostedModifyPositionModal initialMode="close" positionId={positionId} onClose={closeHost} />
               </View>
             ) : null}
 
@@ -148,13 +143,7 @@ export const TradePositionActionHost = memo(function TradePositionActionHost() {
                 pointerEvents="auto"
                 style={styles.panelVisible}
               >
-                <ModifyPositionScreen
-                  hosted
-                  hostedActive
-                  hostedPositionId={positionId}
-                  hostedProtectionLevel={snapshot.protectionLevel}
-                  onHostedBack={closeHost}
-                />
+                <HostedModifyPositionModal initialMode="modify" positionId={positionId} protectionLevel={snapshot.protectionLevel} onClose={closeHost} />
               </View>
             ) : null}
           </IosRetainedSlideLayer>

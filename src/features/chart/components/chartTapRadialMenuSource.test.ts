@@ -159,10 +159,11 @@ test('radial menu reproduces the measured MT5 scale-and-turn entrance', () => {
     /<Animated\.View[\s\S]*renderToHardwareTextureAndroid[\s\S]*transform: \[[\s\S]*\{ scale: entranceScale \},[\s\S]*\{ rotate: entranceRotation \}/,
   );
 
-  // The Reanimated library, delays, fades and parallel animations must not be used.
+  // Delays, fades, parallel animations and Reanimated timing must not drive the entrance curve
+  // (Reanimated shared values are reserved strictly for the outer Android drag transform).
   assert.doesNotMatch(
     source,
-    /Reanimated|useSharedValue|executeOnUIRuntimeSync|withDelay|withTiming|CHART_TAP_MENU_OPEN_OPACITY_FROM|Animated\.parallel/,
+    /executeOnUIRuntimeSync|withDelay|withTiming|CHART_TAP_MENU_OPEN_OPACITY_FROM|Animated\.parallel/,
   );
 });
 
@@ -197,7 +198,7 @@ test('radial menu stays pre-mounted but hidden and non-interactive between chart
   const hiddenBranchStart = source.indexOf('if (!visible) {', source.indexOf('const renderedMenuPosition'));
   const visibleReopenStart = source.indexOf('cancelHiddenResetFrame();', hiddenBranchStart);
   const hiddenResetEffectStart = source.indexOf('React.useEffect(() => {', visibleReopenStart);
-  const hiddenResetEffectEnd = source.indexOf('const panResponder = React.useMemo', hiddenResetEffectStart);
+  const hiddenResetEffectEnd = source.indexOf('const hideLayerNow = React.useCallback', hiddenResetEffectStart);
   assert.notEqual(hiddenBranchStart, -1);
   assert.notEqual(visibleReopenStart, -1);
   assert.notEqual(hiddenResetEffectStart, -1);
@@ -390,34 +391,39 @@ test('tile windows occupies the radial slot immediately before M1', () => {
   assert.match(source, /onOpenChartWindows: \(\) => void/);
   assert.match(
     source,
-    /key: 'windows',[\s\S]*angle: 288,[\s\S]*accessibilityLabel: t\('Tile windows'\)[\s\S]*<TvTileWindows color=\{color\} \/>[\s\S]*onPress: onOpenChartWindows/,
+    /key: 'windows',[\s\S]*angle: 284,[\s\S]*accessibilityLabel: t\('Tile windows'\)[\s\S]*<TvTileWindows color=\{color\} \/>[\s\S]*onPress: onOpenChartWindows/,
   );
 
-  // The other actions follow in steps of 24 degrees; M1 starts the timeframes right after.
-  assert.match(source, /key: 'objects',[\s\S]*angle: 264/);
-  assert.match(source, /key: 'draw',[\s\S]*angle: 240/);
-  assert.match(source, /key: 'scale',[\s\S]*angle: 216/);
-  assert.match(source, /key: 'symbol',[\s\S]*angle: 192/);
-  assert.match(source, /key: 'indicators',[\s\S]*angle: 168/);
+  // The 5 left-arc actions sit evenly at 28-degree steps (Objects removed); M1 starts at 312.
+  assert.doesNotMatch(source, /key: 'objects'/);
+  assert.match(source, /key: 'draw',[\s\S]*angle: 256/);
+  assert.match(source, /key: 'scale',[\s\S]*angle: 228/);
+  assert.match(source, /key: 'symbol',[\s\S]*angle: 200/);
+  assert.match(source, /key: 'indicators',[\s\S]*angle: 172/);
   assert.match(source, /\{ key: 'M1', angle: 312/);
   assert.match(iconSource, /export const TvTileWindows[\s\S]*<Path[\s\S]*<Rect/);
 });
 
-// Rule: the menu's drag handler never takes a touch at its start, never steals a move from the
-// items, only claims a drag after 12 pixels, and gives the touch back when asked. So item taps
-// always reach the items.
-test('radial menu pan responder does not capture taps from timeframe and action pressables', () => {
+// Rule: Android/Web drag-to-reposition runs on the UI thread via RNGH Gesture.Pan() with a 12px
+// minDistance threshold and Reanimated shared values, disabled on iOS, so item taps always win.
+test('radial menu UI-thread drag gesture requires 12px travel so timeframe and action taps stay untouched', () => {
   const source = readSource('src/features/chart/components/ChartTapRadialMenu.tsx');
 
-  assert.match(source, /onStartShouldSetPanResponder: \(\) => false/);
-  assert.match(source, /onStartShouldSetPanResponderCapture: \(\) => false/);
-  assert.match(source, /onMoveShouldSetPanResponderCapture: \(\) => false/);
   assert.match(source, /CHART_TAP_MENU_DRAG_CLAIM_PX = 12/);
-  assert.match(source, /onPanResponderTerminationRequest: \(\) => true/);
+  assert.match(source, /const dragTranslateX = useSharedValue\(0\)/);
+  assert.match(source, /const dragTranslateY = useSharedValue\(0\)/);
+  assert.match(
+    source,
+    /const androidDragGesture = React\.useMemo\([\s\S]*Gesture\.Pan\(\)[\s\S]*\.enabled\(!isIOS\)[\s\S]*\.minDistance\(CHART_TAP_MENU_DRAG_CLAIM_PX\)[\s\S]*\.onUpdate\(\(event\) => \{\s*'worklet';/,
+  );
+  assert.match(
+    source,
+    /\{isIOS \? menuBox : \(\s*<GestureDetector gesture=\{androidDragGesture\}>\s*\{menuBox\}\s*<\/GestureDetector>\s*\)\}/,
+  );
   assert.doesNotMatch(
     source,
-    /onMoveShouldSetPanResponderCapture: \(_event, gestureState\) =>/,
-    'must not capture move gestures away from Pressable children',
+    /PanResponder/,
+    'radial menu drag must use UI-thread RNGH Gesture.Pan instead of JS-thread PanResponder',
   );
 });
 
@@ -434,10 +440,10 @@ test('chart screen wires every radial option to a concrete action', () => {
   assert.notEqual(radialEnd, -1);
   const radialMount = source.slice(radialStart, radialEnd + 2);
 
-  // Each item prop gets a named handler, not a new inline function.
+  // Each item prop gets a named handler, not a new inline function (Objects screen removed).
   assert.match(radialMount, /onSelectTimeframe=\{handleTimeframeSelect\}/);
   assert.match(radialMount, /onOpenChartWindows=\{handleOpenChartWindows\}/);
-  assert.match(radialMount, /onOpenObjects=\{handleRadialOpenObjects\}/);
+  assert.doesNotMatch(radialMount, /onOpenObjects=/);
   assert.match(radialMount, /onOpenDrawingTools=\{handleRadialOpenDrawingTools\}/);
   assert.match(radialMount, /onOpenIndicators=\{handleRadialOpenIndicators\}/);
   assert.match(radialMount, /onOpenSymbolPicker=\{handleRadialOpenSymbolPicker\}/);
@@ -447,12 +453,7 @@ test('chart screen wires every radial option to a concrete action', () => {
     /onOpen(?:Objects|DrawingTools|Indicators|SymbolPicker)=\{\(\) =>/,
   );
 
-  // The handlers for objects, drawing tools, indicators, symbol picker and scale menu.
-  assert.match(
-    source,
-    /const handleRadialOpenObjects = useCallback\(\(\) => \{\s*closeChartTapMenu\(\);\s*handleOpenObjectsScreen\(\);\s*\}, \[closeChartTapMenu, handleOpenObjectsScreen\]\);/,
-  );
-
+  // The handlers for drawing tools, indicators, symbol picker and scale menu.
   assert.match(
     source,
     /const handleRadialOpenDrawingTools = useCallback\(\(\) => \{\s*closeChartTapMenu\(\);\s*routeChartWindowToolbarAction\('drawings'\);\s*\}, \[closeChartTapMenu, routeChartWindowToolbarAction\]\);/,

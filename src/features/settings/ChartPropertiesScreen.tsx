@@ -66,11 +66,29 @@ import {
   createChartTimeframePickerController,
   type ChartTimeframePickerController,
 } from '../chart/chartTimeframePickerController';
-import { LiveChartPreview } from '../chart/preview';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 /** Keep the chrome instant; only mount the WebView preview after this settle. */
 const SCHEMA_COLORS_PREVIEW_DELAY_MS = 120;
+
+// Lazily load `LiveChartPreview` only when the preview actually mounts (after the 120 ms settle)
+// so opening or referencing `ChartPropertiesScreen` never evaluates ~1.65 MB of LightweightCharts +
+// DrawingTools WebView JS strings upfront.
+type LiveChartPreviewModule = typeof import('../chart/preview');
+type LiveChartPreviewComponent = LiveChartPreviewModule['LiveChartPreview'];
+let cachedLiveChartPreview: LiveChartPreviewComponent | null = null;
+function getLiveChartPreview(): LiveChartPreviewComponent {
+  if (!cachedLiveChartPreview) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedLiveChartPreview = (require('../chart/preview') as LiveChartPreviewModule).LiveChartPreview;
+  }
+  return cachedLiveChartPreview;
+}
+
+function LiveChartPreview(props: React.ComponentProps<LiveChartPreviewComponent>) {
+  const PreviewComponent = getLiveChartPreview();
+  return <PreviewComponent {...props} />;
+}
 
 // Lazily load `reanimated-color-picker` (~587 KB) only when the user actually
 // opens the custom color editor modal, avoiding eager evaluation in the hosted
@@ -430,6 +448,12 @@ export function ChartPropertiesScreen({
     }
 
     backNavigationStartedRef.current = true;
+
+    // On iOS and Android native stack, pop immediately so the OS built-in transition starts on Frame 0.
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, '/chart/settings');
+      return;
+    }
 
     // Prefer Chart Preferences when that is the previous stack entry; fall
     // back to the chart tab when Schema was opened from elsewhere.
@@ -844,7 +868,7 @@ export function ChartPropertiesScreen({
           )}
 
           <View style={[styles.previewChart, { backgroundColor: resolvedChartColors.background }]} onTouchStart={lockOuterScroll} onTouchEnd={unlockOuterScroll} onTouchCancel={unlockOuterScroll}>
-            {previewContentReady ? (
+            {previewContentReady && isScreenFocused ? (
               <LiveChartPreview
                 symbol={chartSymbol} timeframe={chartTimeframe} chartType={chartVisualType}
                 priceSource={priceSource} colors={resolvedChartColors} display={previewDisplay}

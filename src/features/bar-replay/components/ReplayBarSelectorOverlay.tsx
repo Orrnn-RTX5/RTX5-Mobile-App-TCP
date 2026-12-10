@@ -1,10 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
-  PanResponder,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsDarkTheme } from '../../../state/themeMode';
 import { useTheme } from '../../../ui/theme/useTheme';
@@ -47,6 +53,9 @@ export function formatReplayAxisDateUtc(timeSec: number | null): string {
  *   1. Tap directly on any candle (WebView emits REPLAY_START_BAR_SELECTED), OR
  *   2. Drag the centered scissors handle horizontally and release to cut at that exact candle.
  */
+const PILL_WIDTH = 172;
+const QUERY_THROTTLE_MS = 40;
+
 export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> = React.memo(({
   panelId,
   chartWidth,
@@ -67,164 +76,229 @@ export const ReplayBarSelectorOverlay: React.FC<ReplayBarSelectorOverlayProps> =
   const safeWidth = Math.max(120, chartWidth);
   const safeHeight = Math.max(160, chartHeight);
 
-  const [cutX, setCutX] = useState<number>(() => Math.round(safeWidth * 0.55));
-  const [dragging, setDragging] = useState(false);
+  const initialCutX = Math.round(safeWidth * 0.55);
+  const cutXShared = useSharedValue<number>(initialCutX);
+  const dragStartXShared = useSharedValue<number>(initialCutX);
+  const isDraggingShared = useSharedValue<boolean>(false);
+  const lastQueryAtShared = useSharedValue<number>(0);
 
-  const cutXRef = useRef(cutX);
-  cutXRef.current = cutX;
-  const dragStartXRef = useRef(cutX);
   const previewTimeRef = useRef<number | null>(previewTimeSec);
   previewTimeRef.current = previewTimeSec;
   const lastQueryAtRef = useRef(0);
+  const commitFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (commitFallbackTimerRef.current !== null) {
+      clearTimeout(commitFallbackTimerRef.current);
+      commitFallbackTimerRef.current = null;
+    }
+  }, []);
 
   // Initialize scissors X when entering selection mode or when chart width changes
   useEffect(() => {
     if (!isVisible) return;
     const initialX = Math.round(safeWidth * 0.55);
-    setCutX(initialX);
-    cutXRef.current = initialX;
+    cutXShared.value = initialX;
+    dragStartXShared.value = initialX;
+    isDraggingShared.value = false;
     onQueryTimeAtX(initialX, false);
-  }, [isVisible, safeWidth, onQueryTimeAtX]);
+  }, [cutXShared, dragStartXShared, isDraggingShared, isVisible, onQueryTimeAtX, safeWidth]);
 
-  const panResponder = useMemo(
+  const queryTimeAtXThrottledJs = useCallback((x: number) => {
+    const now = Date.now();
+    if (now - lastQueryAtRef.current >= QUERY_THROTTLE_MS) {
+      lastQueryAtRef.current = now;
+      onQueryTimeAtX(x, false);
+    }
+  }, [onQueryTimeAtX]);
+
+  const commitCutAtXJs = useCallback((finalX: number) => {
+    triggerReplayHapticImpact('medium');
+    // Ask WebView to resolve exact bar at released X and commit directly; fallback if unavailable.
+    onQueryTimeAtX(finalX, true);
+    const fallbackTime = previewTimeRef.current;
+    if (fallbackTime !== null && Number.isFinite(fallbackTime)) {
+      if (commitFallbackTimerRef.current !== null) {
+        clearTimeout(commitFallbackTimerRef.current);
+      }
+      commitFallbackTimerRef.current = setTimeout(() => {
+        commitFallbackTimerRef.current = null;
+        const cur = useReplayStore.getState();
+        if (cur.activePanelId === panelId && cur.status === 'selecting') {
+          onCommitCutTime(fallbackTime);
+        }
+      }, 140);
+    }
+  }, [onCommitCutTime, onQueryTimeAtX, panelId]);
+
+  const panGesture = useMemo(
     () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          dragStartXRef.current = cutXRef.current;
-          setDragging(true);
-          triggerReplayHapticSelection();
-        },
-        onPanResponderMove: (_evt, gesture) => {
-          const clampedX = Math.max(24, Math.min(safeWidth - 56, dragStartXRef.current + gesture.dx));
-          setCutX(clampedX);
-          cutXRef.current = clampedX;
+      Gesture.Pan()
+        .minDistance(0)
+        .onStart(() => {
+          'worklet';
+          dragStartXShared.value = cutXShared.value;
+          isDraggingShared.value = true;
+          lastQueryAtShared.value = 0;
+          runOnJS(triggerReplayHapticSelection)();
+        })
+        .onUpdate((event) => {
+          'worklet';
+          const clampedX = Math.max(24, Math.min(safeWidth - 56, dragStartXShared.value + event.translationX));
+          cutXShared.value = clampedX;
           const now = Date.now();
-          if (now - lastQueryAtRef.current >= 40) {
-            lastQueryAtRef.current = now;
-            onQueryTimeAtX(clampedX, false);
+          if (now - lastQueryAtShared.value >= QUERY_THROTTLE_MS) {
+            lastQueryAtShared.value = now;
+            runOnJS(queryTimeAtXThrottledJs)(clampedX);
           }
-        },
-        onPanResponderRelease: () => {
-          setDragging(false);
-          triggerReplayHapticImpact('medium');
-          // Ask WebView to resolve exact bar at released X and commit directly; fallback if unavailable.
-          onQueryTimeAtX(cutXRef.current, true);
-          const fallbackTime = previewTimeRef.current;
-          if (fallbackTime !== null && Number.isFinite(fallbackTime)) {
-            setTimeout(() => {
-              const cur = useReplayStore.getState();
-              if (cur.activePanelId === panelId && cur.status === 'selecting') {
-                onCommitCutTime(fallbackTime);
-              }
-            }, 140);
-          }
-        },
-        onPanResponderTerminate: () => {
-          setDragging(false);
-        },
-      }),
-    [safeWidth, panelId, onQueryTimeAtX, onCommitCutTime],
+        })
+        .onEnd(() => {
+          'worklet';
+          isDraggingShared.value = false;
+          runOnJS(commitCutAtXJs)(cutXShared.value);
+        })
+        .onFinalize(() => {
+          'worklet';
+          isDraggingShared.value = false;
+        }),
+    [commitCutAtXJs, cutXShared, dragStartXShared, isDraggingShared, lastQueryAtShared, queryTimeAtXThrottledJs, safeWidth],
   );
+
+  const shroudAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: Math.max(0, Math.min(safeWidth, cutXShared.value)) }],
+  }), [safeWidth]);
+
+  const cutLineAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: Math.max(0, Math.min(safeWidth, cutXShared.value)) - 1 }],
+  }), [safeWidth]);
+
+  const scissorsTargetAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: Math.max(0, Math.min(safeWidth, cutXShared.value)) - 24 }],
+  }), [safeWidth]);
+
+  const scissorsBadgeAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        scale: withSpring(isDraggingShared.value ? 1.12 : 1, {
+          damping: 18,
+          stiffness: 320,
+        }),
+      },
+    ],
+  }));
+
+  const timeAxisPillAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: Math.max(
+          8,
+          Math.min(safeWidth - PILL_WIDTH - 8, cutXShared.value - PILL_WIDTH / 2),
+        ),
+      },
+    ],
+  }), [safeWidth]);
 
   if (!isVisible) return null;
 
-  const shroudLeft = Math.max(0, Math.min(safeWidth, cutX));
   const handleTop = topOffset + Math.max(48, Math.round(safeHeight * 0.42));
-  const pillWidth = 172;
-  const pillLeft = Math.max(8, Math.min(safeWidth - pillWidth - 8, cutX - pillWidth / 2));
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.rootClip]}>
       {/* Dimmed right-side future shroud strictly scoped to chart plot area */}
-      <View
+      <Animated.View
         pointerEvents="none"
         style={[
           styles.futureShroud,
           {
             top: topOffset,
             bottom: bottomOffset,
-            left: shroudLeft,
+            width: safeWidth,
             backgroundColor: isDark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.14)',
           },
+          shroudAnimatedStyle,
         ]}
       />
 
       {/* 2pt Vertical accent cut line scoped to chart plot area */}
-      <View
+      <Animated.View
         pointerEvents="none"
         style={[
           styles.cutLine,
           {
             top: topOffset,
             bottom: bottomOffset,
-            left: shroudLeft - 1,
             backgroundColor: T.accent,
           },
+          cutLineAnimatedStyle,
         ]}
       />
 
-      {/* Centered draggable scissors handle (>= 48x48pt touch target) */}
-      <View
-        {...panResponder.panHandlers}
-        accessibilityRole="adjustable"
-        accessibilityLabel="Drag scissors to choose replay start bar"
-        style={[
-          styles.scissorsHitTarget,
-          {
-            left: shroudLeft - 24,
-            top: handleTop - 24,
-          },
-        ]}
-      >
-        <View
+      {/* Centered draggable scissors handle (>= 48x48pt touch target) driven on UI thread */}
+      <GestureDetector gesture={panGesture}>
+        <Animated.View
+          accessibilityRole="adjustable"
+          accessibilityLabel="Drag scissors to choose replay start bar"
           style={[
-            styles.scissorsBadge,
+            styles.scissorsHitTarget,
             {
-              backgroundColor: T.accent,
-              transform: [{ scale: dragging ? 1.12 : 1 }],
+              top: handleTop - 24,
             },
+            scissorsTargetAnimatedStyle,
           ]}
         >
-          <Ionicons name="cut" size={18} color="#FFFFFF" />
-        </View>
-      </View>
+          <Animated.View
+            style={[
+              styles.scissorsBadge,
+              {
+                backgroundColor: T.accent,
+              },
+              scissorsBadgeAnimatedStyle,
+            ]}
+          >
+            <Ionicons name="cut" size={18} color="#FFFFFF" />
+          </Animated.View>
+        </Animated.View>
+      </GestureDetector>
 
       {/* Bottom time-axis pill right above the docked replay toolbar */}
-      <View
+      <Animated.View
         pointerEvents="none"
         style={[
           styles.timeAxisPill,
           {
-            left: pillLeft,
             bottom: bottomOffset + 6,
-            width: pillWidth,
+            width: PILL_WIDTH,
             backgroundColor: T.accent,
           },
+          timeAxisPillAnimatedStyle,
         ]}
       >
         <Text style={styles.timeAxisPillText} numberOfLines={1}>
           {formatReplayAxisDateUtc(previewTimeSec)}
         </Text>
-      </View>
+      </Animated.View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  rootClip: {
+    overflow: 'hidden',
+  },
   futureShroud: {
     position: 'absolute',
-    right: 0,
+    left: 0,
     zIndex: 14,
   },
   cutLine: {
     position: 'absolute',
+    left: 0,
     width: 2,
     zIndex: 15,
   },
   scissorsHitTarget: {
     position: 'absolute',
+    left: 0,
     width: 48,
     height: 48,
     alignItems: 'center',
@@ -245,6 +319,7 @@ const styles = StyleSheet.create({
   },
   timeAxisPill: {
     position: 'absolute',
+    left: 0,
     height: 24,
     borderRadius: 6,
     alignItems: 'center',

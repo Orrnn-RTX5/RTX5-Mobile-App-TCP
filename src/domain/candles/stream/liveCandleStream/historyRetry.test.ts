@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   computeHistoryRetryPlan,
   HISTORY_FAILURE_RETRY_BACKOFF_MS,
+  HISTORY_RETRY_MAX_INTERVAL_MS,
   HISTORY_RETRY_STEADY_INTERVAL_MS,
 } from './historyRetryPolicy';
 
@@ -35,7 +36,7 @@ test('keeps retrying at the slow steady interval after the fast ramp (never stra
   const muchLater = computeHistoryRetryPlan({ historyCandles: [], historyRetryAttempt: 50 }, false);
   assert.deepEqual(muchLater, {
     shouldRetry: true,
-    delayMs: HISTORY_RETRY_STEADY_INTERVAL_MS,
+    delayMs: HISTORY_RETRY_MAX_INTERVAL_MS,
     nextAttempt: 51,
   });
 });

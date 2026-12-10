@@ -18,7 +18,7 @@
 // - pending and market orders from the chart send SL/TP only when they should;
 // - the header OHLC colors (open, high, low, close), label placement and right-axis price boxes;
 // - trade lines never squash the candle price range (autoscale);
-// - Chart preferences switches and the left-swipe back gesture.
+// - Chart preferences switches and native back navigation (no custom PanResponder).
 // A failing check here usually means a rename or refactor removed a protection; read its message.
 // =============================================================================
 
@@ -1430,18 +1430,26 @@ test('chart preferences exposes MT5 one-click panel bottom placement toggle', ()
   assert.match(chartSettingsScreenSource, /Show one click trading panel at the bottom of the chart/);
 });
 
-// A left swipe on Chart preferences goes back to the chart. It reacts only to a clear sideways
-// move, so normal up/down scrolling still works.
-test('chart preferences left swipe returns to the chart screen without stealing vertical scroll', () => {
-  assert.match(chartSettingsScreenSource, /PanResponder\.create/);
-  assert.match(chartSettingsScreenSource, /CHART_SETTINGS_LEFT_SWIPE_NAVIGATE_DISTANCE/);
-  assert.match(
+// Chart preferences relies on native Stack edge swipe-back / Android predictive back and the
+// header Back button, without a custom JS-thread PanResponder stealing touches from ScrollView.
+test('chart preferences relies on native stack back navigation and header Back button without a custom PanResponder', () => {
+  assert.doesNotMatch(
     chartSettingsScreenSource,
-    /dx < 0[\s\S]*horizontalDistance >= CHART_SETTINGS_LEFT_SWIPE_CLAIM_DISTANCE[\s\S]*horizontalDistance > verticalDistance \* CHART_SETTINGS_HORIZONTAL_SWIPE_RATIO/,
+    /PanResponder|chartReturnSwipePanResponder|CHART_SETTINGS_LEFT_SWIPE_/,
   );
 
-  assert.match(chartSettingsScreenSource, /safeRouterBack\(router, '\/\(tabs\)\/chart'\)/);
-  assert.match(chartSettingsScreenSource, /\{\.\.\.chartReturnSwipePanResponder\.panHandlers\}/);
+  assert.match(
+    chartSettingsScreenSource,
+    /const handleReturnToChart = useCallback\(\(\) => \{[\s\S]*if \(hosted && onHostedBack\) \{[\s\S]*onHostedBack\(\);[\s\S]*safeRouterBack\(router, '\/\(tabs\)\/chart'\)/,
+  );
+  assert.match(
+    chartSettingsScreenSource,
+    /<FastPressable[\s\S]*onPress=\{handleReturnToChart\}[\s\S]*latencyLabel="chartSettings\.back"/,
+  );
+  assert.match(
+    chartSettingsScreenSource,
+    /<ScrollView[\s\S]*keyboardShouldPersistTaps="always"[\s\S]*canCancelContentTouches=\{Platform\.OS === 'ios'\}/,
+  );
 });
 
 // Runs the real payload builder. The same position can arrive twice (here once with a broker

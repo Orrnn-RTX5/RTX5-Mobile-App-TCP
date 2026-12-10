@@ -78,6 +78,7 @@ static int rtx5ResolveAddressNAT64(const char *host, const char *port, char *out
 import "C"
 
 import (
+	"context"
 	"net"
 	"strings"
 	"time"
@@ -89,6 +90,9 @@ import (
 var nat64ResolveSem = make(chan struct{}, 2)
 
 func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
 	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil || host == "" || port == "" {
 		return net.DialTimeout("tcp", addr, timeout)
@@ -98,14 +102,16 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 		return net.DialTimeout("tcp", addr, timeout)
 	}
 
+	startedAt := time.Now()
+
 	// Bound Darwin CGO getaddrinfo() so an unresponsive DNS/mDNSResponder on
-	// wake or Wi-Fi/cellular transition cannot stall c.dialMu for 30-60 seconds.
-	resolveBudget := timeout / 2
-	if resolveBudget > 2500*time.Millisecond {
-		resolveBudget = 2500 * time.Millisecond
+	// wake or Wi-Fi/cellular transition cannot stall c.dialMu or eat half the dial budget.
+	resolveBudget := timeout / 4
+	if resolveBudget > 1500*time.Millisecond {
+		resolveBudget = 1500 * time.Millisecond
 	}
-	if resolveBudget < 600*time.Millisecond {
-		resolveBudget = 600 * time.Millisecond
+	if resolveBudget < 500*time.Millisecond {
+		resolveBudget = 500 * time.Millisecond
 	}
 
 	select {
@@ -169,28 +175,132 @@ func dialPlatformTCP(addr string, timeout time.Duration) (net.Conn, error) {
 		targets = append(targets, net.JoinHostPort(host, port))
 	}
 
-	deadline := time.Now().Add(timeout)
-	var lastErr error
-	for i, target := range targets {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			break
+	remaining := timeout - time.Since(startedAt)
+	if remaining < timeout/2 {
+		remaining = timeout / 2
+	}
+	if remaining < time.Second {
+		remaining = time.Second
+	}
+
+	if len(targets) == 0 {
+		return net.DialTimeout("tcp", addr, remaining)
+	}
+	if len(targets) == 1 {
+		return net.DialTimeout("tcp", targets[0], remaining)
+	}
+
+	// RFC 8305-style staggered Happy Eyeballs: launch the primary target (e.g.
+	// NAT64-synthesized IPv6) immediately with the FULL remaining budget, and only
+	// launch fallback target(s) after a 300ms head-start stagger (or immediately
+	// if primary fails fast). Cancel losing dials as soon as the first connects.
+	const happyEyeballsStagger = 300 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), remaining)
+	defer cancel()
+
+	type dialAttemptResult struct {
+		conn net.Conn
+		err  error
+	}
+	attemptCh := make(chan dialAttemptResult, len(targets))
+
+	startAttempt := func(target string) {
+		go func(t string) {
+			var d net.Dialer
+			conn, derr := d.DialContext(ctx, "tcp", t)
+			attemptCh <- dialAttemptResult{conn: conn, err: derr}
+		}(target)
+	}
+
+	drainLosers := func(pending int) {
+		if pending <= 0 {
+			return
 		}
-		perAttempt := remaining
-		if len(targets)-i > 1 {
-			split := remaining / time.Duration(len(targets)-i)
-			if split >= 1200*time.Millisecond {
-				perAttempt = split
+		go func(n int) {
+			for i := 0; i < n; i++ {
+				r := <-attemptCh
+				if r.conn != nil {
+					_ = r.conn.Close()
+				}
+			}
+		}(pending)
+	}
+
+	started := 1
+	failed := 0
+	var lastErr error
+	startAttempt(targets[0])
+
+	staggerTimer := time.NewTimer(happyEyeballsStagger)
+	defer staggerTimer.Stop()
+
+	for {
+		if started < len(targets) {
+			select {
+			case res := <-attemptCh:
+				if res.err == nil && res.conn != nil {
+					cancel()
+					drainLosers(started - failed - 1)
+					return res.conn, nil
+				}
+				failed++
+				if res.err != nil {
+					lastErr = res.err
+				}
+				if started < len(targets) {
+					if !staggerTimer.Stop() {
+						select {
+						case <-staggerTimer.C:
+						default:
+						}
+					}
+					startAttempt(targets[started])
+					started++
+					if started < len(targets) {
+						staggerTimer.Reset(happyEyeballsStagger)
+					}
+				}
+			case <-staggerTimer.C:
+				startAttempt(targets[started])
+				started++
+				if started < len(targets) {
+					staggerTimer.Reset(happyEyeballsStagger)
+				}
+			case <-ctx.Done():
+				drainLosers(started - failed)
+				if lastErr != nil {
+					return nil, lastErr
+				}
+				return nil, ctx.Err()
+			}
+		} else {
+			if failed >= started {
+				break
+			}
+			select {
+			case res := <-attemptCh:
+				if res.err == nil && res.conn != nil {
+					cancel()
+					drainLosers(started - failed - 1)
+					return res.conn, nil
+				}
+				failed++
+				if res.err != nil {
+					lastErr = res.err
+				}
+			case <-ctx.Done():
+				drainLosers(started - failed)
+				if lastErr != nil {
+					return nil, lastErr
+				}
+				return nil, ctx.Err()
 			}
 		}
-		conn, derr := net.DialTimeout("tcp", target, perAttempt)
-		if derr == nil {
-			return conn, nil
-		}
-		lastErr = derr
 	}
+
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	return net.DialTimeout("tcp", addr, timeout)
+	return net.DialTimeout("tcp", addr, remaining)
 }

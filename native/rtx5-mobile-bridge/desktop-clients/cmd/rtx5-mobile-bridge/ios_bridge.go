@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"rtx5-desktop-clients/clientcore"
 )
 
 func resolveIosDataDir(cDataDir *C.char) string {
@@ -48,4 +50,10 @@ func Rtx5SuspendMobileBridge() {
 //export Rtx5TrimMobileBridgeMemory
 func Rtx5TrimMobileBridgeMemory() {
 	trimMobileBridgeMemory()
+}
+
+//export Rtx5NotifyMobileNetworkChanged
+func Rtx5NotifyMobileNetworkChanged() {
+	signal.Ignore(syscall.SIGPIPE)
+	clientcore.NotifyMobileNetworkChanged()
 }

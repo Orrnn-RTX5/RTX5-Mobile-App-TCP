@@ -27,7 +27,8 @@ test('iOS transient inactive lifecycle and gesture/modal lockups are fixed', () 
   // 2. ActionSheet & SidebarDrawer only reset on 'suspend', and cancelled close animations still finalize
   assert.match(actionSheetSource, /resetActionSheetForLifecycle = useCallback\(\(phase: 'suspend' \| 'resume'\) => \{\s*if \(phase !== 'suspend'\) return;/);
   assert.match(sidebarSource, /resetDrawerForLifecycle = useCallback\(\(phase: 'suspend' \| 'resume'\) => \{\s*if \(phase !== 'suspend'\) return;/);
-  assert.match(sidebarSource, /if \(!finished\) \{\s*slideAnim\.setValue\(DRAWER_CLOSED_TRANSLATE_X\);\s*overlayAnim\.setValue\(0\);\s*\}/);
+  assert.match(sidebarSource, /const finalizeDrawerClose = useCallback\(\(animationGeneration: number\) => \{[\s\S]*cancelAnimation\(translateX\);\s*translateX\.value = closedTranslateXRef\.current;\s*onClose\(\);\s*hideInteractiveNow\(\);/);
+  assert.match(sidebarSource, /translateX\.value = withTiming\([\s\S]*runOnJS\(finalizeDrawerClose\)\(animationGeneration\)/);
   assert.match(calendarFilterSource, /if \(!finished\) \{\s*translateY\.setValue\(sheetHeightRef\.current\);\s*backdropOpacity\.setValue\(0\);\s*\}\s*hideNow\(\);/);
 
   // 3. iOS animationType="none" Modal dismiss handoffs have bounded fallback timers
@@ -45,9 +46,9 @@ test('iOS transient inactive lifecycle and gesture/modal lockups are fixed', () 
   assert.match(tabBarSource, /if \(index !== stateIndexRef\.current\) \{\s*showFastTabVisual\(/);
   assert.match(tabBarSource, /onPanResponderTerminationRequest:\s*\(\)\s*=>\s*!isScrubbingRef\.current/);
 
-  // 6. TradePositionRow avoids 120Hz JS-thread Reanimated .value reads on iOS move & releases scroll lock on suspend
-  assert.match(tradeRowSource, /iosStartXRef\.current \+ deltaX/);
-  assert.match(tradeRowSource, /registerInteractionLifecycleHandler\(\(phase\) => \{[\s\S]*notifySwipeActive\(false\)/);
+  // 6. TradePositionRow runs horizontal swipe on unified UI-thread RNGH worklet (zero JS-thread move reads) & settles cleanly on suspend
+  assert.match(tradeRowSource, /Gesture\.Pan\(\)[\s\S]*\.onUpdate\(\(event\) => \{\s*'worklet';[\s\S]*const nextX = startX\.value \+ deltaX;/);
+  assert.match(tradeRowSource, /registerInteractionLifecycleHandler\(\(phase\) => \{[\s\S]*swipeActiveRef\.current = false;\s*panActiveShared\.value = false;\s*closeOverlay\(\);/);
 
   // 7. Quotes flushPipeline checks isIosScrollPaused before arming rAF/setTimeout
   assert.match(flushPipelineSource, /export const scheduleFlush = [\s\S]{0,600}iosScrollPause\?\.isIosScrollPaused\(\)/);
@@ -156,28 +157,28 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
   // 1. 120Hz ProMotion enabled for iPhone Info.plist
   assert.equal(appJson.expo.ios.infoPlist.CADisableMinimumFrameDurationOnPhone, true);
 
-  // 2. Smooth scroll-end draining: rAF-paced query flush, staggered store flush, 2600ms iOS scroll cap
+  // 2. Smooth scroll-end draining: rAF-paced query flush, staggered store flush, 1200ms iOS scroll cap
   assert.match(appProvidersSource, /IOS_SCROLL_QUERY_FLUSH_BATCH_SIZE/);
   assert.match(appProvidersSource, /flushBatchRaf = requestAnimationFrame\([\s\S]*drainNextIosScrollQueryBatch\(\)/);
-  assert.match(burstCoalescerSource, /const iosScrollMaxDeferMs = Math\.max\(maxDeferMs, 2600\);/);
+  assert.match(burstCoalescerSource, /const iosScrollMaxDeferMs = Math\.max\(maxDeferMs, 1200\);/);
   assert.match(burstCoalescerSource, /notifyTimer = setTimeout\(flush, 16\);/);
 
-  // 3. iOS quote pipelines coalesce full-map clones on 64ms cadence (Android stays rAF)
-  assert.match(flushPipelineSource, /const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 64;/);
+  // 3. iOS quote pipelines coalesce full-map clones on 33ms (~30Hz) cadence (Android stays rAF)
+  assert.match(flushPipelineSource, /const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;/);
   assert.match(publicMarketSource, /private stageTradingStateQuote\(/);
   assert.match(publicMarketSource, /this\.stageTradingStateQuote\(raw,/);
 
-  // 4. GPU & CoreText wins: no offscreen alpha compositing on iOS drawer, zero <BlurView> in SymbolDetailsScreen, memoized OverlayActions
-  assert.match(sidebarSource, /needsOffscreenAlphaCompositing=\{Platform\.OS !== 'ios'\}/);
+  // 4. GPU & CoreText wins: no offscreen alpha compositing on iOS or Android drawer, zero <BlurView> in SymbolDetailsScreen, memoized OverlayActions
+  assert.match(sidebarSource, /needsOffscreenAlphaCompositing=\{false\}/);
   assert.doesNotMatch(symbolDetailsSource, /<BlurView\b/);
   assert.match(overlayActionsSource, /export const OverlayActions = memo\(function OverlayActions/);
   assert.match(tradeRowSource, /const overlayActionCtxRef = useRef\(/);
   assert.match(tradeScreenSource, /const tradeListHeaderComponent = useMemo\(/);
 
-  // 5. Quotes & Trading screens throttle live ticks on iOS, avoid Hermes ICU formatting, and wire iOS scroll pause
+  // 5. Quotes & Trading screens achieve iOS/Android live parity (33ms Quotes, 16ms Chart trade buttons), avoid Hermes ICU formatting, and wire iOS scroll pause
   assert.match(quotesSource, /formatFastThousands/);
-  assert.match(quotesSource, /Platform\.OS === 'ios' \? 80 : 33/);
-  assert.match(chartTradeButtonsSource, /Platform\.OS === 'ios' \? 80 : 16/);
+  assert.match(quotesSource, /useLiveQuoteSnapshot\(\s*liveSymbol,\s*liveUpdatesActive,\s*33,?\s*\)/);
+  assert.match(chartTradeButtonsSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;/);
   assert.match(orderTicketSource, /useIosScrollPauseHandlers/);
   assert.match(pendingOrderSource, /useIosScrollPauseHandlers/);
   assert.doesNotMatch(pendingOrderSource, /useLiveSymbolQuote\(/);
@@ -188,9 +189,9 @@ test('iPhone 60/120fps ProMotion smoothness, scroll-pause coordination, and GPU/
   assert.match(connBadgeSource, /isIosScrollPaused\(\)/);
   assert.match(tabBarSource, /lastJellySpringAtRef\.current >= 32/);
 
-  // 6. ChartScreen gates canonical live paint on chartRuntimeActive, respects iOS 80ms throttle, and pauses background work during pan/pinch
+  // 6. ChartScreen gates canonical live paint on chartRuntimeActive, matches Android 33ms (~30Hz) cadence on iOS, and pauses background work during pan/pinch
   assert.match(chartSource, /!marketDemandAllowed \|\|\s*!chartRuntimeActive \|\|\s*!chartSurfaceReady/);
-  assert.match(chartSource, /const elapsed = Date\.now\(\) - lastIosCanonicalLivePaintAt;\s*if \(elapsed < 80\)/);
+  assert.match(chartSource, /const elapsed = Date\.now\(\) - lastIosCanonicalLivePaintAt;\s*if \(elapsed < 33\)/);
   assert.match(chartSource, /chartTouchScrollPauseHeldRef\.current = true;\s*beginIosScrollPause\(\);/);
 
   // 7. ChartWebViewHtml avoids forced DOM layout in resolvePrimaryPaneMetrics and deduplicates draw()+rAF overlay repositions
@@ -235,8 +236,8 @@ test('all iPhone models (SE, mini, base, Plus, Pro, Pro Max, Display Zoom, lands
   assert.match(clientGo, /dirRefreshInterval = 60 \* time\.Second/);
   assert.match(binaryStreamGo, /closeAllSubscribers\(\)/);
 
-  // 3. 120Hz ProMotion candle manager avoids 8.33ms rAF race on iOS; WebViews disable Live Text strictly on iOS (never forwarding string dataDetectorTypes to Android Fabric) & match 4-slot iOS LRU
-  assert.match(candleMgrSource, /!isIosRuntime && typeof globalThis\.requestAnimationFrame === 'function'/);
+  // 3. 120Hz ProMotion candle manager gates iOS rAF by FLUSH_INTERVAL_MS (>=16ms, <=60Hz); WebViews disable Live Text strictly on iOS (never forwarding string dataDetectorTypes to Android Fabric) & match 4-slot iOS LRU
+  assert.match(candleMgrSource, /if \(isIosRuntime\) \{[\s\S]*const elapsed = Date\.now\(\) - lastFlushAt;\s*if \(elapsed >= FLUSH_INTERVAL_MS && typeof globalThis\.requestAnimationFrame === 'function'\)/);
   assert.match(chartSource, /const IOS_ONLY_CHART_WEBVIEW_PROPS[\s\S]*?Platform\.OS === 'ios'[\s\S]*?allowsLinkPreview:\s*false[\s\S]*?textInteractionEnabled:\s*false[\s\S]*?dataDetectorTypes:\s*\['none'\]/);
   assert.match(chartSource, /\{\.\.\.IOS_ONLY_CHART_WEBVIEW_PROPS\}/);
   assert.match(chartSource, /if \(Platform\.OS === 'ios'\) \{\s*while \(lru\.size > 4\)/);
@@ -251,7 +252,7 @@ test('all iPhone models (SE, mini, base, Plus, Pro, Pro Max, Display Zoom, lands
   assert.match(quoteCardLayoutSource, /Math\.min\(84 \* textScale/);
   assert.match(pendingOrderSource, /<Screen noBottomInset>/);
   assert.match(pendingOrderSource, /automaticallyAdjustKeyboardInsets=\{Platform\.OS === 'ios'\}/);
-  assert.match(orderTicketSource, /executionGraphHeight/);
+  assert.doesNotMatch(orderTicketSource, /LiveOrderTickExecutionGraph/);
 });
 
 test('iOS chart vertical movement is never blocked by passive browse touches or stale Auto-scale toggle', () => {
@@ -469,9 +470,11 @@ test('iOS sudden full-screen touch and scroll freeze vectors are eliminated acro
   // 5. Native scroll locks & retained overlays recover cleanly on iOS suspend/resume and dropped touches.
   assert.match(tradeScreenSource, /rowSwipeUnlockWatchdogRef/);
   assert.match(tradeScreenSource, /registerInteractionLifecycleHandler/);
-  assert.match(tradeRowSource, /onShouldBlockNativeResponder: \(\) => swipeActiveRef\.current/);
-  assert.match(tradeRowSource, /onPanResponderReject:/);
-  assert.match(tradeRowSource, /armIosSwipeInactivityWatchdog/);
+  assert.match(tradeRowSource, /\.activeOffsetX\(TRADE_ROW_SWIPE_ACTIVE_OFFSET_X\)/);
+  assert.match(tradeRowSource, /\.failOffsetY\(TRADE_ROW_SWIPE_FAIL_OFFSET_Y\)/);
+  assert.match(tradeRowSource, /\.onFinalize\(\(_event,\s*success\)\s*=>\s*\{/);
+  assert.match(tradeRowSource, /registerInteractionLifecycleHandler/);
+  assert.doesNotMatch(tradeRowSource, /iosSwipePanResponder|PanResponder\.create/);
   assert.match(pendingOrderSource, /const resetSliderDrag = useCallback/);
   assert.match(pendingOrderSource, /registerInteractionLifecycleHandler/);
   assert.match(pendingOrderSource, /onResponderReject=\{resetSliderDrag\}/);
@@ -494,7 +497,7 @@ test('iOS sudden full-screen touch and scroll freeze vectors are eliminated acro
   }
 
   // 6. iOS Fabric <Modal> hardening: conditional mounting (no hidden root/screen modals) + instant iOS presentation.
-  assert.match(guestHostSource, /\{guestModalOpen \? \(\s*<Modal/);
+  assert.match(guestHostSource, /if \(!guestModalOpen\) \{\s*return null;\s*\}\s*return \([\s\S]*?<Modal/);
   assert.match(chartColorsSource, /\{activeKey \? \(\s*<Modal/);
   assert.match(configBodySource, /\{numberEdit !== null \? \(\s*<Modal/);
   assert.match(indicatorLevelSource, /\{edit !== null \? \(\s*<Modal/);

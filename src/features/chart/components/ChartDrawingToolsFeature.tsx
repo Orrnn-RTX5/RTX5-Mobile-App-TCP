@@ -2,13 +2,12 @@
 // FILE: ChartDrawingToolsFeature.tsx
 //
 // The drawing tools UI of the Chart screen. Drawing tools let the user draw lines, shapes,
-// Fibonacci levels and so on over the price chart. This file has three pieces, in order:
+// Fibonacci levels and so on over the price chart. This file has two pieces, in order:
 // - ChartDrawingToolbarButton: the pencil button in the chart toolbar that opens the drawing
 //   tools.
 // - ChartDrawingToolsSidebar: the narrow vertical bar on the left of the chart with one icon per
 //   tool (line, ray, rectangle...) and command icons (undo, redo, zoom, magnet, lock, hide,
 //   clear).
-// - ChartDrawingToolsActionSheet: the full list of drawing tools in a bottom sheet, with search.
 // The list of tools, their icons and what each command does come from the drawingTools folder. The
 // Chart screen owns the drawing state and passes it in, with the callbacks to change it. Words
 // used: "magnet mode" = new points snap to candle prices; "sticky" (stay in drawing mode) = the
@@ -16,19 +15,16 @@
 // drawings are hidden.
 // =============================================================================
 
-// Imports: a fast-reacting button, icons, the bottom sheet, translations, the "+" icon, and the
-// drawing tool lists and command helpers.
+// Imports: a fast-reacting button, icons, the "+" icon, and the drawing tool lists and command
+// helpers.
 import { FastPressable as Pressable } from '../../../ui/components/FastPressable';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { ScrollView, StyleSheet, View, Platform } from 'react-native';
-import { ActionSheet } from '../../../ui/components/ActionSheet';
-import { useTranslation } from '../../../i18n/useTranslation';
 import {
   TvRadialPlus,
 } from './ChartToolbarIcons';
 import {
-  createDrawingToolsActionSheetActions,
   createDrawingToolsCommandHandlers,
   DRAWING_TOOL_SIDEBAR_GROUPS,
   type DrawingToolCommandHandlers,
@@ -78,29 +74,6 @@ type ChartDrawingToolsSidebarProps = {
   // When false the sidebar is not drawn at all.
   showDrawingToolbar: boolean;
   stickyDrawingMode: boolean;
-};
-
-// Props of the drawing tools bottom sheet: open or not, the same on / off states, icon colors, the
-// top space to keep free, and the same callbacks plus close.
-type ChartDrawingToolsActionSheetProps = {
-  chartHideAll: boolean;
-  chartLockAll: boolean;
-  dangerIconColor?: string;
-  drawingMagnetMode: boolean;
-  iconColor?: string;
-  minimumTopInset?: number;
-  onClearDrawings: () => void;
-  onClose: () => void;
-  onRedoDrawing: () => void;
-  onSelectTool: (tool: string) => void;
-  onToggleHide: () => void;
-  onToggleLock: () => void;
-  onToggleMagnetMode: () => void;
-  onToggleStickyMode: () => void;
-  onUndoDrawing: () => void;
-  onZoomTool: () => void;
-  stickyDrawingMode: boolean;
-  visible: boolean;
 };
 
 
@@ -411,82 +384,5 @@ export function ChartDrawingToolsSidebar({
         </React.Fragment>
       ))}
     </ScrollView>
-  );
-}
-
-/**
- * Bottom sheet with every drawing tool and command in one searchable list. It opens from the "+"
- * button or the pencil button.
- */
-export function ChartDrawingToolsActionSheet({
-  chartHideAll,
-  chartLockAll,
-
-  // Default icon colors: red for dangerous actions (clear all), gray for the rest.
-  dangerIconColor = '#DC2626',
-  drawingMagnetMode,
-  iconColor = '#64748B',
-  minimumTopInset,
-  onClearDrawings,
-  onClose,
-  onRedoDrawing,
-  onSelectTool,
-  onToggleHide,
-  onToggleLock,
-  onToggleMagnetMode,
-  onToggleStickyMode,
-  onUndoDrawing,
-  onZoomTool,
-  stickyDrawingMode,
-  visible,
-}: ChartDrawingToolsActionSheetProps) {
-  // Function that translates texts into the user's language.
-  const { t } = useTranslation();
-
-  return (
-    // The shared bottom sheet, set up to look like the MetaTrader 5 (MT5) app: plain rows with
-    // icons, small text, a search box, full height, opens at once and slides in like MT5.
-    <ActionSheet
-      visible={visible}
-      onClose={onClose}
-      title={t('Drawing Tools')}
-      searchable
-      searchPlaceholder={t('Search drawing tools...')}
-      compactText
-      presentation="mt5Plain"
-      showActionIcons
-
-      // Only build rows that are visible first (about 12), the rest later, so the sheet opens
-      // fast.
-      deferOffscreenActions
-      maximumVisibleActionRows={12}
-      minimumTopInset={minimumTopInset}
-      detent="large"
-      instantOpen
-      entryMotion="mt5Slide"
-
-      // Keep the sheet at full height when the search keyboard opens.
-      keepFullHeightOnKeyboard
-
-      // Build the list rows from the drawing tool definitions, with the current on / off states
-      // and the callbacks.
-      actions={createDrawingToolsActionSheetActions({
-        chartHideAll,
-        chartLockAll,
-        dangerIconColor,
-        drawingMagnetMode,
-        iconColor,
-        onClearDrawings,
-        onRedoDrawing,
-        onSelectTool,
-        onToggleHide,
-        onToggleLock,
-        onToggleMagnetMode,
-        onToggleStickyMode,
-        onUndoDrawing,
-        onZoomTool,
-        stickyDrawingMode,
-      })}
-    />
   );
 }

@@ -1,0 +1,369 @@
+{
+  "account.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "accounts.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "accountsMapper.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "accountSnapshotRequests.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "accountsRoutes.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "alerts.ts": {
+    "urls": [],
+    "endpoints": [
+      "/alerts"
+    ],
+    "opcodes": []
+  },
+  "apiClient.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "auth.ts": {
+    "urls": [
+      "https://backend.orrnn.com/api/v2/auth"
+    ],
+    "endpoints": [
+      "/auth/login",
+      "/auth/register",
+      "/auth/change-password"
+    ],
+    "opcodes": []
+  },
+  "auth2fa.ts": {
+    "urls": [],
+    "endpoints": [
+      "/auth/2fa/enroll",
+      "/auth/2fa/verify",
+      "/auth/2fa/disable"
+    ],
+    "opcodes": []
+  },
+  "authRedaction.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "authSession.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "authSessionProfile.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "binaryTcpOrderClient.ts": {
+    "urls": [
+      "http://127.0.0.1:18404/__rtx5_binary_order`)",
+      "http://127.0.0.1:18404/__rtx5_binary_order`),",
+      "http://127.0.0.1:18404",
+      "http://127.0.0.1:18414"
+    ],
+    "endpoints": [
+      "/__rtx5_binary_order"
+    ],
+    "opcodes": [
+      "0x38",
+      "0x39",
+      "0x0001",
+      "0x0002",
+      "0x0004",
+      "0x0008",
+      "0x0010",
+      "0x0020",
+      "0x0040",
+      "0x0080",
+      "0x0400",
+      "0x13",
+      "0x18",
+      "0x19",
+      "0x20",
+      "0x21",
+      "0x22",
+      "0x23",
+      "0x7f",
+      "0xff",
+      "0xffff",
+      "0x7fffffff"
+    ]
+  },
+  "broker.ts": {
+    "urls": [
+      "https://backend.orrnn.com/api/v2/broker/config",
+      "https://127.0.0.1:18102/...)",
+      "http://127.0.0.1:18404/api/tcp-client/status",
+      "http://127.0.0.1:18404/api/tcp-client/switch-broker"
+    ],
+    "endpoints": [
+      "/broker/config",
+      "/broker/servers",
+      "/health",
+      "/api/tcp-client/status",
+      "/api/tcp-client/switch-broker"
+    ],
+    "opcodes": []
+  },
+  "brokerApi.ts": {
+    "urls": [],
+    "endpoints": [
+      "/auth/refresh"
+    ],
+    "opcodes": []
+  },
+  "brokerDirectoryReadCache.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "brokerRouting.ts": {
+    "urls": [
+      "https://<host>`)",
+      "https://<host>/api/v2`)",
+      "https://<host>/ws/feed/status`)",
+      "https://services.myprop.trade).",
+      "https://${raw}`;",
+      "http://127.0.0.1:18404/api/v2",
+      "https://webterminal.orrnn.com/api/v2`)"
+    ],
+    "endpoints": [
+      "/ws",
+      "/ws/v2",
+      "/ws/feed"
+    ],
+    "opcodes": []
+  },
+  "brokerSignInAvailability.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "bugReports.ts": {
+    "urls": [],
+    "endpoints": [
+      "/bug-reports/options",
+      "/bug-reports"
+    ],
+    "opcodes": [
+      "0x7f",
+      "0x7ff",
+      "0xffff"
+    ]
+  },
+  "calculators.ts": {
+    "urls": [],
+    "endpoints": [
+      "/calculate/margin",
+      "/calculate/profit"
+    ],
+    "opcodes": []
+  },
+  "deals.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "depth.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": [
+      "0x24"
+    ]
+  },
+  "economicCalendar.ts": {
+    "urls": [
+      "https://nfs.faireconomy.media/ff_calendar_thisweek.json`)",
+      "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+    ],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "email.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "equityHistory.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "guestAuthentication.ts": {
+    "urls": [],
+    "endpoints": [
+      "/api/v1/public/demo-groups",
+      "/api/v1/public/demo-account",
+      "/auth/login"
+    ],
+    "opcodes": []
+  },
+  "health.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "instrumentMeta.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "instruments.ts": {
+    "urls": [],
+    "endpoints": [
+      "/instruments"
+    ],
+    "opcodes": []
+  },
+  "investorSession.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "journal.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "mail.ts": {
+    "urls": [],
+    "endpoints": [
+      "/mail",
+      "/mail/reply"
+    ],
+    "opcodes": []
+  },
+  "marketStatus.ts": {
+    "urls": [],
+    "endpoints": [
+      "/market/status"
+    ],
+    "opcodes": []
+  },
+  "news.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "orrnnDemoPublicMarket.ts": {
+    "urls": [],
+    "endpoints": [
+      "/instruments",
+      "/quotes",
+      "/candles/",
+      "/market/status"
+    ],
+    "opcodes": []
+  },
+  "publicDemo.ts": {
+    "urls": [
+      "https://demomanager.orrnn.com/api/v1`)."
+    ],
+    "endpoints": [
+      "/public/demo-status",
+      "/public/demo-groups",
+      "/public/demo-account"
+    ],
+    "opcodes": []
+  },
+  "sltpCapabilityGuard.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "specification.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "subscriptions.ts": {
+    "urls": [],
+    "endpoints": [
+      "/subscriptions/active"
+    ],
+    "opcodes": []
+  },
+  "superAdminBrokerLogos.ts": {
+    "urls": [
+      "https://127.0.0.1:18102/api/v1/brokers/<id>/logo`)",
+      "https://superadmin.orrnn.com/api/v1/brokers/<id>/logo`).",
+      "http://127.0.0.1:18404/brand/terminal-icon.png`",
+      "http://127.0.0.1:18404/assets/logo.png`).",
+      "https://superadmin.orrnn.com`",
+      "https://superadmin.orrnn.com/api/v2`).",
+      "https://127.0.0.1:18102/api/v1/brokers/orrnn/logo`)",
+      "https://superadmin.orrnn.com/api/v1/brokers/orrnn/logo`."
+    ],
+    "endpoints": [],
+    "opcodes": [
+      "0xff",
+      "0x89",
+      "0x50",
+      "0x4e",
+      "0x47",
+      "0x0d",
+      "0x0a",
+      "0x1a",
+      "0xd8",
+      "0x49",
+      "0x46",
+      "0x38",
+      "0x37",
+      "0x39",
+      "0x61",
+      "0x52",
+      "0x57",
+      "0x45",
+      "0x42",
+      "0x00",
+      "0x01",
+      "0x4d"
+    ]
+  },
+  "tradeIdempotency.ts": {
+    "urls": [],
+    "endpoints": [
+      "/orders",
+      "/orders/pending"
+    ],
+    "opcodes": [
+      "0x100000000",
+      "0x1000",
+      "0x38"
+    ]
+  },
+  "tradingErrors.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "transactions.ts": {
+    "urls": [],
+    "endpoints": [],
+    "opcodes": []
+  },
+  "watchlist.ts": {
+    "urls": [],
+    "endpoints": [
+      "/watchlist"
+    ],
+    "opcodes": []
+  }
+}

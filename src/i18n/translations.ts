@@ -181,7 +181,7 @@ export function getCachedTranslationDictionaryCount(): number {
 }
 
 registerMemoryPressureListener((reason) => {
-  if (reason === 'memoryWarning' || reason === 'background') {
+  if (reason === 'memoryWarning' || reason === 'background' || reason === 'manual') {
     evictUnusedTranslationDictionaries(activeNonEnglishLanguage);
   }
 });

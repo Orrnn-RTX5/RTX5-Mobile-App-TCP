@@ -7,6 +7,7 @@
 // =============================================================================
 
 import { router, useLocalSearchParams } from 'expo-router';
+import { Platform } from 'react-native';
 
 import { QuoteInfoLaunchShell } from '../../src/features/quotes/QuoteInfoLaunchShell';
 import {
@@ -38,6 +39,10 @@ export default function PropertiesRoute() {
           symbol={resolvedSymbol}
           backLatencyLabel="quoteInfo.route.properties.back"
           onBack={() => {
+            if (Platform.OS === 'ios' || Platform.OS === 'android') {
+              safeRouterBack(router, '/(tabs)/quotes');
+              return;
+            }
             const coverRevision = beginQuoteInfoBackCover('properties', resolvedSymbol);
             scheduleBackNavigationAfterVisualFrame(() => {
               safeRouterBack(router, '/(tabs)/quotes');

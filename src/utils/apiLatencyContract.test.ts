@@ -112,7 +112,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(apiClientSource, /label: `apiClient\.\$\{method\}`/);
   assert.match(apiClientSource, /label: 'apiClient\.refresh'/);
   assert.match(apiLatencySource, /export const API_FETCH_TIMEOUT_MS = Math\.max/);
-  assert.match(apiLatencySource, /Number\(process\.env\.EXPO_PUBLIC_API_FETCH_TIMEOUT_MS\) \|\| 7000/);
+  assert.match(apiLatencySource, /Number\(process\.env\.EXPO_PUBLIC_API_FETCH_TIMEOUT_MS\) \|\| 15_000/);
   assert.match(apiLatencySource, /const controller = new AbortController\(\)/);
   assert.match(apiLatencySource, /signal: controller\.signal/);
   assert.match(apiLatencySource, /Promise\.race\(\[fetchPromise, timedRequest\.timeoutPromise\]\)/);
@@ -124,7 +124,7 @@ test('trade and registration paths record backend response latency', () => {
   assert.match(publicDemoSource, /label: 'publicDemo\.status'/);
   assert.match(publicDemoSource, /label: 'publicDemo\.groups'/);
   assert.match(publicDemoSource, /label: 'publicDemo\.createAccount'/);
-  assert.match(brokerApiSource, /const response = await timedFetch|let response = await timedFetch/);
+  assert.match(brokerApiSource, /(?:const |let )?response = await timedFetch/);
   assert.match(brokerApiSource, /label: `apiClient\.\$\{method\}`/);
   assert.match(candlesSource, /const pathSymbol = encodeURIComponent\(requestedSymbol\)/);
   assert.match(candlesSource, /apiJsonClient<unknown>\(`\/\$\{route\.pathPrefix\}\/\$\{pathSymbol\}\?\$\{params\.toString\(\)\}`/);
@@ -137,7 +137,7 @@ test('trade and registration paths record backend response latency', () => {
   // the backend responds; a tighter budget false-fired "broker unavailable"
   // on healthy brokers. Retry once on timeout only — genuine failures stay
   // fail-closed so a down broker never stalls login.
-  assert.match(brokerSource, /const BROKER_HEALTH_TIMEOUT_MS = 3000/);
+  assert.match(brokerSource, /const BROKER_HEALTH_TIMEOUT_MS = 8000/);
   assert.match(
     brokerSource,
     /const isHealthProbeTimeout = \(error: unknown\): boolean =>[\s\S]*error\.name === 'AbortError'/,
@@ -178,8 +178,8 @@ test('expired broker sessions fail fast and do not keep stale secure tokens aliv
   const brokerApiSource = readSource('src/api/brokerApi.ts');
   const brokerRealtimeSource = readSource('src/api/ws/BrokerRealtimeService.ts');
 
-  // Contract v3: refresh timeout raised from 2.5 s to 8 s.
-  assert.match(brokerApiSource, /export const AUTH_REFRESH_TIMEOUT_MS = 8000/);
+  // Refresh timeout raised to 18 s for 2G/3G cellular headroom without single-use refresh token desync.
+  assert.match(brokerApiSource, /export const AUTH_REFRESH_TIMEOUT_MS = 18000/);
   assert.match(brokerApiSource, /createUnauthenticatedResponse/);
   assert.match(brokerApiSource, /return createUnauthenticatedResponse\(AUTH_SESSION_EXPIRED_MESSAGE\)/);
   assert.match(brokerApiSource, /const capture = captureActiveBrokerSession\(\)/);

@@ -43,7 +43,7 @@ import { AppMenuIcon } from '../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import * as Application from 'expo-application';
 import Constants from 'expo-constants';
-import { usePathname, useRouter } from 'expo-router';
+import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -69,10 +69,10 @@ import { useUserPreferences } from '../../state/userPreferences';
 import { useUIState } from '../../state/uiState';
 import { AppLogo } from '../../ui/components/AppLogo';
 import { FastPressable } from '../../ui/components/FastPressable';
+import { IosSettingsStackBackButton } from '../../ui/components/IosSettingsStackBackButton';
 import { Screen } from '../../ui/components/Screen';
 import { useRetainedRouteContentReady } from '../../ui/components/DeferredRouteMount';
 import { openSidebarDrawerImmediately, scheduleAfterSidebarOpenVisual } from '../../ui/components/sidebarDrawerController';
-import { showSidebarDestination } from '../../ui/components/sidebarDestinationHostController';
 import { GDark } from '../../ui/theme/glass';
 import { safeRouterBack } from '../../utils/navigation';
 import { runImmediateAction } from '../../utils/actionLatency';
@@ -81,10 +81,6 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { BugReportScreen } from './BugReportScreen';
 import { LegalDocumentScreen } from './LegalDocumentScreen';
 import { primeBugReportContext } from './bugReportRuntime';
-import {
-  hideAboutDetailDestination,
-  showAboutDetailDestination,
-} from './aboutDetailDestinationController';
 import {
   ABOUT_LINK_CHEVRON,
   ABOUT_STAR,
@@ -155,6 +151,8 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
   // Navigation, theme, localization, safe-area padding, and version metadata read from app config.
   const router = useRouter();
   const pathname = usePathname();
+  const routeParams = useLocalSearchParams<{ from?: string }>();
+  const showIosSettingsBack = (Platform.OS === 'ios' || Platform.OS === 'android') && routeParams.from === 'settings';
   const isDark = useIsDarkTheme();
   const { t } = useTranslation();
   const styles = useMemo(() => makeAboutStyles(isDark), [isDark]);
@@ -198,19 +196,15 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
     }
   }, [androidPackageName, t]);
 
-  // Privacy Policy shows the policy page that is built into the app, in the
-  // same tap, like the other About rows. Nothing leaves the app: no browser
-  // has to start and no web page has to download. The web copy of the policy
-  // is still one tap away, from a link at the end of that page.
+  // Privacy Policy pushes the built-in in-app legal route directly onto the native Stack.
   const handleOpenPrivacyPolicy = useCallback(() => {
-    // In-app legal screen via retained host — no stack push on the tap path.
-    showAboutDetailDestination('privacy-policy');
-  }, []);
+    router.push({ pathname: '/settings/legal', params: { document: 'privacy' } });
+  }, [router]);
 
   /**
-   * Sidebar-class open: reveal a pre-mounted destination in this press turn.
-   * User Guide is already a root sidebar host layer; the other rows use
-   * AboutDetailDestinationHost. Rate opens the store URL immediately.
+   * Always pushes About sub-pages directly onto the native Stack (`/settings/legal`,
+   * `/settings/account-deletion`, `/settings/contact-developer`, `/settings/user-guide`),
+   * bypassing the legacy JS overlay hosts completely.
    */
   const handleAboutAction = useCallback((action: AboutAction) => {
     runImmediateAction(`about.${action.id}.open`, () => {
@@ -219,22 +213,17 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
           void handleRateExperience();
           return;
         case 'user-guide':
-          hideAboutDetailDestination();
-
-          // Swap to the retained User Guide layer (same as the drawer item).
-          if (!showSidebarDestination('user-guide', 'programmatic')) {
-            router.push('/settings/user-guide');
-          }
+          router.push({ pathname: '/settings/user-guide', params: { from: 'about' } });
           return;
         case 'privacy-policy':
           handleOpenPrivacyPolicy();
           return;
         case 'account-deletion':
-          showAboutDetailDestination('account-deletion');
+          router.push('/settings/account-deletion');
           return;
         case 'contact-developer':
           primeBugReportContext(pathname);
-          showAboutDetailDestination('contact-developer');
+          router.push('/settings/contact-developer');
           return;
       }
     });
@@ -242,19 +231,27 @@ export const AboutScreenInner = memo(function AboutScreenInner({ isScreenFocused
 
   return (
     <Screen noBottomInset style={styles.screen}>
-      {/* Top bar with hamburger menu icon and "About" title */}
+      {/* Top bar with iOS Back (when pushed from Settings) or hamburger menu icon and "About" title */}
       <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 6 }]}>
-        <FastPressable
-          onPress={handleOpenMenu}
-          activateOnTouchStart={Platform.OS !== 'ios'}
-          latencyLabel="about.menu"
-          hitSlop={12}
-          style={styles.menuButton}
-          accessibilityRole="button"
-          accessibilityLabel="Open menu"
-        >
-          <AppMenuIcon color={menuIconColor} />
-        </FastPressable>
+        {showIosSettingsBack ? (
+          <IosSettingsStackBackButton
+            color={menuIconColor}
+            latencyLabel="about.back"
+            style={styles.menuButton}
+          />
+        ) : (
+          <FastPressable
+            onPress={handleOpenMenu}
+            activateOnTouchStart={Platform.OS !== 'ios'}
+            latencyLabel="about.menu"
+            hitSlop={12}
+            style={styles.menuButton}
+            accessibilityRole="button"
+            accessibilityLabel="Open menu"
+          >
+            <AppMenuIcon color={menuIconColor} />
+          </FastPressable>
+        )}
         <Text style={styles.headerTitle} numberOfLines={1}>{t('About')}</Text>
       </View>
 
@@ -576,7 +573,6 @@ function AboutActionRow({
     <FastPressable
       onPress={onPress}
       activateOnPressIn={Platform.OS !== 'ios'}
-      activateOnTouchStart={Platform.OS !== 'ios'}
       unstable_pressDelay={0}
       latencyLabel={`about.${action.id}`}
       style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}

@@ -43,6 +43,8 @@
  * exists, and it never stops the socket. The quote feed has no auth, so there
  * is no auth-failure latch here.
  */
+import { isLowBandwidthNetwork } from '../utils/networkQuality';
+
 // High-level health status of the active broker quote feed.
 export type FeedHealthStatus =
   | 'disabled_unconfigured'
@@ -92,6 +94,10 @@ export type FeedHealthThresholds = Readonly<{
 /** Contract v3 watchdog: prices are stale after 8 s without a frame. */
 // Default duration (8,000 ms = 8 seconds) before a quiet websocket feed is marked stale.
 export const FEED_LOCAL_TICK_STALE_AFTER_MS = 8_000;
+
+// Extended grace window (16,000 ms) active only at runtime when 2G/3G or high-RTT
+// low-bandwidth conditions are detected so brief cellular retransmits don't lock trading.
+export const FEED_LOCAL_TICK_STALE_AFTER_LOW_BANDWIDTH_MS = 16_000;
 
 // Market schedule phase tracked in feed-health state.
 export type FeedMarketSchedule = 'unknown' | 'open' | 'scheduled_closed';
@@ -213,13 +219,12 @@ const normalizeIdentity = (identity: FeedHealthIdentity): FeedHealthIdentity => 
 
 // Returns `true` when `identity` has non-empty `brokerId` and `accountLogin` plus a positive safe integer `sessionEpoch`.
 export const isValidFeedHealthIdentity = (identity: FeedHealthIdentity): boolean => {
-  const normalized = normalizeIdentity(identity);
-
+  const epoch = Number(identity.sessionEpoch);
   return Boolean(
-    normalized.brokerId &&
-    normalized.accountLogin &&
-    Number.isSafeInteger(normalized.sessionEpoch) &&
-    normalized.sessionEpoch > 0,
+    Number.isSafeInteger(epoch) &&
+    epoch > 0 &&
+    cleanIdentityPart(identity.brokerId) &&
+    cleanIdentityPart(identity.accountLogin),
   );
 };
 
@@ -230,12 +235,16 @@ export const sameFeedHealthIdentity = (
   right: FeedHealthIdentity | null | undefined,
 ): boolean => {
   if (!left || !right) return false;
-  const normalizedLeft = normalizeIdentity(left);
-  const normalizedRight = normalizeIdentity(right);
-
-  return normalizedLeft.brokerId === normalizedRight.brokerId &&
-    normalizedLeft.accountLogin === normalizedRight.accountLogin &&
-    normalizedLeft.sessionEpoch === normalizedRight.sessionEpoch;
+  if (left === right) return true;
+  if (Number(left.sessionEpoch) !== Number(right.sessionEpoch)) return false;
+  if (
+    left.accountLogin !== right.accountLogin &&
+    cleanIdentityPart(left.accountLogin) !== cleanIdentityPart(right.accountLogin)
+  ) {
+    return false;
+  }
+  if (left.brokerId === right.brokerId) return true;
+  return cleanIdentityPart(left.brokerId).toLowerCase() === cleanIdentityPart(right.brokerId).toLowerCase();
 };
 
 // Validates and freezes custom `FeedHealthThresholds`, returning `null` if missing or non-positive.
@@ -263,18 +272,30 @@ const finiteTimestamp = (value: unknown): number | null => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 };
 
-/** Local tick window: an explicit policy if one was ever supplied, else 8 s. */
-// Returns the active local-tick staleness window in milliseconds (`thresholds.localTickStaleAfterMs` or `8_000`).
-export const resolveLocalTickStaleAfterMs = (state: Pick<FeedHealthState, 'thresholds'>): number =>
-  state.thresholds?.localTickStaleAfterMs ?? FEED_LOCAL_TICK_STALE_AFTER_MS;
+/** Local tick window: an explicit policy if supplied, else 8 s (16 s on low bandwidth). */
+// Returns the active local-tick staleness window in milliseconds (`thresholds.localTickStaleAfterMs`,
+// or `16_000` when low-bandwidth cellular/high-RTT is observed, else `8_000`).
+export const resolveLocalTickStaleAfterMs = (state: Pick<FeedHealthState, 'thresholds'>): number => {
+  if (state.thresholds?.localTickStaleAfterMs !== undefined) {
+    return state.thresholds.localTickStaleAfterMs;
+  }
+  return isLowBandwidthNetwork()
+    ? Math.max(FEED_LOCAL_TICK_STALE_AFTER_MS, FEED_LOCAL_TICK_STALE_AFTER_LOW_BANDWIDTH_MS)
+    : FEED_LOCAL_TICK_STALE_AFTER_MS;
+};
 
 // Clones and freezes `state` with updated `status`, `reasonCategory`, and any optional `changes`.
 const withStatus = (
   state: FeedHealthState,
   status: FeedHealthStatus,
   reasonCategory: FeedHealthReasonCategory,
-  changes: Partial<FeedHealthState> = {},
-): FeedHealthState => Object.freeze({ ...state, ...changes, status, reasonCategory });
+  changes?: Partial<FeedHealthState>,
+): FeedHealthState => {
+  if (!changes && state.status === status && state.reasonCategory === reasonCategory) {
+    return state;
+  }
+  return Object.freeze(changes ? { ...state, ...changes, status, reasonCategory } : { ...state, status, reasonCategory });
+};
 
 // Returns `true` if `state` has an acceptable websocket tick on an uninterrupted socket within the freshness window.
 const hasFreshAcceptableTick = (state: FeedHealthState, now: number): boolean => Boolean(

@@ -581,6 +581,7 @@ const flushPendingBinaryOrderFrames = (state: PersistentBinaryOrderSocketState) 
       entry.sent = true;
       ws.send(frame);
     } catch {
+      entry.sent = false;
       state.pendingByReqId.delete(entry.reqId);
       entry.finish(null);
     }
@@ -838,6 +839,38 @@ export const encodeWsBinaryOrderFrame = (
   return wsFrame;
 };
 
+const isTimeoutLikeError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { name?: unknown; isTimeout?: unknown; message?: unknown };
+  if (record.isTimeout === true || record.name === 'TimeoutError') return true;
+  return typeof record.message === 'string' && /timed out|timeout/i.test(record.message);
+};
+
+const createAmbiguousTimeoutBinaryResponse = (
+  input: BinaryOrderFastRequestInput,
+  status = 504,
+  errorCode = 'REQUEST_TIMEOUT',
+  message = 'Order request timed out after dispatch. Checking server state before retrying.',
+): BinaryOrderFastResponseDecoded => ({
+  version: 1,
+  action: input.action,
+  status,
+  execMicros: 0,
+  orderTicket: 0,
+  positionTicket: Number(input.ticket) || 0,
+  dealTicket: 0,
+  fillPrice: 0,
+  volume: toFloat64(input.volume),
+  profit: 0,
+  commission: 0,
+  sl: toFloat64(input.sl),
+  tp: toFloat64(input.tp),
+  symbol: (input.symbol ?? '').trim().toUpperCase(),
+  clientOrderId: (input.clientOrderId ?? '').trim(),
+  errorCode,
+  message,
+});
+
 // Sends a 0x38 binary payload over the persistent multiplexed WebSocket fast-lane endpoint and awaits the 0x39 reply
 const sendViaWebSocketOnce = (
   wsUrl: string,
@@ -847,17 +880,22 @@ const sendViaWebSocketOnce = (
   forceFullToken: boolean,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<{ resp: BinaryOrderFastResponseDecoded | null; usedModeA: boolean }> => {
+): Promise<{
+  resp: BinaryOrderFastResponseDecoded | null;
+  usedModeA: boolean;
+  dispatched: boolean;
+  timedOut: boolean;
+}> => {
   assertLiveOrdersAllowed('binary-tcp:ws');
   return new Promise((resolve) => {
-    if (signal?.aborted) {
-      resolve({ resp: null, usedModeA: false });
+    if (signal?.aborted || timeoutMs <= 0) {
+      resolve({ resp: null, usedModeA: false, dispatched: false, timedOut: false });
       return;
     }
 
     const state = getOrOpenPersistentBinaryOrderSocket(wsUrl);
     if (!state) {
-      resolve({ resp: null, usedModeA: false });
+      resolve({ resp: null, usedModeA: false, dispatched: false, timedOut: false });
       return;
     }
 
@@ -867,23 +905,37 @@ const sendViaWebSocketOnce = (
     const isWsOpen = Boolean(state.ws && state.ws.readyState === 1);
 
     let settled = false;
+    let didTimeout = false;
+    let entry: PendingBinaryWsOrderRequest | null = null;
     const finish = (value: BinaryOrderFastResponseDecoded | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       state.pendingByReqId.delete(reqId);
-      resolve({ resp: value, usedModeA: useModeA });
+      resolve({
+        resp: value,
+        usedModeA: useModeA,
+        dispatched: Boolean(entry?.sent),
+        timedOut: didTimeout,
+      });
     };
 
     const onAbort = () => finish(null);
-    const timer = setTimeout(() => finish(null), timeoutMs);
+    const timer = setTimeout(() => {
+      didTimeout = true;
+      finish(null);
+    }, timeoutMs);
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) {
+      finish(null);
+      return;
+    }
 
     const hasExtras = buildBinaryOrderExtrasTrailer(input).byteLength > 0;
     const canSendZeroAllocModeA = isWsOpen && useModeA && !hasExtras;
 
-    const entry: PendingBinaryWsOrderRequest = {
+    entry = {
       reqId,
       clientOrderId: (input.clientOrderId ?? '').trim(),
       sentAuthToken: cleanToken,
@@ -905,6 +957,7 @@ const sendViaWebSocketOnce = (
           entry.sent = true;
           state.ws.send(fastWsTxPacket);
         } catch {
+          entry.sent = false;
           const brokenWs = state.ws;
           state.ws = null;
           state.syncedAuthToken = null;
@@ -960,10 +1013,20 @@ export function __resetBinaryOrderExtrasCompatForTests(): void {
  */
 export async function executeBinaryOrderFast(
   input: BinaryOrderFastRequestInput,
-  options?: { signal?: AbortSignal; timeoutMs?: number },
+  options?: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    allowAmbiguousFallback?: boolean;
+  },
 ): Promise<BinaryOrderFastResponseDecoded | null> {
   // NON-NEGOTIABLE: Throw immediately during Bar Replay (never return null, which would trigger HTTP fallback).
   assertLiveOrdersAllowed('binary-tcp:executeBinaryOrderFast');
+
+  if (options?.signal?.aborted) {
+    return null;
+  }
+
+  const allowAmbiguousFallback = options?.allowAmbiguousFallback ?? true;
 
   // Require an active broker session with an access token
   let capture = captureActiveBrokerSession();
@@ -983,6 +1046,9 @@ export async function executeBinaryOrderFast(
       try {
         const { brokerApi } = await import('./brokerApi');
         await brokerApi.getValidAccessToken(false);
+        if (options?.signal?.aborted) {
+          return null;
+        }
         capture = captureActiveBrokerSession();
         if (!capture?.credentials.accessToken) {
           return null;
@@ -992,6 +1058,10 @@ export async function executeBinaryOrderFast(
         return null;
       }
     }
+  }
+
+  if (options?.signal?.aborted) {
+    return null;
   }
 
   // Only use the binary fast-lane when `apiBase` points at the local clientcore bridge
@@ -1022,8 +1092,15 @@ export async function executeBinaryOrderFast(
   }
 
   const { cleanToken, tokenBytes } = getCachedTokenUtf8(capture.credentials.accessToken);
-  // Align default WS fast-lane timeout with the gateway + bridge 30s order execution window.
-  const timeoutMs = options?.timeoutMs ?? 30_000;
+  // Align default WS fast-lane timeout with the gateway + bridge 30s order execution window
+  // and share ONE overall deadline across all transport fallbacks so worst-case latency never stacks.
+  const effectiveTimeoutMs = options?.timeoutMs ?? 30_000;
+  const startedAtMs = Date.now();
+  const deadlineAt = startedAtMs + effectiveTimeoutMs;
+
+  if (options?.signal?.aborted) {
+    return null;
+  }
 
   // Attempt the persistent multiplexed WebSocket fast-lane first (Mode A 132B after JWT cache sync).
   const wsUrl = `${wsOrigin}/__rtx5_binary_order_ws`;
@@ -1033,25 +1110,36 @@ export async function executeBinaryOrderFast(
     cleanToken,
     tokenBytes,
     false,
-    timeoutMs,
+    Math.max(1, deadlineAt - Date.now()),
     options?.signal,
   );
+
+  if (options?.signal?.aborted) {
+    return null;
+  }
 
   if (
     wsAttempt.usedModeA &&
     wsAttempt.resp &&
     wsAttempt.resp.status === 401
   ) {
-    // If clientcore cleared its cached token (e.g. reconnect/restart), retry once with full Mode B frame.
-    wsAttempt = await sendViaWebSocketOnce(
-      wsUrl,
-      input,
-      cleanToken,
-      tokenBytes,
-      true,
-      timeoutMs,
-      options?.signal,
-    );
+    const retryRemainingMs = deadlineAt - Date.now();
+    if (retryRemainingMs > 0) {
+      // If clientcore cleared its cached token (e.g. reconnect/restart), retry once with full Mode B frame.
+      wsAttempt = await sendViaWebSocketOnce(
+        wsUrl,
+        input,
+        cleanToken,
+        tokenBytes,
+        true,
+        retryRemainingMs,
+        options?.signal,
+      );
+    }
+  }
+
+  if (options?.signal?.aborted) {
+    return null;
   }
 
   const wsResp = wsAttempt.resp;
@@ -1068,6 +1156,25 @@ export async function executeBinaryOrderFast(
     return wsResp;
   }
 
+  // For non-idempotent callers (e.g., pending order creation), NEVER fall through to secondary
+  // transports after a frame was dispatched upstream and timed out or returned 502/504.
+  if (!allowAmbiguousFallback) {
+    if (wsResp && (wsResp.status === 502 || wsResp.status === 504)) {
+      return wsResp;
+    }
+    if (wsAttempt.dispatched) {
+      return createAmbiguousTimeoutBinaryResponse(input, 504, 'REQUEST_TIMEOUT');
+    }
+  }
+
+  // Share the overall deadline across HTTP fallbacks, with a minimum 10s grace (capped at
+  // `effectiveTimeoutMs`) if the primary WS failed fast locally before dispatching anything.
+  const minFallbackGraceMs = Math.min(effectiveTimeoutMs, 10_000);
+  const fallbackDeadlineAt =
+    !wsAttempt.dispatched && Date.now() - startedAtMs <= 5_000
+      ? Math.max(deadlineAt, Date.now() + minFallbackGraceMs)
+      : deadlineAt;
+
   // Fallback to HTTP POST /__rtx5_binary_order (preferring dedicated fast-order port 18414 when available)
   const reqBytes = encodeBinaryOrderFastReq(input, capture.credentials.accessToken);
   const fallbackOrigins = dedicatedFastHttpOrigin
@@ -1075,10 +1182,30 @@ export async function executeBinaryOrderFast(
     : [httpOrigin];
 
   for (const origin of fallbackOrigins) {
+    if (options?.signal?.aborted) {
+      return null;
+    }
+
+    const attemptTimeoutMs = fallbackDeadlineAt - Date.now();
+    if (attemptTimeoutMs <= 0) {
+      break;
+    }
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let localTimedOut = false;
     const onAbort = () => controller.abort();
     options?.signal?.addEventListener('abort', onAbort, { once: true });
+    if (options?.signal?.aborted) {
+      controller.abort();
+      options.signal.removeEventListener('abort', onAbort);
+      return null;
+    }
+
+    const timer = setTimeout(() => {
+      localTimedOut = true;
+      controller.abort();
+    }, attemptTimeoutMs);
+
     try {
       const res = await timedFetch(
         `${origin}/__rtx5_binary_order`,
@@ -1097,17 +1224,40 @@ export async function executeBinaryOrderFast(
           method: 'POST',
           endpoint: '/__rtx5_binary_order',
           source: 'trade',
-          timeoutMs,
+          timeoutMs: attemptTimeoutMs,
         },
       );
 
-      if (res.status === 404 || res.status === 502 || res.status === 504) {
+      if (res.status === 404) {
+        continue;
+      }
+
+      if (res.status === 502 || res.status === 504) {
+        if (!allowAmbiguousFallback) {
+          const maybeBuf = await res.arrayBuffer().catch(() => null);
+          const maybeDecoded = maybeBuf ? decodeBinaryOrderFastResp(maybeBuf) : null;
+          if (maybeDecoded && maybeDecoded.status >= 400) {
+            return maybeDecoded;
+          }
+          return createAmbiguousTimeoutBinaryResponse(
+            input,
+            res.status,
+            res.status === 504 ? 'REQUEST_TIMEOUT' : 'BAD_GATEWAY',
+          );
+        }
         continue;
       }
 
       const buf = await res.arrayBuffer();
       const decoded = decodeBinaryOrderFastResp(buf);
-      if (!decoded || decoded.status === 0 || decoded.status === 502 || decoded.status === 504) {
+      if (!decoded || decoded.status === 0) {
+        continue;
+      }
+
+      if (decoded.status === 502 || decoded.status === 504) {
+        if (!allowAmbiguousFallback) {
+          return decoded;
+        }
         continue;
       }
 
@@ -1120,7 +1270,13 @@ export async function executeBinaryOrderFast(
       }
 
       return decoded;
-    } catch {
+    } catch (error) {
+      if (options?.signal?.aborted) {
+        return null;
+      }
+      if (!allowAmbiguousFallback && (localTimedOut || isTimeoutLikeError(error))) {
+        return createAmbiguousTimeoutBinaryResponse(input, 504, 'REQUEST_TIMEOUT');
+      }
       // try next fallback origin
     } finally {
       clearTimeout(timer);
@@ -1134,6 +1290,7 @@ export async function executeBinaryOrderFast(
 export type BinaryOrderHttpResponseOptions = {
   signal?: AbortSignal;
   timeoutMs?: number;
+  allowAmbiguousFallback?: boolean;
   expectedModifyEcho?: {
     price_sl?: number | null;
     price_tp?: number | null;

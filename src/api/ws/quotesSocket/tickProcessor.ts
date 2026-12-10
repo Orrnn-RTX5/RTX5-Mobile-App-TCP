@@ -155,6 +155,10 @@ export interface TickProcessorBridge {
   // may be printed, so a busy feed does not flood the log.
   logCandleFeed(event: string, details?: Record<string, unknown>, limit?: number): void;
 
+  // Optional fast-path check so hot tick handlers skip allocating diagnostic
+  // detail objects when candle-feed diagnostics are disabled.
+  shouldLogCandleDiagnostics?(): boolean;
+
   // Optional gate: true when a clean price belongs to the current broker
   // session and is newer than the last accepted price of that symbol.
   acceptNormalizedTick?(
@@ -176,6 +180,14 @@ export interface TickProcessorBridge {
 // SECTION 3: SMALL HELPERS
 // Tiny tools used by the bigger steps below.
 // ----------------------------------------------------------------------------
+
+const EXPLICIT_CANDLE_CHANNEL_KEYS = ['channel', 'topic', 'stream'] as const;
+const EXPLICIT_CANDLE_TYPE_KEYS = ['type', 'event', 'name'] as const;
+
+const shouldLogCandleFeedDiagnostics = (bridge: TickProcessorBridge): boolean =>
+  typeof bridge.shouldLogCandleDiagnostics === 'function'
+    ? bridge.shouldLogCandleDiagnostics()
+    : (typeof process !== 'undefined' && process.env.EXPO_PUBLIC_DEBUG_CANDLE_FEED === 'true');
 
 // Gives the value back as a plain object when it is one. A list, null, text
 // or a number gives null. This lets the code below read fields safely.
@@ -329,7 +341,7 @@ const isExplicitCandlePayload = (payload: unknown): boolean => {
   }
 
   // The channel name, from the first of three possible field names.
-  const channel = pickString(record, ['channel', 'topic', 'stream']);
+  const channel = pickString(record, EXPLICIT_CANDLE_CHANNEL_KEYS);
 
   // Way 1: the channel name has the word candle or candles as one part,
   // between dots, colons or slashes (any letter case).
@@ -345,7 +357,7 @@ const isExplicitCandlePayload = (payload: unknown): boolean => {
   }
 
   // The type word, from the first of three possible field names.
-  const type = pickString(record, ['type', 'event', 'name']);
+  const type = pickString(record, EXPLICIT_CANDLE_TYPE_KEYS);
 
   // Way 3: the type word is one of the known candle words (whole word, any
   // letter case) AND the message has open, high, low and close prices.
@@ -396,24 +408,25 @@ const mergeCandleEnvelopeContext = (
   // Read the outer message as an object (or null).
   const payloadRecord = asRecord(payload);
 
-  // A new object. Later lines win over earlier lines with the same field.
-  return {
-    // First the outer time fields, each one only when the outer part has it.
-    ...(payloadRecord?.time === undefined ? {} : { time: payloadRecord.time }),
-    ...(payloadRecord?.timestamp === undefined ? {} : { timestamp: payloadRecord.timestamp }),
-    ...(payloadRecord?.t === undefined ? {} : { t: payloadRecord.t }),
-    ...(payloadRecord?.serverTime === undefined ? {} : { serverTime: payloadRecord.serverTime }),
-    ...(payloadRecord?.server_time === undefined ? {} : { server_time: payloadRecord.server_time }),
-
-    // Then all fields of the item. They replace the outer times if both exist.
-    ...itemRecord,
-
-    // Then the symbol found for this item, when known.
-    ...(symbol ? { symbol } : {}),
-
-    // Then the timeframe found for this item, when known.
-    ...(tf ? { timeframe: tf } : {}),
-  };
+  // Build one merged object using direct writes instead of 7 conditional spreads.
+  const merged: Record<string, unknown> = {};
+  if (payloadRecord?.time !== undefined) merged.time = payloadRecord.time;
+  if (payloadRecord?.timestamp === undefined) {
+    // Outer envelope has no timestamp to inherit.
+  } else {
+    merged.timestamp = payloadRecord.timestamp;
+  }
+  if (payloadRecord?.t !== undefined) merged.t = payloadRecord.t;
+  if (payloadRecord?.serverTime !== undefined) merged.serverTime = payloadRecord.serverTime;
+  if (payloadRecord?.server_time !== undefined) merged.server_time = payloadRecord.server_time;
+  for (const key in itemRecord) {
+    if (Object.prototype.hasOwnProperty.call(itemRecord, key)) {
+      merged[key] = itemRecord[key];
+    }
+  }
+  if (symbol) merged.symbol = symbol;
+  if (tf) merged.timeframe = tf;
+  return merged;
 };
 
 // The outer fields that are worth copying into each price inside a message.
@@ -492,13 +505,15 @@ const mergeQuoteEnvelopeContext = (
     return candidateRecord ?? candidate;
   }
 
-  // The outer fields we will copy in.
-  const context: Record<string, unknown> = {};
+  // The outer fields we will copy in (allocated lazily only when needed).
+  let context: Record<string, unknown> | null = null;
 
   // Look at each useful field name.
-  for (const key of QUOTE_ENVELOPE_CONTEXT_KEYS) {
+  for (let i = 0; i < QUOTE_ENVELOPE_CONTEXT_KEYS.length; i += 1) {
+    const key = QUOTE_ENVELOPE_CONTEXT_KEYS[i];
     // The outer part has it AND the item does not have it.
     if (envelope[key] !== undefined && candidateRecord[key] === undefined) {
+      if (!context) context = {};
       // Copy the outer value.
       context[key] = envelope[key];
     }
@@ -506,7 +521,7 @@ const mergeQuoteEnvelopeContext = (
 
   // Something was copied: build a new object, outer fields first and the
   // item's own fields after them. Nothing copied: use the item as it is.
-  return Object.keys(context).length > 0
+  return context !== null
     ? { ...context, ...candidateRecord }
     : candidateRecord;
 };
@@ -568,10 +583,12 @@ const routeBackendCandleUpdates = (bridge: TickProcessorBridge, payload: unknown
   // by lagging REST history). Other candle shapes stay behind the opt-in flag.
   if (!isFeedCandleFrame(payload) && !shouldRouteBackendCandlePayloads()) {
     // Write a debug line that says why this candle is ignored (at most 20 times).
-    bridge.logCandleFeed('feed_candle_update_ignored_unverified', {
-      // Server candles are switched off in the app settings.
-      reason: 'server_candle_source_disabled',
-    }, 20);
+    if (shouldLogCandleFeedDiagnostics(bridge)) {
+      bridge.logCandleFeed('feed_candle_update_ignored_unverified', {
+        // Server candles are switched off in the app settings.
+        reason: 'server_candle_source_disabled',
+      }, 20);
+    }
 
     // Ignore the candle.
     return false;
@@ -617,11 +634,13 @@ const routeBackendCandleUpdates = (bridge: TickProcessorBridge, payload: unknown
     liveCandleStream.ingestLiveCandle(routedItem, symbol ?? undefined, tf ?? undefined);
 
     // Write a debug line (at most 20 times).
-    bridge.logCandleFeed('feed_candle_update_routed', {
-      // Which symbol and timeframe.
-      symbol,
-      tf,
-    }, 20);
+    if (shouldLogCandleFeedDiagnostics(bridge)) {
+      bridge.logCandleFeed('feed_candle_update_routed', {
+        // Which symbol and timeframe.
+        symbol,
+        tf,
+      }, 20);
+    }
 
     // Remember that a candle was handed over.
     routed = true;
@@ -784,7 +803,7 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
 
   // The candle time is NOT the feed time (none, or too old): write a debug
   // line so this fallback can be seen while testing (at most 20 times).
-  if (normalizedUpdate.timestampSource !== 'feed' || feedTimeTooOld) {
+  if ((normalizedUpdate.timestampSource !== 'feed' || feedTimeTooOld) && shouldLogCandleFeedDiagnostics(bridge)) {
     bridge.logCandleFeed('tick_candle_time_receipt_fallback', {
       // Which symbol, and where its time came from.
       symbol: normalizedUpdate.symbol,
@@ -801,7 +820,7 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
       cryptoSymbol: isCryptoSymbol(normalizedUpdate.symbol),
 
       // The field names of the raw message.
-      rawKeys: normalizedUpdate.rawKeys,
+      rawKeys: raw && typeof raw === 'object' ? Object.keys(raw) : normalizedUpdate.rawKeys,
     }, 20);
   }
 
@@ -830,8 +849,6 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
     // The spread and the volume, as the server sent them.
     spread: normalizedUpdate.spread,
     volume: normalizedUpdate.volume,
-    ...(normalizedUpdate.tickVolume === undefined ? {} : { tickVolume: normalizedUpdate.tickVolume }),
-    ...(normalizedUpdate.realVolume === undefined ? {} : { realVolume: normalizedUpdate.realVolume }),
 
     // Facts about the symbol: digits to show, point size, smallest price step.
     digits: normalizedUpdate.digits,
@@ -866,6 +883,17 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
     receivedAt,
     timestamp: liveListenerTimestamp,
   };
+  if (normalizedUpdate.bidHigh !== undefined) tickEvent.bidHigh = normalizedUpdate.bidHigh;
+  if (normalizedUpdate.bidLow !== undefined) tickEvent.bidLow = normalizedUpdate.bidLow;
+  if (normalizedUpdate.askHigh !== undefined) tickEvent.askHigh = normalizedUpdate.askHigh;
+  if (normalizedUpdate.askLow !== undefined) tickEvent.askLow = normalizedUpdate.askLow;
+  if (normalizedUpdate.high24h !== undefined) tickEvent.high24h = normalizedUpdate.high24h;
+  if (normalizedUpdate.low24h !== undefined) tickEvent.low24h = normalizedUpdate.low24h;
+  if (normalizedUpdate.dailyChange !== undefined) tickEvent.dailyChange = normalizedUpdate.dailyChange;
+  if (normalizedUpdate.tickVolume !== undefined) tickEvent.tickVolume = normalizedUpdate.tickVolume;
+  if (normalizedUpdate.realVolume !== undefined) tickEvent.realVolume = normalizedUpdate.realVolume;
+  if (normalizedUpdate.bidVolume !== undefined) tickEvent.bidVolume = normalizedUpdate.bidVolume;
+  if (normalizedUpdate.askVolume !== undefined) tickEvent.askVolume = normalizedUpdate.askVolume;
 
   // Give the tick to every listener that wants all symbols.
   bridge.emitTick(tickEvent);
@@ -931,24 +959,26 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
   }
 
   // Write a debug line about the price that listeners received (at most 8 times).
-  bridge.logCandleFeed('tick_emitted_to_quote_listeners', {
-    // Which symbol, and its prices.
-    symbol: normalizedUpdate.symbol,
-    bid: normalizedUpdate.bid,
-    ask: normalizedUpdate.ask,
+  if (shouldLogCandleFeedDiagnostics(bridge)) {
+    bridge.logCandleFeed('tick_emitted_to_quote_listeners', {
+      // Which symbol, and its prices.
+      symbol: normalizedUpdate.symbol,
+      bid: normalizedUpdate.bid,
+      ask: normalizedUpdate.ask,
 
-    // The times: shown time, feed time, arrival time.
-    timestamp: liveListenerTimestamp,
-    feedTickAt: sourceTimestampMs,
-    receivedAt,
+      // The times: shown time, feed time, arrival time.
+      timestamp: liveListenerTimestamp,
+      feedTickAt: sourceTimestampMs,
+      receivedAt,
 
-    // The field names of the raw message.
-    rawKeys: normalizedUpdate.rawKeys,
+      // The field names of the raw message.
+      rawKeys: raw && typeof raw === 'object' ? Object.keys(raw) : normalizedUpdate.rawKeys,
 
-    // Whether the price is incomplete, and why.
-    degraded: normalizedUpdate.degraded,
-    degradationReason: normalizedUpdate.degradationReason,
-  }, 8);
+      // Whether the price is incomplete, and why.
+      degraded: normalizedUpdate.degraded,
+      degradationReason: normalizedUpdate.degradationReason,
+    }, 8);
+  }
 
   // STEP F: put a full record into the waiting list for the price store.
   // No screen reads prices from the store right now (only row listeners,
@@ -958,117 +988,149 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
     return false;
   }
 
-  // The record for the store. Later lines win over earlier lines with the
-  // same field. Many lines add a field ONLY when the price has a value for
-  // it. That matters: the flush copies every field into the stored entry, so
-  // a field that is present but empty would wipe out a good stored value.
+  // The record for the store: construct once and assign optional fields directly
+  // without 22 conditional object spreads or a second re-clone for bidHigh/bidLow.
   // Row-only subscribers receive their tick before any unused store payload is built.
   let data: any = {
-    // Start with every raw field the server sent (when the raw price is an
-    // object), so extra server fields reach the store too.
-    ...(raw && typeof raw === 'object' ? raw : {}),
-
-    // The symbol names and the two main prices, always set.
+    ...(raw && typeof raw === 'object' ? raw : null),
     symbol: normalizedUpdate.symbol,
     rawSymbol: normalizedUpdate.rawSymbol,
     bid: normalizedUpdate.bid,
     ask: normalizedUpdate.ask,
-
-    // Last price and the day's range, each only when the server sent it.
-    ...(normalizedUpdate.last === undefined ? {} : { last: normalizedUpdate.last }),
-    ...(normalizedUpdate.high === undefined ? {} : { high: normalizedUpdate.high }),
-    ...(normalizedUpdate.low === undefined ? {} : { low: normalizedUpdate.low }),
-    ...(normalizedUpdate.open === undefined ? {} : { open: normalizedUpdate.open }),
-    ...(normalizedUpdate.dailyOpen === undefined ? {} : { dailyOpen: normalizedUpdate.dailyOpen }),
-    ...(normalizedUpdate.previousClose === undefined ? {} : { previousClose: normalizedUpdate.previousClose }),
-
-    // The daily change in percent is ALWAYS set, even when it is missing.
-    // A missing value then clears the old percentage in the store, so an old
-    // change is never shown as if it were new.
     changePct: normalizedUpdate.changePct,
-
-    // The spread, only when the server sent it.
-    ...(normalizedUpdate.spread === undefined ? {} : { spread: normalizedUpdate.spread }),
-
-    // The volume is always set. The flush decides what to keep when it is
-    // missing (it keeps an older server volume).
     volume: normalizedUpdate.volume,
-    ...(normalizedUpdate.tickVolume === undefined ? {} : { tickVolume: normalizedUpdate.tickVolume }),
-    ...(normalizedUpdate.realVolume === undefined ? {} : { realVolume: normalizedUpdate.realVolume }),
-
-    // Mark that the volume came from the server, only when there is one.
-    ...(normalizedUpdate.volume === undefined ? {} : { volumeSource: 'backend' }),
-
-    // Facts about the symbol, each only when sent: digits, point, price step.
-    ...(normalizedUpdate.digits === undefined ? {} : { digits: normalizedUpdate.digits }),
-    ...(normalizedUpdate.point === undefined ? {} : { point: normalizedUpdate.point }),
-    ...(normalizedUpdate.tickSize === undefined ? {} : { tickSize: normalizedUpdate.tickSize }),
-
-    // Order and origin, each only when sent: sequence number, price id, data
-    // source, the service that vouches for the price, and the market state.
-    ...(normalizedUpdate.sequence === undefined ? {} : { sequence: normalizedUpdate.sequence }),
-    ...(normalizedUpdate.tickId === undefined ? {} : { tickId: normalizedUpdate.tickId }),
-    ...(normalizedUpdate.source === undefined ? {} : { source: normalizedUpdate.source }),
-    ...(normalizedUpdate.authority === undefined ? {} : { authority: normalizedUpdate.authority }),
-    ...(normalizedUpdate.marketState === undefined ? {} : { marketState: normalizedUpdate.marketState }),
-
-    // This price came over the live socket.
     transport: 'websocket',
-
-    // Health of the price, each only when sent: stale, tradable, age in ms
-    // and in seconds, incomplete, and why it is incomplete.
-    ...(normalizedUpdate.stale === undefined ? {} : { stale: normalizedUpdate.stale }),
-    ...(normalizedUpdate.tradable === undefined ? {} : { tradable: normalizedUpdate.tradable }),
-    ...(normalizedUpdate.ageMs === undefined ? {} : { ageMs: normalizedUpdate.ageMs }),
-    ...(normalizedUpdate.ageSec === undefined ? {} : { ageSec: normalizedUpdate.ageSec }),
-    ...(normalizedUpdate.degraded === undefined ? {} : { degraded: normalizedUpdate.degraded }),
-    ...(normalizedUpdate.degradationReason === undefined
-      ? {}
-      : { degradationReason: normalizedUpdate.degradationReason }),
-
-    // The feed's own time (or undefined), and when the phone received it.
     feedTickAt: sourceTimestampMs,
     lastReceivedAt: receivedAt,
-
-    // The price's time under three common names, only when there is a time.
-    ...(normalizedTimestamp === null
-      ? {}
-      : {
-          time: normalizedTimestamp,
-          timestamp: normalizedTimestamp,
-          t: normalizedTimestamp,
-        }),
   };
 
-  // Preserve intra-flush quote extremes. When several ticks arrive within
-  // the same event-loop turn, naively overwriting the pending entry would
-  // discard any spike high or dip low before quote consumers can render it.
-  // The record that already waits for this symbol (from an earlier price in
-  // the same batch), if any.
+  if (normalizedUpdate.last !== undefined) data.last = normalizedUpdate.last;
+  if (normalizedUpdate.high !== undefined) data.high = normalizedUpdate.high;
+  if (normalizedUpdate.low !== undefined) data.low = normalizedUpdate.low;
+  if (normalizedUpdate.askHigh !== undefined) data.askHigh = normalizedUpdate.askHigh;
+  if (normalizedUpdate.askLow !== undefined) data.askLow = normalizedUpdate.askLow;
+  if (normalizedUpdate.high24h !== undefined) data.high24h = normalizedUpdate.high24h;
+  if (normalizedUpdate.low24h !== undefined) data.low24h = normalizedUpdate.low24h;
+  if (normalizedUpdate.open !== undefined) data.open = normalizedUpdate.open;
+  if (normalizedUpdate.dailyOpen !== undefined) data.dailyOpen = normalizedUpdate.dailyOpen;
+  if (normalizedUpdate.previousClose !== undefined) data.previousClose = normalizedUpdate.previousClose;
+  if (normalizedUpdate.dailyChange !== undefined) data.dailyChange = normalizedUpdate.dailyChange;
+  if (normalizedUpdate.spread !== undefined) data.spread = normalizedUpdate.spread;
+  if (normalizedUpdate.tickVolume !== undefined) data.tickVolume = normalizedUpdate.tickVolume;
+  if (normalizedUpdate.realVolume !== undefined) data.realVolume = normalizedUpdate.realVolume;
+  if (normalizedUpdate.bidVolume !== undefined) data.bidVolume = normalizedUpdate.bidVolume;
+  if (normalizedUpdate.askVolume !== undefined) data.askVolume = normalizedUpdate.askVolume;
+  if (normalizedUpdate.volume !== undefined) data.volumeSource = 'backend';
+  if (normalizedUpdate.digits !== undefined) data.digits = normalizedUpdate.digits;
+  if (normalizedUpdate.point !== undefined) data.point = normalizedUpdate.point;
+  if (normalizedUpdate.tickSize !== undefined) data.tickSize = normalizedUpdate.tickSize;
+  if (normalizedUpdate.sequence !== undefined) data.sequence = normalizedUpdate.sequence;
+  if (normalizedUpdate.tickId !== undefined) data.tickId = normalizedUpdate.tickId;
+  if (normalizedUpdate.source !== undefined) data.source = normalizedUpdate.source;
+  if (normalizedUpdate.authority !== undefined) data.authority = normalizedUpdate.authority;
+  if (normalizedUpdate.marketState !== undefined) data.marketState = normalizedUpdate.marketState;
+  if (normalizedUpdate.stale !== undefined) data.stale = normalizedUpdate.stale;
+  if (normalizedUpdate.tradable !== undefined) data.tradable = normalizedUpdate.tradable;
+  if (normalizedUpdate.ageMs !== undefined) data.ageMs = normalizedUpdate.ageMs;
+  if (normalizedUpdate.ageSec !== undefined) data.ageSec = normalizedUpdate.ageSec;
+  if (normalizedUpdate.degraded !== undefined) data.degraded = normalizedUpdate.degraded;
+  if (normalizedUpdate.degradationReason !== undefined) {
+    data.degradationReason = normalizedUpdate.degradationReason;
+  }
+  if (normalizedTimestamp !== null) {
+    data.time = normalizedTimestamp;
+    data.timestamp = normalizedTimestamp;
+    data.t = normalizedTimestamp;
+  }
+
+  // Preserve intra-flush quote extremes and defined metadata fields from an
+  // earlier coalesced tick in the same flush window so sparse ticks never wipe
+  // session OHLC/volume/specs before `flushUpdates` commits.
   const existing = bridge.pendingUpdates.get(normalizedUpdate.symbol);
-
-  // A record already waits.
   if (existing) {
-    // Its highest bid so far (or its bid, when no high was kept yet).
-    const prevHigh = typeof existing.bidHigh === 'number' ? existing.bidHigh : existing.bid;
+    const prevFlushHigh =
+      typeof existing.flushBidHigh === 'number'
+        ? existing.flushBidHigh
+        : typeof existing.bidHigh === 'number'
+          ? existing.bidHigh
+          : existing.bid;
+    const prevFlushLow =
+      typeof existing.flushBidLow === 'number'
+        ? existing.flushBidLow
+        : typeof existing.bidLow === 'number'
+          ? existing.bidLow
+          : existing.bid;
+    data.flushBidHigh = Math.max(prevFlushHigh, data.bid);
+    data.flushBidLow = Math.min(prevFlushLow, data.bid);
 
-    // Its lowest bid so far (or its bid, when no low was kept yet).
-    const prevLow = typeof existing.bidLow === 'number' ? existing.bidLow : existing.bid;
+    if (normalizedUpdate.bidHigh !== undefined) {
+      data.bidHigh = normalizedUpdate.bidHigh;
+    } else if (typeof existing.bidHigh === 'number') {
+      data.bidHigh = Math.max(existing.bidHigh, data.bid);
+    } else {
+      data.bidHigh = data.flushBidHigh;
+    }
 
-    // The new record replaces the old one, but it keeps the batch extremes.
-    data = {
-      // All fields of the new record.
-      ...data,
+    if (normalizedUpdate.bidLow !== undefined) {
+      data.bidLow = normalizedUpdate.bidLow;
+    } else if (typeof existing.bidLow === 'number') {
+      data.bidLow = Math.min(existing.bidLow, data.bid);
+    } else {
+      data.bidLow = data.flushBidLow;
+    }
 
-      // The highest bid of the batch: the old high or the new bid.
-      bidHigh: Math.max(prevHigh, data.bid),
+    if (data.high === undefined && existing.high !== undefined) data.high = existing.high;
+    if (data.low === undefined && existing.low !== undefined) data.low = existing.low;
+    if (data.open === undefined && existing.open !== undefined) data.open = existing.open;
+    if (data.dailyOpen === undefined && existing.dailyOpen !== undefined) data.dailyOpen = existing.dailyOpen;
+    if (data.previousClose === undefined && existing.previousClose !== undefined) {
+      data.previousClose = existing.previousClose;
+    }
+    if (data.volume === undefined && existing.volume !== undefined) {
+      data.volume = existing.volume;
+      if (existing.volumeSource !== undefined) data.volumeSource = existing.volumeSource;
+    }
+    if (data.tickVolume === undefined && existing.tickVolume !== undefined) data.tickVolume = existing.tickVolume;
+    if (data.realVolume === undefined && existing.realVolume !== undefined) data.realVolume = existing.realVolume;
+    if (data.digits === undefined && existing.digits !== undefined) data.digits = existing.digits;
+    if (data.point === undefined && existing.point !== undefined) data.point = existing.point;
+    if (data.tickSize === undefined && existing.tickSize !== undefined) data.tickSize = existing.tickSize;
+    if (data.askHigh === undefined && existing.askHigh !== undefined) data.askHigh = existing.askHigh;
+    if (data.askLow === undefined && existing.askLow !== undefined) data.askLow = existing.askLow;
+    if (data.high24h === undefined && existing.high24h !== undefined) data.high24h = existing.high24h;
+    if (data.low24h === undefined && existing.low24h !== undefined) data.low24h = existing.low24h;
+    if (data.dailyChange === undefined && existing.dailyChange !== undefined) {
+      data.dailyChange = existing.dailyChange;
+    }
+    if (data.bidVolume === undefined && existing.bidVolume !== undefined) data.bidVolume = existing.bidVolume;
+    if (data.askVolume === undefined && existing.askVolume !== undefined) data.askVolume = existing.askVolume;
 
-      // The lowest bid of the batch: the old low or the new bid.
-      bidLow: Math.min(prevLow, data.bid),
-    };
+    // Preserve prior `changePct` only across truly sparse ticks (no session
+    // anchors or explicit change fields). When a session-bearing tick omits
+    // `daily_change_pct`, keep `changePct: undefined` so stale % clears cleanly.
+    if (data.changePct === undefined && existing.changePct !== undefined) {
+      const hasSessionAnchorOrChangeKey =
+        normalizedUpdate.open !== undefined ||
+        normalizedUpdate.dailyOpen !== undefined ||
+        normalizedUpdate.previousClose !== undefined ||
+        Boolean(
+          raw &&
+          typeof raw === 'object' &&
+          ('changePct' in raw ||
+            'dailyChangePct' in raw ||
+            'daily_change_pct' in raw ||
+            'change_pct' in raw ||
+            'changePercent' in raw),
+        );
+      if (!hasSessionAnchorOrChangeKey) {
+        data.changePct = existing.changePct;
+      }
+    }
   } else {
-    // First price of this symbol in the batch: high and low are its bid.
-    data = { ...data, bidHigh: data.bid, bidLow: data.bid };
+    data.flushBidHigh = data.bid;
+    data.flushBidLow = data.bid;
+    data.bidHigh = normalizedUpdate.bidHigh ?? data.bid;
+    data.bidLow = normalizedUpdate.bidLow ?? data.bid;
   }
 
   // Put the record into the waiting list (it replaces an older one).
@@ -1166,10 +1228,27 @@ export const processIncomingPayload = (bridge: TickProcessorBridge, payload: any
     return hasUpdates;
   }
 
-  // Run the tick step for each possible price in the message.
+  // Run the tick step for each possible price in the message, skipping batched
+  // control/candle frames (e.g. inside `?batch=true` JSON arrays) so they are
+  // never fed into `processTick` as bogus dropped quotes.
   for (const candidate of getQuoteCandidateItems(parsedPayload)) {
+    const parsedCandidate = parseJsonStringPayload(candidate);
+    if (isFeedControlFrame(parsedCandidate) || isFeedCandleFrame(parsedCandidate)) {
+      continue;
+    }
+
+    const candidateRecord = asRecord(parsedCandidate);
+    if (candidateRecord && isFeedSnapshotFrame(candidateRecord)) {
+      for (const snapshotItem of getQuoteCandidateItems(candidateRecord)) {
+        if (processTick(bridge, snapshotItem)) {
+          hasUpdates = true;
+        }
+      }
+      continue;
+    }
+
     // This price was put into the waiting list.
-    if (processTick(bridge, candidate)) {
+    if (processTick(bridge, parsedCandidate)) {
       // Remember that something new waits.
       hasUpdates = true;
     }

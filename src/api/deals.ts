@@ -31,6 +31,11 @@
 
 // Import the authenticated session-isolated HTTP client wrapper
 import { apiClient } from './apiClient';
+import {
+  createLifecycleAbortError,
+  isTimedFetchBackgroundSuspended,
+  isTimedFetchOtaReloadQuiesced,
+} from '../utils/apiLatency';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Trading API — Deals
@@ -202,8 +207,8 @@ export type DealHistoryResult = {
 /** Contract 6.4: /account/deals returns at most 1000 rows per page. */
 export const ACCOUNT_DEALS_PAGE_SIZE = 1000;
 
-/** Safety cap for one full-history walk (50k deals). */
-export const ACCOUNT_DEALS_MAX_PAGES = 50;
+/** Safety cap for one full-history walk (10k deals). */
+export const ACCOUNT_DEALS_MAX_PAGES = 10;
 
 // Function signature for fetching a single page of account deals
 export type AccountDealsPageFetcher = (
@@ -213,11 +218,25 @@ export type AccountDealsPageFetcher = (
   to?: number,
 ) => Promise<Deal[]>;
 
-// Internal helper: computes a deterministic string signature for a page of deals to detect servers that ignore `offset`
-const dealPageSignature = (deals: Deal[]): string =>
-  deals
-    .map((deal) => [deal.ticket, deal.time, deal.entry, deal.volume].join(':'))
-    .join('|');
+// Internal helper: computes a compact deterministic FNV-1a signature for a page of deals to detect servers that ignore `offset`
+const dealPageSignature = (deals: Deal[]): string => {
+  let hash = 2166136261;
+  const mixText = (text: string): void => {
+    for (let i = 0; i < text.length; i += 1) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    hash ^= 31;
+    hash = Math.imul(hash, 16777619);
+  };
+  mixText(String(deals.length));
+  for (const deal of deals) {
+    mixText(`${deal.ticket}:${deal.time}:${deal.entry}:${deal.volume}`);
+  }
+  const firstTicket = deals.length > 0 ? deals[0].ticket : 0;
+  const lastTicket = deals.length > 0 ? deals[deals.length - 1].ticket : 0;
+  return `${deals.length}:${firstTicket}:${lastTicket}:${(hash >>> 0).toString(36)}`;
+};
 
 /**
  * Walks GET /account/deals with offset paging (limit=1000) until a short or
@@ -242,6 +261,15 @@ export const fetchAccountDealHistory = async (
 
   // Walk pages sequentially up to `maxPages`
   for (let page = 0; page < maxPages; page += 1) {
+    // Halt immediately before launching another 1,000-row (~375 KB) loopback page
+    // during iOS inactive/background suspension or OTA reload quiesce (`RTX5-MOBILE-3`).
+    if (isTimedFetchOtaReloadQuiesced()) {
+      throw createLifecycleAbortError('Request aborted: OTA update reload in progress.');
+    }
+    if (isTimedFetchBackgroundSuspended()) {
+      throw createLifecycleAbortError('Request aborted: app is suspended in background.');
+    }
+
     let rows: Deal[];
     let headerNextOffset: number | null = null;
     if (customFetchPage) {

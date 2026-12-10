@@ -21,6 +21,7 @@
 
 // Import `create` from Zustand to construct the reactive in-memory store.
 import { create } from 'zustand';
+import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 // Union type representing the allowed severity levels for a system journal entry.
 export type SystemJournalEntryType = 'info' | 'success' | 'warning' | 'error';
@@ -70,6 +71,9 @@ interface SystemJournalState {
 // Hard cap on the number of entries held in memory; entries beyond index 199 are truncated.
 const MAX_SYSTEM_JOURNAL_ENTRIES = 200;
 
+// Cap applied when OS memory pressure or background/manual trim fires.
+const PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES = 50;
+
 // Coalescing window in milliseconds (1,000 ms = 1 second) for suppressing consecutive identical messages.
 const DEDUPLICATION_WINDOW_MS = 1_000;
 
@@ -118,28 +122,27 @@ export const useSystemJournalStore = create<SystemJournalState>((set) => ({
         return state;
       }
 
-      // Construct the new `SystemJournalEntry` object.
+      // Construct the new `SystemJournalEntry` object without conditional spread overhead.
       const nextEntry: SystemJournalEntry = {
-        // Generate a unique ID combining `now` and a 6-character random base-36 suffix.
         id: `sys-${now}-${Math.random().toString(36).slice(2, 8)}`,
-
-        // Record the creation timestamp in epoch milliseconds.
         time: now,
-
-        // Record the severity level (`'info' | 'success' | 'warning' | 'error'`).
         type,
-
-        // Record the primary log message.
         message,
-
-        // Conditionally spread `details` only when defined so `details: undefined` is not stored as an own property.
-        ...(details !== undefined ? { details } : {}),
       };
+      if (details !== undefined) {
+        nextEntry.details = details;
+      }
 
-      // Return the updated state with `nextEntry` prepended and the array capped at 200 items.
+      // Build the bounded newest-first array in a single allocation (avoids spread + slice).
+      const keepCount = Math.min(state.entries.length, MAX_SYSTEM_JOURNAL_ENTRIES - 1);
+      const nextEntries = new Array<SystemJournalEntry>(keepCount + 1);
+      nextEntries[0] = nextEntry;
+      for (let i = 0; i < keepCount; i += 1) {
+        nextEntries[i + 1] = state.entries[i];
+      }
+
       return {
-        // Place `nextEntry` at index 0 (newest first) and slice to `MAX_SYSTEM_JOURNAL_ENTRIES`.
-        entries: [nextEntry, ...state.entries].slice(0, MAX_SYSTEM_JOURNAL_ENTRIES),
+        entries: nextEntries,
       };
     });
   },
@@ -147,3 +150,12 @@ export const useSystemJournalStore = create<SystemJournalState>((set) => ({
   // Action that resets `entries` to an empty list.
   clearEntries: () => set({ entries: [] }),
 }));
+
+registerMemoryPressureListener(() => {
+  useSystemJournalStore.setState((state) => {
+    if (state.entries.length <= PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES) {
+      return state;
+    }
+    return { entries: state.entries.slice(0, PRESSURE_MAX_SYSTEM_JOURNAL_ENTRIES) };
+  });
+});

@@ -4,8 +4,8 @@
 // The "Chart Preferences" screen. The user opens it from the chart toolbar (options icon or More
 // menu). It usually appears as a layer over the live chart (see ChartSettingsHost.tsx), but it can
 // also be opened as its own page. What the user sees, from top to bottom:
-// - Top bar with a back arrow and the title "Chart Preferences". A swipe to the left also goes
-//   back.
+// - Top bar with a back arrow and the title "Chart Preferences" (native OS back gestures are
+//   handled by the Stack / IosRetainedSlideLayer).
 // - CHART CONFIGURATION: links to Chart Schema & Colors, the Chart tab, Price source and Open
 //   order mode. These open deeper settings pages that are already built and hidden, so they appear
 //   at once (see chartConfigDestinationController.ts).
@@ -28,7 +28,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import {
-  PanResponder,
   ScrollView,
   StyleSheet,
   Text,
@@ -124,37 +123,11 @@ const CHART_TRADE_VISIBILITY_ITEMS = CHART_SHOW_ON_CHART_ITEMS.filter(
   (item) => item.key !== 'slTpLevels',
 );
 
-// Swipe-back settings:
-// - the finger must move 18 points to the left before the swipe is taken over,
-// - the screen closes after 72 points, or after a fast flick,
-// - the move must be clearly more sideways than up / down, so normal scrolling still works.
-const CHART_SETTINGS_LEFT_SWIPE_CLAIM_DISTANCE = 18;
-const CHART_SETTINGS_LEFT_SWIPE_NAVIGATE_DISTANCE = 72;
-const CHART_SETTINGS_LEFT_SWIPE_NAVIGATE_VELOCITY = 0.45;
-const CHART_SETTINGS_HORIZONTAL_SWIPE_RATIO = 1.35;
-
-// True when the finger moves left far enough, and much more sideways than up / down.
-const isChartSettingsLeftSwipeIntent = (dx: number, dy: number) => {
-  const horizontalDistance = Math.abs(dx);
-  const verticalDistance = Math.abs(dy);
-
-  return (
-    dx < 0 &&
-    horizontalDistance >= CHART_SETTINGS_LEFT_SWIPE_CLAIM_DISTANCE &&
-    horizontalDistance > verticalDistance * CHART_SETTINGS_HORIZONTAL_SWIPE_RATIO
-  );
-};
-
-// When the finger is lifted: go back if it was a left swipe that was long enough or fast enough.
-const shouldNavigateFromChartSettingsSwipe = (dx: number, dy: number, vx: number) => {
-  if (!isChartSettingsLeftSwipeIntent(dx, dy)) {
-    return false;
-  }
-
-  return (
-    Math.abs(dx) >= CHART_SETTINGS_LEFT_SWIPE_NAVIGATE_DISTANCE ||
-    vx <= -CHART_SETTINGS_LEFT_SWIPE_NAVIGATE_VELOCITY
-  );
+const IOS_CHART_CONFIG_ROUTES: Readonly<Record<ChartConfigDestination, string>> = {
+  'schema-colors': '/chart/schema-colors',
+  'price-source': '/chart/price-source',
+  'open-order-mode': '/chart/open-order-mode',
+  alerts: '/chart/alerts',
 };
 
 /**
@@ -210,6 +183,12 @@ export function ChartSettingsScreen({
       return;
     }
 
+    // On iOS and Android native stack, pop immediately so the OS built-in transition starts on Frame 0.
+    if (Platform.OS === 'ios' || Platform.OS === 'android') {
+      safeRouterBack(router, '/(tabs)/chart');
+      return;
+    }
+
     // Shown as its own page: go back one page after the next frame is drawn.
     scheduleBackNavigationAfterVisualFrame(() => {
       safeRouterBack(router, '/(tabs)/chart');
@@ -219,14 +198,18 @@ export function ChartSettingsScreen({
   // Shows one of the deeper settings pages over this screen. The label names the action for the
   // tap speed measurement.
   /**
-   * Sidebar-style: reveal a pre-mounted configuration screen in this tap turn.
-   * No router.push is required for first paint.
+   * Sidebar-style: reveal a pre-mounted configuration screen in this tap turn on Android/hosted;
+   * on iOS native stack, push the real UINavigationController route for native push/pop & swipe-back.
    */
   const openConfigDestination = useCallback((destination: ChartConfigDestination, label: string) => {
     runImmediateAction(`chart.config.${label}.open`, () => {
+      if (!hosted && (Platform.OS === 'ios' || Platform.OS === 'android')) {
+        router.push(IOS_CHART_CONFIG_ROUTES[destination] as any);
+        return;
+      }
       showChartConfigDestination(destination);
     });
-  }, []);
+  }, [hosted]);
 
   // Row handler: open the Chart Schema & Colors page.
   const handleOpenSchemaColors = useCallback(() => {
@@ -331,43 +314,10 @@ export function ChartSettingsScreen({
     [handleReturnToChart, queueChartCommand],
   );
 
-  // Swipe-left-to-go-back handling. PanResponder is React Native's touch gesture tool.
-  const chartReturnSwipePanResponder = useMemo(
-    () =>
-      PanResponder.create({
-        // Do not take a plain touch, so taps on rows still work.
-        onStartShouldSetPanResponder: () => false,
-
-        // Take over the touch only when the finger moves clearly to the left. The "capture"
-        // version lets this win even when the touch started on a row or the scroll list.
-        onMoveShouldSetPanResponder: (_event, gestureState) =>
-          isChartSettingsLeftSwipeIntent(gestureState.dx, gestureState.dy),
-        onMoveShouldSetPanResponderCapture: (_event, gestureState) =>
-          isChartSettingsLeftSwipeIntent(gestureState.dx, gestureState.dy),
-
-        // Finger lifted: go back if the swipe was long or fast enough.
-        onPanResponderRelease: (_event, gestureState) => {
-          if (
-            shouldNavigateFromChartSettingsSwipe(
-              gestureState.dx,
-              gestureState.dy,
-              gestureState.vx,
-            )
-          ) {
-            handleReturnToChart();
-          }
-        },
-
-        // Give the touch back if another view asks for it.
-        onPanResponderTerminationRequest: () => true,
-      }),
-    [handleReturnToChart],
-  );
-
   return (
-    // The whole screen. The inner view listens for the swipe-back gesture.
+    // The whole screen. Native Stack edge swipe-back / Android predictive back & header Back button handle returning.
     <Screen style={styles.screen}>
-      <View style={styles.swipeHost} {...chartReturnSwipePanResponder.panHandlers}>
+      <View style={styles.swipeHost}>
         {/* Top bar, pushed below the phone's status bar. */}
         <View style={[styles.header, { paddingTop: Math.max(insets.top, 0) + 8 }]}>
           <View style={styles.headerRow}>
@@ -556,20 +506,6 @@ export function ChartSettingsScreen({
                 {index < CHART_TRADE_VISIBILITY_ITEMS.length - 1 && <View style={styles.separator} />}
               </React.Fragment>
             ))}
-          </View>
-
-          {/* ALERTS section with the Price Alerts link. */}
-          <View style={styles.sectionHeader}>
-            <Ionicons name="notifications-outline" size={13} color={isDark ? '#94A3B8' : '#64748B'} />
-            <Text style={styles.sectionTitle}>{t('ALERTS')}</Text>
-          </View>
-          <View style={styles.card}>
-            <NavRow
-              label="Price Alerts"
-              value=""
-              onPress={handleOpenPriceAlerts}
-              styles={styles}
-            />
           </View>
 
           {/* Small note at the bottom. */}

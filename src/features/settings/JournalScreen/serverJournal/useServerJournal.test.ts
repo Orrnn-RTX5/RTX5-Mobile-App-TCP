@@ -112,8 +112,10 @@ test('backgrounding aborts journal work; resume loads once and stale completion 
   assert.equal(f.requests.length, 1);
 
   f.lifecycle.setActive(true);
-  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests.length, 1, 'resume staggers server journal reload off Frame 0');
   assert.equal(f.intervals.size, 1);
+  f.runTimers();
+  assert.equal(f.requests.length, 2);
   f.requests[0].resolve({ logs: logs('late background response') });
   await flush();
   f.tick();
@@ -142,12 +144,15 @@ test('journal mounted in background waits for foreground and unregisters on unmo
   assert.equal(f.requests.length, 0);
   assert.equal(f.intervals.size, 0);
   f.lifecycle.setActive(true);
+  assert.equal(f.requests.length, 0, 'resume from background waits for stagger delay');
+  f.runTimers();
   assert.equal(f.requests.length, 1);
   f.dispose();
   assert.equal(f.requests[0].signal.aborted, true);
   assert.equal(f.intervals.size, 0);
   f.lifecycle.setActive(false);
   f.lifecycle.setActive(true);
+  f.runTimers();
   assert.equal(f.requests.length, 1);
 });
 

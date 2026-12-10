@@ -194,7 +194,7 @@ export function PendingOrderScreen() {
   const { quote, getCurrentAvailability } = useExecutableQuote(
     order?.symbol ?? '',
     focused && scopeCurrent,
-    Platform.OS === 'ios' ? 120 : 100,
+    33,
   );
   const displayBid = quote?.bid;
   const displayAsk = quote?.ask;
@@ -452,6 +452,20 @@ export function PendingOrderScreen() {
       sliderRafRef.current = null;
     }
   }, [stopVolumeHold]);
+
+  // Stop any active 45ms volume hold interval on OS suspend/background or screen blur
+  // so a swallowed press-out never leaves a JS interval spinning in the background.
+  useEffect(() => registerInteractionLifecycleHandler((phase) => {
+    if (phase === 'suspend') {
+      stopVolumeHold();
+    }
+  }), [stopVolumeHold]);
+
+  useEffect(() => {
+    if (!focused) {
+      stopVolumeHold();
+    }
+  }, [focused, stopVolumeHold]);
 
   // Adjusts the displayed lot volume up or down by one step, clamped safely between 0.01 and 100 lots.
   const stepVolumeBy = useCallback((direction: -1 | 1, stepAmount = 0.01) => {

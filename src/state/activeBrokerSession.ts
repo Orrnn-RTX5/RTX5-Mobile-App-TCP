@@ -235,6 +235,9 @@ let credentialGeneration = 0;
 // Unique nonce string rotated on every session activation and credential rotation.
 let credentialIdentity = '';
 
+// Cached frozen owner stamp invalidated on any session transition, activation, or credential rotation.
+let cachedOwnerStamp: ActiveBrokerSessionOwnerStamp | null = null;
+
 /**
  * Epochs intentionally remain small process-local counters for ordering, but
  * disk-backed caches also need a process/activation-unique component. Without
@@ -314,6 +317,7 @@ export function beginActiveBrokerSessionTransition(): ActiveBrokerSessionTransit
   // Increment the process-wide epoch counter and clear the active capture.
   currentEpoch += 1;
   activeCapture = null;
+  cachedOwnerStamp = null;
 
   // Freeze the transition token bound to `currentEpoch`.
   const transition = Object.freeze({ sessionEpoch: currentEpoch });
@@ -416,6 +420,7 @@ export function activateBrokerSession(
   // Advance the credential generation and rotate the credential identity nonce.
   credentialGeneration += 1;
   credentialIdentity = createCacheNamespaceNonce();
+  cachedOwnerStamp = null;
 
   // Record activation telemetry with anonymized host fingerprints.
   recordMarketDataEvent('session_epoch_changed', {
@@ -510,7 +515,11 @@ export function captureActiveBrokerSessionOwnerStamp(): ActiveBrokerSessionOwner
     return null;
   }
 
-  return Object.freeze({
+  if (cachedOwnerStamp) {
+    return cachedOwnerStamp;
+  }
+
+  cachedOwnerStamp = Object.freeze({
     brokerId: activeCapture.session.brokerId,
     accountLogin: activeCapture.session.accountLogin,
     apiBase: activeCapture.session.apiBase,
@@ -519,6 +528,8 @@ export function captureActiveBrokerSessionOwnerStamp(): ActiveBrokerSessionOwner
     credentialGeneration,
     credentialIdentity,
   });
+
+  return cachedOwnerStamp;
 }
 
 // Returns `true` only if `owner` matches the active session AND the exact current credential generation/nonce.
@@ -600,6 +611,7 @@ export function updateActiveBrokerSessionCredentials(
   // Bump `credentialGeneration` and rotate `credentialIdentity` so token-bound sockets/callbacks know tokens rotated.
   credentialGeneration += 1;
   credentialIdentity = createCacheNamespaceNonce();
+  cachedOwnerStamp = null;
 
   // Record telemetry for the committed token refresh.
   recordMarketDataEvent('refresh_outcome', {
@@ -637,5 +649,6 @@ export function __resetActiveBrokerSessionForTests(): void {
   currentEpoch = 0;
   credentialGeneration = 0;
   credentialIdentity = '';
+  cachedOwnerStamp = null;
   listeners.clear();
 }

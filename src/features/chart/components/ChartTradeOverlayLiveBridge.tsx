@@ -17,14 +17,17 @@ import { Platform } from 'react-native';
 import type { QuoteItem } from '../../../domain/tradingModels';
 import { hasLiveQuoteFeedData, useLiveSymbolQuote } from '../../../query/websocket';
 import { usePositionsState } from '../../../state/positionsState';
-import { interactionLifecycle } from '../../../utils/interactionLifecycle';
+import {
+  interactionLifecycle,
+  registerInteractionLifecycleHandler,
+} from '../../../utils/interactionLifecycle';
 import { isIosScrollPaused, subscribeIosScrollPause } from '../../../utils/iosScrollPauseState';
 import { normalizeChartOverlaySymbol } from '../chartOverlays/symbolUtils';
 
-// Smooth live P/L push cadence: caps WebView injectJavaScript frequency (~8Hz) so high-rate
+// Smooth live P/L push cadence: caps WebView injectJavaScript frequency (~15Hz) so high-rate
 // quote bursts never flood iOS WKWebView's bridge during active chart scrolling/momentum while
 // remaining crisp and real-time at rest.
-const CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS = Platform.OS === 'ios' ? 120 : 80;
+const CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS = 66;
 
 /**
  * The price data passed to the chart screen. Any field may be missing.
@@ -54,7 +57,7 @@ export const ChartTradeOverlayLiveBridge = React.memo(
   }: ChartTradeOverlayLiveBridgeProps) {
     // Subscribe to the live price of the symbol. This component renders null (zero views)
     // and coalesces/throttles all WebView bridge pushes to CHART_TRADE_OVERLAY_QUOTE_THROTTLE_MS
-    // (120ms on iOS) while deferring pushes during iOS scroll pauses.
+    // (66ms) while deferring pushes during iOS scroll pauses.
     const liveQuote = useLiveSymbolQuote(symbol, active, 0);
 
     // Build a short signature from every open position on this symbol (matching broker suffixes
@@ -131,6 +134,38 @@ export const ChartTradeOverlayLiveBridge = React.memo(
       });
     }, []);
 
+    // When the app interaction lifecycle resumes (e.g. after iOS Control Center / Face ID
+    // or Android notification shade), flush any buffered quote that was deferred while
+    // suspended so open-position P/L badges never remain stranded on stale ticks.
+    useEffect(() => {
+      return registerInteractionLifecycleHandler((phase) => {
+        if (phase !== 'resume' || !activeRef.current || !pendingQuoteRef.current) return;
+        if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+        if (pendingTimerRef.current !== null) {
+          clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
+        if (pendingRafRef.current !== null) {
+          return;
+        }
+        const flushAfterResume = () => {
+          pendingRafRef.current = null;
+          if (!activeRef.current || !interactionLifecycle.isActive()) return;
+          if (Platform.OS === 'ios' && isIosScrollPaused()) return;
+          const queued = pendingQuoteRef.current;
+          pendingQuoteRef.current = null;
+          if (!queued) return;
+          lastDeliveredAtRef.current = Date.now();
+          onQuoteRef.current(queued);
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          pendingRafRef.current = requestAnimationFrame(flushAfterResume);
+        } else {
+          flushAfterResume();
+        }
+      });
+    }, []);
+
     useEffect(() => {
       return () => {
         pendingQuoteRef.current = null;
@@ -150,11 +185,6 @@ export const ChartTradeOverlayLiveBridge = React.memo(
     useLayoutEffect(() => {
       const signatureChanged = lastBackendPnlSignatureRef.current !== backendPnlSignature;
       lastBackendPnlSignatureRef.current = backendPnlSignature;
-
-      // Skip bridge pushes while the app lifecycle is suspended (backgrounded/blurred).
-      if (!interactionLifecycle.isActive()) {
-        return;
-      }
 
       // A price is usable only when it is a real number above zero. Bid is the sell price, ask is
       // the buy price.
@@ -178,7 +208,7 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         (!hasUsableBid && !hasUsableAsk)
       ) {
         if (active && backendPnlSignature) {
-          if (Platform.OS === 'ios' && isIosScrollPaused()) {
+          if (!interactionLifecycle.isActive() || (Platform.OS === 'ios' && isIosScrollPaused())) {
             pendingQuoteRef.current = liveQuote ?? {};
             return;
           }
@@ -194,9 +224,10 @@ export const ChartTradeOverlayLiveBridge = React.memo(
         return;
       }
 
-      // Defer bridge pushes on iOS while a native scroll/momentum interaction is paused;
-      // the subscribeIosScrollPause listener above flushes the latest quote on settle.
-      if (Platform.OS === 'ios' && isIosScrollPaused()) {
+      // Defer bridge pushes while the interaction lifecycle is transiently suspended
+      // (backgrounded/blurred) or while an iOS scroll/momentum pause is active; the
+      // resume / scroll-settle listeners above flush the latest quote immediately.
+      if (!interactionLifecycle.isActive() || (Platform.OS === 'ios' && isIosScrollPaused())) {
         pendingQuoteRef.current = liveQuote;
         return;
       }

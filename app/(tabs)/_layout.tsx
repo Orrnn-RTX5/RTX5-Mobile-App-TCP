@@ -17,9 +17,8 @@
 //    of the static word "Trade".
 // 3. Retained Overlay & Portal Hosts:
 //    Pre-mounts shared popups and sheets (Global ActionSheet, Quotes symbol
-//    action sheet, Chart symbol picker, Chart quick-trade sheet/receipts, and
-//    Order Ticket launch host) alongside the tabs so they open on the very
-//    first frame without lag.
+//    action sheet, Chart symbol picker, and Chart quick-trade sheet/receipts)
+//    alongside the tabs so they open on the very first frame without lag.
 // 4. Automatic Overlay Cleanup on Navigation:
 //    Watches the active URL `pathname` and automatically closes any lingering
 //    retained sheets or overlays whenever the user switches tabs or routes.
@@ -121,18 +120,13 @@ import {
   tradePositionActionHostController,
 } from '../../src/features/trade/tradePositionActionHostController';
 
-// Import the retained host that renders the New Order / Order Ticket screen instantly when launched.
-import { OrderTicketLaunchHost } from '../../src/features/trade/OrderTicketLaunchHost';
-
 // Import the live floating P/L label component and its context provider for the "Trade" tab button.
 import { TradeTabFloatingPnl, TradeTabFloatingPnlProvider } from '../../src/features/trade/TradeTabFloatingPnl';
 
-// Import the dedicated action sheet host and Android blur target ref.
-import { BlurTargetView } from 'expo-blur';
+// Import the dedicated action sheet host (Android renders a lightweight translucent frosted surface with zero render-effect FBO cost).
 import {
   QuotesSymbolActionSheetHost,
   hideQuotesSymbolActionSheet,
-  quotesSymbolActionSheetBlurTargetRef,
 } from '../../src/features/quotes/QuotesSymbolActionSheet';
 import { hideQuotesAddSymbolHost } from '../../src/features/quotes/quotesAddSymbolHostController';
 
@@ -162,6 +156,7 @@ import { interactionLifecycle } from '../../src/utils/interactionLifecycle';
 
 // Import startup gate helpers so background network prefetching waits until initial startup rendering is complete.
 import { isStartupBackgroundWorkAllowed, subscribeStartupBackgroundWork } from '../../src/utils/startupWorkGate';
+import { shouldConserveDeviceMemory } from '../../src/utils/devicePerformanceTier';
 
 // Import the portal provider and hosts for the Chart screen's inline trade sheet and trade execution feedback dialogs.
 import {
@@ -967,7 +962,8 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
 
     const normalizedSymbol = chartSymbol.trim().toUpperCase();
     const normalizedTimeframe = chartTimeframe.trim().toUpperCase();
-    const needsModuleWarm = !warmedModuleRef.current;
+    const allowModuleWarm = Platform.OS !== 'android' && !shouldConserveDeviceMemory();
+    const needsModuleWarm = allowModuleWarm && !warmedModuleRef.current;
     const authPrefetchKey =
       isLoggedIn && activeSessionNamespace && normalizedSymbol && normalizedTimeframe
         ? `${activeSessionNamespace}:${normalizedSymbol}:${normalizedTimeframe}`
@@ -981,7 +977,7 @@ const ChartStartupModuleAndHistoryWarmup = memo(function ChartStartupModuleAndHi
 
     return scheduleIdleWork(
       () => {
-        if (!warmedModuleRef.current) {
+        if (Platform.OS !== 'android' && !warmedModuleRef.current && !shouldConserveDeviceMemory()) {
           warmedModuleRef.current = true;
           preloadChartScreenModule();
         }
@@ -1261,13 +1257,14 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     [T.bg, isDark, shouldHideMenu, tabBarHeight],
   );
 
-  // Pre-warm action routes once in the background after the tab navigator mounts.
-  useEffect(() => warmActionRoutes(), []);
+  // Pre-warm action routes once in the background after the tab navigator mounts
+  // (skipped on Android so unvisited route bundles are not eagerly allocated in Hermes RAM).
+  useEffect(() => (Platform.OS === 'android' ? undefined : warmActionRoutes()), []);
 
-  // On iOS 26+ devices whose installed binary includes Apple's native UITabBarController
-  // Fabric views (`RNSTabsHostIOS` / `RNSTabsScreenIOS`) and native Liquid Glass, render
-  // Apple's real built-in iOS 26 Liquid Glass `NativeTabs` bar directly. Android, Web,
-  // iOS < 26, and older iOS binaries continue using `FastTabs` untouched.
+  // On ALL iOS 16.4–26+ devices whose installed binary includes Apple's native UITabBarController
+  // Fabric views (`RNSTabsHostIOS` / `RNSTabsScreenIOS`), render Apple's real built-in `NativeTabs`
+  // bar directly (native Liquid Glass on iOS 26+, crisp native UIKit UITabBar on iOS 16.4–18).
+  // Android, Web, and older App Store iOS binaries continue using `FastTabs` untouched.
   const iosNativeTabsRuntime = useMemo(
     () => loadIosNativeLiquidGlassTabsRuntime(Platform.OS),
     [],
@@ -1284,23 +1281,24 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
     [t],
   );
 
-  // Give Chart's Sell/Lot/Buy dock a clean 4pt hairline clearance above Apple's native iOS 26
-  // floating Liquid Glass tab bar pill (cleared to 0 in fullscreen).
+  // Give Chart's Sell/Lot/Buy dock a clean 4pt hairline clearance above Apple's floating iOS 26
+  // Liquid Glass pill (or exact `tabBarHeight` above the docked iOS 16–18 native UITabBar).
   const nativeChartSceneStyle = useMemo(
     () =>
       Platform.OS === 'ios' && !shouldHideMenu
         ? {
-            paddingBottom: tabBarHeight + 4,
+            paddingBottom: tabBarHeight + (iosNativeTabsRuntime?.isLiquidGlass ? 4 : 0),
             backgroundColor: isDark ? T.bg : '#ffffff',
           }
         : undefined,
-    [T.bg, isDark, shouldHideMenu, tabBarHeight],
+    [T.bg, iosNativeTabsRuntime?.isLiquidGlass, isDark, shouldHideMenu, tabBarHeight],
   );
 
   if (Platform.OS === 'ios' && iosNativeTabsRuntime) {
     return (
       <IosNativeLiquidGlassTabs
         NativeTabs={iosNativeTabsRuntime.NativeTabs}
+        isLiquidGlass={iosNativeTabsRuntime.isLiquidGlass}
         isDark={isDark}
         containerBg={isDark ? T.bg : '#ffffff'}
         activeColor={bottomTabActiveColor}
@@ -1312,6 +1310,10 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
       />
     );
   }
+
+  // Mount non-initial tabs lazily on Android to cut cold-start Hermes & native view RAM;
+  // keep iOS eager (`lazy: false`) so first tab switches stay instantaneous.
+  const shouldLazyMountTab = Platform.OS === 'android';
 
   // Render the custom `FastTabs` (`Tabs`) navigator and its 5 tab screens.
   return (
@@ -1379,19 +1381,19 @@ const ThemedTabsChrome = memo(function ThemedTabsChrome({
           />
         ),
 
-        // Mount all tab screens eagerly (`lazy: false`) so the first tap to any tab never lags.
-        lazy: false,
+        // Mount tabs lazily on Android (loaded on first visit, then retained); keep iOS eager (`lazy: false`).
+        lazy: shouldLazyMountTab,
       })}
     >
-      {/* Tab 1: Quotes watchlist screen (`/quotes`). */}
-      <Tabs.Screen name='quotes' options={{ title: t('Quotes') }} />
+      {/* Tab 1: Quotes watchlist screen (`/quotes`), initial tab mounted immediately. */}
+      <Tabs.Screen name='quotes' options={{ title: t('Quotes'), lazy: false }} />
 
-      {/* Tab 2: Interactive Candlestick Chart screen (`/chart`), explicitly non-lazy. */}
+      {/* Tab 2: Interactive Candlestick Chart screen (`/chart`). */}
       <Tabs.Screen
         name='chart'
         options={{
           title: t('Chart'),
-          lazy: false,
+          lazy: shouldLazyMountTab,
           sceneStyle: chartSceneStyle,
         }}
       />
@@ -1428,18 +1430,10 @@ const TabsLayoutInner = memo(function TabsLayoutInner({
         {/* Headless helper that warms the Chart bundle and authenticated chart history right after Quotes paints. */}
         <ChartStartupModuleAndHistoryWarmup />
 
-        {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. Wrapped in BlurTargetView strictly on Android (its only consumer for the Quotes symbol sheet). */}
-        {Platform.OS === 'android' ? (
-          <BlurTargetView ref={quotesSymbolActionSheetBlurTargetRef} style={styles.root}>
-            <ThemeModeRenderPriorityContext.Provider value="immediate">
-              <ThemedTabsChrome isChartTab={isChartTab} />
-            </ThemeModeRenderPriorityContext.Provider>
-          </BlurTargetView>
-        ) : (
-          <ThemeModeRenderPriorityContext.Provider value="immediate">
-            <ThemedTabsChrome isChartTab={isChartTab} />
-          </ThemeModeRenderPriorityContext.Provider>
-        )}
+        {/* Give `ThemedTabsChrome` immediate theme render priority so the visible tab bar updates right away on theme toggle. */}
+        <ThemeModeRenderPriorityContext.Provider value="immediate">
+          <ThemedTabsChrome isChartTab={isChartTab} />
+        </ThemeModeRenderPriorityContext.Provider>
 
         {/* Defer mounting background retained overlay hosts until right after Frame 0 paints so initial Quotes launch stays instantaneous. */}
         <DeferredTabRetainedHosts />
@@ -1475,9 +1469,6 @@ const DeferredTabRetainedHosts = memo(function DeferredTabRetainedHosts() {
 
       {/* Trade receipts / result dialogs stack above the sheet entry. */}
       <ChartTradeFeedbackPortalHost />
-
-      {/* Pre-mounted host for instant opening of the New Order / Order Ticket screen. */}
-      <OrderTicketLaunchHost />
 
       {/* Pre-mounted host for global and scoped bottom ActionSheets. */}
       <GlobalActionSheetHost />

@@ -17,6 +17,7 @@
 // =============================================================================
 
 import { scheduleAfterVisualFrames } from '../../utils/afterVisualFrame';
+import { sidebarDestinationController } from '../../ui/components/sidebarDestinationHostController';
 
 /**
  * Controls the short handoff from the Accounts "+" button to the Brokers
@@ -156,6 +157,7 @@ export function createBrokersLaunchController(): BrokersLaunchController {
 type BrokersLaunchControllerGlobal = typeof globalThis & {
   __rtx5BrokersLaunchController?: BrokersLaunchController;
   __rtx5BrokersLaunchControllerVersion?: number;
+  __rtx5BrokersReturnToHostedAccounts?: boolean;
 };
 
 const controllerGlobal = globalThis as BrokersLaunchControllerGlobal;
@@ -173,7 +175,23 @@ export const brokersLaunchController =
 controllerGlobal.__rtx5BrokersLaunchController = brokersLaunchController;
 controllerGlobal.__rtx5BrokersLaunchControllerVersion = BROKERS_LAUNCH_CONTROLLER_VERSION;
 
+export function setBrokersReturnToHostedAccounts(value: boolean) {
+  controllerGlobal.__rtx5BrokersReturnToHostedAccounts = value;
+}
+
+export function shouldBrokersReturnToHostedAccounts(): boolean {
+  return controllerGlobal.__rtx5BrokersReturnToHostedAccounts === true;
+}
+
+export function consumeBrokersReturnToHostedAccounts(): boolean {
+  const shouldReturn = controllerGlobal.__rtx5BrokersReturnToHostedAccounts === true;
+  controllerGlobal.__rtx5BrokersReturnToHostedAccounts = false;
+  return shouldReturn;
+}
+
 export function showBrokersLaunch() {
+  controllerGlobal.__rtx5BrokersReturnToHostedAccounts =
+    sidebarDestinationController.getSnapshot().activeDestination === 'accounts';
   return brokersLaunchController.show();
 }
 

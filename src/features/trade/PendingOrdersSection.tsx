@@ -46,6 +46,8 @@ import { captureActiveBrokerSessionOwnerStamp, isActiveBrokerSessionOwnerStampCu
 import { PENDING_BULK_OPTIONS, selectPendingOrdersForBulk } from './pendingBulkCancel';
 import { cancelBulkPendingOrdersImmediately } from './pendingBulkFlow';
 import { useTranslation } from '../../i18n/useTranslation';
+import { openModifyPositionModal } from '../modify-position/modifyPositionModalController';
+import { pendingOrderToModifyTarget } from '../modify-position/utils/modifyPositionRuntimeDeps';
 
 // iOS-only SF Pro typography refinement for pending order rows (Android keeps its exact styles).
 const PENDING_IOS_TYPOGRAPHY = Platform.OS === 'ios';
@@ -133,12 +135,25 @@ function PendingOrderRowInner({ order, active, namespace }: { order: PendingOrde
   const hasTp = typeof order.tp === 'number' && Number.isFinite(order.tp) && order.tp > 0;
   const hasStopLimit = typeof order.priceLimit === 'number' && Number.isFinite(order.priceLimit) && order.priceLimit > 0;
 
+  // Card tap: opens the unified Modify Position modal for this pending order.
+  // Investor (read-only) sessions keep the read-only detail screen instead, since
+  // the modal would only let them look at an order they cannot change.
   const handlePress = useCallback(() => {
-    router.push({
-      pathname: '/trade/pending-order',
-      params: { ticket: String(order.ticket), accountScope: namespace },
+    if (investorReadOnly) {
+      router.push({
+        pathname: '/trade/pending-order',
+        params: { ticket: String(order.ticket), accountScope: namespace },
+      });
+      return;
+    }
+
+    openModifyPositionModal({
+      kind: 'pending-order',
+      initialMode: 'modify',
+      target: pendingOrderToModifyTarget(order),
+      sessionScope: namespace,
     });
-  }, [namespace, order.ticket]);
+  }, [investorReadOnly, namespace, order]);
 
   return (
     <FastPressable

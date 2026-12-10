@@ -49,10 +49,10 @@ export type HistoryPrefetchRecord = {
 export type CandleHistoryFetcher = typeof getCandleHistory;
 
 export const defaultCandleHistoryFetcher: CandleHistoryFetcher = getCandleHistory;
-export const HISTORY_REQUEST_TIMEOUT_MS = 15_000;
+export const HISTORY_REQUEST_TIMEOUT_MS = 32_000;
 export const HISTORY_REQUEST_TIMEOUT_ERROR_MESSAGE = 'Candle history request timed out.';
 
-export const HISTORY_PREFETCH_JOIN_TIMEOUT_MS = 5_000;
+export const HISTORY_PREFETCH_JOIN_TIMEOUT_MS = 12_000;
 
 /**
  * A picker warm-up is intentionally best-effort. Never let an unresolved
@@ -93,6 +93,72 @@ import {
   interactionLifecycle,
   registerInteractionLifecycleHandler,
 } from '../../../../utils/interactionLifecycle';
+import {
+  isOfflineNetwork,
+  subscribeNetworkQuality,
+} from '../../../../utils/networkQuality';
+
+const deferHistoryRetryUntilOnline = (
+  manager: HistoryFetchManagerBridge,
+  entry: StreamEntry,
+  limit: number,
+  requestId: number,
+  attemptNumber: number,
+): void => {
+  entry.historyRetryResumeUnsubscribe?.();
+  const unsubscribe = subscribeNetworkQuality((snapshot) => {
+    if (!snapshot.isOnline) {
+      return;
+    }
+    unsubscribe();
+    const resumedEntry = manager.entries.get(entry.key);
+    if (resumedEntry && resumedEntry.historyRetryResumeUnsubscribe === unsubscribe) {
+      resumedEntry.historyRetryResumeUnsubscribe = null;
+    }
+    if (
+      !resumedEntry ||
+      resumedEntry.requestId !== requestId ||
+      resumedEntry.historyCandles.length > 0
+    ) {
+      return;
+    }
+    if (!interactionLifecycle.isForeground()) {
+      const lifecycleUnsub = registerInteractionLifecycleHandler((phase) => {
+        if (phase !== 'resume' || !interactionLifecycle.isForeground()) {
+          return;
+        }
+        lifecycleUnsub();
+        const fgEntry = manager.entries.get(entry.key);
+        if (fgEntry && fgEntry.historyRetryResumeUnsubscribe === lifecycleUnsub) {
+          fgEntry.historyRetryResumeUnsubscribe = null;
+        }
+        if (
+          !fgEntry ||
+          fgEntry.requestId !== requestId ||
+          fgEntry.historyCandles.length > 0 ||
+          isOfflineNetwork()
+        ) {
+          return;
+        }
+        logDebug('history_retry', {
+          symbol: entry.symbol,
+          timeframe: entry.timeframe,
+          attempt: attemptNumber,
+        });
+        runLoadHistory(manager, fgEntry, limit, { isRetry: true });
+      });
+      resumedEntry.historyRetryResumeUnsubscribe = lifecycleUnsub;
+      return;
+    }
+    logDebug('history_retry', {
+      symbol: entry.symbol,
+      timeframe: entry.timeframe,
+      attempt: attemptNumber,
+    });
+    runLoadHistory(manager, resumedEntry, limit, { isRetry: true });
+  });
+  entry.historyRetryResumeUnsubscribe = unsubscribe;
+};
 
 /**
  * Self-heal for an initial history load that produced no candles (network
@@ -109,6 +175,16 @@ const scheduleInitialHistoryRetry = (
   requestId: number,
   isPaginationRequest: boolean,
 ): void => {
+  // While offline, pause retry timers and resume once connectivity returns.
+  if (!isPaginationRequest && entry.historyCandles.length === 0 && isOfflineNetwork()) {
+    if (entry.historyRetryTimer) {
+      clearTimeout(entry.historyRetryTimer);
+      entry.historyRetryTimer = null;
+    }
+    deferHistoryRetryUntilOnline(manager, entry, limit, requestId, entry.historyRetryAttempt + 1);
+    return;
+  }
+
   const retryPlan = computeHistoryRetryPlan(entry, isPaginationRequest);
   if (!retryPlan.shouldRetry) {
     return;
@@ -139,6 +215,12 @@ const scheduleInitialHistoryRetry = (
       return;
     }
 
+    // Skip firing HTTP retries while offline; resume once connectivity returns.
+    if (isOfflineNetwork()) {
+      deferHistoryRetryUntilOnline(manager, retryEntry, limit, requestId, attemptNumber);
+      return;
+    }
+
     // Never fire background HTTP history retries while suspended; defer until
     // the app returns to foreground and re-verify entry/request ownership.
     if (!interactionLifecycle.isForeground()) {
@@ -157,6 +239,10 @@ const scheduleInitialHistoryRetry = (
           resumedEntry.requestId !== requestId ||
           resumedEntry.historyCandles.length > 0
         ) {
+          return;
+        }
+        if (isOfflineNetwork()) {
+          deferHistoryRetryUntilOnline(manager, resumedEntry, limit, requestId, attemptNumber);
           return;
         }
         logDebug('history_retry', {

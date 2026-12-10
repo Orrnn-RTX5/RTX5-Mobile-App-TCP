@@ -1180,6 +1180,75 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
 
   if (!isOpen) return null;
 
+  const modalContent = (
+    <>
+      <View style={styles.modalHeader}>
+        <Text style={styles.modalHeaderTitle}>{t('Specification')}</Text>
+        <View style={styles.modalHeaderActions}>
+          <Pressable
+            accessibilityLabel="Symbol specification help"
+            onPress={() => {
+              void Linking.openURL(
+                'https://www.metatrader5.com/en/terminal/help/trading/market_watch#specification',
+              );
+            }}
+            style={styles.modalHeaderBtn}
+          >
+            <Ionicons name="help-circle-outline" size={18} color={T.textSub} />
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Close symbol specification"
+            onPress={onClose}
+            style={styles.modalHeaderBtn}
+          >
+            <Ionicons name="close" size={18} color={T.text} />
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.modalBodyOuter}>
+        <SymbolSpecificationSurface
+          symbol={symbol}
+          instrument={instrument}
+          fallbackInstrument={fallbackInstrument}
+          requestStatus={requestStatus}
+          scrollable
+        />
+      </View>
+
+      <View style={styles.modalFooter}>
+        <Pressable style={styles.closeFooterBtn} onPress={onClose}>
+          <Text style={styles.closeFooterBtnText}>{t('Close')}</Text>
+        </Pressable>
+      </View>
+    </>
+  );
+
+  const useIosPageSheet = () => Platform.OS === 'ios';
+  if (useIosPageSheet()) {
+    return (
+      <Modal
+        visible={isOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        allowSwipeDismissal
+        backdropColor={isDark ? '#121212' : T.bg}
+        onRequestClose={onClose}
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      >
+        <SafeAreaProvider>
+          <SafeAreaView
+            style={styles.iosPageSheetContainer}
+            edges={['bottom', 'left', 'right']}
+            testID="symbol-specification-dialog"
+          >
+            {modalContent}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
+    );
+  }
+
   return (
     <Modal
       visible={isOpen}
@@ -1192,45 +1261,7 @@ export const SymbolSpecificationModal: React.FC<SymbolSpecificationModalProps> =
       <SafeAreaProvider>
         <SafeAreaView style={styles.backdrop} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.dialogContainer} testID="symbol-specification-dialog">
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalHeaderTitle}>{t('Specification')}</Text>
-              <View style={styles.modalHeaderActions}>
-                <Pressable
-                  accessibilityLabel="Symbol specification help"
-                  onPress={() => {
-                    void Linking.openURL(
-                      'https://www.metatrader5.com/en/terminal/help/trading/market_watch#specification',
-                    );
-                  }}
-                  style={styles.modalHeaderBtn}
-                >
-                  <Ionicons name="help-circle-outline" size={18} color={T.textSub} />
-                </Pressable>
-                <Pressable
-                  accessibilityLabel="Close symbol specification"
-                  onPress={onClose}
-                  style={styles.modalHeaderBtn}
-                >
-                  <Ionicons name="close" size={18} color={T.text} />
-                </Pressable>
-              </View>
-            </View>
-
-            <View style={styles.modalBodyOuter}>
-              <SymbolSpecificationSurface
-                symbol={symbol}
-                instrument={instrument}
-                fallbackInstrument={fallbackInstrument}
-                requestStatus={requestStatus}
-                scrollable
-              />
-            </View>
-
-            <View style={styles.modalFooter}>
-              <Pressable style={styles.closeFooterBtn} onPress={onClose}>
-                <Text style={styles.closeFooterBtnText}>{t('Close')}</Text>
-              </Pressable>
-            </View>
+            {modalContent}
           </View>
         </SafeAreaView>
       </SafeAreaProvider>
@@ -1883,6 +1914,10 @@ function createSpecStyles(T: ThemeColors, isDark: boolean) {
     },
 
     // --- Standalone Modal Shell ---
+    iosPageSheetContainer: {
+      flex: 1,
+      backgroundColor: isDark ? '#121212' : T.bg,
+    },
     backdrop: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.65)',

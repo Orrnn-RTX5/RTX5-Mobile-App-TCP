@@ -21,9 +21,10 @@ import type { ComponentType } from 'react';
 
 // Import React memoization, lifecycle, ref, and external-store subscription hooks.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefCallback } from 'react';
+import { SidebarHostedDestinationContext } from './sidebarHostedDestinationContext';
 
-// Import React Native `BackHandler` (Android hardware back), `StyleSheet`, and `View`.
-import { BackHandler, StyleSheet, View } from 'react-native';
+// Import React Native `BackHandler` (Android hardware back), `Platform`, `StyleSheet`, and `View`.
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 
 // Import the 8 active-aware inner screen components hosted by this retained overlay.
 import { NewsScreenInner } from '../../features/news/NewsScreen';
@@ -101,21 +102,56 @@ export function createActiveAwareSidebarDestinationAdapter(
 }
 
 /**
- * The sidebar-only destinations stay mounted as lightweight, inactive-aware
- * header shells. Their native bodies are focus-gated and unmount after hide,
- * while readiness remains warm so the next focused reveal can build content
- * without route construction or a loading preview.
+ * Per-destination lazy adapter cache so Hermes + Metro `inlineRequires` never
+ * evaluates all 8 heavy screen modules at module load time when `SidebarDestinationHost`
+ * is idle (especially on Android & iOS where native Stack is used and
+ * `skipEagerInactiveMount` is true). Each destination's screen module is required
+ * and wrapped at most once on first actual access.
  */
-export const SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY: SidebarDestinationRegistry = Object.freeze({
-  news: createActiveAwareSidebarDestinationAdapter(NewsScreenInner),
-  journal: createActiveAwareSidebarDestinationAdapter(JournalScreenInner),
-  'economic-calendar': createActiveAwareSidebarDestinationAdapter(EconomicCalendarScreenInner),
-  'user-guide': createActiveAwareSidebarDestinationAdapter(UserGuideScreenInner),
-  help: createActiveAwareSidebarDestinationAdapter(HelpScreenInner),
-  about: createActiveAwareSidebarDestinationAdapter(AboutScreenInner),
-  accounts: createActiveAwareSidebarDestinationAdapter(AccountsScreenInner),
-  interface: createActiveAwareSidebarDestinationAdapter(InterfaceScreenInner),
+const cachedSidebarDestinationAdapters: Partial<
+  Record<SidebarHostDestination, SidebarDestinationAdapter>
+> = {};
+
+const SIDEBAR_DESTINATION_ADAPTER_LOADERS: Readonly<
+  Record<SidebarHostDestination, () => SidebarDestinationAdapter>
+> = Object.freeze({
+  news: () => ({ news: createActiveAwareSidebarDestinationAdapter(NewsScreenInner) }).news,
+  journal: () => ({ journal: createActiveAwareSidebarDestinationAdapter(JournalScreenInner) }).journal,
+  'economic-calendar': () =>
+    ({ 'economic-calendar': createActiveAwareSidebarDestinationAdapter(EconomicCalendarScreenInner) })['economic-calendar'],
+  'user-guide': () =>
+    ({ 'user-guide': createActiveAwareSidebarDestinationAdapter(UserGuideScreenInner) })['user-guide'],
+  help: () => ({ help: createActiveAwareSidebarDestinationAdapter(HelpScreenInner) }).help,
+  about: () => ({ about: createActiveAwareSidebarDestinationAdapter(AboutScreenInner) }).about,
+  accounts: () => ({ accounts: createActiveAwareSidebarDestinationAdapter(AccountsScreenInner) }).accounts,
+  interface: () => ({ interface: createActiveAwareSidebarDestinationAdapter(InterfaceScreenInner) }).interface,
 });
+
+function getOrCreateSidebarDestinationAdapter(
+  destination: SidebarHostDestination,
+): SidebarDestinationAdapter {
+  const cached = cachedSidebarDestinationAdapters[destination];
+  if (cached) {
+    return cached;
+  }
+  const adapter = SIDEBAR_DESTINATION_ADAPTER_LOADERS[destination]();
+  cachedSidebarDestinationAdapters[destination] = adapter;
+  return adapter;
+}
+
+const lazySidebarDestinationCompatibilityRegistry = {} as Record<
+  SidebarHostDestination,
+  SidebarDestinationAdapter
+>;
+for (const destination of SIDEBAR_HOST_DESTINATIONS) {
+  Object.defineProperty(lazySidebarDestinationCompatibilityRegistry, destination, {
+    enumerable: true,
+    get: () => getOrCreateSidebarDestinationAdapter(destination),
+  });
+}
+
+export const SIDEBAR_DESTINATION_COMPATIBILITY_REGISTRY: SidebarDestinationRegistry =
+  Object.freeze(lazySidebarDestinationCompatibilityRegistry);
 
 // Props accepted by the root `SidebarDestinationHost` component.
 export type SidebarDestinationHostProps = Readonly<{
@@ -197,18 +233,23 @@ const SidebarDestinationLayer = memo(function SidebarDestinationLayer({
       // Stable testID for e2e and unit testing.
       testID={`sidebar-destination-${destination}`}
     >
-      <IosRetainedSlideLayer active={visualActive} onSwipeBack={onIosSwipeBack}>
-        {/* Give visible/active destination layers immediate theme-switch priority, and hidden layers retained priority */}
-        <ThemeModeRenderPriorityContext.Provider
-          value={active || visualActive ? 'immediate' : 'retained'}
-        >
-          {/* Render the destination screen shell, passing `active` to gate heavy body queries/effects */}
-          <DestinationView active={active} />
-        </ThemeModeRenderPriorityContext.Provider>
+      <IosRetainedSlideLayer active={visualActive} disableEntrySlide onSwipeBack={onIosSwipeBack}>
+        <SidebarHostedDestinationContext.Provider value={true}>
+          {/* Give visible/active destination layers immediate theme-switch priority, and hidden layers retained priority */}
+          <ThemeModeRenderPriorityContext.Provider
+            value={active || visualActive ? 'immediate' : 'retained'}
+          >
+            {/* Render the destination screen shell, passing `active` to gate heavy body queries/effects */}
+            <DestinationView active={active} />
+          </ThemeModeRenderPriorityContext.Provider>
+        </SidebarHostedDestinationContext.Provider>
       </IosRetainedSlideLayer>
     </View>
   );
 });
+
+// Tracks currently mounted destination layers for live memory diagnostics.
+const mountedSidebarDestinations = new Set<SidebarHostDestination>();
 
 /**
  * Root-level, navigation-independent host for sidebar-only detail pages.
@@ -237,6 +278,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
       (layer: View | null) => {
         layerRefs.current[destination] = layer;
         if (layer) {
+          mountedSidebarDestinations.add(destination);
           const visible = controller.getSnapshot().activeDestination === destination;
           layer.setNativeProps({
             accessibilityElementsHidden: !visible,
@@ -244,6 +286,8 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
             pointerEvents: visible ? 'auto' : 'none',
             style: visible ? styles.destinationVisible : styles.destinationHidden,
           });
+        } else {
+          mountedSidebarDestinations.delete(destination);
         }
       },
     ]),
@@ -366,12 +410,15 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
   }, [controller]);
 
   const conserveMemory = shouldConserveDeviceMemory();
+  // On iOS and Android, always skip eager inactive mount to save 40-90 MB RAM
+  // on low-memory devices. On other platforms, respect conserveMemory flag.
+  const skipEagerInactiveMount = Platform.OS === 'ios' || Platform.OS === 'android' || conserveMemory;
 
-  // If no destination is active or visible and either memory conservation is active or
-  // none of the adapters support eager inactive mounting, render nothing.
+  // If no destination is active or visible and either memory conservation / iOS native stack
+  // is active or none of the adapters support eager inactive mounting, render nothing.
   if (!activeDestination && !visualDestination) {
     const hasEagerAdapter =
-      !conserveMemory &&
+      !skipEagerInactiveMount &&
       SIDEBAR_HOST_DESTINATIONS.some(
         (destination) => registry[destination].supportsInactiveMount,
       );
@@ -381,7 +428,7 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
     }
   }
 
-  // Render the absolute-fill host container and retained destination layers (on-demand on low-RAM phones).
+  // Render the absolute-fill host container and retained destination layers (on-demand on iOS / low-RAM phones).
   return (
     <View
       style={styles.host}
@@ -391,10 +438,13 @@ export const SidebarDestinationHost = memo(function SidebarDestinationHost({
       testID="sidebar-destination-host"
     >
       {SIDEBAR_HOST_DESTINATIONS.map((destination) => {
-        const adapter = registry[destination];
         const active = activeDestination === destination;
         const visualActive = visualDestination === destination;
-        if (!active && !visualActive && (conserveMemory || !adapter.supportsInactiveMount)) {
+        if (!active && !visualActive && skipEagerInactiveMount) {
+          return null;
+        }
+        const adapter = registry[destination];
+        if (!active && !visualActive && !adapter.supportsInactiveMount) {
           return null;
         }
 
@@ -440,3 +490,22 @@ const styles = StyleSheet.create({
     zIndex: 0,
   },
 });
+
+/** Read-only diagnostics for sidebar destination host memory state. */
+export function getSidebarDestinationHostDiagnostics(): {
+  mountedCount: number;
+  mountedDestinations: SidebarHostDestination[];
+  activeDestination: SidebarHostDestination | null;
+  hasEagerInactiveMount: boolean;
+  skipEagerInactiveMount: boolean;
+} {
+  const skipEagerInactiveMount =
+    Platform.OS === 'ios' || Platform.OS === 'android' || shouldConserveDeviceMemory();
+  return {
+    mountedCount: mountedSidebarDestinations.size,
+    mountedDestinations: Array.from(mountedSidebarDestinations),
+    activeDestination: sidebarDestinationController.getSnapshot().activeDestination,
+    hasEagerInactiveMount: !skipEagerInactiveMount,
+    skipEagerInactiveMount,
+  };
+}

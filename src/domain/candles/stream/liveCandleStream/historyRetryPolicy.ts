@@ -20,10 +20,17 @@
  * testable (the parent historyFetching module transitively imports react-native
  * via the REST client and cannot load under the test transformer).
  */
+import { isOfflineNetwork } from '../../../../utils/networkQuality';
+
 export const HISTORY_FAILURE_RETRY_BACKOFF_MS = [1000, 3000, 7000];
 
-/** Steady-state retry cadence once the fast backoff ramp is exhausted. */
+/** First slow-backoff step once the fast backoff ramp is exhausted (`15_000 -> 30_000 -> 60_000`). */
 export const HISTORY_RETRY_STEADY_INTERVAL_MS = 15000;
+
+/** Escalating post-ramp retry backoff schedule capped at 60 s. */
+export const HISTORY_RETRY_SLOW_BACKOFF_MS = [15_000, 30_000, 60_000];
+
+export const HISTORY_RETRY_MAX_INTERVAL_MS = 60_000;
 
 export type HistoryRetryPlan = {
   shouldRetry: boolean;
@@ -34,22 +41,29 @@ export type HistoryRetryPlan = {
 /**
  * Pure decision for whether a just-failed history load should be auto-retried,
  * and after how long. Only the INITIAL window (non-paginated) is retried, and
- * only while no history has arrived. Retries never stop on their own — they
- * simply slow down to the steady interval after the fast ramp.
+ * only while no history has arrived and the device is not offline. Fast initial
+ * retries (`[1_000, 3_000, 7_000]`) escalate through `15_000 -> 30_000 -> 60_000`
+ * ms instead of spinning every 15 s forever on weak links.
  */
 export const computeHistoryRetryPlan = (
   entry: { historyCandles: readonly unknown[]; historyRetryAttempt: number },
   isPaginationRequest: boolean,
 ): HistoryRetryPlan => {
   const attempt = entry.historyRetryAttempt;
-  if (isPaginationRequest || entry.historyCandles.length > 0) {
+  if (isPaginationRequest || entry.historyCandles.length > 0 || isOfflineNetwork()) {
     return { shouldRetry: false, delayMs: 0, nextAttempt: attempt };
   }
 
-  const delayMs =
-    attempt < HISTORY_FAILURE_RETRY_BACKOFF_MS.length
-      ? HISTORY_FAILURE_RETRY_BACKOFF_MS[attempt]
-      : HISTORY_RETRY_STEADY_INTERVAL_MS;
+  let delayMs: number;
+  if (attempt < HISTORY_FAILURE_RETRY_BACKOFF_MS.length) {
+    delayMs = HISTORY_FAILURE_RETRY_BACKOFF_MS[attempt];
+  } else {
+    const slowIndex = Math.min(
+      attempt - HISTORY_FAILURE_RETRY_BACKOFF_MS.length,
+      HISTORY_RETRY_SLOW_BACKOFF_MS.length - 1,
+    );
+    delayMs = HISTORY_RETRY_SLOW_BACKOFF_MS[slowIndex];
+  }
 
   return {
     shouldRetry: true,

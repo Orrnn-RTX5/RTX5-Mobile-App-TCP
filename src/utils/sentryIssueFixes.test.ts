@@ -42,14 +42,19 @@ import ts from 'typescript';
 
 import {
   abortAllInFlightTimedFetches,
+  applyIosLoopbackConnectionCloseHeader,
   clearApiLatencySamples,
   isAbortOrLifecycleSuspensionError,
+  isLoopbackBridgeHttpUrl,
   isTimedFetchBackgroundSuspended,
   isTimedFetchOtaReloadQuiesced,
   setTimedFetchBackgroundSuspended,
   setTimedFetchOtaReloadQuiesced,
   timedFetch,
 } from './apiLatency';
+import { waitForLoopbackBridgeReady } from './loopbackBridgeReady';
+import { fetchAllAccountOrders } from '../api/orders/orderHistory';
+import { fetchAccountDealHistory } from '../api/deals';
 import {
   __resetConnectionLatencyForTests,
   abortInFlightGatewayLatencyProbe,
@@ -499,4 +504,158 @@ test('RTX5-MOBILE-4 & RTX5-MOBILE-6: exempt raw fetches (Super Admin logos & bin
     onPayload: () => undefined,
   });
   assert.ok(fetchCount >= 2, 'BinaryTradeEventSubscriber must reconnect once quiesce is lifted');
+});
+
+test('RTX5-MOBILE-7 & RTX5-MOBILE-3: iOS loopback fetches send Connection: close, inactive gates new reads, pagination halts on suspend, and loopbackBridgeReady honors lifecycle quiesce', async (t) => {
+  // 1. `isLoopbackBridgeHttpUrl` matches ONLY local bridge ports 18404 / 18414.
+  assert.equal(isLoopbackBridgeHttpUrl('http://127.0.0.1:18404/api/v2/positions/200034'), true);
+  assert.equal(isLoopbackBridgeHttpUrl('http://localhost:18414/api/fast-order'), true);
+  assert.equal(isLoopbackBridgeHttpUrl('https://backend.orrnn.com/api/v2/positions/200034'), false);
+  assert.equal(isLoopbackBridgeHttpUrl('http://127.0.0.1:8081/status'), false);
+
+  // 2. `applyIosLoopbackConnectionCloseHeader` injects `Connection: close` ONLY on iOS loopback URLs
+  //    without mutating caller headers or overriding an explicit `Connection` header.
+  const iosNoHeaders = applyIosLoopbackConnectionCloseHeader(
+    'http://127.0.0.1:18404/api/v2/account/200034',
+    { method: 'GET' },
+    'ios',
+  );
+  assert.deepEqual(iosNoHeaders?.headers, { Connection: 'close' });
+
+  const originalPlainHeaders = { Authorization: 'Bearer tok' };
+  const iosPlain = applyIosLoopbackConnectionCloseHeader(
+    'http://127.0.0.1:18404/api/v2/account/200034',
+    { method: 'GET', headers: originalPlainHeaders },
+    'ios',
+  );
+  assert.deepEqual(iosPlain?.headers, { Authorization: 'Bearer tok', Connection: 'close' });
+  assert.equal('Connection' in originalPlainHeaders, false, 'Must not mutate caller header object');
+
+  const originalHeadersInstance = new Headers({ Accept: 'application/json' });
+  const iosHeadersInstance = applyIosLoopbackConnectionCloseHeader(
+    'http://localhost:18404/api/tcp-client/status',
+    { method: 'GET', headers: originalHeadersInstance },
+    'ios',
+  );
+  assert.ok(iosHeadersInstance?.headers instanceof Headers);
+  assert.equal((iosHeadersInstance?.headers as Headers).get('connection'), 'close');
+  assert.equal(originalHeadersInstance.has('connection'), false);
+
+  const iosTuples = applyIosLoopbackConnectionCloseHeader(
+    'http://127.0.0.1:18414/api/fast',
+    { method: 'POST', headers: [['X-Broker-ID', 'orrnn']] },
+    'ios',
+  );
+  assert.deepEqual(iosTuples?.headers, [
+    ['X-Broker-ID', 'orrnn'],
+    ['Connection', 'close'],
+  ]);
+
+  const explicitInit = { method: 'GET', headers: { connection: 'keep-alive' } };
+  assert.equal(
+    applyIosLoopbackConnectionCloseHeader('http://127.0.0.1:18404/api/v2/test', explicitInit, 'ios'),
+    explicitInit,
+    'Explicit Connection header must be preserved',
+  );
+
+  const androidInit = { method: 'GET', headers: { Accept: 'application/json' } };
+  assert.equal(
+    applyIosLoopbackConnectionCloseHeader('http://127.0.0.1:18404/api/v2/test', androidInit, 'android'),
+    androidInit,
+    'Android must keep normal keep-alive pooling untouched',
+  );
+
+  const remoteInit = { method: 'GET' };
+  assert.equal(
+    applyIosLoopbackConnectionCloseHeader('https://backend.orrnn.com/api/v2/test', remoteInit, 'ios'),
+    remoteInit,
+    'Remote HTTPS origins must not get Connection: close',
+  );
+
+  // 3. `waitForLoopbackBridgeReady` skips raw fetch while background-suspended or OTA-quiesced.
+  const originalFetch = globalThis.fetch;
+  let readyProbeCalls = 0;
+  globalThis.fetch = (async () => {
+    readyProbeCalls += 1;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    setTimedFetchBackgroundSuspended(false);
+    setTimedFetchOtaReloadQuiesced(false);
+  });
+
+  setTimedFetchBackgroundSuspended(true);
+  await waitForLoopbackBridgeReady('http://127.0.0.1:18404/api/v2');
+  assert.equal(readyProbeCalls, 0, 'waitForLoopbackBridgeReady must skip probes while suspended');
+
+  setTimedFetchBackgroundSuspended(false);
+  setTimedFetchOtaReloadQuiesced(true);
+  await waitForLoopbackBridgeReady('http://127.0.0.1:18404/api/v2');
+  assert.equal(readyProbeCalls, 0, 'waitForLoopbackBridgeReady must skip probes during OTA quiesce');
+
+  setTimedFetchOtaReloadQuiesced(false);
+
+  // 4. Multi-page orders & deals pagination loops abort cleanly before firing next page on suspend.
+  let orderPagesRequested = 0;
+  await assert.rejects(
+    () =>
+      fetchAllAccountOrders({
+        fetchPage: async (limit, offset) => {
+          orderPagesRequested += 1;
+          setTimedFetchBackgroundSuspended(true);
+          return Array.from({ length: limit }, (_, idx) => ({ ticket: offset + idx + 1 }));
+        },
+      }),
+    (err: unknown) => isAbortOrLifecycleSuspensionError(err),
+  );
+  assert.equal(orderPagesRequested, 1, 'fetchAllAccountOrders must halt before page 2 when suspended');
+  setTimedFetchBackgroundSuspended(false);
+
+  let dealPagesRequested = 0;
+  await assert.rejects(
+    () =>
+      fetchAccountDealHistory({
+        fetchPage: async (limit, offset) => {
+          dealPagesRequested += 1;
+          setTimedFetchBackgroundSuspended(true);
+          return Array.from({ length: limit }, (_, idx) => ({
+            ticket: offset + idx + 1,
+            account_login: 200034,
+            order_ticket: offset + idx + 1,
+            position_ticket: offset + idx + 1,
+            symbol: 'XAUUSD',
+            action: 'buy',
+            entry: 'entry_in',
+            volume: 0.01,
+            price: 2600,
+            profit: 0,
+            swap: 0,
+            commission: 0,
+            fee: 0,
+            magic: 0,
+            comment: '',
+            time: 1700000000 + idx,
+          }));
+        },
+      }),
+    (err: unknown) => isAbortOrLifecycleSuspensionError(err),
+  );
+  assert.equal(dealPagesRequested, 1, 'fetchAccountDealHistory must halt before page 2 when suspended');
+  setTimedFetchBackgroundSuspended(false);
+
+  // 5. Source contract: iOS `inactive` gates timedFetch in both root layout and AppProviders,
+  //    and loopback raw callers wire `applyIosLoopbackConnectionCloseHeader`.
+  const rootLayout = readSource('app/_layout.tsx');
+  const appProviders = readSource('src/state/providers/AppProviders.tsx');
+  const readySource = readSource('src/utils/loopbackBridgeReady.ts');
+  const latencySource = readSource('src/state/connectionLatency.ts');
+  const binaryTradeSource = readSource('src/api/ws/binaryTradeEvents.ts');
+
+  assert.match(rootLayout, /if \(Platform\.OS === 'ios' && nextState === 'inactive'\) \{\s*setTimedFetchBackgroundSuspended\(true\);\s*return;\s*\}/);
+  assert.match(appProviders, /if \(Platform\.OS === 'ios' && state === 'inactive'\) \{[\s\S]*?setTimedFetchBackgroundSuspended\(true\);\s*return;\s*\}/);
+  assert.match(readySource, /applyIosLoopbackConnectionCloseHeader/);
+  assert.match(latencySource, /applyIosLoopbackConnectionCloseHeader/);
+  assert.match(binaryTradeSource, /applyIosLoopbackConnectionCloseHeader/);
 });

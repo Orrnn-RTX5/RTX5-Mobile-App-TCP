@@ -109,19 +109,29 @@ function getIosScrollPause(): IosScrollPauseModule | null {
   return cachedIosScrollPause;
 }
 
-let cachedIsIosRuntime: boolean | undefined;
-function isIosRuntime(): boolean {
-  if (cachedIsIosRuntime !== undefined) {
-    return cachedIsIosRuntime;
+let cachedMobileRuntimeOs: 'ios' | 'android' | 'other' | undefined;
+function getMobileRuntimeOs(): 'ios' | 'android' | 'other' {
+  if (cachedMobileRuntimeOs !== undefined) {
+    return cachedMobileRuntimeOs;
   }
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const rn = require('react-native') as { Platform?: { OS?: string } };
-    cachedIsIosRuntime = rn?.Platform?.OS === 'ios';
+    const os = rn?.Platform?.OS;
+    cachedMobileRuntimeOs = os === 'ios' ? 'ios' : os === 'android' ? 'android' : 'other';
   } catch {
-    cachedIsIosRuntime = false;
+    cachedMobileRuntimeOs = 'other';
   }
-  return cachedIsIosRuntime;
+  return cachedMobileRuntimeOs;
+}
+
+function isIosRuntime(): boolean {
+  return getMobileRuntimeOs() === 'ios';
+}
+
+function isMobileNativeRuntime(): boolean {
+  const os = getMobileRuntimeOs();
+  return os === 'ios' || os === 'android';
 }
 
 // ----------------------------------------------------------------------------
@@ -132,9 +142,10 @@ function isIosRuntime(): boolean {
 // tests). 16 ms is about one frame at 60 frames per second.
 const QUOTE_STORE_FLUSH_INTERVAL_MS = 16;
 
-// On iOS ProMotion (60-120Hz), cap full `{ ...quotes }` store map clones to
-// ~15Hz (64ms) instead of 60-120 rAF+setTimeout pairs per second.
-const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 64;
+// On iOS ProMotion and Android 90-120Hz displays, cap full `{ ...quotes }` store
+// map clones to ~30Hz (33ms) instead of 60-120 rAF+setTimeout pairs per second.
+const IOS_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;
+const ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS = 33;
 
 // Backup wait time. If the screen frame callback has not run after 100 ms
 // (frames can be paused or lost), this timer does the flush instead, so
@@ -162,6 +173,9 @@ export interface FlushPipelineState {
 
   // The waiting list: symbol name -> newest price data for that symbol.
   pendingUpdates: Map<string, any>;
+
+  // Preallocated double-buffer swap map so flushes reuse Maps without `new Map()` churn.
+  sparePendingUpdates?: Map<string, any>;
 
   // Optional check: may we still write? It answers false when the broker
   // session changed, so prices from an old session are dropped.
@@ -192,7 +206,7 @@ export const scheduleFlush = (state: FlushPipelineState): void => {
           state.iosScrollPauseUnsubscribe?.();
           state.iosScrollPauseUnsubscribe = null;
           if (state.pendingUpdates.size > 0) {
-            scheduleFlush(state);
+            flushUpdates(state);
           }
         }
       });
@@ -246,10 +260,13 @@ export const scheduleFlush = (state: FlushPipelineState): void => {
     flushUpdates(state);
   };
 
-  // On iOS, coalesce full `quotes` map clones onto a single 64ms timer (~15Hz)
+  // On iOS and Android, coalesce full `quotes` map clones onto a single 33ms timer (~30Hz)
   // rather than arming both rAF and a 100ms fallback timer 60-120 times/sec.
-  if (isIosRuntime()) {
-    state.flushTimer = setTimeout(commitFlush, IOS_QUOTE_STORE_FLUSH_INTERVAL_MS);
+  if (isMobileNativeRuntime()) {
+    state.flushTimer = setTimeout(
+      commitFlush,
+      isIosRuntime() ? IOS_QUOTE_STORE_FLUSH_INTERVAL_MS : ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS,
+    );
     return;
   }
 
@@ -304,6 +321,7 @@ export const cancelFlush = (state: FlushPipelineState): void => {
 
   // Throw away the waiting prices. They belong to the socket that is closing.
   state.pendingUpdates.clear();
+  state.sparePendingUpdates?.clear();
 };
 
 // ----------------------------------------------------------------------------
@@ -327,7 +345,7 @@ export const flushUpdates = (state: FlushPipelineState): void => {
           state.iosScrollPauseUnsubscribe?.();
           state.iosScrollPauseUnsubscribe = null;
           if (state.pendingUpdates.size > 0) {
-            scheduleFlush(state);
+            flushUpdates(state);
           }
         }
       });
@@ -349,262 +367,286 @@ export const flushUpdates = (state: FlushPipelineState): void => {
     return;
   }
 
-  // Take the waiting list ...
+  // Swap two preallocated Maps instead of allocating `new Map()` on every flush.
   const updates = state.pendingUpdates;
-
-  // ... and put a new, empty list in its place. Prices that arrive while we
-  // write wait there for the next flush.
-  state.pendingUpdates = new Map();
+  const nextPending =
+    state.sparePendingUpdates && state.sparePendingUpdates !== updates
+      ? state.sparePendingUpdates
+      : new Map<string, any>();
+  nextPending.clear();
+  state.pendingUpdates = nextPending;
+  state.sparePendingUpdates = updates;
 
   // The time now, in ms. Used when a price has no time of its own.
   const now = Date.now();
 
-  // Change the store in ONE update. The function gets the current store state
-  // and returns the parts to change (or the same state for "no change").
-  useTradingState.setState((tradingState) => {
-    // Check the session again: it may have changed just now.
-    if (state.canCommitPendingUpdates?.() === false) {
-      // Give back the same state. The store then sees "no change" and does
-      // not wake up any screen.
-      return tradingState;
-    }
-
-    // A copy of the price table. A new object tells the screens that
-    // something changed; the old table is never edited.
-    const newQuotes = { ...tradingState.quotes };
-
-    // How many symbols really got a new price (kept only as a hint).
-    let priceChangeCount = 0;
-
-    // How many symbols were written at all.
-    let appliedUpdateCount = 0;
-
-    // Handle each waiting symbol, one after the other.
-    updates.forEach((data, symbol) => {
-      // The new bid price.
-      const bid: number = data.bid;
-
-      // The new ask price.
-      const ask: number = data.ask;
-
-      // Skip a broken price: bid must be a real number above zero, ask must
-      // be a real number, and ask must not be below bid.
-      if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask < bid) {
-        // Leave this symbol as it is.
-        return;
+  try {
+    // Change the store in ONE update. The function gets the current store state
+    // and returns the parts to change (or the same state for "no change").
+    useTradingState.setState((tradingState) => {
+      // Check the session again: it may have changed just now.
+      if (state.canCommitPendingUpdates?.() === false) {
+        // Give back the same state. The store then sees "no change" and does
+        // not wake up any screen.
+        return tradingState;
       }
 
-      // This symbol will be written; count it.
-      appliedUpdateCount += 1;
+      // Allocate the cloned quotes map lazily only if at least one symbol changes.
+      let newQuotes: typeof tradingState.quotes | null = null;
 
-      // The entry the store already has for this symbol (may be missing).
-      const existing = newQuotes[symbol];
+      // How many symbols really got a new price (kept only as a hint).
+      let priceChangeCount = 0;
 
-      // The time the feed gave to this price, in ms. Several field names are
-      // tried in order. It is null when the feed gave no time.
-      const feedTickAt =
-        normalizeQuoteTickTimestampToMs(data.feedTickAt ?? data.lastTickAt ?? data.timestamp ?? data.time ?? data.t);
+      // How many symbols were written at all.
+      let appliedUpdateCount = 0;
 
-      // The time the phone received the price, in ms; if unknown, now.
-      const lastReceivedAt =
-        normalizeQuoteTickTimestampToMs(data.lastReceivedAt) ?? now;
+      // Handle each waiting symbol, one after the other.
+      updates.forEach((data, symbol) => {
+        // The new bid price.
+        const bid: number = data.bid;
 
-      // The time of this price: the feed time, or now when there is none.
-      const lastTickAt = feedTickAt ?? now;
+        // The new ask price.
+        const ask: number = data.ask;
 
-      // Did bid or ask (or the highest or lowest bid seen since the last
-      // flush) change compared with the stored entry?
-      const priceChanged = hasQuotePriceChange(existing, {
-        // The new bid.
-        bid,
+        // Skip a broken price: bid must be a real number above zero, ask must
+        // be a real number, and ask must not be below bid.
+        if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask < bid) {
+          // Leave this symbol as it is.
+          return;
+        }
 
-        // The new ask.
-        ask,
+        // The entry the store already has for this symbol (may be missing).
+        const existing = (newQuotes ?? tradingState.quotes)[symbol];
 
-        // The highest bid seen in this batch.
-        bidHigh: data.bidHigh,
+        // The time the feed gave to this price, in ms. Several field names are
+        // tried in order. It is null when the feed gave no time.
+        const feedTickAt =
+          normalizeQuoteTickTimestampToMs(data.feedTickAt ?? data.lastTickAt ?? data.timestamp ?? data.time ?? data.t);
 
-        // The lowest bid seen in this batch.
-        bidLow: data.bidLow,
-      });
+        // The time the phone received the price, in ms; if unknown, now.
+        const lastReceivedAt =
+          normalizeQuoteTickTimestampToMs(data.lastReceivedAt) ?? now;
 
-      // When the price last really moved: now (the receive time) if it moved,
-      // or the old moment if it did not. A repeat of the same price does not
-      // change this time.
-      const lastPriceChangedAt = priceChanged
-        ? lastReceivedAt
-        : existing?.lastPriceChangedAt;
+        // The time of this price: the feed time, or now when there is none.
+        const lastTickAt = feedTickAt ?? now;
 
-      // CASE 1: the first price ever for this symbol.
-      if (!existing) {
-        // How many digits to show (from the server, or worked out from the
-        // point size or the price itself).
-        const digits = resolveQuoteDisplayDigits(symbol, bid, data.digits, data.point);
-
-        // The volume, only if the server sent one.
-        const volume = resolveBackendQuoteVolume({ incoming: data.volume });
-
-        // Start the new store entry with the main fields.
-        const entry: any = {
-          // The symbol name.
-          symbol,
-
-          // The digits, when known.
-          ...(digits === undefined ? {} : { digits }),
-
-          // Mark that the digits came from the server, when it sent them.
-          ...(data.digits !== undefined ? { digitsSource: 'backend' } : {}),
-
-          // The four times worked out above.
-          feedTickAt,
-          lastTickAt,
-          lastReceivedAt,
-          lastPriceChangedAt,
-
-          // The checked prices.
+        // Did bid or ask (or the highest or lowest bid seen since the last
+        // flush) change compared with the stored entry?
+        const priceChanged = hasQuotePriceChange(existing, {
           bid,
           ask,
-        };
+          bidHigh: data.flushBidHigh ?? data.bidHigh,
+          bidLow: data.flushBidLow ?? data.bidLow,
+        });
 
-        // Copy every other field the server sent (all except the symbol name).
-        for (const k in data) { if (k !== 'symbol') entry[k] = data[k]; }
+        const existingAny = existing as any;
+        const changePctChanged =
+          'changePct' in data && data.changePct !== existingAny?.changePct;
 
-        // The copy above may have put raw server values into the time fields.
-        // Set the clean values again. A missing feed time is left undefined.
-        entry.feedTickAt = feedTickAt ?? undefined;
-        entry.lastTickAt = lastTickAt;
-        entry.lastReceivedAt = lastReceivedAt;
-        entry.lastPriceChangedAt = lastPriceChangedAt;
+        // Skip cloning `newQuotes` and `existing` for rapid identical-price heartbeats
+        // within 1s when status/flags/OHLC/session/volume/digits/metadata are unchanged.
+        // Heartbeats >= 1s still commit so feed freshness (`lastReceivedAt`) stays current.
+        if (
+          existing &&
+          !priceChanged &&
+          !changePctChanged &&
+          data.transport !== 'rest_snapshot' &&
+          existing.transport === (data.transport ?? 'websocket') &&
+          existing.stale === data.stale &&
+          existing.tradable === data.tradable &&
+          existing.degraded === data.degraded &&
+          existing.degradationReason === data.degradationReason &&
+          existing.marketState === data.marketState &&
+          existing.ageMs === data.ageMs &&
+          existing.ageSec === data.ageSec &&
+          (data.volume === undefined || data.volume === existing.volume) &&
+          (data.volumeSource === undefined || data.volumeSource === existing.volumeSource) &&
+          (data.tickVolume === undefined || data.tickVolume === existing.tickVolume) &&
+          (data.realVolume === undefined || data.realVolume === existing.realVolume) &&
+          (data.high === undefined || data.high === existing.high) &&
+          (data.low === undefined || data.low === existing.low) &&
+          (data.open === undefined || data.open === existing.open) &&
+          (data.dailyOpen === undefined || data.dailyOpen === existingAny.dailyOpen) &&
+          (data.previousClose === undefined || data.previousClose === existingAny.previousClose) &&
+          (data.last === undefined || data.last === existingAny.last) &&
+          (data.digits === undefined || data.digits === existing.digits) &&
+          (data.point === undefined || data.point === existing.point) &&
+          (data.tickSize === undefined || data.tickSize === existing.tickSize) &&
+          (data.source === undefined || data.source === existing.source) &&
+          (data.authority === undefined || data.authority === existing.authority) &&
+          (data.sequence === undefined || data.sequence === existing.sequence) &&
+          (data.tickId === undefined || data.tickId === existing.tickId) &&
+          (data.bidHigh === undefined || data.bidHigh === existingAny.bidHigh) &&
+          (data.bidLow === undefined || data.bidLow === existingAny.bidLow) &&
+          (data.askHigh === undefined || data.askHigh === existingAny.askHigh) &&
+          (data.askLow === undefined || data.askLow === existingAny.askLow) &&
+          (data.high24h === undefined || data.high24h === existingAny.high24h) &&
+          (data.low24h === undefined || data.low24h === existingAny.low24h) &&
+          (data.dailyChange === undefined || data.dailyChange === existingAny.dailyChange) &&
+          (data.bidVolume === undefined || data.bidVolume === existingAny.bidVolume) &&
+          (data.askVolume === undefined || data.askVolume === existingAny.askVolume) &&
+          typeof existing.lastReceivedAt === 'number' &&
+          lastReceivedAt >= existing.lastReceivedAt &&
+          lastReceivedAt - existing.lastReceivedAt < 1_000
+        ) {
+          return;
+        }
 
-        // Missing live volume should stay missing. A mock/default volume would
-        // make the Quotes screen look more certain than the feed really is.
-        if (volume === undefined) {
-          // No server volume: remove any volume fields the copy brought in.
-          delete entry.volume;
-          delete entry.volumeSource;
+        // This symbol will be written; count it and materialize `newQuotes` once.
+        appliedUpdateCount += 1;
+        if (!newQuotes) {
+          newQuotes = { ...tradingState.quotes };
+        }
+
+        // When the price last really moved: now (the receive time) if it moved,
+        // or the old moment if it did not. A repeat of the same price does not
+        // change this time.
+        const lastPriceChangedAt = priceChanged
+          ? lastReceivedAt
+          : existing?.lastPriceChangedAt;
+
+        // CASE 1: the first price ever for this symbol.
+        if (!existing) {
+          // How many digits to show (from the server, or worked out from the
+          // point size or the price itself).
+          const digits = resolveQuoteDisplayDigits(symbol, bid, data.digits, data.point);
+
+          // The volume, only if the server sent one.
+          const volume = resolveBackendQuoteVolume({ incoming: data.volume });
+
+          // Start the new store entry with the main fields.
+          const entry: any = {
+            symbol,
+            feedTickAt,
+            lastTickAt,
+            lastReceivedAt,
+            lastPriceChangedAt,
+            bid,
+            ask,
+          };
+          if (digits !== undefined) entry.digits = digits;
+          if (data.digits !== undefined) entry.digitsSource = 'backend';
+
+          // Copy every other field the server sent (all except symbol and internal flush markers).
+          for (const k in data) { if (k !== 'symbol' && k !== 'flushBidHigh' && k !== 'flushBidLow') entry[k] = data[k]; }
+
+          // Re-apply resolved computed fields.
+          if (digits !== undefined) entry.digits = digits;
+          if (data.digits !== undefined) entry.digitsSource = 'backend';
+          entry.feedTickAt = feedTickAt ?? undefined;
+          entry.lastTickAt = lastTickAt;
+          entry.lastReceivedAt = lastReceivedAt;
+          entry.lastPriceChangedAt = lastPriceChangedAt;
+
+          // Missing live volume should stay missing. A mock/default volume would
+          // make the Quotes screen look more certain than the feed really is.
+          if (volume === undefined) {
+            delete entry.volume;
+            delete entry.volumeSource;
+          } else {
+            entry.volume = volume;
+            entry.volumeSource = 'backend';
+          }
+
+          // Work out the spread in points from bid and ask. If that is not
+          // possible, keep the spread the server sent.
+          entry.spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? entry.spread;
+
+          // Put the new entry into the price table.
+          newQuotes[symbol] = entry;
+
+        // CASE 2: the store already has an entry for this symbol.
         } else {
-          // Server volume: store it and mark where it came from.
-          entry.volume = volume;
-          entry.volumeSource = 'backend';
+          // How many digits to show. When this price has no digits or point
+          // size, use the ones the stored entry already has.
+          const digits = resolveQuoteDisplayDigits(
+            symbol,
+            bid,
+            data.digits ?? existing.digits,
+            data.point ?? existing.point,
+          );
+
+          // The volume: the new server volume, or the stored one if that also
+          // came from the server.
+          const volume = resolveBackendQuoteVolume({ incoming: data.volume, previous: existing });
+
+          // Single object creation — merge existing + server data in one allocation
+          const updated: any = {};
+
+          // Copy existing (cheapest — already has spec baked in from first tick)
+          for (const k in existing) { updated[k] = (existing as any)[k]; }
+
+          // Overlay server-sent fields (skip internal flush markers)
+          for (const k in data) { if (k !== 'flushBidHigh' && k !== 'flushBidLow') updated[k] = data[k]; }
+
+          // Override computed fields
+          updated.symbol = symbol;
+          updated.bid = bid;
+          updated.ask = ask;
+
+          // Live WebSocket ticks own their own integrity/freshness flags. Never inherit
+          // stale/degraded/non-tradable/delayed provenance from a prior REST snapshot or
+          // disconnect marker when a live tick omits those optional fields.
+          updated.transport = data.transport ?? 'websocket';
+          updated.stale = data.stale;
+          updated.tradable = data.tradable;
+          updated.degraded = data.degraded;
+          updated.degradationReason = data.degradationReason;
+          updated.marketState = data.marketState;
+          updated.ageMs = data.ageMs;
+          updated.ageSec = data.ageSec;
+
+          if (digits !== undefined) {
+            updated.digits = digits;
+          }
+
+          if (data.digits !== undefined) {
+            updated.digitsSource = 'backend';
+          }
+
+          // Keep volume backend-owned across coalesced ticks.
+          if (volume === undefined) {
+            delete updated.volume;
+            delete updated.volumeSource;
+          } else {
+            updated.volume = volume;
+            updated.volumeSource = 'backend';
+          }
+
+          // Set the clean time values (the copies above may have raw values).
+          updated.feedTickAt = feedTickAt ?? undefined;
+          updated.lastTickAt = lastTickAt;
+          updated.lastReceivedAt = lastReceivedAt;
+          updated.lastPriceChangedAt = lastPriceChangedAt;
+
+          // Work out the spread in points; if not possible, keep the old spread.
+          updated.spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? updated.spread;
+
+          // Remember the bid and ask before the last real change.
+          updated.prevBid = bid !== existing.bid ? existing.bid : existing.prevBid;
+          updated.prevAsk = ask !== existing.ask ? existing.ask : existing.prevAsk;
+
+          // Put the merged entry into the price table.
+          newQuotes[symbol] = updated;
         }
 
-        // Work out the spread in points from bid and ask. If that is not
-        // possible, keep the spread the server sent.
-        entry.spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? entry.spread;
-
-        // Put the new entry into the price table.
-        newQuotes[symbol] = entry;
-
-      // CASE 2: the store already has an entry for this symbol.
-      } else {
-        // How many digits to show. When this price has no digits or point
-        // size, use the ones the stored entry already has.
-        const digits = resolveQuoteDisplayDigits(
-          // The symbol name.
-          symbol,
-
-          // The new bid price.
-          bid,
-
-          // New digits, or the stored digits.
-          data.digits ?? existing.digits,
-
-          // New point size, or the stored point size.
-          data.point ?? existing.point,
-        );
-
-        // The volume: the new server volume, or the stored one if that also
-        // came from the server.
-        const volume = resolveBackendQuoteVolume({ incoming: data.volume, previous: existing });
-
-        // Single object creation — merge existing + server data in one allocation
-        const updated: any = {};
-
-        // Copy existing (cheapest — already has spec baked in from first tick)
-        for (const k in existing) { updated[k] = (existing as any)[k]; }
-
-        // Overlay server-sent fields
-        for (const k in data) { updated[k] = data[k]; }
-
-        // Override computed fields
-        // The symbol name and the checked prices.
-        updated.symbol = symbol;
-        updated.bid = bid;
-        updated.ask = ask;
-
-        // Live WebSocket ticks own their own integrity/freshness flags. Never inherit
-        // stale/degraded/non-tradable/delayed provenance from a prior REST snapshot or
-        // disconnect marker when a live tick omits those optional fields.
-        updated.transport = data.transport ?? 'websocket';
-        updated.stale = data.stale;
-        updated.tradable = data.tradable;
-        updated.degraded = data.degraded;
-        updated.degradationReason = data.degradationReason;
-        updated.marketState = data.marketState;
-        updated.ageMs = data.ageMs;
-        updated.ageSec = data.ageSec;
-
-        // Store the digits when they are known.
-        if (digits !== undefined) {
-          // Use the digits worked out above.
-          updated.digits = digits;
+        // The price really moved for this symbol.
+        if (priceChanged) {
+          priceChangeCount += 1;
         }
+      });
 
-        // The server sent digits with this price.
-        if (data.digits !== undefined) {
-          // Mark that the digits came from the server. Server digits win over
-          // an older cached guess.
-          updated.digitsSource = 'backend';
-        }
+      // priceChangeCount is retained as a hint; appliedUpdateCount counts all committed symbols.
+      void priceChangeCount;
 
-        // Keep volume backend-owned across coalesced ticks.
-        if (volume === undefined) {
-          // No server volume at all: remove the volume fields.
-          delete updated.volume;
-          delete updated.volumeSource;
-        } else {
-          // Store the server volume and mark where it came from.
-          updated.volume = volume;
-          updated.volumeSource = 'backend';
-        }
+      // No symbol was written: keep the exact same state without notifying subscribers.
+      if (appliedUpdateCount === 0 || !newQuotes) return tradingState;
 
-        // Set the clean time values (the copies above may have raw values).
-        updated.feedTickAt = feedTickAt ?? undefined;
-        updated.lastTickAt = lastTickAt;
-        updated.lastReceivedAt = lastReceivedAt;
-        updated.lastPriceChangedAt = lastPriceChangedAt;
-
-        // Work out the spread in points; if not possible, keep the old spread.
-        updated.spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? updated.spread;
-
-        // Remember the bid and ask before the last real change. Screens compare
-        // with them to colour a price green (up) or red (down). If the price
-        // did not change, the older remembered value is kept.
-        updated.prevBid = bid !== existing.bid ? existing.bid : existing.prevBid;
-        updated.prevAsk = ask !== existing.ask ? existing.ask : existing.prevAsk;
-
-        // Put the merged entry into the price table.
-        newQuotes[symbol] = updated;
-      }
-
-      // The price really moved for this symbol.
-      if (priceChanged) {
-        // Count it.
-        priceChangeCount += 1;
-      }
+      // Save the new price table and raise the tick counter by the number of
+      // symbols written. Screens that watch the counter redraw once.
+      return { quotes: newQuotes, tickCount: tradingState.tickCount + appliedUpdateCount };
     });
-
-    // Always bump tickCount per flushed symbol so live-feed subscribers
-    // re-render on every tick — including identical-price heartbeats.
-    // priceChangeCount is retained as a hint but not used for gating.
-    void priceChangeCount;
-
-    // No symbol was written (all prices were broken): keep the same state, so
-    // no screen redraws for nothing.
-    if (appliedUpdateCount === 0) return tradingState;
-
-    // Save the new price table and raise the tick counter by the number of
-    // symbols written. Screens that watch the counter redraw once.
-    return { quotes: newQuotes, tickCount: tradingState.tickCount + appliedUpdateCount };
-  });
+  } finally {
+    updates.clear();
+  }
 };

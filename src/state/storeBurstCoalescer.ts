@@ -291,9 +291,9 @@ export function installAndroidKeyboardGlideCoalescedSubscribe<S>(
   options: { maxDeferMs?: number } = {},
 ): BurstCoalescedSubscribeController {
   const maxDeferMs = Math.max(500, options.maxDeferMs ?? 1200);
-  // Match iosScrollPauseState's 2600ms safety watchdog during active iOS deceleration
-  // so long continuous momentum flings never stall mid-scroll at 1200ms.
-  const iosScrollMaxDeferMs = Math.max(maxDeferMs, 2600);
+  // Match iosScrollPauseState's 1200ms safety watchdog during active iOS deceleration
+  // so long continuous momentum flings never stall mid-scroll beyond 1200ms.
+  const iosScrollMaxDeferMs = Math.max(maxDeferMs, 1200);
   const listeners = new Set<(state: S, prevState: S) => void>();
   let deferredPrevState: S | null = null;
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;

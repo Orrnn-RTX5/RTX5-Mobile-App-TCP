@@ -8,8 +8,14 @@
  *   and clean `AbortController` teardown on blur/unmount.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { appQueryClient } from '../../state/providers/AppProviders';
 import { useTradingState } from '../../state/tradingState';
+import {
+  isLowBandwidthNetwork,
+  isOfflineNetwork,
+  subscribeNetworkQuality,
+} from '../../utils/networkQuality';
 import {
   buildNewsChartSeries,
   fetchNewsBrokerInstruments,
@@ -23,7 +29,46 @@ import {
 import type { NewsItem } from './types';
 
 const MAX_SYMBOLS_TO_HYDRATE = 16;
-const CONCURRENT_CANDLE_REQUESTS = 4;
+const CONCURRENT_CANDLE_REQUESTS = 2;
+const EMPTY_INSTRUMENTS: NewsBrokerInstrument[] = [];
+
+function shouldSkipSpeculativeNewsNetwork(): boolean {
+  return isLowBandwidthNetwork() || isOfflineNetwork();
+}
+
+function readHydratedQueryInstruments(): NewsBrokerInstrument[] {
+  try {
+    const entries = appQueryClient.getQueriesData<unknown>({ queryKey: ['market'] });
+    const result: NewsBrokerInstrument[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const [queryKey, data] = entries[i];
+      if (!Array.isArray(queryKey) || !queryKey.includes('symbols') || !Array.isArray(data)) {
+        continue;
+      }
+      for (let j = 0; j < data.length; j += 1) {
+        const raw = data[j];
+        if (typeof raw !== 'string') continue;
+        const trimmed = raw.trim();
+        const key = trimmed.toUpperCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        result.push({ symbol: trimmed });
+      }
+    }
+    return result;
+  } catch {
+    return EMPTY_INSTRUMENTS;
+  }
+}
+
+function countRecordKeys(record: Record<string, unknown>): number {
+  let count = 0;
+  for (const _ in record) {
+    count += 1;
+  }
+  return count;
+}
 
 export interface UseNewsMarketChartsOptions {
   active: boolean;
@@ -42,17 +87,54 @@ export function useNewsMarketCharts({
   items,
   selectedSymbol,
 }: UseNewsMarketChartsOptions): UseNewsMarketChartsResult {
-  const quotes = useTradingState((s) => s.quotes);
-  const storeCandles = useTradingState((s) => s.candles);
-
   const [remoteInstruments, setRemoteInstruments] = useState<NewsBrokerInstrument[]>([]);
   const [fetchedSeriesBySymbol, setFetchedSeriesBySymbol] = useState<
     Record<string, NewsChartSeries>
   >({});
+  const [storeSymbolVersion, setStoreSymbolVersion] = useState(0);
+  const skipSpeculativeNetwork = useSyncExternalStore(
+    subscribeNetworkQuality,
+    shouldSkipSpeculativeNewsNetwork,
+    shouldSkipSpeculativeNewsNetwork,
+  );
 
-  // Fetch the active broker's live instrument catalog when News is visible.
+  // Subscribe only to symbol-inventory count changes while News is actively visible;
+  // reading `useTradingState.getState()` imperatively prevents tick-driven re-renders
+  // of NewsScreen and its ~80-node SVG cards on every incoming price tick.
   useEffect(() => {
     if (!active || !enabled) return undefined;
+
+    const initialState = useTradingState.getState();
+    let lastQuoteCount = countRecordKeys(initialState.quotes);
+    let lastCandleCount = countRecordKeys(initialState.candles);
+    setStoreSymbolVersion((version) => version + 1);
+
+    return useTradingState.subscribe((state) => {
+      const nextQuoteCount = countRecordKeys(state.quotes);
+      const nextCandleCount = countRecordKeys(state.candles);
+      if (nextQuoteCount !== lastQuoteCount || nextCandleCount !== lastCandleCount) {
+        lastQuoteCount = nextQuoteCount;
+        lastCandleCount = nextCandleCount;
+        setStoreSymbolVersion((version) => version + 1);
+      }
+    });
+  }, [active, enabled]);
+
+  // Fetch the active broker's live instrument catalog when News is visible,
+  // unless already hydrated in `appQueryClient` / `useTradingState` or on a low-bandwidth/offline link.
+  useEffect(() => {
+    if (!active || !enabled || skipSpeculativeNetwork) return undefined;
+
+    const cachedQueryInstruments = readHydratedQueryInstruments();
+    const { quotes, candles } = useTradingState.getState();
+    if (
+      cachedQueryInstruments.length > 0 ||
+      countRecordKeys(quotes) > 0 ||
+      countRecordKeys(candles) > 0
+    ) {
+      return undefined;
+    }
+
     const controller = new AbortController();
     void fetchNewsBrokerInstruments(controller.signal).then((list) => {
       if (!controller.signal.aborted && list.length > 0) {
@@ -62,10 +144,14 @@ export function useNewsMarketCharts({
     return () => {
       controller.abort();
     };
-  }, [active, enabled]);
+  }, [active, enabled, skipSpeculativeNetwork]);
 
-  // Combine live broker instruments with live quote/candle symbols already in memory.
+  // Combine live broker instruments with cached query catalog and live quote/candle symbols already in memory.
   const instruments = useMemo<NewsBrokerInstrument[]>(() => {
+    if (!active || !enabled) return EMPTY_INSTRUMENTS;
+
+    const cachedQueryInstruments = readHydratedQueryInstruments();
+    const { quotes, candles: storeCandles } = useTradingState.getState();
     const merged: NewsBrokerInstrument[] = [];
     const seen = new Set<string>();
 
@@ -80,6 +166,10 @@ export function useNewsMarketCharts({
       add(remoteInstruments[i]);
     }
 
+    for (let i = 0; i < cachedQueryInstruments.length; i += 1) {
+      add(cachedQueryInstruments[i]);
+    }
+
     for (const quoteSym of Object.keys(quotes)) {
       if (quoteSym) add({ symbol: quoteSym });
     }
@@ -91,7 +181,7 @@ export function useNewsMarketCharts({
     }
 
     return merged;
-  }, [quotes, remoteInstruments, storeCandles]);
+  }, [active, enabled, remoteInstruments, storeSymbolVersion]);
 
   // Resolve each visible news article to a real broker wire symbol (or null).
   const { symbolByItemId, uniqueSymbols } = useMemo(() => {
@@ -120,6 +210,7 @@ export function useNewsMarketCharts({
   useEffect(() => {
     if (!active || !enabled || uniqueSymbols.length === 0) return undefined;
 
+    const storeCandles = useTradingState.getState().candles;
     const controller = new AbortController();
     const toFetch: string[] = [];
     const immediateHits: Record<string, NewsChartSeries> = {};
@@ -159,7 +250,7 @@ export function useNewsMarketCharts({
       setFetchedSeriesBySymbol((prev) => ({ ...prev, ...immediateHits }));
     }
 
-    if (toFetch.length === 0) {
+    if (toFetch.length === 0 || skipSpeculativeNetwork || shouldSkipSpeculativeNewsNetwork()) {
       return () => controller.abort();
     }
 
@@ -196,7 +287,7 @@ export function useNewsMarketCharts({
     return () => {
       controller.abort();
     };
-  }, [active, enabled, symbolListKey, storeCandles]);
+  }, [active, enabled, skipSpeculativeNetwork, symbolListKey, storeSymbolVersion]);
 
   // Produce a stable `itemId -> NewsChartSeries` map containing strictly real series.
   const seriesByItemId = useMemo<ReadonlyMap<number, NewsChartSeries>>(() => {

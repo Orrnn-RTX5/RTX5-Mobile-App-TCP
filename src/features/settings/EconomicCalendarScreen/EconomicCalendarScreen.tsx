@@ -39,11 +39,13 @@ import { FastPressable as Pressable } from '../../../ui/components/FastPressable
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState, useCallback, useDeferredValue, useEffect, useRef } from 'react';
 import { ActivityIndicator, FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../../ui/components/Screen';
+import { IosSettingsStackBackButton } from '../../../ui/components/IosSettingsStackBackButton';
 import { useRetainedRouteContentReady } from '../../../ui/components/DeferredRouteMount';
 import { useActiveOrDeferredThemeMode } from '../../../state/themeMode';
 import { useUIState } from '../../../state/uiState';
@@ -154,6 +156,8 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const T = isDark ? GDark : GLight;
   const styles = useMemo(() => makeEconomicCalendarStyles(T, isDark), [T, isDark]);
   const insets = useSafeAreaInsets();
+  const routeParams = useLocalSearchParams<{ from?: string }>();
+  const showIosSettingsBack = (Platform.OS === 'ios' || Platform.OS === 'android') && routeParams.from === 'settings';
   const hideActionSheet = useUIState((state) => state.hideActionSheet);
   const { t } = useTranslation();
   const initialEvents = useMemo(() => getInitialEconomicCalendarData(), []);
@@ -230,21 +234,39 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     });
   }, []);
 
-  // Fetch immediately on focus and poll every 5 minutes while visible and in the foreground.
+  // Fetch immediately on focus (staggered by 350ms when returning from background so Frame 0
+  // paints cleanly without competing with `bootstrapApp()`) and poll every 5 minutes while foregrounded.
+  const prevAppForegroundRef = useRef(appForeground);
   useEffect(() => {
+    const wasForeground = prevAppForegroundRef.current;
+    prevAppForegroundRef.current = appForeground;
     if (!isScreenFocused || !appForeground) {
       return;
     }
 
     let disposed = false;
+    let resumeStaggerTimer: ReturnType<typeof setTimeout> | null = null;
     const refresh = (forceRefresh = false) => loadData(() => !disposed, forceRefresh);
     refreshRef.current = refresh;
-    refresh(false);
+    if (!wasForeground && appForeground) {
+      resumeStaggerTimer = setTimeout(() => {
+        resumeStaggerTimer = null;
+        if (!disposed) {
+          refresh(false);
+        }
+      }, 350);
+    } else {
+      refresh(false);
+    }
     const interval = setInterval(() => refresh(false), 5 * 60 * 1000);
 
     return () => {
       disposed = true;
       refreshRef.current = () => { };
+      if (resumeStaggerTimer !== null) {
+        clearTimeout(resumeStaggerTimer);
+        resumeStaggerTimer = null;
+      }
       clearInterval(interval);
     };
   }, [appForeground, isScreenFocused, loadData]);
@@ -584,18 +606,26 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
         borderBottomColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.06)',
       }}>
         <View style={{ height: 48, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 }}>
-          <Pressable
-            onPress={handleOpenMenu}
-            activateOnTouchStart={Platform.OS !== 'ios'}
-            latencyLabel="economicCalendar.menu"
-            unstable_pressDelay={0}
-            hitSlop={15}
-            style={{ width: 46, alignItems: 'flex-start', padding: 4 }}
-            accessibilityRole="button"
-            accessibilityLabel="Open menu"
-          >
-            <AppMenuIcon color={T.text} />
-          </Pressable>
+          {showIosSettingsBack ? (
+            <IosSettingsStackBackButton
+              color={T.text}
+              latencyLabel="economicCalendar.iosBack"
+              style={{ width: 46, alignItems: 'flex-start', padding: 4 }}
+            />
+          ) : (
+            <Pressable
+              onPress={handleOpenMenu}
+              activateOnTouchStart={Platform.OS !== 'ios'}
+              latencyLabel="economicCalendar.menu"
+              unstable_pressDelay={0}
+              hitSlop={15}
+              style={{ width: 46, alignItems: 'flex-start', padding: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel="Open menu"
+            >
+              <AppMenuIcon color={T.text} />
+            </Pressable>
+          )}
           <Text style={{ flex: 1, textAlign: 'center', fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, color: T.text }}>
             {t('Economic Calendar')}
           </Text>
@@ -736,7 +766,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
           { padding: 12, backgroundColor: isDark ? T.glass1 : '#F8FAFC', borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.05)', marginBottom: isLast ? 20 : 8 },
         ]}
         onPress={onCollapse}
-        unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+        unstable_pressDelay={0}
       >
         {/* Top metadata row (time, currency tag, pulsing impact badge) and full event title */}
         <View style={{ flexDirection: 'column' }}>
@@ -810,7 +840,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
         !isLast && styles.eventCardNotLast,
       ]}
       onPress={handleExpand}
-      unstable_pressDelay={Platform.OS === 'ios' ? 95 : 0}
+      unstable_pressDelay={0}
     >
       <View style={styles.eventRow}>
         <View style={styles.timeBlock}>

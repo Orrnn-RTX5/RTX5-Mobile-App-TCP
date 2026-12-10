@@ -15,6 +15,7 @@
 
 // Import "router" for screen navigation and "useLocalSearchParams" to read URL query parameters (like ?symbol=EURUSD).
 import { router, useLocalSearchParams } from 'expo-router';
+import { Platform } from 'react-native';
 
 // Import the fast, lightweight preview shell shown while the full Market Statistics screen finishes loading.
 import { QuoteInfoLaunchShell } from '../../src/features/quotes/QuoteInfoLaunchShell';
@@ -86,6 +87,10 @@ export default function MarketStatisticsRoute() {
 
           // Define what happens if the user taps the Back arrow before the heavy screen has finished loading.
           onBack={() => {
+            if (Platform.OS === 'ios' || Platform.OS === 'android') {
+              safeRouterBack(router, '/(tabs)/quotes');
+              return;
+            }
             // Immediately place the retained cover shell over the stack so going back looks smooth, and store its revision number.
             const coverRevision = beginQuoteInfoBackCover('market-statistics', resolvedSymbol);
 

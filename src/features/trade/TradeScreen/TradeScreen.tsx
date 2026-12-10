@@ -46,6 +46,8 @@ import { useDeferredActiveFlag } from '../../../hooks/useDeferredActiveFlag';
 import { useAppForeground } from '../../../hooks/useAppForeground';
 import { useNextFrameValue } from '../../../hooks/useNextFrameValue';
 import { showTradePositionAction } from '../tradePositionActionHostController';
+import { openModifyPositionModal } from '../../modify-position/modifyPositionModalController';
+import { positionItemToModifyTarget } from '../../modify-position/utils/modifyPositionRuntimeDeps';
 import { closeBulkPositionsImmediately, closePositionImmediately } from '../closePositionFlow';
 import { filterPositionsForBulk, positionPairCandidates } from '../tradeFlow';
 import { getLatestLiveSymbolQuote, getLatestLiveSymbolQuotes, LiveSymbolQuoteCommitIntervalProvider } from '../../../query/websocket';
@@ -430,10 +432,14 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
   const appForeground = useAppForeground();
   const appForegroundRef = useRef(appForeground);
   appForegroundRef.current = appForeground;
+  const prevAppForegroundRef = useRef(appForeground);
 
   // Fetch only after the route has painted once so sidebar navigation is visual
   // first, then keep a short MT5-style fallback poll while Trade remains open and foregrounded.
   useEffect(() => {
+    const wasForeground = prevAppForegroundRef.current;
+    prevAppForegroundRef.current = appForeground;
+
     if (!tradeFetchActive || !resolvedLogin) {
       return undefined;
     }
@@ -459,11 +465,33 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       void fetchPositions();
     };
 
-    refreshVisibleTradeLedger();
+    const lastForegroundBootstrapAt =
+      (globalThis as { __rtx5LastForegroundBootstrapAt?: unknown }).__rtx5LastForegroundBootstrapAt;
+    const recentlyBootstrapped =
+      typeof lastForegroundBootstrapAt === 'number' &&
+      Date.now() - lastForegroundBootstrapAt < 2_500;
+    const shouldStaggerForegroundResume =
+      (!wasForeground && appForeground) || recentlyBootstrapped;
+
+    let resumeStaggerTimerId: ReturnType<typeof setTimeout> | null = null;
+    if (shouldStaggerForegroundResume) {
+      // Stagger foreground-resume refresh by 350ms so Frame 0 paints cleanly and we do not
+      // fire a duplicate `/positions/{login}` GET at t=0ms alongside `bootstrapApp()`.
+      resumeStaggerTimerId = setTimeout(() => {
+        resumeStaggerTimerId = null;
+        refreshVisibleTradeLedger();
+      }, 350);
+    } else {
+      refreshVisibleTradeLedger();
+    }
     const refreshIntervalId = setInterval(refreshVisibleTradeLedger, TRADE_SCREEN_REFRESH_INTERVAL_MS);
 
     return () => {
       cancelled = true;
+      if (resumeStaggerTimerId !== null) {
+        clearTimeout(resumeStaggerTimerId);
+        resumeStaggerTimerId = null;
+      }
       clearInterval(refreshIntervalId);
     };
   }, [appForeground, tradeFetchActive, resolvedLogin, fetchPositions]);
@@ -558,6 +586,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
 
     positionVisibilityStore.setVisibleIds(nextIds);
   }).current;
+
+  useEffect(() => {
+    if (renderablePositions.length === 0) {
+      positionVisibilityStore.setVisibleIds(new Set());
+    }
+  }, [positionVisibilityStore, renderablePositions.length]);
 
   const flatListRef = useRef<TradeFlatListHandle>(null);
   const activeSwipeRowIdRef = useRef<string | null>(null);
@@ -872,6 +906,30 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
                   showTradePositionAction('modify', item.id);
                 },
               },
+              {
+                icon: <Ionicons name="pie-chart-outline" size={20} color={textMuted} />,
+                label: t('Partial close'),
+                onPress: () => {
+                  useUIState.getState().hideTradeActionSheet();
+                  if (
+                    requestOrrnnDemoTradeAuth({
+                      kind: 'position-action',
+                      symbol: item.symbol,
+                      action: 'close',
+                    })
+                  ) {
+                    return;
+                  }
+                  if (blockInvestorTradeAction(t)) return;
+                  primePositionSnapshot(item);
+                  openModifyPositionModal({
+                    kind: 'position',
+                    initialMode: 'close',
+                    target: positionItemToModifyTarget(item),
+                    sessionScope: activeSessionNamespace,
+                  });
+                },
+              },
               ...(positionPairCandidates(renderablePositions, item).length > 0
                 ? [
                   {
@@ -949,7 +1007,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
         prefetchOrderTicketData(String(resolvedLogin ?? ''), item.symbol);
       });
     },
-    [accountLoginString, primePositionSnapshot, renderablePositions, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
+    [accountLoginString, activeSessionNamespace, primePositionSnapshot, renderablePositions, resolvedLogin, setChartSymbol, showTradeActionSheet, t],
   );
 
   // Renders a single open-position row or virtualized pending-order row.
@@ -1122,10 +1180,10 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
       >
         {/* Main vertical scrolling list for the Trade screen:
             - `ListHeaderComponent` renders the collapsible account breakdown card + "Positions / Pending Orders" switcher.
-            - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 66ms quote-commit throttling.
+            - When "Positions" is selected, `data` renders each `TradePositionRow` with iOS 33ms quote-commit throttling.
             - When "Pending Orders" is selected, `data` virtualizes each `PendingOrderRow` directly inside the FlatList.
             - `nestedScrollEnabled` and `overScrollMode="always"` ensure smooth vertical scrolling across all touch targets. */}
-        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 66 : undefined}>
+        <LiveSymbolQuoteCommitIntervalProvider intervalMs={Platform.OS === 'ios' ? 33 : undefined}>
           {iosStickyHeroEnabled ? (
             <Animated.FlatList
               ref={flatListRef}
@@ -1147,7 +1205,7 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
               maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
               windowSize={5}
-              updateCellsBatchingPeriod={50}
+              updateCellsBatchingPeriod={16}
               removeClippedSubviews={false}
               viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
               onViewableItemsChanged={handleViewablePositionRowsChanged}
@@ -1184,12 +1242,12 @@ const TradeScreenInner = React.memo(function TradeScreenInner({
               showsVerticalScrollIndicator={false}
               initialNumToRender={TRADE_INITIAL_POSITION_RENDER_COUNT}
               maxToRenderPerBatch={TRADE_POSITION_RENDER_BATCH_SIZE}
-              windowSize={5}
-              updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
+              windowSize={Platform.OS === 'android' ? 3 : 5}
+              updateCellsBatchingPeriod={16}
               removeClippedSubviews={Platform.OS === 'android'}
               viewabilityConfig={TRADE_POSITION_VIEWABILITY_CONFIG}
               onViewableItemsChanged={handleViewablePositionRowsChanged}
-              scrollEventThrottle={Platform.OS === 'ios' ? 50 : 16}
+              scrollEventThrottle={16}
               {...tradeIosScrollPauseHandlers}
               extraData={flatListExtraData}
               renderItem={renderPositionRow}

@@ -2222,6 +2222,7 @@ export function AccountLoginScreen() {
                       source={{ uri: selectedBrokerLogoUri }}
                       style={styles.brokerAvatarImage}
                       resizeMode="contain"
+                      resizeMethod={Platform.OS === 'android' ? 'resize' : undefined}
                       onError={() => setBrokerLogoFailed((prev) => ({
                         ...prev,
                         [selectedBrokerLogoUri]: true,

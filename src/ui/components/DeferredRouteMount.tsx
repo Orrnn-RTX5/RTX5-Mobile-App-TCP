@@ -399,3 +399,14 @@ export function DeferredRouteModule({ load, cacheKey, fallback = null, mountDela
   // Render the loaded route component once both module resolution and mount readiness have completed.
   return <RouteComponent />;
 }
+
+/** Returns read-only statistics about the deferred route module cache. */
+export function getDeferredRouteModuleCacheStats(): {
+  cachedModuleCount: number;
+  cachedKeys: string[];
+} {
+  return {
+    cachedModuleCount: routeModuleCache.size,
+    cachedKeys: Array.from(routeModuleCache.keys()),
+  };
+}

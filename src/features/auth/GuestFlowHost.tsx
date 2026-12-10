@@ -6,8 +6,7 @@
 // selection, signing in, and creating a demo account. It sits near the root of
 // the app and owns one shared full-screen `Modal` that switches cleanly between
 // the broker picker, the "Trading Account Required" choice sheet, the Login
-// form, and the Demo Account signup form — plus the two pre-built instant
-// launch covers (`DemoAccountLaunchCover` and `LoginAccountLaunchCover`).
+// form, and the Demo Account signup form.
 //
 // KEY RESPONSIBILITIES:
 // 1. Startup guest broker: Automatically connects guests to a working public
@@ -55,9 +54,7 @@ import type { BrokerSessionCommitAuthorization } from '../../services/brokerSess
 import { extractMarketSymbols } from '../../domain/marketSymbols';
 import { normalizeSymbol } from '../../domain/symbols';
 import { DemoAccountScreen } from './DemoAccountScreen';
-import { DemoAccountLaunchCover } from './DemoAccountLaunchCover';
 import { releaseDemoAccountLaunchCoverAfterPresented } from './demoAccountLaunchCoverController';
-import { LoginAccountLaunchCover } from './LoginAccountLaunchCover';
 import { releaseLoginAccountLaunchCoverAfterPresented } from './loginAccountLaunchCoverController';
 import { resolveLoginBrokerPresentation } from './loginBrokerPresentation';
 import { LoginAccountScreen } from './LoginAccountScreen';
@@ -732,41 +729,22 @@ export function GuestFlowHost() {
     return c || undefined;
   };
 
-  const coverInitialBalance = resolvePositiveBalance(config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance);
-  const coverCurrency = resolveCurrency(undefined, config);
   const dialogInitialBalance = resolvePositiveBalance(activeRegisteredMeta ? activeRegisteredMeta.balance : (config?.initial_balance ?? config?.demo_initial_balance ?? config?.default_balance));
   const dialogCurrency = resolveCurrency(activeRegisteredMeta, config);
   const isTradeChoicePopup = flow.screen === 'choice' && flow.variant === 'login';
-
-  // What the demo dialog shows on its first render for the selected broker.
-  // The pre-built launch cover uses the same values, so the dialog appears on
-  // top of an identical frame.
-  const coverDemoBroker = demoBrokerOptions.find(broker => broker.brokerId === context?.brokerId);
-  const coverDemoError = localError || (directory.data && !coverDemoBroker?.server ? 'Choose an available broker from the broker list.' : !demoAllowed ? 'Demo signup is disabled. Login and guest browsing are available.' : '');
   const guestModalOpen = brokerPickerVisible || (visible && (Boolean(context) || flow.screen === 'select-broker'));
 
-  // Render the pre-built instant launch covers alongside one shared full-screen
-  // dialog that hosts the broker picker, Demo Account form, Login form, and
-  // the searchable broker switcher sheet. Mount the native <Modal> only while
-  // open so a hidden root RCTModalHostView never participates in iOS UIKit
-  // presentation chains during normal app usage.
-  return <>
-    {/* A constant animation type keeps one native dialog through choice,
-        Login, Demo and broker changes, avoiding competing iOS presentations. */}
+  // Mount the native <Modal> only while open so zero hidden screen clones or
+  // dormant root RCTModalHostView instances sit in idle RAM during normal usage.
+  if (!guestModalOpen) {
+    return null;
+  }
 
-    {/* Pre-built copy of the Demo Account page, revealed in the tap that opens
-        the demo form and released once this dialog is on screen. */}
-    <DemoAccountLaunchCover available={Boolean(context)} brokerId={context?.brokerId ?? ''} brokerName={coverDemoBroker?.name ?? ''} brokerOptions={demoBrokerOptions}
-      leverage={resolveDemoAccountPolicy(config, context?.name ?? '').leverage} initialBalance={coverInitialBalance} currency={coverCurrency} error={coverDemoError}
-      retryMessage={retryAt > now && rateForm === 'demo' ? `Try again in ${Math.ceil((retryAt - now) / 1000)} seconds.` : undefined}
-      termsUrl={config?.terms_url ?? config?.legal?.terms_url} privacyUrl={config?.privacy_url ?? config?.legal?.privacy_url} recoveryUrl={config?.recovery_url} />
-
-    {/* Pre-built copy of the broker Login page, revealed in the tap that picks
-        a broker on the Brokers screen and released the same way. */}
-    <LoginAccountLaunchCover directory={directory.data} remember={remember} />
-    {guestModalOpen ? (
-      <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent supportedOrientations={GUEST_MODAL_ORIENTATIONS}
-        onShow={releaseLaunchCoversAfterPresented}>
+  return (
+    /* A constant animation type keeps one native dialog through choice,
+       Login, Demo and broker changes, avoiding competing iOS presentations. */
+    <Modal visible={brokerPickerVisible || visible && (Boolean(context) || flow.screen === 'select-broker')} animationType="none" onRequestClose={brokerPickerVisible ? closeBrokerPicker : close} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent supportedOrientations={GUEST_MODAL_ORIENTATIONS}
+      onShow={releaseLaunchCoversAfterPresented}>
         {/* This native modal extends behind system bars; seed initialMetrics so Frame 0 never collapses bottom insets. */}
         <SafeAreaProvider initialMetrics={initialWindowMetrics} style={{ flex: 1, backgroundColor: isTradeChoicePopup ? 'transparent' : T.bg }}>
           {flow.screen === 'select-broker' && !flow.context ? <GuestBrokerPicker onBack={close} selectionError={localError}
@@ -821,6 +799,5 @@ export function GuestFlowHost() {
             instantOpen entryMotion="instant" immediateHostHideOnClose runActionAfterClose={false} />
         </SafeAreaProvider>
       </Modal>
-    ) : null}
-  </>;
+  );
 }

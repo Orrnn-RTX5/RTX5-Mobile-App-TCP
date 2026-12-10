@@ -47,6 +47,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 
 // Import React Native UI primitives, animation APIs, hardware back handler, screen/window dimension hooks, keyboard listeners, and touch event types.
 import {
+  ActionSheetIOS,
   Animated,
   BackHandler,
   Dimensions,
@@ -99,6 +100,7 @@ import { scheduleAfterVisualFrame } from '../../../utils/afterVisualFrame';
 // Import lifecycle registrar so the sheet automatically closes and clears touch barriers if the app goes to the background.
 import { registerInteractionLifecycleHandler } from '../../../utils/interactionLifecycle';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
+import { registerMemoryPressureListener } from '../../../utils/memoryPressure';
 
 // Import translation hook `t(...)` to localize sheet titles, search placeholders, and action row labels.
 import { useTranslation } from '../../../i18n/useTranslation';
@@ -256,12 +258,18 @@ type ActionSheetProps = {
 
   // When true on a searchable sheet, keeps the sheet pinned at full height so the keyboard overlays the bottom rows instead of shrinking/lifting the sheet.
   keepFullHeightOnKeyboard?: boolean;
+
+  // Optional custom React content rendered inside the sheet (keeps custom sheet presentation on iOS).
+  customContent?: React.ReactNode;
+
+  // When true on iOS, forces the custom ActionSheet overlay instead of delegating to native ActionSheetIOS.
+  keepCustomSheet?: boolean;
 };
 
 // Subset of `ActionSheetProps` cached in `cachedConfigRef` so an outgoing sheet keeps its visual content while animating closed.
 type CachedActionSheetConfig = Pick<
   ActionSheetProps,
-  'title' | 'titleAlign' | 'compactText' | 'presentation' | 'showActionIcons' | 'deferOffscreenActions' | 'maximumVisibleActionRows' | 'actions' | 'searchable' | 'searchPlaceholder' | 'detent' | 'minimumTopInset' | 'instantOpen' | 'entryMotion' | 'mt5SlideMotionProfile' | 'immediateHostHideOnClose' | 'visualKey' | 'runActionAfterClose' | 'androidKeyboardAvoidance' | 'keepFullHeightOnKeyboard'
+  'title' | 'titleAlign' | 'compactText' | 'presentation' | 'showActionIcons' | 'deferOffscreenActions' | 'maximumVisibleActionRows' | 'actions' | 'searchable' | 'searchPlaceholder' | 'detent' | 'minimumTopInset' | 'instantOpen' | 'entryMotion' | 'mt5SlideMotionProfile' | 'immediateHostHideOnClose' | 'visualKey' | 'runActionAfterClose' | 'androidKeyboardAvoidance' | 'keepFullHeightOnKeyboard' | 'customContent' | 'keepCustomSheet'
 >;
 
 // Minimum row height (48px) for standard single-line actions in `'default'` presentation.
@@ -618,6 +626,8 @@ export function ActionSheet({
   runActionAfterClose = true,
   androidKeyboardAvoidance = 'event',
   keepFullHeightOnKeyboard = false,
+  customContent,
+  keepCustomSheet = false,
 }: ActionSheetProps) {
   // Read device safe-area insets so the sheet avoids the status bar/notch at the top and home indicator at the bottom.
   const insets = useSafeAreaInsets();
@@ -737,6 +747,8 @@ export function ActionSheet({
     runActionAfterClose,
     androidKeyboardAvoidance,
     keepFullHeightOnKeyboard,
+    customContent,
+    keepCustomSheet,
   });
 
   // Package the current render's incoming props into a config object.
@@ -761,6 +773,8 @@ export function ActionSheet({
     runActionAfterClose,
     androidKeyboardAvoidance,
     keepFullHeightOnKeyboard,
+    customContent,
+    keepCustomSheet,
   };
 
   // True when the caller passed non-empty sheet content (either actions, a title, or search config).
@@ -780,6 +794,12 @@ export function ActionSheet({
   // True while a non-MT5 exit animation is still sliding/fading off screen.
   const closeAnimationRunningRef = useRef(false);
 
+  // True after closing or OS memory pressure released heavy hidden `actions` arrays for GC.
+  const hiddenActionsReleasedRef = useRef(false);
+  if (visible) {
+    hiddenActionsReleasedRef.current = false;
+  }
+
   // State counter incremented when a close finishes so the hidden host adopts any newly preloaded config.
   const [, refreshHiddenConfig] = useState(0);
 
@@ -797,11 +817,25 @@ export function ActionSheet({
     closeAnimationRunningRef.current || isStartingClose
   );
 
-  const activeConfig = canAdoptIncomingConfig && hasIncomingConfig
-    ? incomingConfig
-    : cachedConfigRef.current;
+  // Release heavy action lists and screen closures once the sheet is completely hidden
+  // (after exit finishes for non-retained sheets, or on OS memory pressure / backgrounding).
+  const shouldReleaseHiddenActions =
+    !visible &&
+    !closeAnimationRunningRef.current &&
+    !isStartingClose &&
+    (hiddenActionsReleasedRef.current || !incomingConfig.visualKey);
 
-  if (canAdoptIncomingConfig && (visible || hasIncomingConfig)) {
+  const activeConfig = shouldReleaseHiddenActions
+    ? { ...cachedConfigRef.current, actions: [], visualKey: undefined }
+    : canAdoptIncomingConfig && hasIncomingConfig
+      ? incomingConfig
+      : cachedConfigRef.current;
+
+  if (shouldReleaseHiddenActions) {
+    if (cachedConfigRef.current.actions.length > 0) {
+      cachedConfigRef.current = { ...cachedConfigRef.current, actions: [] };
+    }
+  } else if (canAdoptIncomingConfig && (visible || hasIncomingConfig)) {
     cachedConfigRef.current = incomingConfig;
   }
 
@@ -835,6 +869,30 @@ export function ActionSheet({
   const activeRunActionAfterClose = activeConfig.runActionAfterClose ?? false;
   const activeAndroidKeyboardAvoidance = activeConfig.androidKeyboardAvoidance ?? 'event';
   const activeKeepFullHeightOnKeyboard = activeConfig.keepFullHeightOnKeyboard ?? false;
+  const activeCustomContent = activeConfig.customContent;
+  const activeKeepCustomSheet = activeConfig.keepCustomSheet ?? false;
+
+  // Delegate simple non-searchable option menus on iOS directly to built-in UIKit ActionSheetIOS
+  // (native iOS vibrancy / Liquid Glass with zero custom sheet animation or backdrop overhead).
+  const activeIsMt5Plain = activePresentation === 'mt5Plain';
+  const canUseNativeIosActionSheet =
+    Platform.OS === 'ios' &&
+    !activeSearchable &&
+    !activeCustomContent &&
+    !activeKeepCustomSheet &&
+    !activeVisualKey &&
+    activePresentation !== 'mt5TimeframeGrid' &&
+    activeActions.length > 0 &&
+    activeActions.length <= 10 &&
+    activeActions.every((action) => {
+      const rendersCustomIcon = Boolean(action.icon) && (!activeIsMt5Plain || activeShowActionIcons);
+      return !rendersCustomIcon && !action.subtitle;
+    });
+  const useNativeIosActionSheet = visible && canUseNativeIosActionSheet;
+  const nativeIosPresentedKeyRef = useRef<string | null>(null);
+  const nativeIosPresentationIdRef = useRef(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   // Filled from the final capped sheet geometry below. Keeping this in a ref
   // lets retained press-time reveals read the already-resolved hidden layout
@@ -2207,6 +2265,23 @@ export function ActionSheet({
     clearRetainedAdoptionWatchdog();
   }, [clearRetainedAdoptionWatchdog, clearStandardExitFailsafeTimer]);
 
+  // Release retained heavy `actions` arrays (symbol catalogs, screen closures) on
+  // backgrounding, OS memory warnings, or manual trim while the sheet is hidden.
+  useEffect(() => registerMemoryPressureListener(() => {
+    if (
+      reactVisibleRef.current ||
+      retainedVisualOwnerRef.current !== null ||
+      closeAnimationRunningRef.current
+    ) {
+      return;
+    }
+    hiddenActionsReleasedRef.current = true;
+    if (cachedConfigRef.current.actions.length > 0) {
+      cachedConfigRef.current = { ...cachedConfigRef.current, actions: [] };
+    }
+    refreshHiddenConfig((revision) => revision + 1);
+  }), [refreshHiddenConfig]);
+
   // Updates `currentOverlayHeight` and ratchets `measuredHeight` upward when the outer overlay View measures its layout.
   const handleOverlayLayout = useCallback((event: { nativeEvent: { layout: { height: number } } }) => {
     const h = event.nativeEvent.layout.height;
@@ -2463,6 +2538,12 @@ export function ActionSheet({
         hostHiddenImperativelyRef.current = true;
         setMounted(ACTION_SHEET_KEEP_HOST_MOUNTED);
         setKeyboardHeight(0);
+        if (cachedConfigRef.current.actions.length > 0) {
+          cachedConfigRef.current = { ...cachedConfigRef.current, actions: [] };
+        }
+        if (!activeVisualKeyRef.current) {
+          hiddenActionsReleasedRef.current = true;
+        }
 
         // Render the latest hidden preload only after the outgoing sheet is
         // fully transparent, ready for the next press without a close flash.
@@ -2490,7 +2571,7 @@ export function ActionSheet({
       // This passive effect may have been queued by the final visible/search
       // render and execute after a newer hidden layout commit. Never let that
       // stale effect restart the MT5 entry animation after selection closed it.
-      if (!reactVisibleRef.current) {
+      if (!reactVisibleRef.current || useNativeIosActionSheet) {
         return;
       }
 
@@ -2539,7 +2620,113 @@ export function ActionSheet({
     runEntryAnimation,
     setVisibilityBarrierNow,
     sheetTranslateY,
+    useNativeIosActionSheet,
     visible,
+  ]);
+
+  // Invalidate any in-flight native iOS ActionSheetIOS callback on unmount.
+  useEffect(() => () => {
+    nativeIosPresentationIdRef.current += 1;
+    nativeIosPresentedKeyRef.current = null;
+  }, []);
+
+  // Built-in iOS ActionSheetIOS fast path for simple non-searchable option menus.
+  useEffect(() => {
+    if (!useNativeIosActionSheet) {
+      if (nativeIosPresentedKeyRef.current !== null) {
+        nativeIosPresentationIdRef.current += 1;
+        nativeIosPresentedKeyRef.current = null;
+      }
+      return;
+    }
+
+    const presentationKey = `${openRevision}:${activeTitle ?? ''}:${activeActions.length}`;
+    if (nativeIosPresentedKeyRef.current === presentationKey) {
+      return;
+    }
+    nativeIosPresentedKeyRef.current = presentationKey;
+    const myPresentationId = ++nativeIosPresentationIdRef.current;
+
+    const snapshotActions = activeActions;
+    const runAfterClose = activeRunActionAfterClose;
+    const optionLabels = snapshotActions.map((action) =>
+      action.selected === true ? `✓ ${t(action.label)}` : t(action.label),
+    );
+    const cancelLabel = t('Cancel');
+    const options = [...optionLabels, cancelLabel];
+    const cancelButtonIndex = optionLabels.length;
+
+    const destructiveIndices: number[] = [];
+    const disabledButtonIndices: number[] = [];
+    snapshotActions.forEach((action, index) => {
+      if (action.danger) {
+        destructiveIndices.push(index);
+      }
+      if (action.disabled || action.selected === true) {
+        disabledButtonIndices.push(index);
+      }
+    });
+
+    let nativeTitle: string | undefined;
+    let nativeMessage: string | undefined;
+    if (activeTitle) {
+      if (activeTitle.includes(': ')) {
+        const splitIdx = activeTitle.indexOf(': ');
+        nativeTitle = t(activeTitle.slice(0, splitIdx));
+        nativeMessage = activeTitle.slice(splitIdx + 2);
+      } else {
+        nativeTitle = t(activeTitle);
+      }
+    }
+
+    ActionSheetIOS.showActionSheetWithOptions(
+      {
+        title: nativeTitle,
+        message: nativeMessage,
+        options,
+        cancelButtonIndex,
+        destructiveButtonIndex:
+          destructiveIndices.length === 1
+            ? destructiveIndices[0]
+            : destructiveIndices.length > 1
+              ? destructiveIndices
+              : undefined,
+        disabledButtonIndices: disabledButtonIndices.length > 0 ? disabledButtonIndices : undefined,
+        userInterfaceStyle: isDark ? 'dark' : 'light',
+      },
+      (buttonIndex) => {
+        if (nativeIosPresentationIdRef.current !== myPresentationId) return;
+        nativeIosPresentedKeyRef.current = null;
+        mt5DismissCompletedRef.current = true;
+        if (buttonIndex === cancelButtonIndex || buttonIndex < 0 || buttonIndex >= snapshotActions.length) {
+          onCloseRef.current();
+          return;
+        }
+        const chosen = snapshotActions[buttonIndex];
+        if (!chosen || chosen.disabled || chosen.selected === true) {
+          onCloseRef.current();
+          return;
+        }
+        if (runAfterClose) {
+          pendingActionRef.current = chosen.onPress ?? null;
+          onCloseRef.current();
+          return;
+        }
+        try {
+          chosen.onPress?.();
+        } finally {
+          onCloseRef.current();
+        }
+      },
+    );
+  }, [
+    activeActions,
+    activeRunActionAfterClose,
+    activeTitle,
+    isDark,
+    openRevision,
+    t,
+    useNativeIosActionSheet,
   ]);
 
   // When `runActionAfterClose={true}`, waits 1 visual frame after `visible` becomes `false` before firing the queued `action.onPress` callback.
@@ -2782,6 +2969,11 @@ export function ActionSheet({
         : null,
     [filteredActions, isTimeframeGridPresentation, renderTimeframeGridAction],
   );
+
+  // Native iOS ActionSheetIOS handles presentation directly with zero custom sheet tree overhead.
+  if (useNativeIosActionSheet) {
+    return null;
+  }
 
   // Do not render anything if the sheet is both closed and not kept mounted.
   if (!visible && !mounted) {

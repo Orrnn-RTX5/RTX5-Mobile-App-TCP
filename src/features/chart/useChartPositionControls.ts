@@ -327,8 +327,11 @@ export function useChartPositionControls(inputs: Inputs) {
       const work = async () => {
         // Ask the user to confirm: always for reverse; for close and add only when one-click
         // trading is not turned on.
+        const oneClickState = useUserPreferences.getState();
+        const isOneClickTradingActive =
+          oneClickState.oneClickAccepted && oneClickState.oneClickDisclaimerAccepted !== false;
         if (['close', 'add', 'reverse'].includes(action)
-          && (action === 'reverse' || !useUserPreferences.getState().oneClickAccepted)) {
+          && (action === 'reverse' || !isOneClickTradingActive)) {
           const selected = resolve();
           const message = action === 'reverse'
             ? 'Close this exact position, wait for broker confirmation, then place the opposite trade using its remaining volume. The replacement can fail after the close succeeds.'

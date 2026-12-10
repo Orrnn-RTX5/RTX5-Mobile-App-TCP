@@ -140,6 +140,13 @@ const TRADE_HISTORY_CONNECTOR_LINE_WIDTH = 0.55;
 export const TRADE_HISTORY_SEGMENT_OVERLAP_PX = 8;
 export const TRADE_HISTORY_ARROW_OVERLAP_PX = 8;
 
+// Bounds on how much trade history one chart symbol may hold and draw. Older
+// deals, arrows and lines past these counts are dropped so a long account
+// history cannot grow chart memory without limit.
+export const MAX_CHART_TRADE_HISTORY_DEALS_PER_SYMBOL = 2_000;
+export const MAX_CHART_TRADE_HISTORY_MARKERS = 600;
+export const MAX_CHART_TRADE_HISTORY_SEGMENTS = 300;
+
 export type RenderedTradeHistorySegmentBounds = {
   fromX: number;
   fromY: number;
@@ -316,18 +323,23 @@ const normalizeDealExecutions = (
     if (record.canceled === true || record.cancelled === true) {
       return;
     }
-    const symbol = normalizeChartOverlaySymbol(String(record.symbol ?? ''));
+    // Other-symbol deals are the common case in an unfiltered deal list, so
+    // reject them before spending work on action, entry, volume, price and time.
+    if (normalizeChartOverlaySymbol(String(record.symbol ?? '')) !== normalizedChartSymbol) {
+      return;
+    }
+    // The symbol was just proven equal to the chart symbol.
+    const symbol = normalizedChartSymbol;
     const action = normalizeAction(record.action);
     const entry = normalizeEntry(record.entry);
     const volume = toFinitePositiveNumber(record.volume);
     const price = toFinitePositiveNumber(record.price);
     const time = normalizeTimestampToSeconds(record.time);
 
-    // Skip deals for other symbols and rows that are not real buys or sells (for example deposits)
-    // or that miss a volume, price or time.
+    // Skip rows that are not real buys or sells (for example deposits) or that
+    // miss a volume, price or time.
     if (
-      symbol !== normalizedChartSymbol
-      || !action
+      !action
       || !entry
       || volume === null
       || price === null
@@ -369,8 +381,12 @@ const normalizeDealExecutions = (
     }
   });
 
-  // All unique deals, oldest first.
-  return [...uniqueExecutions.values()].sort(compareNormalizedExecutions);
+  // All unique deals, oldest first. A symbol with a very long history keeps
+  // only its newest deals so memory stays bounded.
+  const sorted = [...uniqueExecutions.values()].sort(compareNormalizedExecutions);
+  return sorted.length > MAX_CHART_TRADE_HISTORY_DEALS_PER_SYMBOL
+    ? sorted.slice(sorted.length - MAX_CHART_TRADE_HISTORY_DEALS_PER_SYMBOL)
+    : sorted;
 };
 
 // Turns the currently open trades of this symbol into clean "in" executions (their entry), so the
@@ -715,23 +731,33 @@ const segmentGeometrySignature = (
 
 // Sorts arrows by time, then price, then id; and lines by start time, end time, then id. A fixed
 // order means the same data always gives the same result, so the chart is not redrawn for nothing.
-const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryOverlay => ({
-  markers: result.markers.sort((left, right) => {
+// After sorting, only the newest arrows and lines are kept so the drawn result stays bounded.
+const sortOverlayResult = (result: ChartTradeHistoryOverlay): ChartTradeHistoryOverlay => {
+  const markers = result.markers.sort((left, right) => {
     if (left.time !== right.time) return left.time - right.time;
     const leftPrice = left.price ?? 0;
     const rightPrice = right.price ?? 0;
     if (leftPrice !== rightPrice) return leftPrice - rightPrice;
 
     return left.id.localeCompare(right.id);
-  }),
+  });
 
   // Lines: by start time, then end time, then id.
-  tradeHistorySegments: result.tradeHistorySegments.sort((left, right) => {
+  const segments = result.tradeHistorySegments.sort((left, right) => {
     if (left.fromTime !== right.fromTime) return left.fromTime - right.fromTime;
     if (left.toTime !== right.toTime) return left.toTime - right.toTime;
     return left.id.localeCompare(right.id);
-  }),
-});
+  });
+
+  return {
+    markers: markers.length > MAX_CHART_TRADE_HISTORY_MARKERS
+      ? markers.slice(markers.length - MAX_CHART_TRADE_HISTORY_MARKERS)
+      : markers,
+    tradeHistorySegments: segments.length > MAX_CHART_TRADE_HISTORY_SEGMENTS
+      ? segments.slice(segments.length - MAX_CHART_TRADE_HISTORY_SEGMENTS)
+      : segments,
+  };
+};
 
 // Builds all trade history arrows and joining lines for this chart.
 /**

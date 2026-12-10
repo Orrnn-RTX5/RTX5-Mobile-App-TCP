@@ -72,8 +72,53 @@ import {
 import { registerMemoryPressureListener } from '../utils/memoryPressure';
 
 const SUPER_ADMIN_LOGO_CACHE_MAX_ENTRIES = 40;
+const MAX_CONCURRENT_SUPER_ADMIN_LOGO_FETCHES = 2;
+const DIRECT_RENDERABLE_IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)(?:\?|#|$)/i;
+
 const resolvedLogoCache = new Map<string, CachedLogoResolution>();
 const activeLogoFetchControllers = new Set<AbortController>();
+let activeLogoFetchCount = 0;
+const logoFetchWaitQueue: Array<(aborted: boolean) => void> = [];
+
+function releaseLogoFetchSlot(): void {
+  activeLogoFetchCount = Math.max(0, activeLogoFetchCount - 1);
+  while (activeLogoFetchCount < MAX_CONCURRENT_SUPER_ADMIN_LOGO_FETCHES && logoFetchWaitQueue.length > 0) {
+    const next = logoFetchWaitQueue.shift();
+    if (next) {
+      activeLogoFetchCount += 1;
+      next(false);
+    }
+  }
+}
+
+/**
+ * Returns true when `logoUrl` is already a directly renderable image URI
+ * (`data:image/...` or a standard `.png`/`.jpg`/`.jpeg`/`.webp`/`.gif` asset)
+ * so `<Image>` can fetch and cache it natively without a redundant JS download.
+ * Returns false for `.ico` files and extensionless proxy endpoints that may
+ * serve `.ico` bytes.
+ */
+export function isDirectRenderableSuperAdminLogoUrl(logoUrl?: string | null): boolean {
+  const raw = String(logoUrl ?? '').trim();
+  if (!raw || isLocalBridgePlaceholderLogoUrl(raw)) return false;
+  if (/^data:image\//i.test(raw)) return true;
+  return DIRECT_RENDERABLE_IMAGE_EXT_RE.test(raw);
+}
+
+/**
+ * Synchronously reads an unexpired cached logo resolution (`data:` URI,
+ * versioned URL, or `''` for known 404), or returns `null` when not cached.
+ */
+export function getCachedSuperAdminLogoUri(logoUrl: string): string | null {
+  const cleanUrl = String(logoUrl ?? '').trim();
+  if (!cleanUrl) return '';
+  if (/^data:image\//i.test(cleanUrl)) return cleanUrl;
+  const cached = resolvedLogoCache.get(cleanUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.uri;
+  }
+  return null;
+}
 
 /** Aborts all currently in-flight Super Admin broker logo downloads (`RTX5-MOBILE-4` / `RTX5-MOBILE-6`). */
 export function abortInFlightSuperAdminLogoFetches(): number {
@@ -87,6 +132,13 @@ export function abortInFlightSuperAdminLogoFetches(): number {
     }
   }
   activeLogoFetchControllers.clear();
+  while (logoFetchWaitQueue.length > 0) {
+    const waiter = logoFetchWaitQueue.shift();
+    if (waiter) {
+      abortedCount += 1;
+      waiter(true);
+    }
+  }
   return abortedCount;
 }
 
@@ -104,12 +156,22 @@ export function clearSuperAdminBrokerLogoCache(): void {
   resolvedLogoCache.clear();
 }
 
+const isAndroidLogoRuntime: boolean = (() => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return (require('react-native') as { Platform?: { OS?: string } })?.Platform?.OS === 'android';
+  } catch {
+    return false;
+  }
+})();
+
 registerMemoryPressureListener((reason) => {
-  if (reason === 'memoryWarning') {
+  if (reason === 'memoryWarning' || reason === 'manual') {
     resolvedLogoCache.clear();
     return;
   }
-  while (resolvedLogoCache.size > 16) {
+  const maxBackgroundEntries = isAndroidLogoRuntime ? 10 : 16;
+  while (resolvedLogoCache.size > maxBackgroundEntries) {
     const oldestKey = resolvedLogoCache.keys().next().value;
     if (oldestKey === undefined) break;
     resolvedLogoCache.delete(oldestKey);
@@ -119,42 +181,65 @@ const inFlightLogoResolutions = new Map<string, Promise<string>>();
 
 // Base64 alphabet for pure-JS encoding (works identically in Hermes, JSC, V8, and Node).
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const BASE64_CODES = new Uint8Array(64);
+for (let idx = 0; idx < 64; idx += 1) {
+  BASE64_CODES[idx] = BASE64_ALPHABET.charCodeAt(idx);
+}
+const BASE64_PAD_CODE = 61; // '='
+// Encode 1,536 input bytes (512 triplets -> 2,048 base64 chars) per String.fromCharCode
+// block instead of allocating 34,000+ 4-char strings for ~100 KB PNG logos.
+const BASE64_BLOCK_BYTES = 1536;
+const BASE64_BLOCK_CHARS = 2048;
 
 function encodeUint8ArrayToBase64(bytes: Uint8Array): string {
   const len = bytes.length;
   if (len === 0) return '';
 
   const chunks: string[] = [];
+  const blockLen = len < BASE64_BLOCK_BYTES ? Math.ceil(len / 3) * 4 : BASE64_BLOCK_CHARS;
+  const codeBuf = new Array<number>(blockLen);
+
   let i = 0;
-  for (; i + 2 < len; i += 3) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+  while (i < len) {
+    const blockEnd = Math.min(i + BASE64_BLOCK_BYTES, len);
+    const fullTripletEnd = i + Math.floor((blockEnd - i) / 3) * 3;
+    let out = 0;
+
+    for (; i < fullTripletEnd; i += 3) {
+      const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      codeBuf[out++] = BASE64_CODES[(n >>> 18) & 63];
+      codeBuf[out++] = BASE64_CODES[(n >>> 12) & 63];
+      codeBuf[out++] = BASE64_CODES[(n >>> 6) & 63];
+      codeBuf[out++] = BASE64_CODES[n & 63];
+    }
+
+    if (blockEnd === len && i < len) {
+      const remaining = len - i;
+      if (remaining === 1) {
+        const n = bytes[i] << 16;
+        codeBuf[out++] = BASE64_CODES[(n >>> 18) & 63];
+        codeBuf[out++] = BASE64_CODES[(n >>> 12) & 63];
+        codeBuf[out++] = BASE64_PAD_CODE;
+        codeBuf[out++] = BASE64_PAD_CODE;
+        i += 1;
+      } else if (remaining === 2) {
+        const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
+        codeBuf[out++] = BASE64_CODES[(n >>> 18) & 63];
+        codeBuf[out++] = BASE64_CODES[(n >>> 12) & 63];
+        codeBuf[out++] = BASE64_CODES[(n >>> 6) & 63];
+        codeBuf[out++] = BASE64_PAD_CODE;
+        i += 2;
+      }
+    }
+
     chunks.push(
-      BASE64_ALPHABET[(n >>> 18) & 63] +
-      BASE64_ALPHABET[(n >>> 12) & 63] +
-      BASE64_ALPHABET[(n >>> 6) & 63] +
-      BASE64_ALPHABET[n & 63],
+      out === codeBuf.length
+        ? String.fromCharCode.apply(null, codeBuf)
+        : String.fromCharCode.apply(null, codeBuf.slice(0, out)),
     );
   }
 
-  const remaining = len - i;
-  if (remaining === 1) {
-    const n = bytes[i] << 16;
-    chunks.push(
-      BASE64_ALPHABET[(n >>> 18) & 63] +
-      BASE64_ALPHABET[(n >>> 12) & 63] +
-      '==',
-    );
-  } else if (remaining === 2) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
-    chunks.push(
-      BASE64_ALPHABET[(n >>> 18) & 63] +
-      BASE64_ALPHABET[(n >>> 12) & 63] +
-      BASE64_ALPHABET[(n >>> 6) & 63] +
-      '=',
-    );
-  }
-
-  return chunks.join('');
+  return chunks.length === 1 ? chunks[0] : chunks.join('');
 }
 
 function readUint16LE(bytes: Uint8Array, offset: number): number {
@@ -562,6 +647,17 @@ export async function resolveRenderableSuperAdminLogoUri(
     return cached.uri;
   }
 
+  // Standard directly-renderable image extensions (`.png`/`.jpg`/`.jpeg`/`.webp`/`.gif`)
+  // never need a JS `arrayBuffer()` probe on non-forced loads: let `<Image>` download
+  // once and honor native HTTP caching instead of fetching every logo twice.
+  if (!forceRefresh && isDirectRenderableSuperAdminLogoUrl(cleanUrl)) {
+    setResolvedLogoCacheEntry(cleanUrl, {
+      uri: cleanUrl,
+      expiresAt: now + SUPER_ADMIN_LOGO_SUCCESS_TTL_MS,
+    });
+    return cleanUrl;
+  }
+
   if (isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
     return cached?.uri || cleanUrl;
   }
@@ -573,7 +669,28 @@ export async function resolveRenderableSuperAdminLogoUri(
   }
 
   const timeoutMs = options?.timeoutMs ?? SUPER_ADMIN_LOGO_FETCH_TIMEOUT_MS;
+  // Acquire a bounded concurrency slot synchronously when available so single
+  // logo fetches still initiate on the current turn (zero extra microtask delay).
+  const acquiredSynchronously = activeLogoFetchCount < MAX_CONCURRENT_SUPER_ADMIN_LOGO_FETCHES;
+  if (acquiredSynchronously) {
+    activeLogoFetchCount += 1;
+  }
+
   const request = (async (): Promise<string> => {
+    let holdsSlot = acquiredSynchronously;
+    if (!holdsSlot) {
+      const abortedWhileQueued = await new Promise<boolean>((resolve) => {
+        logoFetchWaitQueue.push(resolve);
+      });
+      if (abortedWhileQueued || isTimedFetchBackgroundSuspended() || isTimedFetchOtaReloadQuiesced()) {
+        if (!abortedWhileQueued) {
+          releaseLogoFetchSlot();
+        }
+        return cached?.uri || cleanUrl;
+      }
+      holdsSlot = true;
+    }
+
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     if (controller) {
       activeLogoFetchControllers.add(controller);
@@ -582,7 +699,7 @@ export async function resolveRenderableSuperAdminLogoUri(
 
     // Super Admin sends `Cache-Control: public, max-age=3600` on `/api/v1/brokers/:id/logo`.
     // Bust OkHttp/NSURLSession/proxy caches with both no-cache headers and a timestamp query
-    // parameter on forceRefresh so changes uploaded in Super Admin appear immediately.
+    // parameter ONLY on explicit `forceRefresh` so cold starts reuse cached assets.
     const fetchUrl = forceRefresh
       ? appendQueryParam(cleanUrl, '_rtx5v', String(Date.now()))
       : cleanUrl;
@@ -667,6 +784,9 @@ export async function resolveRenderableSuperAdminLogoUri(
       if (timer !== null) clearTimeout(timer);
       if (controller) activeLogoFetchControllers.delete(controller);
       inFlightLogoResolutions.delete(inFlightKey);
+      if (holdsSlot) {
+        releaseLogoFetchSlot();
+      }
     }
   })();
 
@@ -677,6 +797,20 @@ export async function resolveRenderableSuperAdminLogoUri(
 /** Test helper to clear the in-memory Super Admin logo inspection cache. */
 export function __clearSuperAdminBrokerLogoCacheForTests(): void {
   abortInFlightSuperAdminLogoFetches();
+  activeLogoFetchCount = 0;
   resolvedLogoCache.clear();
   inFlightLogoResolutions.clear();
+}
+
+/** Returns read-only diagnostics about the broker logo cache. */
+export function getSuperAdminBrokerLogoCacheStats(): { entryCount: number; approxBytes: number } {
+  let approxBytes = 0;
+  for (const [key, entry] of resolvedLogoCache.entries()) {
+    // JS UTF-16 strings use ~2 bytes per code unit (data:image/png base64 logos dominate).
+    approxBytes += (key.length + (entry.uri?.length ?? 0)) * 2;
+  }
+  return {
+    entryCount: resolvedLogoCache.size,
+    approxBytes,
+  };
 }

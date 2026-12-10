@@ -294,7 +294,7 @@ test('compact footer buy and sell prices stay centered independently from labels
 
   // Price text is static white — per-tick color animation blinked the strip.
   assert.doesNotMatch(buttonSource, /ChartTradeButtonPriceFlash|Animated\.View|Animated\.timing/);
-  assert.match(buttonSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = Platform\.OS === 'ios' \? 80 : 16/);
+  assert.match(buttonSource, /const TRADE_BUTTON_QUOTE_COMMIT_INTERVAL_MS = 16;/);
   assert.match(buttonSource, /const TRADE_BUTTON_PRICE_TEXT_COLOR = '#FFFFFF'/);
   assert.doesNotMatch(buttonSource, /TRADE_BUTTON_PRICE_UP_FLASH|TRADE_BUTTON_PRICE_DOWN_FLASH|TRADE_BUTTON_PRICE_FLASH_MS/);
   assert.match(buttonSource, /const ChartTradeButtonPriceText = React\.memo/);

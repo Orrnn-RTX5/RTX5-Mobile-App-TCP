@@ -130,14 +130,24 @@ test('a missing quote cannot execute a direct order with One Click ON', () => {
   assert.ok(!stale.events.includes('navigation'));
 });
 
-// The Buy and Sell buttons react on the first touch with no delay, and the handler does not use a
-// timer to unlock taps.
+// The Buy and Sell buttons sit inside a ScrollView: they avoid touch-down firing on iOS
+// (no activateOnTouchStart; activateOnPressIn only off iOS) while keeping zero press delay and no
+// timer-based tap unlock.
 test('quote-details trade actions activate on touch-down without a timer-based reset', () => {
   for (const side of ['buy', 'sell']) {
-    const start = source.indexOf(`onPress={() => handleTrade('${side}')}`);
-    assert.ok(start > 0);
-    const props = source.slice(start, source.indexOf('latencyLabel=', start));
-    assert.match(props, /activateOnPressIn[\s\S]*activateOnTouchStart[\s\S]*unstable_pressDelay=\{0\}/);
+    const pattern = `onPress={() => handleTrade('${side}')}`;
+    let cursor = 0;
+    let matchCount = 0;
+    while (true) {
+      const start = source.indexOf(pattern, cursor);
+      if (start < 0) break;
+      matchCount += 1;
+      const props = source.slice(start, source.indexOf('latencyLabel=', start));
+      assert.match(props, /activateOnPressIn=\{Platform\.OS !== 'ios'\}[\s\S]*unstable_pressDelay=\{0\}/);
+      assert.doesNotMatch(props, /activateOnTouchStart/);
+      cursor = start + pattern.length;
+    }
+    assert.ok(matchCount > 0);
   }
 
   assert.doesNotMatch(handler!.getText(file), /setTimeout|releaseTradeTapLockAfter/);

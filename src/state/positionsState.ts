@@ -190,6 +190,8 @@ type PositionsState = {
   // UI: Records a locally synthesized closed position so it appears immediately on the History tab.
   recordClosedPosition: (position: PositionItem, details?: ClosedPositionRecordDetails) => void;
 
+  recordClosedPositionsBatch: (entries: Array<{ position: PositionItem; details?: ClosedPositionRecordDetails }>) => void;
+
   // UI: Removes a single position by ticket ID from the open positions list and snapshots.
   removePosition: (positionId: string | number) => void;
 
@@ -213,6 +215,15 @@ type PositionsState = {
 
   // UI: Restores a position row back into the open list if an optimistic close request fails.
   rollbackOptimisticClose: (position: PositionItem) => void;
+
+  // UI: Locally shrinks a position after a broker-confirmed partial close, scaling margin down in proportion.
+  commitPartialPositionClose: (positionId: string | number, remainingVolume: number) => void;
+
+  // UI: Optimistically updates the SL/TP levels on one open position after a confirmed protection edit.
+  patchPositionProtection: (
+    positionId: string | number,
+    patch: { sl?: number; tp?: number },
+  ) => void;
 
   // Merges a batch of raw backend position DTOs into the store.
   applyPositionsSnapshot: (
@@ -257,6 +268,75 @@ const OPTIMISTIC_CLOSE_SUPPRESS_MS = 60_000;
 // After a close tap we hide that ticket immediately. This guard stops a stale
 // positions poll from briefly adding the same position back before backend sync.
 const optimisticCloseUntilByPositionId = new Map<string, number>();
+
+// Duration (15 seconds) during which a lagging poll snapshot must not undo a confirmed partial close.
+const PARTIAL_CLOSE_VOLUME_GUARD_MS = 15_000;
+
+// Per-ticket reduced volume after a confirmed partial close, kept until the broker snapshot agrees.
+const partialCloseVolumeGuardByPositionId = new Map<string, { volume: number; untilMs: number }>();
+
+const pruneExpiredPositionGuards = (now = Date.now()): void => {
+  optimisticCloseUntilByPositionId.forEach((until, id) => {
+    if (until <= now) {
+      optimisticCloseUntilByPositionId.delete(id);
+    }
+  });
+  partialCloseVolumeGuardByPositionId.forEach((guard, id) => {
+    if (guard.untilMs <= now) {
+      partialCloseVolumeGuardByPositionId.delete(id);
+    }
+  });
+};
+
+// Clamps any incoming position whose volume is still higher than a just-confirmed partial close.
+//
+// A poll that started before the broker applied the partial close can carry the old
+// larger volume for a few seconds. While the guard is active, that stale higher volume
+// is pulled back down to the confirmed remaining volume (with margin scaled in the same
+// proportion). An equal or smaller incoming volume means the broker snapshot now agrees,
+// so the guard is cleared right away. Expired guards are dropped lazily.
+const applyPartialCloseVolumeGuard = (positions: PositionItem[]): PositionItem[] => {
+  if (partialCloseVolumeGuardByPositionId.size === 0) {
+    return positions;
+  }
+
+  const now = Date.now();
+  let changed = false;
+
+  const nextPositions = positions.map((position) => {
+    const key = String(position.id);
+    const guard = partialCloseVolumeGuardByPositionId.get(key);
+    if (!guard) {
+      return position;
+    }
+
+    if (guard.untilMs <= now) {
+      partialCloseVolumeGuardByPositionId.delete(key);
+      return position;
+    }
+
+    if (!(position.volume > guard.volume + 1e-9)) {
+      partialCloseVolumeGuardByPositionId.delete(key);
+      return position;
+    }
+
+    changed = true;
+    const nextMargin =
+      typeof position.margin === 'number' &&
+      Number.isFinite(position.margin) &&
+      position.volume > 0
+        ? position.margin * (guard.volume / position.volume)
+        : position.margin;
+
+    return {
+      ...position,
+      volume: guard.volume,
+      ...(nextMargin !== undefined ? { margin: nextMargin } : {}),
+    };
+  });
+
+  return changed ? nextPositions : positions;
+};
 
 // Persisted JSON envelope written to AsyncStorage for session-scoped open positions.
 type CachedOpenPositionsPayload = {
@@ -419,7 +499,9 @@ const resolvePositionId = (value: unknown): string | null => {
 
 // Records a 60-second optimistic-close suppression deadline for `positionId`.
 const markPositionOptimisticallyClosing = (positionId: string | number) => {
-  optimisticCloseUntilByPositionId.set(String(positionId), Date.now() + OPTIMISTIC_CLOSE_SUPPRESS_MS);
+  const now = Date.now();
+  if (optimisticCloseUntilByPositionId.size > 32) pruneExpiredPositionGuards(now);
+  optimisticCloseUntilByPositionId.set(String(positionId), now + OPTIMISTIC_CLOSE_SUPPRESS_MS);
 };
 
 // Removes the optimistic-close suppression entry for `positionId` (used on rollback).
@@ -635,7 +717,7 @@ const getRetryAfterSeconds = (error: unknown): number | null => {
 };
 
 // Upper bound on retained known-open and synthesized recently-closed positions per session.
-const MAX_RETAINED_SESSION_POSITIONS = 500;
+const MAX_RETAINED_SESSION_POSITIONS = 150;
 
 // Parses a position open/close timestamp (number or string in seconds, ms, or ISO format) into Unix seconds.
 const parsePositionOpenTimeSeconds = (openTime: unknown, fallbackSeconds: number): number => {
@@ -739,6 +821,8 @@ const mergeKnownOpenPositions = (
     ? values.slice(values.length - MAX_RETAINED_SESSION_POSITIONS)
     : values;
 };
+
+const removeIdsFromKnownOpenPositions = (existing: PositionItem[], removedIds: ReadonlySet<string>): PositionItem[] => { if (existing.length === 0 || removedIds.size === 0) return existing; const filtered = existing.filter((p) => !removedIds.has(String(p.id))); return filtered.length === existing.length ? existing : filtered; };
 
 // Looks up a position by ID across active `positions`, primed `positionSnapshots`, and `knownOpenPositions`.
 const findKnownPositionById = (
@@ -1036,7 +1120,9 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
 
   // UI: Replaces the open positions list (e.g. from a direct caller) and schedules a cache write.
   setPositions: (positions) => {
-    const nextPositions = withoutOptimisticallyClosingPositions(dedupePositionsById(positions));
+    const nextPositions = applyPartialCloseVolumeGuard(
+      withoutOptimisticallyClosingPositions(dedupePositionsById(positions)),
+    );
     const accountLogin = get().lastFetchLogin ?? get().hydratedLogin ?? resolveTradingLoginString();
     scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
     set((state) => ({
@@ -1089,9 +1175,13 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         details?.accountLogin ?? state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
       const closedRecord = buildSynthesizedClosedPosition(position, accountLogin, details);
       const closedDeal = buildSynthesizedClosedDeal(closedRecord, details);
+      const stillOpen = state.positions.some((p) => String(p.id) === String(position.id));
+      const knownOpenPositions = stillOpen
+        ? state.knownOpenPositions
+        : removeIdsFromKnownOpenPositions(state.knownOpenPositions, new Set([String(position.id)]));
 
       return {
-        knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, [position]),
+        knownOpenPositions,
         recentlyClosedPositions: closedRecord
           ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
           : state.recentlyClosedPositions,
@@ -1101,8 +1191,52 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       };
     }),
 
+  recordClosedPositionsBatch: (entries) =>
+    set((state) => {
+      if (!Array.isArray(entries) || entries.length === 0) {
+        return {};
+      }
+
+      const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
+      const closedRecords: ClosedPosition[] = [];
+      const closedDeals: Deal[] = [];
+      const closedIds = new Set<string>();
+      for (const entry of entries) {
+        closedIds.add(String(entry.position.id));
+        const closedRecord = buildSynthesizedClosedPosition(
+          entry.position,
+          entry.details?.accountLogin ?? accountLogin,
+          entry.details,
+        );
+        if (!closedRecord) {
+          continue;
+        }
+        closedRecords.push(closedRecord);
+        const closedDeal = buildSynthesizedClosedDeal(closedRecord, entry.details);
+        if (closedDeal) {
+          closedDeals.push(closedDeal);
+        }
+      }
+
+      const openIds = new Set(state.positions.map((p) => String(p.id)));
+      const removedIds = new Set([...closedIds].filter((id) => !openIds.has(id)));
+
+      return {
+        knownOpenPositions: removeIdsFromKnownOpenPositions(state.knownOpenPositions, removedIds),
+        recentlyClosedPositions:
+          closedRecords.length > 0
+            ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, closedRecords)
+            : state.recentlyClosedPositions,
+        recentlyClosedDeals:
+          closedDeals.length > 0
+            ? upsertRecentlyClosedDeals(state.recentlyClosedDeals, closedDeals)
+            : state.recentlyClosedDeals,
+      };
+    }),
+
   // UI: Removes `positionId` from `positions` and `positionSnapshots`, synthesizing a closed record only if not already recorded.
   removePosition: (positionId) => {
+    partialCloseVolumeGuardByPositionId.delete(String(positionId));
     set((state) => {
       const nextPositions = state.positions.filter((position) => String(position.id) !== String(positionId));
       const accountLogin = state.lastFetchLogin ?? state.hydratedLogin ?? resolveTradingLoginString();
@@ -1129,9 +1263,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         positionSnapshots: Object.fromEntries(
           Object.entries(state.positionSnapshots).filter(([id]) => id !== String(positionId)),
         ),
-        knownOpenPositions: removedPosition
-          ? mergeKnownOpenPositions(state.knownOpenPositions, [removedPosition])
-          : state.knownOpenPositions,
+        knownOpenPositions: removeIdsFromKnownOpenPositions(state.knownOpenPositions, new Set([String(positionId)])),
         recentlyClosedPositions: closedRecord
           ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
           : state.recentlyClosedPositions,
@@ -1170,7 +1302,6 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       const accountLogin = entries[0]?.details?.accountLogin ?? fallbackLogin;
       scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
 
-      const batchPositions = entries.map((entry) => entry.position);
       const synthesizedRecords: ClosedPosition[] = [];
       const synthesizedDeals: Deal[] = [];
       for (const entry of entries) {
@@ -1198,7 +1329,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
       return {
         positions: nextPositions,
         positionSnapshots: nextSnapshots,
-        knownOpenPositions: mergeKnownOpenPositions(state.knownOpenPositions, batchPositions),
+        knownOpenPositions: removeIdsFromKnownOpenPositions(state.knownOpenPositions, closedIds),
         recentlyClosedPositions: synthesizedRecords.length > 0
           ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedRecords)
           : state.recentlyClosedPositions,
@@ -1287,6 +1418,116 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
     flushPositionsSubscribersNow();
   },
 
+  // UI: Shrinks one position to `remainingVolume` after a broker-confirmed partial close.
+  //
+  // Margin shrinks in the same proportion as volume, and the reduced volume is written
+  // to the open list, the primed snapshot, and the session-known list in one update so
+  // the Trade row, Chart lines, and a reopened dialog all agree at once. A 15-second
+  // guard (see `applyPartialCloseVolumeGuard`) stops a lagging poll snapshot that still
+  // carries the old larger volume from undoing the shrink before the broker catches up.
+  // The freed-margin balance update stays in the runtime deps layer, which owns the
+  // live-account store, so this file never imports that store.
+  commitPartialPositionClose: (positionId, remainingVolume) => {
+    if (!Number.isFinite(remainingVolume) || remainingVolume <= 0) {
+      return;
+    }
+
+    const key = String(positionId);
+    const current = get();
+    const source =
+      current.positions.find((position) => String(position.id) === key) ??
+      current.positionSnapshots[key] ??
+      current.knownOpenPositions.find((position) => String(position.id) === key);
+    if (!source) {
+      return;
+    }
+
+    const nextMargin =
+      typeof source.margin === 'number' && Number.isFinite(source.margin) && source.volume > 0
+        ? source.margin * (remainingVolume / source.volume)
+        : source.margin;
+    const now = Date.now();
+
+    if (partialCloseVolumeGuardByPositionId.size > 32) pruneExpiredPositionGuards(now);
+    partialCloseVolumeGuardByPositionId.set(key, {
+      volume: remainingVolume,
+      untilMs: now + PARTIAL_CLOSE_VOLUME_GUARD_MS,
+    });
+
+    const patchPositionVolume = (position: PositionItem): PositionItem =>
+      String(position.id) === key
+        ? {
+            ...position,
+            volume: remainingVolume,
+            ...(nextMargin !== undefined ? { margin: nextMargin } : {}),
+            clientModifiedAt: now,
+          }
+        : position;
+
+    const nextPositions = current.positions.map(patchPositionVolume);
+    const accountLogin = current.lastFetchLogin ?? current.hydratedLogin ?? resolveTradingLoginString();
+    scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
+
+    set({
+      positions: nextPositions,
+      positionSnapshots: current.positionSnapshots[key]
+        ? {
+            ...current.positionSnapshots,
+            [key]: patchPositionVolume(current.positionSnapshots[key]),
+          }
+        : current.positionSnapshots,
+      knownOpenPositions: current.knownOpenPositions.map(patchPositionVolume),
+    });
+    flushPositionsSubscribersNow();
+  },
+
+  // UI: Writes confirmed SL/TP levels onto one open position right away.
+  //
+  // A level of 0 (or less) means "no stop set", so it is stored as `undefined`. Only the
+  // fields present in `patch` change; a missing field keeps its current level. The open
+  // list and the primed snapshot are updated together so the row badges and a reopened
+  // dialog show the saved levels without waiting for the next poll.
+  patchPositionProtection: (positionId, patch) => {
+    if (patch.sl === undefined && patch.tp === undefined) {
+      return;
+    }
+
+    const key = String(positionId);
+    const current = get();
+    const source =
+      current.positions.find((position) => String(position.id) === key) ??
+      current.positionSnapshots[key];
+    if (!source) {
+      return;
+    }
+
+    const now = Date.now();
+    const patchProtection = (position: PositionItem): PositionItem =>
+      String(position.id) === key
+        ? {
+            ...position,
+            ...(patch.sl !== undefined ? { sl: patch.sl > 0 ? patch.sl : undefined } : {}),
+            ...(patch.tp !== undefined ? { tp: patch.tp > 0 ? patch.tp : undefined } : {}),
+            clientModifiedAt: now,
+          }
+        : position;
+
+    const nextPositions = current.positions.map(patchProtection);
+    const accountLogin = current.lastFetchLogin ?? current.hydratedLogin ?? resolveTradingLoginString();
+    scheduleOpenPositionsCacheWrite(accountLogin, nextPositions);
+
+    set({
+      positions: nextPositions,
+      positionSnapshots: current.positionSnapshots[key]
+        ? {
+            ...current.positionSnapshots,
+            [key]: patchProtection(current.positionSnapshots[key]),
+          }
+        : current.positionSnapshots,
+    });
+    flushPositionsSubscribersNow();
+  },
+
   // UI: Merges an array of position DTOs into the store, invalidating history queries and synthesizing closed rows for any removed tickets.
   applyPositionsSnapshot: (dtos, accountLogin, options) =>
     set((state) => {
@@ -1294,8 +1535,10 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         ? dtos.filter((dto) => !isPositionOptimisticallyClosing(resolvePositionId(dto)))
         : [];
 
-      const nextPositions = withoutOptimisticallyClosingPositions(
-        buildMergedPositions(state.positions, incomingDtos, options),
+      const nextPositions = applyPartialCloseVolumeGuard(
+        withoutOptimisticallyClosingPositions(
+          buildMergedPositions(state.positions, incomingDtos, options),
+        ),
       );
 
       const terminalPositionIds = new Set(
@@ -1374,10 +1617,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             Object.entries(state.positionSnapshots).filter(([id]) => !removedPositionIds.has(id)),
           )
           : state.positionSnapshots,
-        knownOpenPositions: mergeKnownOpenPositions(
-          loginChanged ? [] : state.knownOpenPositions,
-          nextPositions,
-        ),
+        knownOpenPositions: mergeKnownOpenPositions(loginChanged ? [] : removeIdsFromKnownOpenPositions(state.knownOpenPositions, removedPositionIds), nextPositions),
         recentlyClosedPositions: loginChanged
           ? []
           : upsertRecentlyClosedPositions(state.recentlyClosedPositions, synthesizedClosed),
@@ -1459,6 +1699,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
           positionSnapshots: Object.fromEntries(
             Object.entries(state.positionSnapshots).filter(([id]) => id !== targetId),
           ),
+          knownOpenPositions: removeIdsFromKnownOpenPositions(state.knownOpenPositions, new Set([targetId])),
           recentlyClosedPositions: closedRecord
             ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
             : state.recentlyClosedPositions,
@@ -1558,6 +1799,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             positionSnapshots: Object.fromEntries(
               Object.entries(state.positionSnapshots).filter(([id]) => id !== String(existing.id)),
             ),
+            knownOpenPositions: removeIdsFromKnownOpenPositions(state.knownOpenPositions, new Set([String(existing.id)])),
             recentlyClosedPositions: closedRecord
               ? upsertRecentlyClosedPositions(state.recentlyClosedPositions, [closedRecord])
               : state.recentlyClosedPositions,
@@ -1609,6 +1851,14 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
         }
 
         newItem.clientModifiedAt = existing?.clientModifiedAt;
+
+        // A just-confirmed partial close wins over a lagging live update that still
+        // carries the old larger volume (see `applyPartialCloseVolumeGuard`).
+        const guardedItem = applyPartialCloseVolumeGuard([newItem])[0];
+        if (guardedItem !== newItem) {
+          newItem.volume = guardedItem.volume;
+          newItem.margin = guardedItem.margin;
+        }
 
         const existsIdx = state.positions.findIndex((position) => position.id === newItem.id);
         const nextKnownOpenPositions = mergeKnownOpenPositions(state.knownOpenPositions, [newItem]);
@@ -2002,8 +2252,10 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
             return {};
           }
 
-          const nextPositions = withoutOptimisticallyClosingPositions(
-            buildMergedPositions(latestState.positions, positionsArray),
+          const nextPositions = applyPartialCloseVolumeGuard(
+            withoutOptimisticallyClosingPositions(
+              buildMergedPositions(latestState.positions, positionsArray),
+            ),
           );
 
           const nextPositionIds = new Set(nextPositions.map((position) => String(position.id)));
@@ -2022,7 +2274,7 @@ export const usePositionsState = create<PositionsState>((set, get, api) => (
 
           return {
             positions: nextPositions,
-            knownOpenPositions: mergeKnownOpenPositions(latestState.knownOpenPositions, nextPositions),
+            knownOpenPositions: mergeKnownOpenPositions(removeIdsFromKnownOpenPositions(latestState.knownOpenPositions, new Set(disappearedOpenPositions.map((position) => String(position.id)))), nextPositions),
             recentlyClosedPositions: upsertRecentlyClosedPositions(
               latestState.recentlyClosedPositions,
               synthesizedClosed,
@@ -2106,6 +2358,7 @@ export const resetPositionsSessionState = (): void => {
   positionsRefreshInFlightByLogin.clear();
   positionsRateLimitUntilByNamespace.clear();
   optimisticCloseUntilByPositionId.clear();
+  partialCloseVolumeGuardByPositionId.clear();
 
   // Reset the Zustand store back to its empty initial state.
   usePositionsState.setState({
@@ -2131,12 +2384,14 @@ subscribeActiveBrokerSession((event) => {
 // Trim historical snapshots and locally synthesized closed-trade caches under OS memory pressure
 // or backgrounding while leaving every currently open position intact.
 registerMemoryPressureListener((reason) => {
-  const maxRecentClosed = reason === 'memoryWarning' ? 30 : 80;
+  pruneExpiredPositionGuards();
+  const isTradeClose = (reason as string) === 'tradeClose';
+  const maxRecentClosed = reason === 'memoryWarning' || reason === 'manual' ? 30 : isTradeClose ? 60 : 80;
   usePositionsState.setState((state) => {
     const openIds = new Set(state.positions.map((pos) => String(pos.id)));
     const snapshotKeys = Object.keys(state.positionSnapshots);
     const hasStaleSnapshots = snapshotKeys.some((id) => !openIds.has(id));
-    const hasExcessKnownOpen = state.knownOpenPositions.length > state.positions.length + 20;
+    const hasExcessKnownOpen = isTradeClose ? state.knownOpenPositions.length > state.positions.length : state.knownOpenPositions.length > state.positions.length + 20;
     const hasExcessRecentPositions = state.recentlyClosedPositions.length > maxRecentClosed;
     const hasExcessRecentDeals = state.recentlyClosedDeals.length > maxRecentClosed;
 

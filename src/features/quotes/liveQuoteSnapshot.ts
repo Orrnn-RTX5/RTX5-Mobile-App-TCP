@@ -84,23 +84,57 @@ const toNonNegativeFinite = (value: unknown): number | undefined => {
   return parsed !== undefined && parsed >= 0 ? parsed : undefined;
 };
 
-const maxPositive = (...values: unknown[]): number | undefined => {
-  let best: number | undefined;
-  for (const val of values) {
-    const num = toPositiveFinite(val);
-    if (num !== undefined && (best === undefined || num > best)) {
-      best = num;
+const maxPositive = (
+  a?: unknown,
+  b?: unknown,
+  c?: unknown,
+  d?: unknown,
+): number | undefined => {
+  let best = toPositiveFinite(a);
+  if (b !== undefined) {
+    const nb = toPositiveFinite(b);
+    if (nb !== undefined && (best === undefined || nb > best)) {
+      best = nb;
+    }
+  }
+  if (c !== undefined) {
+    const nc = toPositiveFinite(c);
+    if (nc !== undefined && (best === undefined || nc > best)) {
+      best = nc;
+    }
+  }
+  if (d !== undefined) {
+    const nd = toPositiveFinite(d);
+    if (nd !== undefined && (best === undefined || nd > best)) {
+      best = nd;
     }
   }
   return best;
 };
 
-const minPositive = (...values: unknown[]): number | undefined => {
-  let best: number | undefined;
-  for (const val of values) {
-    const num = toPositiveFinite(val);
-    if (num !== undefined && (best === undefined || num < best)) {
-      best = num;
+const minPositive = (
+  a?: unknown,
+  b?: unknown,
+  c?: unknown,
+  d?: unknown,
+): number | undefined => {
+  let best = toPositiveFinite(a);
+  if (b !== undefined) {
+    const nb = toPositiveFinite(b);
+    if (nb !== undefined && (best === undefined || nb < best)) {
+      best = nb;
+    }
+  }
+  if (c !== undefined) {
+    const nc = toPositiveFinite(c);
+    if (nc !== undefined && (best === undefined || nc < best)) {
+      best = nc;
+    }
+  }
+  if (d !== undefined) {
+    const nd = toPositiveFinite(d);
+    if (nd !== undefined && (best === undefined || nd < best)) {
+      best = nd;
     }
   }
   return best;
@@ -360,97 +394,94 @@ export const applyLiveQuoteTickToSnapshot = (
   // 0).
   const spread = calculateQuoteSpreadPoints(bid, ask, digits) ?? base?.spread ?? 0;
 
-  const baseSpreadFields = {
-    ...(base || {}),
-  };
+  // Build the new snapshot in a single allocation (no intermediate spread objects).
+  const next: LiveQuoteSnapshot = base ? { ...base, symbol } : { symbol };
   if (isUtcDayRollover) {
-    delete baseSpreadFields.changePct;
-    delete baseSpreadFields.dailyChange;
-    delete baseSpreadFields.previousClose;
-    delete baseSpreadFields.dailyOpen;
-    delete baseSpreadFields.open;
-    delete baseSpreadFields.high;
-    delete baseSpreadFields.low;
-    delete baseSpreadFields.bidHigh;
-    delete baseSpreadFields.bidLow;
-    delete baseSpreadFields.askHigh;
-    delete baseSpreadFields.askLow;
-    delete baseSpreadFields.high24h;
-    delete baseSpreadFields.low24h;
-    delete baseSpreadFields.bidVolume;
-    delete baseSpreadFields.askVolume;
+    delete next.changePct;
+    delete next.dailyChange;
+    delete next.previousClose;
+    delete next.dailyOpen;
+    delete next.open;
+    delete next.high;
+    delete next.low;
+    delete next.bidHigh;
+    delete next.bidLow;
+    delete next.askHigh;
+    delete next.askLow;
+    delete next.high24h;
+    delete next.low24h;
+    delete next.bidVolume;
+    delete next.askVolume;
   }
 
-  // Build the new snapshot: start with every previous field, then overwrite with the new values.
-  return {
-    ...baseSpreadFields,
-    symbol,
-    bid,
-    ask,
+  next.symbol = symbol;
+  next.bid = bid;
+  next.ask = ask;
 
-    // When a price changed, keep the old price as "previous", so the row can color the change up
-    // (green) or down (red). Otherwise keep the older "previous" value.
-    prevBid: bidChanged ? base?.bid : base?.prevBid,
-    prevAsk: askChanged ? base?.ask : base?.prevAsk,
-    digits,
-    spread,
-    high,
-    low,
-    ...(bidHigh === undefined ? {} : { bidHigh }),
-    ...(bidLow === undefined ? {} : { bidLow }),
-    ...(askHigh === undefined ? {} : { askHigh }),
-    ...(askLow === undefined ? {} : { askLow }),
-    ...(high24h === undefined ? {} : { high24h }),
-    ...(low24h === undefined ? {} : { low24h }),
-    open,
+  // When a price changed, keep the old price as "previous", so the row can color the change up
+  // (green) or down (red). Otherwise keep the older "previous" value.
+  next.prevBid = bidChanged ? base?.bid : base?.prevBid;
+  next.prevAsk = askChanged ? base?.ask : base?.prevAsk;
+  next.digits = digits;
+  next.spread = spread;
+  next.high = high;
+  next.low = low;
+  if (bidHigh !== undefined) next.bidHigh = bidHigh;
+  if (bidLow !== undefined) next.bidLow = bidLow;
+  if (askHigh !== undefined) next.askHigh = askHigh;
+  if (askLow !== undefined) next.askLow = askLow;
+  if (high24h !== undefined) next.high24h = high24h;
+  if (low24h !== undefined) next.low24h = low24h;
+  next.open = open;
 
-    // The last traded price, else the previous one.
-    close: toFiniteNumber(tick.last) ?? base?.close,
-    volume,
-    ...(tickVolume === undefined ? {} : { tickVolume }),
-    ...(realVolume === undefined ? {} : { realVolume }),
-    ...(bidVolume === undefined ? {} : { bidVolume }),
-    ...(askVolume === undefined ? {} : { askVolume }),
+  // The last traded price, else the previous one.
+  next.close = toFiniteNumber(tick.last) ?? base?.close;
+  next.volume = volume;
+  if (tickVolume !== undefined) next.tickVolume = tickVolume;
+  if (realVolume !== undefined) next.realVolume = realVolume;
+  if (bidVolume !== undefined) next.bidVolume = bidVolume;
+  if (askVolume !== undefined) next.askVolume = askVolume;
 
-    // Mark the volume as server data only when there is a volume.
-    volumeSource: volume === undefined ? undefined : 'backend',
+  // Mark the volume as server data only when there is a volume.
+  next.volumeSource = volume === undefined ? undefined : 'backend';
 
-    // Daily change is backend-owned; missing data must not become a derived percentage.
-    changePct,
-    ...(dailyChange === undefined ? {} : { dailyChange }),
+  // Daily change is backend-owned; missing data must not become a derived percentage.
+  next.changePct = changePct;
+  if (dailyChange !== undefined) next.dailyChange = dailyChange;
 
-    // Times: the market tick time (or the previous one), the tick time, and the receive time.
-    feedTickAt: feedTickAt ?? base?.feedTickAt,
-    lastTickAt,
-    lastReceivedAt: receivedAt,
+  // Times: the market tick time (or the previous one), the tick time, and the receive time.
+  next.feedTickAt = feedTickAt ?? base?.feedTickAt;
+  next.lastTickAt = lastTickAt;
+  next.lastReceivedAt = receivedAt;
 
-    // The time the price last really moved. It stays the same when a tick repeats the same price.
-    lastPriceChangedAt: priceChanged ? receivedAt : base?.lastPriceChangedAt,
-    previousClose,
-    dailyOpen,
+  // The time the price last really moved. It stays the same when a tick repeats the same price.
+  next.lastPriceChangedAt = priceChanged ? receivedAt : base?.lastPriceChangedAt;
+  next.previousClose = previousClose;
+  next.dailyOpen = dailyOpen;
 
-    // Where the price came from and which server is in charge of it, kept from before when
-    // missing.
-    source: tick.source ?? base?.source,
-    authority: tick.authority ?? base?.authority,
+  // Where the price came from and which server is in charge of it, kept from before when
+  // missing.
+  next.source = tick.source ?? base?.source;
+  next.authority = tick.authority ?? base?.authority;
 
-    // Status flags from this tick: how it arrived (websocket or REST), stale, tradable, market
-    // state (for example open or closed), degraded (lower quality) and why. They are not carried
-    // over, so they always describe the newest tick.
-    transport: tick.transport,
-    stale: tick.stale,
-    tradable: tick.tradable,
-    marketState: tick.marketState,
-    degraded: tick.degraded,
-    degradationReason: tick.degradationReason,
+  // Status flags from this tick: how it arrived (websocket or REST), stale, tradable, market
+  // state (for example open or closed), degraded (lower quality) and why. They are not carried
+  // over, so they always describe the newest tick.
+  next.transport = tick.transport;
+  next.stale = tick.stale;
+  next.tradable = tick.tradable;
+  next.marketState = tick.marketState;
+  next.degraded = tick.degraded;
+  next.degradationReason = tick.degradationReason;
 
-    // Identity and age information sent with the tick.
-    sequence: tick.sequence,
-    tickId: tick.tickId,
-    ageMs: tick.ageMs,
-    ageSec: tick.ageSec,
+  // Identity and age information sent with the tick.
+  next.sequence = tick.sequence;
+  next.tickId = tick.tickId;
+  next.ageMs = tick.ageMs;
+  next.ageSec = tick.ageSec;
 
-    // The new update number from the store.
-    updateSeq,
-  } as LiveQuoteSnapshot;
+  // The new update number from the store.
+  next.updateSeq = updateSeq;
+
+  return next;
 };

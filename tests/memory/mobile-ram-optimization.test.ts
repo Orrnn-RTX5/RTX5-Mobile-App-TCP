@@ -79,7 +79,7 @@ test('WebViews cap devicePixelRatio to 2, bound live arrays, trim magnifier/undo
   assert.match(htmlSource, /window\._drawingManager\._undoSnapshots/);
   assert.match(htmlSource, /lastRawSeriesData\.length > 4500/);
   assert.match(htmlSource, /cached\.data\.length > 2600/);
-  assert.match(htmlSource, /isAndroidWebView[\s\S]*Math\.min\(4, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY\)/);
+  assert.match(htmlSource, /isAndroidWebView[\s\S]*Math\.min\(2, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY\)/);
   assert.match(htmlSource, /isIosWebView[\s\S]*Math\.min\(2, CHART_CONTEXT_SNAPSHOT_CACHE_CAPACITY\)/);
   assert.doesNotMatch(chartSource, /const trimIosWebViewMemory = \(\) => \{\s*if \(Platform\.OS !== 'ios'\) return;/);
   assert.match(chartSource, /if \(wasChartFocusedForTrimRef\.current && !isScreenFocused\)/);
@@ -93,13 +93,13 @@ test('WebViews cap devicePixelRatio to 2, bound live arrays, trim magnifier/undo
   assert.match(previewSource, /function buildPreviewDataSignature\(/);
   assert.doesNotMatch(previewSource, /JSON\.stringify\(\{\s*candles: previewCandles/);
   assert.match(previewSource, /function getLightweightPreviewHtml\(\): string/);
-  assert.match(previewSource, /const needsDrawingTools = fullChartParity \|\| drawings\.length > 0;/);
+  assert.match(previewSource, /const needsDrawingTools = drawings\.length > 0;/);
   assert.match(previewSource, /IOS_ONLY_PREVIEW_WEBVIEW_PROPS[\s\S]*incognito:\s*true/);
   assert.doesNotMatch(previewSource, /cacheEnabled=\{false\}\s+incognito/);
   assert.match(previewSource, /window\.trimPreviewMemoryForBackground = function\(\)/);
   assert.match(previewSource, /data\.length > 1500/);
   assert.match(auxSource, /schemaColorsOverlayVisible/);
-  assert.match(auxSource, /\{isRouteFocused && !schemaColorsOverlayVisible \? \(/);
+  assert.match(auxSource, /\{isRouteFocused && appForeground && !schemaColorsOverlayVisible \? \(/);
 });
 
 test('All inline <script> blocks in CH_HTML and LiveChartPreview compile with zero syntax errors', () => {
@@ -552,4 +552,51 @@ test('4GB RAM, background hang, low-internet, ROM/SQLite, GPU, and huge-account 
   assert.match(clientGo, /func \(c \*DesktopClient\) sleepOrSuspend\(/);
   assert.match(clientGo, /mainPingTimeout = 8 \* time\.Second/);
   assert.match(clientGo, /idleSleep = 12 \* time\.Second/);
+});
+
+test('Android-specific RAM optimizations hold (1-byte ASCII WebView HTML, lazy Android tabs & WebView, no BlurTargetView FBO, 33ms Android flush, memoryWarning, lazy sidebar, Sentry drop & Fresco resize)', () => {
+  // 1. Concatenated CH_HTML, compactWebViewHtml(CH_HTML), and ENHANCED_DRAWING_TOOLS_JS stay 100% pure ASCII
+  // so Hermes stores them as 1-byte ASCII strings instead of 2-byte UTF-16 (~3.75 MB saved).
+  assert.equal(/[^\x00-\x7F]/.test(CH_HTML), false, 'CH_HTML must be 100% pure ASCII in Hermes');
+  assert.equal(
+    /[^\x00-\x7F]/.test(compactWebViewHtml(CH_HTML)),
+    false,
+    'compacted CH_HTML must be 100% pure ASCII in Hermes',
+  );
+  assert.equal(
+    /[^\x00-\x7F]/.test(ENHANCED_DRAWING_TOOLS_JS),
+    false,
+    'ENHANCED_DRAWING_TOOLS_JS must be 100% pure ASCII in Hermes',
+  );
+
+  // 2. Android lazy tabs, on-demand Chart WebView boot, no permanent BlurTargetView, and hidden WebView canvas collapse + clearCache.
+  const tabsLayout = readSource('app/(tabs)/_layout.tsx');
+  const startupBoot = readSource('src/features/chart/useChartSurfaceStartupBoot.ts');
+  const chartNative = readSource('src/features/chart/ChartScreen.native.tsx');
+  const chartHtml = readSource('src/features/chart/rendering/ChartWebViewHtml.ts');
+  const quotesSheet = readSource('src/features/quotes/QuotesSymbolActionSheet.tsx');
+  const appProviders = readSource('src/state/providers/AppProviders.tsx');
+  const flushPipeline = readSource('src/api/ws/quotesSocket/flushPipeline.ts');
+  const candleMgr = readSource('src/domain/candles/stream/liveCandleStream/manager.ts');
+  const sidebarHost = readSource('src/ui/components/SidebarDestinationHost.tsx');
+  const sentrySrc = readSource('src/services/sentry.ts');
+  const brokersSrc = readSource('src/features/settings/BrokersScreen/BrokersScreen.tsx');
+  const memDiagSrc = readSource('src/services/memoryDiagnostics.ts');
+
+  assert.match(tabsLayout, /const shouldLazyMountTab = Platform\.OS === 'android'/);
+  assert.doesNotMatch(tabsLayout, /<BlurTargetView\b/);
+  assert.doesNotMatch(quotesSheet, /dimezisBlurView/);
+  assert.match(startupBoot, /Platform\.OS === 'android'/);
+  assert.match(chartNative, /clearCache\?\.\(true\)/);
+  assert.match(chartHtml, /collapseHiddenAndroidChartCanvases/);
+  assert.match(chartHtml, /restoreHiddenAndroidChartCanvases/);
+
+  // 3. Android memoryWarning subscribed, 33ms quote & candle flush throttling, lazy sidebar registry, Sentry noisy breadcrumb filter, Fresco resize & /proc/meminfo probe.
+  assert.doesNotMatch(appProviders, /Platform\.OS === 'ios'\s*\?\s*AppState\.addEventListener\('memoryWarning'/);
+  assert.match(flushPipeline, /ANDROID_QUOTE_STORE_FLUSH_INTERVAL_MS = 33/);
+  assert.match(candleMgr, /ANDROID_FLUSH_INTERVAL_MS = 33/);
+  assert.match(sidebarHost, /SIDEBAR_DESTINATION_ADAPTER_LOADERS/);
+  assert.match(sentrySrc, /category === 'touch' \|\| category === 'ui\.click'/);
+  assert.match(brokersSrc, /resizeMethod=\{Platform\.OS === 'android' \? 'resize' : undefined\}/);
+  assert.match(memDiagSrc, /parseAndroidProcMemInfoTotalBytes/);
 });

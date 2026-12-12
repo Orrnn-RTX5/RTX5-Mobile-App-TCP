@@ -108,7 +108,20 @@ export function subscribePublicBrokerContext(listener: () => void): () => void {
   listeners.add(listener); return () => { listeners.delete(listener); };
 }
 
-/** Anonymous policy shared by catalog, snapshots, candles and public configuration. */
+// `news-backend` behind the broker TCP access server rejects client-supplied
+// `X-Broker-ID` headers on `/api/v1/news*` and `/api/v1/calendar*` with HTTP 401
+// (`unauthorized tenant spoof attempt`); omit `X-Broker-ID` on those routes.
+function isPublicNewsServicePath(path: string): boolean {
+  const pathname = path.split('?', 1)[0];
+  return (
+    pathname === '/api/v1/news' ||
+    pathname.startsWith('/api/v1/news/') ||
+    pathname === '/api/v1/calendar' ||
+    pathname.startsWith('/api/v1/calendar/')
+  );
+}
+
+/** Anonymous policy shared by catalog, snapshots, candles, news, calendar, and public configuration. */
 export async function publicBrokerFetch(path: string, signal?: AbortSignal, extended = false): Promise<Response> {
   // Capture the active guest broker context and wire an `AbortController` to both `signal` and `requests`.
   const context = requirePublicBrokerContext(); const controller = new AbortController();
@@ -117,10 +130,14 @@ export async function publicBrokerFetch(path: string, signal?: AbortSignal, exte
 
   // Select the base URL (`origin` for root `/api/...` paths, `extendedApiBase` when `extended === true`, else `apiBase`).
   const base = path.startsWith('/api/') ? new URL(context.apiBase).origin : (extended ? context.extendedApiBase : context.apiBase);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (!isPublicNewsServicePath(path)) {
+    headers['X-Broker-ID'] = context.brokerId;
+  }
   try {
-    // Perform an unauthenticated `GET` request with `X-Broker-ID`.
+    // Perform an unauthenticated `GET` request (omitting `X-Broker-ID` on news/calendar routes).
     const response = await timedFetch(`${base}${path}`, {
-      method: 'GET', credentials: 'omit', headers: { Accept: 'application/json', 'X-Broker-ID': context.brokerId }, signal: controller.signal,
+      method: 'GET', credentials: 'omit', headers, signal: controller.signal,
     }, { label: 'guest.public', method: 'GET', endpoint: path.split('?')[0], source: 'candles', timeoutMs: (path.startsWith('/candles/') || path.startsWith('/api/v1/candles')) ? 0 : 10000 });
 
     // Reject if the guest broker context changed while the fetch was in flight.

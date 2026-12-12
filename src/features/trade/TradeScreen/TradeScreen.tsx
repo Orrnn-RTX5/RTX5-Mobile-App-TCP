@@ -103,11 +103,10 @@ const TRADE_POSITION_CLOSE_ACTION_FONT_WEIGHT = '400';
 const TRADE_SCREEN_FETCH_DELAY_MS = 0;
 const TRADE_SCREEN_REFRESH_INTERVAL_MS = 3000;
 
-// The iPhone look of this screen (see TradeIosLayout.tsx). The floating profit/loss sits in the
-// top bar next to a "+" button, and the account numbers and the positions are plain rows on the
-// app background, without cards. Android never uses it. Set this to `false` to get the older
-// iPhone look back (the pinned Floating Profit/Loss card that the code below still supports).
-const TRADE_IOS_PLAIN_LAYOUT = Platform.OS === 'ios';
+// Unified mobile Trade screen layout (iOS & Android, see TradeIosLayout.tsx). The live floating
+// profit/loss sits in the top bar next to a "+" button, and the account metrics and positions are
+// plain flat rows on the screen background, without cards. Web keeps the card layout below.
+const TRADE_IOS_PLAIN_LAYOUT = Platform.OS === 'ios' || Platform.OS === 'android';
 
 // Checks whether two sets of position IDs contain the exact same tickets so we skip redundant state updates while scrolling.
 function areStringSetsEqual(left: Set<string>, right: Set<string>) {

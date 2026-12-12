@@ -134,7 +134,8 @@ test('iOS live quote socket, public socket, and chart live candle pipeline avoid
 
   // 4. One closed/stale watchlist symbol cannot poison global feed health while live symbols are actively ticking.
   assert.match(quotesWs, /private lastFreshAcceptableTickAt = 0;/);
-  assert.match(quotesWs, /receivedAt - this\.lastFreshAcceptableTickAt > 4_000/);
+  assert.match(quotesWs, /const QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS = 4_000;/);
+  assert.match(quotesWs, /receivedAt - this\.lastFreshAcceptableTickAt > QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS/);
 
   // 5. Chart WebView runtime initializes active during iOS 'inactive', caps scroll-pause live-paint deferral,
   //    refreshes flat-bid heartbeats, tightens touch failsafe, and aligns LIVE_COUNTDOWN_STALE_MS to 15s.
@@ -238,13 +239,15 @@ test('iOS and Android Sidebar, Settings, Order Ticket, and Quote Info routes use
   assert.match(sidebarHost, /<IosRetainedSlideLayer active=\{visualActive\} disableEntrySlide onSwipeBack=\{onIosSwipeBack\}>/);
   assert.match(sidebarHost, /<SidebarHostedDestinationContext\.Provider value=\{true\}>/);
 
-  // 3. Settings Screen removes artificial row press delay, caches biometric availability,
+  // 3. Settings Screen removes artificial row press delay, avoids polling biometric availability on focus,
   //    and pushes all Settings/About/Chart sub-screens onto the native Stack with platform-native Back buttons.
   assert.match(settingRow, /unstable_pressDelay=\{0\}/);
-  assert.match(settingsScreen, /cachedBiometricAvailability/);
+  assert.doesNotMatch(settingsScreen, /checkBiometricAvailability/);
   assert.match(settingsScreen, /const isNativeMobileStack = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
   assert.match(settingsScreen, /const hostedDestination = isNativeMobileStack\s*\?\s*undefined/);
-  assert.match(settingsScreen, /router\.push\('\/chart\/settings'\)/);
+  assert.match(settingsScreen, /navigateMountedSidebarTab\('\/chart'\)/);
+  assert.match(settingsScreen, /router\.navigate\('\/\(tabs\)\/chart'\)/);
+  assert.doesNotMatch(settingsScreen, /router\.push\('\/chart\/settings'\)/);
   assert.match(settingsScreen, /router\.push\(\{ pathname: '\/settings\/contact-developer' \}\)/);
   assert.match(aboutScreen, /router\.push\(\{ pathname: '\/settings\/legal', params: \{ document: 'privacy' \} \}\)/);
   assert.match(newsScreen, /BackHandler\.addEventListener\('hardwareBackPress'/);

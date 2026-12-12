@@ -1,9 +1,9 @@
 // =============================================================================
 // FILE: src/features/trade/TradeScreen/TradeIosLayout.tsx
 //
-// The iPhone look of the Trade screen. Android does not use this file.
+// The unified mobile Trade screen layout (used on both iOS and Android).
 //
-// What the user sees on iOS:
+// What the user sees on iOS & Android:
 // - Top bar: the menu button on the left, the live floating profit/loss in the middle (red when
 //   losing, blue when winning; the word "Trade" when no trade is open), and a round "+" button on
 //   the right that opens the New Order screen.
@@ -303,9 +303,12 @@ export const TradeIosSummaryDetails = memo(function TradeIosSummaryDetails({
 
 const styles = StyleSheet.create({
   // The round "+" button. The glass (or solid) circle fills it; the icon sits on top.
+  // Clip to the circle radius so Android press ripples stay neatly inside the ring.
   newOrderButton: {
     width: NEW_ORDER_BUTTON_SIZE,
     height: NEW_ORDER_BUTTON_SIZE,
+    borderRadius: NEW_ORDER_BUTTON_SIZE / 2,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -364,6 +367,8 @@ const styles = StyleSheet.create({
   bandMenuButton: {
     width: 36,
     height: 30,
+    borderRadius: 8,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },

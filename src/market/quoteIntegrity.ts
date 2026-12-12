@@ -25,8 +25,12 @@
 // Timestamp normalizer that converts Unix seconds, milliseconds, or microseconds to milliseconds.
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
 
-// Quote staleness threshold (`15_000` ms = 15 seconds).
-import { MARKET_QUOTE_STALE_AFTER_MS } from './quotePolicy';
+// Quote staleness threshold (`15_000` ms = 15 seconds) and shared execution status policy.
+import {
+  isQuoteMarketStateExecutable,
+  MARKET_QUOTE_FUTURE_SKEW_MS,
+  MARKET_QUOTE_STALE_AFTER_MS,
+} from './quotePolicy';
 
 // Active broker session capture and identity extraction helpers.
 import {
@@ -93,13 +97,13 @@ const toFreshnessMs = (value: unknown): number | undefined => {
   return ms != null && ms > 0 ? ms : undefined;
 };
 
-// Returns `true` if `timestampMs` is within `[-5_000, MARKET_QUOTE_STALE_AFTER_MS]` of `now`.
+// Returns `true` if `timestampMs` is within `[-MARKET_QUOTE_FUTURE_SKEW_MS, MARKET_QUOTE_STALE_AFTER_MS]` of `now`.
 const isFreshTimestampMs = (timestampMs: number | undefined, now: number): boolean => {
   if (timestampMs === undefined) return false;
   const ageMs = now - timestampMs;
 
   // Allow a small future skew from broker clocks; reject ancient or absurd values.
-  return ageMs >= -5_000 && ageMs <= MARKET_QUOTE_STALE_AFTER_MS;
+  return ageMs >= -MARKET_QUOTE_FUTURE_SKEW_MS && ageMs <= MARKET_QUOTE_STALE_AFTER_MS;
 };
 
 /** Live bid/ask freshness never overrides explicit stale, degraded or non-tradable flags. */
@@ -120,7 +124,7 @@ export const resolveQuoteActionAvailability = (
   if (quote.degraded === true) return { allowed: false, reason: 'degraded_quote' };
 
   // Explicit `tradable: false` or non-open `marketState` -> `'not_tradable'`.
-  if (quote.tradable === false || quote.marketState && !['open', 'live', 'quoting', 'active'].includes(quote.marketState.toLowerCase())) return { allowed: false, reason: 'not_tradable' };
+  if (quote.tradable === false || !isQuoteMarketStateExecutable(quote.marketState)) return { allowed: false, reason: 'not_tradable' };
 
   // Only live `'websocket'` quotes can execute trades; REST snapshots fail closed as `'snapshot_only'`.
   if (quote.transport !== 'websocket') {

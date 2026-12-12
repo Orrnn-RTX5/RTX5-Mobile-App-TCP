@@ -16,6 +16,43 @@
 // Maximum age in milliseconds (15,000 ms = 15 seconds) before an individual symbol quote is considered stale.
 export const MARKET_QUOTE_STALE_AFTER_MS = 15_000;
 
+// Maximum forward clock skew tolerated between broker quote timestamps and device wall clock (5 seconds).
+export const MARKET_QUOTE_FUTURE_SKEW_MS = 5_000;
+
+// Lowercase hub `market_state` values that permit live order execution.
+export const EXECUTABLE_QUOTE_MARKET_STATES = new Set([
+  'open',
+  'live',
+  'quoting',
+  'active',
+]);
+
+// Minimal status-flag shape checked by `isQuoteStatusExecutable`.
+export type QuoteExecutionStatusInput = {
+  stale?: boolean;
+  degraded?: boolean;
+  tradable?: boolean;
+  marketState?: string | null;
+};
+
+// Returns `true` when `marketState` is omitted or one of the executable live states.
+export const isQuoteMarketStateExecutable = (marketState?: string | null): boolean => {
+  if (!marketState) {
+    return true;
+  }
+  return EXECUTABLE_QUOTE_MARKET_STATES.has(marketState.toLowerCase());
+};
+
+// Returns `true` when quote metadata does not mark the symbol stale, degraded, non-tradable, or non-open.
+export const isQuoteStatusExecutable = (
+  quote: QuoteExecutionStatusInput | null | undefined,
+): boolean =>
+  Boolean(quote) &&
+  quote?.stale !== true &&
+  quote?.degraded !== true &&
+  quote?.tradable !== false &&
+  isQuoteMarketStateExecutable(quote?.marketState);
+
 // Lowercase set of recognized RTX market-data hub / liquidity provider identifiers.
 export const RTX_MARKET_DATA_SOURCES = new Set([
   'rtx_market_data',

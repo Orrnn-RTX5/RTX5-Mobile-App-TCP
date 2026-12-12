@@ -169,3 +169,20 @@ test('hidden calendar performs one prewarm and does not restart it on later fore
   assert.equal(f.requests.length, 1);
   f.dispose();
 });
+
+test('older overlapping calendar request cannot overwrite a newer refresh result while focused', async () => {
+  const f = mount(true, true);
+  assert.equal(f.requests.length, 1);
+  // Start a second refresh while the first request is still in flight (e.g. TCP broker switch reload).
+  f.render().refresh();
+  assert.equal(f.requests.length, 2);
+  const liveEvents = [{ id: 'buldak-live' } as EconomicEvent];
+  f.requests[1](liveEvents);
+  await Promise.resolve();
+  assert.equal(f.render().dataEvents, liveEvents);
+  // Late empty response from the superseded pre-switch request must be ignored.
+  f.requests[0]([]);
+  await Promise.resolve();
+  assert.equal(f.render().dataEvents, liveEvents);
+  f.dispose();
+});

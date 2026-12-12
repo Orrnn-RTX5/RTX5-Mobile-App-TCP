@@ -382,3 +382,32 @@ test('/ws/feed candle frames are routed to the live candle stream in the default
     else process.env.EXPO_PUBLIC_CANDLE_SOURCE_MODE = previousMode;
   }
 });
+
+// RULE: `?batch=true` JSON arrays may carry wrapped `{"type":"ticks","ticks":[...]}`
+// envelopes alongside `candle` and `snapshot` frames. Wrapped ticks must be unwrapped
+// and processed (never dropped as `missing_symbol`), and snapshot items must carry
+// `fromFeedSnapshot: true`.
+test('batched JSON arrays unwrap nested `type: "ticks"` envelopes alongside candle and snapshot frames', () => {
+  withStubbedCandleStream((calls) => {
+    const { bridge, ticks, dropped } = createBridge();
+
+    const batchPayload = [
+      CANDLE_FRAME,
+      SNAPSHOT_FRAME,
+      { type: 'ticks', ticks: [TICK_FRAME] },
+      ACK_FRAME,
+    ];
+
+    assert.equal(processIncomingPayload(bridge, batchPayload), true);
+    assert.equal(dropped.length, 0, 'batched ticks envelope must never be dropped as missing_symbol');
+    assert.equal(calls.ingested.length, 1, 'batched candle frame still routes cleanly');
+
+    // 2 quoted symbols from SNAPSHOT_FRAME + 1 live tick from nested `ticks` envelope.
+    assert.deepEqual(ticks.map((tick) => tick.symbol), ['EURUSD', 'BTCUSD', 'BTCUSD']);
+    assert.equal(ticks[0].fromFeedSnapshot, true);
+    assert.equal(ticks[1].fromFeedSnapshot, true);
+    assert.equal(ticks[2].fromFeedSnapshot, undefined);
+    assert.equal(ticks[2].bid, TICK_FRAME.bid);
+    assert.equal(ticks[2].tradable, true);
+  });
+});

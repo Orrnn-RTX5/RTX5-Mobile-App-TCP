@@ -47,8 +47,27 @@ const compiled = ts.transpileModule(readFileSync(resolve(process.cwd(), 'src/api
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-// A fake server answer: one calendar event, in the same shape the real feed uses.
-const raw = [{ title: 'Test event', country: 'USD', date: '2026-10-07T12:00:00Z', impact: 'high', forecast: '1', previous: '2' }];
+// A fake server answer: one calendar event in the real backend v1 shape
+// ({ count, from, to, items: [...] } with the numeric `event_time` field).
+const raw = {
+  count: 1,
+  from: Date.parse('2026-10-05T00:00:00Z'),
+  to: Date.parse('2026-10-11T23:59:59.999Z'),
+  items: [
+    {
+      id: 1,
+      title: 'Test event',
+      country: 'United States',
+      currency: 'USD',
+      impact: 'high',
+      forecast: '1',
+      previous: '2',
+      actual: '',
+      event_time: Date.parse('2026-10-07T12:00:00Z'),
+      all_day: false,
+    },
+  ],
+};
 
 // Helper: makes a promise that the TEST finishes later, from the outside, by
 // calling resolve(value) (success) or reject(error) (failure).
@@ -84,8 +103,10 @@ function fixture() {
   };
 
   // The fake network function. It does not go to the internet: it stores the
-  // request and gives back a promise that the test finishes later.
-  const fetchCalendar = (_url: string, { signal }: { signal: AbortSignal }) => {
+  // request and gives back a promise that the test finishes later. It stands
+  // in for `apiClient` (the authenticated broker-session transport), which
+  // economicCalendar.ts calls with a v1-relative endpoint plus its signal.
+  const fetchCalendar = (_endpoint: string, { signal }: { signal: AbortSignal }) => {
       const reply = deferred<any>();
       requests.push({ signal, reply });
       return reply.promise;
@@ -105,9 +126,43 @@ function fixture() {
     // Fake clearTimeout: remove the stored callback.
     clearTimeout: (id: number) => timers.delete(id),
 
-    // Fake require: whatever the module imports, it gets our fake timedFetch.
-    // (economicCalendar.ts imports only timedFetch, from ../utils/apiLatency.)
-    require: () => ({ timedFetch: fetchCalendar }),
+    // Fake require: hand the module the fakes for each of its imports.
+    // The authenticated session capture returns an active test session, so
+    // economicCalendar.ts routes through `apiClient` (= fetchCalendar).
+    require: (id: string) => {
+      if (id.includes('apiClient')) {
+        return { apiClient: fetchCalendar };
+      }
+      if (id.includes('activeBrokerSession')) {
+        return {
+          captureActiveBrokerSession: () => ({
+            session: {
+              brokerId: 'test-broker',
+              accountLogin: '200019',
+              apiBase: 'https://broker.example.com/api/v2',
+              cacheNamespace: 'test-broker:200019:test:1',
+            },
+            credentials: {
+              accessToken: 'test-token',
+              refreshToken: 'test-refresh',
+              expiresAt: '2099-01-01T00:00:00.000Z',
+            },
+          }),
+          subscribeActiveBrokerSession: () => () => undefined,
+        };
+      }
+      if (id.includes('publicBrokerContext')) {
+        return {
+          getPublicBrokerContext: () => null,
+          subscribePublicBrokerContext: () => () => undefined,
+          publicBrokerFetch: (path: string, signal?: AbortSignal) => fetchCalendar(path, { signal: signal as AbortSignal }),
+        };
+      }
+      if (id.includes('networkQuality')) {
+        return { getAdaptiveTimeoutMs: (ms: number) => ms };
+      }
+      return { timedFetch: fetchCalendar };
+    },
 
   });
 

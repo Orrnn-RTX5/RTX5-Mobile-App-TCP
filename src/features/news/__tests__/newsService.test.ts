@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  activateBrokerSession,
+  beginActiveBrokerSessionTransition,
+  clearActiveBrokerSession,
+  __resetActiveBrokerSessionForTests,
+} from '../../../state/activeBrokerSession';
+import { setPublicBrokerContext } from '../../../state/publicBrokerContext';
+import {
   buildNewsRequestUrl,
   deriveSymbolCurrencies,
   fetchNews,
@@ -300,6 +307,7 @@ test('fetchNews sends public unauthenticated Accept header and classifies 404/50
   assert.equal(capturedUrl, 'https://broker.example.com/api/v1/news?limit=25&category=forex');
   assert.equal(capturedHeaders.Accept, 'application/json');
   assert.equal('Authorization' in capturedHeaders, false);
+  assert.equal('X-Broker-ID' in capturedHeaders, false);
   assert.equal(items.length, 1);
   assert.equal(items[0].title, 'ECB Decision');
 
@@ -409,4 +417,84 @@ test('fetchNews sends public unauthenticated Accept header and classifies 404/50
       err instanceof Error &&
       err.name === 'AbortError',
   );
+});
+
+test('fetchNews routes authenticated sessions via apiClient and guest sessions via publicBrokerFetch without X-Broker-ID or Authorization', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; headers: Headers }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), headers: new Headers(init?.headers) });
+    return new Response(
+      JSON.stringify({
+        count: 1,
+        items: [
+          {
+            id: 77,
+            title: 'Live Market Headline',
+            body: 'Body copy',
+            source: 'Wire',
+            category: 'macro',
+            currency: 'USD',
+            url: 'https://news.example.com/live',
+            published_at: '2026-12-11T10:30:00Z',
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  try {
+    // 1. Authenticated session -> apiClient v1 skipAuth, no X-Broker-ID, no Authorization
+    setPublicBrokerContext(null);
+    activateBrokerSession(
+      beginActiveBrokerSessionTransition(),
+      {
+        brokerId: 'broker-a',
+        accountLogin: '10001',
+        apiBase: 'https://services.broker-a.com/api/v2',
+        feedWsBase: 'wss://services.broker-a.com/ws/feed',
+        feedStatusUrl: 'https://services.broker-a.com/ws/feed/status',
+        tradeWsBase: 'wss://services.broker-a.com/ws/v2',
+        servicesDomain: 'services.broker-a.com',
+        configVersion: '1',
+      },
+      { accessToken: 'secret-token', refreshToken: 'secret-refresh', expiresAt: '' },
+    );
+    const authItems = await fetchNews({ limit: 10 });
+    assert.equal(authItems.length, 1);
+    assert.equal(authItems[0].publishedAt, Date.parse('2026-12-11T10:30:00Z'));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://services.broker-a.com/api/v1/news?limit=10');
+    assert.equal(calls[0].headers.get('authorization'), null);
+    assert.equal(calls[0].headers.get('x-broker-id'), null);
+
+    // 2. Guest / public broker context -> publicBrokerFetch, no X-Broker-ID, no Authorization
+    clearActiveBrokerSession();
+    setPublicBrokerContext({
+      broker_id: 'guest-broker',
+      broker_name: 'Guest Broker',
+      enabled: true,
+      active: true,
+      license_active: true,
+      config_version: '1',
+      services_domain: 'services.guest.example',
+      server_url: 'https://services.guest.example',
+      market_api_url: 'https://services.guest.example/api/v2',
+      feed_wss_url: 'wss://services.guest.example/ws/feed',
+      feed_status_https_url: 'https://services.guest.example/ws/feed/status',
+      trade_wss_url: 'wss://services.guest.example/ws/v2',
+    });
+    const guestItems = await fetchNews({ limit: 15 });
+    assert.equal(guestItems.length, 1);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, 'https://services.guest.example/api/v1/news?limit=15');
+    assert.equal(calls[1].headers.get('authorization'), null);
+    assert.equal(calls[1].headers.get('x-broker-id'), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setPublicBrokerContext(null);
+    clearActiveBrokerSession();
+    __resetActiveBrokerSessionForTests();
+  }
 });

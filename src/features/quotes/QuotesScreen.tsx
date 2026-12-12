@@ -238,9 +238,9 @@ const QUOTE_ROW_HEIGHT = 88;
 const QUOTE_ROW_SIMPLE_HEIGHT = 64;
 const QUOTE_ROW_SPACING = 16;
 
-// iPhone look: quote rows have no card surface. They are drawn straight on the screen background,
-// without the card color, the border and the rounded corners. Android keeps its cards.
-const QUOTES_IOS_PLAIN_ROWS = Platform.OS === 'ios';
+// Unified mobile look (iOS & Android): quote rows have no card surface. They are drawn straight
+// on the screen background, without the card color, the border, the rounded corners, or card gaps.
+const QUOTES_IOS_PLAIN_ROWS = Platform.OS === 'ios' || Platform.OS === 'android';
 
 // Five grey placeholder rows, each with two placeholder price columns (bid and ask).
 const QUOTE_INITIAL_SKELETON_ROWS = [0, 1, 2, 3, 4] as const;
@@ -876,8 +876,8 @@ const QuoteInitialSkeletonRows = React.memo(function QuoteInitialSkeletonRows({
             isSimpleMode && sc.cardSimple,
             { paddingLeft: layout.horizontalPadding, paddingRight: layout.horizontalPadding },
             { borderColor: palette.cardBorder },
-            !isDark && sc.cardShadowLight,
-            isDark && sc.cardShadowDark,
+            !QUOTES_IOS_PLAIN_ROWS && !isDark && sc.cardShadowLight,
+            !QUOTES_IOS_PLAIN_ROWS && isDark && sc.cardShadowDark,
             QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
           ]}
         >
@@ -1221,7 +1221,7 @@ const QuoteCard = React.memo(function QuoteCard({
         ) : null}
 
         {/* The faint shine over the card (skipped in dark mode where highlight is transparent, and
-            in the iPhone look, which has no card surface). */}
+            in the plain mobile look, which has no card surface). */}
         {!isDark && !QUOTES_IOS_PLAIN_ROWS ? (
           <LinearGradient
             pointerEvents="none"
@@ -1398,8 +1398,8 @@ const QuoteCard = React.memo(function QuoteCard({
         { paddingLeft: layout.horizontalPadding, paddingRight: layout.horizontalPadding },
         { borderColor: cardBorder },
         isStaticCardBackground && { backgroundColor: cardBackground },
-        Platform.OS !== 'ios' && !isDark && sc.cardShadowLight,
-        Platform.OS !== 'ios' && isDark && sc.cardShadowDark,
+        !QUOTES_IOS_PLAIN_ROWS && Platform.OS !== 'ios' && !isDark && sc.cardShadowLight,
+        !QUOTES_IOS_PLAIN_ROWS && Platform.OS !== 'ios' && isDark && sc.cardShadowDark,
         QUOTES_IOS_PLAIN_ROWS && sc.cardPlain,
         pressed && !suppressPressFeedback && sc.cardPressed,
         pressed && suppressPressFeedback && sc.cardPressedNoShrink,
@@ -3528,8 +3528,8 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     animatedCardBackground: themedCardBackground,
   } = useQuotesThemeRotation(isDark, isScreenFocused && appForeground);
 
-  // iPhone look: the rows have no card surface, so their background is see-through and the screen
-  // background shows. Android keeps the themed card color.
+  // Unified mobile look (iOS & Android): the rows have no card surface, so their background is
+  // see-through and the screen background shows directly.
   const animatedCardBackground: AnimatedColorValue = QUOTES_IOS_PLAIN_ROWS
     ? 'transparent'
     : themedCardBackground;
@@ -4141,13 +4141,16 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     releaseQuoteSheetFeedPause();
   }, [cancelPendingQuoteSheetDestinationPreparation, releaseQuoteSheetFeedPause]);
 
-  // Screen shown: end any pause. Screen hidden: close the sheet and cancel the preparation.
+  // Screen shown: end any pause. Screen hidden: close the sheet, cancel preparation, and release
+  // any Quotes sheet feed pause so the newly-focused screen (e.g. Chart Buy/Sell) never inherits
+  // a 2.5s-15s live-quote notification or reconnect freeze.
   useEffect(() => {
     if (isScreenFocused) {
       releaseQuoteSheetFeedPause();
     } else {
       hideQuotesSymbolActionSheet();
       cancelPendingQuoteSheetDestinationPreparation();
+      releaseQuoteSheetFeedPause();
     }
   }, [
     cancelPendingQuoteSheetDestinationPreparation,
@@ -5867,9 +5870,9 @@ const sc = StyleSheet.create({
     paddingRight: 18,
   },
 
-  // iPhone look (added on top of `card`): no border, no rounding, no gap under the row and no
-  // side padding of its own, so the row sits straight on the screen background and lines up with
-  // the list's edge.
+  // Plain mobile row look (iOS & Android, added on top of `card`): no border, no rounding,
+  // no gap under the row, no elevation/shadow, and no side padding of its own, so each row sits
+  // straight on the screen background and lines up with the list's edge.
   cardPlain: {
     marginBottom: 0,
     borderRadius: 0,
@@ -5877,6 +5880,7 @@ const sc = StyleSheet.create({
     paddingLeft: 0,
     paddingRight: 0,
     shadowOpacity: 0,
+    elevation: 0,
   },
 
   // A layer that fills the whole card (used for the background color).

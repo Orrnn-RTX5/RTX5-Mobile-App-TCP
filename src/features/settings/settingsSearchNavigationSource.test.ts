@@ -42,11 +42,19 @@ test('settings search results reuse the same routes as settings rows', () => {
   assert.match(source, /title=\{t\('Economic Calender'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/economic-calendar'\)\}/);
   assert.match(source, /title=\{t\('Interface'\)\}[\s\S]*sub=\{currentLanguageNative\}[\s\S]*onPress=\{handleOpenInterface\}/);
   assert.match(source, /title=\{t\('Charts'\)\}[\s\S]*onPress=\{handleOpenCharts\}/);
+  assert.match(
+    source,
+    /const handleOpenCharts = useCallback\(\(\) => \{\s*showFastTabVisual\('chart'\);\s*if \(!navigateMountedSidebarTab\('\/chart'\)\) \{\s*router\.navigate\('\/\(tabs\)\/chart'\);\s*\}\s*\}, \[\]\);/,
+  );
+  assert.doesNotMatch(source, /showChartSettingsHost|'\/chart\/settings'/);
   assert.match(source, /title=\{t\('About'\)\}[\s\S]*onPress=\{handleOpenAbout\}/);
   assert.doesNotMatch(source, /Tradays/);
-  assert.doesNotMatch(source, /\{ title: 'Mailbox'[\s\S]*routePath: '\/settings\/mailbox' \}/);
+  assert.doesNotMatch(source, /\{ title: 'Security'/);
+  assert.doesNotMatch(source, /\{ title: 'Subscriptions'/);
+  assert.doesNotMatch(source, /\{ title: 'Mailbox'/);
+  assert.doesNotMatch(source, /title=\{t\('Security'\)\}|title=\{t\('Subscriptions'\)\}|title=\{t\('Mailbox'\)\}/);
+  assert.doesNotMatch(source, /'\/settings\/security'|'\/settings\/subscriptions'|'\/mail'|'\/settings\/mailbox'/);
   assert.doesNotMatch(source, /\{ title: 'News'[\s\S]*routePath: '\/settings\/news' \}/);
-  assert.doesNotMatch(source, /title=\{t\('Mailbox'\)\}[\s\S]*openReadySettingsRoute\('\/settings\/mailbox'\)/);
   assert.doesNotMatch(source, /title=\{t\('News'\)\}[\s\S]*openReadySettingsRoute\('\/settings\/news'\)/);
   assert.doesNotMatch(source, /QRScannerModal|showScanner|qr-scanner|QR Scanner|setShowScanner/);
   assert.doesNotMatch(source, /MQL5 Algo Trading|\/settings\/mql5-algo-trading/);

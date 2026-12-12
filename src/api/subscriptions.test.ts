@@ -122,7 +122,7 @@ test('fetchActiveSubscriptions calls /subscriptions/active and handles empty 404
   assert.deepEqual(emptyOn404.subscriptions, []);
 });
 
-test('SubscriptionsScreen and /settings/subscriptions route are wired cleanly into Settings', () => {
+test('SubscriptionsScreen route stays registered while Subscriptions entry is hidden from SettingsScreen', () => {
   const settingsSource = readFileSync(
     resolve(process.cwd(), 'src/features/settings/SettingsScreen/SettingsScreen.tsx'),
     'utf8',
@@ -136,8 +136,9 @@ test('SubscriptionsScreen and /settings/subscriptions route are wired cleanly in
     'utf8',
   );
 
-  assert.match(settingsSource, /'\/settings\/subscriptions'/);
-  assert.match(settingsSource, /title:\s*'Subscriptions'/);
+  assert.doesNotMatch(settingsSource, /'\/settings\/subscriptions'/);
+  assert.doesNotMatch(settingsSource, /title:\s*'Subscriptions'/);
+  assert.doesNotMatch(settingsSource, /title=\{t\('Subscriptions'\)\}/);
   assert.match(routeSource, /SubscriptionsScreen/);
   assert.match(layoutSource, /name='settings\/subscriptions'/);
 });

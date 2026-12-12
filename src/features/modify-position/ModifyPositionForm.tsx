@@ -99,6 +99,32 @@ export interface ModifyPositionFormProps {
 
   // Live quote strip slot or props
   quoteStripNode: React.ReactNode;
+
+  // When true, the parent modal renders the sticky action dock outside the
+  // scroll view, so the form body skips its own copy of the buttons.
+  hideActionDock?: boolean;
+  // When true, vertical spacing inside the form tightens for short phones.
+  compact?: boolean;
+}
+
+export interface ModifyPositionActionDockProps {
+  kind: ModifyPositionModalKind;
+  mode: ModifyPositionDialogMode;
+  palette: ModifyPositionPalette;
+  modifyButtonLabel: string;
+  closeButtonLabel: string;
+  modifyDisabled: boolean;
+  closeDisabled: boolean;
+  sellMarketDisabled: boolean;
+  buyMarketDisabled: boolean;
+  isSubmitting: boolean;
+  onSubmitModify: () => void;
+  onSubmitClose: () => void;
+  onSellByMarket: () => void;
+  onBuyByMarket: () => void;
+  errorBanner: string | null;
+  successBanner: string | null;
+  compact?: boolean;
 }
 
 type NativeDateTimePickerModule = {
@@ -161,6 +187,226 @@ const EXPIRY_OPTIONS: ReadonlyArray<{ key: PendingExpiryMode; label: string }> =
 
 const ONE_HOUR_MS = 3600000;
 const ONE_DAY_MS = 86400000;
+
+// Sticky execution dock: feedback banner first, then the primary action and
+// the Sell / Buy market buttons. The parent modal pins this below the scroll
+// view on phones so the buttons and alerts are always visible.
+export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(props: ModifyPositionActionDockProps) {
+  const {
+    kind,
+    mode,
+    palette,
+    modifyButtonLabel,
+    closeButtonLabel,
+    modifyDisabled,
+    closeDisabled,
+    sellMarketDisabled,
+    buyMarketDisabled,
+    isSubmitting,
+    onSubmitModify,
+    onSubmitClose,
+    onSellByMarket,
+    onBuyByMarket,
+    errorBanner,
+    successBanner,
+    compact = false,
+  } = props;
+
+  return (
+    <View style={{ gap: compact ? 8 : 10 }}>
+      {errorBanner ? (
+        <View
+          accessibilityRole="alert"
+          style={{
+            minHeight: compact ? 36 : 42,
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingHorizontal: 14,
+            paddingVertical: compact ? 7 : 10,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: palette.alertErrorBorder,
+            backgroundColor: palette.alertErrorBg,
+          }}
+        >
+          <Text
+            style={{
+              color: palette.alertErrorText,
+              fontSize: FONT_SIZE.sm,
+              fontWeight: FONT_WEIGHT.medium,
+              textAlign: 'center',
+            }}
+          >
+            {errorBanner}
+          </Text>
+        </View>
+      ) : successBanner ? (
+        <View
+          accessibilityRole="alert"
+          style={{
+            minHeight: compact ? 36 : 42,
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingHorizontal: 14,
+            paddingVertical: compact ? 7 : 10,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: palette.alertSuccessBorder,
+            backgroundColor: palette.alertSuccessBg,
+          }}
+        >
+          <Text
+            style={{
+              color: palette.alertSuccessText,
+              fontSize: FONT_SIZE.sm,
+              fontWeight: FONT_WEIGHT.medium,
+              textAlign: 'center',
+            }}
+          >
+            {successBanner}
+          </Text>
+        </View>
+      ) : null}
+      {mode === 'modify' ? (
+        <>
+          <FastPressable
+            disabled={modifyDisabled}
+            onPress={onSubmitModify}
+            accessibilityRole="button"
+            accessibilityLabel={modifyButtonLabel}
+            accessibilityState={{ disabled: modifyDisabled }}
+            style={{
+              minHeight: compact ? 44 : 46,
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              paddingHorizontal: 16,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: palette.modifyBtnBorder,
+              backgroundColor: palette.modifyBtnBg,
+              opacity: modifyDisabled ? 0.42 : 1,
+            }}
+          >
+            {isSubmitting ? <ActivityIndicator size="small" color={palette.modifyBtnText} /> : null}
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.82}
+              style={{
+                color: palette.modifyBtnText,
+                fontSize: FONT_SIZE.base,
+                fontWeight: FONT_WEIGHT.semibold,
+                includeFontPadding: false,
+              }}
+            >
+              {isSubmitting ? 'Processing...' : modifyButtonLabel}
+            </Text>
+          </FastPressable>
+          {kind === 'position' ? (
+            <View style={{ flexDirection: 'row', gap: compact ? 8 : 10 }}>
+              <FastPressable
+                disabled={sellMarketDisabled}
+                onPress={onSellByMarket}
+                accessibilityRole="button"
+                accessibilityLabel="Sell"
+                accessibilityState={{ disabled: sellMarketDisabled }}
+                style={{
+                  flex: 1,
+                  minHeight: compact ? 42 : 44,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 12,
+                  borderRadius: 14,
+                  backgroundColor: palette.sellBtnBg,
+                  opacity: sellMarketDisabled ? 0.45 : 1,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: palette.sellBtnText,
+                    fontSize: FONT_SIZE.md,
+                    fontWeight: FONT_WEIGHT.semibold,
+                    includeFontPadding: false,
+                  }}
+                >
+                  Sell
+                </Text>
+              </FastPressable>
+              <FastPressable
+                disabled={buyMarketDisabled}
+                onPress={onBuyByMarket}
+                accessibilityRole="button"
+                accessibilityLabel="Buy"
+                accessibilityState={{ disabled: buyMarketDisabled }}
+                style={{
+                  flex: 1,
+                  minHeight: compact ? 42 : 44,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 12,
+                  borderRadius: 14,
+                  backgroundColor: palette.buyBtnBg,
+                  opacity: buyMarketDisabled ? 0.45 : 1,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: palette.buyBtnText,
+                    fontSize: FONT_SIZE.md,
+                    fontWeight: FONT_WEIGHT.semibold,
+                    includeFontPadding: false,
+                  }}
+                >
+                  Buy
+                </Text>
+              </FastPressable>
+            </View>
+          ) : null}
+        </>
+      ) : (
+        <FastPressable
+          disabled={closeDisabled}
+          onPress={onSubmitClose}
+          accessibilityRole="button"
+          accessibilityLabel={closeButtonLabel}
+          accessibilityState={{ disabled: closeDisabled }}
+          style={{
+            minHeight: compact ? 44 : 46,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            paddingHorizontal: 16,
+            borderRadius: 14,
+            borderWidth: 1,
+            borderColor: palette.closeBtnBorder,
+            backgroundColor: palette.closeBtnBg,
+            opacity: closeDisabled ? 0.45 : 1,
+          }}
+        >
+          {isSubmitting ? <ActivityIndicator size="small" color={palette.closeBtnText} /> : null}
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.82}
+            style={{
+              color: palette.closeBtnText,
+              fontSize: FONT_SIZE.base,
+              fontWeight: FONT_WEIGHT.semibold,
+              includeFontPadding: false,
+            }}
+          >
+            {isSubmitting ? 'Processing...' : closeButtonLabel}
+          </Text>
+        </FastPressable>
+      )}
+    </View>
+  );
+});
 
 export const ModifyPositionForm = memo(function ModifyPositionForm(props: ModifyPositionFormProps) {
   const {
@@ -230,6 +476,8 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
     errorBanner,
     successBanner,
     quoteStripNode,
+    hideActionDock = false,
+    compact = false,
   } = props;
 
   const [focusedField, setFocusedField] = useState<FocusedField>(null);
@@ -409,7 +657,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   };
 
   return (
-    <View testID={`modify-position-form-${position.id}`} style={{ gap: 12 }}>
+    <View testID={`modify-position-form-${position.id}`} style={{ gap: compact ? 8 : 11 }}>
       {/* Clean full-width segmented mode switcher matching the app's Trade / Settings theme. */}
       {isPendingOrder ? (
         <View
@@ -435,7 +683,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
       ) : (
         <View
           style={{
-            minHeight: 42,
+            minHeight: compact ? 38 : 42,
             flexDirection: 'row',
             borderRadius: 12,
             borderWidth: 1,
@@ -519,7 +767,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
         }}
       >
         {/* 1. Volume Section */}
-        <View style={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, gap: 9 }}>
+        <View style={{ paddingHorizontal: 14, paddingTop: compact ? 8 : 11, paddingBottom: compact ? 9 : 11, gap: compact ? 6 : 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
               <Text style={eyebrowStyle}>VOLUME</Text>
@@ -606,7 +854,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
 
           <View
             style={{
-              minHeight: 42,
+              minHeight: compact ? 38 : 42,
               flexDirection: 'row',
               alignItems: 'stretch',
               borderRadius: 11,
@@ -649,7 +897,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 monoInputStyle,
                 {
                   flex: 1,
-                  minHeight: 42,
+                  minHeight: compact ? 38 : 42,
                   fontSize: FONT_SIZE.title,
                   paddingHorizontal: 8,
                   textAlign: 'center',
@@ -943,7 +1191,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             <View style={{ height: 1, backgroundColor: dividerColor }} />
             <View style={{ flexDirection: 'row', alignItems: 'stretch' }}>
               {/* Stop Loss column */}
-              <View style={{ flex: 1, paddingHorizontal: 12, paddingVertical: 11, gap: 7 }}>
+              <View style={{ flex: 1, paddingHorizontal: 12, paddingVertical: compact ? 8 : 10, gap: compact ? 5 : 7 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
                   <Text
                     numberOfLines={1}
@@ -974,7 +1222,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
 
                 <View
                   style={{
-                    minHeight: 40,
+                    minHeight: compact ? 36 : 40,
                     flexDirection: 'row',
                     alignItems: 'stretch',
                     borderRadius: 10,
@@ -1020,7 +1268,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                       monoInputStyle,
                       {
                         flex: 1,
-                        minHeight: 40,
+                        minHeight: compact ? 36 : 40,
                         textAlign: 'center',
                         paddingHorizontal: 4,
                         color: !protectionEditable ? palette.inputDisabledText : slIsLivePreview && focusedField !== 'sl' ? palette.metaText : palette.inputText,
@@ -1062,7 +1310,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               <View style={{ width: 1, backgroundColor: dividerColor }} />
 
               {/* Take Profit column */}
-              <View style={{ flex: 1, paddingHorizontal: 12, paddingVertical: 11, gap: 7 }}>
+              <View style={{ flex: 1, paddingHorizontal: 12, paddingVertical: compact ? 8 : 10, gap: compact ? 5 : 7 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
                   <Text
                     numberOfLines={1}
@@ -1093,7 +1341,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
 
                 <View
                   style={{
-                    minHeight: 40,
+                    minHeight: compact ? 36 : 40,
                     flexDirection: 'row',
                     alignItems: 'stretch',
                     borderRadius: 10,
@@ -1139,7 +1387,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                       monoInputStyle,
                       {
                         flex: 1,
-                        minHeight: 40,
+                        minHeight: compact ? 36 : 40,
                         textAlign: 'center',
                         paddingHorizontal: 4,
                         color: !protectionEditable ? palette.inputDisabledText : tpIsLivePreview && focusedField !== 'tp' ? palette.metaText : palette.inputText,
@@ -1185,7 +1433,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
         <View style={{ height: 1, backgroundColor: dividerColor }} />
         <View
           style={{
-            minHeight: 42,
+            minHeight: compact ? 38 : 42,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 9,
@@ -1202,7 +1450,7 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             placeholderTextColor={palette.inputPlaceholder}
             style={{
               flex: 1,
-              minHeight: 42,
+              minHeight: compact ? 38 : 42,
               color: palette.inputText,
               fontSize: FONT_SIZE.sm,
               fontWeight: FONT_WEIGHT.regular,
@@ -1217,199 +1465,26 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
       {quoteStripNode ? <View>{quoteStripNode}</View> : null}
 
       {/* Native execution action dock matching OrderTicketScreen & ClosePositionScreen. */}
-      <View style={{ gap: 10 }}>
-        {mode === 'modify' ? (
-          <>
-            <FastPressable
-              disabled={modifyDisabled}
-              onPress={onSubmitModify}
-              accessibilityRole="button"
-              accessibilityLabel={modifyButtonLabel}
-              accessibilityState={{ disabled: modifyDisabled }}
-              style={{
-                minHeight: 48,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 8,
-                paddingHorizontal: 16,
-                borderRadius: 14,
-                borderWidth: 1,
-                borderColor: palette.modifyBtnBorder,
-                backgroundColor: palette.modifyBtnBg,
-                opacity: modifyDisabled ? 0.42 : 1,
-              }}
-            >
-              {isSubmitting ? <ActivityIndicator size="small" color={palette.modifyBtnText} /> : null}
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.82}
-                style={{
-                  color: palette.modifyBtnText,
-                  fontSize: FONT_SIZE.base,
-                  fontWeight: FONT_WEIGHT.semibold,
-                  includeFontPadding: false,
-                }}
-              >
-                {isSubmitting ? 'Processing...' : modifyButtonLabel}
-              </Text>
-            </FastPressable>
-            {kind === 'position' ? (
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <FastPressable
-                  disabled={sellMarketDisabled}
-                  onPress={onSellByMarket}
-                  accessibilityRole="button"
-                  accessibilityLabel="Sell"
-                  accessibilityState={{ disabled: sellMarketDisabled }}
-                  style={{
-                    flex: 1,
-                    minHeight: 46,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    paddingHorizontal: 12,
-                    borderRadius: 14,
-                    backgroundColor: palette.sellBtnBg,
-                    opacity: sellMarketDisabled ? 0.45 : 1,
-                  }}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: palette.sellBtnText,
-                      fontSize: FONT_SIZE.md,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    Sell
-                  </Text>
-                </FastPressable>
-                <FastPressable
-                  disabled={buyMarketDisabled}
-                  onPress={onBuyByMarket}
-                  accessibilityRole="button"
-                  accessibilityLabel="Buy"
-                  accessibilityState={{ disabled: buyMarketDisabled }}
-                  style={{
-                    flex: 1,
-                    minHeight: 46,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    paddingHorizontal: 12,
-                    borderRadius: 14,
-                    backgroundColor: palette.buyBtnBg,
-                    opacity: buyMarketDisabled ? 0.45 : 1,
-                  }}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: palette.buyBtnText,
-                      fontSize: FONT_SIZE.md,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    Buy
-                  </Text>
-                </FastPressable>
-              </View>
-            ) : null}
-          </>
-        ) : (
-          <FastPressable
-            disabled={closeDisabled}
-            onPress={onSubmitClose}
-            accessibilityRole="button"
-            accessibilityLabel={closeButtonLabel}
-            accessibilityState={{ disabled: closeDisabled }}
-            style={{
-              minHeight: 48,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              paddingHorizontal: 16,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: palette.closeBtnBorder,
-              backgroundColor: palette.closeBtnBg,
-              opacity: closeDisabled ? 0.45 : 1,
-            }}
-          >
-            {isSubmitting ? <ActivityIndicator size="small" color={palette.closeBtnText} /> : null}
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              style={{
-                color: palette.closeBtnText,
-                fontSize: FONT_SIZE.base,
-                fontWeight: FONT_WEIGHT.semibold,
-                includeFontPadding: false,
-              }}
-            >
-              {isSubmitting ? 'Processing...' : closeButtonLabel}
-            </Text>
-          </FastPressable>
-        )}
-      </View>
-
-      {/* Inline feedback banner shown right under the action buttons. */}
-      {errorBanner ? (
-        <View
-          accessibilityRole="alert"
-          style={{
-            minHeight: 42,
-            justifyContent: 'center',
-            alignItems: 'center',
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: palette.alertErrorBorder,
-            backgroundColor: palette.alertErrorBg,
-          }}
-        >
-          <Text
-            style={{
-              color: palette.alertErrorText,
-              fontSize: FONT_SIZE.sm,
-              fontWeight: FONT_WEIGHT.medium,
-              textAlign: 'center',
-            }}
-          >
-            {errorBanner}
-          </Text>
-        </View>
-      ) : successBanner ? (
-        <View
-          accessibilityRole="alert"
-          style={{
-            minHeight: 42,
-            justifyContent: 'center',
-            alignItems: 'center',
-            paddingHorizontal: 14,
-            paddingVertical: 10,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: palette.alertSuccessBorder,
-            backgroundColor: palette.alertSuccessBg,
-          }}
-        >
-          <Text
-            style={{
-              color: palette.alertSuccessText,
-              fontSize: FONT_SIZE.sm,
-              fontWeight: FONT_WEIGHT.medium,
-              textAlign: 'center',
-            }}
-          >
-            {successBanner}
-          </Text>
-        </View>
+      {!hideActionDock ? (
+        <ModifyPositionActionDock
+          kind={kind}
+          mode={mode}
+          palette={palette}
+          modifyButtonLabel={modifyButtonLabel}
+          closeButtonLabel={closeButtonLabel}
+          modifyDisabled={modifyDisabled}
+          closeDisabled={closeDisabled}
+          sellMarketDisabled={sellMarketDisabled}
+          buyMarketDisabled={buyMarketDisabled}
+          isSubmitting={isSubmitting}
+          onSubmitModify={onSubmitModify}
+          onSubmitClose={onSubmitClose}
+          onSellByMarket={onSellByMarket}
+          onBuyByMarket={onBuyByMarket}
+          errorBanner={errorBanner}
+          successBanner={successBanner}
+          compact={compact}
+        />
       ) : null}
     </View>
   );

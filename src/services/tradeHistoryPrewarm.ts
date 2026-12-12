@@ -71,6 +71,7 @@ const PREWARM_ORDERS_MAX_PAGES = 1;
 const PREWARM_SESSION_TTL_MS = 10 * 60_000;
 
 type PrewarmNetworkQualityModule = {
+  isLinkDownNetwork?: () => boolean;
   isOfflineNetwork?: () => boolean;
   isLowBandwidthNetwork?: () => boolean;
 };
@@ -85,7 +86,11 @@ const shouldSkipSpeculativeTradeHistoryPrewarm = (): boolean => {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const nq = require('../utils/networkQuality') as PrewarmNetworkQualityModule;
-    if (nq?.isOfflineNetwork?.() || nq?.isLowBandwidthNetwork?.()) {
+    const isHardOffline =
+      typeof nq?.isLinkDownNetwork === 'function'
+        ? nq.isLinkDownNetwork()
+        : Boolean(nq?.isOfflineNetwork?.());
+    if (isHardOffline || nq?.isLowBandwidthNetwork?.()) {
       return true;
     }
   } catch {
@@ -219,7 +224,8 @@ async function hydratePersistedTradeHistory(
     const posFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
     const posTo = toMs != null ? Math.floor(toMs / 1000) : undefined;
     const dealsFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
-    const dealsTo = toMs != null ? Math.ceil((toMs + 1) / 1000) : undefined;
+    const dealsTo = toMs != null ? Math.floor(toMs / 1000) : undefined;
+    const dealsToExclusive = dealsTo != null ? dealsTo + 1 : undefined;
 
     // Seed closed positions into both the all-time and ranged query keys (stamped with `updatedAt: 0` so live queries still refetch).
     if (Array.isArray(parsed.closedPositions) && parsed.closedPositions.length > 0) {
@@ -258,7 +264,7 @@ async function hydratePersistedTradeHistory(
       if (!appQueryClient.getQueryData(historyDealsKey)) {
         appQueryClient.setQueryData(historyDealsKey, {
           ...fullDealResult,
-          deals: filterDealsByTimeRange(parsed.deals, dealsFrom, dealsTo),
+          deals: filterDealsByTimeRange(parsed.deals, dealsFrom, dealsToExclusive),
         });
       }
     }
@@ -418,7 +424,8 @@ export function hydrateAndPrewarmTradeHistory(
     const posFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
     const posTo = toMs != null ? Math.floor(toMs / 1000) : undefined;
     const dealsFrom = fromMs != null ? Math.floor(fromMs / 1000) : undefined;
-    const dealsTo = toMs != null ? Math.ceil((toMs + 1) / 1000) : undefined;
+    const dealsTo = toMs != null ? Math.floor(toMs / 1000) : undefined;
+    const dealsToExclusive = dealsTo != null ? dealsTo + 1 : undefined;
 
     let anyNetworkPrewarmSucceeded = false;
 
@@ -441,7 +448,7 @@ export function hydrateAndPrewarmTradeHistory(
                 buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo),
                 {
                   ...partial,
-                  deals: filterDealsByTimeRange(partial.deals, dealsFrom, dealsTo),
+                  deals: filterDealsByTimeRange(partial.deals, dealsFrom, dealsToExclusive),
                 },
               );
             },
@@ -469,7 +476,7 @@ export function hydrateAndPrewarmTradeHistory(
           buildAccountDealsQueryKey(cacheNamespace, loginNum, dealsFrom, dealsTo),
           {
             ...result,
-            deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsTo),
+            deals: filterDealsByTimeRange(result.deals, dealsFrom, dealsToExclusive),
           },
         );
 

@@ -16,7 +16,7 @@
 //      - "Economic Calendar" row opening macroeconomic market events.
 //   3. Card 2 — Interface, Charts, Journal & Preferences:
 //      - "Interface" row showing the active language and opening language setup.
-//      - "Charts" row opening Chart Preferences immediately via ChartSettingsHost.
+//      - "Charts" row navigating directly to the live Chart screen.
 //      - "Journal" row opening the terminal and account activity log.
 //      - "Theme" row toggling Light/Dark mode with the native slide switch.
 //      - "One Click Trading" row (only when logged in) guarded by the
@@ -158,8 +158,11 @@ import { primeBugReportContext } from '../bugReportRuntime';
 // Instantly reveals pre-mounted About/Support detail overlays (such as the Bug Report screen).
 import { showAboutDetailDestination } from '../aboutDetailDestinationController';
 
-// Instantly reveals the pre-mounted Chart Preferences screen from the Charts row.
-import { showChartSettingsHost } from '../../chart/chartSettingsHostController';
+// Switches directly to a mounted bottom tab (such as Chart) without full URL reconciliation.
+import { navigateMountedSidebarTab } from '../../../ui/components/sidebarDrawerController';
+
+// Immediately flips the retained FastTabs visual layer when switching to the Chart tab.
+import { showFastTabVisual } from '../../../ui/navigation/fastTabVisualController';
 
 // Verifies that the user is truly logged in with valid account details before showing connected UI.
 import { hasAuthenticatedAccountSession } from '../accountConnectionStatus';
@@ -232,10 +235,6 @@ import { pauseLiveSymbolQuoteNotifications } from '../../../query/websocket';
 import { quotesWsService } from '../../../api/ws/quotesSocket';
 import { useIosScrollPauseHandlers } from '../../../utils/iosScrollPauseState';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
-import {
-  checkBiometricAvailability,
-  type BiometricAvailability,
-} from '../../../services/biometricAuth';
 
 // ---- B. CONSTANTS, ICON BADGE COLORS & TYPES -------------------------------
 
@@ -251,22 +250,6 @@ const IOS_SETTINGS_BACK_ORIGIN_ROUTES = new Set<string>([
   '/settings/help',
   '/settings/about',
 ]);
-
-// Module-level cache for biometric hardware status so revisiting the Settings tab does not
-// trigger a redundant full-screen re-render when biometric capability has not changed.
-let cachedBiometricAvailability: BiometricAvailability | null = null;
-
-const isSameBiometricAvailability = (
-  left: BiometricAvailability | null,
-  right: BiometricAvailability,
-): boolean => (
-  left !== null
-  && left.available === right.available
-  && left.enrolled === right.enrolled
-  && left.reason === right.reason
-  && left.supportedTypes.length === right.supportedTypes.length
-  && left.supportedTypes.every((type, index) => type === right.supportedTypes[index])
-);
 
 // How long (180 ms) to pause incoming live price UI updates while flipping between Light and Dark theme.
 const SETTINGS_THEME_LIVE_PAUSE_MS = 180;
@@ -367,10 +350,7 @@ const SETTINGS_READY_ROUTE_PATHS = [
   '/register',
   '/settings/economic-calendar',
   '/settings/interface',
-  '/settings/security',
-  '/settings/subscriptions',
   '/settings/journal',
-  '/mail',
   '/news',
   '/settings/memory-performance',
   '/settings/help',
@@ -442,7 +422,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     accountEnvironmentSource,
     setThemeMode,
     accountDetails,
-    biometricLockEnabled,
   } = useUserPreferences(
     useShallow((state) => ({
       oneClickAccepted: state.oneClickAccepted && state.oneClickDisclaimerAccepted,
@@ -453,44 +432,8 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       accountEnvironmentSource: state.accountEnvironmentSource,
       setThemeMode: state.setThemeMode,
       accountDetails: state.accountDetails,
-      biometricLockEnabled: state.biometricLockEnabled,
     })),
   );
-
-  const [biometricAvailability, setBiometricAvailability] = useState<BiometricAvailability | null>(
-    () => cachedBiometricAvailability,
-  );
-
-  useEffect(() => {
-    if (!isScreenFocused) {
-      return undefined;
-    }
-
-    let cancelled = false;
-    const applyAvailability = (availability: BiometricAvailability) => {
-      cachedBiometricAvailability = availability;
-      if (!cancelled) {
-        setBiometricAvailability((current) => (
-          isSameBiometricAvailability(current, availability) ? current : availability
-        ));
-      }
-    };
-
-    void checkBiometricAvailability()
-      .then(applyAvailability)
-      .catch(() => {
-        applyAvailability({
-          available: false,
-          enrolled: false,
-          supportedTypes: [],
-          reason: 'unsupported',
-        });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isScreenFocused]);
 
   // Dynamic bottom tab bar clearance on iOS so the floating Liquid Glass pill never obscures the bottom card.
   const insets = useSafeAreaInsets();
@@ -1005,25 +948,16 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
     prepareReadySettingsRoute('/settings/interface');
   }, [prepareReadySettingsRoute]);
 
-  // Opens Chart Preferences via native Stack push on iOS and Android, or pre-mounted ChartSettingsHost fallback.
+  // Switches directly to the live Chart tab (instant visual flip on FastTabs + mounted tab switch on iOS/Android).
   const handleOpenCharts = useCallback(() => {
-    if (Platform.OS === 'ios' || Platform.OS === 'android') {
-      router.push('/chart/settings');
-      return;
+    showFastTabVisual('chart');
+    if (!navigateMountedSidebarTab('/chart')) {
+      router.navigate('/(tabs)/chart');
     }
-    showChartSettingsHost();
   }, []);
 
   const handleOpenJournal = useCallback(() => {
     openReadySettingsRoute('/settings/journal');
-  }, [openReadySettingsRoute]);
-
-  const handleOpenSecurity = useCallback(() => {
-    openReadySettingsRoute('/settings/security');
-  }, [openReadySettingsRoute]);
-
-  const handleOpenMailbox = useCallback(() => {
-    openReadySettingsRoute('/mail');
   }, [openReadySettingsRoute]);
 
   const handleOpenNews = useCallback(() => {
@@ -1033,37 +967,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
   const handleToggleEnableNews = useCallback(() => {
     setEnableNews(!enableNews);
   }, [enableNews, setEnableNews]);
-
-  const handlePrepareSecurity = useCallback(() => {
-    prepareReadySettingsRoute('/settings/security');
-  }, [prepareReadySettingsRoute]);
-
-  const handleOpenSubscriptions = useCallback(() => {
-    openReadySettingsRoute('/settings/subscriptions');
-  }, [openReadySettingsRoute]);
-
-  const handlePrepareSubscriptions = useCallback(() => {
-    prepareReadySettingsRoute('/settings/subscriptions');
-  }, [prepareReadySettingsRoute]);
-
-  const securitySubtitle = useMemo(() => {
-    if (!biometricAvailability) {
-      return biometricLockEnabled ? t('Biometric Lock: On') : t('Biometric Lock');
-    }
-
-    if (biometricAvailability.available && biometricAvailability.enrolled) {
-      return biometricLockEnabled ? t('Biometric Lock: On') : t('Biometric Lock: Off');
-    }
-
-    if (
-      biometricAvailability.reason === 'not_enrolled'
-      || (biometricAvailability.available && !biometricAvailability.enrolled)
-    ) {
-      return t('Biometrics not enrolled');
-    }
-
-    return t('Biometrics unavailable');
-  }, [biometricAvailability, biometricLockEnabled, t]);
 
   const handlePrepareJournal = useCallback(() => {
     prepareReadySettingsRoute('/settings/journal');
@@ -1128,10 +1031,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'New Account', sub: '', icon: 'person-add-outline', tone: 'primary', routePath: '/register-entry' },
       { title: 'Economic Calender', sub: '', icon: 'calendar-outline', tone: 'primary', routePath: '/settings/economic-calendar' },
       { title: 'Interface', sub: currentLanguageNative, icon: 'globe-outline', tone: 'primary', keywords: ['Language Preference', 'Language'], routePath: '/settings/interface' },
-      { title: 'Charts', sub: '', icon: 'stats-chart-outline', tone: 'primary', iconKind: 'charts', keywords: ['Chart Preferences', 'Chart Schema & Colors'], action: 'charts' },
-      { title: 'Security', sub: securitySubtitle, icon: 'shield-checkmark-outline', tone: 'primary', keywords: ['Biometric', 'Biometric Lock', 'Face ID', 'Fingerprint', 'Two-Factor', '2FA', 'Authenticator'], routePath: '/settings/security' },
-      { title: 'Subscriptions', sub: 'Active plans', icon: 'card-outline', tone: 'primary', keywords: ['Billing', 'Plans', 'Market Data'], routePath: '/settings/subscriptions' },
-      { title: 'Mailbox', sub: 'Broker messages', icon: 'mail-outline', tone: 'primary', keywords: ['Mail', 'Inbox', 'Messages'], routePath: '/mail' },
+      { title: 'Charts', sub: '', icon: 'stats-chart-outline', tone: 'primary', iconKind: 'charts', keywords: ['Chart', 'Live Chart', 'Candlestick'], action: 'charts' },
       { title: 'News', sub: 'Market news', icon: 'newspaper-outline', tone: 'primary', keywords: ['Market News', 'Headlines', 'Feed'], routePath: '/news' },
       { title: 'Enable News', sub: enableNews ? 'On' : 'Off', icon: 'notifications-outline', tone: 'primary', keywords: ['Market News', 'News Feed', 'Disable News'], action: 'toggle-enable-news' },
       { title: 'Journal', sub: 'Activity log', icon: 'document-text-outline', tone: 'primary', routePath: '/settings/journal' },
@@ -1142,7 +1042,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Help', sub: 'FAQ', icon: 'help-circle-outline', tone: 'secondary', routePath: '/settings/help' },
       { title: 'About', sub: `v${appVersion}`, icon: 'information-circle-outline', tone: 'brand', iconKind: 'about', routePath: '/settings/about' },
     ] satisfies SearchableSettingsItem[]).filter((item) => showNewAccountEntry || item.routePath !== '/register-entry');
-  }, [appVersion, currentLanguageNative, enableNews, isSearching, securitySubtitle, showNewAccountEntry, supportEmail, themeMode]);
+  }, [appVersion, currentLanguageNative, enableNews, isSearching, showNewAccountEntry, supportEmail, themeMode]);
 
   const searchResults = useMemo(() => {
     if (!searchQuery) return SEARCHABLE_ITEMS;
@@ -1502,53 +1402,6 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 chevronColor={rowChevronColor}
                 title={t('Charts')}
                 onPress={handleOpenCharts}
-              />
-
-              <View style={styles.dividerInner} />
-
-              <SettingRow
-                T={T}
-                styles={styles}
-                icon="shield-checkmark-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
-                chevronColor={rowChevronColor}
-                title={t('Security')}
-                sub={securitySubtitle}
-                onPress={handleOpenSecurity}
-                onPressIn={handlePrepareSecurity}
-              />
-
-              <View style={styles.dividerInner} />
-
-              <SettingRow
-                T={T}
-                styles={styles}
-                icon="card-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
-                chevronColor={rowChevronColor}
-                title={t('Subscriptions')}
-                sub={t('Active plans')}
-                onPress={handleOpenSubscriptions}
-                onPressIn={handlePrepareSubscriptions}
-              />
-
-              <View style={styles.dividerInner} />
-
-              <SettingRow
-                T={T}
-                styles={styles}
-                icon="mail-outline"
-                color={iconPalettes.primary.glyph}
-                iconBg={iconPalettes.primary.bg}
-                iconBorderColor={iconPalettes.primary.border}
-                chevronColor={rowChevronColor}
-                title={t('Mailbox')}
-                sub={t('Broker messages')}
-                onPress={handleOpenMailbox}
               />
 
               <View style={styles.dividerInner} />

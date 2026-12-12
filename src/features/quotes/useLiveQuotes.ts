@@ -77,6 +77,8 @@ import {
   buildInitialLiveQuoteSnapshot,
   getQuoteFreshnessAnchor,
   hasDisplayableLiveQuotePrice,
+  isQuoteStatusExecutable,
+  LIVE_QUOTE_FUTURE_SKEW_MS,
   LIVE_QUOTE_STALE_MS,
   type LiveQuoteSnapshot,
 } from './liveQuoteSnapshot';
@@ -121,6 +123,27 @@ const snapshotPauseTimers = new Set<ReturnType<typeof setTimeout>>();
 // Listeners waiting for an active notification pause to finish (used by deferred REST repairs).
 const pauseResumeListeners = new Set<() => void>();
 
+// Listeners notified whenever `resetLiveQuoteSnapshotRuntimeState()` wipes `listenersBySymbol`
+// so mounted hooks re-subscribe even when the namespace string itself did not change (e.g. Guest Mode).
+const runtimeResetListeners = new Set<() => void>();
+
+const subscribeQuoteRuntimeGeneration = (listener: () => void): (() => void) => {
+  runtimeResetListeners.add(listener);
+  return () => {
+    runtimeResetListeners.delete(listener);
+  };
+};
+
+const getQuoteRuntimeGenerationSnapshot = (): number => quoteRuntimeGeneration;
+const getServerQuoteRuntimeGenerationSnapshot = (): number => 0;
+
+const useQuoteRuntimeGeneration = (): number =>
+  useSyncExternalStore(
+    subscribeQuoteRuntimeGeneration,
+    getQuoteRuntimeGenerationSnapshot,
+    getServerQuoteRuntimeGenerationSnapshot,
+  );
+
 // Memory-only, session-scoped backend volumes received before a symbol's first priced tick lands.
 // Cleared immediately on scope/session change or runtime reset.
 type PendingBackendVolume = {
@@ -136,6 +159,10 @@ const WATCHLIST_QUOTE_NOTIFY_INTERVAL_MS = 16;
 
 // If no tick has arrived for 2 seconds, the price counts as old and REST may replace it.
 const QUOTE_REST_SNAPSHOT_STALE_MS = 2_000;
+
+// Maximum rendered quote age during an active market-order burst before commits
+// bypass burst coalescing (half the shared `LIVE_QUOTE_STALE_MS` freshness budget).
+const QUOTE_BURST_DEFER_MAX_RENDER_AGE_MS = Math.floor(LIVE_QUOTE_STALE_MS / 2);
 
 // Default length of a pause: 2.5 seconds, after which it ends by itself.
 const QUOTE_SNAPSHOT_NOTIFICATION_PAUSE_MS = 2_500;
@@ -616,15 +643,13 @@ const isLiveExecutableWebsocketSnapshot = (
   if (
     !snapshot ||
     snapshot.transport !== 'websocket' ||
-    snapshot.stale === true ||
-    snapshot.degraded === true ||
-    snapshot.tradable === false
+    !isQuoteStatusExecutable(snapshot)
   ) {
     return false;
   }
 
   const anchor = getQuoteFreshnessAnchor(snapshot);
-  return anchor !== undefined && now - anchor >= -5_000 && now - anchor <= LIVE_QUOTE_STALE_MS;
+  return anchor !== undefined && now - anchor >= -LIVE_QUOTE_FUTURE_SKEW_MS && now - anchor <= LIVE_QUOTE_STALE_MS;
 };
 
 // Finds the best snapshot for a symbol across its store keys: prefers a fresh executable live
@@ -747,6 +772,9 @@ export const getLiveQuoteFreshnessAnchorForSymbols = (symbols: string[]): number
   }, 0);
 };
 
+const isNonExecutableFeedSnapshotTick = (tick: QuoteTickEvent): boolean =>
+  tick.fromFeedSnapshot === true && !isQuoteStatusExecutable(tick);
+
 /**
  * Puts one incoming price update into the store and plans the screen update. By default listeners
  * are told at once; REST snapshots pass false to use the batching timer.
@@ -760,6 +788,13 @@ export const ingestLiveQuoteTick = (tick: QuoteTickEvent, notifyImmediately = tr
 
   // The current snapshot to merge the tick into.
   const previous = ensureSnapshot(symbol);
+
+  // Never let a subscribe-handshake `{"type":"snapshot"}` carrying non-executable flags
+  // (e.g. `tradable: false, market_state: "source_mismatch"` on live hubs after tab switch)
+  // downgrade an already-fresh live executable websocket quote.
+  if (isNonExecutableFeedSnapshotTick(tick) && isLiveExecutableWebsocketSnapshot(previous)) {
+    return;
+  }
 
   // If a backend volume arrived earlier for this exact session scope before the first tick,
   // apply it now when the incoming tick itself omits volume.
@@ -1635,6 +1670,7 @@ const useRestQuoteSnapshotRepair = (
 export function useLiveQuoteSubscription(symbol: string, active: boolean): void {
   // Current credential key; the feed restarts when the user, account or token changes.
   const cacheNamespace = useActiveQuoteCacheNamespace();
+  const runtimeGeneration = useQuoteRuntimeGeneration();
 
   // The store keys for this symbol. useMemo = remembers a calculated value and only recalculates
   // when the listed inputs change.
@@ -1670,7 +1706,7 @@ export function useLiveQuoteSubscription(symbol: string, active: boolean): void 
         true,
       );
     });
-  }, [active, cacheNamespace, symbol, symbolKeysKey]);
+  }, [active, cacheNamespace, runtimeGeneration, symbol, symbolKeysKey]);
 }
 
 /**
@@ -1775,8 +1811,10 @@ export function useLiveQuoteSnapshot(
   active = true,
   renderIntervalMs = 0,
 ): LiveQuoteSnapshot | undefined {
-  // Current credential key.
+  // Current credential key and runtime reset generation so hooks always re-register
+  // after `resetLiveQuoteSnapshotRuntimeState()` wipes `listenersBySymbol`.
   const cacheNamespace = useActiveQuoteCacheNamespace();
+  const runtimeGeneration = useQuoteRuntimeGeneration();
 
   // The cleaned symbol name.
   const normalizedSymbol = useMemo(() => normalizeQuoteSymbolKey(symbol), [symbol]);
@@ -1786,7 +1824,7 @@ export function useLiveQuoteSnapshot(
 
   // A key for "this symbol for this user while active". Empty when there is nothing to show.
   const renderScopeKey = active && cacheNamespace && normalizedSymbol
-    ? `${cacheNamespace}|${normalizedSymbol}`
+    ? `${runtimeGeneration}|${cacheNamespace}|${normalizedSymbol}`
     : '';
 
   // The value last shown in slow-redraw mode, together with the key it belongs to. useRef = a box
@@ -1865,6 +1903,21 @@ export function useLiveQuoteSnapshot(
         }
       };
 
+      const shouldCommitImmediatelyDespiteBurst = (nowMs: number): boolean => {
+        const latest = resolveSnapshot(normalizedSymbol);
+        if (!isLiveExecutableWebsocketSnapshot(latest, nowMs)) {
+          return false;
+        }
+        const rendered = renderSnapshotRef.current.value;
+        // Never let a slow in-flight market order or rapid-tap burst defer
+        // Chart Buy/Sell renders into staleness when a fresh live tick exists.
+        if (!isLiveExecutableWebsocketSnapshot(rendered, nowMs)) {
+          return true;
+        }
+        const renderedAnchor = getQuoteFreshnessAnchor(rendered);
+        return renderedAnchor === undefined || nowMs - renderedAnchor >= QUOTE_BURST_DEFER_MAX_RENDER_AGE_MS;
+      };
+
       // Called on every change. Commits immediately on the leading edge after a
       // quiet period, and arms one trailing timer for burst ticks inside the
       // cadence window so rapid updates coalesce into one trailing redraw.
@@ -1873,13 +1926,13 @@ export function useLiveQuoteSnapshot(
           return;
         }
 
-        const burstActive = isMarketOrderBurstActive();
+        const nowMs = Date.now();
+        const burstActive = isMarketOrderBurstActive() && !shouldCommitImmediatelyDespiteBurst(nowMs);
         if (!burstActive && isIosScrollPaused()) {
           deferForIosScrollPause();
           return;
         }
 
-        const nowMs = Date.now();
         const elapsedMs =
           lastCommittedAt > 0 && nowMs >= lastCommittedAt
             ? nowMs - lastCommittedAt
@@ -1906,7 +1959,7 @@ export function useLiveQuoteSnapshot(
             return;
           }
 
-          if (isMarketOrderBurstActive()) {
+          if (isMarketOrderBurstActive() && !shouldCommitImmediatelyDespiteBurst(Date.now())) {
             notifyAtRenderCadence();
             return;
           }
@@ -1978,6 +2031,7 @@ export function useLiveQuoteFreshnessAnchor(symbols: string[], active: boolean):
   // Current credential key, and the symbol list turned into store keys (only recalculated when the
   // list's text changes).
   const cacheNamespace = useActiveQuoteCacheNamespace();
+  const runtimeGeneration = useQuoteRuntimeGeneration();
   const symbolsKey = JSON.stringify(symbols);
   const normalizedSymbols = useMemo(
     () => uniqueQuoteSymbolKeys(symbols),
@@ -1995,7 +2049,7 @@ export function useLiveQuoteFreshnessAnchor(symbols: string[], active: boolean):
 
       return subscribeLiveQuoteSnapshots(normalizedSymbols, listener);
     },
-    [active, cacheNamespace, normalizedSymbolsKey],
+    [active, cacheNamespace, normalizedSymbolsKey, runtimeGeneration],
   );
 
   // Read the newest update time; 0 when not listening, so a hidden screen does not redraw.
@@ -2053,6 +2107,16 @@ export const resetLiveQuoteSnapshotRuntimeState = (): void => {
   pendingNotifySymbols.clear();
   snapshotNotificationPauseDepth = 0;
   updateSeq = 0;
+
+  // Notify mounted snapshot hooks so they immediately re-register into `listenersBySymbol`
+  // even when `cacheNamespace` stayed unchanged (e.g. Guest Mode fail-closed startup teardown).
+  runtimeResetListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // One subscriber error must never break runtime reset notifications.
+    }
+  });
 };
 
 // No symbol-only quote cache is restored across broker sessions.

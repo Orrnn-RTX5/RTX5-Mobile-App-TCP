@@ -6,7 +6,7 @@
 // Calendar screen: date tab labels, currency and impact filter lists, colors
 // and icons for impact levels and countries, date formatting/grouping helpers,
 // and `parseAndDiff` for calculating the difference between Actual and
-// Forecast/Previous economic numbers.
+// Forecast/Previous economic numbers with correct unit scaling.
 // =============================================================================
 
 import { GDark } from '../../../ui/theme/glass';
@@ -39,35 +39,212 @@ export const COUNTRY_COLORS: Record<string, { bg: string; text: string; abbr: st
   'France': { bg: '#2563EB20', text: '#3B82F6', abbr: 'FR' },
   'Switzerland': { bg: '#DC262620', text: '#DC2626', abbr: 'CH' },
   'New Zealand': { bg: '#1E40AF20', text: '#2563EB', abbr: 'NZ' },
+  'Global': { bg: '#64748B20', text: '#64748B', abbr: 'GL' },
+  'Hong Kong': { bg: '#DC262620', text: '#EF4444', abbr: 'HK' },
+  'Singapore': { bg: '#DC262620', text: '#F87171', abbr: 'SG' },
+  'Sweden': { bg: '#2563EB20', text: '#60A5FA', abbr: 'SE' },
+  'Norway': { bg: '#DC262620', text: '#F87171', abbr: 'NO' },
+  'Mexico': { bg: '#05966920', text: '#10B981', abbr: 'MX' },
+  'South Africa': { bg: '#05966920', text: '#34D399', abbr: 'ZA' },
+  'India': { bg: '#F9731620', text: '#FB923C', abbr: 'IN' },
+  'South Korea': { bg: '#1D4ED820', text: '#60A5FA', abbr: 'KR' },
+  'Brazil': { bg: '#05966920', text: '#34D399', abbr: 'BR' },
+  'Turkey': { bg: '#DC262620', text: '#EF4444', abbr: 'TR' },
 };
 
 export const DEFAULT_COUNTRY_COLOR = { bg: '#64748B20', text: '#64748B', abbr: '??' };
 
+// Unit scale factors for compact economic figures (percent is dimensionless here).
+const UNIT_FACTORS: Record<string, number> = {
+  '': 1,
+  '%': 1,
+  K: 1e3,
+  M: 1e6,
+  B: 1e9,
+  T: 1e12,
+};
+
+// Ordered scale units used when a difference has to be promoted to a larger suffix.
+const SCALE_UNITS = ['K', 'M', 'B', 'T'] as const;
+
+// Reads one formatted figure into its numeric value, display unit, and scaled value.
+function parseFigure(value: string): { numeric: number; unit: string; scaled: number } | null {
+  const cleaned = value.replace(/,/g, '');
+  const match = cleaned.match(/[-+]?\d*\.?\d+/);
+  if (!match) return null;
+  const numeric = parseFloat(match[0]);
+  if (!Number.isFinite(numeric)) return null;
+
+  const upper = cleaned.toUpperCase();
+  let unit = '';
+  if (upper.includes('%')) {
+    unit = '%';
+  } else {
+    for (const candidate of SCALE_UNITS) {
+      if (upper.includes(candidate)) {
+        unit = candidate;
+        break;
+      }
+    }
+  }
+
+  return { numeric, unit, scaled: numeric * (UNIT_FACTORS[unit] ?? 1) };
+}
+
 // Compares two formatted numeric values (e.g. "3.2%" vs "3.0%") and returns a
 // signed difference string, color, and up/down arrow for expanded event cards.
+// Cross-unit values are scaled before subtracting, so "1.2M" vs "950K" correctly
+// becomes "+250.0K" instead of a nonsensical raw difference.
 export function parseAndDiff(valA?: string, valB?: string, positiveColor = GDark.trading.profit) {
   if (!valA || valA === '—' || !valB || valB === '—') return null;
-  const numA = parseFloat(valA.replace(/[^0-9.-]/g, ''));
-  const numB = parseFloat(valB.replace(/[^0-9.-]/g, ''));
-  if (isNaN(numA) || isNaN(numB)) return null;
-  const diff = numA - numB;
-  if (Math.abs(diff) < 0.0001) return null;
+  const figureA = parseFigure(valA);
+  const figureB = parseFigure(valB);
+  if (!figureA || !figureB) return null;
+  if ((figureA.unit === '%') !== (figureB.unit === '%')) return null;
 
-  // Preserve the original unit suffix (%, K, M, B) when formatting the numeric delta.
-  const hasPct = valA.includes('%');
-  const hasK = valA.includes('K');
-  const hasM = valA.includes('M');
-  const hasB = valA.includes('B');
-  const suffix = hasPct ? '%' : hasK ? 'K' : hasM ? 'M' : hasB ? 'B' : '';
-  const isPositive = diff > 0;
+  const scaledDiff = figureA.scaled - figureB.scaled;
+  if (!Number.isFinite(scaledDiff) || Math.abs(scaledDiff) < 1e-9) return null;
+
+  const isPositive = scaledDiff > 0;
   const sign = isPositive ? '+' : '';
-  const diffStr = sign + (diff).toFixed(hasPct ? 2 : 1) + suffix;
+  const isPercent = figureA.unit === '%' || figureB.unit === '%';
+
+  let displayDiff: number;
+  let suffix: string;
+  if (isPercent) {
+    displayDiff = figureA.numeric - figureB.numeric;
+    suffix = '%';
+  } else if (figureA.unit === '' && figureB.unit === '') {
+    displayDiff = figureA.numeric - figureB.numeric;
+    suffix = '';
+  } else {
+    // Start from the smaller of the two units, then promote while the result
+    // would reach one thousand of that unit.
+    const units = [figureA.unit, figureB.unit].filter(Boolean);
+    let unitIndex = Math.min(
+      ...units.map((unit) => SCALE_UNITS.indexOf(unit as (typeof SCALE_UNITS)[number])),
+    );
+    if (unitIndex < 0) unitIndex = 0;
+    let factor = UNIT_FACTORS[SCALE_UNITS[unitIndex]];
+    displayDiff = scaledDiff / factor;
+    while (Math.abs(displayDiff) >= 1000 && unitIndex < SCALE_UNITS.length - 1) {
+      unitIndex += 1;
+      factor = UNIT_FACTORS[SCALE_UNITS[unitIndex]];
+      displayDiff = scaledDiff / factor;
+    }
+    suffix = SCALE_UNITS[unitIndex];
+  }
+
+  const diffStr = sign + displayDiff.toFixed(isPercent ? 2 : 1) + suffix;
 
   return {
     text: diffStr,
     color: isPositive ? positiveColor : '#F87171',
     symbol: isPositive ? '▲' : '▼',
   };
+}
+
+// Formats a raw numeric difference with the same compact K/M/B/T scaling used
+// for formatted figures, falling back to two decimals for small values.
+function formatNumericDiff(diff: number): string {
+  const sign = diff > 0 ? '+' : '';
+  const absDiff = Math.abs(diff);
+  if (absDiff >= 1000) {
+    let unitIndex = 0;
+    let scaled = diff / UNIT_FACTORS[SCALE_UNITS[unitIndex]];
+    while (Math.abs(scaled) >= 1000 && unitIndex < SCALE_UNITS.length - 1) {
+      unitIndex += 1;
+      scaled = diff / UNIT_FACTORS[SCALE_UNITS[unitIndex]];
+    }
+    return sign + scaled.toFixed(1) + SCALE_UNITS[unitIndex];
+  }
+  return sign + diff.toFixed(2);
+}
+
+// Resolves the Actual-versus-target variance shown on an event card. For the
+// forecast target, a backend surprise direction (or finite actual/forecast
+// numbers) is authoritative: "equal" reads as Inline, and higher/lower force
+// the matching color and arrow even when the formatted figures disagree. The
+// previous target always delegates to the formatted-figure comparison.
+export function resolveEventMetricDiff(
+  event: EconomicEvent,
+  target: 'forecast' | 'previous',
+  positiveColor: string = GDark.trading.profit,
+  negativeColor: string = '#F87171',
+) {
+  if (target === 'forecast') {
+    const direction = event.surpriseDirection;
+    const actualNum = typeof event.actualNum === 'number' && Number.isFinite(event.actualNum) ? event.actualNum : null;
+    const forecastNum = typeof event.forecastNum === 'number' && Number.isFinite(event.forecastNum) ? event.forecastNum : null;
+    const numericDiff = actualNum !== null && forecastNum !== null ? actualNum - forecastNum : null;
+
+    if (direction === 'equal' || (direction == null && numericDiff === 0)) {
+      return { text: 'Inline', color: '#64748B', symbol: '=' };
+    }
+
+    if (direction === 'higher' || direction === 'lower' || numericDiff !== null) {
+      const signedDirection = direction ?? (numericDiff !== null && numericDiff > 0 ? 'higher' : numericDiff !== null && numericDiff < 0 ? 'lower' : null);
+      const color = signedDirection === 'lower' ? negativeColor : positiveColor;
+      const symbol = signedDirection === 'lower' ? '▼' : '▲';
+      const alignSign = (text: string): string => {
+        if (signedDirection === 'higher' && !text.startsWith('+')) return '+' + text.replace(/^-/, '');
+        if (signedDirection === 'lower' && !text.startsWith('-')) return '-' + text.replace(/^\+/, '');
+        return text;
+      };
+
+      const parsed = parseAndDiff(event.actual, event.forecast, positiveColor);
+      if (parsed) {
+        return { text: alignSign(parsed.text), color, symbol };
+      }
+      if (numericDiff !== null && numericDiff !== 0) {
+        return { text: alignSign(formatNumericDiff(numericDiff)), color, symbol };
+      }
+      if (direction === 'higher') return { text: 'Higher', color: positiveColor, symbol: '▲' };
+      if (direction === 'lower') return { text: 'Lower', color: negativeColor, symbol: '▼' };
+      return null;
+    }
+  }
+
+  const parsed = parseAndDiff(event.actual, target === 'forecast' ? event.forecast : event.previous, positiveColor);
+  if (!parsed) return null;
+  return parsed.symbol === '▼' ? { ...parsed, color: negativeColor } : parsed;
+}
+
+// Formats an event release date as a compact UTC label such as "Dec 02, 2026"
+// for the recent-releases mini table, keeping the raw YYYY-MM-DD prefix when
+// the stored date text cannot be parsed.
+export function formatHistoryReleaseDate(event: EconomicEvent): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let parsedDate: Date | null = null;
+  if (event.date) {
+    const candidate = new Date(event.date);
+    if (Number.isFinite(candidate.getTime())) parsedDate = candidate;
+  }
+  if (!parsedDate && typeof event.eventTimeMs === 'number' && Number.isFinite(event.eventTimeMs)) {
+    const candidate = new Date(event.eventTimeMs);
+    if (Number.isFinite(candidate.getTime())) parsedDate = candidate;
+  }
+  if (parsedDate) {
+    return `${months[parsedDate.getUTCMonth()]} ${String(parsedDate.getUTCDate()).padStart(2, '0')}, ${parsedDate.getUTCFullYear()}`;
+  }
+  if (typeof event.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(event.date.trim())) {
+    return event.date.trim().slice(0, 10);
+  }
+  return '';
+}
+
+// True only for a bare calendar holiday with nothing to compare or expand:
+// holiday impact and no actual/forecast/previous figure. Every live backend
+// row carries a numeric DB id, so the id must not disqualify a holiday.
+// All-day releases with figures (such as a press release) stay expandable.
+export function isPureHolidayEvent(event: EconomicEvent): boolean {
+  if (event.impact !== 'holiday') return false;
+  const hasFigure = (value?: string): boolean => typeof value === 'string' && value.trim() !== '' && value.trim() !== '—';
+  if (hasFigure(event.actual) || hasFigure(event.forecast) || hasFigure(event.previous)) return false;
+  if (typeof event.actualNum === 'number' && Number.isFinite(event.actualNum)) return false;
+  if (typeof event.forecastNum === 'number' && Number.isFinite(event.forecastNum)) return false;
+  if (typeof event.previousNum === 'number' && Number.isFinite(event.previousNum)) return false;
+  return true;
 }
 
 // Formats a local date shifted by dayOffset days as "Monday, May 4".
@@ -104,19 +281,99 @@ export function toDateKey(d: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
+// Counts events by impact level and how many have been released (actual present).
+export function summarizeCalendarEvents(events: readonly EconomicEvent[]): {
+  total: number;
+  high: number;
+  medium: number;
+  low: number;
+  holiday: number;
+  released: number;
+} {
+  const summary = { total: 0, high: 0, medium: 0, low: 0, holiday: 0, released: 0 };
+  for (const event of events) {
+    summary.total += 1;
+    if (event.impact === 'high') summary.high += 1;
+    else if (event.impact === 'medium') summary.medium += 1;
+    else if (event.impact === 'low') summary.low += 1;
+    else if (event.impact === 'holiday') summary.holiday += 1;
+
+    const actual = typeof event.actual === 'string' ? event.actual.trim() : '';
+    if (actual && actual !== '—') summary.released += 1;
+  }
+
+  return summary;
+}
+
+// Returns the visible event count for each date tab under the active filters.
+export function getTabEventCounts(
+  events: readonly EconomicEvent[],
+  selectedImpacts: ReadonlySet<ImpactLevel>,
+  selectedCurrency: string,
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const tab of DATE_TABS) {
+    const sections = getEventsForTab(tab, [...events]);
+    let count = 0;
+    for (const section of sections) {
+      for (const event of section.events) {
+        if (!selectedImpacts.has(event.impact)) continue;
+        if (selectedCurrency !== 'All' && event.currency !== selectedCurrency) continue;
+        count += 1;
+      }
+    }
+    counts[tab] = count;
+  }
+
+  return counts;
+}
+
+// Tags a UTC date key as today or tomorrow relative to the current UTC day.
+export function getDayRelativeTag(dateKey?: string): 'TODAY' | 'TOMORROW' | null {
+  if (!dateKey) return null;
+  const now = new Date();
+  if (dateKey === toDateKey(now)) return 'TODAY';
+  const tomorrow = new Date(now);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  if (dateKey === toDateKey(tomorrow)) return 'TOMORROW';
+  return null;
+}
+
+// Formats a millisecond timestamp as a UTC clock string such as "13:30 UTC".
+export function formatCalendarUtcClock(timestampMs: number | null): string | null {
+  if (timestampMs === null || timestampMs === undefined || !Number.isFinite(timestampMs)) return null;
+  const d = new Date(timestampMs);
+  if (!Number.isFinite(d.getTime())) return null;
+  const hours = String(d.getUTCHours()).padStart(2, '0');
+  const minutes = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hours}:${minutes} UTC`;
+}
+
 // Groups a flat list of economic events by UTC date, sorts events chronologically
 // within each day, and returns only the sections matching Today, Tomorrow, or This Week.
-export function getEventsForTab(tab: string, eventsList: EconomicEvent[]): { date: string; shortDate: string; events: EconomicEvent[]; dayOffset: number }[] {
+export function getEventsForTab(tab: string, eventsList: EconomicEvent[]): { date: string; shortDate: string; dateKey: string; events: EconomicEvent[]; dayOffset: number }[] {
   const now = new Date();
   const todayKey = toDateKey(now);
   const tomorrow = new Date(now);
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const tomorrowKey = toDateKey(tomorrow);
 
+  // Resolves an event's timestamp from its date text, then its millisecond stamp.
+  const resolveEventDate = (ev: EconomicEvent): Date => {
+    if (ev.date) {
+      const parsed = new Date(ev.date);
+      if (Number.isFinite(parsed.getTime())) return parsed;
+    }
+    if (typeof ev.eventTimeMs === 'number' && Number.isFinite(ev.eventTimeMs)) {
+      return new Date(ev.eventTimeMs);
+    }
+    return now;
+  };
+
   // Step 1: Bucket every event under its UTC calendar date key.
   const grouped = new Map<string, { d: Date; events: EconomicEvent[] }>();
   for (const ev of eventsList) {
-    const evDate = ev.date ? new Date(ev.date) : now;
+    const evDate = resolveEventDate(ev);
     const key = toDateKey(evDate);
     if (!grouped.has(key)) {
       grouped.set(key, { d: evDate, events: [] });
@@ -128,8 +385,8 @@ export function getEventsForTab(tab: string, eventsList: EconomicEvent[]): { dat
   // Step 2: Sort events within each day chronologically by timestamp (falling back to time text).
   for (const group of grouped.values()) {
     group.events.sort((a, b) => {
-      const timeA = a.date ? Date.parse(a.date) : Number.NaN;
-      const timeB = b.date ? Date.parse(b.date) : Number.NaN;
+      const timeA = a.date ? Date.parse(a.date) : (typeof a.eventTimeMs === 'number' ? a.eventTimeMs : Number.NaN);
+      const timeB = b.date ? Date.parse(b.date) : (typeof b.eventTimeMs === 'number' ? b.eventTimeMs : Number.NaN);
       if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
         return timeA - timeB;
       }
@@ -144,15 +401,15 @@ export function getEventsForTab(tab: string, eventsList: EconomicEvent[]): { dat
   if (tab === 'Today') {
     const g = grouped.get(todayKey);
     if (!g) return [];
-    return [{ date: formatDateLabel(g.d), shortDate: formatShortDate(g.d), events: g.events, dayOffset: 0 }];
+    return [{ date: formatDateLabel(g.d), shortDate: formatShortDate(g.d), dateKey: todayKey, events: g.events, dayOffset: 0 }];
   } else if (tab === 'Tomorrow') {
     const g = grouped.get(tomorrowKey);
     if (!g) return [];
-    return [{ date: formatDateLabel(g.d), shortDate: formatShortDate(g.d), events: g.events, dayOffset: 1 }];
+    return [{ date: formatDateLabel(g.d), shortDate: formatShortDate(g.d), dateKey: tomorrowKey, events: g.events, dayOffset: 1 }];
   } else {
     return sortedKeys.map((key, i) => {
       const g = grouped.get(key)!;
-      return { date: formatDateLabel(g.d), shortDate: formatShortDate(g.d), events: g.events, dayOffset: i };
+      return { date: formatDateLabel(g.d), shortDate: formatShortDate(g.d), dateKey: key, events: g.events, dayOffset: i };
     });
   }
 }

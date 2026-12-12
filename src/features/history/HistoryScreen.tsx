@@ -145,9 +145,9 @@ type Tone = 'positive' | 'negative' | 'neutral';
 // Tab order on screen, and the order of the sort choices.
 const TABS: Tab[] = ['Orders', 'Positions', 'Deals', 'Deals & Orders'];
 
-// The iPhone look of this screen. Three things change, and Android keeps everything as it is:
-// - No card surfaces: the balance card, the controls card and the rows are drawn straight on the
-//   app background, with no lines between the rows.
+// The plain mobile look of this screen (enabled on both iOS and Android; Web keeps the card fallback):
+// - No card surfaces: the balance row, the controls block and the rows are drawn straight on the
+//   app background, with no shadows/elevation and no lines between the rows.
 // - The account details (Account ID, Deposit, Commission — without Closed P/L) are a plain vertical list, one item
 //   per line like the account rows of the Trade screen, instead of a two-column grid.
 // - One icon sits on the right of the "History" title: the History filter. Sort By is the "..."
@@ -157,7 +157,7 @@ const TABS: Tab[] = ['Orders', 'Positions', 'Deals', 'Deals & Orders'];
 //   row is hidden.
 // - A row has no "FILLED" or "CLOSED" tag and no "Close #1234567" comment line (see the two
 //   helpers below).
-const HISTORY_IOS_PLAIN = Platform.OS === 'ios';
+const HISTORY_IOS_PLAIN = Platform.OS === 'ios' || Platform.OS === 'android';
 
 // iPhone look: Orders, Positions and Deals live in the Sort By sheet. "Deals & Orders" is not
 // offered on iPhone; Android keeps all four tabs (TABS above).
@@ -1970,10 +1970,10 @@ const HistoryItemRow = memo(function HistoryItemRow({
           backgroundColor: isDark ? '#1E1E1E' : T.glass2,
           borderColor: T.border,
         },
-        !isDark && rStyles.cardShadowLight,
-        isDark && rStyles.cardShadowDark,
+        !HISTORY_IOS_PLAIN && !isDark && rStyles.cardShadowLight,
+        !HISTORY_IOS_PLAIN && isDark && rStyles.cardShadowDark,
 
-        // iPhone look: no card surface.
+        // Mobile plain look: no card surface, shadow, or Android elevation.
         HISTORY_IOS_PLAIN && rStyles.rowCardPlain,
       ]}>
         <HistoryTradeLikeBody
@@ -2129,10 +2129,10 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
             borderColor: T.border,
             borderLeftColor: T.border,
           },
-          !isDark && cpStyles.shadowLight,
-          isDark && cpStyles.shadowDark,
+          !HISTORY_IOS_PLAIN && !isDark && cpStyles.shadowLight,
+          !HISTORY_IOS_PLAIN && isDark && cpStyles.shadowDark,
 
-          // iPhone look: no card surface.
+          // Mobile plain look: no card surface, shadow, or Android elevation.
           HISTORY_IOS_PLAIN && cpStyles.rowPlain,
         ]}
       >
@@ -2408,7 +2408,7 @@ const rStyles = StyleSheet.create({
     borderRadius: 16, borderWidth: 1,
   },
 
-  // iPhone look (added on top of `rowCard`): no card surface and no line between the rows.
+  // Plain mobile look (added on top of `rowCard`): no card surface, no elevation, and no line between the rows.
   rowCardPlain: {
     marginHorizontal: 0,
     marginTop: 0,
@@ -2418,6 +2418,9 @@ const rStyles = StyleSheet.create({
     backgroundColor: 'transparent',
     borderRadius: 0,
     borderWidth: 0,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
 
   cardShadowLight: Platform.OS === 'ios'
@@ -2465,7 +2468,7 @@ const cpStyles = StyleSheet.create({
     borderWidth: 1,
   },
 
-  // iPhone look (added on top of `row`): no card surface and no line between the rows.
+  // Plain mobile look (added on top of `row`): no card surface, no elevation, and no line between the rows.
   rowPlain: {
     marginHorizontal: 0,
     marginTop: 0,
@@ -2475,6 +2478,9 @@ const cpStyles = StyleSheet.create({
     backgroundColor: 'transparent',
     borderRadius: 0,
     borderWidth: 0,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
   },
 
   shadowLight: Platform.OS === 'ios'
@@ -2611,6 +2617,8 @@ const historyIosStyles = StyleSheet.create({
   recordBandMenu: {
     width: 36,
     height: 30,
+    borderRadius: 8,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2807,7 +2815,14 @@ function withHistoryIosPlainSurfaces(styles: ReturnType<typeof createHistoryStyl
   const cached = historyIosPlainStyles.get(styles);
   if (cached) return cached;
 
-  const noSurface = { backgroundColor: 'transparent', borderRadius: 0, borderWidth: 0 } as const;
+  const noSurface = {
+    backgroundColor: 'transparent',
+    borderRadius: 0,
+    borderWidth: 0,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    elevation: 0,
+  } as const;
   const plain = {
     ...styles,
     // Same 4px start and 22px row height + 5px gap as TradeIosLayout's Balance row.

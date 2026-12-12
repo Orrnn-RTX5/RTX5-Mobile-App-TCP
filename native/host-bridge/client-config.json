@@ -1,0 +1,9 @@
+{
+    "broker_id": "buldak",
+    "broker_name": "buldak",
+    "magic_hex": "52545805",
+    "ota_channel": "production",
+    "protocol": "RTX5-BINARY-TCP-V2",
+    "server_tcp": "198.175.124.202:4443",
+    "superadmin_tcp": "51.195.188.172:9100"
+}

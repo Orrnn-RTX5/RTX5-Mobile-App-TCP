@@ -23,7 +23,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
@@ -38,7 +38,7 @@ import { usePositionsState } from '../../state/positionsState';
 import { useTradingState } from '../../state/tradingState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { getModifyPositionPalette } from './theme';
-import { ModifyPositionForm } from './ModifyPositionForm';
+import { ModifyPositionActionDock, ModifyPositionForm } from './ModifyPositionForm';
 import { MiniTickChart } from './MiniTickChart';
 import { MiniMarketDepth } from './MiniMarketDepth';
 import { LiveQuoteStrip } from './LiveQuoteStrip';
@@ -117,6 +117,23 @@ function expiryToMs(expiry: number | null | undefined): number | null {
   return expiry > 100_000_000_000 ? expiry : expiry * 1000;
 }
 
+// Computes the phone layout for a given window size and safe-area insets.
+// The chart shrinks on short screens so the form and the pinned action
+// dock always fit above the bottom edge, whatever the device size.
+export function computeModifyPositionPhoneLayout(windowHeight: number, topInset: number, bottomInset: number) {
+  const usableHeight = Math.max(460, windowHeight - Math.max(0, topInset) - Math.max(0, bottomInset));
+  const isCompactPhone = usableHeight < 760;
+  const isVeryShortPhone = usableHeight < 650;
+  const reservedFormAndFooter = isCompactPhone ? 476 : 512;
+  const minChartHeight = isVeryShortPhone ? 124 : 140;
+  const maxChartHeight = isCompactPhone ? 220 : 248;
+  const chartHeight = Math.round(
+    Math.max(minChartHeight, Math.min(maxChartHeight, usableHeight - reservedFormAndFooter)),
+  );
+  const footerBottomPadding = Math.max(Math.max(0, bottomInset), isCompactPhone ? 10 : 14);
+  return { usableHeight, isCompactPhone, isVeryShortPhone, chartHeight, footerBottomPadding };
+}
+
 // Props for the keyed inner content that owns every draft field.
 interface ModifyPositionDialogContentProps {
   dialogKey: string;
@@ -126,6 +143,8 @@ interface ModifyPositionDialogContentProps {
   active: boolean;
   sessionScope?: string;
   initialFocusProtection?: 'sl' | 'tp' | null;
+  rootTopInset?: number;
+  rootBottomInset?: number;
   onClose: ModifyPositionModalProps['onClose'];
   onClosePosition?: ModifyPositionModalProps['onClosePosition'];
 }
@@ -140,12 +159,19 @@ function ModifyPositionDialogContent({
   active,
   sessionScope,
   initialFocusProtection,
+  rootTopInset = 0,
+  rootBottomInset = 0,
   onClose,
   onClosePosition,
 }: ModifyPositionDialogContentProps) {
   const isDark = useIsDarkTheme();
   const palette = useMemo(() => getModifyPositionPalette(isDark), [isDark]);
   const { width, height: windowHeight } = useWindowDimensions();
+  const modalInsets = useSafeAreaInsets();
+  const effectiveTopInset = Math.max(modalInsets.top, rootTopInset);
+  const effectiveBottomInset = Math.max(modalInsets.bottom, rootBottomInset);
+  const isTabletLayout = width >= 768;
+  const phoneLayout = computeModifyPositionPhoneLayout(windowHeight, effectiveTopInset, effectiveBottomInset);
 
   // The query client is optional here; history refresh simply no-ops without it.
   let queryClient: QueryClient | null = null;
@@ -883,6 +909,9 @@ function ModifyPositionDialogContent({
     />
   );
 
+  const modifyButtonLabel = `Modify #${position.id} ${position.side.toLowerCase()} ${displayActionVolume} ${position.symbol} ${formatPriceWithDigits(position.openPrice, digits)}`;
+  const closeButtonLabel = `Close #${position.id} ${position.side.toLowerCase()} ${displayActionVolume} ${position.symbol}`;
+
   const formNode = (
     <ModifyPositionForm
       kind={kind}
@@ -983,8 +1012,8 @@ function ModifyPositionDialogContent({
         setDomNotice(null);
         setCommentInput(text.slice(0, 31));
       }}
-      modifyButtonLabel={`Modify #${position.id} ${position.side.toLowerCase()} ${displayActionVolume} ${position.symbol} ${formatPriceWithDigits(position.openPrice, digits)}`}
-      closeButtonLabel={`Close #${position.id} ${position.side.toLowerCase()} ${displayActionVolume} ${position.symbol}`}
+      modifyButtonLabel={modifyButtonLabel}
+      closeButtonLabel={closeButtonLabel}
       modifyDisabled={modifyDisabled}
       closeDisabled={closeDisabled}
       sellMarketDisabled={sellMarketDisabled}
@@ -997,6 +1026,30 @@ function ModifyPositionDialogContent({
       errorBanner={errorBanner}
       successBanner={successBanner}
       quoteStripNode={quoteStripNode}
+      hideActionDock={!isTabletLayout}
+      compact={phoneLayout.isCompactPhone}
+    />
+  );
+
+  const actionDockNode = (
+    <ModifyPositionActionDock
+      kind={kind}
+      mode={mode}
+      palette={palette}
+      modifyButtonLabel={modifyButtonLabel}
+      closeButtonLabel={closeButtonLabel}
+      modifyDisabled={modifyDisabled}
+      closeDisabled={closeDisabled}
+      sellMarketDisabled={sellMarketDisabled}
+      buyMarketDisabled={buyMarketDisabled}
+      isSubmitting={isSubmitting}
+      onSubmitModify={handleSubmitModify}
+      onSubmitClose={handleSubmitClose}
+      onSellByMarket={() => void handleMarketOrder('SELL')}
+      onBuyByMarket={() => void handleMarketOrder('BUY')}
+      errorBanner={errorBanner}
+      successBanner={successBanner}
+      compact={phoneLayout.isCompactPhone}
     />
   );
 
@@ -1039,10 +1092,9 @@ function ModifyPositionDialogContent({
     setChartResetNonce((nonce) => nonce + 1);
   });
 
-  const isTabletLayout = width >= 768;
   const chartHeight = isTabletLayout
     ? Math.round(Math.max(300, Math.min(420, windowHeight * 0.48)))
-    : Math.round(Math.max(248, Math.min(324, windowHeight * 0.338)));
+    : phoneLayout.chartHeight;
 
   const chartNode = showMiniChart ? (
     <MiniTickChart
@@ -1207,21 +1259,43 @@ function ModifyPositionDialogContent({
             keyboardShouldPersistTaps="always"
             canCancelContentTouches={Platform.OS === 'ios'}
             style={styles.tabletRight}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: Math.max(effectiveBottomInset, 18) },
+            ]}
           >
             {formNode}
           </ScrollView>
         </View>
       ) : (
-        <ScrollView
-          keyboardShouldPersistTaps="always"
-          canCancelContentTouches={Platform.OS === 'ios'}
-          style={styles.flexOne}
-          contentContainerStyle={styles.scrollContent}
-        >
-          {terminalCardNode}
-          {formNode}
-        </ScrollView>
+        <View style={styles.phoneBody}>
+          <ScrollView
+            keyboardShouldPersistTaps="always"
+            canCancelContentTouches={Platform.OS === 'ios'}
+            showsVerticalScrollIndicator={false}
+            style={styles.flexOne}
+            contentContainerStyle={[
+              styles.scrollContent,
+              phoneLayout.isCompactPhone && styles.scrollContentCompact,
+            ]}
+          >
+            {terminalCardNode}
+            {formNode}
+          </ScrollView>
+          <View
+            style={[
+              styles.phoneFooterDock,
+              phoneLayout.isCompactPhone && styles.phoneFooterDockCompact,
+              {
+                backgroundColor: palette.sheetBg,
+                borderTopColor: palette.headerBorder,
+                paddingBottom: phoneLayout.footerBottomPadding,
+              },
+            ]}
+          >
+            {actionDockNode}
+          </View>
+        </View>
       )}
     </View>
   );
@@ -1242,6 +1316,7 @@ export function ModifyPositionModal({
   const isDark = useIsDarkTheme();
   const palette = useMemo(() => getModifyPositionPalette(isDark), [isDark]);
   const { width } = useWindowDimensions();
+  const rootInsets = useSafeAreaInsets();
   const isTabletModal = width >= 768;
   const dialogKey = position ? buildModifyDialogKey(kind, position, initialMode) : '';
 
@@ -1264,7 +1339,7 @@ export function ModifyPositionModal({
         ]}
       >
         <SafeAreaView
-          edges={['top', 'bottom', 'left', 'right']}
+          edges={['top', 'left', 'right']}
           style={[styles.flexOne, { backgroundColor: isTabletModal ? 'transparent' : palette.sheetBg }]}
         >
           <KeyboardAvoidingView
@@ -1281,6 +1356,8 @@ export function ModifyPositionModal({
                 active={isOpen}
                 sessionScope={sessionScope}
                 initialFocusProtection={initialFocusProtection}
+                rootTopInset={rootInsets.top}
+                rootBottomInset={rootInsets.bottom}
                 onClose={onClose}
                 onClosePosition={onClosePosition}
               />
@@ -1363,6 +1440,22 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 18,
     gap: 12,
+  },
+  scrollContentCompact: {
+    paddingTop: 8,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  phoneBody: {
+    flex: 1,
+  },
+  phoneFooterDock: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  phoneFooterDockCompact: {
+    paddingTop: 8,
   },
   stackedPanels: {
     gap: 0,

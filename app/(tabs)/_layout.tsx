@@ -34,8 +34,8 @@ import { CandlestickChartIcon } from '../../src/ui/components/CandlestickChartIc
 // Import the TypeScript prop type for a custom bottom-tab-bar button from React Navigation.
 import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 
-// Import navigation helper and parameter list types for typing our sidebar-to-tab bridge.
-import type { NavigationHelpers, ParamListBase } from '@react-navigation/native';
+// Import navigation action helpers and types for our sidebar-to-tab bridge.
+import { CommonActions, type NavigationHelpers, type ParamListBase } from '@react-navigation/native';
 
 // Import React Navigation's low-level pressable button wrapper used inside tab bars.
 import { PlatformPressable } from '@react-navigation/elements';
@@ -81,10 +81,13 @@ import { warmActionRoutes } from '../../src/utils/actionRouteWarmup';
 // Import layout constants and responsive height/padding calculators for the bottom tab bar in portrait and landscape.
 import { BOTTOM_TAB_LABEL_MAX_FONT_MULTIPLIER, resolveBottomTabBarLayout } from '../../src/ui/layout/bottomTabBar';
 
-// Import the registrar that lets the slide-out left Sidebar Drawer switch bottom tabs directly.
+// Import the registrars that let the slide-out left Sidebar Drawer switch and preload bottom tabs directly.
 import {
   // Registers a callback function that the Sidebar Drawer calls when a user taps one of the 5 main tab items.
   registerSidebarTabNavigationHandler,
+
+  // Registers a callback that lets the Sidebar Drawer pre-mount a lazy Android tab offscreen once open.
+  registerSidebarTabPreloadHandler,
 
   // TypeScript type representing a valid tab path mounted in the sidebar (e.g., '/quotes', '/chart').
   type SidebarMountedTabPath,
@@ -1014,9 +1017,46 @@ function SidebarTabNavigationRegistrar({
   children: ReactNode;
   navigation: NavigationHelpers<ParamListBase>;
 }) {
+  // Track routes already preloaded (or focused) in this session so preload dispatches at most once per tab.
+  const preloadedRoutesRef = useRef(new Set<string>());
+
   // Register a handler so tapping a main tab in the Sidebar Drawer navigates to `path.slice(1)` (e.g., '/quotes' -> 'quotes').
   useEffect(() => registerSidebarTabNavigationHandler((path: SidebarMountedTabPath) => {
+    const routeName = path.slice(1);
+    preloadedRoutesRef.current.add(routeName);
     navigation.navigate(path.slice(1));
+  }), [navigation]);
+
+  // Allow the open Sidebar Drawer on Android to pre-mount lazy primary tabs (such as Trade) offscreen
+  // after its open animation finishes so the first sidebar tap reveals cached pixels on Frame 0.
+  useEffect(() => registerSidebarTabPreloadHandler((path: SidebarMountedTabPath) => {
+    const routeName = path.slice(1);
+    if (preloadedRoutesRef.current.has(routeName)) {
+      return;
+    }
+
+    const currentState = navigation.getState?.() as
+      | {
+          index?: number;
+          routes?: Array<{ key: string; name: string }>;
+          preloadedRouteKeys?: string[];
+        }
+      | undefined;
+    const targetRoute = currentState?.routes?.find((route) => route.name === routeName);
+    if (!targetRoute) {
+      return;
+    }
+
+    preloadedRoutesRef.current.add(routeName);
+    const alreadyFocused =
+      typeof currentState?.index === 'number' &&
+      currentState.routes?.[currentState.index]?.key === targetRoute.key;
+    const alreadyPreloaded = Boolean(currentState?.preloadedRouteKeys?.includes(targetRoute.key));
+    if (alreadyFocused || alreadyPreloaded) {
+      return;
+    }
+
+    navigation.dispatch(CommonActions.preload(routeName));
   }), [navigation]);
 
   // Render the navigator's children unchanged.

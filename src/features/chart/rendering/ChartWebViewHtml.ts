@@ -1397,7 +1397,10 @@ export const CH_HTML = `
         if (!rightPriceScaleFallbackLayer) {
           return;
         }
-        try { rightPriceScaleFallbackLayer.style.display = 'none'; } catch (_styleErr) {}
+        try {
+          rightPriceScaleFallbackLayer._rtx5Display = 'none';
+          rightPriceScaleFallbackLayer.style.display = 'none';
+        } catch (_styleErr) {}
         while (rightPriceScaleFallbackLayer.firstChild) {
           rightPriceScaleFallbackLayer.removeChild(rightPriceScaleFallbackLayer.firstChild);
         }
@@ -1784,7 +1787,9 @@ export const CH_HTML = `
       }
 
       function resolveRightPriceScaleFallbackTicks() {
-        if (!series || !lastRawSeriesData || lastRawSeriesData.length === 0) {
+        var hasSeriesData = Boolean(lastRawSeriesData && lastRawSeriesData.length > 0);
+        var bootstrapLivePrice = !hasSeriesData ? (typeof lastLivePrice === 'number' && isFinite(lastLivePrice) && lastLivePrice > 0 ? lastLivePrice : (typeof lastBidPrice === 'number' && isFinite(lastBidPrice) && lastBidPrice > 0 ? lastBidPrice : null)) : null;
+        if (!series || (!hasSeriesData && bootstrapLivePrice === null)) {
           return [];
         }
         var metrics = resolveFallbackPlotMetrics();
@@ -1796,23 +1801,31 @@ export const CH_HTML = `
         ) {
           return [];
         }
-        var range = resolveRightPriceScaleFallbackRange();
-        if (!isValidPriceRange(range)) {
-          var fallbackBar = lastRawSeriesData[lastRawSeriesData.length - 1];
-          var fallbackCenter = fallbackBar
-            ? Number(
-                typeof fallbackBar.close === 'number'
-                  ? fallbackBar.close
-                  : (typeof fallbackBar.value === 'number' ? fallbackBar.value : fallbackBar.open)
-              )
-            : NaN;
-          if (!isFinite(fallbackCenter)) {
-            return [];
+        var range;
+        if (!hasSeriesData && bootstrapLivePrice !== null) {
+          var bootstrapDecimals = resolveRightPriceScaleFallbackDecimals();
+          var bootstrapMinPad = Math.pow(10, -Math.max(2, Math.min(8, bootstrapDecimals))) * 10;
+          var bootstrapPad = Math.max(Math.abs(bootstrapLivePrice) * 0.0005, bootstrapMinPad, 0.01);
+          range = { from: bootstrapLivePrice - bootstrapPad, to: bootstrapLivePrice + bootstrapPad };
+        } else {
+          range = resolveRightPriceScaleFallbackRange();
+          if (!isValidPriceRange(range)) {
+            var fallbackBar = lastRawSeriesData[lastRawSeriesData.length - 1];
+            var fallbackCenter = fallbackBar
+              ? Number(
+                  typeof fallbackBar.close === 'number'
+                    ? fallbackBar.close
+                    : (typeof fallbackBar.value === 'number' ? fallbackBar.value : fallbackBar.open)
+                )
+              : NaN;
+            if (!isFinite(fallbackCenter)) {
+              return [];
+            }
+            var fallbackConfigured = resolveRightPriceScaleFallbackDecimals();
+            var fallbackMinPad = Math.pow(10, -Math.max(2, Math.min(8, fallbackConfigured))) * 10;
+            var fallbackPad = Math.max(Math.abs(fallbackCenter) * 0.0005, fallbackMinPad, 0.01);
+            range = { from: fallbackCenter - fallbackPad, to: fallbackCenter + fallbackPad };
           }
-          var fallbackConfigured = resolveRightPriceScaleFallbackDecimals();
-          var fallbackMinPad = Math.pow(10, -Math.max(2, Math.min(8, fallbackConfigured))) * 10;
-          var fallbackPad = Math.max(Math.abs(fallbackCenter) * 0.0005, fallbackMinPad, 0.01);
-          range = { from: fallbackCenter - fallbackPad, to: fallbackCenter + fallbackPad };
         }
         range = normalizePriceRange(range);
         var span = getPriceRangeSpan(range);
@@ -2055,7 +2068,15 @@ export const CH_HTML = `
 
       function renderFallbackRightPriceScaleLabels() {
         try {
-          if (!series || !lastRawSeriesData || lastRawSeriesData.length === 0) {
+          // An empty series used to stop at !series || !lastRawSeriesData || lastRawSeriesData.length === 0; a live quote can now bootstrap the scale instead.
+          var hasSeriesData = Boolean(lastRawSeriesData && lastRawSeriesData.length > 0);
+          var bootstrapLivePrice =
+            !hasSeriesData
+              ? (typeof lastLivePrice === 'number' && isFinite(lastLivePrice) && lastLivePrice > 0
+                ? lastLivePrice
+                : (typeof lastBidPrice === 'number' && isFinite(lastBidPrice) && lastBidPrice > 0 ? lastBidPrice : null))
+              : null;
+          if (!series || (!hasSeriesData && bootstrapLivePrice === null)) {
             clearRightPriceScaleFallbackLabels();
             return false;
           }
@@ -9967,6 +9988,7 @@ export const CH_HTML = `
           }
           syncVolumeSeriesPresentation();
           applyRecentViewport(currentSeriesLength);
+          renderFallbackRightPriceScaleLabels();
           scheduleOverlayPriceScaleLock(!isValidPriceRange(retainedManualPriceScaleRange));
           if (!isValidPriceRange(retainedManualPriceScaleRange)) {
             scheduleFreshSeriesVerticalCenter('init_data', true);
@@ -10029,6 +10051,10 @@ export const CH_HTML = `
         appliedChartDataDisplayDecimals = lastDisplayDecimals;
         applyOverlayPayload(_overlayPayload);
         setLivePriceLine(lastLivePrice);
+        if (lastLivePrice > 0) {
+          renderFallbackRightPriceScaleLabels();
+          refreshMarketPriceScaleDom();
+        }
         if (isValidPriceRange(retainedManualPriceScaleRange)) {
           rememberManualVerticalPanRange(retainedManualPriceScaleRange);
           manualPriceScaleReferenceSpan = retainedManualPriceScaleReferenceSpan ||
@@ -11327,6 +11353,12 @@ export const CH_HTML = `
               didPrependHistory || didReplaceVisibleSeries ? 5 : 1
             );
           }
+          if (mapped.length > 0) {
+            renderFallbackRightPriceScaleLabels();
+            refreshMarketPriceScaleDom();
+          } else {
+            renderFallbackRightPriceScaleLabels();
+          }
           scheduleRightPriceScaleFallbackRefresh();
           scheduleRightPriceScaleLayoutRecovery(
             priceScaleReason,
@@ -12434,6 +12466,9 @@ export const CH_HTML = `
             try {
               bidPriceLine.applyOptions(makeMarketPriceLineOptions(normalizedPrice, liveColor));
               ensureMarketPriceBadgesVisible();
+              if ((!lastRawSeriesData || lastRawSeriesData.length === 0) && normalizedPrice !== null) {
+                renderFallbackRightPriceScaleLabels();
+              }
               if (shouldScheduleRefresh !== false) scheduleMarketPriceScaleDomOnly();
               return true;
             } catch (_e) {
@@ -12446,6 +12481,9 @@ export const CH_HTML = `
             return false;
           }
           ensureMarketPriceBadgesVisible();
+          if ((!lastRawSeriesData || lastRawSeriesData.length === 0) && normalizedPrice !== null) {
+            renderFallbackRightPriceScaleLabels();
+          }
           if (shouldScheduleRefresh !== false) scheduleMarketPriceScaleDomOnly();
           return true;
         } catch (e) {
@@ -15926,6 +15964,7 @@ export const CH_HTML = `
           chartWidth: chartWidth,
           plotTop: plotTop,
           plotBottom: plotTop + plotHeight,
+          plotHeight: plotHeight,
         };
       }
 
@@ -15941,6 +15980,18 @@ export const CH_HTML = `
           return null;
         }
         var y = series.priceToCoordinate(price);
+        if ((!lastRawSeriesData || lastRawSeriesData.length === 0) && axisMetrics) {
+          var emptyPlotTop = axisMetrics.plotTop || 0;
+          var emptyPlotHeight =
+            typeof axisMetrics.plotHeight === 'number' && axisMetrics.plotHeight > 0
+              ? axisMetrics.plotHeight
+              : (typeof axisMetrics.plotBottom === 'number' && axisMetrics.plotBottom > emptyPlotTop
+                ? (axisMetrics.plotBottom - emptyPlotTop)
+                : 0);
+          if (emptyPlotHeight > 0) {
+            y = Math.round(emptyPlotTop + emptyPlotHeight / 2);
+          }
+        }
         if (typeof y !== 'number' || !isFinite(y)) {
           return null;
         }
@@ -17726,6 +17777,8 @@ export const CH_HTML = `
               } catch (_restoreRangeErr) {}
             }
             updateChartPaneBackgroundLayer();
+            renderFallbackRightPriceScaleLabels();
+            refreshMarketPriceScaleDom();
             syncVolumeSeriesPresentation();
             schedulePeriodSeparatorsUpdate();
             schedulePriceScaleHealthCheck('resume_restore', false);

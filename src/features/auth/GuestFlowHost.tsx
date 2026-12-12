@@ -47,6 +47,7 @@ import { authenticateGuest, demoRegistrationBody, GuestAuthError, loginRequestBo
 import { authorizeBrokerSessionCommit, cancelBrokerSessionCommitAuthorization, commitBrokerSession, logoutBrokerSession } from '../../services/brokerSessionCoordinator';
 import { clearLegacyAuthSessionCredentials } from '../../state/brokerSessionStorage';
 import { selectGuestBroker } from '../../services/selectGuestBroker';
+import { switchTcpBroker } from '../../api/broker';
 import { bootstrapApp } from '../../services/bootstrapApp';
 import { acceptTradingHydration } from '../../services/tradingAccess';
 import { getOrrnnDemoPublicMarketCatalog } from '../../api/orrnnDemoPublicMarket';
@@ -237,6 +238,9 @@ export function GuestFlowHost() {
       // Restoring a saved selection also finishes startup.
       startupBrokerSelectionAttempted.current = true;
       if (context?.brokerId === verified.brokerId && context.configVersion === verified.configVersion && context.apiBase === verified.apiBase && context.extendedApiBase === verified.extendedApiBase && context.feedWsBase === verified.feedWsBase && context.feedBrokerId === verified.feedBrokerId && context.feedStatusUrl === verified.feedStatusUrl && context.endpoints.tradeWsBase === verified.endpoints.tradeWsBase && context.endpoints.servicesDomain === verified.endpoints.servicesDomain) return;
+      if (!isLoggedIn && !captureActiveBrokerSession() && typeof switchTcpBroker === 'function') {
+        void switchTcpBroker(selected);
+      }
       setPublicBrokerContext(selected);
     } catch (error) { setPublicBrokerContext(null); setLocalError(error instanceof Error ? error.message : 'Invalid broker configuration.'); }
   }, [directory.data, brokerId, context, isLoggedIn, visible, brokerPickerVisible]);

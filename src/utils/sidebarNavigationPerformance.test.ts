@@ -35,6 +35,13 @@ import { resolve } from 'node:path';
 // Import the built-in Node test runner function.
 import test from 'node:test';
 
+import {
+  getSidebarTabNavigationEpoch,
+  invalidatePendingSidebarTabNavigation,
+  preloadMountedSidebarTab,
+  registerSidebarTabPreloadHandler,
+} from '../ui/components/sidebarDrawerController';
+
 // Helper to read a workspace-relative source file as a UTF-8 string.
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
@@ -180,12 +187,16 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   // Mobile (iOS & Android) routes sidebar detail destinations via native Expo Router <Stack.Screen> push/replace
   // and glides the drawer closed on the UI thread without touching SidebarDestinationHost.
   assert.match(source, /const SIDEBAR_NATIVE_STACK_ROUTES: Readonly<Record<SidebarHostDestination, string>> = \{/);
-  assert.match(navigateMobileSource, /setActiveRoutePath\(targetPath\);/);
+  assert.match(navigateMobileSource, /pendingActiveRoutePathRef\.current = targetPath;/);
+  assert.doesNotMatch(navigateMobileSource, /setActiveRoutePath\(targetPath\);/);
   assert.match(navigateMobileSource, /const destination = resolveSidebarHostDestination\(route\);/);
   assert.match(navigateMobileSource, /const nativeStackRoute = SIDEBAR_NATIVE_STACK_ROUTES\[destination\];/);
   assert.match(navigateMobileSource, /hideSidebarDestination\(\);\s*slideOutForIosNavigation\(\);\s*unlockSidebarNavigation\(\);/);
   assert.match(navigateMobileSource, /if \(isIosPushedStackPath\(currentPath\)\) \{\s*router\.replace\(pushTarget as any\);\s*\} else \{\s*router\.push\(pushTarget as any\);\s*\}/);
-  assert.match(navigateMobileSource, /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*router\.dismissTo\(route as any\);/);
+  assert.match(
+    navigateMobileSource,
+    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*router\.dismissTo\(route as any\);/,
+  );
   assert.match(navigateMobileSource, /router\.dismissTo\(route as any\);/);
 
   // Pathname is read from a ref (fed by the null-rendering SidebarPathnameSync
@@ -250,7 +261,10 @@ test('sidebar drawer reveals instantly and keeps navigation and closing work non
   assert.match(hostControllerSource, /export function showSidebarDestination\([\s\S]*const shown = sidebarDestinationController\.show\(destinationOrPath, source\);[\s\S]*if \(shown\) clearFastTabVisual\(\);[\s\S]*return shown/);
   assert.match(fastTabVisualSource, /export function showFastTabVisualForSidebar\(pathOrName: string\)/);
   assert.match(fastTabVisualSource, /export function scheduleFastTabNavigation\(\s*revision: number,\s*action: \(\) => void,\s*settleDelayMs: number = FAST_TAB_NAVIGATION_SETTLE_DELAY_MS,\s*\)/);
-  assert.match(source, /import \{ invalidateSidebarOpenVisualWork, navigateMountedSidebarTab, registerSidebarOpenHandler, scheduleAfterSidebarOpenVisual \} from '\.\/sidebarDrawerController'/);
+  assert.match(
+    source,
+    /import \{[\s\S]*invalidateSidebarOpenVisualWork,[\s\S]*navigateMountedSidebarTab,[\s\S]*preloadMountedSidebarTab,[\s\S]*registerSidebarOpenHandler,[\s\S]*scheduleAfterSidebarOpenVisual,[\s\S]*\} from '\.\/sidebarDrawerController'/,
+  );
   assert.match(source, /if \(!animatedVisibleRef\.current\) revealDrawerImmediately\(\);\s*showInteractiveAfterVisualFrame\(\);/);
   assert.match(source, /useUIState\.subscribe\(\(state, previousState\) => \{/);
   assert.match(source, /if \(state\.sidebarOpen\) \{\s*if \(!animatedVisibleRef\.current\) \{\s*revealDrawerImmediately\(\);\s*showInteractiveAfterVisualFrame\(\);\s*\}/);
@@ -922,11 +936,13 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
     /const sidebarHeaderScreenOptions = \{[\s\S]*animation: 'ios_from_right' as const,[\s\S]*presentation: 'card' as const,[\s\S]*animation: 'none' as const,[\s\S]*presentation: 'containedTransparentModal' as const,[\s\S]*contentStyle: \{ backgroundColor: T\.bg \},/,
   );
 
-  // The tapped row lights from the route path recorded at tap time, so a
-  // fast reopen already shows the new screen instead of the old row.
+  // The tapped row records its target path at tap time without forcing a Frame-0
+  // drawer re-render, and commits offscreen on close completion (or on fast reopen)
+  // so reopening already highlights the new screen instead of the old row.
   assert.match(drawerSource, /function isSidebarMenuItemActive\(item: MenuItem, activePath: string\): boolean \{/);
   assert.match(drawerSource, /const \[activeRoutePath, setActiveRoutePath\] = useState<string>\(\(\) => normalizeSidebarPath\(pathnameRef\.current\)\);/);
-  assert.match(drawerSource, /setActiveRoutePath\(targetPath\);/);
+  assert.match(drawerSource, /pendingActiveRoutePathRef\.current = targetPath;/);
+  assert.match(drawerSource, /setActiveRoutePath\(pendingActiveRoutePath\);/);
   assert.match(drawerSource, /isActive=\{isSidebarMenuItemActive\(item, activeRoutePath\)\}/);
   assert.match(drawerSource, /isActive && ds\.menuItemActive,/);
   assert.match(drawerSource, /\{item\.label === 'Company' \? <View style=\{ds\.menuGroupDivider\} \/> : null\}/);
@@ -939,8 +955,12 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
   assert.doesNotMatch(drawerSource, /<Text[^>]*>\{brokerConfig\?\.broker_name\}<\/Text>/);
 
   // On Android the target tab is shown under the pushed detail screen
-  // before it is dismissed, so the pop never flashes the wrong tab.
-  assert.match(drawerSource, /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*router\.dismissTo\(route as any\);/);
+  // before the drawer glides closed and dismisses it, so the pop never
+  // flashes the wrong tab or competes with the slide-out animation.
+  assert.match(
+    drawerSource,
+    /if \(Platform\.OS === 'android' && hasFastTabVisualAppliers\(\)\) \{\s*showFastTabVisualForSidebar\(route\);\s*\}\s*slideOutForIosNavigation\(\(\) => \{[\s\S]*router\.dismissTo\(route as any\);/,
+  );
   assert.match(drawerSource, /\.activeOffsetX\(Platform\.OS === 'android' \? -16 : -10\)/);
 
   // User Guide and Help mount their full body one frame after first paint
@@ -966,4 +986,74 @@ test('android sidebar switches cleanly without ghosting, profile height jump, or
 
   // The retained Journal list renders a smaller first batch on Android.
   assert.match(journalPanelSource, /initialNumToRender=\{Platform\.OS === 'android' \? 12 : 18\}/);
+});
+
+test('sidebar Trade selection glides cleanly on both Android and iOS without mid-animation focus/mount collision', () => {
+  const drawerSource = readSource('src/ui/components/SidebarDrawer.tsx');
+  const tabsLayoutSource = readSource('app/(tabs)/_layout.tsx');
+  const iosNativeTabsSource = readSource('src/ui/navigation/IosNativeLiquidGlassTabs.tsx');
+
+  const navigateMobileStart = drawerSource.indexOf('const navigateIosSidebarRoute = useCallback');
+  const navigateStart = drawerSource.indexOf('const navigateSidebarRoute = useCallback', navigateMobileStart);
+  assert.ok(navigateMobileStart > 0 && navigateStart > navigateMobileStart);
+  const navigateMobileSource = drawerSource.slice(navigateMobileStart, navigateStart);
+
+  // 1. Tap Frame 0 must not trigger a synchronous SidebarDrawer re-render via setActiveRoutePath.
+  assert.match(navigateMobileSource, /pendingActiveRoutePathRef\.current = targetPath;/);
+  assert.doesNotMatch(navigateMobileSource, /setActiveRoutePath\(/);
+
+  // 2. Both iOS NativeTabs and Android FastTabs defer heavy route/focus commits to
+  //    slideOutForIosNavigation's completion callback instead of firing mid-slide.
+  assert.match(
+    navigateMobileSource,
+    /if \(isIosNativeTabsActive\(\) \|\| !hasFastTabVisualAppliers\(\)\) \{[\s\S]*?slideOutForIosNavigation\(\(\) => \{[\s\S]*?if \(getSidebarTabNavigationEpoch\(\) !== navEpoch\) \{[\s\S]*?runSidebarNavigation\(route\);/,
+  );
+  assert.match(
+    navigateMobileSource,
+    /const revision = showFastTabVisualForSidebar\(route\);[\s\S]*?slideOutForIosNavigation\(\(\) => \{[\s\S]*?currentSnapshot\.revision !== revision[\s\S]*?runSidebarNavigation\(route\);/,
+  );
+  assert.doesNotMatch(
+    navigateMobileSource,
+    /scheduleFastTabNavigation\(revision,[\s\S]*TAB_BAR_NAVIGATION_SETTLE_DELAY_MS\)/,
+    'mobile drawer slide must not commit FastTabs navigation 16ms mid-glide via 0ms settle delay',
+  );
+
+  // 3. slideOutForIosNavigation defers WS reconnect churn and arms a bounded fallback timer
+  //    so a dropped Reanimated callback can never strand navigation.
+  const slideOutStart = drawerSource.indexOf('const slideOutForIosNavigation = useCallback');
+  const slideOutEnd = drawerSource.indexOf('const drawerSwipeGesture = useMemo', slideOutStart);
+  assert.ok(slideOutStart > 0 && slideOutEnd > slideOutStart);
+  const slideOutSource = drawerSource.slice(slideOutStart, slideOutEnd);
+  assert.match(slideOutSource, /quotesWsService\.deferReconnectForInteraction\?\.\(SIDEBAR_RECONNECT_DEFER_MS\)/);
+  assert.match(slideOutSource, /IOS_DRAWER_NAV_CLOSE_ANIMATION_MS \+ DRAWER_NAV_CLOSE_FALLBACK_BUFFER_MS/);
+
+  // 4. Android pre-mounts the lazy Trade tab offscreen strictly AFTER the 220ms drawer open glide finishes.
+  assert.match(drawerSource, /const ANDROID_SIDEBAR_TRADE_PRELOAD_DELAY_MS = DRAWER_OPEN_ANIMATION_MS \+ 40;/);
+  assert.match(drawerSource, /preloadMountedSidebarTab\('\/trade'\)/);
+  assert.match(tabsLayoutSource, /registerSidebarTabPreloadHandler\(/);
+  assert.match(tabsLayoutSource, /CommonActions\.preload\(routeName\)/);
+
+  // 5. iOS NativeTabs isolates pathname syncing out of IosNativeLiquidGlassTabs and invalidates
+  //    pending post-close sidebar tab navigation when the user taps a native bottom tab directly.
+  assert.match(iosNativeTabsSource, /const IosNativeTabsPathnameSync = memo\(function IosNativeTabsPathnameSync/);
+  assert.match(iosNativeTabsSource, /<IosNativeTabsPathnameSync \/>/);
+  const nativeTabsBodyStart = iosNativeTabsSource.indexOf('export const IosNativeLiquidGlassTabs = memo');
+  assert.ok(nativeTabsBodyStart > 0);
+  assert.doesNotMatch(iosNativeTabsSource.slice(nativeTabsBodyStart), /usePathname\(/);
+  assert.match(iosNativeTabsSource, /invalidatePendingSidebarTabNavigation\(\);/);
+
+  // 6. Behavioral check for sidebar tab preload & epoch invalidation controller primitives.
+  const preloaded: string[] = [];
+  const unregister = registerSidebarTabPreloadHandler((path) => preloaded.push(path));
+  try {
+    assert.equal(preloadMountedSidebarTab('/trade'), true);
+    assert.deepEqual(preloaded, ['/trade']);
+  } finally {
+    unregister();
+  }
+  assert.equal(preloadMountedSidebarTab('/trade'), false);
+
+  const epochBefore = getSidebarTabNavigationEpoch();
+  invalidatePendingSidebarTabNavigation();
+  assert.equal(getSidebarTabNavigationEpoch(), epochBefore + 1);
 });

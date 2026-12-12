@@ -12,8 +12,9 @@
  *   titles or unsafe/invalid URLs; caps at 200 unique items; ignores unknown fields.
  */
 
+import { apiClient } from '../../api/apiClient';
 import { captureActiveBrokerSession } from '../../state/activeBrokerSession';
-import { getPublicBrokerContext } from '../../state/publicBrokerContext';
+import { getPublicBrokerContext, publicBrokerFetch } from '../../state/publicBrokerContext';
 import { isLowBandwidthNetwork } from '../../utils/networkQuality';
 import { formatNewsText } from './newsTextFormatter';
 import type { NewsErrorKind, NewsItem, NewsQuery } from './types';
@@ -80,6 +81,18 @@ function toFiniteNumber(value: unknown): number | null {
   return null;
 }
 
+function toTimestampMs(value: unknown): number {
+  const numeric = toFiniteNumber(value);
+  if (numeric !== null && numeric > 0) {
+    return numeric < 1e12 ? Math.round(numeric * 1000) : Math.round(numeric);
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Date.parse(value.trim());
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
 function toText(value: unknown, maxLength: number): string {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
 }
@@ -117,18 +130,29 @@ function fallbackNewsId(url: string): number {
   return -(Math.abs(hash) + 1);
 }
 
+function extractRawNewsItems(payload: unknown): unknown[] | undefined {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return undefined;
+  const record = payload as Record<string, unknown>;
+  for (const key of ['items', 'articles', 'news', 'data'] as const) {
+    const candidate = record[key];
+    if (Array.isArray(candidate)) return candidate;
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      const nested = (candidate as Record<string, unknown>).items;
+      if (Array.isArray(nested)) return nested;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Defensive normalization of the `/api/v1/news` payload.
- * Accepts `{ count?: number, items: unknown[] }` or bare `unknown[]`.
+ * Accepts `{ count?: number, items: unknown[] }`, `{ articles/news/data }`, or bare `unknown[]`.
  * Drops items without a clean non-empty title or valid http(s) URL, deduplicates
  * by `id`, caps at `NEWS_MAX_ITEMS` (200), and ignores unknown fields.
  */
 export function normalizeNewsResponse(payload: unknown): NewsItem[] {
-  const rawItems = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object'
-      ? (payload as { items?: unknown }).items
-      : undefined;
+  const rawItems = extractRawNewsItems(payload);
   if (!Array.isArray(rawItems)) return [];
 
   const seen = new Set<number>();
@@ -141,7 +165,7 @@ export function normalizeNewsResponse(payload: unknown): NewsItem[] {
 
     const record = raw as Record<string, unknown>;
     const title = formatNewsText(toText(record.title, MAX_TITLE_LENGTH), { singleLine: true });
-    const url = sanitizeNewsUrl(record.url);
+    const url = sanitizeNewsUrl(record.url ?? record.link);
     if (!title || !url) continue;
 
     const id = toFiniteNumber(record.id) ?? fallbackNewsId(url);
@@ -149,19 +173,19 @@ export function normalizeNewsResponse(payload: unknown): NewsItem[] {
     seen.add(id);
 
     const rawPriority = toFiniteNumber(record.priority);
-    const rawPublishedAt = toFiniteNumber(record.published_at);
-    const rawFetchedAt = toFiniteNumber(record.fetched_at);
+    const publishedAt = toTimestampMs(record.published_at ?? record.publishedAt ?? record.pubDate);
+    const fetchedAt = toTimestampMs(record.fetched_at ?? record.fetchedAt);
 
     items.push({
       id,
       title,
-      body: formatNewsText(toText(record.body, MAX_BODY_LENGTH)).slice(0, MAX_BODY_LENGTH),
+      body: formatNewsText(toText(record.body ?? record.description ?? record.summary, MAX_BODY_LENGTH)).slice(0, MAX_BODY_LENGTH),
       source: toText(record.source, MAX_SHORT_FIELD_LENGTH),
       category: toText(record.category, MAX_SHORT_FIELD_LENGTH).toLowerCase(),
       currency: toText(record.currency, MAX_SHORT_FIELD_LENGTH).toUpperCase(),
       priority: rawPriority === null ? 0 : Math.max(0, Math.trunc(rawPriority)),
-      publishedAt: rawPublishedAt !== null && rawPublishedAt > 0 ? rawPublishedAt : 0,
-      fetchedAt: rawFetchedAt !== null && rawFetchedAt > 0 ? rawFetchedAt : 0,
+      publishedAt,
+      fetchedAt,
       url,
     });
   }
@@ -219,20 +243,26 @@ export function resolveNewsApiRootBaseUrl(rawApiBase: string): string {
     .replace(/\/api\/v[12]$/i, '');
 }
 
-export function buildNewsRequestUrl(apiRootBaseUrl: string, query: NewsQuery = {}): string {
-  const root = resolveNewsApiRootBaseUrl(apiRootBaseUrl);
+export function buildNewsEndpointPath(query: NewsQuery = {}): string {
   const params = new URLSearchParams({
     limit: String(clampNewsLimit(query.limit)),
   });
   if (query.currency) params.set('currency', query.currency);
   if (query.category) params.set('category', query.category);
   if (query.source) params.set('source', query.source);
-  return `${root}/api/v1/news?${params.toString()}`;
+  return `/news?${params.toString()}`;
+}
+
+export function buildNewsRequestUrl(apiRootBaseUrl: string, query: NewsQuery = {}): string {
+  const root = resolveNewsApiRootBaseUrl(apiRootBaseUrl);
+  return `${root}/api/v1${buildNewsEndpointPath(query)}`;
 }
 
 export interface FetchNewsEndpointContext {
   apiRootBaseUrl: string;
   brokerId?: string;
+  mode?: 'authenticated' | 'public';
+  scopeKey?: string;
 }
 
 export function resolveActiveNewsEndpointContext(): FetchNewsEndpointContext | null {
@@ -240,9 +270,13 @@ export function resolveActiveNewsEndpointContext(): FetchNewsEndpointContext | n
   if (active?.session?.apiBase) {
     const apiRootBaseUrl = resolveNewsApiRootBaseUrl(active.session.apiBase);
     if (apiRootBaseUrl) {
+      const brokerId = active.session.brokerId || undefined;
+      const namespace = active.session.cacheNamespace || brokerId || apiRootBaseUrl;
       return {
+        mode: 'authenticated',
+        scopeKey: `auth:${namespace}`,
         apiRootBaseUrl,
-        brokerId: active.session.brokerId || undefined,
+        brokerId,
       };
     }
   }
@@ -251,9 +285,13 @@ export function resolveActiveNewsEndpointContext(): FetchNewsEndpointContext | n
   if (pub?.apiBase) {
     const apiRootBaseUrl = resolveNewsApiRootBaseUrl(pub.apiBase);
     if (apiRootBaseUrl) {
+      const brokerId = pub.feedBrokerId || pub.brokerId || undefined;
+      const namespace = pub.cacheNamespace || brokerId || apiRootBaseUrl;
       return {
+        mode: 'public',
+        scopeKey: `public:${namespace}`,
         apiRootBaseUrl,
-        brokerId: pub.feedBrokerId || pub.brokerId || undefined,
+        brokerId,
       };
     }
   }
@@ -270,6 +308,14 @@ export interface FetchNewsRuntimeOptions {
 
 /**
  * Public / unauthenticated fetch against `GET {API_ROOT_BASE_URL}/api/v1/news`.
+ *
+ * Transport routing:
+ * - Authenticated session -> `apiClient('/news?...', { apiVersion: 'v1', skipAuth: true })`
+ * - Public / guest broker -> `publicBrokerFetch('/api/v1/news?...')`
+ * - Explicit runtime override (`apiRootBaseUrl` / `fetchImpl`) -> direct fetch for tests
+ *
+ * Deliberately sends ONLY `Accept: application/json` (never `Authorization` and never
+ * `X-Broker-ID`, which the broker news service rejects with HTTP 401 anti-spoof protection).
  * Honors both the caller's `AbortSignal` and a 25-second request timeout.
  */
 export async function fetchNews(
@@ -280,8 +326,11 @@ export async function fetchNews(
     throw createAbortError();
   }
 
+  const hasExplicitRuntime = Boolean(runtime?.apiRootBaseUrl || runtime?.fetchImpl);
   const resolvedCtx = runtime?.apiRootBaseUrl
     ? {
+        mode: 'public' as const,
+        scopeKey: `custom:${resolveNewsApiRootBaseUrl(runtime.apiRootBaseUrl)}`,
         apiRootBaseUrl: resolveNewsApiRootBaseUrl(runtime.apiRootBaseUrl),
         brokerId: runtime.brokerId,
       }
@@ -291,16 +340,13 @@ export async function fetchNews(
     throw new NewsServiceError('unavailable');
   }
 
-  const fetchImpl = runtime?.fetchImpl ?? fetch;
   const timeoutMs = runtime?.timeoutMs ?? NEWS_REQUEST_TIMEOUT_MS;
-  const url = buildNewsRequestUrl(resolvedCtx.apiRootBaseUrl, query);
+  const v1Endpoint = buildNewsEndpointPath(query);
+  const url = `${resolvedCtx.apiRootBaseUrl}/api/v1${v1Endpoint}`;
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
   };
-  if (resolvedCtx.brokerId) {
-    headers['X-Broker-ID'] = resolvedCtx.brokerId;
-  }
 
   const controller = new AbortController();
   let timedOut = false;
@@ -318,12 +364,26 @@ export async function fetchNews(
   }, timeoutMs);
 
   try {
-    const response = await fetchImpl(url, {
-      method: 'GET',
-      headers,
-      credentials: 'omit',
-      signal: controller.signal,
-    });
+    let response: Response;
+    if (hasExplicitRuntime) {
+      const fetchImpl = runtime?.fetchImpl ?? fetch;
+      response = await fetchImpl(url, {
+        method: 'GET',
+        headers,
+        credentials: 'omit',
+        signal: controller.signal,
+      });
+    } else if (resolvedCtx.mode === 'authenticated') {
+      response = await apiClient(v1Endpoint, {
+        apiVersion: 'v1',
+        skipAuth: true,
+        timeoutMs,
+        signal: controller.signal,
+        headers,
+      });
+    } else {
+      response = await publicBrokerFetch(`/api/v1${v1Endpoint}`, controller.signal);
+    }
 
     if (!response.ok) {
       throw new NewsServiceError(

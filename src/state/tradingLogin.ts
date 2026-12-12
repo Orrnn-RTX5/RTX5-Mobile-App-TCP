@@ -14,9 +14,13 @@
 //     keys when the user logs into or switches between MT5 trading accounts.
 // ============================================================================
 
-import { captureActiveBrokerSession } from './activeBrokerSession';
+import { useSyncExternalStore } from 'react';
+import { captureActiveBrokerSession, subscribeActiveBrokerSession } from './activeBrokerSession';
 import { useLiveAccountState } from './liveAccountState';
 import { useUserPreferences } from './userPreferences';
+
+const readActiveSessionAccountLogin = (): string =>
+  captureActiveBrokerSession()?.session.accountLogin ?? '';
 
 // Coerces an unknown login value (number or numeric string) into a positive finite number, or `undefined`.
 const toPositiveLogin = (value: unknown): number | undefined => {
@@ -62,15 +66,21 @@ export function resolveTradingLogin(): number | undefined {
  */
 // UI: React hook that re-renders subscribed screens/hooks whenever the active MT5 login changes.
 export function useResolvedTradingLogin(): number | undefined {
+  // Subscribe to active broker session transitions so eagerly-mounted iOS tabs
+  // (e.g. History) immediately update their login key on session restore or account switch.
+  const activeSessionLogin = useSyncExternalStore(
+    subscribeActiveBrokerSession,
+    readActiveSessionAccountLogin,
+    readActiveSessionAccountLogin,
+  );
+
   // Subscribe to the live WebSocket account login in Zustand.
   const liveLogin = useLiveAccountState((state) => state.login);
 
   // Subscribe to the persisted account ID in user preferences.
   const persistedLogin = useUserPreferences((state) => state.accountDetails?.id);
 
-  // Session is not a React store; re-read each render so login switches that
-  // also update live/preferences still resolve the session login first.
-  const sessionLogin = toPositiveLogin(captureActiveBrokerSession()?.session.accountLogin);
+  const sessionLogin = toPositiveLogin(activeSessionLogin);
   if (sessionLogin !== undefined) {
     return sessionLogin;
   }

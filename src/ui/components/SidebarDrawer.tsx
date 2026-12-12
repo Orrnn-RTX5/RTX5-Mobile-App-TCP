@@ -107,7 +107,15 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { quotesWsService } from '../../api/ws/quotesSocket';
 
 // Import imperative sidebar drawer controller hooks for zero-latency open/close coordination and mounted-tab switching.
-import { invalidateSidebarOpenVisualWork, navigateMountedSidebarTab, registerSidebarOpenHandler, scheduleAfterSidebarOpenVisual } from './sidebarDrawerController';
+import {
+  getSidebarTabNavigationEpoch,
+  invalidatePendingSidebarTabNavigation,
+  invalidateSidebarOpenVisualWork,
+  navigateMountedSidebarTab,
+  preloadMountedSidebarTab,
+  registerSidebarOpenHandler,
+  scheduleAfterSidebarOpenVisual,
+} from './sidebarDrawerController';
 
 // Import sidebar destination resolution & cleanup helpers for routing sidebar detail items to native Stack screens.
 import {
@@ -121,6 +129,7 @@ import {
 // Import fast tab visual controller helpers so selecting a primary tab (`Trade`, `Settings`) reveals cached tab pixels on the first frame.
 import {
   clearFastTabVisual,
+  fastTabVisualController,
   hasFastTabVisualAppliers,
   isIosNativeTabsActive,
   scheduleFastTabNavigation,
@@ -179,8 +188,14 @@ const DRAWER_OPEN_ANIMATION_MS = 220;
 // Duration (180ms) of the native-driver cubic ease-out slide-out animation when closing the drawer via backdrop/back.
 const DRAWER_CLOSE_ANIMATION_MS = 180;
 
-// Crisp UI-thread slide-out duration (150ms) when an iOS sidebar item navigates to a tab or native Stack screen.
+// Crisp UI-thread slide-out duration (150ms) when a mobile sidebar item navigates to a tab or native Stack screen.
 const IOS_DRAWER_NAV_CLOSE_ANIMATION_MS = 150;
+
+// Bounded failsafe buffer (120ms) past the slide-out duration in case a dropped native frame omits the Reanimated completion callback.
+const DRAWER_NAV_CLOSE_FALLBACK_BUFFER_MS = 120;
+
+// Wait until after the 220ms drawer open glide completes before silently pre-mounting Android's lazy Trade tab offscreen.
+const ANDROID_SIDEBAR_TRADE_PRELOAD_DELAY_MS = DRAWER_OPEN_ANIMATION_MS + 40;
 
 // Touch hit-slop expansion around each sidebar menu row.
 const SIDEBAR_MENU_ITEM_HIT_SLOP = { top: 6, bottom: 6, left: 8, right: 8 } as const;
@@ -426,13 +441,19 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   const pathnameRef = useRef('/');
 
   // Path used only to light the active menu row. It is refreshed when the
-  // drawer opens, so route changes while the drawer is shut cost nothing.
+  // drawer opens or finishes closing, so neither tap Frame 0 nor background
+  // route changes force a drawer re-render during slide animations.
   const [activeRoutePath, setActiveRoutePath] = useState<string>(() => normalizeSidebarPath(pathnameRef.current));
+
+  // Records the tapped route path synchronously without triggering a Frame-0 React commit on the sliding drawer.
+  const pendingActiveRoutePathRef = useRef<string | null>(null);
 
   // Refresh the highlighted row at the moment the drawer becomes usable.
   useEffect(() => {
     if (interactive) {
-      setActiveRoutePath(normalizeSidebarPath(pathnameRef.current));
+      const nextActivePath = pendingActiveRoutePathRef.current ?? normalizeSidebarPath(pathnameRef.current);
+      pendingActiveRoutePathRef.current = null;
+      setActiveRoutePath(nextActivePath);
     }
   }, [interactive]);
 
@@ -520,6 +541,19 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Optional JS-thread completion callback held in a ref so only primitive generation IDs cross `runOnJS`.
   const pendingAfterCloseRef = useRef<(() => void) | null>(null);
 
+  // Holds an interrupted Android visual-tab navigation commit if the drawer reopens mid-close so React Navigation catches up after reopen.
+  const pendingInterruptedTabCommitRef = useRef<(() => void) | null>(null);
+
+  // Bounded fallback timer ensuring `finalizeDrawerClose` still runs if a native animation callback is ever dropped.
+  const closeFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearCloseFallbackTimer = useCallback(() => {
+    if (closeFallbackTimerRef.current !== null) {
+      clearTimeout(closeFallbackTimerRef.current);
+      closeFallbackTimerRef.current = null;
+    }
+  }, []);
+
   // Generation counter incremented on every interactive visibility change.
   const interactiveGenerationRef = useRef(0);
 
@@ -545,12 +579,33 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     }
   }, [closedTranslateX, closedTranslateXShared, drawerWidth, drawerWidthShared, translateX]);
 
-  // Cancel any pending open-commit callback and invalidate pending theme commits on unmount.
+  // Cancel any pending open-commit callback, fallback timers, and invalidate pending theme commits on unmount.
   useEffect(() => () => {
     cancelOpenCommitRef.current?.();
+    clearCloseFallbackTimer();
     pendingAfterCloseRef.current = null;
+    pendingInterruptedTabCommitRef.current = null;
+    pendingActiveRoutePathRef.current = null;
     themeCommitGenerationRef.current += 1;
-  }, []);
+  }, [clearCloseFallbackTimer]);
+
+  // On Android, tabs mount lazily at cold start to save startup RAM. Once the user
+  // opens the sidebar and its 220ms open animation finishes, silently pre-mount the
+  // hidden Trade scene offscreen (`isScreenFocused: false` -> zero live quotes/fetches)
+  // so even the very first tap on "Trade" flips cached native pixels on Frame 0.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !interactive || !hasFastTabVisualAppliers()) {
+      return undefined;
+    }
+
+    const timerId = setTimeout(() => {
+      if (animatedVisibleRef.current && !isClosingRef.current) {
+        preloadMountedSidebarTab('/trade');
+      }
+    }, ANDROID_SIDEBAR_TRADE_PRELOAD_DELAY_MS);
+
+    return () => clearTimeout(timerId);
+  }, [interactive]);
 
   const hideInteractiveNow = useCallback(() => {
     cancelOpenCommitRef.current?.();
@@ -567,9 +622,11 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   }, []);
 
   const finalizeDrawerClose = useCallback((animationGeneration: number) => {
-    const afterClose = pendingAfterCloseRef.current;
-    if (animationGeneration === drawerAnimationGenerationRef.current) {
+    const isCurrentGeneration = animationGeneration === drawerAnimationGenerationRef.current;
+    const afterClose = isCurrentGeneration ? pendingAfterCloseRef.current : null;
+    if (isCurrentGeneration) {
       pendingAfterCloseRef.current = null;
+      clearCloseFallbackTimer();
     }
 
     if (
@@ -591,8 +648,13 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     onClose();
     hideInteractiveNow();
     isClosingRef.current = false;
+    const pendingActiveRoutePath = pendingActiveRoutePathRef.current;
+    if (pendingActiveRoutePath !== null) {
+      pendingActiveRoutePathRef.current = null;
+      setActiveRoutePath(pendingActiveRoutePath);
+    }
     afterClose?.();
-  }, [hideInteractiveNow, onClose, translateX]);
+  }, [clearCloseFallbackTimer, hideInteractiveNow, onClose, translateX]);
 
   // Handle taps on the Light/Dark theme segmented control inside the drawer.
   const handleThemeModePress = useCallback((nextMode: ThemeMode) => {
@@ -653,6 +715,13 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   /* Keep the drawer warm offscreen and reveal its final position on touch-down. */
   const revealDrawerImmediately = useCallback(() => {
     Keyboard.dismiss();
+    clearCloseFallbackTimer();
+    const interruptedAfterClose = pendingAfterCloseRef.current;
+    if (interruptedAfterClose && hasFastTabVisualAppliers() && fastTabVisualController.getSnapshot().routeName !== null) {
+      pendingInterruptedTabCommitRef.current = interruptedAfterClose;
+    } else {
+      pendingInterruptedTabCommitRef.current = null;
+    }
     drawerAnimationGenerationRef.current += 1;
     pendingAfterCloseRef.current = null;
     animatedVisibleRef.current = true;
@@ -665,7 +734,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
     });
     quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
-  }, [isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, isDrawerOpenShared, translateX]);
 
   const showInteractiveAfterVisualFrame = useCallback(() => {
     const generation = interactiveGenerationRef.current + 1;
@@ -687,6 +756,11 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       // renders before the deferred open bookkeeping gets a frame.
       setInteractive(true);
       setSidebarOpen(true);
+      if (pendingActiveRoutePathRef.current !== null) {
+        const nextActivePath = pendingActiveRoutePathRef.current;
+        pendingActiveRoutePathRef.current = null;
+        setActiveRoutePath(nextActivePath);
+      }
       return;
     }
 
@@ -695,6 +769,14 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       if (interactiveGenerationRef.current === generation && animatedVisibleRef.current) {
         setInteractive(true);
         setSidebarOpen(true);
+        if (pendingActiveRoutePathRef.current !== null) {
+          const nextActivePath = pendingActiveRoutePathRef.current;
+          pendingActiveRoutePathRef.current = null;
+          setActiveRoutePath(nextActivePath);
+        }
+        const interruptedCommit = pendingInterruptedTabCommitRef.current;
+        pendingInterruptedTabCommitRef.current = null;
+        interruptedCommit?.();
       }
     });
   }, [setSidebarOpen]);
@@ -712,6 +794,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   const handleClose = useCallback((afterClose?: () => void) => {
     if (isClosingRef.current) return;
     invalidateSidebarOpenVisualWork();
+    clearCloseFallbackTimer();
     const animationGeneration = drawerAnimationGenerationRef.current + 1;
     drawerAnimationGenerationRef.current = animationGeneration;
     pendingAfterCloseRef.current = afterClose ?? null;
@@ -738,7 +821,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         runOnJS(finalizeDrawerClose)(animationGeneration);
       },
     );
-  }, [finalizeDrawerClose, isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, finalizeDrawerClose, isDrawerOpenShared, translateX]);
 
   useEffect(() => {
     const unsubscribe = useUIState.subscribe((state, previousState) => {
@@ -776,22 +859,31 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   // Smooth, non-blocking UI-thread close for menu selections:
   // - Releases touches immediately (`pointerEvents: 'none'`) so Trade P/L and incoming native
   //   Stack transitions never block input.
-  // - Defers `setInteractive(false)` / `setSidebarOpen(false)` until after the 150ms UI-thread
-  //   slide finishes so React state commits on SidebarDrawer never compete with Frame 0 of Trade,
-  //   Settings, or native Stack push transitions.
-  const slideOutForIosNavigation = useCallback(() => {
+  // - Defers `setInteractive(false)`, `setSidebarOpen(false)`, active-row highlight updates,
+  //   and primary-tab focus commits (`afterClose`) until after the 150ms UI-thread slide
+  //   finishes so React/Fabric/UIKit work never competes with the closing drawer glide.
+  const slideOutForIosNavigation = useCallback((afterClose?: () => void) => {
     invalidateSidebarOpenVisualWork();
+    clearCloseFallbackTimer();
     const animationGeneration = drawerAnimationGenerationRef.current + 1;
     drawerAnimationGenerationRef.current = animationGeneration;
-    pendingAfterCloseRef.current = null;
+    pendingAfterCloseRef.current = afterClose ?? null;
+    pendingInterruptedTabCommitRef.current = null;
     animatedVisibleRef.current = false;
     isClosingRef.current = true;
     isDrawerOpenShared.value = false;
+    quotesWsService.deferReconnectForInteraction?.(SIDEBAR_RECONNECT_DEFER_MS);
     interactiveGenerationRef.current += 1;
     cancelOpenCommitRef.current?.();
     cancelOpenCommitRef.current = null;
     containerRef.current?.setNativeProps({ pointerEvents: 'none' });
     cancelAnimation(translateX);
+    closeFallbackTimerRef.current = setTimeout(() => {
+      closeFallbackTimerRef.current = null;
+      if (drawerAnimationGenerationRef.current === animationGeneration && isClosingRef.current) {
+        finalizeDrawerClose(animationGeneration);
+      }
+    }, IOS_DRAWER_NAV_CLOSE_ANIMATION_MS + DRAWER_NAV_CLOSE_FALLBACK_BUFFER_MS);
     translateX.value = withTiming(
       closedTranslateXRef.current,
       {
@@ -803,7 +895,7 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
         runOnJS(finalizeDrawerClose)(animationGeneration);
       },
     );
-  }, [finalizeDrawerClose, isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, finalizeDrawerClose, isDrawerOpenShared, translateX]);
 
   // UI-thread swipe-left-to-close gesture (`Gesture.Pan()` + Reanimated `translateX` worklet)
   // for both iOS and Android: zero JS-thread bridge churn per frame while preserving vertical ScrollView scrolling.
@@ -861,16 +953,18 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     // an open drawer or wait for the close animation.
     animatedVisibleRef.current = false;
     invalidateSidebarOpenVisualWork();
+    clearCloseFallbackTimer();
     isClosingRef.current = false;
     isDrawerOpenShared.value = false;
     drawerAnimationGenerationRef.current += 1;
     pendingAfterCloseRef.current = null;
+    pendingInterruptedTabCommitRef.current = null;
     cancelAnimation(translateX);
     translateX.value = closedTranslateXRef.current;
     interactiveGenerationRef.current += 1;
     cancelOpenCommitRef.current?.();
     cancelOpenCommitRef.current = null;
-  }, [isDrawerOpenShared, translateX]);
+  }, [clearCloseFallbackTimer, isDrawerOpenShared, translateX]);
 
   const closeForNavigation = useCallback(() => {
     snapClosedForNavigation();
@@ -882,6 +976,8 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
     if (phase !== 'suspend') return;
     // A native close animation can be suspended without its completion
     // callback. Settle its values/flags and input barrier synchronously.
+    invalidatePendingSidebarTabNavigation();
+    pendingActiveRoutePathRef.current = null;
     snapClosedForNavigation();
     hideInteractiveNow();
     onClose();
@@ -935,17 +1031,21 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
   //    Manage Accounts, Interface): push directly onto the native Expo Router `<Stack.Screen>`
   //    (matching SettingsScreen), completely bypassing `SidebarDestinationHost` (and thereby
   //    bypassing `AboutDetailDestinationHost` as well) while smoothly gliding the drawer closed.
-  // 2. Primary tabs (Trade, Settings, etc.): switch the underlying tab directly (native iOS
-  //    `UITabBarController` on iOS 16.4–26+, or Android `FastTabs` synchronously on Frame 0),
-  //    dismissing any pushed detail route cleanly.
+  // 2. Primary tabs (Trade, Settings, etc.): keep the 150ms UI-thread drawer glide free of
+  //    React/Fabric/UIKit/WebView contention on both iOS and Android. On Android FastTabs,
+  //    flip cached native scene + tab chrome imperatively on Frame 0, then commit focus after
+  //    the slide completes; on iOS NativeTabs and pushed-detail dismisses, glide the drawer out
+  //    first and commit the tab switch / dismiss cleanly on completion.
   const navigateIosSidebarRoute = useCallback((route: string) => {
     navigationLockedRef.current = true;
+    invalidatePendingSidebarTabNavigation();
 
     const currentPath = normalizeSidebarPath(pathnameRef.current);
     const hostedPath = sidebarDestinationController.getSnapshot().activePath;
     const targetPath = normalizeSidebarPath(route);
-    // Light the tapped row now, so a fast reopen already shows the new screen.
-    setActiveRoutePath(targetPath);
+    // Record the tapped row synchronously without forcing a Frame-0 drawer
+    // re-render; applied offscreen on close completion or immediately on fast reopen.
+    pendingActiveRoutePathRef.current = targetPath;
     const destination = resolveSidebarHostDestination(route);
 
     if (destination) {
@@ -978,40 +1078,61 @@ export const SidebarDrawer = memo(function SidebarDrawer() {
       }
 
       if (isIosPushedStackPath(currentPath)) {
+        const navEpoch = getSidebarTabNavigationEpoch();
         hideSidebarDestination();
-        slideOutForIosNavigation();
-        unlockSidebarNavigation();
         // Show the target tab underneath first on Android, so popping the
         // pushed detail screen never flashes the wrong tab for a frame.
         if (Platform.OS === 'android' && hasFastTabVisualAppliers()) {
           showFastTabVisualForSidebar(route);
         }
-        router.dismissTo(route as any);
-        return;
-      }
-
-      if (isIosNativeTabsActive() || !hasFastTabVisualAppliers()) {
-        // Apple's built-in iOS 26 UITabBarController switches directly with zero FastTabView delay.
-        if (currentPath !== targetPath) {
-          runSidebarNavigation(route);
-        }
-        hideSidebarDestination();
-        slideOutForIosNavigation();
+        slideOutForIosNavigation(() => {
+          if (getSidebarTabNavigationEpoch() !== navEpoch) {
+            return;
+          }
+          router.dismissTo(route as any);
+        });
         unlockSidebarNavigation();
         return;
       }
 
-      // Android & iOS 16-18 FastTabs: reveal cached tab scene + tab bar pill underneath FIRST,
-      // then drop any hosted sidebar layer cleanly and glide the drawer out on the native driver.
-      const revision = showFastTabVisualForSidebar(route);
-      hideSidebarDestination();
-      slideOutForIosNavigation();
-      unlockSidebarNavigation();
-      if (revision !== null) {
-        scheduleFastTabNavigation(revision, () => runSidebarNavigation(route), TAB_BAR_NAVIGATION_SETTLE_DELAY_MS);
-      } else {
-        runSidebarNavigation(route);
+      if (isIosNativeTabsActive() || !hasFastTabVisualAppliers()) {
+        // Let the 150ms UI-thread drawer glide finish cleanly before triggering UIKit's
+        // UITabBarController switch + Trade focus/live-quote work so the close animation
+        // never drops frames on the iOS Main Thread.
+        const navEpoch = getSidebarTabNavigationEpoch();
+        hideSidebarDestination();
+        slideOutForIosNavigation(() => {
+          if (getSidebarTabNavigationEpoch() !== navEpoch) {
+            return;
+          }
+          if (normalizeSidebarPath(pathnameRef.current) !== targetPath) {
+            runSidebarNavigation(route);
+          }
+        });
+        unlockSidebarNavigation();
+        return;
       }
+
+      // Android & iOS 16-18 FastTabs: reveal cached tab scene + tab bar pill underneath FIRST
+      // via imperative `setNativeProps` (0ms, zero React render), glide the drawer out cleanly
+      // on the UI thread, and commit React Navigation focus work ONLY after the 150ms close
+      // finishes so Trade mount/focus, live quotes, and Chart WebView trim never stutter the glide.
+      const revision = showFastTabVisualForSidebar(route);
+      const navEpoch = getSidebarTabNavigationEpoch();
+      hideSidebarDestination();
+      slideOutForIosNavigation(() => {
+        if (getSidebarTabNavigationEpoch() !== navEpoch) {
+          return;
+        }
+        if (revision !== null) {
+          const currentSnapshot = fastTabVisualController.getSnapshot();
+          if (currentSnapshot.revision !== revision) {
+            return;
+          }
+        }
+        runSidebarNavigation(route);
+      });
+      unlockSidebarNavigation();
       return;
     }
 

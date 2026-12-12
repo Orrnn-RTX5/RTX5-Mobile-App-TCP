@@ -80,3 +80,33 @@ test('identity-absent ticks are accepted on an already broker-bound socket', () 
   const result = evaluateQuoteStreamTick({}, update, identity);
   assert.equal(result.accepted, true);
 });
+
+// Test 4: Recovering from a non-executable (`tradable: false` / `source_mismatch` / `stale`) cursor
+// back to an executable live tick at the exact same `(timestampMs, sequence, bid, ask)` is accepted
+// rather than dropped as `'duplicate'`, while duplicates between executable ticks remain rejected.
+test('status recovery from non-executable to executable at the same timestamp/sequence is accepted', () => {
+  const blocked = evaluateQuoteStreamTick(
+    {},
+    { ...update, tradable: false, marketState: 'source_mismatch' },
+    identity,
+  );
+  assert.equal(blocked.accepted, true);
+  if (!blocked.accepted) return;
+  assert.equal(blocked.cursor.executable, false);
+
+  const recovered = evaluateQuoteStreamTick(
+    {},
+    { ...update, tradable: true, stale: false, degraded: false },
+    identity,
+    blocked.cursor,
+  );
+  assert.equal(recovered.accepted, true);
+  if (!recovered.accepted) return;
+  assert.equal(recovered.cursor.executable, true);
+
+  // Subsequent identical executable tick is still rejected as duplicate.
+  assert.deepEqual(
+    evaluateQuoteStreamTick({}, { ...update, tradable: true, stale: false, degraded: false }, identity, recovered.cursor),
+    { accepted: false, reason: 'duplicate' },
+  );
+});

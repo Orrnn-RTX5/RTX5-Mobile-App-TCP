@@ -159,6 +159,10 @@ export type QuoteTickEvent = {
   // How the price arrived: by live socket, or by a normal web request.
   transport?: 'websocket' | 'rest_snapshot';
 
+  // True when this item came from a subscribe-handshake `{"type":"snapshot"}`
+  // frame rather than a live incremental tick update.
+  fromFeedSnapshot?: boolean;
+
   // Is the price old? May it be used to trade?
   stale?: boolean;
   tradable?: boolean;
@@ -261,6 +265,9 @@ export type NormalizedQuoteFeedUpdate = {
   // Is the price incomplete, and why.
   degraded?: boolean;
   degradationReason?: 'missing_ask';
+
+  // True when this normalized item originated from a subscribe-handshake `{"type":"snapshot"}` frame.
+  fromFeedSnapshot?: boolean;
 
   // The price time, kept in the unit the server used. Null when unknown.
   timestamp: number | null;

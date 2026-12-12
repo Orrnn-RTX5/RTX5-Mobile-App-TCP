@@ -49,8 +49,8 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { openModifyPositionModal } from '../modify-position/modifyPositionModalController';
 import { pendingOrderToModifyTarget } from '../modify-position/utils/modifyPositionRuntimeDeps';
 
-// iOS-only SF Pro typography refinement for pending order rows (Android keeps its exact styles).
-const PENDING_IOS_TYPOGRAPHY = Platform.OS === 'ios';
+// Unified mobile typography refinement (iOS & Android) for pending order rows on the Trade screen.
+const PENDING_IOS_TYPOGRAPHY = Platform.OS === 'ios' || Platform.OS === 'android';
 
 // Formats a symbol string into clean uppercase display format (e.g. "EUR/USD" -> "EURUSD").
 function formatPendingSymbol(symbol: string): string {

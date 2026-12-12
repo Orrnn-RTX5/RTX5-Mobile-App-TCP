@@ -207,3 +207,106 @@ test('executable quote clock clamp, ChartTradeButtons normalization, and websock
     /degradationReason:\s*tick\.degradationReason,\s*marketState:\s*tick\.marketState,\s*ageMs:\s*tick\.ageMs,\s*ageSec:\s*tick\.ageSec,/,
   );
 });
+
+test('non-executable feed snapshot (source_mismatch) never downgrades a fresh live executable quote, while live non-tradable ticks still fail closed', (t) => {
+  const startNow = 1_800_000_000_000;
+  const { runtime } = loadUseLiveQuotesHarness(t, startNow);
+
+  // 1. Cold start: subscribe handshake snapshot with `source_mismatch` populates display prices as non-tradable.
+  runtime.ingestLiveQuoteTick({
+    symbol: 'XAUUSD',
+    rawSymbol: 'XAUUSD',
+    bid: 3731.36,
+    ask: 3731.43,
+    timestamp: Date.now(),
+    receivedAt: Date.now(),
+    feedTickAt: Date.now(),
+    transport: 'websocket',
+    fromFeedSnapshot: true,
+    stale: false,
+    tradable: false,
+    marketState: 'source_mismatch',
+  });
+  const coldSnap = runtime.getCurrentLiveQuoteSnapshot('XAUUSD');
+  assert.equal(coldSnap.bid, 3731.36);
+  assert.equal(coldSnap.tradable, false);
+  assert.equal(resolveQuoteActionAvailability(coldSnap, Date.now()).allowed, false);
+
+  // 2. Real live incremental tick arrives 200ms later: Buy/Sell becomes enabled.
+  t.mock.timers.tick(200);
+  runtime.ingestLiveQuoteTick({
+    symbol: 'XAUUSD',
+    rawSymbol: 'XAUUSD',
+    bid: 3731.50,
+    ask: 3731.57,
+    timestamp: Date.now(),
+    receivedAt: Date.now(),
+    feedTickAt: Date.now(),
+    transport: 'websocket',
+    stale: false,
+    tradable: true,
+    degraded: false,
+  });
+  const liveSnap = runtime.getCurrentLiveQuoteSnapshot('XAUUSD');
+  assert.equal(liveSnap.tradable, true);
+  assert.equal(liveSnap.marketState, undefined);
+  assert.equal(resolveQuoteActionAvailability(liveSnap, Date.now()).allowed, true);
+
+  // 3. User switches Quotes -> Chart, triggering a re-subscribe handshake snapshot carrying
+  //    `tradable: false, market_state: "source_mismatch"`: MUST NOT downgrade the fresh live quote!
+  t.mock.timers.tick(100);
+  runtime.ingestLiveQuoteTick({
+    symbol: 'XAUUSD',
+    rawSymbol: 'XAUUSD',
+    bid: 3731.48,
+    ask: 3731.55,
+    timestamp: Date.now(),
+    receivedAt: Date.now(),
+    feedTickAt: Date.now(),
+    transport: 'websocket',
+    fromFeedSnapshot: true,
+    stale: false,
+    tradable: false,
+    marketState: 'source_mismatch',
+  });
+  const preserved = runtime.getCurrentLiveQuoteSnapshot('XAUUSD');
+  assert.equal(preserved.bid, 3731.50);
+  assert.equal(preserved.tradable, true);
+  assert.equal(resolveQuoteActionAvailability(preserved, Date.now()).allowed, true);
+
+  // 4. A real incremental live tick (`fromFeedSnapshot` omitted/false) marking the market closed / non-tradable
+  //    MUST still immediately disable trading (fail-closed preserved).
+  t.mock.timers.tick(100);
+  runtime.ingestLiveQuoteTick({
+    symbol: 'XAUUSD',
+    rawSymbol: 'XAUUSD',
+    bid: 3731.48,
+    ask: 3731.55,
+    timestamp: Date.now(),
+    receivedAt: Date.now(),
+    feedTickAt: Date.now(),
+    transport: 'websocket',
+    stale: false,
+    tradable: false,
+    marketState: 'closed',
+  });
+  const closed = runtime.getCurrentLiveQuoteSnapshot('XAUUSD');
+  assert.equal(closed.tradable, false);
+  assert.equal(resolveQuoteActionAvailability(closed, Date.now()).allowed, false);
+});
+
+test('QuotesScreen blur releases sheet pause and useLiveQuotes protects Chart Buy/Sell from burst starvation and reset listener loss', () => {
+  const quotesScreenSource = readSource('src/features/quotes/QuotesScreen.tsx');
+  const liveQuotesSource = readSource('src/features/quotes/useLiveQuotes.ts');
+
+  // Leaving Quotes must release any sheet notification/reconnect pause so Chart Buy/Sell never freezes.
+  assert.match(
+    quotesScreenSource,
+    /if \(isScreenFocused\) \{\s*releaseQuoteSheetFeedPause\(\);\s*\} else \{\s*hideQuotesSymbolActionSheet\(\);\s*cancelPendingQuoteSheetDestinationPreparation\(\);\s*releaseQuoteSheetFeedPause\(\);\s*\}/,
+  );
+
+  // Throttled snapshot hook must cap market-order burst deferral and re-register after runtime reset.
+  assert.match(liveQuotesSource, /const shouldCommitImmediatelyDespiteBurst = \(nowMs: number\): boolean =>/);
+  assert.match(liveQuotesSource, /const runtimeResetListeners = new Set<\(\) => void>\(\)/);
+  assert.match(liveQuotesSource, /const runtimeGeneration = useQuoteRuntimeGeneration\(\)/);
+});

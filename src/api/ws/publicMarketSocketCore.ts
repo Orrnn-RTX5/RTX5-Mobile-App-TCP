@@ -155,6 +155,11 @@ import { getPublicBrokerContext, isPublicBrokerContextCurrent, subscribePublicBr
 
 // A clock that only moves forward. Used to measure price delay.
 import { quoteLatencyMonotonicNow } from '../../market/quoteLatencyMetrics';
+import {
+  isQuoteStatusExecutable,
+  MARKET_QUOTE_FUTURE_SKEW_MS,
+  MARKET_QUOTE_STALE_AFTER_MS,
+} from '../../market/quotePolicy';
 
 // Small helpers for the public socket messages (see publicMarketProtocol.ts).
 import { candleChannel, acknowledgedChannels, quoteAcknowledgment } from './publicMarketProtocol';
@@ -304,6 +309,11 @@ export class PublicMarketSocketService {
   // briefly for native bridge listener rebind on foreground resume.
   private needsLoopbackReadyCheckOnWake = false;
 
+  // Symbols whose latest stored quote originated from a cold-start non-executable
+  // `{"type":"snapshot"}` frame (e.g. `source_mismatch` / `tradable: false`), so
+  // its `feedTickAt` never blocks the immediately-following real live tick.
+  private nonExecutableSnapshotSymbols = new Set<string>();
+
   // Functions that stop our outside listeners. All are called on dispose.
   private disposers: (() => void)[] = [];
 
@@ -336,7 +346,7 @@ export class PublicMarketSocketService {
     // Listen to broker changes. Stop all old work, forget old retries and the
     // "first price arrived" flag, remove every old price from the store
     // (they belong to the old broker), then connect for the new broker.
-    this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.retries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
+    this.disposers.push(subscribePublicBrokerContext(() => { this.stop(); this.nonExecutableSnapshotSymbols.clear(); this.retries = 0; this.hasReceivedQuote = false; resetQuoteMarketData(); void this.connect(); }));
 
     // Listen to login or broker choice changes. Then check the demand again:
     // a user who logged in is no longer a guest, so the work must stop.
@@ -792,7 +802,10 @@ export class PublicMarketSocketService {
 
           // Otherwise it is price data: find every price row in it and publish
           // each one as a live socket price.
-        } else for (const row of getOrrnnDemoPublicQuotePayloads(payload)) this.publish(row, 'websocket');
+        } else {
+          const isSnapshotFrame = payload?.type === 'snapshot';
+          for (const row of getOrrnnDemoPublicQuotePayloads(payload)) this.publish(row, 'websocket', isSnapshotFrame);
+        }
 
         // ---- Candle socket messages ----
       } else {
@@ -871,7 +884,7 @@ export class PublicMarketSocketService {
 
   // Checks, cleans, saves and sends one price row. The transport says where
   // the row came from: the live socket or the catalog snapshot.
-  private publish(payload: unknown, transport: 'websocket' | 'rest_snapshot') {
+  private publish(payload: unknown, transport: 'websocket' | 'rest_snapshot', fromFeedSnapshot = false) {
     // Not an object: there is nothing to read.
     if (!payload || typeof payload !== 'object') return;
 
@@ -940,16 +953,56 @@ export class PublicMarketSocketService {
     // first, so fields of the row itself win. If the row has no time, the
     // current time is used. If cleaning failed (for example no bid or ask,
     // or ask below bid), drop the row.
-    const result = normalizeQuoteTickPayload({ ...this.instrumentMetadata.get(raw), ...row }, Date.now()); if (!result.ok) return;
+    const now = Date.now();
+    const result = normalizeQuoteTickPayload({ ...this.instrumentMetadata.get(raw), ...row }, now); if (!result.ok) return;
+
+    const isIncomingExecutable = isQuoteStatusExecutable(result.update);
+    const isRetainedExecutable = Boolean(
+      retained &&
+      retained.transport === 'websocket' &&
+      isQuoteStatusExecutable(retained),
+    );
+    const retainedFreshnessAnchor = retained?.lastReceivedAt ?? retained?.lastTickAt;
+    const isRetainedFreshLiveExecutable = Boolean(
+      isRetainedExecutable &&
+      typeof retainedFreshnessAnchor === 'number' &&
+      now - retainedFreshnessAnchor >= -MARKET_QUOTE_FUTURE_SKEW_MS &&
+      now - retainedFreshnessAnchor <= MARKET_QUOTE_STALE_AFTER_MS,
+    );
+
+    // Never let a subscribe-handshake `{"type":"snapshot"}` with non-executable flags
+    // (e.g. `tradable: false, market_state: "source_mismatch"`) downgrade a fresh live quote.
+    if (fromFeedSnapshot && !isIncomingExecutable && isRetainedFreshLiveExecutable) {
+      return;
+    }
 
     // The price time, in milliseconds (or null if unknown).
     const normalizedTickMs = normalizeQuoteTickTimestampToMs(result.update.timestamp);
+    const normalizedSymbolKey = normalizeSymbol(raw);
 
     // When the time came from the feed itself and it is OLDER than the feed
     // time of the price we already show, this price arrived late. Drop it, so
-    // an old price never replaces a newer one.
-    if (result.update.timestampSource === 'feed' && retained?.feedTickAt !== undefined &&
-      normalizedTickMs !== null && normalizedTickMs < retained.feedTickAt) return;
+    // an old price never replaces a newer one. However, if the retained entry
+    // only came from a cold-start non-executable handshake `snapshot` frame
+    // (`source_mismatch` / `tradable: false`), never let its snapshot clock
+    // block the immediately-following real live executable tick.
+    const supersedesNonExecutableSnapshot =
+      !fromFeedSnapshot &&
+      isIncomingExecutable &&
+      this.nonExecutableSnapshotSymbols.has(normalizedSymbolKey);
+    if (
+      !supersedesNonExecutableSnapshot &&
+      result.update.timestampSource === 'feed' &&
+      retained?.feedTickAt !== undefined &&
+      normalizedTickMs !== null &&
+      normalizedTickMs < retained.feedTickAt
+    ) return;
+
+    if (fromFeedSnapshot && !isIncomingExecutable) {
+      this.nonExecutableSnapshotSymbols.add(normalizedSymbolKey);
+    } else if (!fromFeedSnapshot) {
+      this.nonExecutableSnapshotSymbols.delete(normalizedSymbolKey);
+    }
 
     // We have received at least one good price.
     this.hasReceivedQuote = true;
@@ -980,7 +1033,9 @@ export class PublicMarketSocketService {
       receivedAt: Date.now(), receiptMonotonicAt: quoteLatencyMonotonicNow(), timestamp: normalizedTickMs ?? Date.now(),
 
       // The feed time only when it really came from the feed, and the source.
-      feedTickAt: update.timestampSource === 'feed' ? normalizedTickMs ?? undefined : undefined, transport
+      feedTickAt: update.timestampSource === 'feed' ? normalizedTickMs ?? undefined : undefined,
+      transport,
+      ...(fromFeedSnapshot ? { fromFeedSnapshot: true } : {}),
     };
 
     // Save the price in the trading store, so every screen can show it. On iOS,
@@ -1033,8 +1088,10 @@ export class PublicMarketSocketService {
         const nextQuotes = { ...state.quotes };
         let count = 0;
         batch.forEach((data, sym) => {
-          const existing = nextQuotes[sym];
-          nextQuotes[sym] = existing ? { ...existing, ...data, symbol: sym } : { symbol: sym, ...data };
+          const key = normalizeSymbol(sym);
+          if (!key) return;
+          const existing = nextQuotes[key];
+          nextQuotes[key] = existing ? { ...existing, ...data, symbol: key } : { symbol: key, ...data };
           count += 1;
         });
         if (count === 0) return state;

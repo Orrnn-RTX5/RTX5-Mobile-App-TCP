@@ -7,6 +7,7 @@
 //   (automatically pauses when the app moves to the background to save battery).
 // - ImpactBadge: Renders a color-coded High / Medium / Low / Holiday pill or
 //   compact dot.
+// - ImpactSignalBars: A compact three-bar volatility meter (and a holiday dot).
 // - CountryBadge: Renders a tiny two-letter country tag (e.g., US, EU, JP).
 // =============================================================================
 
@@ -77,16 +78,76 @@ export function ImpactBadge({ impact, compact }: { impact: ImpactLevel; compact?
   );
 }
 
+// Bar heights for the three-step volatility signal meter, shortest to tallest.
+const SIGNAL_BAR_HEIGHTS = [5, 8, 11] as const;
+
+// How many of the three signal bars light up for each impact level.
+const SIGNAL_ACTIVE_COUNT: Record<Exclude<ImpactLevel, 'holiday'>, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+// Accent color for each impact level's lit signal bars.
+const SIGNAL_COLORS: Record<Exclude<ImpactLevel, 'holiday'>, string> = {
+  high: '#EF4444',
+  medium: '#F59E0B',
+  low: '#10B981',
+};
+
+// Institutional three-bar volatility meter; holidays show a single violet dot.
+export function ImpactSignalBars({ impact, isDark }: { impact: ImpactLevel; isDark: boolean }) {
+  if (impact === 'holiday') {
+    return (
+      <View
+        accessibilityLabel="Holiday"
+        style={{
+          width: 14, height: 14, borderRadius: 7,
+          backgroundColor: '#8B5CF620',
+          alignItems: 'center', justifyContent: 'center',
+        }}
+      >
+        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#8B5CF6' }} />
+      </View>
+    );
+  }
+
+  const activeCount = SIGNAL_ACTIVE_COUNT[impact];
+  const activeColor = SIGNAL_COLORS[impact];
+  const inactiveColor = isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.12)';
+
+  return (
+    <View
+      accessibilityLabel={`${impact} impact`}
+      style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 11 }}
+    >
+      {SIGNAL_BAR_HEIGHTS.map((height, index) => (
+        <View
+          key={height}
+          style={{
+            width: 3,
+            height,
+            borderRadius: 1.5,
+            backgroundColor: index < activeCount ? activeColor : inactiveColor,
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
 // Compact two-letter country tag (e.g. "US", "EU", "JP") styled with the country's accent colors.
 export function CountryBadge({ country }: { country: string }) {
-  const cfg = COUNTRY_COLORS[country] || DEFAULT_COUNTRY_COLOR;
+  const known = COUNTRY_COLORS[country];
+  const fallbackAbbr = (country || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 2) || '--';
+  const cfg = known || { ...DEFAULT_COUNTRY_COLOR, abbr: fallbackAbbr };
 
   return (
     <View style={{
-      width: 22, height: 16, borderRadius: 3, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: cfg.bg, borderWidth: 1, borderColor: cfg.text + '30',
+      width: 26, height: 18, borderRadius: 5, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: cfg.bg, borderWidth: 0.5, borderColor: cfg.text + '45',
     }}>
-      <Text style={{ color: cfg.text, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.2 }}>{cfg.abbr}</Text>
+      <Text style={{ color: cfg.text, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.3 }}>{cfg.abbr}</Text>
     </View>
   );
 }

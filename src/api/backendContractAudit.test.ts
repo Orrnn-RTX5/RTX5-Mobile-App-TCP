@@ -436,16 +436,34 @@ test('confirmBrokerSignInAvailability accepts unauthenticated /broker/config omi
 test('economicCalendar supports forceRefresh bypass and stable deterministic event IDs', async () => {
   const originalFetch = globalThis.fetch;
   clearEconomicCalendarCache();
+  activateBrokerSession(
+    beginActiveBrokerSessionTransition(),
+    {
+      brokerId: 'broker-a',
+      accountLogin: '200019',
+      apiBase: 'https://services.broker-a.com/api/v2',
+      feedWsBase: 'wss://services.broker-a.com/ws/feed',
+      tradeWsBase: 'wss://services.broker-a.com/ws/v2',
+      feedStatusUrl: 'https://services.broker-a.com/ws/feed/status',
+      servicesDomain: 'services.broker-a.com',
+      configVersion: '1',
+    },
+    {
+      accessToken: 'jwt-contract-test-token',
+      refreshToken: 'refresh-contract-test',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    },
+  );
   let calls = 0;
   globalThis.fetch = (async () => {
     calls += 1;
     const items = calls === 1
-      ? [{ title: 'CPI YoY', country: 'USD', date: '2026-12-02T13:30:00Z', impact: 'High', forecast: '2.5%', previous: '2.4%' }]
+      ? [{ id: 11, title: 'CPI YoY', country: 'United States', currency: 'USD', impact: 'high', forecast: '2.5%', previous: '2.4%', actual: '', event_time: Date.parse('2026-12-02T13:30:00Z'), all_day: false }]
       : [
-          { title: 'Jobless Claims', country: 'USD', date: '2026-12-02T13:30:00Z', impact: 'Medium', forecast: '210K', previous: '215K' },
-          { title: 'CPI YoY', country: 'USD', date: '2026-12-02T13:30:00Z', impact: 'High', forecast: '2.5%', previous: '2.4%', actual: '2.6%' },
+          { id: 12, title: 'Jobless Claims', country: 'United States', currency: 'USD', impact: 'medium', forecast: '210K', previous: '215K', actual: '', event_time: Date.parse('2026-12-02T13:30:00Z'), all_day: false },
+          { id: 11, title: 'CPI YoY', country: 'United States', currency: 'USD', impact: 'high', forecast: '2.5%', previous: '2.4%', actual: '2.6%', event_time: Date.parse('2026-12-02T13:30:00Z'), all_day: false },
         ];
-    return Response.json(items);
+    return Response.json({ count: items.length, from: Date.parse('2026-11-30T00:00:00Z'), to: Date.parse('2026-12-06T23:59:59.999Z'), items });
   }) as typeof fetch;
 
   try {
@@ -463,6 +481,9 @@ test('economicCalendar supports forceRefresh bypass and stable deterministic eve
   } finally {
     clearEconomicCalendarCache();
     globalThis.fetch = originalFetch;
+    clearActiveBrokerSession();
+    __resetActiveBrokerSessionForTests();
+    clearEconomicCalendarCache();
   }
 });
 

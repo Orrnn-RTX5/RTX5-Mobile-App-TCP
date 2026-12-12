@@ -5,6 +5,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
+import { subscribeActiveBrokerSession } from '../../state/activeBrokerSession';
+import { subscribePublicBrokerContext } from '../../state/publicBrokerContext';
+import { subscribeTcpBrokerSwitch } from '../../state/tcpBrokerSwitchEvents';
 import { useUserPreferences } from '../../state/userPreferences';
 import { registerMemoryPressureListener } from '../../utils/memoryPressure';
 import {
@@ -38,6 +41,7 @@ import {
   NEWS_DEFAULT_LIMIT,
   NEWS_REFRESH_INTERVAL_MS,
   NewsServiceError,
+  resolveActiveNewsEndpointContext,
 } from './newsService';
 import { formatNewsText } from './newsTextFormatter';
 import {
@@ -121,13 +125,45 @@ export interface UseNewsFeedResult {
 
 let cachedDefaultNewsItems: NewsItem[] = [];
 let cachedDefaultNewsFetchedAt = 0;
+let cachedDefaultNewsScopeKey: string | null = null;
+
+export function clearCachedNewsFeed(): void {
+  cachedDefaultNewsItems = [];
+  cachedDefaultNewsFetchedAt = 0;
+  cachedDefaultNewsScopeKey = null;
+}
 
 registerMemoryPressureListener((reason) => {
   if (reason === 'background' || reason === 'memoryWarning' || reason === 'manual') {
-    cachedDefaultNewsItems = [];
-    cachedDefaultNewsFetchedAt = 0;
+    clearCachedNewsFeed();
   }
 });
+
+try {
+  subscribeActiveBrokerSession((event) => {
+    if (event.type === 'transition' || event.type === 'activated') {
+      clearCachedNewsFeed();
+    }
+  });
+} catch {
+  // Best-effort cache invalidation; scope-key checks still protect reads.
+}
+
+try {
+  subscribePublicBrokerContext(() => {
+    clearCachedNewsFeed();
+  });
+} catch {
+  // Best-effort cache invalidation; scope-key checks still protect reads.
+}
+
+try {
+  subscribeTcpBrokerSwitch(() => {
+    clearCachedNewsFeed();
+  });
+} catch {
+  // Best-effort cache invalidation; scope-key checks still protect reads.
+}
 
 export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   const { active, enabledOverride, selectedSymbolOverride, fetcher = fetchNews } = options;
@@ -139,7 +175,13 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
   const selectedSymbol =
     selectedSymbolOverride !== undefined ? selectedSymbolOverride : storeChartSymbol || null;
 
-  const hasDefaultCache = fetcher === fetchNews && enabled && cachedDefaultNewsItems.length > 0;
+  const activeScopeKey = fetcher === fetchNews ? (resolveActiveNewsEndpointContext()?.scopeKey ?? null) : null;
+  const hasDefaultCache =
+    fetcher === fetchNews &&
+    enabled &&
+    cachedDefaultNewsItems.length > 0 &&
+    Boolean(activeScopeKey) &&
+    cachedDefaultNewsScopeKey === activeScopeKey;
 
   const [items, setItems] = useState<NewsItem[]>(() => (hasDefaultCache ? cachedDefaultNewsItems : []));
   const [loading, setLoading] = useState(false);
@@ -192,6 +234,9 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
       }
 
       try {
+        const requestScopeKey = fetcher === fetchNews
+          ? (resolveActiveNewsEndpointContext()?.scopeKey ?? null)
+          : null;
         const next = await fetcher({
           limit: NEWS_DEFAULT_LIMIT,
           signal: controller.signal,
@@ -201,8 +246,12 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
         lastSuccessRef.current = Date.now();
         const sorted = sortNewsNewestFirst(next);
         if (fetcher === fetchNews) {
-          cachedDefaultNewsItems = sorted;
-          cachedDefaultNewsFetchedAt = lastSuccessRef.current;
+          const currentScopeKey = resolveActiveNewsEndpointContext()?.scopeKey ?? null;
+          if (requestScopeKey && currentScopeKey === requestScopeKey) {
+            cachedDefaultNewsItems = sorted;
+            cachedDefaultNewsFetchedAt = lastSuccessRef.current;
+            cachedDefaultNewsScopeKey = requestScopeKey;
+          }
         }
         setItems(sorted);
         setErrorKind(null);
@@ -302,6 +351,42 @@ export function useNewsFeed(options: UseNewsFeedOptions): UseNewsFeedResult {
       setRefreshing(false);
     };
   }, [active, enabled, load]);
+
+  // Reload live news automatically when the active broker session or guest
+  // broker context switches while this screen stays mounted.
+  useEffect(() => {
+    if (fetcher !== fetchNews) return undefined;
+    const handleBrokerChange = (allowReload: boolean) => {
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      lastSuccessRef.current = 0;
+      setSelectedId(null);
+      setItems([]);
+      setErrorKind(null);
+      setLoaded(false);
+      if (allowReload && active && enabled) {
+        void load(false);
+      }
+    };
+    const unsubscribeSession = subscribeActiveBrokerSession((event) => {
+      if (event.type === 'activated') {
+        handleBrokerChange(true);
+      } else if (event.type === 'transition') {
+        handleBrokerChange(resolveActiveNewsEndpointContext() !== null);
+      }
+    });
+    const unsubscribePublic = subscribePublicBrokerContext(() => {
+      handleBrokerChange(resolveActiveNewsEndpointContext() !== null);
+    });
+    const unsubscribeTcpBridge = subscribeTcpBrokerSwitch(() => {
+      handleBrokerChange(resolveActiveNewsEndpointContext() !== null);
+    });
+    return () => {
+      unsubscribeSession();
+      unsubscribePublic();
+      unsubscribeTcpBridge();
+    };
+  }, [active, enabled, fetcher, load]);
 
   const symbolCurrencies = useMemo(
     () => deriveSymbolCurrencies(selectedSymbol),

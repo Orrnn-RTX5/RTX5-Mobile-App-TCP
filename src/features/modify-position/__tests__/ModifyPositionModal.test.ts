@@ -2160,3 +2160,136 @@ test('14: SL/TP inputs select on focus, commit on Done, and steppers carry hit s
   );
 });
 
+// ---------------------------------------------------------------------------
+// 15. Responsive phone layout: pinned action dock and safe-area clearance
+// ---------------------------------------------------------------------------
+
+// Loads the pure layout helper by evaluating its source slice. Importing the
+// modal module directly would pull in React Native, which plain Node cannot load.
+function loadPhoneLayoutHelper(): (
+  windowHeight: number,
+  topInset: number,
+  bottomInset: number,
+) => {
+  usableHeight: number;
+  isCompactPhone: boolean;
+  isVeryShortPhone: boolean;
+  chartHeight: number;
+  footerBottomPadding: number;
+} {
+  const start = modalSource.indexOf('export function computeModifyPositionPhoneLayout');
+  assert.ok(start >= 0, 'computeModifyPositionPhoneLayout must be exported from the modal');
+  const end = modalSource.indexOf('\n}\n', start);
+  assert.ok(end > start, 'computeModifyPositionPhoneLayout body must be locatable');
+  const slice = modalSource
+    .slice(start, end + 3)
+    .replace('export function', 'function')
+    .replace(/: number/g, '');
+  const factory = new Function(`${slice}\nreturn computeModifyPositionPhoneLayout;`) as () => ReturnType<
+    typeof loadPhoneLayoutHelper
+  >;
+  return factory();
+}
+
+test('15: computeModifyPositionPhoneLayout keeps chart and footer safe on every phone size', () => {
+  const compute = loadPhoneLayoutHelper();
+
+  const devices = [
+    { name: 'compact Android 640dp with 48dp nav bar', height: 640, top: 24, bottom: 48 },
+    { name: 'iPhone SE 667pt', height: 667, top: 20, bottom: 0 },
+    { name: 'standard Android 780dp with gesture bar', height: 780, top: 24, bottom: 24 },
+    { name: 'iPhone 15 852pt with home indicator', height: 852, top: 47, bottom: 34 },
+    { name: 'large Pro Max 932pt with home indicator', height: 932, top: 47, bottom: 34 },
+  ] as const;
+
+  for (const device of devices) {
+    const layout = compute(device.height, device.top, device.bottom);
+    assert.ok(layout.chartHeight <= 248, `${device.name}: chartHeight ${layout.chartHeight} must be <= 248`);
+    assert.ok(layout.chartHeight >= 124, `${device.name}: chartHeight ${layout.chartHeight} must be >= 124`);
+    assert.ok(
+      layout.footerBottomPadding >= device.bottom,
+      `${device.name}: footerBottomPadding ${layout.footerBottomPadding} must clear bottom inset ${device.bottom}`,
+    );
+    assert.ok(Number.isInteger(layout.chartHeight), `${device.name}: chartHeight is a whole number`);
+  }
+
+  // Short phones use the compact tier and the smallest chart.
+  const smallAndroid = compute(640, 24, 48);
+  assert.equal(smallAndroid.usableHeight, 568);
+  assert.equal(smallAndroid.isCompactPhone, true);
+  assert.equal(smallAndroid.isVeryShortPhone, true);
+  assert.equal(smallAndroid.chartHeight, 124);
+  assert.equal(smallAndroid.footerBottomPadding, 48);
+
+  const iphoneSe = compute(667, 20, 0);
+  assert.equal(iphoneSe.usableHeight, 647);
+  assert.equal(iphoneSe.isCompactPhone, true);
+  assert.equal(iphoneSe.isVeryShortPhone, true);
+  assert.equal(iphoneSe.chartHeight, 171);
+  assert.equal(iphoneSe.footerBottomPadding, 10);
+
+  const standardAndroid = compute(780, 24, 24);
+  assert.equal(standardAndroid.usableHeight, 732);
+  assert.equal(standardAndroid.isCompactPhone, true);
+  assert.equal(standardAndroid.isVeryShortPhone, false);
+  assert.equal(standardAndroid.chartHeight, 220);
+  assert.equal(standardAndroid.footerBottomPadding, 24);
+
+  // Large phones leave the compact tier and cap the chart at the old maximum.
+  const iphone15 = compute(852, 47, 34);
+  assert.equal(iphone15.usableHeight, 771);
+  assert.equal(iphone15.isCompactPhone, false);
+  assert.equal(iphone15.chartHeight, 248);
+  assert.equal(iphone15.footerBottomPadding, 34);
+
+  const proMax = compute(932, 47, 34);
+  assert.equal(proMax.usableHeight, 851);
+  assert.equal(proMax.isCompactPhone, false);
+  assert.equal(proMax.chartHeight, 248);
+  assert.ok(proMax.footerBottomPadding >= 34);
+});
+
+test('15: phone layout pins the action dock outside the scroll view with root safe-area insets', () => {
+  // The dock is rendered in the sticky footer after the phone ScrollView closes.
+  const phoneBodyStart = modalSource.indexOf('styles.phoneBody');
+  assert.ok(phoneBodyStart >= 0, 'phone body wrapper must exist');
+  const phoneSection = modalSource.slice(phoneBodyStart);
+  const scrollClose = phoneSection.indexOf('</ScrollView>');
+  const dockStart = phoneSection.indexOf('styles.phoneFooterDock');
+  const dockNodeRender = phoneSection.indexOf('{actionDockNode}');
+  assert.ok(scrollClose >= 0 && dockStart > scrollClose, 'footer dock must sit outside (after) the ScrollView');
+  assert.ok(dockNodeRender > dockStart, 'actionDockNode must render inside the footer dock');
+  assert.ok(modalSource.includes('<ModifyPositionActionDock'), 'modal builds the shared action dock');
+  assert.ok(modalSource.includes('const actionDockNode'), 'modal defines the pinned action dock node');
+
+  // The form hides its inline dock on phones and tightens spacing when compact.
+  assert.ok(modalSource.includes('hideActionDock={!isTabletLayout}'), 'phone form hides the inline dock');
+  assert.ok(modalSource.includes('compact={phoneLayout.isCompactPhone}'), 'compact tier reaches form and dock');
+  assert.ok(formSource.includes('export const ModifyPositionActionDock'), 'form exports the reusable dock');
+  assert.ok(formSource.includes('hideActionDock?: boolean;'), 'form accepts hideActionDock');
+  assert.ok(formSource.includes('compact?: boolean;'), 'form and dock accept compact');
+
+  // Root insets are read outside the Modal and passed into the keyed content.
+  const outerStart = modalSource.indexOf('export function ModifyPositionModal');
+  assert.ok(outerStart >= 0, 'outer modal component must be locatable');
+  const outerSection = modalSource.slice(outerStart);
+  const rootInsetsAt = outerSection.indexOf('const rootInsets = useSafeAreaInsets();');
+  const modalTagAt = outerSection.indexOf('<Modal');
+  assert.ok(rootInsetsAt >= 0, 'root insets are read in the outer component');
+  assert.ok(modalTagAt > rootInsetsAt, 'root insets are read outside the Modal');
+  assert.ok(outerSection.includes('rootBottomInset={rootInsets.bottom}'), 'root bottom inset reaches the content');
+  assert.ok(outerSection.includes("edges={['top', 'left', 'right']}"), 'SafeAreaView skips double bottom padding');
+
+  // Inside the Modal the effective inset never drops below the root value.
+  assert.ok(modalSource.includes('const modalInsets = useSafeAreaInsets();'), 'content reads Modal insets');
+  assert.ok(
+    modalSource.includes('const effectiveBottomInset = Math.max(modalInsets.bottom, rootBottomInset);'),
+    'Android Modal inset of 0 still clears the nav bar via the root inset',
+  );
+  assert.ok(
+    modalSource.includes('const effectiveTopInset = Math.max(modalInsets.top, rootTopInset);'),
+    'effective top inset takes the larger of Modal and root',
+  );
+});
+
+

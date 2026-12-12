@@ -55,6 +55,7 @@ import { withPinnedBrokerEndpoints } from '../config/pinnedBrokerEndpoints';
 
 // Import latency-instrumented fetch wrapper for timeout and telemetry tracking
 import { timedFetch } from '../utils/apiLatency';
+import { emitTcpBrokerSwitched } from '../state/tcpBrokerSwitchEvents';
 import {
   invalidatePrewarmedTcpBridgeStatus,
   readPrewarmedTcpBridgeStatus,
@@ -2158,6 +2159,7 @@ export async function switchTcpBroker(
         timeoutMs: 4000,
       });
       if (response.ok) {
+        emitTcpBrokerSwitched(brokerId);
         return;
       }
     } catch {

@@ -576,3 +576,72 @@ test('guest mode stores backend volume in trading state and backfills catalog sn
   assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.volume, 5120);
   assert.equal(ticks.at(-1)?.volume, 5120);
 });
+
+// RULE: a subscribe-handshake `{"type":"snapshot"}` carrying `tradable: false, market_state: "source_mismatch"`
+// must neither block the immediately-following live `tradable: true` tick via `feedTickAt` nor downgrade
+// an already-fresh live `tradable: true` quote on re-subscribe.
+test('guest mode non-executable source_mismatch snapshot does not poison feedTickAt or downgrade live quotes', async t => {
+  const { sockets, service } = quoteHarness(t, []);
+
+  const ticks: any[] = [];
+  service.subscribeToSymbol('EURUSD.pro', tick => ticks.push(tick));
+  await settle();
+  sockets[0].open();
+
+  // 1. Cold-start handshake snapshot carries `source_mismatch` + `tradable: false` with a newer clock.
+  sockets[0].message({
+    type: 'snapshot',
+    symbols: [{
+      symbol: 'EURUSD.pro',
+      bid: 1.1010,
+      ask: 1.1012,
+      quote_time_ms: 1800000005000,
+      has_quote: true,
+      fresh: true,
+      stale: false,
+      tradable: false,
+      market_state: 'source_mismatch',
+    }],
+  });
+  assert.equal(ticks.length, 1);
+  assert.equal(ticks[0].fromFeedSnapshot, true);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.tradable, false);
+
+  // 2. Real live incremental tick arrives with an earlier provider timestamp (`1800000004500`):
+  //    must be ACCEPTED and make the quote tradable!
+  sockets[0].message({
+    type: 'ticks',
+    ticks: [{
+      symbol: 'EURUSD.pro',
+      bid: 1.1011,
+      ask: 1.1013,
+      timestamp_ms: 1800000004500,
+      stale: false,
+      tradable: true,
+    }],
+  });
+  assert.equal(ticks.length, 2);
+  assert.equal(ticks[1].fromFeedSnapshot, undefined);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.tradable, true);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.bid, 1.1011);
+
+  // 3. Another `source_mismatch` handshake snapshot arrives while the live quote is fresh:
+  //    must be IGNORED so Buy/Sell buttons stay enabled!
+  sockets[0].message({
+    type: 'snapshot',
+    symbols: [{
+      symbol: 'EURUSD.pro',
+      bid: 1.1009,
+      ask: 1.1011,
+      quote_time_ms: 1800000006000,
+      has_quote: true,
+      fresh: true,
+      stale: false,
+      tradable: false,
+      market_state: 'source_mismatch',
+    }],
+  });
+  assert.equal(ticks.length, 2);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.tradable, true);
+  assert.equal(useTradingState.getState().quotes['EURUSD.PRO']?.bid, 1.1011);
+});

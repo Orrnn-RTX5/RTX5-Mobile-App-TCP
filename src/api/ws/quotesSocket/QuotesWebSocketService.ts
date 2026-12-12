@@ -246,6 +246,7 @@ import {
   recordMarketDataEvent,
   setLiveQuoteSocketConnected,
 } from '../../../market/marketDataTelemetry';
+import { isQuoteStatusExecutable } from '../../../market/quotePolicy';
 
 // Works out the next reconnect try and its random waiting time.
 import { resolveNextReconnectAttempt } from '../reconnectBackoff';
@@ -325,6 +326,10 @@ const QUOTE_WS_PREOPEN_ERROR_CLOSE_WAIT_MS = 1_500;
 // right then forced a new socket + handshake per switch, so an idle socket is
 // only torn down once demand has stayed at zero for this long.
 const QUOTE_WS_IDLE_TEARDOWN_GRACE_MS = 1_500;
+
+// Window after a fresh acceptable tick during which one closed/illiquid symbol's
+// stale/non-executable frame will not poison session-wide feed health.
+const QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS = 4_000;
 
 // ----------------------------------------------------------------------------
 // SECTION 4: TYPES AND SMALL HELPERS
@@ -1239,6 +1244,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     update: NormalizedQuoteFeedUpdate,
     receivedAt: number,
   ): boolean {
+    const fromFeedSnapshot = update.fromFeedSnapshot === true;
     // The session identity and owner stamp of the socket.
     const identity = this.socketIdentity;
     const owner = this.socketOwnerStamp;
@@ -1250,6 +1256,57 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // The plain base name of the symbol, used as the key of the last tick.
     const symbol = normalizeSymbol(update.symbol);
+    const previousCursor = this.lastAcceptedTickBySymbol.get(symbol);
+    const isNonExecutableUpdate = !isQuoteStatusExecutable(update);
+
+    // A subscribe-handshake `{"type":"snapshot"}` frame carrying non-executable
+    // flags (for example `tradable: false, market_state: "source_mismatch"` while
+    // incremental ticks stream `tradable: true`) must never downgrade an already
+    // live executable symbol or poison `lastAcceptedTickBySymbol` against the
+    // immediately following live tick.
+    if (fromFeedSnapshot && isNonExecutableUpdate) {
+      const identityCheck = evaluateQuoteStreamTick(
+        raw,
+        update,
+        identity,
+        undefined,
+        receivedAt,
+      );
+      if (!identityCheck.accepted) {
+        recordMarketDataEvent('payload_dropped', {
+          transport: 'quotes_ws',
+          payloadType: 'quote',
+          reason: identityCheck.reason,
+          brokerId: identity.brokerId,
+          sessionEpoch: identity.sessionEpoch,
+        });
+        this.logCandleFeed('tick_dropped_stream_integrity', {
+          symbol,
+          reason: identityCheck.reason,
+        }, 20);
+        return false;
+      }
+
+      if (previousCursor?.executable === true) {
+        return false;
+      }
+
+      if (
+        this.lastFreshAcceptableTickAt === 0 ||
+        receivedAt - this.lastFreshAcceptableTickAt > QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS
+      ) {
+        reportFeedLocalTick(identity, {
+          receivedAt,
+          bid: update.bid,
+          ask: update.ask,
+          transport: 'websocket',
+          stale: update.stale,
+          degraded: update.degraded,
+        });
+      }
+
+      return true;
+    }
 
     // Check the tick: does it name our session, and is it newer than the last
     // accepted tick of the same symbol?
@@ -1257,7 +1314,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       raw,
       update,
       identity,
-      this.lastAcceptedTickBySymbol.get(symbol),
+      previousCursor,
       receivedAt,
     );
 
@@ -1303,7 +1360,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       });
     } else if (
       this.lastFreshAcceptableTickAt === 0 ||
-      receivedAt - this.lastFreshAcceptableTickAt > 4_000
+      receivedAt - this.lastFreshAcceptableTickAt > QUOTE_WS_STALE_TICK_HEALTH_SUPPRESS_MS
     ) {
       reportFeedLocalTick(identity, {
         receivedAt,

@@ -29,11 +29,17 @@ import type { QuoteItem } from '../../domain/tradingModels';
 import { hasQuotePriceChange } from '../../utils/quotePriceChange';
 import { calculateQuoteSpreadPoints, resolveQuoteDisplayDigits } from '../../utils/quoteSpread';
 import { resolveBackendQuoteVolume } from '../../utils/quoteVolume';
-import { MARKET_QUOTE_STALE_AFTER_MS } from '../../market/quotePolicy';
+import {
+  isQuoteStatusExecutable,
+  MARKET_QUOTE_FUTURE_SKEW_MS,
+  MARKET_QUOTE_STALE_AFTER_MS,
+} from '../../market/quotePolicy';
 
 // A price with no update for this long (the app-wide market rule, 15 seconds) counts as stale (too
 // old to trust).
 export const LIVE_QUOTE_STALE_MS = MARKET_QUOTE_STALE_AFTER_MS;
+export const LIVE_QUOTE_FUTURE_SKEW_MS = MARKET_QUOTE_FUTURE_SKEW_MS;
+export { isQuoteStatusExecutable };
 
 /**
  * The newest price data for one symbol. All normal quote fields are optional, plus:

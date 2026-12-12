@@ -21,20 +21,24 @@ import ts from 'typescript';
 const readSource = (relativePath: string) =>
   readFileSync(resolve(process.cwd(), relativePath), 'utf8');
 
-test('Trade screen: iPhone shows floating P/L and "+" in the top bar; Android keeps its header and cards', () => {
+test('Trade screen: both iOS and Android show floating P/L and "+" in the top bar with plain summary and position rows', () => {
   const screen = readSource('src/features/trade/TradeScreen/TradeScreen.tsx');
   const summary = readSource('src/features/trade/TradeScreen/SummaryHeader.tsx');
   const ios = readSource('src/features/trade/TradeScreen/TradeIosLayout.tsx');
   const row = readSource('src/ui/components/TradePositionRow/TradePositionRow.tsx');
 
-  // One switch, true on iOS only.
-  assert.match(screen, /const TRADE_IOS_PLAIN_LAYOUT = Platform\.OS === 'ios';/);
+  // Shared mobile switch enabled on both iOS and Android (Web keeps card fallback).
+  assert.match(screen, /const TRADE_IOS_PLAIN_LAYOUT = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
 
-  // iOS gets its own top bar; the Android header is untouched in the other branch.
+  // Mobile uses TradeIosTopBar; Web fallback stays intact in the other branch.
   assert.match(
     screen,
     /\{TRADE_IOS_PLAIN_LAYOUT \? \(\s*<TradeIosTopBar active=\{isScreenFocused\} onNewOrder=\{handleIosNewOrderPress\} \/>\s*\) : \(\s*<AppHeader title=\{t\('Trade'\)\} noBorder \/>\s*\)\}/,
   );
+
+  // Circular "+" and rounded "..." buttons clip Android press ripples inside their bounds.
+  assert.match(ios, /newOrderButton:\s*\{[\s\S]*borderRadius:\s*NEW_ORDER_BUTTON_SIZE \/ 2,[\s\S]*overflow:\s*'hidden',/);
+  assert.match(ios, /bandMenuButton:\s*\{[\s\S]*borderRadius:\s*8,[\s\S]*overflow:\s*'hidden',/);
 
   // The plain look turns the pinned card off and reaches both halves of the summary and the rows.
   assert.match(screen, /const iosStickyHeroEnabled = isIosStickyHero && !TRADE_IOS_PLAIN_LAYOUT;/);
@@ -64,28 +68,34 @@ test('Trade screen: iPhone shows floating P/L and "+" in the top bar; Android ke
   assert.match(row, /formatLivePositionPnl\(displayPnl\)/);
 });
 
-test('Quotes screen: iPhone rows have no card surface; Android keeps the themed card', () => {
+test('Quotes screen: both iOS and Android use plain flat rows directly on the screen background', () => {
   const quotes = readSource('src/features/quotes/QuotesScreen.tsx');
 
-  assert.match(quotes, /const QUOTES_IOS_PLAIN_ROWS = Platform\.OS === 'ios';/);
+  assert.match(quotes, /const QUOTES_IOS_PLAIN_ROWS = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
   assert.match(
     quotes,
     /const animatedCardBackground: AnimatedColorValue = QUOTES_IOS_PLAIN_ROWS\s*\? 'transparent'\s*: themedCardBackground;/,
   );
 
-  // Every row variant (loading, no price yet, live, edit) drops the border and rounding.
+  // Every row variant (loading, no price yet, live, edit) drops the border, rounding, gap, and shadow/elevation.
   assert.equal(quotes.match(/QUOTES_IOS_PLAIN_ROWS && sc\.cardPlain/g)?.length, 4);
-  assert.match(quotes, /cardPlain: \{[\s\S]*borderRadius: 0,[\s\S]*borderWidth: 0,/);
+  assert.match(quotes, /cardPlain: \{[\s\S]*marginBottom: 0,[\s\S]*borderRadius: 0,[\s\S]*borderWidth: 0,[\s\S]*paddingLeft: 0,[\s\S]*paddingRight: 0,[\s\S]*shadowOpacity: 0,[\s\S]*elevation: 0,/);
+  assert.match(quotes, /!QUOTES_IOS_PLAIN_ROWS && !isDark && sc\.cardShadowLight/);
+  assert.match(quotes, /!QUOTES_IOS_PLAIN_ROWS && Platform\.OS !== 'ios' && !isDark && sc\.cardShadowLight/);
 });
 
-test('History screen: iPhone has no card surfaces and the date filter is the icon in the top bar', () => {
+test('History screen: both iOS and Android use plain surfaces and the date filter icon in the top bar', () => {
   const history = readSource('src/features/history/HistoryScreen.tsx');
   const actions = readSource('src/features/history/HistoryIosHeaderActions.tsx');
   const header = readSource('src/ui/components/AppHeader.tsx');
 
-  assert.match(history, /const HISTORY_IOS_PLAIN = Platform\.OS === 'ios';/);
+  assert.match(history, /const HISTORY_IOS_PLAIN = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
 
-  // iOS: the title bar carries the History filter. Android: the plain title.
+  // Circular top-bar clock button and rounded "..." band button clip Android press ripples cleanly.
+  assert.match(actions, /button:\s*\{[\s\S]*borderRadius:\s*BUTTON_SIZE \/ 2,[\s\S]*overflow:\s*'hidden',/);
+  assert.match(history, /recordBandMenu:\s*\{[\s\S]*borderRadius:\s*8,[\s\S]*overflow:\s*'hidden',/);
+
+  // Mobile (iOS & Android): the title bar carries the History filter. Web fallback: the plain title.
   assert.match(
     history,
     /\{HISTORY_IOS_PLAIN \? \(\s*<AppHeader\s*title=\{t\('History'\)\}\s*noBorder\s*sideSlotWidth=\{HISTORY_IOS_HEADER_ACTIONS_WIDTH\}\s*rightActions=\{\s*<HistoryIosHeaderActions[\s\S]*?\) : \(\s*<AppHeader title=\{t\('History'\)\} noBorder \/>\s*\)\}/,
@@ -138,18 +148,25 @@ test('History screen: iPhone has no card surfaces and the date filter is the ico
   // The top bar only widens its side slots when a screen asks for it.
   assert.match(header, /const actionSlotWidth = sideSlotWidth \?\? \(rightActions && availableWidth < 360 \? 76 : HEADER_ACTION_SLOT_WIDTH\);/);
 
-  // The card shells are made see-through for iOS only, and the rows too.
+  // The card shells are made see-through with zero shadow/elevation for plain mobile, and the rows too.
   assert.match(history, /if \(!HISTORY_IOS_PLAIN\) return styles;/);
+  assert.match(history, /const noSurface = \{[\s\S]*backgroundColor: 'transparent',[\s\S]*borderRadius: 0,[\s\S]*borderWidth: 0,[\s\S]*shadowOpacity: 0,[\s\S]*shadowRadius: 0,[\s\S]*elevation: 0,/);
   assert.match(history, /withHistoryIosPlainSurfaces\(makeStyles\(listT, listIsDark\)\)/);
+  assert.match(history, /!HISTORY_IOS_PLAIN && !isDark && rStyles\.cardShadowLight/);
+  assert.match(history, /!HISTORY_IOS_PLAIN && isDark && rStyles\.cardShadowDark/);
+  assert.match(history, /!HISTORY_IOS_PLAIN && !isDark && cpStyles\.shadowLight/);
+  assert.match(history, /!HISTORY_IOS_PLAIN && isDark && cpStyles\.shadowDark/);
   assert.match(history, /HISTORY_IOS_PLAIN && rStyles\.rowCardPlain/);
   assert.match(history, /HISTORY_IOS_PLAIN && cpStyles\.rowPlain/);
 
-  // No line is drawn between the trades in the iPhone look.
+  // No line is drawn between the trades in the plain mobile look, and Android elevation/shadows are zeroed out.
   const generalRowPlain = history.slice(history.indexOf('rowCardPlain: {'), history.indexOf('cardShadowLight:'));
   const closedRowStart = history.indexOf('rowPlain: {');
   const closedRowPlain = history.slice(closedRowStart, history.indexOf('shadowLight:', closedRowStart));
   assert.ok(generalRowPlain.length > 0 && closedRowPlain.length > 0, 'plain row styles not found');
   assert.doesNotMatch(generalRowPlain + closedRowPlain, /borderBottomWidth|borderTopWidth|hairlineWidth/);
+  assert.match(generalRowPlain, /shadowOpacity: 0,[\s\S]*shadowRadius: 0,[\s\S]*elevation: 0,/);
+  assert.match(closedRowPlain, /shadowOpacity: 0,[\s\S]*shadowRadius: 0,[\s\S]*elevation: 0,/);
 });
 
 test('History screen: iPhone lists the account details vertically; Android keeps the grid', () => {
@@ -331,8 +348,8 @@ test('Trade & History rows: iPhone uses unified premium SF Pro row typography wi
   assert.match(tradeRow, /size=\{plain \? 12 : 14\}/);
   assert.match(history, /size=\{HISTORY_IOS_PLAIN \? 12 : 14\}/);
 
-  // Pending order row typography refinements are strictly gated to iOS only.
-  assert.match(pending, /const PENDING_IOS_TYPOGRAPHY = Platform\.OS === 'ios';/);
+  // Pending order row typography refinements are enabled on both iOS and Android.
+  assert.match(pending, /const PENDING_IOS_TYPOGRAPHY = Platform\.OS === 'ios' \|\| Platform\.OS === 'android';/);
   assert.match(pending, /PENDING_IOS_TYPOGRAPHY && styles\.symbolIos/);
   assert.match(pending, /PENDING_IOS_TYPOGRAPHY && styles\.orderPriceTextIos/);
 });

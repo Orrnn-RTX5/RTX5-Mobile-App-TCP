@@ -129,6 +129,7 @@ type PollingQueryOptions = {
 const LOW_BANDWIDTH_ORDERS_POLL_MS = 60_000;
 
 type OrdersNetworkQualityModule = {
+  isLinkDownNetwork?: () => boolean;
   isOfflineNetwork?: () => boolean;
   isLowBandwidthNetwork?: () => boolean;
 };
@@ -146,7 +147,7 @@ const readOrdersNetworkQuality = (): OrdersNetworkQualityModule | null => {
 };
 
 // Computes the effective polling interval when `enabled` is true, or `false` when disabled.
-// Dynamically backs off to 60s on low-bandwidth links (and pauses while offline) when no explicit override is set.
+// Dynamically backs off to 60s on low-bandwidth links (and pauses while link-down) when no explicit override is set.
 const resolvePollingRefetchInterval = (
   enabled: boolean,
   fallbackMs: number,
@@ -156,7 +157,11 @@ const resolvePollingRefetchInterval = (
   if (override !== undefined) return override;
   return () => {
     const nq = readOrdersNetworkQuality();
-    if (nq?.isOfflineNetwork?.()) return false;
+    const isHardOffline =
+      typeof nq?.isLinkDownNetwork === 'function'
+        ? nq.isLinkDownNetwork()
+        : Boolean(nq?.isOfflineNetwork?.());
+    if (isHardOffline) return false;
     if (nq?.isLowBandwidthNetwork?.()) return Math.max(fallbackMs, LOW_BANDWIDTH_ORDERS_POLL_MS);
     return fallbackMs;
   };

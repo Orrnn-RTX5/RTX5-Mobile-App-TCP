@@ -68,7 +68,6 @@ const SETTINGS_ROUTE_MODULE_LOADERS = [
   { key: BROKER_DETAIL_ROUTE_MODULE_CACHE_KEY, load: loadBrokerDetailScreenRoute },
   { key: 'settings/economic-calendar', load: () => import('../features/settings/EconomicCalendarScreen').then((module) => module.EconomicCalendarScreen) },
   { key: 'settings/interface', load: () => import('../features/settings/InterfaceScreen').then((module) => module.InterfaceScreen) },
-  { key: 'settings/subscriptions', load: () => import('../features/settings/SubscriptionsScreen').then((module) => module.SubscriptionsScreen) },
   { key: JOURNAL_ROUTE_CACHE_KEY, load: loadJournalScreenRoute },
   { key: 'settings/help', load: () => import('../features/settings/HelpScreen').then((module) => module.HelpScreen) },
 ] as const;

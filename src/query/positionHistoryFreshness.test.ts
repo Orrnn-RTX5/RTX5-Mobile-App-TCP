@@ -377,7 +377,7 @@ test('the chart uses the stale-aware refresh instead of a forced closed-history 
   const chartSource = readFileSync(resolve(process.cwd(), 'src/features/chart/ChartScreen.native.tsx'), 'utf8');
   assert.match(
     chartSource,
-    /const \{ data: closedPositionsData \} = usePositionHistoryQuery\(accountLogin, \{\s*enabled: chartRuntimeActive,\s*\}\);/,
+    /const \{ data: closedPositionsData \} = usePositionHistoryQuery\(accountLogin, \{\s*enabled: chartRuntimeActive,(?:\s*subscribed: chartRuntimeActive,)?\s*\}\);/,
   );
 
   assert.match(chartSource, /const refetchClosedPositions = useRefetchStalePositionHistory\(\);/);

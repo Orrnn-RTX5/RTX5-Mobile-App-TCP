@@ -658,7 +658,12 @@ const routeBackendCandleUpdates = (bridge: TickProcessorBridge, payload: unknown
 //        move the chart candle -> put a record into the waiting list.
 // ----------------------------------------------------------------------------
 
-export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
+export const processTick = (
+  bridge: TickProcessorBridge,
+  raw: any,
+  options?: { fromFeedSnapshot?: boolean },
+): boolean => {
+  const fromFeedSnapshot = options?.fromFeedSnapshot === true;
   // STEP A: note the arrival time and clean the price.
   // The wall clock time (in ms) when the phone received this price.
   const receivedAt = Date.now();
@@ -702,6 +707,13 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
 
     // Drop this price.
     return false;
+  }
+
+  // Tag snapshot-originated updates before handing them to the socket gate so
+  // non-executable handshake snapshots (e.g. `source_mismatch`) never downgrade
+  // already-live symbols or poison monotonic stream cursors.
+  if (fromFeedSnapshot) {
+    normalized.update.fromFeedSnapshot = true;
   }
 
   // STEP B: ask the socket if this price may be used. It refuses a price from
@@ -865,6 +877,7 @@ export const processTick = (bridge: TickProcessorBridge, raw: any): boolean => {
 
     // This price came over the live socket (not from a one-time web request).
     transport: 'websocket',
+    ...(fromFeedSnapshot ? { fromFeedSnapshot: true } : {}),
 
     // Health of the price: stale, tradable, its age, and if it is incomplete
     // (and why).
@@ -1228,6 +1241,10 @@ export const processIncomingPayload = (bridge: TickProcessorBridge, payload: any
     return hasUpdates;
   }
 
+  const topLevelRecord = asRecord(parsedPayload);
+  const topLevelSnapshot = Boolean(topLevelRecord && isFeedSnapshotFrame(topLevelRecord));
+  const batchedArrayPayload = Array.isArray(parsedPayload);
+
   // Run the tick step for each possible price in the message, skipping batched
   // control/candle frames (e.g. inside `?batch=true` JSON arrays) so they are
   // never fed into `processTick` as bogus dropped quotes.
@@ -1240,15 +1257,30 @@ export const processIncomingPayload = (bridge: TickProcessorBridge, payload: any
     const candidateRecord = asRecord(parsedCandidate);
     if (candidateRecord && isFeedSnapshotFrame(candidateRecord)) {
       for (const snapshotItem of getQuoteCandidateItems(candidateRecord)) {
-        if (processTick(bridge, snapshotItem)) {
+        if (processTick(bridge, snapshotItem, { fromFeedSnapshot: true })) {
           hasUpdates = true;
         }
       }
       continue;
     }
 
+    // Unwrap nested tick envelopes (e.g. `{"type":"ticks","ticks":[...]}`) inside
+    // `?batch=true` JSON arrays using the single `getQuoteCandidateItems` decoder
+    // so batched live quotes are never dropped as `missing_symbol`.
+    if (batchedArrayPayload && candidateRecord) {
+      const nestedCandidates = getQuoteCandidateItems(candidateRecord);
+      if (nestedCandidates.length !== 1 || nestedCandidates[0] !== candidateRecord) {
+        for (const nestedItem of nestedCandidates) {
+          if (processTick(bridge, nestedItem)) {
+            hasUpdates = true;
+          }
+        }
+        continue;
+      }
+    }
+
     // This price was put into the waiting list.
-    if (processTick(bridge, parsedCandidate)) {
+    if (processTick(bridge, parsedCandidate, topLevelSnapshot ? { fromFeedSnapshot: true } : undefined)) {
       // Remember that something new waits.
       hasUpdates = true;
     }

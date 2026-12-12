@@ -34,6 +34,7 @@ import { prefetchChartSelectionHistory } from '../../utils/navigationPrefetch';
 import { fmt } from '../../utils/format';
 import { forceClearIosScrollPause } from '../../utils/iosScrollPauseState';
 import {
+  invalidatePendingSidebarTabNavigation,
   registerSidebarTabNavigationHandler,
   type SidebarMountedTabPath,
 } from '../components/sidebarDrawerController';
@@ -58,6 +59,21 @@ export type IosNativeLiquidGlassTabsProps = {
   };
 };
 
+/**
+ * Keeps `fastTabVisualController` synced with the active pathname without
+ * subscribing `IosNativeLiquidGlassTabs` (and all 5 `<NativeTabs.Trigger>`
+ * children + `iosAppearances`) to `usePathname()` re-renders on every switch.
+ */
+const IosNativeTabsPathnameSync = memo(function IosNativeTabsPathnameSync() {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    setFastTabActualRoute(pathname);
+  }, [pathname]);
+
+  return null;
+});
+
 export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   NativeTabs,
   isLiquidGlass = true,
@@ -71,11 +87,10 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   labels,
 }: IosNativeLiquidGlassTabsProps) {
   const router = useRouter();
-  const pathname = usePathname();
   const floatingPnl = useTradeTabFloatingPnlValue();
 
   // Mark native iOS UITabBarController active while mounted so SidebarDrawer dispatches
-  // tab switches synchronously without waiting on FastTabView visual appliers that are not mounted.
+  // tab switches cleanly against Apple's built-in UITabBarController.
   useEffect(() => {
     setIosNativeTabsActive(true);
     return () => {
@@ -87,17 +102,14 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   useEffect(
     () =>
       registerSidebarTabNavigationHandler((path: SidebarMountedTabPath) => {
+        forceClearIosScrollPause();
         router.navigate(path);
       }),
     [router],
   );
 
-  // Keep `fastTabVisualController` synced with the active pathname for sidebar/route helpers.
-  useEffect(() => {
-    setFastTabActualRoute(pathname);
-  }, [pathname]);
-
   const handleNativeTabPress = useCallback((routeName?: string) => {
+    invalidatePendingSidebarTabNavigation();
     forceClearIosScrollPause();
     useUIState.getState().hideActionSheet();
     if (routeName === 'chart') {
@@ -156,6 +168,7 @@ export const IosNativeLiquidGlassTabs = memo(function IosNativeLiquidGlassTabs({
   // unselected label/icon tinting) while `tintColor` drives our trading blue active highlight.
   return (
     <BottomTabBarHeightContext.Provider value={tabBarHeight}>
+      <IosNativeTabsPathnameSync />
       <NativeTabs
         backBehavior="initialRoute"
         tintColor={activeColor}

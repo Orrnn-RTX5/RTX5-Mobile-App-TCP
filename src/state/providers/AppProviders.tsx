@@ -76,7 +76,9 @@ import { shouldConserveDeviceMemory } from '../../utils/devicePerformanceTier';
 import { dispatchMemoryPressureTrim, getMemoryPressureDiagnostics, type MemoryPressureReason } from '../../utils/memoryPressure';
 import {
   isLowBandwidthNetwork,
+  subscribeNetworkQuality,
   updateNetworkQualityFromNetInfo,
+  type NetInfoStateLike,
 } from '../../utils/networkQuality';
 
 // Floating top UI alert banner that shows triggered/cancelled pending order notifications.
@@ -100,6 +102,19 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
   let iosScrollQueryUnsubscribe: (() => void) | null = null;
   let flushBatchTimer: ReturnType<typeof setTimeout> | null = null;
   let flushBatchRaf: number | null = null;
+
+  const ensureIosScrollQueryFlushSubscription = () => {
+    if (iosScrollQueryUnsubscribe || pendingIosScrollQueryCallbacks.size === 0) {
+      return;
+    }
+    iosScrollQueryUnsubscribe = subscribeIosScrollPause((paused) => {
+      if (!paused) {
+        iosScrollQueryUnsubscribe?.();
+        iosScrollQueryUnsubscribe = null;
+        flushIosScrollQueryCallbacks();
+      }
+    });
+  };
 
   const clearFlushBatchTimer = () => {
     if (flushBatchTimer !== null) {
@@ -129,7 +144,13 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
   const drainNextIosScrollQueryBatch = () => {
     flushBatchTimer = null;
     flushBatchRaf = null;
-    if (pendingIosScrollQueryCallbacks.size === 0 || isIosScrollPaused()) {
+    if (pendingIosScrollQueryCallbacks.size === 0) {
+      return;
+    }
+    if (isIosScrollPaused()) {
+      // Re-subscribe if another iOS scroll began during the post-scroll settle delay
+      // or between frame-paced batches so queued History/query callbacks are never stranded.
+      ensureIosScrollQueryFlushSubscription();
       return;
     }
     const batch: Array<() => void> = [];
@@ -147,15 +168,23 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
         // Isolate observer callback errors so remaining notifications still flush.
       }
     });
-    if (pendingIosScrollQueryCallbacks.size > 0 && !isIosScrollPaused()) {
-      // Yield a real display frame between query chunks so post-scroll settle
-      // never causes a multi-chunk thundering-herd hitch on iPhone.
-      scheduleNextQueryBatchFrame();
+    if (pendingIosScrollQueryCallbacks.size > 0) {
+      if (isIosScrollPaused()) {
+        ensureIosScrollQueryFlushSubscription();
+      } else {
+        // Yield a real display frame between query chunks so post-scroll settle
+        // never causes a multi-chunk thundering-herd hitch on iPhone.
+        scheduleNextQueryBatchFrame();
+      }
     }
   };
 
   const flushIosScrollQueryCallbacks = () => {
-    if (pendingIosScrollQueryCallbacks.size === 0 || isIosScrollPaused()) {
+    if (pendingIosScrollQueryCallbacks.size === 0) {
+      return;
+    }
+    if (isIosScrollPaused()) {
+      ensureIosScrollQueryFlushSubscription();
       return;
     }
     // Stagger query observer flushing 1 frame behind live-quote row commits
@@ -163,6 +192,13 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
     if (flushBatchTimer === null && flushBatchRaf === null) {
       flushBatchTimer = setTimeout(() => {
         flushBatchTimer = null;
+        if (pendingIosScrollQueryCallbacks.size === 0) {
+          return;
+        }
+        if (isIosScrollPaused()) {
+          ensureIosScrollQueryFlushSubscription();
+          return;
+        }
         scheduleNextQueryBatchFrame();
       }, 24);
     }
@@ -206,15 +242,7 @@ if (Platform.OS === 'android' || Platform.OS === 'ios') {
         }, 0);
       }
       pendingIosScrollQueryCallbacks.add(callback);
-      if (!iosScrollQueryUnsubscribe) {
-        iosScrollQueryUnsubscribe = subscribeIosScrollPause((paused) => {
-          if (!paused) {
-            iosScrollQueryUnsubscribe?.();
-            iosScrollQueryUnsubscribe = null;
-            flushIosScrollQueryCallbacks();
-          }
-        });
-      }
+      ensureIosScrollQueryFlushSubscription();
       return;
     }
     setTimeout(callback, 0);
@@ -348,6 +376,37 @@ if (Platform.OS === 'android') {
   });
 }
 
+// Only treat genuine OS link-down (`isConnected === false`) as offline for React Query's
+// `onlineManager`. On iOS (VPN, iCloud Private Relay, IPv6/NAT64 cellular, captive Wi-Fi,
+// initial reachability probes, or local `127.0.0.1:18404` bridge traffic), NetInfo often
+// reports `isConnected: null` or `isInternetReachable: false` even while the trading bridge
+// is healthy; pausing `onlineManager` on those probes freezes History queries indefinitely.
+export function resolveNativeQueryOnlineState(
+  state: NetInfoStateLike | null | undefined,
+): boolean {
+  return state?.isConnected !== false;
+}
+
+// Re-triggers active queries whose last load was aborted by an iOS `inactive` / background
+// lifecycle suspension (or left stranded pending/idle without data after cancelQueries),
+// without refetching healthy cached queries or real server errors.
+export function recoverLifecycleAbortedActiveQueries(
+  queryClient: QueryClient = appQueryClient,
+): Promise<void> {
+  return queryClient.refetchQueries(
+    {
+      type: 'active',
+      predicate: (query) =>
+        (query.state.status === 'error' && isAbortOrLifecycleSuspensionError(query.state.error)) ||
+        (query.state.data === undefined &&
+          query.state.status === 'pending' &&
+          query.state.fetchStatus === 'idle' &&
+          query.isActive()),
+    },
+    { cancelRefetch: false },
+  );
+}
+
 // Root provider component that wraps the entire app tree with gesture, safe-area, query cache, and notification banner support.
 export function AppProviders({ children }: PropsWithChildren) {
   // Bind native OS lifecycle listeners once when the root provider mounts.
@@ -359,31 +418,34 @@ export function AppProviders({ children }: PropsWithChildren) {
     // Connect native foreground/background transitions to React Query's `focusManager`.
     const unbindQueryFocus = bindNativeQueryFocus(Platform.OS, AppState, focusManager);
 
-    // Connect native network reachability to React Query's `onlineManager` so offline
-    // devices pause background retry storms until connectivity returns.
+    // Connect native link state to React Query's `onlineManager` so genuine offline
+    // devices pause background retry storms while flaky iOS reachability probes never
+    // freeze History queries (and live HTTP successes immediately heal online status).
     let unbindOnlineManager = () => {};
     if (Platform.OS !== 'web') {
       let disposedOnline = false;
       onlineManager.setEventListener((setOnline) => {
-        const unsubscribeNetInfo = NetInfo.addEventListener((state) => {
+        const syncOnlineFromNetInfo = (state: NetInfoStateLike | null | undefined) => {
           updateNetworkQualityFromNetInfo(state);
           if (!disposedOnline) {
-            setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
+            setOnline(resolveNativeQueryOnlineState(state));
+          }
+        };
+        const unsubscribeNetInfo = NetInfo.addEventListener(syncOnlineFromNetInfo);
+        const unsubscribeNetworkQuality = subscribeNetworkQuality((snapshot) => {
+          if (!disposedOnline && snapshot.isConnected) {
+            setOnline(true);
           }
         });
         void NetInfo.fetch()
-          .then((state) => {
-            updateNetworkQualityFromNetInfo(state);
-            if (!disposedOnline) {
-              setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
-            }
-          })
+          .then(syncOnlineFromNetInfo)
           .catch(() => {
             // Keep default online state if initial NetInfo probe fails.
           });
         return () => {
           disposedOnline = true;
           unsubscribeNetInfo();
+          unsubscribeNetworkQuality();
         };
       });
       unbindOnlineManager = () => {
@@ -470,6 +532,7 @@ export function AppProviders({ children }: PropsWithChildren) {
           trimInactiveQueryCaches('background');
         } else if (state === 'active') {
           setTimedFetchBackgroundSuspended(false);
+          void recoverLifecycleAbortedActiveQueries(appQueryClient).catch(() => undefined);
         }
       })
       : null;

@@ -27,6 +27,7 @@ import type { NormalizedQuoteFeedUpdate } from '../api/ws/quoteTickNormalizer';
 
 // Helper that normalizes Unix seconds, milliseconds, or microseconds into epoch milliseconds.
 import { normalizeQuoteTickTimestampToMs } from '../api/ws/quoteTimestamp';
+import { isQuoteStatusExecutable } from './quotePolicy';
 
 // Per-symbol ordering cursor recording the last accepted tick's timestamp, sequence, tickId, bid, and ask.
 export type QuoteOrderCursor = Readonly<{
@@ -35,6 +36,7 @@ export type QuoteOrderCursor = Readonly<{
   tickId?: string;
   bid: number;
   ask: number;
+  executable?: boolean;
 }>;
 
 // Discriminated union returned by `evaluateQuoteStreamTick`.
@@ -142,6 +144,7 @@ export const evaluateQuoteStreamTick = (
   const timestampMs = normalizeQuoteTickTimestampToMs(update.timestamp) ?? receivedAt;
   const sequence = parseSequence(update.sequence);
   const tickId = update.tickId?.trim() || undefined;
+  const executable = isQuoteStatusExecutable(update);
 
   // If a `previous` cursor exists for this symbol, enforce monotonic time, sequence, and deduplication.
   if (previous) {
@@ -159,14 +162,20 @@ export const evaluateQuoteStreamTick = (
       return { accepted: false, reason: 'lower_sequence' };
     }
 
-    // Reject duplicate ticks (same `tickId`, or identical `timestampMs`, `sequence`, `bid`, and `ask`).
+    // Reject duplicate ticks (same `tickId`, or identical `timestampMs`, `sequence`, `bid`, and `ask`),
+    // EXCEPT when recovering from a non-executable (`stale`/`degraded`/`not_tradable`) state back to
+    // an executable live quote at the same timestamp/price.
+    const recoversToExecutable = previous.executable === false && executable === true;
     if (
-      (tickId && tickId === previous.tickId) ||
+      !recoversToExecutable &&
       (
-        timestampMs === previous.timestampMs &&
-        sequence === previous.sequence &&
-        update.bid === previous.bid &&
-        update.ask === previous.ask
+        (tickId && tickId === previous.tickId) ||
+        (
+          timestampMs === previous.timestampMs &&
+          sequence === previous.sequence &&
+          update.bid === previous.bid &&
+          update.ask === previous.ask
+        )
       )
     ) {
       return { accepted: false, reason: 'duplicate' };
@@ -182,6 +191,7 @@ export const evaluateQuoteStreamTick = (
       ...(tickId ? { tickId } : {}),
       bid: update.bid,
       ask: update.ask,
+      executable,
     }),
   };
 };

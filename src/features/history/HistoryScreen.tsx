@@ -49,7 +49,7 @@ import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import { useIsFocused } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { memo, startTransition, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, FlatList, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Screen } from '../../ui/components/Screen';
 import { AppHeader } from '../../ui/components/AppHeader';
 import { FastPressable } from '../../ui/components/FastPressable';
@@ -79,7 +79,13 @@ import { ClosedPosition } from '../../api/positions';
 import { filterClosedRecordsByDateRange, filterOrderRecordsByDateRange, resolveEffectiveHistoryDateRange } from './historyDateRange';
 import { deriveClosedPositionsFromDeals, mergeClosedPositionSources } from './derivedClosedPositions';
 import { keyHistoryRows } from './historyRowKeys';
-import { classifyHistoryRecord, selectHistoryRowsForTab, type HistoryRecordKind } from './historyRecordKind';
+import { classifyHistoryRecord, recordKindMatchesHistoryTab, selectHistoryRowsForTab, type HistoryRecordKind } from './historyRecordKind';
+import {
+  computeHistoryViewportConfig,
+  computeNextLazyVisibleCount,
+  shouldAdvanceLazyBatch,
+  sliceVisibleHistoryRows,
+} from './historyViewportLazy';
 import {
   calculateHistoryMoneySummary,
   resolveClosedPositionNetProfit,
@@ -137,6 +143,14 @@ type HistoryRow = {
   parsedSymbol?: string;
   parsedSide?: string;
   parsedVolume?: string;
+
+  /** Precomputed display strings so FlatList cells do zero formatting work while scrolling. */
+  displaySymbol?: string;
+  displayLots?: string;
+  displayOpenPrice?: string;
+  displayClosePrice?: string;
+  displayTimeWide?: string;
+  displayShortTime?: string;
 };
 
 // Color mood of a metric pill: green (positive), red (negative) or plain (neutral).
@@ -468,6 +482,9 @@ function mapOrderToRow(o: LoginOrder): HistoryRow {
   // status (filled, canceled, ...) is shown as a colored badge.
   const line1 = `${o.symbol ?? ''} ${o.side ?? ''} ${(o.volume ?? 0).toFixed(2)}`;
   const parsed = parseLine1(line1);
+  const timeStr = safeTimeStr(displayTime);
+  const statusStr = String(o.status).toLowerCase();
+  const noteStr = o.comment?.trim() || undefined;
   return {
     ...identity,
     line1,
@@ -475,13 +492,14 @@ function mapOrderToRow(o: LoginOrder): HistoryRow {
     parsedSide: parsed.side,
     parsedVolume: parsed.volume,
     line2: `${o.type ?? 'market'} at ${formatBackendPrice(o.price_open ?? 0)}`,
-    time: safeTimeStr(displayTime),
+    time: timeStr,
     openTime: safeTimeStr(o.time_setup ?? displayTime),
     closeTime: safeTimeStr(o.time_done ?? displayTime),
-    status: String(o.status).toLowerCase(),
+    status: statusStr,
     recordKind: 'order',
     profit: null,
-    note: o.comment?.trim() || undefined,
+    note: noteStr,
+    displayShortTime: shortTime(timeStr),
   };
 }
 
@@ -518,6 +536,7 @@ function mapDealToRow(d: Deal): HistoryRow {
 
     // Balance row: the amount with a plus or minus sign, the same time in all three time fields,
     // and no profit.
+    const noteStr = d.comment?.trim() || undefined;
     return {
       ...identity,
       line1: label,
@@ -530,7 +549,8 @@ function mapDealToRow(d: Deal): HistoryRow {
       closeTime: dealTimeStr,
       profit: null,
       recordKind: 'deal',
-      note: d.comment?.trim() || undefined,
+      note: noteStr,
+      displayShortTime: shortTime(dealTimeStr),
     };
   }
 
@@ -555,6 +575,7 @@ function mapDealToRow(d: Deal): HistoryRow {
   // Row text: "EURUSD buy,in" on top and "size at price" below.
   const line1 = `${d.symbol} ${direction},${entry}`;
   const parsed = parseLine1(line1);
+  const noteStr = d.comment?.trim() || undefined;
   return {
     ...identity,
     line1,
@@ -569,7 +590,8 @@ function mapDealToRow(d: Deal): HistoryRow {
     recordKind: 'deal',
 
     // Only forward non-empty comments — EA names, manual notes, or reason codes
-    note: d.comment?.trim() || undefined,
+    note: noteStr,
+    displayShortTime: shortTime(timeStr),
   };
 }
 
@@ -608,13 +630,15 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
   // Build the row. Besides the display text, the raw values are kept for the closed-position card.
   const line1 = `${symbol} ${side} ${volume.toFixed(2)}`;
   const parsed = parseLine1(line1);
+  const displayOpenPrice = Number.isFinite(openPrice) ? formatBackendPrice(openPrice) : '---';
+  const displayClosePrice = Number.isFinite(closePrice) ? formatBackendPrice(closePrice) : '---';
   return {
     ...identity,
     line1,
     parsedSymbol: parsed.symbol,
     parsedSide: parsed.side,
     parsedVolume: parsed.volume,
-    line2: `${formatBackendPrice(openPrice)} → ${formatBackendPrice(closePrice)}`,
+    line2: `${displayOpenPrice} → ${displayClosePrice}`,
     time: displayTimeStr,
     openTime: safeTimeStr(openTimeRaw ?? displayTime),
     closeTime: displayTimeStr,
@@ -629,14 +653,19 @@ function mapClosedPositionToRow(position: ClosedPosition): HistoryRow {
     volumeNum: volume,
     openPrice,
     closePrice,
+    displaySymbol: fmt.symbol(symbol),
+    displayLots: formatHistoryLots(volume),
+    displayOpenPrice,
+    displayClosePrice,
+    displayTimeWide: displayTimeStr.replace(' ', '   '),
   };
 }
 
 // Turns one server row into the card for its real kind. A closed position that arrived inside the
 // orders list still becomes a position card, and an order that arrived inside the positions list
 // still becomes an order card. The tab filter below then shows only the kind the user picked.
-function mapServerRecordToHistoryRow(record: object, fallback: HistoryRecordKind): HistoryRow {
-  const kind = classifyHistoryRecord(record, fallback);
+function mapServerRecordToHistoryRow(record: object, fallback: HistoryRecordKind, preclassified?: HistoryRecordKind): HistoryRow {
+  const kind = preclassified ?? classifyHistoryRecord(record, fallback);
   if (kind === 'closed-position') return mapClosedPositionToRow(record as ClosedPosition);
   if (kind === 'deal') return mapDealToRow(record as Deal);
   return mapOrderToRow(record as LoginOrder);
@@ -849,7 +878,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Load the closed positions for the chosen range. Each query gives its data, a "load again"
   // function, a "still loading" flag and an "error" flag. "enabled" allows network loading;
   // "subscribed" listens to updates in the shared data cache.
-  const { data: rawPositionHistory = EMPTY_CLOSED_POSITIONS, refetch: refetchPositionHistory, isPending: positionsPending, isError: positionsError } = usePositionHistoryQuery(accountLogin, {
+  const { data: rawPositionHistory = EMPTY_CLOSED_POSITIONS, refetch: refetchPositionHistory, isPending: positionsPending, isFetching: positionsFetching, isError: positionsError } = usePositionHistoryQuery(accountLogin, {
     enabled: historyDataActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
@@ -857,14 +886,14 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   });
 
   // Load the deals. "historyComplete" is false when the server could not send every deal.
-  const { data: rawDeals = EMPTY_DEALS, refetch: refetchDeals, isPending: dealsPending, isError: dealsError, historyComplete } = useAccountDealsQuery({
+  const { data: rawDeals = EMPTY_DEALS, refetch: refetchDeals, isPending: dealsPending, isFetching: dealsFetching, isError: dealsError, historyComplete } = useAccountDealsQuery({
     login: accountLogin,
     enabled: historyDataActive,
     subscribed: historySubscribed,
   });
 
   // Load the orders for the chosen range.
-  const { data: rawOrders = EMPTY_ORDERS, refetch: refetchOrders, isPending: ordersPending, isError: ordersError } = useOrdersByLoginQuery(accountLogin, {
+  const { data: rawOrders = EMPTY_ORDERS, refetch: refetchOrders, isPending: ordersPending, isFetching: ordersFetching, isError: ordersError } = useOrdersByLoginQuery(accountLogin, {
     enabled: historyDataActive,
     subscribed: historySubscribed,
     from: positionHistoryRange.from,
@@ -1072,9 +1101,10 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   const isScreenFocusedRef = useRef(isScreenFocused);
   isScreenFocusedRef.current = isScreenFocused;
 
-  // Remembers the last list of each kind and the rows made from it. If the list has not changed,
-  // the old rows are reused instead of being built again (faster tab switches).
+  // Remembers the last list of each kind and the rows made from it for the active tab.
+  // Skipping non-matching records avoids mapping thousands of orders/deals when viewing Positions.
   const mappedCacheRef = useRef<{
+    tab: Tab;
     ordersSrc: LoginOrder[];
     ordersRows: HistoryRow[];
     dealsSrc: Deal[];
@@ -1082,6 +1112,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     positionsSrc: ClosedPosition[];
     positionsRows: HistoryRow[];
   }>({
+    tab: 'Positions',
     ordersSrc: EMPTY_ORDERS,
     ordersRows: [],
     dealsSrc: EMPTY_DEALS,
@@ -1097,6 +1128,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   useEffect(() => {
     if (wasFocusedForCacheRef.current && !isScreenFocused) {
       mappedCacheRef.current = {
+        tab: 'Positions',
         ordersSrc: EMPTY_ORDERS,
         ordersRows: [],
         dealsSrc: EMPTY_DEALS,
@@ -1117,6 +1149,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
       (reason === 'background' || reason === 'memoryWarning' || reason === 'manual' || (reason as string) === 'tradeClose')
     ) {
       mappedCacheRef.current = {
+        tab: 'Positions',
         ordersSrc: EMPTY_ORDERS,
         ordersRows: [],
         dealsSrc: EMPTY_DEALS,
@@ -1128,21 +1161,44 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     }
   }), []);
 
-  // Deduplicate all server history sources once per data update (not on every tab switch).
+  // Deduplicate and map ONLY records that belong to the active tab so opening History on
+  // Positions never spends JS time formatting thousands of hidden Orders or Deals rows.
   const mergedUniqueHistoryRows = useMemo<HistoryRow[]>(() => {
     const cache = mappedCacheRef.current;
 
+    if (cache.tab !== tab) {
+      cache.tab = tab;
+      cache.ordersSrc = EMPTY_ORDERS;
+      cache.ordersRows = [];
+      cache.dealsSrc = EMPTY_DEALS;
+      cache.dealsRows = [];
+      cache.positionsSrc = EMPTY_CLOSED_POSITIONS;
+      cache.positionsRows = [];
+    }
+
+    const mapMatchingForTab = <T extends object>(sourceList: readonly T[], fallback: HistoryRecordKind): HistoryRow[] => {
+      if (sourceList.length === 0) return [];
+      const mapped: HistoryRow[] = [];
+      for (let i = 0; i < sourceList.length; i += 1) {
+        const record = sourceList[i];
+        const kind = classifyHistoryRecord(record, fallback);
+        if (!recordKindMatchesHistoryTab(tab, kind)) continue;
+        mapped.push(mapServerRecordToHistoryRow(record, fallback, kind));
+      }
+      return mapped;
+    };
+
     if (cache.ordersSrc !== orderHistory) {
       cache.ordersSrc = orderHistory;
-      cache.ordersRows = orderHistory.map((row) => mapServerRecordToHistoryRow(row, 'order'));
+      cache.ordersRows = mapMatchingForTab(orderHistory, 'order');
     }
     if (cache.dealsSrc !== dealHistory) {
       cache.dealsSrc = dealHistory;
-      cache.dealsRows = dealHistory.map((row) => mapServerRecordToHistoryRow(row, 'deal'));
+      cache.dealsRows = mapMatchingForTab(dealHistory, 'deal');
     }
     if (cache.positionsSrc !== positionHistory) {
       cache.positionsSrc = positionHistory;
-      cache.positionsRows = positionHistory.map((row) => mapServerRecordToHistoryRow(row, 'closed-position'));
+      cache.positionsRows = mapMatchingForTab(positionHistory, 'closed-position');
     }
 
     // One list per kind. Positions from the positions list win when the same row is in two lists.
@@ -1157,7 +1213,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     for (const row of cache.ordersRows) pushUnique(row);
     for (const row of cache.dealsRows) pushUnique(row);
     return rows;
-  }, [dealHistory, orderHistory, positionHistory]);
+  }, [dealHistory, orderHistory, positionHistory, tab]);
 
   // The rows for the chosen tab, before sorting.
   const baseData = useMemo<HistoryRow[]>(
@@ -1168,6 +1224,41 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
   // Give every row a stable list key before sorting, then sort in the chosen order.
   const keyedBaseData = useMemo(() => keyHistoryRows(baseData), [baseData]);
   const data = useMemo(() => sortHistoryRows(keyedBaseData, sortBy), [keyedBaseData, sortBy]);
+
+  // Viewport-first lazy loading: only mount what fills the current screen first, then
+  // progressively append bounded batches on scroll (`onEndReached`) on both Android & iOS.
+  const { height: windowHeight } = useWindowDimensions();
+  const viewportConfig = useMemo(() => computeHistoryViewportConfig(windowHeight), [windowHeight]);
+  const [visibleRowLimit, setVisibleRowLimit] = useState<number>(() => viewportConfig.initialVisibleCount);
+  const loadingMoreRef = useRef(false);
+
+  useEffect(() => {
+    loadingMoreRef.current = false;
+    setVisibleRowLimit(viewportConfig.initialVisibleCount);
+  }, [tab, sortBy, historyRange, historyFromMs, historyToMs, accountLogin, viewportConfig.initialVisibleCount]);
+
+  const visibleData = useMemo(
+    () => sliceVisibleHistoryRows(data, visibleRowLimit),
+    [data, visibleRowLimit],
+  );
+  const hasMoreRows = shouldAdvanceLazyBatch(visibleData.length, data.length);
+
+  const handleLoadMoreHistory = useCallback(() => {
+    if (!hasMoreRows || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    startTransition(() => {
+      setVisibleRowLimit((current) =>
+        computeNextLazyVisibleCount(current, data.length, viewportConfig.lazyBatchSize),
+      );
+    });
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        loadingMoreRef.current = false;
+      });
+    } else {
+      loadingMoreRef.current = false;
+    }
+  }, [data.length, hasMoreRows, viewportConfig.lazyBatchSize]);
 
   // Draws one row of the list.
   const renderHistoryRow = useCallback(
@@ -1239,6 +1330,19 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     else { void refetchPositionHistory(); void refetchDeals(); }
   }, [accountLogin, historyDataActive, refetchDeals, refetchOrders, refetchPositionHistory, tab]);
 
+  // True while additional server history pages are streaming after the first viewport painted.
+  const historyFetchingMore =
+    accountLogin !== undefined &&
+    visibleData.length > 0 &&
+    !historyError &&
+    (tab === 'Orders'
+      ? ordersFetching
+      : tab === 'Deals'
+        ? dealsFetching
+        : tab === 'Deals & Orders'
+          ? dealsFetching || ordersFetching
+          : positionsFetching || dealsFetching);
+
   // Message for an empty list: an error text, or a warning that the server sent only part of the
   // deals (does not matter for the Orders tab). None when there is no account.
   const historyNotice = accountLogin === undefined ? null : historyError ? t('Could not refresh history. Please retry.') : tab !== 'Orders' && historyComplete === false ? t('History is incomplete. Some records and totals may be missing.') : null;
@@ -1256,13 +1360,41 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
 
   const listEmptyComponent = useMemo(
     () => (
-      <View style={{ padding: 24, alignItems: 'center', gap: 12 }} accessibilityLiveRegion="polite">
-        {historyLoading ? <ActivityIndicator color={listT.accent} /> : null}
-        <Text style={[styles.emptyText, { color: listT.textMuted }]}>{historyLoading ? t('Loading history...') : historyNotice ?? t('No history records')}</Text>
-        {!historyLoading && historyNotice ? <FastPressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={retryHistory}><Text style={{ color: listT.accent }}>{t('Retry')}</Text></FastPressable> : null}
+      <View style={lazyStyles.emptyWrap} accessibilityLiveRegion="polite">
+        {historyLoading ? (
+          <>
+            <View style={lazyStyles.loadingBadgeRow}>
+              <ActivityIndicator size="small" color={listT.accent} />
+              <Text style={[styles.emptyText, { color: listT.textMuted }]}>{t('Loading history...')}</Text>
+            </View>
+            <HistoryViewportSkeleton count={viewportConfig.skeletonRowCount} isDark={listIsDark} />
+          </>
+        ) : (
+          <View style={lazyStyles.emptyMessageBox}>
+            <Text style={[styles.emptyText, { color: listT.textMuted }]}>{historyNotice ?? t('No history records')}</Text>
+            {historyNotice ? <FastPressable accessibilityRole="button" accessibilityLabel={t('Retry')} onPress={retryHistory}><Text style={{ color: listT.accent }}>{t('Retry')}</Text></FastPressable> : null}
+          </View>
+        )}
       </View>
     ),
-    [historyLoading, historyNotice, listT.accent, listT.textMuted, retryHistory, styles.emptyText, t],
+    [historyLoading, historyNotice, listIsDark, listT.accent, listT.textMuted, retryHistory, styles.emptyText, t, viewportConfig.skeletonRowCount],
+  );
+
+  const listFooterComponent = useMemo(
+    () => (
+      <HistoryLazyFooter
+        visibleCount={visibleData.length}
+        totalCount={data.length}
+        hasMoreRows={hasMoreRows}
+        fetchingMore={historyFetchingMore}
+        initialVisibleCount={viewportConfig.initialVisibleCount}
+        accentColor={listT.accent}
+        mutedColor={listT.textMuted}
+        loadingMoreLabel={t('Loading more...')}
+        recordsLabel={t('records')}
+      />
+    ),
+    [data.length, hasMoreRows, historyFetchingMore, listT.accent, listT.textMuted, t, viewportConfig.initialVisibleCount, visibleData.length],
   );
 
   // Everything under the top bar, built once and only rebuilt when one of the listed values
@@ -1355,21 +1487,24 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             automaticallyAdjustsScrollIndicatorInsets={false}
             style={styles.iosStickyList}
             extraData={tab}
-            data={data}
+            data={visibleData}
             keyExtractor={historyRowKey}
             contentContainerStyle={listContentContainerStyle}
             showsVerticalScrollIndicator={false}
-            initialNumToRender={isScreenFocused ? 8 : 3}
-            maxToRenderPerBatch={8}
-            updateCellsBatchingPeriod={50}
-            windowSize={isScreenFocused ? 7 : 2}
+            initialNumToRender={isScreenFocused ? viewportConfig.initialRenderCount : 3}
+            maxToRenderPerBatch={6}
+            updateCellsBatchingPeriod={32}
+            windowSize={isScreenFocused ? 5 : 2}
             removeClippedSubviews={false}
             scrollEventThrottle={1}
             onScroll={iosHeroScrollEvent}
+            onEndReached={handleLoadMoreHistory}
+            onEndReachedThreshold={0.45}
             {...iosScrollPauseHandlers}
             ListHeaderComponent={listHeader}
             renderItem={renderHistoryRow}
             ListEmptyComponent={listEmptyComponent}
+            ListFooterComponent={listFooterComponent}
           />
           <Animated.View
             pointerEvents="box-none"
@@ -1404,15 +1539,17 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
             : undefined)}
           style={styles.list}
           extraData={tab}
-          data={data}
+          data={visibleData}
           keyExtractor={historyRowKey}
           contentContainerStyle={listContentContainerStyle}
           showsVerticalScrollIndicator={false}
-          initialNumToRender={isScreenFocused ? 8 : 3}
-          maxToRenderPerBatch={Platform.OS === 'ios' ? 8 : 10}
-          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 50 : 16}
-          windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 7 : 5) : 2}
+          initialNumToRender={isScreenFocused ? viewportConfig.initialRenderCount : 3}
+          maxToRenderPerBatch={Platform.OS === 'ios' ? 6 : 8}
+          updateCellsBatchingPeriod={Platform.OS === 'ios' ? 32 : 16}
+          windowSize={isScreenFocused ? (Platform.OS === 'ios' ? 5 : 4) : 2}
           removeClippedSubviews={Platform.OS === 'android'}
+          onEndReached={handleLoadMoreHistory}
+          onEndReachedThreshold={0.45}
           {...iosScrollPauseHandlers}
 
           // Everything above the rows scrolls with the list.
@@ -1421,10 +1558,13 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
           // How each row is drawn.
           renderItem={renderHistoryRow}
 
-          // Shown when the list is empty: a spinner and "Loading history...", or the
+          // Shown when the list is empty: viewport skeleton rows + "Loading history...", or the
           // error/incomplete message with a Retry button, or "No history records". Screen readers
           // announce changes.
           ListEmptyComponent={listEmptyComponent}
+
+          // Subtle inline spinner while lazy-loading next batches or streaming older server pages.
+          ListFooterComponent={listFooterComponent}
         />
       </>
     );
@@ -1435,10 +1575,11 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     balance,
     closedCommission,
     currency,
-    data,
+    data.length,
     deposit,
     filledCount,
     handleIosHeroOverlayLayout,
+    handleLoadMoreHistory,
     handleSelectTab,
     historyError,
     historyLoading,
@@ -1452,6 +1593,7 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     isScreenFocused,
     listContentContainerStyle,
     listEmptyComponent,
+    listFooterComponent,
     listIsDark,
     listT,
     netProfit,
@@ -1465,6 +1607,8 @@ const HistoryScreenInner = memo(function HistoryScreenInner({ isScreenFocused }:
     tab,
     toggleHistorySummaryDetails,
     totalClosedPnl,
+    viewportConfig.initialRenderCount,
+    visibleData,
     winRate,
   ]);
 
@@ -1900,7 +2044,7 @@ function HistoryTradeLikeBody({
         {profitText !== null ? (
           <Text
             numberOfLines={1}
-            adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit ?? 0) >= 1000}
+            adjustsFontSizeToFit={Math.abs(profit ?? 0) >= 1000}
             minimumFontScale={0.82}
             style={[hRow.pnl, HISTORY_IOS_PLAIN && hRow.pnlPlain, { color: (profit ?? 0) >= 0 ? T.trading.profit : T.trading.loss }]}
           >
@@ -1989,7 +2133,7 @@ const HistoryItemRow = memo(function HistoryItemRow({
           priceFallback={item.line2}
           profit={profit}
           currency={currency}
-          timeText={profit === null ? shortTime(item.time) : item.time}
+          timeText={profit === null ? (item.displayShortTime ?? shortTime(item.time)) : item.time}
           statusSlot={(
             <>
               {/* Status badge (FILLED, CANCELED, ...). The iPhone look leaves out FILLED and CLOSED
@@ -2071,14 +2215,14 @@ const HistoryItemRow = memo(function HistoryItemRow({
             {profit !== null ? (
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit) >= 1000}
+                adjustsFontSizeToFit={Math.abs(profit) >= 1000}
                 minimumFontScale={0.82}
                 style={[rStyles.pnlText, { color: profit >= 0 ? T.trading.profit : T.down }]}
               >
                 {profit >= 0 ? '+' : ''}{profit.toFixed(2)}
               </Text>
             ) : (
-              <Text style={[rStyles.timeOnly, { color: T.textSub }]}>{shortTime(item.time)}</Text>
+              <Text style={[rStyles.timeOnly, { color: T.textSub }]}>{item.displayShortTime ?? shortTime(item.time)}</Text>
             )}
           </View>
         </View>
@@ -2119,6 +2263,12 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
   const closePrice = typeof item.closePrice === 'number' ? item.closePrice : NaN;
   const profit = typeof item.profit === 'number' ? item.profit : 0;
 
+  const displaySymbol = item.displaySymbol ?? fmt.symbol(symbol);
+  const displayLots = item.displayLots ?? formatHistoryLots(volumeNum);
+  const displayOpenPrice = item.displayOpenPrice ?? (Number.isFinite(openPrice) ? formatBackendPrice(openPrice) : '---');
+  const displayClosePrice = item.displayClosePrice ?? (Number.isFinite(closePrice) ? formatBackendPrice(closePrice) : '---');
+  const displayTimeWide = item.displayTimeWide ?? item.time.replace(' ', '   ');
+
   if (HISTORY_IOS_PLAIN) {
     return (
       <View
@@ -2139,17 +2289,17 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
         <HistoryTradeLikeBody
           T={T}
           ticket={item.ticketLabel}
-          symbol={fmt.symbol(symbol)}
+          symbol={displaySymbol}
           side={sideLabel}
           isBuy={isBuy}
           isSell={isSell}
-          volume={formatHistoryLots(volumeNum)}
-          openText={Number.isFinite(openPrice) ? formatBackendPrice(openPrice) : '---'}
-          closeText={Number.isFinite(closePrice) ? formatBackendPrice(closePrice) : '---'}
+          volume={displayLots}
+          openText={displayOpenPrice}
+          closeText={displayClosePrice}
           priceFallback=""
           profit={profit}
           currency={currency}
-          timeText={item.time.replace(' ', '   ')}
+          timeText={displayTimeWide}
         />
 
         {/* Optional comment line. The iPhone look leaves out the broker's automatic
@@ -2205,7 +2355,7 @@ const ClosedPositionRow = memo(function ClosedPositionRow({ item, T, isDark, cur
           <View style={cpStyles.rightCol}>
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit={Platform.OS !== 'ios' || Math.abs(profit) >= 1000}
+              adjustsFontSizeToFit={Math.abs(profit) >= 1000}
               minimumFontScale={0.82}
               style={[cpStyles.pnl, { color: profit >= 0 ? T.trading.profit : T.trading.loss }]}
             >
@@ -2876,3 +3026,157 @@ function withHistoryIosPlainSurfaces(styles: ReturnType<typeof createHistoryStyl
   historyIosPlainStyles.set(styles, plain);
   return plain;
 }
+
+// Lightweight viewport-fitted skeleton rows shown while initial History data loads.
+// Keeps the screen structured with zero animated timer overhead on both Android and iOS.
+const HistoryViewportSkeleton = memo(function HistoryViewportSkeleton({
+  count,
+  isDark,
+}: {
+  count: number;
+  isDark: boolean;
+}) {
+  const barPrimary = isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(15, 23, 42, 0.08)';
+  const barSecondary = isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.05)';
+  const rows = Array.from({ length: count }, (_, idx) => idx);
+  return (
+    <View style={lazyStyles.skeletonList} pointerEvents="none" accessibilityElementsHidden>
+      {rows.map((idx) => (
+        <View key={idx} style={lazyStyles.skeletonRow}>
+          <View style={lazyStyles.skeletonLeft}>
+            <View style={lazyStyles.skeletonTopLine}>
+              <View style={[lazyStyles.skeletonSymbol, { backgroundColor: barPrimary, width: idx % 2 === 0 ? 74 : 62 }]} />
+              <View style={[lazyStyles.skeletonTag, { backgroundColor: barSecondary }]} />
+            </View>
+            <View style={[lazyStyles.skeletonPrice, { backgroundColor: barSecondary, width: idx % 3 === 0 ? 128 : 112 }]} />
+          </View>
+          <View style={[lazyStyles.skeletonPnl, { backgroundColor: barPrimary, width: idx % 2 === 0 ? 64 : 54 }]} />
+        </View>
+      ))}
+    </View>
+  );
+});
+
+// Subtle industry-standard lazy-loading footer shown beneath the viewport slice while
+// scrolling reveals more batches or background server pages continue streaming.
+const HistoryLazyFooter = memo(function HistoryLazyFooter({
+  visibleCount,
+  totalCount,
+  hasMoreRows,
+  fetchingMore,
+  initialVisibleCount,
+  accentColor,
+  mutedColor,
+  loadingMoreLabel,
+  recordsLabel,
+}: {
+  visibleCount: number;
+  totalCount: number;
+  hasMoreRows: boolean;
+  fetchingMore: boolean;
+  initialVisibleCount: number;
+  accentColor: string;
+  mutedColor: string;
+  loadingMoreLabel: string;
+  recordsLabel: string;
+}) {
+  if (visibleCount === 0) return null;
+  if (hasMoreRows || fetchingMore) {
+    return (
+      <View style={lazyStyles.footerRow} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={accentColor} />
+        <Text style={[lazyStyles.footerText, { color: mutedColor }]}>{loadingMoreLabel}</Text>
+      </View>
+    );
+  }
+  if (totalCount > initialVisibleCount) {
+    return (
+      <View style={lazyStyles.footerEndRow}>
+        <Text style={[lazyStyles.footerEndText, { color: mutedColor }]}>{`${totalCount} ${recordsLabel}`}</Text>
+      </View>
+    );
+  }
+  return null;
+});
+
+const lazyStyles = StyleSheet.create({
+  emptyWrap: {
+    width: '100%',
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  emptyMessageBox: {
+    padding: 24,
+    alignItems: 'center',
+    gap: 12,
+  },
+  loadingBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  skeletonList: {
+    width: '100%',
+    paddingHorizontal: 16,
+    gap: 2,
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 11,
+  },
+  skeletonLeft: {
+    gap: 6,
+    flex: 1,
+  },
+  skeletonTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  skeletonSymbol: {
+    height: 14,
+    borderRadius: 5,
+  },
+  skeletonTag: {
+    height: 12,
+    width: 44,
+    borderRadius: 4,
+  },
+  skeletonPrice: {
+    height: 11,
+    borderRadius: 4,
+  },
+  skeletonPnl: {
+    height: 15,
+    borderRadius: 5,
+    marginLeft: 12,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+  },
+  footerText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.medium,
+    includeFontPadding: false,
+  },
+  footerEndRow: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    opacity: 0.55,
+  },
+  footerEndText: {
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+});

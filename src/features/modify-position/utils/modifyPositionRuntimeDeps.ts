@@ -71,6 +71,7 @@ function readBrokerMetaFields(symbol: string): Partial<ModifyPositionTarget> {
   return {
     ...(meta.digits !== undefined ? { digits: meta.digits } : {}),
     ...(meta.tickSize !== undefined ? { tickSize: meta.tickSize } : {}),
+    ...(meta.tickValue !== undefined ? { tickValue: meta.tickValue } : {}),
     ...(stopsLevel !== undefined ? { stopsLevel } : {}),
     ...(meta.stepVolume !== undefined ? { volumeStep: meta.stepVolume } : {}),
     ...(meta.minVolume !== undefined ? { minVolume: meta.minVolume } : {}),
@@ -123,6 +124,10 @@ export function positionItemToModifyTarget(item: PositionItem): ModifyPositionTa
     ...readBrokerMetaFields(item.symbol),
     ...(item.contractSize !== undefined ? { contractSize: item.contractSize } : {}),
     ...(Number.isFinite(stateVersion) ? { stateVersion } : {}),
+    ...(Number.isFinite(item.pnl) ? { pnl: item.pnl } : {}),
+    ...(item.pnlReported !== undefined ? { pnlReported: item.pnlReported } : {}),
+    ...(Number.isFinite(item.swap) ? { swap: item.swap } : {}),
+    ...(Number.isFinite(item.currentPrice) && item.currentPrice > 0 ? { currentPrice: item.currentPrice } : {}),
   };
 }
 

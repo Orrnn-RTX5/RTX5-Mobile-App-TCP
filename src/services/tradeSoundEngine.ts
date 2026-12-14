@@ -8,8 +8,10 @@
 //   - Zero top-level React Native imports: 100% safe to import in Node unit
 //     tests and pure API modules (`placeMarketOrder.ts`, `positions/index.ts`,
 //     `positions/closeBy.ts`).
-//   - Deduplicates by explicit `dedupeKey` (2 s window) and coalesces rapid
-//     bulk-close bursts so closing 20 positions plays 1 clean settlement chime.
+//   - Deduplicates by explicit `dedupeKey` (2 s window), coalesces rapid bursts,
+//     and supports batch-scoped suppression (`beginTradeSoundBatch`) so a
+//     sequential bulk close across 20 positions plays strictly 1 settlement chime
+//     regardless of how long the broker round-trips take.
 //   - Queues sounds briefly (2.5 s TTL) if a trade completes while the hidden
 //     native `<TradeSoundHost />` WebView is waking up, then flushes instantly
 //     once `SOUND_READY` arrives.
@@ -56,6 +58,16 @@ interface QueuedSound {
   readonly kind: TradeSoundKind;
   readonly queuedAt: number;
 }
+
+interface ActiveSoundBatch {
+  played: boolean;
+}
+
+const activeBatchesByKind: Record<TradeSoundKind, Set<ActiveSoundBatch>> = {
+  buy: new Set(),
+  sell: new Set(),
+  close: new Set(),
+};
 
 let pendingQueue: QueuedSound[] = [];
 
@@ -177,6 +189,25 @@ export function registerTradeSoundNativeHost(host: TradeSoundHostController | nu
 }
 
 /**
+ * Opens a batch scope for a trade sound kind (for example a sequential bulk
+ * close across many open positions). While any batch for `kind` is active, at
+ * most ONE sound of `kind` plays across the entire batch regardless of total
+ * wall-clock duration; subsequent plays of the same kind are suppressed until
+ * the returned idempotent release callback runs. Other kinds (e.g. a concurrent
+ * Buy/Sell during a Close batch) remain unaffected.
+ */
+export function beginTradeSoundBatch(kind: TradeSoundKind): () => void {
+  const batch: ActiveSoundBatch = { played: false };
+  activeBatchesByKind[kind].add(batch);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeBatchesByKind[kind].delete(batch);
+  };
+}
+
+/**
  * Plays the canonical institutional sound for a confirmed Buy, Sell, or Close
  * trade action. Never throws; safe to call from API layers, hooks, or tests.
  */
@@ -185,6 +216,17 @@ export function playTradeSound(
   options: PlayTradeSoundOptions = {},
 ): boolean {
   if (!soundsEnabled) return false;
+
+  // 0. Active batch guard: sequential multi-trade operations (bulk close,
+  //    multiple close-by fallback) play at most 1 confirmation chime total.
+  const activeBatches = activeBatchesByKind[kind];
+  if (activeBatches.size > 0) {
+    for (const batch of activeBatches) {
+      if (batch.played) {
+        return false;
+      }
+    }
+  }
 
   const now = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
   pruneStaleDedupeKeys(now);
@@ -201,7 +243,7 @@ export function playTradeSound(
     }
   }
 
-  // 2. Per-kind burst coalescing (bulk close plays 1 clean settlement chime).
+  // 2. Per-kind burst coalescing (rapid overlapping closes play 1 clean chime).
   const minInterval = kind === 'close' ? CLOSE_BURST_COALESCE_MS : OPEN_BURST_COALESCE_MS;
   const lastForKind = lastPlayedAtByKind[kind];
   if (lastForKind > 0 && now - lastForKind < minInterval) {
@@ -210,6 +252,11 @@ export function playTradeSound(
 
   lastPlayedAtByKind[kind] = now;
   lastAnyPlayedAt = now;
+  if (activeBatches.size > 0) {
+    for (const batch of activeBatches) {
+      batch.played = true;
+    }
+  }
 
   if (options.triggerHaptic !== false) {
     triggerOptionalSuccessHaptic();
@@ -260,6 +307,9 @@ export function resetTradeSoundEngineForTests(): void {
   lastPlayedAtByKind.sell = 0;
   lastPlayedAtByKind.close = 0;
   lastAnyPlayedAt = 0;
+  activeBatchesByKind.buy.clear();
+  activeBatchesByKind.sell.clear();
+  activeBatchesByKind.close.clear();
   pendingQueue = [];
 }
 

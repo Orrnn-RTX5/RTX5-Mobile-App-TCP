@@ -247,6 +247,8 @@ export const fetchAccountDealHistory = async (
     from?: number;
     to?: number;
     maxPages?: number;
+    /** Optional smaller first-page size (e.g. 60) so the first viewport paints immediately before bulk pages follow. */
+    initialPageSize?: number;
     fetchPage?: AccountDealsPageFetcher;
     onProgress?: (partial: DealHistoryResult) => void;
   }> = {},
@@ -254,15 +256,23 @@ export const fetchAccountDealHistory = async (
   const customFetchPage = options.fetchPage;
   const requestedPages = options.maxPages ?? ACCOUNT_DEALS_MAX_PAGES;
   const maxPages = Number.isFinite(requestedPages) ? Math.max(1, Math.min(ACCOUNT_DEALS_MAX_PAGES, Math.floor(requestedPages))) : ACCOUNT_DEALS_MAX_PAGES;
+  const firstPageLimit =
+    typeof options.initialPageSize === 'number' &&
+    Number.isFinite(options.initialPageSize) &&
+    options.initialPageSize > 0
+      ? Math.max(1, Math.min(ACCOUNT_DEALS_PAGE_SIZE, Math.floor(options.initialPageSize)))
+      : ACCOUNT_DEALS_PAGE_SIZE;
+  const useTicketDedup = firstPageLimit < ACCOUNT_DEALS_PAGE_SIZE;
   const deals: Deal[] = [];
   const seenSignatures = new Set<string>();
+  const seenTickets = useTicketDedup ? new Set<number>() : null;
   let offset = 0;
   const result = (complete: boolean, reason: DealHistoryResult['reason'] = null): DealHistoryResult => ({ deals: deals.slice(), complete, reason, fullFetchedAt: Date.now() });
 
   // Walk pages sequentially up to `maxPages`
   for (let page = 0; page < maxPages; page += 1) {
-    // Halt immediately before launching another 1,000-row (~375 KB) loopback page
-    // during iOS inactive/background suspension or OTA reload quiesce (`RTX5-MOBILE-3`).
+    // Halt immediately before launching another loopback page during iOS
+    // inactive/background suspension or OTA reload quiesce (`RTX5-MOBILE-3`).
     if (isTimedFetchOtaReloadQuiesced()) {
       throw createLifecycleAbortError('Request aborted: OTA update reload in progress.');
     }
@@ -270,12 +280,13 @@ export const fetchAccountDealHistory = async (
       throw createLifecycleAbortError('Request aborted: app is suspended in background.');
     }
 
+    const pageLimit = page === 0 ? firstPageLimit : ACCOUNT_DEALS_PAGE_SIZE;
     let rows: Deal[];
     let headerNextOffset: number | null = null;
     if (customFetchPage) {
-      rows = readDealsPayload(await customFetchPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to));
+      rows = readDealsPayload(await customFetchPage(pageLimit, offset, options.from, options.to));
     } else {
-      const pageResult = await dealsApi.getAccountDealsPage(ACCOUNT_DEALS_PAGE_SIZE, offset, options.from, options.to);
+      const pageResult = await dealsApi.getAccountDealsPage(pageLimit, offset, options.from, options.to);
       rows = pageResult.deals;
       headerNextOffset = pageResult.nextOffset;
     }
@@ -287,18 +298,34 @@ export const fetchAccountDealHistory = async (
     const signature = dealPageSignature(rows);
     if (seenSignatures.has(signature)) return result(false, 'repeated-page');
     seenSignatures.add(signature);
-    deals.push(...rows);
 
-    // A page shorter than 1000 rows is the final page (unless `X-Next-Offset` explicitly indicates more rows)
-    if (rows.length < ACCOUNT_DEALS_PAGE_SIZE) return result(true);
+    if (seenTickets) {
+      let addedCount = 0;
+      for (const row of rows) {
+        if (Number.isFinite(row.ticket) && row.ticket > 0) {
+          if (seenTickets.has(row.ticket)) continue;
+          seenTickets.add(row.ticket);
+        }
+        deals.push(row);
+        addedCount += 1;
+      }
+      // If a subsequent full page yielded zero unseen deals, the server ignored offset.
+      if (page > 0 && addedCount === 0) return result(false, 'repeated-page');
+    } else {
+      deals.push(...rows);
+    }
 
-    // Emit first-page progress so the History UI can render immediately while remaining pages load
-    if (page === 0) {
+    // A page shorter than its requested limit is the final page
+    if (rows.length < pageLimit) return result(true);
+
+    // Emit progress after the fast first viewport page (and after the first full bulk page)
+    // so the History UI renders immediately and updates smoothly while remaining pages stream.
+    if (page === 0 || (useTicketDedup && page === 1)) {
       options.onProgress?.(result(false));
     }
 
     // Prefer gateway `X-Next-Offset` header when present because page-0 RAM overlay
-    // can return up to 1,050 rows while persisted DB offset advances by persisted count.
+    // can return extra rows while persisted DB offset advances by persisted count.
     offset = headerNextOffset !== null && headerNextOffset > offset
       ? headerNextOffset
       : offset + rows.length;

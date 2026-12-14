@@ -4,8 +4,9 @@
 // in plain Node without native modules present.
 
 import { memo, useState, type ComponentType } from 'react';
-import { ActivityIndicator, Platform, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 import type { ModifyPositionPalette } from './theme';
@@ -15,6 +16,11 @@ import type {
   ModifyPositionTarget,
   PendingExpiryMode,
 } from './types';
+import {
+  PROTECTION_PRESET_PIPS,
+  type ProtectionImpactMetrics,
+  type RiskRewardMetrics,
+} from './utils/protectionMetrics';
 
 export interface ModifyPositionFormProps {
   kind: ModifyPositionModalKind;
@@ -62,6 +68,15 @@ export interface ModifyPositionFormProps {
   initialFocusProtection?: 'sl' | 'tp' | null;
   slIsLivePreview?: boolean;
   tpIsLivePreview?: boolean;
+  slImpact?: ProtectionImpactMetrics | null;
+  tpImpact?: ProtectionImpactMetrics | null;
+  riskReward?: RiskRewardMetrics | null;
+  slViolationHint?: string | null;
+  tpViolationHint?: string | null;
+  canUseProtectionPresets?: boolean;
+  onApplySlPreset?: (pips: number) => void;
+  onApplyTpPreset?: (pips: number) => void;
+  isDirty?: boolean;
 
   // Pending Order specific fields (kind === 'pending-order')
   pendingPriceInput: string;
@@ -125,6 +140,8 @@ export interface ModifyPositionActionDockProps {
   errorBanner: string | null;
   successBanner: string | null;
   compact?: boolean;
+  isDark?: boolean;
+  isDirty?: boolean;
 }
 
 type NativeDateTimePickerModule = {
@@ -177,7 +194,7 @@ function formatExpiryLabel(ms: number | null): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
-type FocusedField = 'volume' | 'sl' | 'tp' | 'slPoints' | 'tpPoints' | null;
+type FocusedField = 'volume' | 'sl' | 'tp' | 'slPoints' | 'tpPoints' | 'comment' | null;
 
 const EXPIRY_OPTIONS: ReadonlyArray<{ key: PendingExpiryMode; label: string }> = [
   { key: 'GTC', label: 'GTC' },
@@ -210,32 +227,31 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
     errorBanner,
     successBanner,
     compact = false,
+    isDark = false,
+    isDirty = false,
   } = props;
 
   return (
-    <View style={{ gap: compact ? 8 : 10 }}>
+    <View style={[styles.dockRoot, { gap: compact ? 8 : 10 }]}>
       {errorBanner ? (
         <View
           accessibilityRole="alert"
-          style={{
-            minHeight: compact ? 36 : 42,
-            justifyContent: 'center',
-            alignItems: 'center',
-            paddingHorizontal: 14,
-            paddingVertical: compact ? 7 : 10,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: palette.alertErrorBorder,
-            backgroundColor: palette.alertErrorBg,
-          }}
+          style={[
+            styles.dockBanner,
+            {
+              minHeight: compact ? 36 : 42,
+              paddingVertical: compact ? 7 : 10,
+              borderColor: palette.alertErrorBorder,
+              backgroundColor: palette.alertErrorBg,
+            },
+          ]}
         >
+          <Ionicons name="alert-circle" size={16} color={palette.alertErrorText} />
           <Text
-            style={{
-              color: palette.alertErrorText,
-              fontSize: FONT_SIZE.sm,
-              fontWeight: FONT_WEIGHT.medium,
-              textAlign: 'center',
-            }}
+            style={[
+              styles.dockBannerText,
+              { color: palette.alertErrorText },
+            ]}
           >
             {errorBanner}
           </Text>
@@ -243,25 +259,22 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
       ) : successBanner ? (
         <View
           accessibilityRole="alert"
-          style={{
-            minHeight: compact ? 36 : 42,
-            justifyContent: 'center',
-            alignItems: 'center',
-            paddingHorizontal: 14,
-            paddingVertical: compact ? 7 : 10,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: palette.alertSuccessBorder,
-            backgroundColor: palette.alertSuccessBg,
-          }}
+          style={[
+            styles.dockBanner,
+            {
+              minHeight: compact ? 36 : 42,
+              paddingVertical: compact ? 7 : 10,
+              borderColor: palette.alertSuccessBorder,
+              backgroundColor: palette.alertSuccessBg,
+            },
+          ]}
         >
+          <Ionicons name="checkmark-circle" size={16} color={palette.alertSuccessText} />
           <Text
-            style={{
-              color: palette.alertSuccessText,
-              fontSize: FONT_SIZE.sm,
-              fontWeight: FONT_WEIGHT.medium,
-              textAlign: 'center',
-            }}
+            style={[
+              styles.dockBannerText,
+              { color: palette.alertSuccessText },
+            ]}
           >
             {successBanner}
           </Text>
@@ -269,68 +282,90 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
       ) : null}
       {mode === 'modify' ? (
         <>
+          <View
+            style={[
+              { borderRadius: 14 },
+              !modifyDisabled && Platform.OS === 'ios'
+                ? {
+                    shadowColor: palette.primaryCtaGradientEnd,
+                    shadowOpacity: isDark ? 0.22 : isDirty ? 0.28 : 0.18,
+                    shadowRadius: 10,
+                    shadowOffset: { width: 0, height: 4 },
+                  }
+                : null,
+            ]}
+          >
           <FastPressable
             disabled={modifyDisabled}
             onPress={onSubmitModify}
             accessibilityRole="button"
             accessibilityLabel={modifyButtonLabel}
             accessibilityState={{ disabled: modifyDisabled }}
-            style={{
-              minHeight: compact ? 44 : 46,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              paddingHorizontal: 16,
-              borderRadius: 14,
-              borderWidth: 1,
-              borderColor: palette.modifyBtnBorder,
-              backgroundColor: palette.modifyBtnBg,
-              opacity: modifyDisabled ? 0.42 : 1,
-            }}
+            style={[
+              styles.dockPrimaryOuter,
+              {
+                borderColor: modifyDisabled ? palette.primaryCtaDisabledBorder : palette.primaryCtaBorder,
+                backgroundColor: modifyDisabled ? palette.primaryCtaDisabledBg : undefined,
+              },
+            ]}
           >
-            {isSubmitting ? <ActivityIndicator size="small" color={palette.modifyBtnText} /> : null}
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.82}
-              style={{
-                color: palette.modifyBtnText,
-                fontSize: FONT_SIZE.base,
-                fontWeight: FONT_WEIGHT.semibold,
-                includeFontPadding: false,
-              }}
-            >
-              {isSubmitting ? 'Processing...' : modifyButtonLabel}
-            </Text>
+            {!modifyDisabled ? (
+              <LinearGradient
+                colors={[palette.primaryCtaGradientStart, palette.primaryCtaGradientEnd]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={StyleSheet.absoluteFillObject}
+              />
+            ) : null}
+            <View style={[styles.dockPrimaryInner, { minHeight: compact ? 46 : 48 }]}>
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color={modifyDisabled ? palette.primaryCtaDisabledText : '#FFFFFF'} />
+              ) : (
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={18}
+                  color={modifyDisabled ? palette.primaryCtaDisabledText : '#FFFFFF'}
+                />
+              )}
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                style={[
+                  styles.dockPrimaryText,
+                  { color: modifyDisabled ? palette.primaryCtaDisabledText : '#FFFFFF' },
+                ]}
+              >
+                {isSubmitting ? 'Processing...' : modifyButtonLabel}
+              </Text>
+            </View>
           </FastPressable>
+          </View>
           {kind === 'position' ? (
-            <View style={{ flexDirection: 'row', gap: compact ? 8 : 10 }}>
+            <View style={[styles.dockMarketRow, { gap: compact ? 8 : 8 }]}>
               <FastPressable
                 disabled={sellMarketDisabled}
                 onPress={onSellByMarket}
                 accessibilityRole="button"
                 accessibilityLabel="Sell"
                 accessibilityState={{ disabled: sellMarketDisabled }}
-                style={{
-                  flex: 1,
-                  minHeight: compact ? 42 : 44,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  paddingHorizontal: 12,
-                  borderRadius: 14,
-                  backgroundColor: palette.sellBtnBg,
-                  opacity: sellMarketDisabled ? 0.45 : 1,
-                }}
+                style={[
+                  styles.dockMarketButton,
+                  {
+                    minHeight: compact ? 40 : 42,
+                    backgroundColor: palette.sellBtnBg,
+                    borderColor: palette.sellBtnBorder,
+                    opacity: sellMarketDisabled ? 0.45 : 1,
+                  },
+                ]}
               >
+                <Ionicons name="arrow-down-circle-outline" size={15} color={palette.sellBtnText} />
                 <Text
                   numberOfLines={1}
-                  style={{
-                    color: palette.sellBtnText,
-                    fontSize: FONT_SIZE.md,
-                    fontWeight: FONT_WEIGHT.semibold,
-                    includeFontPadding: false,
-                  }}
+                  style={[
+                    styles.dockMarketText,
+                    { color: palette.sellBtnText },
+                  ]}
                 >
                   Sell
                 </Text>
@@ -341,25 +376,23 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
                 accessibilityRole="button"
                 accessibilityLabel="Buy"
                 accessibilityState={{ disabled: buyMarketDisabled }}
-                style={{
-                  flex: 1,
-                  minHeight: compact ? 42 : 44,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  paddingHorizontal: 12,
-                  borderRadius: 14,
-                  backgroundColor: palette.buyBtnBg,
-                  opacity: buyMarketDisabled ? 0.45 : 1,
-                }}
+                style={[
+                  styles.dockMarketButton,
+                  {
+                    minHeight: compact ? 40 : 42,
+                    backgroundColor: palette.buyBtnBg,
+                    borderColor: palette.buyBtnBorder,
+                    opacity: buyMarketDisabled ? 0.45 : 1,
+                  },
+                ]}
               >
+                <Ionicons name="arrow-up-circle-outline" size={15} color={palette.buyBtnText} />
                 <Text
                   numberOfLines={1}
-                  style={{
-                    color: palette.buyBtnText,
-                    fontSize: FONT_SIZE.md,
-                    fontWeight: FONT_WEIGHT.semibold,
-                    includeFontPadding: false,
-                  }}
+                  style={[
+                    styles.dockMarketText,
+                    { color: palette.buyBtnText },
+                  ]}
                 >
                   Buy
                 </Text>
@@ -374,31 +407,29 @@ export const ModifyPositionActionDock = memo(function ModifyPositionActionDock(p
           accessibilityRole="button"
           accessibilityLabel={closeButtonLabel}
           accessibilityState={{ disabled: closeDisabled }}
-          style={{
-            minHeight: compact ? 44 : 46,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-            paddingHorizontal: 16,
-            borderRadius: 14,
-            borderWidth: 1,
-            borderColor: palette.closeBtnBorder,
-            backgroundColor: palette.closeBtnBg,
-            opacity: closeDisabled ? 0.45 : 1,
-          }}
+          style={[
+            styles.dockCloseButton,
+            {
+              minHeight: compact ? 46 : 48,
+              borderColor: palette.closeBtnBorder,
+              backgroundColor: palette.closeBtnBg,
+              opacity: closeDisabled ? 0.55 : 1,
+            },
+          ]}
         >
-          {isSubmitting ? <ActivityIndicator size="small" color={palette.closeBtnText} /> : null}
+          {isSubmitting ? (
+            <ActivityIndicator size="small" color={palette.closeBtnText} />
+          ) : (
+            <Ionicons name="exit-outline" size={17} color={palette.closeBtnText} />
+          )}
           <Text
             numberOfLines={1}
             adjustsFontSizeToFit
             minimumFontScale={0.82}
-            style={{
-              color: palette.closeBtnText,
-              fontSize: FONT_SIZE.base,
-              fontWeight: FONT_WEIGHT.semibold,
-              includeFontPadding: false,
-            }}
+            style={[
+              styles.dockPrimaryText,
+              { color: palette.closeBtnText },
+            ]}
           >
             {isSubmitting ? 'Processing...' : closeButtonLabel}
           </Text>
@@ -449,6 +480,15 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
     initialFocusProtection,
     slIsLivePreview = false,
     tpIsLivePreview = false,
+    slImpact = null,
+    tpImpact = null,
+    riskReward = null,
+    slViolationHint = null,
+    tpViolationHint = null,
+    canUseProtectionPresets = false,
+    onApplySlPreset,
+    onApplyTpPreset,
+    isDirty = false,
     pendingPriceInput,
     pendingPriceInvalid,
     onPendingPriceChange,
@@ -601,10 +641,10 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   void pointsDisabled;
   void onSlPointsChange;
   void onTpPointsChange;
+  void isDirty;
   const expiryPickerValue = new Date(resolveExpiryBaseMs());
   const expiryMinimumDate = new Date(Date.now());
 
-  const cardBg = palette.cardBg;
   const cardBorder = palette.cardBorder;
   const dividerColor = palette.divider;
   const recessedBg = palette.recessedBg;
@@ -621,12 +661,12 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   const slInputBorderColor = slInvalid
     ? palette.inputInvalidBorder
     : focusedField === 'sl'
-      ? palette.inputFocusBorder
+      ? palette.slAccent
       : recessedBorder;
   const tpInputBorderColor = tpInvalid
     ? palette.inputInvalidBorder
     : focusedField === 'tp'
-      ? palette.inputFocusBorder
+      ? palette.tpAccent
       : recessedBorder;
   const pendingPriceBorderColor = pendingPriceInvalid ? palette.inputInvalidBorder : recessedBorder;
   const pendingLimitBorderColor = pendingLimitPriceInvalid ? palette.inputInvalidBorder : recessedBorder;
@@ -635,8 +675,16 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   const deltaBorder = volumeDelta.direction === 'increase' ? palette.deltaIncBorder : palette.deltaDecBorder;
   const deltaText = volumeDelta.direction === 'increase' ? palette.deltaIncText : palette.deltaDecText;
 
-  const activeSegmentBg = isDark ? '#2C2C2E' : '#FFFFFF';
-  const activeSegmentBorder = isDark ? 'rgba(255, 255, 255, 0.10)' : palette.cardBorder;
+  const activeSegmentBg = palette.segmentActiveBg;
+  const activeSegmentBorder = palette.segmentActiveBorder;
+  const cardShadow = !isDark ? styles.cardShadowLight : null;
+
+  const slColumnActive = focusedField === 'sl' || (slInput.length > 0 && !slIsLivePreview);
+  const tpColumnActive = focusedField === 'tp' || (tpInput.length > 0 && !tpIsLivePreview);
+  const showSlImpact = Boolean(slImpact && !slIsLivePreview);
+  const showTpImpact = Boolean(tpImpact && !tpIsLivePreview);
+  const slPresetPrefix = position.side === 'BUY' ? '-' : '+';
+  const tpPresetPrefix = position.side === 'BUY' ? '+' : '-';
 
   const eyebrowStyle = {
     color: eyebrowColor,
@@ -657,41 +705,40 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
   };
 
   return (
-    <View testID={`modify-position-form-${position.id}`} style={{ gap: compact ? 8 : 11 }}>
-      {/* Clean full-width segmented mode switcher matching the app's Trade / Settings theme. */}
+    <View testID={`modify-position-form-${position.id}`} style={[styles.root, { gap: compact ? 8 : 11 }]}>
+      {/* Clean full-width segmented mode switcher matching the app theme. */}
       {isPendingOrder ? (
         <View
-          style={{
-            minHeight: 40,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            paddingHorizontal: 14,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: cardBorder,
-            backgroundColor: cardBg,
-          }}
+          style={[
+            styles.segmentTrack,
+            {
+              borderColor: palette.cardBorder,
+              backgroundColor: palette.segmentTrackBg,
+            },
+          ]}
         >
-          <Text
-            numberOfLines={1}
-            style={{ color: palette.labelText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.semibold }}
-          >
-            Modify Pending Order
-          </Text>
+          <View style={styles.segmentPendingInner}>
+            <Ionicons name="create-outline" size={15} color={palette.inputFocusBorder} />
+            <Text
+              numberOfLines={1}
+              style={[styles.segmentLabelActive, { color: palette.inputText }]}
+            >
+              Modify Pending Order
+            </Text>
+            <View style={[styles.ticketTag, { backgroundColor: palette.chipBg, borderColor: palette.chipBorder }]}>
+              <Text style={[styles.ticketTagText, { color: palette.chipText }]}>{`#${position.id}`}</Text>
+            </View>
+          </View>
         </View>
       ) : (
         <View
-          style={{
-            minHeight: compact ? 38 : 42,
-            flexDirection: 'row',
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: cardBorder,
-            backgroundColor: cardBg,
-            padding: 3,
-            gap: 3,
-          }}
+          style={[
+            styles.segmentTrack,
+            {
+              borderColor: palette.cardBorder,
+              backgroundColor: palette.segmentTrackBg,
+            },
+          ]}
         >
           <FastPressable
             disabled={isSubmitting}
@@ -699,18 +746,21 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             accessibilityRole="button"
             accessibilityLabel="Modify Position"
             accessibilityState={{ selected: mode === 'modify', disabled: isSubmitting }}
-            style={{
-              flex: 1,
-              minHeight: 34,
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderRadius: 9,
-              borderWidth: 1,
-              borderColor: mode === 'modify' ? activeSegmentBorder : 'transparent',
-              backgroundColor: mode === 'modify' ? activeSegmentBg : 'transparent',
-              opacity: isSubmitting ? 0.45 : 1,
-            }}
+            style={[
+              styles.segmentButton,
+              {
+                borderColor: mode === 'modify' ? activeSegmentBorder : 'transparent',
+                backgroundColor: mode === 'modify' ? activeSegmentBg : 'transparent',
+                opacity: isSubmitting ? 0.45 : 1,
+              },
+              mode === 'modify' && !isDark ? styles.segmentShadowLight : null,
+            ]}
           >
+            <Ionicons
+              name="options-outline"
+              size={14}
+              color={mode === 'modify' ? palette.inputText : eyebrowColor}
+            />
             <Text
               numberOfLines={1}
               style={{
@@ -729,18 +779,21 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             accessibilityRole="button"
             accessibilityLabel="Close Position"
             accessibilityState={{ selected: mode === 'close', disabled: isSubmitting }}
-            style={{
-              flex: 1,
-              minHeight: 34,
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderRadius: 9,
-              borderWidth: 1,
-              borderColor: mode === 'close' ? activeSegmentBorder : 'transparent',
-              backgroundColor: mode === 'close' ? activeSegmentBg : 'transparent',
-              opacity: isSubmitting ? 0.45 : 1,
-            }}
+            style={[
+              styles.segmentButton,
+              {
+                borderColor: mode === 'close' ? activeSegmentBorder : 'transparent',
+                backgroundColor: mode === 'close' ? activeSegmentBg : 'transparent',
+                opacity: isSubmitting ? 0.45 : 1,
+              },
+              mode === 'close' && !isDark ? styles.segmentShadowLight : null,
+            ]}
           >
+            <Ionicons
+              name="exit-outline"
+              size={14}
+              color={mode === 'close' ? palette.inputText : eyebrowColor}
+            />
             <Text
               numberOfLines={1}
               style={{
@@ -756,191 +809,483 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
         </View>
       )}
 
-      {/* Unified native grouped card (#1E1E1E dark / #FFFFFF light) with hairline dividers — zero nested box clutter. */}
-      <View
-        style={{
-          borderRadius: 16,
-          borderWidth: 1,
-          borderColor: cardBorder,
-          backgroundColor: cardBg,
-          overflow: 'hidden',
-        }}
-      >
-        {/* 1. Volume Section */}
-        <View style={{ paddingHorizontal: 14, paddingTop: compact ? 8 : 11, paddingBottom: compact ? 9 : 11, gap: compact ? 6 : 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 }}>
-              <Text style={eyebrowStyle}>VOLUME</Text>
-              <View
-                style={{
-                  paddingHorizontal: 7,
-                  paddingVertical: 2,
-                  borderRadius: 6,
-                  backgroundColor: palette.chipBg,
-                }}
-              >
+      {/* Premium Protection Limits Studio rendered first in modify mode. */}
+      {showProtectionRows ? (
+        <View
+          style={[
+            cardShadow,
+            { borderRadius: 16, backgroundColor: palette.cardBg },
+          ]}
+        >
+          <View
+            style={[
+              styles.card,
+              { borderColor: cardBorder, backgroundColor: palette.cardBg },
+            ]}
+          >
+          <View
+            style={[
+              styles.protectionHeader,
+              {
+                paddingVertical: compact ? 8 : 10,
+                borderBottomColor: palette.divider,
+              },
+            ]}
+          >
+            <View style={styles.protectionHeaderRow}>
+              <View style={styles.protectionHeaderLeft}>
+                <Ionicons name="shield-checkmark-outline" size={14} color={palette.inputFocusBorder} />
                 <Text
                   numberOfLines={1}
-                  style={{
-                    color: palette.chipText,
-                    fontFamily: FONT_FAMILY.mono,
-                    fontSize: FONT_SIZE.micro,
-                    fontWeight: FONT_WEIGHT.medium,
-                    fontVariant: TABULAR_NUMS,
-                    includeFontPadding: false,
-                  }}
+                  style={[
+                    styles.protectionEyebrow,
+                    { color: eyebrowColor },
+                  ]}
                 >
-                  {contractVolumeChip}
+                  PROTECTION LIMITS
                 </Text>
               </View>
-              {showDeltaBadge ? (
+              {riskReward !== null ? (
                 <View
-                  style={{
-                    paddingHorizontal: 7,
-                    paddingVertical: 2,
-                    borderRadius: 6,
-                    borderWidth: 1,
-                    borderColor: deltaBorder,
-                    backgroundColor: deltaBg,
-                  }}
+                  style={[
+                    styles.rrBadge,
+                    { backgroundColor: palette.rrBadgeBg, borderColor: palette.rrBadgeBorder },
+                  ]}
                 >
-                  <Text
-                    style={{
-                      color: deltaText,
-                      fontFamily: FONT_FAMILY.mono,
-                      fontSize: FONT_SIZE.micro,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      fontVariant: TABULAR_NUMS,
-                      includeFontPadding: false,
-                    }}
-                  >
-                    {volumeDelta.badgeText}
-                  </Text>
+                  <Text style={[styles.rrBadgeText, { color: palette.rrBadgeText }]}>{`R:R ${riskReward.label}`}</Text>
+                </View>
+              ) : slIsLivePreview && tpIsLivePreview ? (
+                <View style={[styles.livePreviewTag, { backgroundColor: palette.chipBg }]}>
+                  <Text style={[styles.livePreviewText, { color: palette.unitText }]}>LIVE PREVIEW</Text>
                 </View>
               ) : null}
             </View>
-
-            {showPartialClosePill ? (
-              <FastPressable
-                disabled={isSubmitting}
-                onPress={() => onSwitchMode('close')}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Switch to Partial Close"
-                accessibilityState={{ disabled: isSubmitting }}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 2,
-                  paddingVertical: 2,
-                  opacity: isSubmitting ? 0.45 : 1,
-                }}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: palette.partialCloseText,
-                    fontSize: FONT_SIZE.xs,
-                    fontWeight: FONT_WEIGHT.semibold,
-                    includeFontPadding: false,
-                  }}
-                >
-                  Partial Close
-                </Text>
-                <Ionicons name="chevron-forward" size={13} color={palette.partialCloseText} />
-              </FastPressable>
+            {riskReward !== null ? (
+              <View style={styles.rrBarRow}>
+                <View style={[styles.rrBarSegment, { flex: riskReward.slShare, backgroundColor: palette.slAccent }]} />
+                <View style={[styles.rrBarSegment, { flex: riskReward.tpShare, backgroundColor: palette.tpAccent }]} />
+              </View>
             ) : null}
           </View>
 
-          <View
-            style={{
-              minHeight: compact ? 38 : 42,
-              flexDirection: 'row',
-              alignItems: 'stretch',
-              borderRadius: 11,
-              borderWidth: 1,
-              borderColor: volumeBorderColor,
-              backgroundColor: volumeReadOnly ? palette.inputDisabledBg : recessedBg,
-              overflow: 'hidden',
-            }}
-          >
-            <FastPressable
-              disabled={steppersDisabled}
-              onPress={() => onVolumeStep(-1)}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel="Decrease volume"
-              accessibilityState={{ disabled: steppersDisabled }}
-              style={{
-                width: 48,
-                minHeight: 40,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRightWidth: 1,
-                borderRightColor: dividerColor,
-                opacity: steppersDisabled ? 0.35 : 1,
-              }}
-            >
-              <Ionicons name="remove" size={18} color={palette.inputText} />
-            </FastPressable>
-            <TextInput
-              value={volumeInput}
-              editable={!volumeReadOnly && !isSubmitting}
-              keyboardType="decimal-pad"
-              returnKeyType="done"
-              selectTextOnFocus
-              autoCorrect={false}
-              spellCheck={false}
-              accessibilityLabel={`Volume, ${volumePrecision} decimal places`}
-              placeholderTextColor={palette.inputPlaceholder}
+          {/* Side-by-side Stop Loss & Take Profit columns */}
+          <View style={styles.protectionRow}>
+            {/* Stop Loss column */}
+            <View
               style={[
-                monoInputStyle,
+                styles.protectionColumn,
                 {
-                  flex: 1,
-                  minHeight: compact ? 38 : 42,
-                  fontSize: FONT_SIZE.title,
-                  paddingHorizontal: 8,
-                  textAlign: 'center',
-                  color: volumeReadOnly ? palette.inputDisabledText : palette.inputText,
+                  paddingHorizontal: compact ? 8 : 10,
+                  paddingVertical: compact ? 8 : 10,
+                  gap: compact ? 5 : 7,
+                  backgroundColor: slColumnActive ? palette.slSurfaceBg : palette.cardBg,
                 },
               ]}
-              onChangeText={onVolumeChange}
-              onSubmitEditing={onVolumeBlur}
-              onFocus={() => setFocusedField('volume')}
-              onBlur={() => {
-                setFocusedField(null);
-                onVolumeBlur();
-              }}
-            />
-            <FastPressable
-              disabled={steppersDisabled}
-              onPress={() => onVolumeStep(1)}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel="Increase volume"
-              accessibilityState={{ disabled: steppersDisabled }}
-              style={{
-                width: 48,
-                minHeight: 40,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderLeftWidth: 1,
-                borderLeftColor: dividerColor,
-                opacity: steppersDisabled ? 0.35 : 1,
-              }}
             >
-              <Ionicons name="add" size={18} color={palette.inputText} />
-            </FastPressable>
+              <View style={styles.columnHeaderRow}>
+                <View style={styles.columnTitleGroup}>
+                  <View style={[styles.semanticDot, { backgroundColor: palette.slAccent }]} />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.columnTitle,
+                      { color: palette.titleText },
+                    ]}
+                  >
+                    Stop Loss
+                  </Text>
+                </View>
+                {slInput.length > 0 && !slIsLivePreview ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={onClearSl}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear Stop Loss"
+                    accessibilityState={{ disabled: !protectionEditable }}
+                    style={{ opacity: protectionEditable ? 0.7 : 0.3 }}
+                  >
+                    <Ionicons name="close-circle" size={16} color={eyebrowColor} />
+                  </FastPressable>
+                ) : slIsLivePreview ? (
+                  <View style={[styles.livePill, { backgroundColor: palette.chipBg }]}>
+                    <Text style={[styles.livePillText, { color: palette.unitText }]}>LIVE</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View
+                style={[
+                  styles.stepperRow,
+                  {
+                    minHeight: compact ? 38 : 42,
+                    borderRadius: 11,
+                    borderWidth: slInvalid || focusedField === 'sl' ? 1.25 : 1,
+                    borderColor: slInputBorderColor,
+                    backgroundColor: protectionEditable ? recessedBg : palette.inputDisabledBg,
+                  },
+                ]}
+              >
+                {onStepSl ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={() => onStepSl(-1)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Decrease Stop Loss"
+                    accessibilityState={{ disabled: !protectionEditable }}
+                    style={[
+                      styles.protectionStepper,
+                      {
+                        width: compact ? 30 : 34,
+                        borderRightWidth: 1, borderRightColor: dividerColor,
+                        backgroundColor: palette.stepperBtnBg,
+                        opacity: protectionEditable ? 1 : 0.35,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="remove" size={15} color={slAccent} />
+                  </FastPressable>
+                ) : null}
+                <TextInput
+                  value={slInput}
+                  editable={protectionEditable}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  autoCorrect={false}
+                  spellCheck={false}
+                  autoFocus={initialFocusProtection === 'sl'}
+                  accessibilityLabel="Stop Loss"
+                  placeholder="Not set"
+                  placeholderTextColor={palette.inputPlaceholder}
+                  style={[
+                    monoInputStyle,
+                    styles.protectionInput,
+                    {
+                      minHeight: compact ? 38 : 42,
+                      fontSize: compact ? FONT_SIZE.sm : FONT_SIZE.md,
+                      color: !protectionEditable ? palette.inputDisabledText : slIsLivePreview && focusedField !== 'sl' ? palette.metaText : palette.inputText,
+                    },
+                  ]}
+                  onChangeText={onSlChange}
+                  onFocus={() => {
+                    setFocusedField('sl');
+                    onSlFocusChange?.(true);
+                  }}
+                  onBlur={() => {
+                    setFocusedField(null);
+                    onSlFocusChange?.(false);
+                  }}
+                />
+                {onStepSl ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={() => onStepSl(1)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Increase Stop Loss"
+                    accessibilityState={{ disabled: !protectionEditable }}
+                    style={[
+                      styles.protectionStepper,
+                      {
+                        width: compact ? 30 : 34,
+                        borderLeftWidth: 1, borderLeftColor: dividerColor,
+                        backgroundColor: palette.stepperBtnBg,
+                        opacity: protectionEditable ? 1 : 0.35,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="add" size={15} color={slAccent} />
+                  </FastPressable>
+                ) : null}
+              </View>
+
+              {slInvalid && slViolationHint ? (
+                <View style={styles.hintRow}>
+                  <Ionicons name="alert-circle-outline" size={11} color={palette.inlineErrorText} />
+                  <Text style={[styles.hintText, { color: palette.inlineErrorText }]}>{slViolationHint}</Text>
+                </View>
+              ) : null}
+
+              {canUseProtectionPresets && onApplySlPreset && protectionEditable ? (
+                <View style={styles.presetRow}>
+                  {PROTECTION_PRESET_PIPS.map((pips) => {
+                    const isActivePreset = !slIsLivePreview && slImpact != null && Math.abs(slImpact.pipsFromMarket - pips) < 0.6;
+                    return (
+                      <FastPressable
+                        key={pips}
+                        disabled={isSubmitting}
+                        onPress={() => onApplySlPreset(pips)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Stop Loss preset ${slPresetPrefix}${pips} pips`}
+                        accessibilityState={{ selected: isActivePreset, disabled: isSubmitting }}
+                        style={[
+                          styles.presetChip,
+                          {
+                            minHeight: compact ? 24 : 26,
+                            backgroundColor: isActivePreset ? palette.slSoftBadgeBg : palette.presetChipBg,
+                            borderColor: isActivePreset ? palette.slSurfaceBorder : palette.presetChipBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                          style={[
+                            styles.presetChipText,
+                            { color: isActivePreset ? palette.slSoftBadgeText : palette.slAccent },
+                          ]}
+                        >
+                          {`${slPresetPrefix}${pips}`}
+                        </Text>
+                      </FastPressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              <View style={styles.telemetryRow}>
+                <Text numberOfLines={1} style={[styles.telemetryMuted, { color: palette.unitText }]}>
+                  {slImpact && !slIsLivePreview ? `${slImpact.pointsFromMarket} pts` : 'Not set'}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.telemetryAmount,
+                    {
+                      color: showSlImpact && slImpact && slImpact.estAmount !== null
+                        ? (slImpact.estAmount >= 0 ? palette.profitText : palette.lossText)
+                        : palette.unitText,
+                    },
+                  ]}
+                >
+                  {showSlImpact && slImpact && slImpact.estAmount !== null ? `${slImpact.estSign}$${Math.abs(slImpact.estAmount).toFixed(2)}` : '—'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.verticalDivider, { backgroundColor: dividerColor }]} />
+
+            {/* Take Profit column */}
+            <View
+              style={[
+                styles.protectionColumn,
+                {
+                  paddingHorizontal: compact ? 8 : 10,
+                  paddingVertical: compact ? 8 : 10,
+                  gap: compact ? 5 : 7,
+                  backgroundColor: tpColumnActive ? palette.tpSurfaceBg : palette.cardBg,
+                },
+              ]}
+            >
+              <View style={styles.columnHeaderRow}>
+                <View style={styles.columnTitleGroup}>
+                  <View style={[styles.semanticDot, { backgroundColor: palette.tpAccent }]} />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.columnTitle,
+                      { color: palette.titleText },
+                    ]}
+                  >
+                    Take Profit
+                  </Text>
+                </View>
+                {tpInput.length > 0 && !tpIsLivePreview ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={onClearTp}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear Take Profit"
+                    accessibilityState={{ disabled: !protectionEditable }}
+                    style={{ opacity: protectionEditable ? 0.7 : 0.3 }}
+                  >
+                    <Ionicons name="close-circle" size={16} color={eyebrowColor} />
+                  </FastPressable>
+                ) : tpIsLivePreview ? (
+                  <View style={[styles.livePill, { backgroundColor: palette.chipBg }]}>
+                    <Text style={[styles.livePillText, { color: palette.unitText }]}>LIVE</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View
+                style={[
+                  styles.stepperRow,
+                  {
+                    minHeight: compact ? 38 : 42,
+                    borderRadius: 11,
+                    borderWidth: tpInvalid || focusedField === 'tp' ? 1.25 : 1,
+                    borderColor: tpInputBorderColor,
+                    backgroundColor: protectionEditable ? recessedBg : palette.inputDisabledBg,
+                  },
+                ]}
+              >
+                {onStepTp ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={() => onStepTp(-1)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Decrease Take Profit"
+                    accessibilityState={{ disabled: !protectionEditable }}
+                    style={[
+                      styles.protectionStepper,
+                      {
+                        width: compact ? 30 : 34,
+                        borderRightWidth: 1, borderRightColor: dividerColor,
+                        backgroundColor: palette.stepperBtnBg,
+                        opacity: protectionEditable ? 1 : 0.35,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="remove" size={15} color={tpAccent} />
+                  </FastPressable>
+                ) : null}
+                <TextInput
+                  value={tpInput}
+                  editable={protectionEditable}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  selectTextOnFocus
+                  autoCorrect={false}
+                  spellCheck={false}
+                  autoFocus={initialFocusProtection === 'tp'}
+                  accessibilityLabel="Take Profit"
+                  placeholder="Not set"
+                  placeholderTextColor={palette.inputPlaceholder}
+                  style={[
+                    monoInputStyle,
+                    styles.protectionInput,
+                    {
+                      minHeight: compact ? 38 : 42,
+                      fontSize: compact ? FONT_SIZE.sm : FONT_SIZE.md,
+                      color: !protectionEditable ? palette.inputDisabledText : tpIsLivePreview && focusedField !== 'tp' ? palette.metaText : palette.inputText,
+                    },
+                  ]}
+                  onChangeText={onTpChange}
+                  onFocus={() => {
+                    setFocusedField('tp');
+                    onTpFocusChange?.(true);
+                  }}
+                  onBlur={() => {
+                    setFocusedField(null);
+                    onTpFocusChange?.(false);
+                  }}
+                />
+                {onStepTp ? (
+                  <FastPressable
+                    disabled={!protectionEditable}
+                    onPress={() => onStepTp(1)}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel="Increase Take Profit"
+                    accessibilityState={{ disabled: !protectionEditable }}
+                    style={[
+                      styles.protectionStepper,
+                      {
+                        width: compact ? 30 : 34,
+                        borderLeftWidth: 1, borderLeftColor: dividerColor,
+                        backgroundColor: palette.stepperBtnBg,
+                        opacity: protectionEditable ? 1 : 0.35,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="add" size={15} color={tpAccent} />
+                  </FastPressable>
+                ) : null}
+              </View>
+
+              {tpInvalid && tpViolationHint ? (
+                <View style={styles.hintRow}>
+                  <Ionicons name="alert-circle-outline" size={11} color={palette.inlineErrorText} />
+                  <Text style={[styles.hintText, { color: palette.inlineErrorText }]}>{tpViolationHint}</Text>
+                </View>
+              ) : null}
+
+              {canUseProtectionPresets && onApplyTpPreset && protectionEditable ? (
+                <View style={styles.presetRow}>
+                  {PROTECTION_PRESET_PIPS.map((pips) => {
+                    const isActivePreset = !tpIsLivePreview && tpImpact != null && Math.abs(tpImpact.pipsFromMarket - pips) < 0.6;
+                    return (
+                      <FastPressable
+                        key={pips}
+                        disabled={isSubmitting}
+                        onPress={() => onApplyTpPreset(pips)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Take Profit preset ${tpPresetPrefix}${pips} pips`}
+                        accessibilityState={{ selected: isActivePreset, disabled: isSubmitting }}
+                        style={[
+                          styles.presetChip,
+                          {
+                            minHeight: compact ? 24 : 26,
+                            backgroundColor: isActivePreset ? palette.tpSoftBadgeBg : palette.presetChipBg,
+                            borderColor: isActivePreset ? palette.tpSurfaceBorder : palette.presetChipBorder,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                          style={[
+                            styles.presetChipText,
+                            { color: isActivePreset ? palette.tpSoftBadgeText : palette.tpAccent },
+                          ]}
+                        >
+                          {`${tpPresetPrefix}${pips}`}
+                        </Text>
+                      </FastPressable>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              <View style={styles.telemetryRow}>
+                <Text numberOfLines={1} style={[styles.telemetryMuted, { color: palette.unitText }]}>
+                  {tpImpact && !tpIsLivePreview ? `${tpImpact.pointsFromMarket} pts` : 'Not set'}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.telemetryAmount,
+                    {
+                      color: showTpImpact && tpImpact && tpImpact.estAmount !== null
+                        ? (tpImpact.estAmount >= 0 ? palette.profitText : palette.lossText)
+                        : palette.unitText,
+                    },
+                  ]}
+                >
+                  {showTpImpact && tpImpact && tpImpact.estAmount !== null ? `${tpImpact.estSign}$${Math.abs(tpImpact.estAmount).toFixed(2)}` : '—'}
+                </Text>
+              </View>
+            </View>
+          </View>
           </View>
         </View>
+      ) : null}
 
-        {/* 2. Pending order fields inside the same unified card */}
+      {/* Order Parameters Card with pending fields, volume, and comment. */}
+      <View
+        style={[
+          cardShadow,
+          { borderRadius: 16, backgroundColor: palette.cardBg },
+        ]}
+      >
+        <View
+          style={[
+            styles.card,
+            { borderColor: cardBorder, backgroundColor: palette.cardBg },
+          ]}
+        >
         {isPendingOrder ? (
           <>
-            <View style={{ height: 1, backgroundColor: dividerColor }} />
-            <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 10 }}>
-              <View style={{ gap: 6 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={[styles.paramsSection, { paddingVertical: 12 }]}>
+              <View style={styles.fieldGroup}>
+                <View style={styles.fieldHeaderRow}>
                   <Text style={eyebrowStyle}>ORDER PRICE</Text>
                   {digits != null ? (
                     <Text style={{ color: eyebrowColor, fontSize: FONT_SIZE.micro, fontFamily: FONT_FAMILY.mono }}>
@@ -949,15 +1294,10 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                   ) : null}
                 </View>
                 <View
-                  style={{
-                    minHeight: 40,
-                    justifyContent: 'center',
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: pendingPriceBorderColor,
-                    backgroundColor: recessedBg,
-                    paddingHorizontal: 12,
-                  }}
+                  style={[
+                    styles.pendingInputBox,
+                    { borderColor: pendingPriceBorderColor, backgroundColor: recessedBg },
+                  ]}
                 >
                   <TextInput
                     value={pendingPriceInput}
@@ -972,18 +1312,13 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
               </View>
 
               {isStopLimitOrder ? (
-                <View style={{ gap: 6 }}>
+                <View style={styles.fieldGroup}>
                   <Text style={eyebrowStyle}>LIMIT PRICE</Text>
                   <View
-                    style={{
-                      minHeight: 40,
-                      justifyContent: 'center',
-                      borderRadius: 10,
-                      borderWidth: 1,
-                      borderColor: pendingLimitBorderColor,
-                      backgroundColor: recessedBg,
-                      paddingHorizontal: 12,
-                    }}
+                    style={[
+                      styles.pendingInputBox,
+                      { borderColor: pendingLimitBorderColor, backgroundColor: recessedBg },
+                    ]}
                   >
                     <TextInput
                       value={pendingLimitPriceInput}
@@ -998,19 +1333,13 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 </View>
               ) : null}
 
-              <View style={{ gap: 8 }}>
+              <View style={styles.fieldGroup}>
                 <Text style={eyebrowStyle}>EXPIRY</Text>
                 <View
-                  style={{
-                    minHeight: 38,
-                    flexDirection: 'row',
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: recessedBorder,
-                    backgroundColor: recessedBg,
-                    padding: 3,
-                    gap: 3,
-                  }}
+                  style={[
+                    styles.expiryTrack,
+                    { borderColor: recessedBorder, backgroundColor: palette.segmentTrackBg },
+                  ]}
                 >
                   {EXPIRY_OPTIONS.map(option => {
                     const selected = expiryMode === option.key;
@@ -1022,17 +1351,14 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                         accessibilityRole="button"
                         accessibilityLabel={option.label}
                         accessibilityState={{ selected, disabled: isSubmitting }}
-                        style={{
-                          flex: 1,
-                          minHeight: 32,
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          borderRadius: 7,
-                          borderWidth: 1,
-                          borderColor: selected ? activeSegmentBorder : 'transparent',
-                          backgroundColor: selected ? activeSegmentBg : 'transparent',
-                          opacity: isSubmitting ? 0.45 : 1,
-                        }}
+                        style={[
+                          styles.expirySegment,
+                          {
+                            borderColor: selected ? activeSegmentBorder : 'transparent',
+                            backgroundColor: selected ? activeSegmentBg : 'transparent',
+                            opacity: isSubmitting ? 0.45 : 1,
+                          },
+                        ]}
                       >
                         <Text
                           numberOfLines={1}
@@ -1050,35 +1376,29 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 </View>
 
                 {expiryMode === 'GTD' ? (
-                  <View style={{ gap: 8 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={styles.fieldGroup}>
+                    <View style={styles.expiryQuickRow}>
                       <FastPressable
                         disabled={isSubmitting}
                         onPress={handleExpiryButtonPress}
                         accessibilityRole="button"
                         accessibilityLabel="Expiry date and time"
                         accessibilityState={{ disabled: isSubmitting }}
-                        style={{
-                          flex: 1,
-                          minHeight: 38,
-                          justifyContent: 'center',
-                          paddingHorizontal: 12,
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          borderColor: recessedBorder,
-                          backgroundColor: recessedBg,
-                          opacity: isSubmitting ? 0.45 : 1,
-                        }}
+                        style={[
+                          styles.expiryPickerButton,
+                          {
+                            borderColor: recessedBorder,
+                            backgroundColor: recessedBg,
+                            opacity: isSubmitting ? 0.45 : 1,
+                          },
+                        ]}
                       >
                         <Text
                           numberOfLines={1}
-                          style={{
-                            color: palette.inputText,
-                            fontFamily: FONT_FAMILY.mono,
-                            fontSize: FONT_SIZE.sm,
-                            fontWeight: FONT_WEIGHT.medium,
-                            fontVariant: TABULAR_NUMS,
-                          }}
+                          style={[
+                            styles.monoSmMedium,
+                            { color: palette.inputText },
+                          ]}
                         >
                           {formatExpiryLabel(expiryDateMs)}
                         </Text>
@@ -1089,25 +1409,20 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                         accessibilityRole="button"
                         accessibilityLabel="Expiry plus one hour"
                         accessibilityState={{ disabled: isSubmitting }}
-                        style={{
-                          minHeight: 38,
-                          justifyContent: 'center',
-                          paddingHorizontal: 11,
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          borderColor: recessedBorder,
-                          backgroundColor: recessedBg,
-                          opacity: isSubmitting ? 0.45 : 1,
-                        }}
+                        style={[
+                          styles.expiryQuickChip,
+                          {
+                            borderColor: palette.presetChipBorder,
+                            backgroundColor: palette.presetChipBg,
+                            opacity: isSubmitting ? 0.45 : 1,
+                          },
+                        ]}
                       >
                         <Text
-                          style={{
-                            color: palette.chipText,
-                            fontFamily: FONT_FAMILY.mono,
-                            fontSize: FONT_SIZE.xs,
-                            fontWeight: FONT_WEIGHT.semibold,
-                            fontVariant: TABULAR_NUMS,
-                          }}
+                          style={[
+                            styles.monoXsSemibold,
+                            { color: palette.chipText },
+                          ]}
                         >
                           +1h
                         </Text>
@@ -1118,25 +1433,20 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                         accessibilityRole="button"
                         accessibilityLabel="Expiry plus twenty four hours"
                         accessibilityState={{ disabled: isSubmitting }}
-                        style={{
-                          minHeight: 38,
-                          justifyContent: 'center',
-                          paddingHorizontal: 11,
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          borderColor: recessedBorder,
-                          backgroundColor: recessedBg,
-                          opacity: isSubmitting ? 0.45 : 1,
-                        }}
+                        style={[
+                          styles.expiryQuickChip,
+                          {
+                            borderColor: palette.presetChipBorder,
+                            backgroundColor: palette.presetChipBg,
+                            opacity: isSubmitting ? 0.45 : 1,
+                          },
+                        ]}
                       >
                         <Text
-                          style={{
-                            color: palette.chipText,
-                            fontFamily: FONT_FAMILY.mono,
-                            fontSize: FONT_SIZE.xs,
-                            fontWeight: FONT_WEIGHT.semibold,
-                            fontVariant: TABULAR_NUMS,
-                          }}
+                          style={[
+                            styles.monoXsSemibold,
+                            { color: palette.chipText },
+                          ]}
                         >
                           +24h
                         </Text>
@@ -1145,15 +1455,10 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
 
                     {Platform.OS === 'ios' && iosPickerOpen && NativeIosDateTimePicker ? (
                       <View
-                        style={{
-                          borderRadius: 10,
-                          borderWidth: 1,
-                          borderColor: recessedBorder,
-                          backgroundColor: recessedBg,
-                          paddingHorizontal: 6,
-                          paddingVertical: 4,
-                          alignItems: 'center',
-                        }}
+                        style={[
+                          styles.iosPickerBox,
+                          { borderColor: recessedBorder, backgroundColor: recessedBg },
+                        ]}
                       >
                         <NativeIosDateTimePicker
                           testID="modify-position-expiry-ios-picker"
@@ -1182,263 +1487,179 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
                 ) : null}
               </View>
             </View>
+            <View style={[styles.hairline, { backgroundColor: dividerColor }]} />
           </>
         ) : null}
 
-        {/* 3. Side-by-side Stop Loss & Take Profit columns separated by a crisp vertical hairline */}
-        {showProtectionRows ? (
-          <>
-            <View style={{ height: 1, backgroundColor: dividerColor }} />
-            <View style={{ flexDirection: 'row', alignItems: 'stretch' }}>
-              {/* Stop Loss column */}
-              <View style={{ flex: 1, paddingHorizontal: 12, paddingVertical: compact ? 8 : 10, gap: compact ? 5 : 7 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: palette.labelText,
-                      fontSize: FONT_SIZE.xs,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      includeFontPadding: false,
-                      flexShrink: 1,
-                    }}
-                  >
-                    Stop Loss
-                  </Text>
-                  {slInput.length > 0 && !slIsLivePreview ? (
-                    <FastPressable
-                      disabled={!protectionEditable}
-                      onPress={onClearSl}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear Stop Loss"
-                      accessibilityState={{ disabled: !protectionEditable }}
-                      style={{ opacity: protectionEditable ? 0.7 : 0.3 }}
-                    >
-                      <Ionicons name="close-circle" size={16} color={eyebrowColor} />
-                    </FastPressable>
-                  ) : null}
-                </View>
-
-                <View
-                  style={{
-                    minHeight: compact ? 36 : 40,
-                    flexDirection: 'row',
-                    alignItems: 'stretch',
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: slInputBorderColor,
-                    backgroundColor: protectionEditable ? recessedBg : palette.inputDisabledBg,
-                    overflow: 'hidden',
-                  }}
-                >
-                  {onStepSl ? (
-                    <FastPressable
-                      disabled={!protectionEditable}
-                      onPress={() => onStepSl(-1)}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityLabel="Decrease Stop Loss"
-                      accessibilityState={{ disabled: !protectionEditable }}
-                      style={{
-                        width: 30,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderRightWidth: 1,
-                        borderRightColor: dividerColor,
-                        opacity: protectionEditable ? 1 : 0.35,
-                      }}
-                    >
-                      <Ionicons name="remove" size={14} color={slAccent} />
-                    </FastPressable>
-                  ) : null}
-                  <TextInput
-                    value={slInput}
-                    editable={protectionEditable}
-                    keyboardType="decimal-pad"
-                    returnKeyType="done"
-                    selectTextOnFocus
-                    autoCorrect={false}
-                    spellCheck={false}
-                    autoFocus={initialFocusProtection === 'sl'}
-                    accessibilityLabel="Stop Loss"
-                    placeholder="Not set"
-                    placeholderTextColor={palette.inputPlaceholder}
-                    style={[
-                      monoInputStyle,
-                      {
-                        flex: 1,
-                        minHeight: compact ? 36 : 40,
-                        textAlign: 'center',
-                        paddingHorizontal: 4,
-                        color: !protectionEditable ? palette.inputDisabledText : slIsLivePreview && focusedField !== 'sl' ? palette.metaText : palette.inputText,
-                      },
-                    ]}
-                    onChangeText={onSlChange}
-                    onFocus={() => {
-                      setFocusedField('sl');
-                      onSlFocusChange?.(true);
-                    }}
-                    onBlur={() => {
-                      setFocusedField(null);
-                      onSlFocusChange?.(false);
-                    }}
-                  />
-                  {onStepSl ? (
-                    <FastPressable
-                      disabled={!protectionEditable}
-                      onPress={() => onStepSl(1)}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityLabel="Increase Stop Loss"
-                      accessibilityState={{ disabled: !protectionEditable }}
-                      style={{
-                        width: 30,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderLeftWidth: 1,
-                        borderLeftColor: dividerColor,
-                        opacity: protectionEditable ? 1 : 0.35,
-                      }}
-                    >
-                      <Ionicons name="add" size={14} color={slAccent} />
-                    </FastPressable>
-                  ) : null}
-                </View>
-              </View>
-
-              <View style={{ width: 1, backgroundColor: dividerColor }} />
-
-              {/* Take Profit column */}
-              <View style={{ flex: 1, paddingHorizontal: 12, paddingVertical: compact ? 8 : 10, gap: compact ? 5 : 7 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: palette.labelText,
-                      fontSize: FONT_SIZE.xs,
-                      fontWeight: FONT_WEIGHT.semibold,
-                      includeFontPadding: false,
-                      flexShrink: 1,
-                    }}
-                  >
-                    Take Profit
-                  </Text>
-                  {tpInput.length > 0 && !tpIsLivePreview ? (
-                    <FastPressable
-                      disabled={!protectionEditable}
-                      onPress={onClearTp}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Clear Take Profit"
-                      accessibilityState={{ disabled: !protectionEditable }}
-                      style={{ opacity: protectionEditable ? 0.7 : 0.3 }}
-                    >
-                      <Ionicons name="close-circle" size={16} color={eyebrowColor} />
-                    </FastPressable>
-                  ) : null}
-                </View>
-
-                <View
-                  style={{
-                    minHeight: compact ? 36 : 40,
-                    flexDirection: 'row',
-                    alignItems: 'stretch',
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: tpInputBorderColor,
-                    backgroundColor: protectionEditable ? recessedBg : palette.inputDisabledBg,
-                    overflow: 'hidden',
-                  }}
-                >
-                  {onStepTp ? (
-                    <FastPressable
-                      disabled={!protectionEditable}
-                      onPress={() => onStepTp(-1)}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityLabel="Decrease Take Profit"
-                      accessibilityState={{ disabled: !protectionEditable }}
-                      style={{
-                        width: 30,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderRightWidth: 1,
-                        borderRightColor: dividerColor,
-                        opacity: protectionEditable ? 1 : 0.35,
-                      }}
-                    >
-                      <Ionicons name="remove" size={14} color={tpAccent} />
-                    </FastPressable>
-                  ) : null}
-                  <TextInput
-                    value={tpInput}
-                    editable={protectionEditable}
-                    keyboardType="decimal-pad"
-                    returnKeyType="done"
-                    selectTextOnFocus
-                    autoCorrect={false}
-                    spellCheck={false}
-                    autoFocus={initialFocusProtection === 'tp'}
-                    accessibilityLabel="Take Profit"
-                    placeholder="Not set"
-                    placeholderTextColor={palette.inputPlaceholder}
-                    style={[
-                      monoInputStyle,
-                      {
-                        flex: 1,
-                        minHeight: compact ? 36 : 40,
-                        textAlign: 'center',
-                        paddingHorizontal: 4,
-                        color: !protectionEditable ? palette.inputDisabledText : tpIsLivePreview && focusedField !== 'tp' ? palette.metaText : palette.inputText,
-                      },
-                    ]}
-                    onChangeText={onTpChange}
-                    onFocus={() => {
-                      setFocusedField('tp');
-                      onTpFocusChange?.(true);
-                    }}
-                    onBlur={() => {
-                      setFocusedField(null);
-                      onTpFocusChange?.(false);
-                    }}
-                  />
-                  {onStepTp ? (
-                    <FastPressable
-                      disabled={!protectionEditable}
-                      onPress={() => onStepTp(1)}
-                      hitSlop={4}
-                      accessibilityRole="button"
-                      accessibilityLabel="Increase Take Profit"
-                      accessibilityState={{ disabled: !protectionEditable }}
-                      style={{
-                        width: 30,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderLeftWidth: 1,
-                        borderLeftColor: dividerColor,
-                        opacity: protectionEditable ? 1 : 0.35,
-                      }}
-                    >
-                      <Ionicons name="add" size={14} color={tpAccent} />
-                    </FastPressable>
-                  ) : null}
-                </View>
-              </View>
-            </View>
-          </>
-        ) : null}
-
-        {/* 4. Subtle integrated Comment row (capped at 31 chars) */}
-        <View style={{ height: 1, backgroundColor: dividerColor }} />
+        {/* Volume Section */}
         <View
-          style={{
-            minHeight: compact ? 38 : 42,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 9,
-            paddingHorizontal: 14,
-          }}
+          style={[
+            styles.paramsSection,
+            {
+              paddingTop: compact ? 8 : 11,
+              paddingBottom: compact ? 9 : 11,
+              gap: compact ? 6 : 8,
+            },
+          ]}
+        >
+          <View style={styles.volumeHeaderRow}>
+            <View style={styles.volumeHeaderLeft}>
+              <Text style={eyebrowStyle}>VOLUME</Text>
+              <View
+                style={[
+                  styles.contractChip,
+                  { backgroundColor: palette.chipBg },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.contractChipText,
+                    { color: palette.chipText },
+                  ]}
+                >
+                  {contractVolumeChip}
+                </Text>
+              </View>
+              {showDeltaBadge ? (
+                <View
+                  style={[
+                    styles.contractChip,
+                    styles.deltaBadge,
+                    {
+                      borderColor: deltaBorder,
+                      backgroundColor: deltaBg,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.deltaBadgeText,
+                      { color: deltaText },
+                    ]}
+                  >
+                    {volumeDelta.badgeText}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {showPartialClosePill ? (
+              <FastPressable
+                disabled={isSubmitting}
+                onPress={() => onSwitchMode('close')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Switch to Partial Close"
+                accessibilityState={{ disabled: isSubmitting }}
+                style={[
+                  styles.partialClosePill,
+                  {
+                    backgroundColor: palette.partialCloseBg,
+                    borderColor: palette.partialCloseBorder,
+                    opacity: isSubmitting ? 0.45 : 1,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.partialCloseText,
+                    { color: palette.partialCloseText },
+                  ]}
+                >
+                  Partial Close
+                </Text>
+                <Ionicons name="chevron-forward" size={12} color={palette.partialCloseText} />
+              </FastPressable>
+            ) : null}
+          </View>
+
+          <View
+            style={[
+              styles.stepperRow,
+              styles.volumeStepperRow,
+              {
+                minHeight: compact ? 40 : 44,
+                borderRadius: 11,
+                borderColor: volumeBorderColor,
+                backgroundColor: volumeReadOnly ? palette.inputDisabledBg : recessedBg,
+              },
+            ]}
+          >
+            <FastPressable
+              disabled={steppersDisabled}
+              onPress={() => onVolumeStep(-1)}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel="Decrease volume"
+              accessibilityState={{ disabled: steppersDisabled }}
+              style={[
+                styles.volumeStepper,
+                {
+                  borderRightWidth: 1, borderRightColor: dividerColor,
+                  backgroundColor: palette.stepperBtnBg,
+                  opacity: steppersDisabled ? 0.35 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="remove" size={18} color={palette.inputText} />
+            </FastPressable>
+            <TextInput
+              value={volumeInput}
+              editable={!volumeReadOnly && !isSubmitting}
+              keyboardType="decimal-pad"
+              returnKeyType="done"
+              selectTextOnFocus
+              autoCorrect={false}
+              spellCheck={false}
+              accessibilityLabel={`Volume, ${volumePrecision} decimal places`}
+              placeholderTextColor={palette.inputPlaceholder}
+              style={[
+                monoInputStyle,
+                styles.volumeInput,
+                {
+                  minHeight: compact ? 40 : 44,
+                  fontSize: FONT_SIZE.title,
+                  color: volumeReadOnly ? palette.inputDisabledText : palette.inputText,
+                },
+              ]}
+              onChangeText={onVolumeChange}
+              onSubmitEditing={onVolumeBlur}
+              onFocus={() => setFocusedField('volume')}
+              onBlur={() => {
+                setFocusedField(null);
+                onVolumeBlur();
+              }}
+            />
+            <FastPressable
+              disabled={steppersDisabled}
+              onPress={() => onVolumeStep(1)}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel="Increase volume"
+              accessibilityState={{ disabled: steppersDisabled }}
+              style={[
+                styles.volumeStepper,
+                {
+                  borderLeftWidth: 1, borderLeftColor: dividerColor,
+                  backgroundColor: palette.stepperBtnBg,
+                  opacity: steppersDisabled ? 0.35 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="add" size={18} color={palette.inputText} />
+            </FastPressable>
+          </View>
+        </View>
+
+        {/* Subtle integrated Comment row (capped at 31 chars) */}
+        <View style={[styles.hairline, { backgroundColor: dividerColor }]} />
+        <View
+          style={[
+            styles.commentRow,
+            { minHeight: compact ? 38 : 42 },
+          ]}
         >
           <Ionicons name="create-outline" size={16} color={eyebrowColor} />
           <TextInput
@@ -1448,23 +1669,25 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
             accessibilityLabel="Comment"
             placeholder="Optional comment"
             placeholderTextColor={palette.inputPlaceholder}
-            style={{
-              flex: 1,
-              minHeight: compact ? 38 : 42,
-              color: palette.inputText,
-              fontSize: FONT_SIZE.sm,
-              fontWeight: FONT_WEIGHT.regular,
-              includeFontPadding: false,
-            }}
+            style={[
+              styles.commentInput,
+              { minHeight: compact ? 38 : 42, color: palette.inputText },
+            ]}
             onChangeText={onCommentChange}
+            onFocus={() => setFocusedField('comment')}
+            onBlur={() => setFocusedField(null)}
           />
+          {focusedField === 'comment' || commentInput.length > 0 ? (
+            <Text style={[styles.commentCounter, { color: palette.unitText }]}>{`${commentInput.length}/31`}</Text>
+          ) : null}
+        </View>
         </View>
       </View>
 
       {/* Live quote strip supplied by the parent sheet. */}
       {quoteStripNode ? <View>{quoteStripNode}</View> : null}
 
-      {/* Native execution action dock matching OrderTicketScreen & ClosePositionScreen. */}
+      {/* Native execution action dock matching OrderTicketScreen and ClosePositionScreen. */}
       {!hideActionDock ? (
         <ModifyPositionActionDock
           kind={kind}
@@ -1484,8 +1707,470 @@ export const ModifyPositionForm = memo(function ModifyPositionForm(props: Modify
           errorBanner={errorBanner}
           successBanner={successBanner}
           compact={compact}
+          isDark={isDark}
+          isDirty={isDirty}
         />
       ) : null}
     </View>
   );
+});
+
+const styles = StyleSheet.create({
+  root: {
+    gap: 11,
+  },
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  cardShadowLight: {
+    borderRadius: 16,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.07,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 2,
+  },
+  segmentTrack: {
+    minHeight: 42,
+    flexDirection: 'row',
+    borderRadius: 13,
+    padding: 3,
+    borderWidth: 1,
+    gap: 3,
+  },
+  segmentPendingInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 34,
+  },
+  segmentButton: {
+    flex: 1,
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  segmentLabelActive: {
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.semibold,
+    includeFontPadding: false,
+  },
+  segmentShadowLight: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.08,
+    shadowRadius: 5,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1,
+  },
+  ticketTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  ticketTagText: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  protectionHeader: {
+    paddingHorizontal: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  protectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  protectionHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  protectionEyebrow: {
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
+    includeFontPadding: false,
+  },
+  rrBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  rrBadgeText: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  livePreviewTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  livePreviewText: {
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.5,
+    includeFontPadding: false,
+  },
+  rrBarRow: {
+    flexDirection: 'row',
+    height: 3,
+    gap: 2,
+    marginTop: 8,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  rrBarSegment: {
+    height: 3,
+  },
+  protectionRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  protectionColumn: {
+    flex: 1,
+  },
+  verticalDivider: {
+    width: 1,
+  },
+  columnHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+    minHeight: 20,
+  },
+  columnTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  semanticDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  columnTitle: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    includeFontPadding: false,
+    flexShrink: 1,
+  },
+  livePill: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  livePillText: {
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    letterSpacing: 0.4,
+    includeFontPadding: false,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    overflow: 'hidden',
+  },
+  protectionStepper: {
+    width: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  protectionInput: {
+    flex: 1,
+    textAlign: 'center',
+    paddingHorizontal: 2,
+  },
+  hintRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  hintText: {
+    flexShrink: 1,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.medium,
+    includeFontPadding: false,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  presetChip: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 7,
+    borderWidth: 1,
+    paddingHorizontal: 2,
+  },
+  presetChipText: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  telemetryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  telemetryMuted: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  telemetryAmount: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.bold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  paramsSection: {
+    paddingHorizontal: 14,
+    gap: 10,
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  fieldHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  pendingInputBox: {
+    minHeight: 40,
+    justifyContent: 'center',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  expiryTrack: {
+    minHeight: 38,
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 3,
+    gap: 3,
+  },
+  expirySegment: {
+    flex: 1,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 7,
+    borderWidth: 1,
+  },
+  expiryQuickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  expiryPickerButton: {
+    flex: 1,
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  expiryQuickChip: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  iosPickerBox: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    alignItems: 'center',
+  },
+  monoSmMedium: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  monoXsSemibold: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  volumeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  volumeHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexShrink: 1,
+  },
+  contractChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  contractChipText: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.medium,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  deltaBadge: {
+    borderWidth: 1,
+  },
+  deltaBadgeText: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.micro,
+    fontWeight: FONT_WEIGHT.semibold,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  partialClosePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  partialCloseText: {
+    fontSize: FONT_SIZE.xs,
+    fontWeight: FONT_WEIGHT.semibold,
+    includeFontPadding: false,
+  },
+  volumeStepperRow: {
+    borderWidth: 1,
+  },
+  volumeStepper: {
+    width: 48,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  volumeInput: {
+    flex: 1,
+    paddingHorizontal: 8,
+    textAlign: 'center',
+  },
+  hairline: {
+    height: 1,
+  },
+  commentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 14,
+  },
+  commentInput: {
+    flex: 1,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.regular,
+    includeFontPadding: false,
+  },
+  commentCounter: {
+    fontFamily: FONT_FAMILY.mono,
+    fontSize: FONT_SIZE.nano,
+    fontWeight: FONT_WEIGHT.regular,
+    fontVariant: TABULAR_NUMS,
+    includeFontPadding: false,
+  },
+  dockRoot: {
+    gap: 10,
+  },
+  dockBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    justifyContent: 'flex-start',
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  dockBannerText: {
+    flexShrink: 1,
+    fontSize: FONT_SIZE.sm,
+    fontWeight: FONT_WEIGHT.medium,
+    includeFontPadding: false,
+  },
+  dockPrimaryOuter: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  dockPrimaryInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  dockPrimaryText: {
+    fontSize: FONT_SIZE.base,
+    fontWeight: FONT_WEIGHT.semibold,
+    includeFontPadding: false,
+  },
+  dockMarketRow: {
+    flexDirection: 'row',
+  },
+  dockMarketButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  dockMarketText: {
+    fontSize: FONT_SIZE.md,
+    fontWeight: FONT_WEIGHT.semibold,
+    includeFontPadding: false,
+  },
+  dockCloseButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
 });

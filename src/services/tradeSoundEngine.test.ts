@@ -14,6 +14,7 @@ import {
   type TradeSoundKind,
 } from './tradeSoundWav';
 import {
+  beginTradeSoundBatch,
   flushPendingTradeSounds,
   isTradeSoundsEnabled,
   playTradeSound,
@@ -269,10 +270,51 @@ test('TradeSoundHost and trade APIs enforce Android/iOS OTA safety, deferred mou
   assert.doesNotMatch(rootLayoutSource.slice(innerStart, innerEnd), /<TradeSoundHost/);
   assert.match(rootLayoutSource.slice(deferredStart), /<TradeSoundHost \/>/);
 
-  // Every Buy, Sell, and Close funnel invokes playTradeSound.
+  // Every Buy, Sell, and Close funnel invokes playTradeSound, and sequential bulk closes wrap in a single-chime batch.
+  const bulkCloseSource = readSource('src/features/trade/bulkClose.ts');
   assert.match(placeMarketSource, /playTradeSound\(executedSide,/);
   assert.match(positionsSource, /playTradeSound\('close',/);
   assert.match(closeBySource, /playTradeSound\('close', \{ dedupeKey: `close-by:/);
   assert.match(closeBySource, /playTradeSound\('close', \{ dedupeKey: `close-by-multi:/);
+  assert.match(closeBySource, /beginTradeSoundBatch\('close'\)/);
+  assert.match(bulkCloseSource, /beginTradeSoundBatch\('close'\)/);
   assert.match(hapticsSource, /wasTradeSoundRecentlyPlayed\(450\)/);
+});
+
+test('beginTradeSoundBatch plays strictly 1 close sound across a multi-second sequential bulk close without blocking buy/sell or later closes', () => {
+  resetTradeSoundEngineForTests();
+
+  const played: TradeSoundKind[] = [];
+  const unreg = registerTradeSoundNativeHost({
+    isReady: () => true,
+    play: (kind) => played.push(kind),
+  });
+
+  try {
+    const baseNow = 100_000;
+    const release = beginTradeSoundBatch('close');
+
+    // Simulate 6 sequential closes arriving 500 ms apart (well beyond the 260 ms burst window).
+    assert.equal(playTradeSound('close', { dedupeKey: 'bulk-1', triggerHaptic: false, nowMs: baseNow }), true);
+    assert.equal(playTradeSound('close', { dedupeKey: 'bulk-2', triggerHaptic: false, nowMs: baseNow + 500 }), false);
+    assert.equal(playTradeSound('close', { dedupeKey: 'bulk-3', triggerHaptic: false, nowMs: baseNow + 1_000 }), false);
+    assert.equal(playTradeSound('close', { dedupeKey: 'bulk-4', triggerHaptic: false, nowMs: baseNow + 1_500 }), false);
+    assert.equal(playTradeSound('close', { dedupeKey: 'bulk-5', triggerHaptic: false, nowMs: baseNow + 2_000 }), false);
+    assert.equal(playTradeSound('close', { dedupeKey: 'bulk-6', triggerHaptic: false, nowMs: baseNow + 2_500 }), false);
+
+    // Concurrent Buy/Sell confirmation during a Close batch still plays normally.
+    assert.equal(playTradeSound('buy', { dedupeKey: 'ord-mid-batch', triggerHaptic: false, nowMs: baseNow + 1_600 }), true);
+
+    assert.deepEqual(played, ['close', 'buy']);
+
+    // Idempotent release re-enables subsequent single closes.
+    release();
+    release();
+
+    assert.equal(playTradeSound('close', { dedupeKey: 'single-after-batch', triggerHaptic: false, nowMs: baseNow + 3_000 }), true);
+    assert.deepEqual(played, ['close', 'buy', 'close']);
+  } finally {
+    unreg();
+    resetTradeSoundEngineForTests();
+  }
 });

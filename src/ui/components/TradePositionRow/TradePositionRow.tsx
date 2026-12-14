@@ -977,14 +977,21 @@ function TradePositionRowComponent({
               <Text style={[styles.detailLabel, plain && styles.detailLabelPlain, { color: detailLabelColor }]}>Limits</Text>
 
               {/* Fire on release: the row's swipe pan must be able to cancel
-                  this press when a swipe starts on the Limits text. */}
-              <Pressable onPress={navigateToModifyPosition} hitSlop={12} unstable_pressDelay={0}>
+                  this press when a swipe starts on the Limits text. The pill
+                  tint + chevron make the whole cell read as one tap target. */}
+              <Pressable
+                onPress={navigateToModifyPosition}
+                hitSlop={12}
+                unstable_pressDelay={0}
+                style={[styles.limitsPill, { backgroundColor: T.accentGlow, borderColor: `${T.accent}45` }]}
+              >
                 <Text
                   numberOfLines={2}
-                  style={[styles.detailValue, plain && styles.detailValuePlain, styles.limitsValue, { color: T.accent }]}
+                  style={[styles.detailValue, plain && styles.detailValuePlain, styles.limitsValue, styles.limitsPillText, { color: T.accent }]}
                 >
                   {limitsText}
                 </Text>
+                <Ionicons name="chevron-forward" size={12} color={T.accent} style={styles.limitsPillIcon} />
               </Pressable>
             </View>
 

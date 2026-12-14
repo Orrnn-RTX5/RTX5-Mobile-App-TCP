@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  registerTradeSoundNativeHost,
+  resetTradeSoundEngineForTests,
+  type TradeSoundKind,
+} from '../../services/tradeSoundEngine';
+import {
   buildCloseByMultipleRequestBody,
   buildCloseByRequestBody,
   executeCloseBy,
@@ -169,4 +174,54 @@ test('executeCloseBy and executeCloseByMultiple map unsupported 404/409/501 grac
   assert.equal(sequentialFallback.closed_pairs, 2);
   assert.deepEqual(sequentialFallback.closed_tickets, [101, 102, 103, 104]);
   assert.equal(sequentialFallback.total_profit, 20);
+});
+
+test('executeCloseByMultiple sequential fallback plays close sound only once across multiple pairs', async () => {
+  resetTradeSoundEngineForTests();
+  const played: TradeSoundKind[] = [];
+  const unreg = registerTradeSoundNativeHost({
+    isReady: () => true,
+    play: (kind) => played.push(kind),
+  });
+
+  try {
+    const res = await executeCloseByMultiple(
+      {
+        account_login: 9003,
+        symbol: 'EURUSD',
+        tickets: [101, 102, 103, 104, 105, 106],
+        pairs: [
+          { ticket: 101, other_ticket: 102 },
+          { ticket: 103, other_ticket: 104 },
+          { ticket: 105, other_ticket: 106 },
+        ],
+      },
+      {
+        requestFn: async (endpoint, init) => {
+          if (endpoint === '/positions/close-by-multiple') {
+            return new Response(null, { status: 404 });
+          }
+          // Wait past CLOSE_BURST_COALESCE_MS (260 ms) between pairs to ensure batch suppression (not timing) enforces 1 sound.
+          await new Promise<void>((resolve) => setTimeout(resolve, 300));
+          const parsed = JSON.parse(String(init?.body ?? '{}'));
+          return new Response(
+            JSON.stringify({
+              status: 'closed',
+              ticket: parsed.ticket,
+              other_ticket: parsed.other_ticket,
+              closed_tickets: [parsed.ticket, parsed.other_ticket],
+              profit: 5,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        },
+      },
+    );
+
+    assert.equal(res.closed_pairs, 3);
+    assert.deepEqual(played, ['close']);
+  } finally {
+    unreg();
+    resetTradeSoundEngineForTests();
+  }
 });

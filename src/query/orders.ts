@@ -123,6 +123,7 @@ type PollingQueryOptions = {
   enabled?: boolean;
   refetchInterval?: number | false;
   refetchOnMount?: boolean | 'always';
+  staleTime?: number;
   subscribed?: boolean;
 };
 
@@ -237,6 +238,7 @@ export function useOrdersByLoginQuery(
     refetchInterval: resolvePollingRefetchInterval(enabled, 30_000, options.refetchInterval),
     refetchIntervalInBackground: false,
     refetchOnMount: options.refetchOnMount,
+    staleTime: options.staleTime ?? 30_000,
   });
 }
 

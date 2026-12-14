@@ -18,6 +18,12 @@ import test from 'node:test';
 import { createTradingApiError } from '../../api/tradingErrors';
 import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
 import {
+  playTradeSound,
+  registerTradeSoundNativeHost,
+  resetTradeSoundEngineForTests,
+  type TradeSoundKind,
+} from '../../services/tradeSoundEngine';
+import {
   __resetActiveBrokerSessionForTests,
   activateBrokerSession,
   beginActiveBrokerSessionTransition,
@@ -224,5 +230,47 @@ test('a token refresh keeps the batch current, but an account switch prevents fu
     assert.ok(summary.stopError);
   } finally {
     __resetActiveBrokerSessionForTests();
+  }
+});
+
+// Verify closing multiple positions via runBulkClose plays at most ONE close sound across the entire batch
+test('runBulkClose plays close sound exactly once across all closed trades, even when round-trips span seconds or ticket 1 fails', async () => {
+  resetTradeSoundEngineForTests();
+  const played: TradeSoundKind[] = [];
+  const unreg = registerTradeSoundNativeHost({
+    isReady: () => true,
+    play: (kind) => played.push(kind),
+  });
+
+  try {
+    let clockMs = 50_000;
+
+    // 1. First ticket fails (409), remaining 4 succeed 600 ms apart -> strictly 1 close sound.
+    const summary = await runBulkClose([101, 102, 103, 104, 105], async (ticket) => {
+      clockMs += 600;
+      if (ticket === 101) {
+        throw createTradingApiError(409, { error: 'POSITION_STATE_CHANGED', message: 'changed' });
+      }
+      playTradeSound('close', { dedupeKey: `close:${ticket}`, triggerHaptic: false, nowMs: clockMs });
+      return { ticket };
+    });
+
+    assert.equal(summary.failed, 1);
+    assert.deepEqual(played, ['close']);
+
+    // 2. After the bulk batch completes, a later individual close plays its own close sound normally.
+    clockMs += 600;
+    assert.equal(playTradeSound('close', { dedupeKey: 'close:200', triggerHaptic: false, nowMs: clockMs }), true);
+    assert.deepEqual(played, ['close', 'close']);
+
+    // 3. A batch where every ticket fails plays zero sounds.
+    const failedSummary = await runBulkClose([301, 302], async () => {
+      throw createTradingApiError(503, { error: 'ENGINE_CLOSE_UNAVAILABLE', message: 'down' });
+    });
+    assert.equal(failedSummary.failed, 2);
+    assert.deepEqual(played, ['close', 'close']);
+  } finally {
+    unreg();
+    resetTradeSoundEngineForTests();
   }
 });

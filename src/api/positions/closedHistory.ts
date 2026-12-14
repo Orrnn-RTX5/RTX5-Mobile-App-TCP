@@ -691,6 +691,19 @@ export async function getPositionHistory(
     // End of base-case check.
     }
 
+    // Viewport-first fast paint: when the very first busy window hits the page cap
+    // and is about to split recursively, stream its newest rows right away so the
+    // History viewport renders on request #1 instead of waiting for all split halves.
+    if (
+      depth === 0 &&
+      records.length === 0 &&
+      rows.length > 0 &&
+      options.onProgress &&
+      !options.isSuperseded?.()
+    ) {
+      options.onProgress(rows.slice());
+    }
+
     // The page may be cut short: find the middle timestamp of `[from, to]` ...
     const mid = from + Math.floor((to - from) / 2);
 

@@ -1,6 +1,6 @@
 {
   "name": "rtx5-mobile-app-tcp",
-  "version": "1.10.2",
+  "version": "1.10.3",
   "main": "expo-router/entry",
   "scripts": {
     "start": "node ./scripts/android/start-dev-client-usb.js --go --tunnel",
@@ -111,6 +111,12 @@
     "ts-morph": "^28.0.0",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "css-select": "^7.0.0",
+    "css-what": "^8.1.0",
+    "glob": "^14.0.9",
+    "minimatch": "^11.0.13"
   },
   "private": true
 }

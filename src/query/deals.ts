@@ -165,6 +165,10 @@ const getLoginDealsWithRangeFallback = async (
   }
 };
 
+// Small first-page size for progressive History loads so the visible viewport paints
+// from a ~15 KB payload instead of blocking on a 1,000-row (~375 KB) first response.
+const VIEWPORT_FIRST_DEALS_PAGE_SIZE = 60;
+
 // Primary fetcher: walks `/account/deals` pages first, falling back to `/deals/{login}` only when `/account/deals` fails with a non-schema error.
 const fetchAccountDealsWithLoginFallback = async (
   login: number | undefined,
@@ -173,9 +177,9 @@ const fetchAccountDealsWithLoginFallback = async (
   onProgress?: (partial: DealHistoryResult) => void,
 ): Promise<DealHistoryResult> => {
   try {
-    // Walk the paged `/account/deals` endpoint, forwarding `onProgress` when provided.
+    // Walk the paged `/account/deals` endpoint, using a compact viewport-first page 0 when streaming progress.
     const result = onProgress
-      ? await fetchAccountDealHistory({ from, to, onProgress })
+      ? await fetchAccountDealHistory({ from, to, initialPageSize: VIEWPORT_FIRST_DEALS_PAGE_SIZE, onProgress })
       : await fetchAccountDealHistory({ from, to });
 
     // Enforce the requested `[from, to)` window client-side in case the server ignored range params.

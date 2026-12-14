@@ -35,6 +35,7 @@ import {
   getTradingErrorCode,
   type TradingErrorFeedback,
 } from '../../api/tradingErrors';
+import { beginTradeSoundBatch } from '../../services/tradeSoundEngine';
 
 /** Codes that make every further close in the batch pointless. */
 export const BULK_CLOSE_STOP_CODES: ReadonlySet<string> = new Set([
@@ -87,36 +88,44 @@ export const runBulkClose = async <T, R = unknown>(
     return Object.freeze({ results: [], failed: 0, stopError: null });
   }
 
-  // Wrap a single close call so errors are captured as structured results instead of throwing out.
-  const settle = async (item: T): Promise<BulkCloseResult<R>> => {
-    try {
-      options.assertCurrent?.();
-      const value = await close(item);
-      return { status: 'fulfilled', value };
-    } catch (reason) {
-      return { status: 'rejected', reason, skipped: false };
-    }
-  };
+  // Play at most one close confirmation sound across the entire sequential batch,
+  // regardless of how many positions are closed or how long round-trips take.
+  const releaseSoundBatch = beginTradeSoundBatch('close');
 
-  // Process items one by one; on a fatal account/server error, mark all remaining items skipped.
-  const results: BulkCloseResult<R>[] = [];
-  let stopError: unknown | null = null;
-  for (let index = 0; index < items.length; index += 1) {
-    const result = await settle(items[index]);
-    results.push(result);
-    if (result.status === 'rejected' && shouldStopBulkClose(result.reason)) {
-      stopError = result.reason;
-      for (let skippedIndex = index + 1; skippedIndex < items.length; skippedIndex += 1) {
-        results.push({ status: 'rejected', reason: stopError, skipped: true });
+  try {
+    // Wrap a single close call so errors are captured as structured results instead of throwing out.
+    const settle = async (item: T): Promise<BulkCloseResult<R>> => {
+      try {
+        options.assertCurrent?.();
+        const value = await close(item);
+        return { status: 'fulfilled', value };
+      } catch (reason) {
+        return { status: 'rejected', reason, skipped: false };
       }
+    };
 
-      break;
+    // Process items one by one; on a fatal account/server error, mark all remaining items skipped.
+    const results: BulkCloseResult<R>[] = [];
+    let stopError: unknown | null = null;
+    for (let index = 0; index < items.length; index += 1) {
+      const result = await settle(items[index]);
+      results.push(result);
+      if (result.status === 'rejected' && shouldStopBulkClose(result.reason)) {
+        stopError = result.reason;
+        for (let skippedIndex = index + 1; skippedIndex < items.length; skippedIndex += 1) {
+          results.push({ status: 'rejected', reason: stopError, skipped: true });
+        }
+
+        break;
+      }
     }
-  }
 
-  return Object.freeze({
-    results,
-    failed: results.filter((result) => result.status === 'rejected').length,
-    stopError,
-  });
+    return Object.freeze({
+      results,
+      failed: results.filter((result) => result.status === 'rejected').length,
+      stopError,
+    });
+  } finally {
+    releaseSoundBatch();
+  }
 };

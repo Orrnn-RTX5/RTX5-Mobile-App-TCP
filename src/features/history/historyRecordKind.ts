@@ -115,6 +115,20 @@ export function classifyHistoryRecord(record: object, fallback: HistoryRecordKin
 }
 
 /**
+ * True when a classified record kind belongs on `tab`.
+ * Used both to filter mapped rows and to skip mapping records for inactive tabs.
+ */
+export function recordKindMatchesHistoryTab(
+  tab: HistoryRecordTab,
+  kind: HistoryRecordKind | undefined,
+): boolean {
+  if (tab === 'Orders') return kind === 'order';
+  if (tab === 'Positions') return kind === 'closed-position';
+  if (tab === 'Deals') return kind === 'deal';
+  return kind === 'order' || kind === 'deal';
+}
+
+/**
  * Keeps only the rows that belong on the chosen History tab.
  * Orders, Positions and Deals each show one kind. "Deals & Orders" shows those two and no positions.
  */
@@ -122,11 +136,5 @@ export function selectHistoryRowsForTab<Row extends { recordKind?: HistoryRecord
   tab: HistoryRecordTab,
   rows: readonly Row[],
 ): Row[] {
-  return rows.filter((row) => {
-    const kind = row.recordKind;
-    if (tab === 'Orders') return kind === 'order';
-    if (tab === 'Positions') return kind === 'closed-position';
-    if (tab === 'Deals') return kind === 'deal';
-    return kind === 'order' || kind === 'deal';
-  });
+  return rows.filter((row) => recordKindMatchesHistoryTab(tab, row.recordKind));
 }

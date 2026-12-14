@@ -104,6 +104,51 @@ export interface ModifyPositionPalette {
   alertSuccessBg: string;
   alertSuccessBorder: string;
   alertSuccessText: string;
+  heroBuyGradientStart: string;
+  heroBuyGradientEnd: string;
+  heroSellGradientStart: string;
+  heroSellGradientEnd: string;
+  heroBorder: string;
+  heroDivider: string;
+  sideBuyBg: string;
+  sideBuyBorder: string;
+  sideBuyText: string;
+  sideSellBg: string;
+  sideSellBorder: string;
+  sideSellText: string;
+  slSurfaceBg: string;
+  slSurfaceBorder: string;
+  slSoftBadgeBg: string;
+  slSoftBadgeText: string;
+  tpSurfaceBg: string;
+  tpSurfaceBorder: string;
+  tpSoftBadgeBg: string;
+  tpSoftBadgeText: string;
+  stepperBtnBg: string;
+  segmentTrackBg: string;
+  segmentActiveBg: string;
+  segmentActiveBorder: string;
+  presetChipBg: string;
+  presetChipBorder: string;
+  presetChipText: string;
+  metricPillBg: string;
+  metricPillBorder: string;
+  primaryCtaGradientStart: string;
+  primaryCtaGradientEnd: string;
+  primaryCtaBorder: string;
+  primaryCtaDisabledBg: string;
+  primaryCtaDisabledBorder: string;
+  primaryCtaDisabledText: string;
+  dockBg: string;
+  dockTopBorder: string;
+  statusLiveDot: string;
+  rrTrackBg: string;
+  rrBadgeBg: string;
+  rrBadgeBorder: string;
+  rrBadgeText: string;
+  inlineErrorText: string;
+  profitText: string;
+  lossText: string;
 }
 
 // Returns the full color set for the modify position sheet using app GDark/GLight tokens.
@@ -209,6 +254,51 @@ export function getModifyPositionPalette(isDark: boolean): ModifyPositionPalette
       alertSuccessBg: GDark.upGlow,
       alertSuccessBorder: 'rgba(69, 151, 255, 0.42)',
       alertSuccessText: '#FFFFFF',
+      heroBuyGradientStart: 'rgba(52, 125, 255, 0.13)',
+      heroBuyGradientEnd: 'rgba(30, 30, 30, 0.96)',
+      heroSellGradientStart: 'rgba(239, 68, 68, 0.13)',
+      heroSellGradientEnd: 'rgba(30, 30, 30, 0.96)',
+      heroBorder: 'rgba(255, 255, 255, 0.10)',
+      heroDivider: 'rgba(255, 255, 255, 0.07)',
+      sideBuyBg: 'rgba(52, 125, 255, 0.16)',
+      sideBuyBorder: 'rgba(52, 125, 255, 0.36)',
+      sideBuyText: '#60A5FA',
+      sideSellBg: 'rgba(239, 68, 68, 0.16)',
+      sideSellBorder: 'rgba(239, 68, 68, 0.36)',
+      sideSellText: '#F87171',
+      slSurfaceBg: 'rgba(239, 68, 68, 0.045)',
+      slSurfaceBorder: 'rgba(239, 68, 68, 0.20)',
+      slSoftBadgeBg: 'rgba(239, 68, 68, 0.14)',
+      slSoftBadgeText: '#FCA5A5',
+      tpSurfaceBg: 'rgba(69, 151, 255, 0.045)',
+      tpSurfaceBorder: 'rgba(69, 151, 255, 0.20)',
+      tpSoftBadgeBg: 'rgba(69, 151, 255, 0.14)',
+      tpSoftBadgeText: '#93C5FD',
+      stepperBtnBg: 'rgba(255, 255, 255, 0.045)',
+      segmentTrackBg: '#171719',
+      segmentActiveBg: '#2A2A2E',
+      segmentActiveBorder: 'rgba(255, 255, 255, 0.12)',
+      presetChipBg: 'rgba(255, 255, 255, 0.045)',
+      presetChipBorder: 'rgba(255, 255, 255, 0.09)',
+      presetChipText: GDark.textSub,
+      metricPillBg: 'rgba(255, 255, 255, 0.05)',
+      metricPillBorder: 'rgba(255, 255, 255, 0.08)',
+      primaryCtaGradientStart: '#4B8DFF',
+      primaryCtaGradientEnd: '#2563EB',
+      primaryCtaBorder: 'rgba(147, 197, 253, 0.35)',
+      primaryCtaDisabledBg: '#242427',
+      primaryCtaDisabledBorder: 'rgba(255, 255, 255, 0.08)',
+      primaryCtaDisabledText: 'rgba(235, 235, 245, 0.45)',
+      dockBg: '#161618',
+      dockTopBorder: 'rgba(255, 255, 255, 0.08)',
+      statusLiveDot: '#22C55E',
+      rrTrackBg: 'rgba(255, 255, 255, 0.08)',
+      rrBadgeBg: 'rgba(52, 125, 255, 0.14)',
+      rrBadgeBorder: 'rgba(52, 125, 255, 0.30)',
+      rrBadgeText: '#93C5FD',
+      inlineErrorText: '#FCA5A5',
+      profitText: GDark.trading.profit,
+      lossText: GDark.trading.loss,
     };
   }
 
@@ -312,5 +402,50 @@ export function getModifyPositionPalette(isDark: boolean): ModifyPositionPalette
     alertSuccessBg: GLight.upGlow,
     alertSuccessBorder: 'rgba(29, 78, 216, 0.35)',
     alertSuccessText: GLight.trading.profit,
+    heroBuyGradientStart: 'rgba(37, 99, 235, 0.08)',
+    heroBuyGradientEnd: '#FFFFFF',
+    heroSellGradientStart: 'rgba(220, 38, 38, 0.07)',
+    heroSellGradientEnd: '#FFFFFF',
+    heroBorder: GLight.border,
+    heroDivider: GLight.borderSubtle,
+    sideBuyBg: 'rgba(37, 99, 235, 0.10)',
+    sideBuyBorder: 'rgba(37, 99, 235, 0.25)',
+    sideBuyText: GLight.trading.buy.primary,
+    sideSellBg: 'rgba(220, 38, 38, 0.10)',
+    sideSellBorder: 'rgba(220, 38, 38, 0.25)',
+    sideSellText: GLight.trading.sell.primary,
+    slSurfaceBg: 'rgba(220, 38, 38, 0.03)',
+    slSurfaceBorder: 'rgba(220, 38, 38, 0.16)',
+    slSoftBadgeBg: 'rgba(220, 38, 38, 0.09)',
+    slSoftBadgeText: '#B91C1C',
+    tpSurfaceBg: 'rgba(29, 78, 216, 0.03)',
+    tpSurfaceBorder: 'rgba(29, 78, 216, 0.16)',
+    tpSoftBadgeBg: 'rgba(29, 78, 216, 0.09)',
+    tpSoftBadgeText: '#1D4ED8',
+    stepperBtnBg: 'rgba(15, 23, 42, 0.035)',
+    segmentTrackBg: '#E8ECF4',
+    segmentActiveBg: '#FFFFFF',
+    segmentActiveBorder: 'rgba(15, 23, 42, 0.08)',
+    presetChipBg: '#F4F6FA',
+    presetChipBorder: '#E2E8F0',
+    presetChipText: GLight.textSub,
+    metricPillBg: '#F1F5F9',
+    metricPillBorder: '#E2E8F0',
+    primaryCtaGradientStart: '#3B82F6',
+    primaryCtaGradientEnd: '#1D4ED8',
+    primaryCtaBorder: 'rgba(29, 78, 216, 0.30)',
+    primaryCtaDisabledBg: '#E5E7EB',
+    primaryCtaDisabledBorder: '#D1D5DB',
+    primaryCtaDisabledText: '#6B7280',
+    dockBg: '#FFFFFF',
+    dockTopBorder: GLight.border,
+    statusLiveDot: '#16A34A',
+    rrTrackBg: '#E5E7EB',
+    rrBadgeBg: 'rgba(37, 99, 235, 0.09)',
+    rrBadgeBorder: 'rgba(37, 99, 235, 0.22)',
+    rrBadgeText: '#1D4ED8',
+    inlineErrorText: '#DC2626',
+    profitText: GLight.trading.profit,
+    lossText: GLight.trading.loss,
   };
 }

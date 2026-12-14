@@ -2,7 +2,7 @@ import { apiClient } from '../apiClient';
 import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 import { createClosePositionClientOrderId, isValidClientOrderId } from '../tradeIdempotency';
 import { createTradingApiError } from '../tradingErrors';
-import { playTradeSound } from '../../services/tradeSoundEngine';
+import { beginTradeSoundBatch, playTradeSound } from '../../services/tradeSoundEngine';
 import type {
   CloseByMultiplePayload,
   CloseByMultipleResponse,
@@ -221,36 +221,42 @@ export async function executeCloseByMultiple(
       let totalProfit = 0;
       let firstError: unknown = null;
 
-      for (const pair of validFallbackPairs) {
-        try {
-          const singleRes = await executeCloseBy(
-            {
-              account_login: body.account_login,
-              ticket: pair.ticket,
-              other_ticket: pair.other_ticket,
-            },
-            options,
-          );
-          closedPairs += 1;
-          if (Array.isArray(singleRes.closed_tickets) && singleRes.closed_tickets.length > 0) {
-            singleRes.closed_tickets.forEach((id) => closedTickets.add(id));
-          } else {
-            closedTickets.add(pair.ticket);
-            closedTickets.add(pair.other_ticket);
+      // Play at most one close confirmation sound across the entire sequential pair fallback.
+      const releaseSoundBatch = beginTradeSoundBatch('close');
+      try {
+        for (const pair of validFallbackPairs) {
+          try {
+            const singleRes = await executeCloseBy(
+              {
+                account_login: body.account_login,
+                ticket: pair.ticket,
+                other_ticket: pair.other_ticket,
+              },
+              options,
+            );
+            closedPairs += 1;
+            if (Array.isArray(singleRes.closed_tickets) && singleRes.closed_tickets.length > 0) {
+              singleRes.closed_tickets.forEach((id) => closedTickets.add(id));
+            } else {
+              closedTickets.add(pair.ticket);
+              closedTickets.add(pair.other_ticket);
+            }
+            if (singleRes.remaining_ticket && singleRes.remaining_ticket > 0) {
+              remainingTickets.add(singleRes.remaining_ticket);
+            }
+            if (typeof singleRes.profit === 'number' && Number.isFinite(singleRes.profit)) {
+              totalProfit += singleRes.profit;
+            }
+          } catch (pairError) {
+            if (!firstError) {
+              firstError = pairError;
+            }
+            remainingTickets.add(pair.ticket);
+            remainingTickets.add(pair.other_ticket);
           }
-          if (singleRes.remaining_ticket && singleRes.remaining_ticket > 0) {
-            remainingTickets.add(singleRes.remaining_ticket);
-          }
-          if (typeof singleRes.profit === 'number' && Number.isFinite(singleRes.profit)) {
-            totalProfit += singleRes.profit;
-          }
-        } catch (pairError) {
-          if (!firstError) {
-            firstError = pairError;
-          }
-          remainingTickets.add(pair.ticket);
-          remainingTickets.add(pair.other_ticket);
         }
+      } finally {
+        releaseSoundBatch();
       }
 
       if (closedPairs === 0 && firstError) {

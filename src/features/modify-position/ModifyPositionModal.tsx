@@ -39,6 +39,13 @@ import { useTradingState } from '../../state/tradingState';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { getModifyPositionPalette } from './theme';
 import { ModifyPositionActionDock, ModifyPositionForm } from './ModifyPositionForm';
+import { PositionContextStrip } from './PositionContextStrip';
+import {
+  computePresetProtectionPrice,
+  computeProtectionImpact,
+  computeRiskRewardRatio,
+  formatConciseViolationHint,
+} from './utils/protectionMetrics';
 import { MiniTickChart } from './MiniTickChart';
 import { MiniMarketDepth } from './MiniMarketDepth';
 import { LiveQuoteStrip } from './LiveQuoteStrip';
@@ -713,6 +720,29 @@ function ModifyPositionDialogContent({
     setTpDraft(pointsToPrice(Number(clean), position.side, 'TP', protectionPointsRef, digits));
   };
 
+  const handleApplyProtectionPreset = (role: 'SL' | 'TP', pips: number) => {
+    triggerLightHaptic();
+    setSubmitError(null);
+    setDomNotice(null);
+    const presetPrice = computePresetProtectionPrice({
+      side: position.side,
+      role,
+      pips,
+      refPrice: protectionPointsRef,
+      digits: displayDigits,
+      tickSize,
+      stopsLevel,
+    });
+    if (presetPrice === null) {
+      return;
+    }
+    if (role === 'SL') {
+      setSlDraft(presetPrice);
+    } else {
+      setTpDraft(presetPrice);
+    }
+  };
+
   const handleDomTradePress = () => {
     setDomNotice('Use the Sell or Buy buttons to execute a market order.');
   };
@@ -898,6 +928,13 @@ function ModifyPositionDialogContent({
       : { direction: 'none' as const, absDelta: 0, badgeText: null };
   const actionVolume = Number.isFinite(parsedVolume) ? parsedVolume : position.volume;
   const displayActionVolume = formatTradeVolume(actionVolume > 0 ? actionVolume : position.volume, volumeConstraints.precision);
+  const tickValue = normalizePositiveFinite(position.tickValue ?? catalogMeta?.tickValue);
+  const slImpact = parsedSl > 0 ? computeProtectionImpact({ side: position.side, role: 'SL', targetPrice: parsedSl, openPrice: position.openPrice, refPrice: protectionPointsRef, volume: actionVolume, digits: displayDigits, tickSize, tickValue, contractSize, symbol: position.symbol }) : null;
+  const tpImpact = parsedTp > 0 ? computeProtectionImpact({ side: position.side, role: 'TP', targetPrice: parsedTp, openPrice: position.openPrice, refPrice: protectionPointsRef, volume: actionVolume, digits: displayDigits, tickSize, tickValue, contractSize, symbol: position.symbol }) : null;
+  const riskReward = parsedSl > 0 && parsedTp > 0 && !slViolation && !tpViolation ? computeRiskRewardRatio({ side: position.side, anchorPrice: kind === 'pending-order' ? protectionPointsRef : (position.openPrice > 0 ? position.openPrice : protectionPointsRef), slPrice: parsedSl, tpPrice: parsedTp }) : null;
+  const slViolationHint = formatConciseViolationHint(slViolation);
+  const tpViolationHint = formatConciseViolationHint(tpViolation);
+  const canUseProtectionPresets = hasProtectionReference && displayDigits !== null && protectionPointsRef > 0;
 
   const quoteStripNode = (
     <LiveQuoteStrip
@@ -909,8 +946,8 @@ function ModifyPositionDialogContent({
     />
   );
 
-  const modifyButtonLabel = `Modify #${position.id} ${position.side.toLowerCase()} ${displayActionVolume} ${position.symbol} ${formatPriceWithDigits(position.openPrice, digits)}`;
-  const closeButtonLabel = `Close #${position.id} ${position.side.toLowerCase()} ${displayActionVolume} ${position.symbol}`;
+  const modifyButtonLabel = kind === 'pending-order' ? `Update Order #${position.id} · ${position.symbol}` : `Modify #${position.id} · ${position.side} ${displayActionVolume} ${position.symbol}`;
+  const closeButtonLabel = `Close #${position.id} · ${displayActionVolume} ${position.symbol}`;
 
   const formNode = (
     <ModifyPositionForm
@@ -936,6 +973,15 @@ function ModifyPositionDialogContent({
       tpInput={tpInput}
       slIsLivePreview={isSlLivePreview}
       tpIsLivePreview={isTpLivePreview}
+      slImpact={slImpact}
+      tpImpact={tpImpact}
+      riskReward={riskReward}
+      slViolationHint={slViolationHint}
+      tpViolationHint={tpViolationHint}
+      canUseProtectionPresets={canUseProtectionPresets}
+      onApplySlPreset={(pips) => handleApplyProtectionPreset('SL', pips)}
+      onApplyTpPreset={(pips) => handleApplyProtectionPreset('TP', pips)}
+      isDirty={isDirty}
       slPointsDisplay={slPointsDisplay}
       tpPointsDisplay={tpPointsDisplay}
       slInvalid={slViolation !== null}
@@ -1050,6 +1096,8 @@ function ModifyPositionDialogContent({
       errorBanner={errorBanner}
       successBanner={successBanner}
       compact={phoneLayout.isCompactPhone}
+      isDark={isDark}
+      isDirty={isDirty}
     />
   );
 
@@ -1158,15 +1206,40 @@ function ModifyPositionDialogContent({
       </View>
     ) : null;
 
+  // Institutional position context strip shown above the terminal chart card.
+  const contextStripNode = (
+    <PositionContextStrip
+      kind={kind}
+      position={position}
+      digits={displayDigits}
+      liveMarketPrice={liveReferencePrice}
+      hasSl={parsedSl > 0}
+      hasTp={parsedTp > 0}
+      palette={palette}
+      isDark={isDark}
+      compact={phoneLayout.isCompactPhone}
+    />
+  );
+
   // Clean bordered terminal card holding the live tick chart with zero dead toolbar band above it.
   const terminalCardNode = (
     <View
       style={[
-        styles.terminalCard,
-        { borderColor: palette.chartBorder, backgroundColor: palette.chartBg },
+        { borderRadius: 16, backgroundColor: palette.chartBg },
+        !isDark
+          ? {
+              shadowColor: '#0F172A',
+              shadowOpacity: 0.08,
+              shadowRadius: 10,
+              shadowOffset: { width: 0, height: 3 },
+              elevation: 3,
+            }
+          : null,
       ]}
     >
-      {chartDomNode}
+      <View style={[styles.terminalCard, { borderColor: palette.chartBorder, backgroundColor: palette.chartBg }]}>
+        {chartDomNode}
+      </View>
     </View>
   );
 
@@ -1189,21 +1262,40 @@ function ModifyPositionDialogContent({
           accessibilityRole="button"
           accessibilityLabel="Back"
           accessibilityState={{ disabled: isSubmitting }}
-          style={[styles.backButton, { opacity: isSubmitting ? 0.45 : 1 }]}
+          style={[
+            styles.backButton,
+            {
+              backgroundColor: palette.toolBtnBg,
+              borderColor: palette.toolBtnBorder,
+              borderWidth: 1,
+              borderRadius: 18,
+              opacity: isSubmitting ? 0.45 : 1,
+            },
+          ]}
         >
-          <Ionicons name="arrow-back" size={22} color={palette.titleText} />
+          <Ionicons name="arrow-back" size={19} color={palette.titleText} />
         </FastPressable>
       </View>
       <View style={styles.headerTitleBlock}>
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.headerSymbol,
-            { color: palette.titleText },
-          ]}
-        >
-          {position.symbol.trim().toUpperCase()}
-        </Text>
+        <View style={styles.headerSymbolRow}>
+          {hasRawTick ? (
+            <View
+              style={[
+                styles.liveDot,
+                { backgroundColor: palette.statusLiveDot },
+              ]}
+            />
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.headerSymbol,
+              { color: palette.titleText },
+            ]}
+          >
+            {position.symbol.trim().toUpperCase()}
+          </Text>
+        </View>
         {headerSubtitle ? (
           <Text
             numberOfLines={1}
@@ -1231,12 +1323,17 @@ function ModifyPositionDialogContent({
           ? {
               maxWidth: 860,
               width: '96%',
-              alignSelf: 'center',
-              borderRadius: 14,
+              alignSelf: 'center' as const,
+              borderRadius: 18,
               borderWidth: 1,
               borderColor: palette.sheetBorder,
               borderTopColor: palette.sheetTopBorder,
               marginVertical: 16,
+              shadowColor: '#000000',
+              shadowOpacity: isDark ? 0.45 : 0.16,
+              shadowRadius: 24,
+              shadowOffset: { width: 0, height: 12 },
+              elevation: 12,
             }
           : {
               borderRadius: 0,
@@ -1253,6 +1350,7 @@ function ModifyPositionDialogContent({
               { maxWidth: showDom ? 460 : 400 },
             ]}
           >
+            {contextStripNode}
             {terminalCardNode}
           </View>
           <ScrollView
@@ -1279,6 +1377,7 @@ function ModifyPositionDialogContent({
               phoneLayout.isCompactPhone && styles.scrollContentCompact,
             ]}
           >
+            {contextStripNode}
             {terminalCardNode}
             {formNode}
           </ScrollView>
@@ -1287,10 +1386,18 @@ function ModifyPositionDialogContent({
               styles.phoneFooterDock,
               phoneLayout.isCompactPhone && styles.phoneFooterDockCompact,
               {
-                backgroundColor: palette.sheetBg,
-                borderTopColor: palette.headerBorder,
+                backgroundColor: palette.dockBg,
+                borderTopColor: palette.dockTopBorder,
                 paddingBottom: phoneLayout.footerBottomPadding,
               },
+              Platform.OS === 'ios' && !isDark
+                ? {
+                    shadowColor: '#0F172A',
+                    shadowOpacity: 0.08,
+                    shadowRadius: 10,
+                    shadowOffset: { width: 0, height: -3 },
+                  }
+                : null,
             ]}
           >
             {actionDockNode}
@@ -1416,11 +1523,21 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  headerSymbolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   terminalCard: {
     borderRadius: 16,

@@ -25,6 +25,11 @@ export interface ModifyPositionTarget {
   contractSize?: number;
   contractUnit?: string;
   description?: string;
+  pnl?: number;
+  pnlReported?: boolean;
+  swap?: number;
+  currentPrice?: number;
+  tickValue?: number;
 }
 
 export type ModifyPositionModalKind = 'position' | 'pending-order';

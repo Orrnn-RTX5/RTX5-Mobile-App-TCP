@@ -235,6 +235,7 @@ export const MiniTickChart = memo(function MiniTickChart({
     color: string;
     bg: string;
     dash: string;
+    lineOpacity: number;
   }> = [];
   if (showPriceLines && span > 0) {
     const pushIfVisible = (
@@ -244,12 +245,13 @@ export const MiniTickChart = memo(function MiniTickChart({
       color: string,
       bg: string,
       dash: string,
+      lineOpacity: number,
     ) => {
       if (typeof price !== 'number' || !Number.isFinite(price) || !(price > 0)) return;
       if (price < min || price > max) return;
       const y = priceToY(price);
       if (y < PLOT_TOP + 12 || y > plotBottom - 8) return;
-      overlayLevels.push({ key, label, y, color, bg, dash });
+      overlayLevels.push({ key, label, y, color, bg, dash, lineOpacity });
     };
     pushIfVisible(
       'open',
@@ -258,6 +260,7 @@ export const MiniTickChart = memo(function MiniTickChart({
       isDark ? 'rgba(235, 235, 245, 0.62)' : '#64748B',
       isDark ? 'rgba(30, 30, 30, 0.90)' : 'rgba(241, 245, 249, 0.94)',
       '4 4',
+      0.55,
     );
     pushIfVisible(
       'sl',
@@ -266,6 +269,7 @@ export const MiniTickChart = memo(function MiniTickChart({
       palette.slAccent,
       isDark ? 'rgba(127, 29, 29, 0.88)' : 'rgba(254, 226, 226, 0.94)',
       '4 3',
+      0.68,
     );
     pushIfVisible(
       'tp',
@@ -274,6 +278,7 @@ export const MiniTickChart = memo(function MiniTickChart({
       palette.tpAccent,
       isDark ? 'rgba(23, 37, 84, 0.90)' : 'rgba(219, 234, 254, 0.94)',
       '4 3',
+      0.68,
     );
   }
 
@@ -296,16 +301,19 @@ export const MiniTickChart = memo(function MiniTickChart({
     : formatClockTime(scale.startTs + (scale.endTs - scale.startTs) / 2);
   const endLabel = formatClockTime(scale.endTs);
 
-  const hudBg = isDark ? 'rgba(24, 24, 24, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+  const hudBg = isDark ? 'rgba(24, 24, 24, 0.84)' : 'rgba(255, 255, 255, 0.90)';
   const hudText = isDark ? 'rgba(255, 255, 255, 0.88)' : '#111827';
+  const hudLiveDot = isDark ? '#22C55E' : '#16A34A';
   const hudRangeText =
     windowHigh !== null && windowLow !== null
       ? `H ${formatPriceWithDigits(windowHigh, digits)}  L ${formatPriceWithDigits(windowLow, digits)}`
       : null;
-  const hudPillWidth =
-    hudRangeText && plotWidth >= 220
-      ? Math.min(plotWidth - 16, Math.round(72 + hudRangeText.length * 5.0))
-      : 72;
+  // Measure the pill honestly for the 9px mono HUD font (~5.6px per character):
+  // LIVE + ASK + BID + hairline + range, so the text never clips the pill edge.
+  const hudRangePillWidth = hudRangeText ? Math.round(107 + hudRangeText.length * 5.6) : 0;
+  const showHudRange =
+    hudRangeText !== null && plotWidth >= 220 && hudRangePillWidth <= plotWidth - 16;
+  const hudPillWidth = showHudRange ? hudRangePillWidth : 96;
 
   return (
     <View
@@ -324,12 +332,12 @@ export const MiniTickChart = memo(function MiniTickChart({
       <Svg width={width} height={height}>
         <Defs>
           <LinearGradient id={corridorGradientId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={palette.askColor} stopOpacity={0.22} />
-            <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0.12} />
+            <Stop offset="0%" stopColor={palette.askColor} stopOpacity={0.18} />
+            <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0.1} />
           </LinearGradient>
           <LinearGradient id={bidAreaGradientId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.16 : 0.12} />
-            <Stop offset="55%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.04 : 0.03} />
+            <Stop offset="0%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.13 : 0.1} />
+            <Stop offset="55%" stopColor={palette.bidColor} stopOpacity={isDark ? 0.035 : 0.025} />
             <Stop offset="100%" stopColor={palette.bidColor} stopOpacity={0} />
           </LinearGradient>
           <ClipPath id={clipId}>
@@ -401,7 +409,7 @@ export const MiniTickChart = memo(function MiniTickChart({
               x2={plotWidth}
               y2={lvl.y}
               stroke={lvl.color}
-              strokeOpacity={0.5}
+              strokeOpacity={lvl.lineOpacity}
               strokeDasharray={lvl.dash}
               strokeWidth={1}
             />
@@ -525,18 +533,18 @@ export const MiniTickChart = memo(function MiniTickChart({
                 <G key={`badge-${lvl.key}`}>
                   <Rect
                     x={badgeX}
-                    y={lvl.y - 7.5}
+                    y={lvl.y - 8}
                     width={badgeW}
-                    height={15}
-                    rx={3.5}
+                    height={16}
+                    rx={4.5}
                     fill={lvl.bg}
                     stroke={lvl.color}
-                    strokeOpacity={0.65}
-                    strokeWidth={0.75}
+                    strokeOpacity={lvl.key === 'open' ? 0.7 : 0.85}
+                    strokeWidth={1}
                   />
                   <SvgText
                     x={badgeX + badgeW / 2}
-                    y={lvl.y + 3}
+                    y={lvl.y + 3.5}
                     fontSize={FONT_SIZE.nano}
                     fontWeight={FONT_WEIGHT.semibold}
                     fontFamily={FONT_FAMILY.mono}
@@ -551,7 +559,7 @@ export const MiniTickChart = memo(function MiniTickChart({
           })()}
         </G>
 
-        {/* Subtle top-left floating HUD legend with live status and visible window H/L. */}
+        {/* Subtle top-left floating glass HUD: live pulse, Ask/Bid legend, and window H/L range. */}
         {plotWidth >= 140 ? (
           <G>
             <Rect
@@ -559,14 +567,27 @@ export const MiniTickChart = memo(function MiniTickChart({
               y={8}
               width={hudPillWidth}
               height={18}
-              rx={4}
+              rx={6}
               fill={hudBg}
               stroke={palette.chartBorder}
+              strokeOpacity={0.9}
               strokeWidth={0.75}
             />
-            <Circle cx={15} cy={17} r={2.2} fill={palette.askColor} />
+            <Circle cx={16} cy={17} r={4.5} fill={hudLiveDot} fillOpacity={0.18} />
+            <Circle cx={16} cy={17} r={2.4} fill={hudLiveDot} />
             <SvgText
-              x={20}
+              x={21}
+              y={20}
+              fontSize={FONT_SIZE.nano}
+              fontWeight={FONT_WEIGHT.semibold}
+              fontFamily={FONT_FAMILY.mono}
+              fill={hudText}
+            >
+              LIVE
+            </SvgText>
+            <Circle cx={47} cy={17} r={2.2} fill={palette.askColor} />
+            <SvgText
+              x={52}
               y={20}
               fontSize={FONT_SIZE.nano}
               fontWeight={FONT_WEIGHT.semibold}
@@ -575,9 +596,9 @@ export const MiniTickChart = memo(function MiniTickChart({
             >
               ASK
             </SvgText>
-            <Circle cx={43} cy={17} r={2.2} fill={palette.bidColor} />
+            <Circle cx={74} cy={17} r={2.2} fill={palette.bidColor} />
             <SvgText
-              x={48}
+              x={79}
               y={20}
               fontSize={FONT_SIZE.nano}
               fontWeight={FONT_WEIGHT.semibold}
@@ -586,18 +607,19 @@ export const MiniTickChart = memo(function MiniTickChart({
             >
               BID
             </SvgText>
-            {hudRangeText && plotWidth >= 220 ? (
+            {showHudRange && hudRangeText ? (
               <>
                 <Line
-                  x1={69}
-                  y1={12}
-                  x2={69}
-                  y2={22}
+                  x1={102}
+                  y1={12.5}
+                  x2={102}
+                  y2={21.5}
                   stroke={palette.chartBorder}
+                  strokeOpacity={0.7}
                   strokeWidth={1}
                 />
                 <SvgText
-                  x={75}
+                  x={108}
                   y={20}
                   fontSize={FONT_SIZE.nano}
                   fontFamily={FONT_FAMILY.mono}
@@ -690,7 +712,7 @@ export const MiniTickChart = memo(function MiniTickChart({
             ) : null}
 
             <Polygon
-              points={`${plotWidth},${askTagY} ${tagX + 0.5},${askTagY - 3.5} ${tagX + 0.5},${askTagY + 3.5}`}
+              points={`${plotWidth},${askTagY} ${tagX + 0.5},${askTagY - 4} ${tagX + 0.5},${askTagY + 4}`}
               fill={palette.askColor}
             />
             <Rect
@@ -698,7 +720,7 @@ export const MiniTickChart = memo(function MiniTickChart({
               y={askTagY - TAG_HEIGHT / 2}
               width={tagWidth}
               height={TAG_HEIGHT}
-              rx={3}
+              rx={4}
               fill={palette.askColor}
             />
             <SvgText
@@ -714,7 +736,7 @@ export const MiniTickChart = memo(function MiniTickChart({
             </SvgText>
 
             <Polygon
-              points={`${plotWidth},${bidTagY} ${tagX + 0.5},${bidTagY - 3.5} ${tagX + 0.5},${bidTagY + 3.5}`}
+              points={`${plotWidth},${bidTagY} ${tagX + 0.5},${bidTagY - 4} ${tagX + 0.5},${bidTagY + 4}`}
               fill={palette.bidColor}
             />
             <Rect
@@ -722,7 +744,7 @@ export const MiniTickChart = memo(function MiniTickChart({
               y={bidTagY - TAG_HEIGHT / 2}
               width={tagWidth}
               height={TAG_HEIGHT}
-              rx={3}
+              rx={4}
               fill={palette.bidColor}
             />
             <SvgText

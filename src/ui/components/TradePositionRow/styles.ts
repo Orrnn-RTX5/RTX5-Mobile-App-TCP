@@ -389,6 +389,51 @@ export const tradePositionRowStyles = StyleSheet.create({
     lineHeight: 18,
   },
 
+  // Sleek tappable pill wrapping the expanded `Limits` value so it reads as one premium control.
+  limitsPill: {
+    // Lay out the limits text and its chevron icon side by side.
+    flexDirection: 'row',
+
+    // Vertically center the text against the small chevron icon.
+    alignItems: 'center',
+
+    // Let the pill shrink inside its half-width detail cell instead of overflowing.
+    flexShrink: 1,
+
+    // Never let the pill grow wider than its detail cell.
+    maxWidth: '100%',
+
+    // Hug the text width on the left edge of the cell.
+    alignSelf: 'flex-start',
+
+    // 5px gap between the limits text and the chevron icon.
+    gap: 5,
+
+    // 8px left/right padding inside the pill.
+    paddingHorizontal: 8,
+
+    // 4px top/bottom padding inside the pill.
+    paddingVertical: 4,
+
+    // Soft 8px rounded corners on the pill.
+    borderRadius: 8,
+
+    // 1px perimeter border tinted from the accent color at render time.
+    borderWidth: 1,
+  },
+
+  // Limits text inside `limitsPill`: shrink and wrap to two lines inside the pill.
+  limitsPillText: {
+    // Allow long SL/TP text to shrink and wrap cleanly instead of pushing the icon out.
+    flexShrink: 1,
+  },
+
+  // Chevron icon at the right edge of `limitsPill` inviting the tap.
+  limitsPillIcon: {
+    // Never shrink or clip the chevron icon.
+    flexShrink: 0,
+  },
+
   // Optional badge style for modification indicators inside the expanded section.
   modBadge: {
     // Horizontal layout for icon + label.

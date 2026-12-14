@@ -88,11 +88,11 @@ let themeModePostPaintFlushing = false;
 
 // UI: Global Zustand store holding the two-phase `themeMode` and `retainedThemeMode` clocks.
 export const useThemeModeState = create<ThemeModeState>()((set) => ({
-  // Default immediate theme mode at app launch is dark.
-  themeMode: 'dark',
+  // Default immediate theme mode at app launch is White (light).
+  themeMode: 'light',
 
-  // Default retained theme mode at app launch is dark.
-  retainedThemeMode: 'dark',
+  // Default retained theme mode at app launch is White (light).
+  retainedThemeMode: 'light',
 
   // Updates `themeMode` only when the mode actually changes to prevent redundant re-renders.
   setImmediateThemeMode: (mode) =>

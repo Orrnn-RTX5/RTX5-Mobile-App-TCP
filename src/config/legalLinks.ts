@@ -51,6 +51,11 @@ export const DEFAULT_APP_LEGAL_LINKS: AppLegalLinks = {
   supportEmail: 'support@orrnn.com',
 };
 
+// Canonical public RTX5 legal document pages used when broker/build settings
+// omit legal URLs or still point at a retired web-terminal shell route.
+export const RTX5_TERMS_AND_CONDITIONS_URL = 'https://rtx5.orrnn.com/terms-conditions';
+export const RTX5_PRIVACY_POLICY_URL = 'https://rtx5.orrnn.com/privacy-policy';
+
 // -----------------------------------------------------------------------------
 // SECTION 2 - Read each value from the build settings
 //

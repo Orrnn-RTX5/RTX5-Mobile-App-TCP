@@ -382,11 +382,11 @@ export function sumLivePositionEquityPnl(
 }
 
 // Resolves margin required for a single open position: prefers backend margin,
-// or estimates `(volume * contractSize * price) / leverage` when omitted.
+// or estimates `(volume * contractSize * price) / leverage` only when backend leverage is known.
 export function resolveLivePositionMargin(
   position: PositionItem,
   quote?: QuoteLike,
-  leverage = 100,
+  leverage?: number,
 ): number {
   const backendMargin = readBackendPositionMargin(position);
   if (backendMargin !== null && backendMargin > 0) {
@@ -395,6 +395,11 @@ export function resolveLivePositionMargin(
 
   const volume = toFiniteNumber(position.volume) ?? 0;
   if (volume <= 0) {
+    return 0;
+  }
+
+  const effectiveLeverage = toFiniteNumber(leverage);
+  if (effectiveLeverage === undefined || effectiveLeverage <= 0) {
     return 0;
   }
 
@@ -409,19 +414,16 @@ export function resolveLivePositionMargin(
   }
 
   const contractSize = inferContractSize(position, quote);
-  const effectiveLeverage = toFiniteNumber(leverage);
-  const safeLeverage =
-    effectiveLeverage !== undefined && effectiveLeverage > 0 ? effectiveLeverage : 100;
-  const margin = (volume * contractSize * price) / safeLeverage;
+  const margin = (volume * contractSize * price) / effectiveLeverage;
 
   return Number.isFinite(margin) && margin > 0 ? margin : 0;
 }
 
-// Sums resolved margin across all open positions.
+// Sums resolved margin across all open positions (never fabricates margin without backend leverage).
 export function sumLivePositionMargin(
   positions: PositionItem[],
   quotesBySymbol: Record<string, Partial<QuoteItem> | undefined> = {},
-  leverage = 100,
+  leverage?: number,
 ): number {
   return positions.reduce(
     (total, position) =>

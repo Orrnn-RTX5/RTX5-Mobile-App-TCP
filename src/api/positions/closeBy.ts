@@ -2,6 +2,7 @@ import { apiClient } from '../apiClient';
 import { assertLiveOrdersAllowed } from '../../features/bar-replay/liveOrderGuard';
 import { createClosePositionClientOrderId, isValidClientOrderId } from '../tradeIdempotency';
 import { createTradingApiError } from '../tradingErrors';
+import { playTradeSound } from '../../services/tradeSoundEngine';
 import type {
   CloseByMultiplePayload,
   CloseByMultipleResponse,
@@ -179,7 +180,13 @@ export async function executeCloseBy(
     throw createTradingApiError(response.status, data ?? {});
   }
 
-  return normalizeCloseByResponse(data, body.ticket, body.other_ticket);
+  const normalized = normalizeCloseByResponse(data, body.ticket, body.other_ticket);
+  try {
+    playTradeSound('close', { dedupeKey: `close-by:${body.client_order_id}` });
+  } catch {
+    // Sound feedback must never disrupt close-by settlement.
+  }
+  return normalized;
 }
 
 export async function executeCloseByMultiple(
@@ -275,5 +282,11 @@ export async function executeCloseByMultiple(
     throw createTradingApiError(response.status, data ?? {});
   }
 
-  return normalizeCloseByMultipleResponse(data, body.symbol);
+  const normalized = normalizeCloseByMultipleResponse(data, body.symbol);
+  try {
+    playTradeSound('close', { dedupeKey: `close-by-multi:${body.client_order_id}` });
+  } catch {
+    // Sound feedback must never disrupt close-by settlement.
+  }
+  return normalized;
 }

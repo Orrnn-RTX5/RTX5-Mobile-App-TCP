@@ -3,6 +3,8 @@
 // player is missing, the helpers quietly do nothing instead of crashing.
 // This keeps the file safe to load in plain Node and in tests.
 
+import { playTradeSound, wasTradeSoundRecentlyPlayed } from '../../../services/tradeSoundEngine';
+
 // Picks up the native touch feedback module only when it is actually present.
 // The lookup happens lazily on each call so loading this file never fails.
 function getNativeHaptics(): {
@@ -125,11 +127,19 @@ export function triggerSuccessHaptic(): void {
   }
 }
 
-// Plays a short confirmation click (when a sound player is available) and
-// adds the success touch feedback. Buy and Sell use slightly different tones.
+// Plays confirmation haptic + delegates to the cross-platform trade sound
+// engine unless the underlying market order / position close already played
+// its canonical Buy / Sell / Close chime within the last 450 ms.
 export function playTradeExecutionSound(side: 'BUY' | 'SELL'): void {
   try {
     triggerSuccessHaptic();
+    if (wasTradeSoundRecentlyPlayed(450)) {
+      return;
+    }
+    const kind = side === 'SELL' ? 'sell' : 'buy';
+    if (playTradeSound(kind, { triggerHaptic: false })) {
+      return;
+    }
     const AudioCtor = (globalThis as any)?.Audio;
     if (typeof AudioCtor !== 'function') return;
     const frequency = side === 'BUY' ? 880 : 587;

@@ -18,10 +18,13 @@ import { useShallow } from 'zustand/shallow';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { PositionItem } from '../../../domain/tradingModels';
 import { useLiveAccountState } from '../../../state/liveAccountState';
+import { isRenderablePositionSymbol } from '../../../state/positionsMapper';
 import { usePositionsState } from '../../../state/positionsState';
+import { dedupePositionsById } from '../../../state/positionsState.helpers';
 import { useTradingState } from '../../../state/tradingState';
 import { useUserPreferences } from '../../../state/userPreferences';
 import { fmt } from '../../../utils/format';
+import { resolveAccountCurrencyDigits } from '../../../utils/accountCurrency';
 import { FastPressable } from '../../../ui/components/FastPressable';
 import { useLiveSymbolQuotes } from '../../../query/websocket';
 import {
@@ -48,6 +51,9 @@ const EMPTY_TRADE_LIVE_ACCOUNT: {
   readonly margin: 0;
   readonly margin_free: 0;
   readonly margin_level: 0;
+  readonly currency?: string;
+  readonly currency_digits?: number;
+  readonly leverage?: number;
   readonly metricFlags?: Partial<Record<'balance' | 'floating' | 'equity' | 'margin' | 'margin_free' | 'margin_level', boolean>>;
   readonly staleMetricFlags?: Partial<Record<'balance' | 'floating' | 'equity' | 'margin' | 'margin_free' | 'margin_level', boolean>>;
 } = Object.freeze({
@@ -58,6 +64,8 @@ const EMPTY_TRADE_LIVE_ACCOUNT: {
   margin_free: 0,
   margin_level: 0,
 });
+
+const EMPTY_LIVE_POSITIONS: PositionItem[] = [];
 
 const EMPTY_TRADE_ACCOUNT_SUMMARY: TradeAccountSummary = resolveRenderableTradeAccountSummary(
   buildTradeAccountSummary(EMPTY_TRADE_LIVE_ACCOUNT, null),
@@ -490,6 +498,9 @@ export const useTradeLiveAccountSummary = ({
             margin: state.margin,
             margin_free: state.margin_free,
             margin_level: state.margin_level,
+            currency: state.currency,
+            currency_digits: state.currency_digits,
+            leverage: state.leverage,
             metricFlags: state.metricFlags,
             staleMetricFlags: state.staleMetricFlags,
           }
@@ -507,21 +518,29 @@ export const useTradeLiveAccountSummary = ({
     (restAccountSummary?.leverage && restAccountSummary.leverage > 0
       ? restAccountSummary.leverage
       : undefined) ??
+    (liveAcc.leverage && liveAcc.leverage > 0
+      ? liveAcc.leverage
+      : undefined) ??
     (selectedTradingAccount?.leverage && selectedTradingAccount.leverage > 0
       ? selectedTradingAccount.leverage
       : undefined);
 
   const livePositionsState = usePositionsState((state) => (active ? state.positions : null));
   const livePositions = useMemo(() => {
-    if (!active || !livePositionsState || livePositionsState.length === 0 || positions.length === 0) {
+    if (!active || !livePositionsState) {
       return positions;
     }
 
-    const byId = new Map(livePositionsState.map((position) => [position.id, position]));
-    return positions.map((position) => byId.get(position.id) ?? position);
-  }, [active, livePositionsState, positions]);
+    if (resolvedLogin === undefined || livePositionsState.length === 0) {
+      return EMPTY_LIVE_POSITIONS;
+    }
 
-  const liveQuoteSymbols = useMemo(() => Array.from(new Set(positions.map((position) => position.symbol))), [positions]);
+    return dedupePositionsById(
+      livePositionsState.filter((position) => isRenderablePositionSymbol(position.symbol)),
+    );
+  }, [active, livePositionsState, positions, resolvedLogin]);
+
+  const liveQuoteSymbols = useMemo(() => Array.from(new Set(livePositions.map((position) => position.symbol))), [livePositions]);
   const liveQuotes = useLiveSymbolQuotes(liveQuoteSymbols, active, quoteCommitIntervalMs);
 
   // Retain the last known non-zero settled balance/credit for this login so closing
@@ -581,11 +600,24 @@ export const useTradeLiveAccountSummary = ({
     if (
       livePositions.length === 0 &&
       resolvedLogin !== undefined &&
-      hydratedLogin === String(resolvedLogin)
+      (hydratedLogin === String(resolvedLogin) ||
+        (liveAcc.metricFlags?.margin === true &&
+          liveAcc.margin === 0 &&
+          liveAcc.metricFlags?.floating === true &&
+          liveAcc.floating === 0))
     ) {
       // With zero open positions, keep the real present settled Balance, Equity, and
       // Free Margin cleanly displayed (never dropping to 0.00) while pinning Floating P/L & Margin to 0.
-      const settledEquity = Math.round((resolvedBalance + credit) * 100) / 100;
+      const accountMoneyDigits =
+        resolveAccountCurrencyDigits(
+          {
+            currency: normalizedSummary.currency || liveAcc.currency,
+            currency_digits: restAccountSummary?.currencyDigits ?? liveAcc.currency_digits,
+          },
+          restAccountSummary?.currencyDigits ?? liveAcc.currency_digits,
+        ) ?? 2;
+      const moneyScale = Math.pow(10, accountMoneyDigits);
+      const settledEquity = Math.round((resolvedBalance + credit) * moneyScale) / moneyScale;
       const finalEquity =
         settledEquity !== 0
           ? settledEquity

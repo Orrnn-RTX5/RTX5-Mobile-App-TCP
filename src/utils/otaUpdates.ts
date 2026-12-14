@@ -48,8 +48,15 @@ import { APP_DISPLAY_VERSION } from '../config/appDisplayVersion';
 // Import startup diagnostic logger and error serializer.
 import { logStartupDiagnostic, serializeStartupError } from './startupDiagnostics';
 
-// Wait 6s after launch before running the initial OTA update check so startup stays out of the critical path.
-const OTA_CHECK_DELAY_MS = 6000;
+// Wait 1.5s after launch before running the initial OTA update check so startup stays out of the critical path
+// while still starting background pre-download early enough for an instant restart when the prompt appears.
+const OTA_CHECK_DELAY_MS = 1500;
+
+// Maximum time to silently pre-download a newly discovered OTA update in the background before revealing
+// the prompt modal. On normal Wi-Fi/4G/5G the trimmed bundle finishes within this window so tapping
+// "Install latest version" skips waiting and restarts immediately; on slower links the modal reveals
+// cleanly while the exact same single-flight download keeps streaming in the background.
+const OTA_SILENT_PREFETCH_REVEAL_MS = 4500;
 
 type OtaNetworkQualityModule = {
   isOfflineNetwork?: () => boolean;
@@ -235,6 +242,12 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Watchdog timer that unlocks the modal if `Updates.reloadAsync()` fails to terminate/restart the JS runtime.
   const reloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Single-flight background prefetch promise + readiness flag so tapping Install joins or skips downloading.
+  const inFlightPrefetchRef = useRef<Promise<Awaited<ReturnType<typeof Updates.fetchUpdateAsync>> | null> | null>(null);
+  const prefetchedReadyRef = useRef(false);
+  const silentPrefetchPendingRef = useRef(false);
+  const silentPrefetchRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Lazily create the reload coordinator wrapping `Updates.reloadAsync()`.
   const reloadRef = useRef<ReturnType<typeof createOtaReloadCoordinator> | null>(null);
   if (!reloadRef.current) reloadRef.current = createOtaReloadCoordinator(() => Updates.reloadAsync());
@@ -263,12 +276,89 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     }
   }, []);
 
+  const clearSilentPrefetchRevealTimer = useCallback(() => {
+    if (silentPrefetchRevealTimerRef.current) {
+      clearTimeout(silentPrefetchRevealTimerRef.current);
+      silentPrefetchRevealTimerRef.current = null;
+    }
+    silentPrefetchPendingRef.current = false;
+  }, []);
+
+  const revealAvailableModal = useCallback(() => {
+    clearSilentPrefetchRevealTimer();
+    if (!isMountedRef.current || deferredRef.current || isInstallingRef.current) {
+      return;
+    }
+    if (!visibleRef.current) {
+      modalShownRef.current = false;
+    }
+    setErrorMessage(null);
+    setStatus('available');
+    visibleRef.current = true;
+    setVisible(true);
+  }, [clearSilentPrefetchRevealTimer]);
+
   const syncTargetVersionFromManifest = useCallback((manifest: unknown): string => {
     const resolved = extractManifestDisplayVersion(manifest) ?? APP_DISPLAY_VERSION;
     targetVersionRef.current = resolved;
     setTargetVersion(resolved);
     return resolved;
   }, []);
+
+  // Starts a single-flight silent background download of the newly discovered OTA bundle so tapping
+  // "Install latest version" either restarts immediately (~250ms) or joins the already-streaming download.
+  const startBackgroundPrefetch = useCallback((): Promise<Awaited<ReturnType<typeof Updates.fetchUpdateAsync>> | null> => {
+    if (prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending)) {
+      prefetchedReadyRef.current = true;
+      return Promise.resolve(null);
+    }
+    if (inFlightPrefetchRef.current) {
+      return inFlightPrefetchRef.current;
+    }
+
+    const startedAt = Date.now();
+    logStartupDiagnostic('updates.prefetch.started', {
+      targetVersion: targetVersionRef.current,
+    });
+
+    const prefetchPromise = Updates.fetchUpdateAsync()
+      .then((fetchResult) => {
+        if (fetchResult.isNew && fetchResult.manifest) {
+          syncTargetVersionFromManifest(fetchResult.manifest);
+        }
+        if (
+          fetchResult.isNew ||
+          fetchResult.isRollBackToEmbedded ||
+          hasPendingNativeUpdate(false)
+        ) {
+          prefetchedReadyRef.current = true;
+        }
+        logStartupDiagnostic('updates.prefetch.finished', {
+          isNew: fetchResult.isNew,
+          isRollBackToEmbedded: fetchResult.isRollBackToEmbedded,
+          manifest: fetchResult.manifest?.id ?? null,
+          targetVersion: targetVersionRef.current,
+          elapsedMs: Date.now() - startedAt,
+        });
+        return fetchResult;
+      })
+      .catch((error) => {
+        logStartupDiagnostic('updates.prefetch.failed', {
+          targetVersion: targetVersionRef.current,
+          elapsedMs: Date.now() - startedAt,
+          error: serializeStartupError(error),
+        });
+        return null;
+      })
+      .finally(() => {
+        if (inFlightPrefetchRef.current === prefetchPromise) {
+          inFlightPrefetchRef.current = null;
+        }
+      });
+
+    inFlightPrefetchRef.current = prefetchPromise;
+    return prefetchPromise;
+  }, [syncTargetVersionFromManifest, updateState.isUpdatePending]);
 
   // Arms a stall-recovery timeout before invoking native reload so the UI never freezes in 'restarting'.
   const triggerNativeReload = useCallback(async () => {
@@ -315,7 +405,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Convert the 0..1 native download progress into a 0..100 percentage for the UI progress bar.
   const nativeProgress = updateState.downloadProgress ?? 0;
   const progressPercent =
-    status === 'restarting' || hasPendingNativeUpdate(updateState.isUpdatePending)
+    status === 'restarting' ||
+      prefetchedReadyRef.current ||
+      hasPendingNativeUpdate(updateState.isUpdatePending)
       ? 100
       : status === 'downloading'
         ? Math.max(1, Math.min(99, Math.round(nativeProgress * 100)))
@@ -378,15 +470,27 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
 
           if (!isMountedRef.current) return;
 
-          // If a new bundle or rollback is available, open the update modal in 'available' state.
+          // If a new bundle or rollback is available, silently pre-download it on normal networks so
+          // the modal opens with the update already cached on disk (or streaming in single-flight).
           if (checkResult.isAvailable || checkResult.isRollBackToEmbedded) {
-            if (!visibleRef.current) {
-              modalShownRef.current = false;
+            if (prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending)) {
+              prefetchedReadyRef.current = true;
+              revealAvailableModal();
+            } else if (reason !== 'manual' && !isOffline && !is2g && !isLowBandwidth) {
+              const prefetchPromise = startBackgroundPrefetch();
+              clearSilentPrefetchRevealTimer();
+              silentPrefetchPendingRef.current = true;
+              silentPrefetchRevealTimerRef.current = setTimeout(() => {
+                revealAvailableModal();
+              }, OTA_SILENT_PREFETCH_REVEAL_MS);
+              void prefetchPromise.finally(() => {
+                if (silentPrefetchPendingRef.current) {
+                  revealAvailableModal();
+                }
+              });
+            } else {
+              revealAvailableModal();
             }
-            setErrorMessage(null);
-            setStatus('available');
-            visibleRef.current = true;
-            setVisible(true);
           }
 
           return;
@@ -410,7 +514,14 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     } finally {
       isCheckingRef.current = false;
     }
-  }, [canCheckForUpdates, syncTargetVersionFromManifest]);
+  }, [
+    canCheckForUpdates,
+    clearSilentPrefetchRevealTimer,
+    revealAvailableModal,
+    startBackgroundPrefetch,
+    syncTargetVersionFromManifest,
+    updateState.isUpdatePending,
+  ]);
 
   // Downloads and applies the latest OTA update when the user taps Install or Retry in the modal.
   const installLatestUpdate = useCallback(async () => {
@@ -419,23 +530,44 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     }
 
     isInstallingRef.current = true;
+    clearSilentPrefetchRevealTimer();
     visibleRef.current = true;
     setVisible(true);
-    setStatus('downloading');
+    const alreadyDownloaded =
+      prefetchedReadyRef.current || hasPendingNativeUpdate(updateState.isUpdatePending);
+    setStatus(alreadyDownloaded ? 'restarting' : 'downloading');
     setErrorMessage(null);
     logStartupDiagnostic('updates.fetch.started', {
       targetVersion: targetVersionRef.current,
+      prefetchedReady: alreadyDownloaded,
+      joiningPrefetch: Boolean(inFlightPrefetchRef.current),
     });
 
     try {
-      // If the update was already downloaded in the background, reload immediately.
-      if (hasPendingNativeUpdate(updateState.isUpdatePending)) {
+      // If the update was already downloaded in the background, reload immediately with zero download wait.
+      if (alreadyDownloaded) {
         logStartupDiagnostic('updates.reload.pending', {
           targetVersion: targetVersionRef.current,
         });
 
         await triggerNativeReload();
         return;
+      }
+
+      // If a silent background prefetch is already streaming, join it instead of restarting from 0%.
+      if (inFlightPrefetchRef.current) {
+        const joinedResult = await inFlightPrefetchRef.current;
+        if (!isMountedRef.current) return;
+        if (
+          prefetchedReadyRef.current ||
+          hasPendingNativeUpdate(updateState.isUpdatePending) ||
+          joinedResult?.isNew ||
+          joinedResult?.isRollBackToEmbedded
+        ) {
+          prefetchedReadyRef.current = true;
+          await triggerNativeReload();
+          return;
+        }
       }
 
       // Otherwise fetch the update bundle with up to `OTA_NETWORK_RETRY_LIMIT` attempts.
@@ -497,6 +629,7 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   }, [
     canCheckForUpdates,
     clearReloadTimeout,
+    clearSilentPrefetchRevealTimer,
     syncTargetVersionFromManifest,
     triggerNativeReload,
     updateState.isUpdatePending,
@@ -657,6 +790,9 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
   // Surface the modal if `expo-updates` native state reports an update is available or pending.
   useEffect(() => {
     const pending = hasPendingNativeUpdate(updateState.isUpdatePending);
+    if (pending) {
+      prefetchedReadyRef.current = true;
+    }
     if (
       (updateState.isUpdateAvailable || pending) &&
       !isInstallingRef.current && !deferredRef.current
@@ -666,14 +802,15 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
       if (nativeManifest) {
         syncTargetVersionFromManifest(nativeManifest);
       }
-      if (!visibleRef.current) {
-        modalShownRef.current = false;
+      // If the update is still silently pre-downloading within the brief background window,
+      // wait for prefetch completion (or timer expiry) instead of showing an un-downloaded prompt early.
+      if (!pending && silentPrefetchPendingRef.current) {
+        return;
       }
-      setStatus('available');
-      visibleRef.current = true;
-      setVisible(true);
+      revealAvailableModal();
     }
   }, [
+    revealAvailableModal,
     syncTargetVersionFromManifest,
     updateState.availableUpdate?.manifest,
     updateState.downloadedUpdate?.manifest,
@@ -681,14 +818,15 @@ export function useOtaUpdateOnLaunch(): OtaUpdatePromptController {
     updateState.isUpdatePending,
   ]);
 
-  // Track mounted lifecycle and clean up reload timers so async callbacks bail out cleanly on unmount.
+  // Track mounted lifecycle and clean up reload/prefetch timers so async callbacks bail out cleanly on unmount.
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       clearReloadTimeout();
+      clearSilentPrefetchRevealTimer();
     };
-  }, [clearReloadTimeout]);
+  }, [clearReloadTimeout, clearSilentPrefetchRevealTimer]);
 
   // Records that `<OtaUpdateModal />` actually presented on screen (`onShow` fired).
   const onModalShown = useCallback(() => {

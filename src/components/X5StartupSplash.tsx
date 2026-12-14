@@ -84,9 +84,6 @@ import {
   // Compiles static style rules for the full-screen container and logo wrapper.
   StyleSheet,
 
-  // Hook that reads the device's current OS color scheme (`'dark'`, `'light'`, or `null`).
-  useColorScheme,
-
   // Hook that reads live screen `width` and `height` and updates automatically on rotation/resize.
   useWindowDimensions,
 
@@ -108,7 +105,7 @@ import Svg, { Path } from 'react-native-svg';
 export interface X5StartupSplashProps {
   /**
    * Explicit color theme override (`'dark'` or `'light'`).
-   * When omitted, the splash automatically follows the device's system color scheme (defaulting to `'dark'`).
+   * When omitted, defaults to `'light'` (White theme).
    */
   theme?: 'dark' | 'light';
 
@@ -244,11 +241,8 @@ export const X5StartupSplash: React.FC<X5StartupSplashProps> = ({
   onLayout,
 }) => {
   // ---- Step 5.1: Resolve theme, screen dimensions, and animation state ------
-  // Read the OS-level color scheme ('dark', 'light', or null/unspecified).
-  const systemScheme = useColorScheme();
-
-  // Use the explicit `theme` prop if given; otherwise use `'light'` only when the OS reports `'light'`, defaulting to `'dark'`.
-  const resolvedTheme = theme ?? (systemScheme === 'light' ? 'light' : 'dark');
+  // Use the explicit `theme` prop if given; otherwise default to `'light'` (White theme).
+  const resolvedTheme = theme ?? 'light';
 
   // Boolean shorthand (`true` when rendering the light palette, `false` when rendering the dark palette).
   const isLight = resolvedTheme === 'light';

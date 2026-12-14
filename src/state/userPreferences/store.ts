@@ -223,7 +223,7 @@ let preferenceWriteQueue: Promise<void> = Promise.resolve();
 let preferenceWriteOperation: Promise<void> = Promise.resolve();
 
 // Current schema version for `rtx5-user-preferences-v2` persisted state.
-const PREFERENCES_STORAGE_VERSION = 24;
+const PREFERENCES_STORAGE_VERSION = 25;
 
 // Dedicated AsyncStorage key storing per-symbol chart drawing geometry records.
 const CHART_DRAWING_RECORDS_STORAGE_KEY = 'rtx5-chart-drawing-records-v1';
@@ -700,9 +700,18 @@ export function normalizePersistedUserPreferencesState(
     nextChartDisplay.showTickVolumes || nextChartDisplay.showRealVolumes,
   );
 
+  // Migrate pre-v25 installations once to the new White (Light) default theme.
+  // Users who subsequently switch to Dark Mode (persisted at v25+) keep Dark Mode across relaunches.
+  const nextThemeMode: ThemeMode =
+    (version ?? 0) < 25
+      ? 'light'
+      : isThemeMode(state.themeMode)
+        ? state.themeMode
+        : 'light';
+
   // Return the fully normalized persisted state ready to merge into `useUserPreferences`.
   return {
-    themeMode: isThemeMode(state.themeMode) ? state.themeMode : 'dark',
+    themeMode: nextThemeMode,
     quoteSymbols: asStringArray(state.quoteSymbols),
     quoteViewMode: isQuoteViewMode(state.quoteViewMode) ? state.quoteViewMode : 'list',
     chartSymbol,
@@ -1048,8 +1057,8 @@ export const useUserPreferences = create<UserPreferencesState>()(
       // UI: Flip to `true` once AsyncStorage preferences and chart drawings have finished hydrating.
       hasHydrated: false,
 
-      // UI: Default to Dark Mode terminal palette on first launch.
-      themeMode: 'dark' as ThemeMode,
+      // UI: Default to White (Light) Mode terminal palette on first launch.
+      themeMode: 'light' as ThemeMode,
 
       // UI: Initial Quotes watchlist symbols (empty until seeded from broker instruments).
       quoteSymbols: defaultSymbols,

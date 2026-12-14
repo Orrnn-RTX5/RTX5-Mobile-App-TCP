@@ -3,8 +3,10 @@ import test from 'node:test';
 
 import {
   formatLivePositionPnl,
+  resolveLivePositionMargin,
   resolveLivePositionPnl,
   resolveLivePositionPrice,
+  sumLivePositionMargin,
   sumLivePositionPnl,
 } from './livePositionMetrics.ts';
 
@@ -222,4 +224,29 @@ test('resolveLivePositionPnl rejects stale or one-sided quotes and ignores inver
 
   // Fresh bid rising above openPrice moves P/L positively (falls back to volume * contractSize = 1.0).
   assert.equal(Number(resolveLivePositionPnl(position, { bid: 2652, ask: 2652.5 }).toFixed(2)), 2);
+});
+
+test('resolveLivePositionMargin and sumLivePositionMargin prefer backend margin and never fabricate 100:1 margin without backend leverage', () => {
+  const withoutMargin = {
+    id: '2167775',
+    symbol: 'EURUSD',
+    side: 'buy' as const,
+    volume: 1.0,
+    openPrice: 1.1,
+    currentPrice: 1.101,
+    pnl: 100,
+    swap: 0,
+    openTime: '2026-08-05T17:34:27.000Z',
+  };
+  // Without backend margin AND without backend leverage, must return 0 (never fabricate leverage=100).
+  assert.equal(resolveLivePositionMargin(withoutMargin, { bid: 1.101, ask: 1.1012 }), 0);
+  assert.equal(sumLivePositionMargin([withoutMargin], { EURUSD: { bid: 1.101, ask: 1.1012 } }), 0);
+
+  // When backend leverage is explicitly supplied, estimates notional / leverage.
+  assert.equal(Number(resolveLivePositionMargin(withoutMargin, { bid: 1.101, ask: 1.1012 }, 500).toFixed(2)), 220);
+
+  // When backend position margin is explicitly supplied, it always wins even without leverage.
+  const withBackendMargin = { ...withoutMargin, margin: 315.4 };
+  assert.equal(resolveLivePositionMargin(withBackendMargin), 315.4);
+  assert.equal(sumLivePositionMargin([withBackendMargin]), 315.4);
 });

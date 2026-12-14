@@ -14,7 +14,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, AppState, Text, View } from 'react-native';
 import type { ImpactLevel } from '../../../api/economicCalendar';
-import { COUNTRY_COLORS, DEFAULT_COUNTRY_COLOR, IMPACT_CONFIG } from './eventHelpers';
+import { COUNTRY_COLORS, IMPACT_CONFIG } from './eventHelpers';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
 // Animated glowing dot used on expanded event cards; pauses automatically when inactive or backgrounded.
@@ -95,26 +95,37 @@ const SIGNAL_COLORS: Record<Exclude<ImpactLevel, 'holiday'>, string> = {
   low: '#10B981',
 };
 
-// Institutional three-bar volatility meter; holidays show a single violet dot.
-export function ImpactSignalBars({ impact, isDark }: { impact: ImpactLevel; isDark: boolean }) {
+// Institutional three-bar volatility meter; holidays show a single muted dot.
+export function ImpactSignalBars({
+  impact,
+  isDark,
+  lowColor,
+  holidayColor,
+}: {
+  impact: ImpactLevel;
+  isDark: boolean;
+  lowColor?: string;
+  holidayColor?: string;
+}) {
   if (impact === 'holiday') {
+    const dotColor = holidayColor ?? '#8B5CF6';
     return (
       <View
         accessibilityLabel="Holiday"
         style={{
           width: 14, height: 14, borderRadius: 7,
-          backgroundColor: '#8B5CF620',
+          backgroundColor: isDark ? 'rgba(148,163,184,0.16)' : 'rgba(100,116,139,0.12)',
           alignItems: 'center', justifyContent: 'center',
         }}
       >
-        <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: '#8B5CF6' }} />
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: dotColor }} />
       </View>
     );
   }
 
   const activeCount = SIGNAL_ACTIVE_COUNT[impact];
-  const activeColor = SIGNAL_COLORS[impact];
-  const inactiveColor = isDark ? 'rgba(255,255,255,0.18)' : 'rgba(15,23,42,0.12)';
+  const activeColor = impact === 'low' && lowColor ? lowColor : SIGNAL_COLORS[impact];
+  const inactiveColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.11)';
 
   return (
     <View
@@ -136,18 +147,33 @@ export function ImpactSignalBars({ impact, isDark }: { impact: ImpactLevel; isDa
   );
 }
 
-// Compact two-letter country tag (e.g. "US", "EU", "JP") styled with the country's accent colors.
-export function CountryBadge({ country }: { country: string }) {
+// Compact two-letter country tag (e.g. "US", "EU", "JP") styled in RTX5's cohesive neutral palette.
+export function CountryBadge({ country, isDark = true }: { country: string; isDark?: boolean }) {
   const known = COUNTRY_COLORS[country];
   const fallbackAbbr = (country || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 2) || '--';
-  const cfg = known || { ...DEFAULT_COUNTRY_COLOR, abbr: fallbackAbbr };
+  const abbr = known ? known.abbr : fallbackAbbr;
 
   return (
     <View style={{
-      width: 26, height: 18, borderRadius: 5, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: cfg.bg, borderWidth: 0.5, borderColor: cfg.text + '45',
+      width: 26,
+      height: 18,
+      borderRadius: 5,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.07)' : '#EEF2F8',
+      borderWidth: 0.75,
+      borderColor: isDark ? 'rgba(255,255,255,0.12)' : '#DCE3EE',
     }}>
-      <Text style={{ color: cfg.text, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0.3 }}>{cfg.abbr}</Text>
+      <Text
+        style={{
+          color: isDark ? 'rgba(255,255,255,0.86)' : '#1F2937',
+          fontSize: FONT_SIZE.micro,
+          fontWeight: FONT_WEIGHT.semibold,
+          letterSpacing: 0.4,
+        }}
+      >
+        {abbr}
+      </Text>
     </View>
   );
 }

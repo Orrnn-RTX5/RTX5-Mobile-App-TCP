@@ -18,8 +18,8 @@
 // Import strict assertion helpers from Node's built-in assert module.
 import assert from 'node:assert/strict';
 
-// Import readFileSync to inspect source files on disk.
-import { readFileSync } from 'node:fs';
+// Import readFileSync and readdirSync to inspect source files on disk.
+import { readdirSync, readFileSync } from 'node:fs';
 
 // Import createRequire to load CommonJS publish script helpers cleanly.
 import { createRequire } from 'node:module';
@@ -429,4 +429,57 @@ test('xprem-update script puts live App Store v1.1.70 first and validates live m
   );
   assert.equal(tinyAssetResult.ok, false);
   assert.match(tinyAssetResult.reason, /too small/i);
+});
+
+// Verify superfast OTA download optimizations: silent background prefetch, single-flight join,
+// zero barrel @expo/vector-icons imports (~3.6 MB dead font trim), and no web lightweight-charts in native preview.
+test('ota update downloads stay superfast via background prefetch and trimmed native asset/bundle graph', () => {
+  // Fast launch check + silent single-flight background prefetch + join on install.
+  assert.match(otaSource, /const OTA_CHECK_DELAY_MS = 1500;/);
+  assert.match(otaSource, /const OTA_SILENT_PREFETCH_REVEAL_MS = 4500;/);
+  assert.match(otaSource, /const startBackgroundPrefetch = useCallback/);
+  assert.match(otaSource, /inFlightPrefetchRef/);
+  assert.match(otaSource, /prefetchedReadyRef/);
+  assert.match(otaSource, /const joinedResult = await inFlightPrefetchRef\.current;/);
+
+  // Android OkHttp (`gzip`) and iOS NSURLSession (`br`) encodings are both pre-warmed cleanly.
+  assert.match(xpremScriptSource, /platform === 'android' \? 'gzip' : 'zstd, br, gzip'/);
+
+  // Native preview helper must never pull web-only `lightweight-charts` via `customCandlestickSeries`.
+  const chartPreviewSharedSource = readFileSync(
+    resolve(repoRoot, 'src/features/chart/preview/chartPreviewShared.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(chartPreviewSharedSource, /customCandlestickSeries['"]/);
+  assert.match(chartPreviewSharedSource, /customCandlestickData/);
+
+  // Zero barrel `from '@expo/vector-icons'` imports across runtime `src/` and `app/` so 18 dead `.ttf`
+  // fonts (~3.6 MB) and redundant HTTP asset fetches never sneak back into OTA updates.
+  const walkRuntimeFiles = (dir: string, out: string[] = []): string[] => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const fullPath = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkRuntimeFiles(fullPath, out);
+      } else if (/\.(ts|tsx|js|jsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+        out.push(fullPath);
+      }
+    }
+    return out;
+  };
+  const barrelOffenders: string[] = [];
+  for (const file of [
+    ...walkRuntimeFiles(resolve(repoRoot, 'src')),
+    ...walkRuntimeFiles(resolve(repoRoot, 'app')),
+  ]) {
+    const content = readFileSync(file, 'utf8');
+    if (/from\s+['"]@expo\/vector-icons['"]/.test(content)) {
+      barrelOffenders.push(file);
+    }
+  }
+  assert.deepEqual(
+    barrelOffenders,
+    [],
+    `Barrel @expo/vector-icons imports pull 3.6MB of dead .ttf fonts into OTA: ${barrelOffenders.join(', ')}`,
+  );
 });

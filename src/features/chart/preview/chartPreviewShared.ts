@@ -19,7 +19,7 @@
 // brick builder (Renko draws equal-size bricks instead of time-based candles).
 import { isStructurallyValidCandle } from '../../../domain/candles/core/candles';
 import { ChartColorsConfig, type ChartVisualType } from '../../../state/userPreferences';
-import { mapCandlesToRTX5CustomCandlestickData } from '../../../domain/candles/rendering/customCandlestickSeries';
+import { mapCandlesToRTX5CustomCandlestickData } from '../../../domain/candles/rendering/customCandlestickData';
 import {
   getDisplayVolume,
   resolveVolumeBarColors,

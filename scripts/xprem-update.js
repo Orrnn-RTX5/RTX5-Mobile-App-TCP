@@ -360,9 +360,12 @@ const prewarmManifestAndBundle = async (
       return { ok: false, reason };
     }
 
+    // Match each platform's native HTTP stack encoding: Android OkHttp requests `gzip`
+    // while iOS NSURLSession negotiates `br, gzip`, warming the exact nginx compressed path phones hit.
+    const preferredAcceptEncoding = platform === 'android' ? 'gzip' : 'zstd, br, gzip';
     const assetRes = await fetchImpl(bundleUrl, {
       headers: {
-        'Accept-Encoding': 'zstd, br, gzip',
+        'Accept-Encoding': preferredAcceptEncoding,
         'Expo-Platform': platform,
         'Expo-Runtime-Version': runtimeVersion,
         'Expo-Protocol-Version': '1',

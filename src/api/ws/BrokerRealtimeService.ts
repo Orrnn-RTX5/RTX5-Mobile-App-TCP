@@ -135,7 +135,7 @@ import { AppState, Platform } from 'react-native';
 import { createFeedWebSocket } from './feedWebSocket';
 
 // The store of live account numbers (balance, equity, margin, ...).
-import { useLiveAccountState } from '../../state/liveAccountState';
+import { markOptimisticCloseConfirmed, useLiveAccountState } from '../../state/liveAccountState';
 
 // The store of open positions.
 import { usePositionsState } from '../../state/positionsState';
@@ -1861,18 +1861,26 @@ class BrokerRealtimeService {
           readNum(row.price_current);
         const rowProfit = readNum(row.profit);
         const resolvedSwap = readNum(row.swap) ?? (Number.isFinite(existingPosition.swap) ? existingPosition.swap : 0);
+        const exitCommission = readNum(row.commission) ?? 0;
         const resolvedCommission =
           readNum(row.commission) ?? (Number.isFinite(existingPosition.commission) ? (existingPosition.commission ?? 0) : 0);
         const resolvedFee = readNum(row.fee) ?? 0;
         const closeTimeSeconds = readNum(row.time_close) ?? readNum(row.time);
-        const realizedNetPnl =
+        const existingEntryCommission = Number.isFinite(existingPosition.commission)
+          ? (existingPosition.commission ?? 0)
+          : 0;
+        // Entry commission was already debited from settled balance at open; add only
+        // gross profit + swap + exit-leg commission + fee to settled balance on close.
+        const realizedBalanceDelta =
           rowProfit !== undefined
-            ? rowProfit + resolvedSwap + resolvedCommission + resolvedFee
-            : (Number.isFinite(existingPosition.pnl) ? existingPosition.pnl : 0);
+            ? rowProfit + resolvedSwap + exitCommission + resolvedFee
+            : (Number.isFinite(existingPosition.pnl) ? existingPosition.pnl - existingEntryCommission : 0);
         const grossProfit =
           rowProfit !== undefined
             ? rowProfit
-            : realizedNetPnl - resolvedSwap - resolvedCommission;
+            : (Number.isFinite(existingPosition.pnl)
+                ? existingPosition.pnl - resolvedSwap - existingEntryCommission
+                : 0);
 
         positionsState.recordClosedPosition?.(existingPosition, {
           closePrice: closePrice !== undefined && closePrice > 0 ? closePrice : undefined,
@@ -1891,16 +1899,29 @@ class BrokerRealtimeService {
           (sum, pos) => sum + (Number.isFinite(pos.pnl) ? pos.pnl : 0),
           0,
         );
+        const remainingEquityFloating = remainingPositions.reduce(
+          (sum, pos) =>
+            sum +
+            (Number.isFinite(pos.pnl) ? pos.pnl : 0) -
+            (Number.isFinite(pos.commission) ? (pos.commission ?? 0) : 0),
+          0,
+        );
         const explicitMargin =
           readNum(row.margin) ??
           readNum(row.used_margin) ??
           readNum((existingPosition as unknown as Record<string, unknown>).margin);
 
-        useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(realizedNetPnl, {
+        useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(realizedBalanceDelta, {
           remainingOpenPositions: remainingPositions.length,
           freedMargin: explicitMargin !== undefined && explicitMargin > 0 ? explicitMargin : undefined,
           remainingFloating,
+          remainingEquityFloating,
           ticketIds: [ticket],
+        });
+        // Server already confirmed this close: immediately allow the companion post-close
+        // WS `metrics_update` frame to clear the shield and commit exact account figures.
+        markOptimisticCloseConfirmed([ticket], {
+          expectedFlat: remainingPositions.length === 0,
         });
       }
 
@@ -1960,6 +1981,46 @@ class BrokerRealtimeService {
       if (oldest !== undefined) {
         this.processedTerminalEvents.delete(oldest);
       }
+    }
+
+    // Settle local account metrics immediately when an SL/TP close removes an open position,
+    // and mark confirmed so the companion post-close WS `metrics_update` lands immediately.
+    const positionsState = usePositionsState.getState();
+    const openPositions = Array.isArray(positionsState.positions) ? positionsState.positions : [];
+    const existingPosition = openPositions.find((pos) => String(pos.id) === String(terminalEvent.ticket));
+    if (existingPosition) {
+      const remainingPositions = openPositions.filter((pos) => String(pos.id) !== String(terminalEvent.ticket));
+      const existingEntryCommission = Number.isFinite(existingPosition.commission)
+        ? (existingPosition.commission ?? 0)
+        : 0;
+      const estimatedBalanceDelta = Number.isFinite(existingPosition.pnl)
+        ? existingPosition.pnl - existingEntryCommission
+        : 0;
+      const remainingFloating = remainingPositions.reduce(
+        (sum, pos) => sum + (Number.isFinite(pos.pnl) ? pos.pnl : 0),
+        0,
+      );
+      const remainingEquityFloating = remainingPositions.reduce(
+        (sum, pos) =>
+          sum +
+          (Number.isFinite(pos.pnl) ? pos.pnl : 0) -
+          (Number.isFinite(pos.commission) ? (pos.commission ?? 0) : 0),
+        0,
+      );
+      const existingMargin =
+        typeof existingPosition.margin === 'number' && Number.isFinite(existingPosition.margin) && existingPosition.margin > 0
+          ? existingPosition.margin
+          : undefined;
+      useLiveAccountState.getState().applyOptimisticCloseBalanceDelta?.(estimatedBalanceDelta, {
+        remainingOpenPositions: remainingPositions.length,
+        freedMargin: existingMargin,
+        remainingFloating,
+        remainingEquityFloating,
+        ticketIds: [terminalEvent.ticket],
+      });
+      markOptimisticCloseConfirmed([terminalEvent.ticket], {
+        expectedFlat: remainingPositions.length === 0,
+      });
     }
 
     // First remove the position from the list (the server closed it).

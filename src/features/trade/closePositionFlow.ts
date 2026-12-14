@@ -39,12 +39,19 @@ import {
   createFrontendTradingError,
 } from '../../api/tradingErrors';
 import { appQueryClient } from '../../state/providers/AppProviders';
-import { clearOptimisticCloseShield, useLiveAccountState } from '../../state/liveAccountState';
+import {
+  clearOptimisticCloseShield,
+  hasActiveOptimisticCloseShield,
+  markOptimisticCloseConfirmed,
+  useLiveAccountState,
+} from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { useTradingState } from '../../state/tradingState';
 import { isRenderablePositionSymbol } from '../../state/positionsMapper';
 import { getAccountSummaryWithMetrics, type AccountSummary } from '../../api/account';
+import { extractLiveAccountMetrics } from '../../api/ws/accountSocket.helpers';
 import { getAccountSummaryQueryKey } from '../../query/account';
+import { resolveAccountCurrencyDigits } from '../../utils/accountCurrency';
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
 import {
   quoteActionBlockMessage,
@@ -71,9 +78,11 @@ import { requestOrrnnDemoTradeAuth } from './tradeAuthPrompt';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
 import {
+  resolveLivePositionEquityPnl,
   resolveLivePositionMargin,
   resolveLivePositionPnl,
   resolveLivePositionPrice,
+  sumLivePositionEquityPnl,
   sumLivePositionPnl,
   type QuoteLike,
 } from './livePositionMetrics';
@@ -88,9 +97,133 @@ const runBatchedUpdates = (fn: () => void): void => {
   }
 };
 
-const roundMoney2 = (value: number): number => Math.round(value * 100) / 100;
+const readPositiveEnvMs = (name: string, fallback: number): number => {
+  try {
+    const raw = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = Number(raw.trim());
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.floor(parsed);
+      }
+    }
+  } catch {
+    // Ignore env access errors in sandboxed test runtimes.
+  }
+  return fallback;
+};
 
-const CLOSE_TIMEOUT_VERIFY_OPEN_TICKETS_MS = 8_000;
+export const CLOSE_HISTORY_INVALIDATION_DELAY_MS = readPositiveEnvMs(
+  'EXPO_PUBLIC_CLOSE_HISTORY_INVALIDATION_DELAY_MS',
+  500,
+);
+export const CLOSE_FALLBACK_SYNC_DELAY_MS = readPositiveEnvMs(
+  'EXPO_PUBLIC_CLOSE_FALLBACK_SYNC_DELAY_MS',
+  1_200,
+);
+export const CLOSE_BULK_FALLBACK_SYNC_DELAY_MS = readPositiveEnvMs(
+  'EXPO_PUBLIC_CLOSE_BULK_FALLBACK_SYNC_DELAY_MS',
+  450,
+);
+
+const resolveActiveAccountMoneyDigits = (
+  cached?: AccountSummary,
+  tradingAccount?: { currency?: string } | null,
+  liveState?: { currency?: string; currency_digits?: number | null },
+): number =>
+  resolveAccountCurrencyDigits(
+    {
+      currency: cached?.currency || liveState?.currency || tradingAccount?.currency,
+      currency_digits: cached?.currencyDigits ?? liveState?.currency_digits,
+    },
+    cached?.currencyDigits ?? liveState?.currency_digits,
+  ) ?? 2;
+
+const roundAccountMoney = (value: number, digits: number): number => {
+  const factor = Math.pow(10, digits);
+  return Math.round(value * factor) / factor;
+};
+
+export function resolveActiveCloseReconciliationThreshold(
+  cacheNamespace?: string,
+  accountLogin?: string | null,
+): number {
+  const queryKey =
+    cacheNamespace && accountLogin
+      ? getAccountSummaryQueryKey(cacheNamespace, accountLogin)
+      : null;
+  const cached = queryKey ? appQueryClient.getQueryData<AccountSummary>(queryKey) : undefined;
+  const tradingAccount = useTradingState.getState().account;
+  const liveState = useLiveAccountState.getState();
+  const digits = resolveActiveAccountMoneyDigits(cached, tradingAccount, liveState);
+  return 0.5 / Math.pow(10, digits);
+}
+
+// Applies authoritative account metrics directly when the broker close response already carries them.
+export function applyAuthoritativeCloseResponseMetrics(
+  response: unknown,
+  options: Readonly<{
+    cacheNamespace?: string;
+    accountLogin?: string | null;
+    ticketIds?: readonly (string | number)[];
+  }> = {},
+): boolean {
+  if (!response || typeof response !== 'object') return false;
+  const extracted = extractLiveAccountMetrics(response);
+  if (!extracted || extracted.balance === undefined) {
+    return false;
+  }
+
+  const queryKey =
+    options.cacheNamespace && options.accountLogin
+      ? getAccountSummaryQueryKey(options.cacheNamespace, options.accountLogin)
+      : null;
+  const cached = queryKey ? appQueryClient.getQueryData<AccountSummary>(queryKey) : undefined;
+  const tradingState = useTradingState.getState();
+
+  runBatchedUpdates(() => {
+    useLiveAccountState.getState().applyMetricsSnapshot(extracted, { forceAuthoritative: true });
+
+    tradingState.setAccount({
+      ...(tradingState.account ?? {}),
+      ...(extracted.balance !== undefined ? { balance: extracted.balance } : {}),
+      ...(extracted.credit !== undefined ? { credit: extracted.credit } : {}),
+      ...(extracted.equity !== undefined ? { equity: extracted.equity } : {}),
+      ...(extracted.margin !== undefined ? { margin: extracted.margin } : {}),
+      ...(extracted.margin_free !== undefined ? { freeMargin: extracted.margin_free } : {}),
+      ...(extracted.margin_level !== undefined ? { marginLevel: extracted.margin_level } : {}),
+      ...(extracted.floating !== undefined ? { floating: extracted.floating } : {}),
+      ...(extracted.currency ? { currency: extracted.currency } : {}),
+    });
+
+    if (queryKey && cached) {
+      appQueryClient.setQueryData<AccountSummary>(queryKey, {
+        ...cached,
+        ...(extracted.balance !== undefined ? { balance: extracted.balance } : {}),
+        ...(extracted.credit !== undefined ? { credit: extracted.credit } : {}),
+        ...(extracted.equity !== undefined ? { equity: extracted.equity } : {}),
+        ...(extracted.margin !== undefined ? { margin: extracted.margin } : {}),
+        ...(extracted.margin_free !== undefined ? { freeMargin: extracted.margin_free } : {}),
+        ...(extracted.margin_level !== undefined ? { marginLevel: extracted.margin_level } : {}),
+        ...(extracted.floating !== undefined ? { profit: extracted.floating } : {}),
+        ...(extracted.currency ? { currency: extracted.currency } : {}),
+        ...(typeof extracted.currency_digits === 'number' ? { currencyDigits: extracted.currency_digits } : {}),
+        ...(extracted.publication_token ? { publicationToken: extracted.publication_token } : {}),
+        staleMetrics: [],
+      });
+    }
+
+    if (options.ticketIds && options.ticketIds.length > 0) {
+      clearOptimisticCloseShield(options.ticketIds);
+    }
+  });
+
+  return true;
+}
+
+const CLOSE_TIMEOUT_VERIFY_OPEN_TICKETS_MS = readPositiveEnvMs(
+  'EXPO_PUBLIC_CLOSE_TIMEOUT_VERIFY_MS',
+  8_000,
+);
 
 const isLowBandwidthNetworkSafe = (): boolean => {
   try {
@@ -160,11 +293,12 @@ async function verifyTicketAlreadyClosedOnBroker(
   }
 }
 
-// Resolves the best available account leverage for estimating freed margin on an optimistic close.
+// Resolves the backend-supplied account leverage for estimating freed margin on an optimistic close.
+// Returns `undefined` when the broker has not supplied leverage (never fabricates a hardcoded default).
 export function resolveCurrentAccountLeverage(
   cacheNamespace?: string,
   accountLogin?: string | null,
-): number {
+): number | undefined {
   const queryKey =
     cacheNamespace && accountLogin
       ? getAccountSummaryQueryKey(cacheNamespace, accountLogin)
@@ -180,7 +314,39 @@ export function resolveCurrentAccountLeverage(
     }
   }
 
-  return 100;
+  return undefined;
+}
+
+// Resolves the freshest open PositionItem snapshot from the live positions store so
+// quick-close actions never compute 0ms deltas from a stale FlatList row prop.
+function resolveFreshestClosePosition(position: PositionItem): PositionItem {
+  const state = usePositionsState.getState() as {
+    positions?: PositionItem[];
+    positionSnapshots?: Record<string, PositionItem | undefined>;
+  };
+  const targetId = String(position.id);
+  const liveMatch = Array.isArray(state?.positions)
+    ? state.positions.find((item) => String(item.id) === targetId)
+    : undefined;
+
+  return liveMatch ?? state?.positionSnapshots?.[targetId] ?? position;
+}
+
+// Picks the fresher quote between the caller's React snapshot and the live socket store.
+function resolveFreshestCloseQuote(
+  symbol: string,
+  fallbackQuote: ExecutableQuoteInput | null | undefined,
+): ExecutableQuoteInput | null | undefined {
+  const latestMap = getLatestLiveSymbolQuotes([symbol]);
+  const latest = latestMap?.[symbol];
+  if (!latest) return fallbackQuote;
+  if (!fallbackQuote) return latest;
+
+  const latestTs = Number(latest.lastReceivedAt ?? latest.lastTickAt ?? 0);
+  const fallbackTs = Number(fallbackQuote.lastReceivedAt ?? fallbackQuote.lastTickAt ?? 0);
+  return Number.isFinite(latestTs) && latestTs >= (Number.isFinite(fallbackTs) ? fallbackTs : 0)
+    ? latest
+    : fallbackQuote;
 }
 
 // Computes exact remaining floating P/L across currently open positions using live quotes.
@@ -194,6 +360,20 @@ export function computeRemainingOpenFloating(
   const mergedQuotes = quotesOverride ? { ...latestQuotes, ...quotesOverride } : latestQuotes;
 
   return sumLivePositionPnl(remainingPositions, mergedQuotes);
+}
+
+// Computes remaining equity-basis floating P/L (`profit + swap`, excluding entry commission
+// already debited from settled balance at open) matching backend `CalcEquity`.
+export function computeRemainingOpenEquityFloating(
+  remainingPositions: PositionItem[],
+  quotesOverride?: Record<string, Partial<QuoteItem> | undefined>,
+): number {
+  if (remainingPositions.length === 0) return 0;
+  const remainingSymbols = Array.from(new Set(remainingPositions.map((item) => item.symbol)));
+  const latestQuotes = getLatestLiveSymbolQuotes(remainingSymbols);
+  const mergedQuotes = quotesOverride ? { ...latestQuotes, ...quotesOverride } : latestQuotes;
+
+  return sumLivePositionEquityPnl(remainingPositions, mergedQuotes);
 }
 
 // Separates gross trade profit from swap & commission so closed-position/deal rows never double-count costs.
@@ -230,6 +410,14 @@ export function extractConfirmedCloseMetrics(
     typeof response?.swap === 'number' && Number.isFinite(response.swap)
       ? response.swap
       : (Number.isFinite(snapshot.swap) ? snapshot.swap : 0);
+  // Backend contract (`ram_mt5_engine.go:4345,4741,4797`): entry commission (`snapshot.commission`)
+  // was already debited from settled balance when the position opened, so `response.commission`
+  // carries the exit-leg commission only (0 on entry-only accounts). Never fall back to
+  // `snapshot.commission` when calculating `settledNetPnl` or entry commission gets double-deducted.
+  const exitCommission =
+    typeof response?.commission === 'number' && Number.isFinite(response.commission)
+      ? response.commission
+      : 0;
   const commission =
     typeof response?.commission === 'number' && Number.isFinite(response.commission)
       ? response.commission
@@ -243,7 +431,7 @@ export function extractConfirmedCloseMetrics(
       ? response.profit
       : undefined;
   const settledNetPnl =
-    grossProfit !== undefined ? grossProfit + swap + commission + fee : undefined;
+    grossProfit !== undefined ? grossProfit + swap + exitCommission + fee : undefined;
   const closePrice =
     (typeof response?.price_close === 'number' && Number.isFinite(response.price_close) && response.price_close > 0
       ? response.price_close
@@ -288,6 +476,7 @@ export function applyImmediateCloseBalanceDelta(
     remainingOpenPositions?: number;
     freedMargin?: number;
     remainingFloating?: number;
+    remainingEquityFloating?: number;
     ticketIds?: readonly (string | number)[];
     cacheNamespace?: string;
     accountLogin?: string | null;
@@ -324,6 +513,10 @@ export function applyImmediateCloseBalanceDelta(
       : 0;
   const hasExplicitRemainingFloating =
     typeof options.remainingFloating === 'number' && Number.isFinite(options.remainingFloating);
+  const hasExplicitRemainingEquityFloating =
+    typeof options.remainingEquityFloating === 'number' && Number.isFinite(options.remainingEquityFloating);
+
+  const moneyDigits = resolveActiveAccountMoneyDigits(cached, tradingState.account, liveState);
 
   runBatchedUpdates(() => {
     useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(delta, {
@@ -332,6 +525,7 @@ export function applyImmediateCloseBalanceDelta(
       fallbackCredit,
       freedMargin: options.freedMargin,
       remainingFloating: options.remainingFloating,
+      remainingEquityFloating: options.remainingEquityFloating,
       ticketIds: options.ticketIds,
     });
 
@@ -342,7 +536,7 @@ export function applyImmediateCloseBalanceDelta(
           ? tradingState.account.balance
           : fallbackBalance;
       if (baseBalance !== undefined) {
-        const nextBalance = roundMoney2(baseBalance + delta);
+        const nextBalance = roundAccountMoney(baseBalance + delta, moneyDigits);
         const credit =
           tradingState.account && Number.isFinite(tradingState.account.credit)
             ? (tradingState.account.credit ?? 0)
@@ -354,7 +548,7 @@ export function applyImmediateCloseBalanceDelta(
         const nextMargin = isFlat
           ? 0
           : freedMargin !== 0
-            ? Math.max(0, roundMoney2(currentMargin - freedMargin))
+            ? Math.max(0, roundAccountMoney(currentMargin - freedMargin, moneyDigits))
             : currentMargin;
         const currentFloating =
           tradingState.account && Number.isFinite(tradingState.account.floating)
@@ -363,17 +557,22 @@ export function applyImmediateCloseBalanceDelta(
         const nextFloating = isFlat
           ? 0
           : hasExplicitRemainingFloating
-            ? roundMoney2(options.remainingFloating!)
+            ? roundAccountMoney(options.remainingFloating!, moneyDigits)
             : currentFloating;
-        const nextEquity = roundMoney2(nextBalance + credit + nextFloating);
-        const nextFreeMargin = roundMoney2(nextEquity - nextMargin);
+        const nextEquityFloating = isFlat
+          ? 0
+          : hasExplicitRemainingEquityFloating
+            ? roundAccountMoney(options.remainingEquityFloating!, moneyDigits)
+            : nextFloating;
+        const nextEquity = roundAccountMoney(nextBalance + credit + nextEquityFloating, moneyDigits);
+        const nextFreeMargin = roundAccountMoney(nextEquity - nextMargin, moneyDigits);
         const currentMarginLevel =
           tradingState.account && Number.isFinite(tradingState.account.marginLevel)
             ? tradingState.account.marginLevel
             : liveState.margin_level;
         const nextMarginLevel =
           nextMargin > 0 && (currentMarginLevel > 0 || liveState.metricFlags.margin_level)
-            ? roundMoney2((nextEquity / nextMargin) * 100)
+            ? roundAccountMoney((nextEquity / nextMargin) * 100, 2)
             : 0;
 
         tradingState.setAccount({
@@ -400,9 +599,9 @@ export function applyImmediateCloseBalanceDelta(
               freeMargin: Number.isFinite(liveState.margin_free) ? liveState.margin_free : fallbackBalance + (fallbackCredit ?? 0),
               marginLevel: Number.isFinite(liveState.margin_level) ? liveState.margin_level : 0,
               totalSwap: 0,
-              leverage: Number.isFinite(liveState.leverage) && liveState.leverage ? liveState.leverage : 100,
-              currency: liveState.currency || tradingState.account?.currency || 'USD',
-              ...(liveState.currency_digits !== undefined ? { currencyDigits: liveState.currency_digits } : {}),
+              leverage: Number.isFinite(liveState.leverage) && liveState.leverage ? liveState.leverage : 0,
+              currency: liveState.currency || tradingState.account?.currency || '',
+              ...(typeof liveState.currency_digits === 'number' ? { currencyDigits: liveState.currency_digits } : {}),
               staleMetrics: [],
             }
           : undefined
@@ -414,25 +613,30 @@ export function applyImmediateCloseBalanceDelta(
             ? baseSummary.balance
             : fallbackBalance;
         if (baseBalance !== undefined) {
-          const nextBalance = roundMoney2(baseBalance + delta);
+          const nextBalance = roundAccountMoney(baseBalance + delta, moneyDigits);
           const credit = Number.isFinite(baseSummary.credit) ? baseSummary.credit : (fallbackCredit ?? 0);
           const currentMargin = Number.isFinite(baseSummary.margin) && baseSummary.margin > 0 ? baseSummary.margin : 0;
           const nextMargin = isFlat
             ? 0
             : freedMargin !== 0
-              ? Math.max(0, roundMoney2(currentMargin - freedMargin))
+              ? Math.max(0, roundAccountMoney(currentMargin - freedMargin, moneyDigits))
               : currentMargin;
           const currentFloating = Number.isFinite(baseSummary.profit) ? baseSummary.profit : 0;
           const nextFloating = isFlat
             ? 0
             : hasExplicitRemainingFloating
-              ? roundMoney2(options.remainingFloating!)
+              ? roundAccountMoney(options.remainingFloating!, moneyDigits)
               : currentFloating;
-          const nextEquity = roundMoney2(nextBalance + credit + nextFloating);
-          const nextFreeMargin = roundMoney2(nextEquity - nextMargin);
+          const nextEquityFloating = isFlat
+            ? 0
+            : hasExplicitRemainingEquityFloating
+              ? roundAccountMoney(options.remainingEquityFloating!, moneyDigits)
+              : nextFloating;
+          const nextEquity = roundAccountMoney(nextBalance + credit + nextEquityFloating, moneyDigits);
+          const nextFreeMargin = roundAccountMoney(nextEquity - nextMargin, moneyDigits);
           const nextMarginLevel =
             nextMargin > 0 && (baseSummary.marginLevel > 0 || liveState.metricFlags.margin_level)
-              ? roundMoney2((nextEquity / nextMargin) * 100)
+              ? roundAccountMoney((nextEquity / nextMargin) * 100, 2)
               : 0;
 
           appQueryClient.setQueryData<AccountSummary>(queryKey, {
@@ -471,10 +675,12 @@ export function syncAuthoritativeAccountSummaryAfterClose(
   })
     .then((freshSummary) => {
       if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-      appQueryClient.setQueryData(queryKey, freshSummary);
-      if (options.ticketIds && options.ticketIds.length > 0) {
-        clearOptimisticCloseShield(options.ticketIds);
-      }
+      runBatchedUpdates(() => {
+        appQueryClient.setQueryData(queryKey, freshSummary);
+        if (options.ticketIds && options.ticketIds.length > 0) {
+          clearOptimisticCloseShield(options.ticketIds);
+        }
+      });
     })
     .catch(() => {
       // Best-effort acceleration; query invalidation below remains the fallback.
@@ -507,17 +713,19 @@ export async function closePositionConfirmed(position: PositionItem, options: Re
   quote: ExecutableQuoteInput | null | undefined;
 }>): Promise<void> {
   assertLiveOrdersAllowed('ui:closePositionConfirmed');
+  const freshPosition = resolveFreshestClosePosition(position);
+  const effectiveQuote = resolveFreshestCloseQuote(freshPosition.symbol, options.quote);
   // Validate that we have a fresh executable quote, a numeric ticket ID, and a live trading session.
-  const availability = resolveSessionQuoteActionAvailability(options.quote, Date.now());
+  const availability = resolveSessionQuoteActionAvailability(effectiveQuote, Date.now());
   if (!availability.allowed) throw new Error(quoteActionBlockMessage(availability));
-  if (!isValidCloseTicket(position.id)) throw new Error('This position has no valid broker ticket.');
+  if (!isValidCloseTicket(freshPosition.id)) throw new Error('This position has no valid broker ticket.');
   const capture = captureActiveBrokerSession();
   if (!capture?.credentials.accessToken) throw new Error('Sign in before closing a position.');
   const provenance = getActiveBrokerSessionProvenance(capture.session);
-  const livePnlQuote = toLivePnlQuote(options.quote);
-  const fallbackClosePrice = resolveExecutableClosePrice(position, options.quote);
+  const livePnlQuote = toLivePnlQuote(effectiveQuote);
+  const fallbackClosePrice = resolveExecutableClosePrice(freshPosition, effectiveQuote);
   const leverage = resolveCurrentAccountLeverage(provenance.cacheNamespace, provenance.identity.accountLogin);
-  const freedMargin = resolveLivePositionMargin(position, livePnlQuote, leverage);
+  const freedMargin = resolveLivePositionMargin(freshPosition, livePnlQuote, leverage);
 
   // Hold the mutation barrier while closing so background position refreshes wait until this completes.
   const release = beginProtectedPositionsMutation();
@@ -529,18 +737,21 @@ export async function closePositionConfirmed(position: PositionItem, options: Re
     }
   };
   try {
-    const response = await positionsApi.closePosition(position.id);
+    const response = await positionsApi.closePosition(freshPosition.id);
 
     // Ignore the response if the user switched accounts or logged out while waiting.
     if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-    const confirmed = extractConfirmedCloseMetrics(position, response, fallbackClosePrice);
-    const fallbackNetPnl = resolveLivePositionPnl(position, livePnlQuote);
-    const { grossProfit: fallbackGrossProfit } = splitGrossTradeProfit(position, fallbackNetPnl);
-    const confirmedNetPnl = confirmed.settledNetPnl ?? fallbackNetPnl;
+    const confirmed = extractConfirmedCloseMetrics(freshPosition, response, fallbackClosePrice);
+    const fallbackNetPnl = resolveLivePositionPnl(freshPosition, livePnlQuote);
+    const fallbackBalanceDelta = resolveLivePositionEquityPnl(freshPosition, livePnlQuote);
+    const { grossProfit: fallbackGrossProfit } = splitGrossTradeProfit(freshPosition, fallbackNetPnl);
+    const confirmedBalanceDelta = confirmed.settledNetPnl ?? fallbackBalanceDelta;
+    let remainingOpenCount = 0;
 
+    let appliedDirectResponseMetrics = false;
     runBatchedUpdates(() => {
       const state = usePositionsState.getState();
-      state.recordClosedPosition(position, {
+      state.recordClosedPosition(freshPosition, {
         closePrice: confirmed.closePrice,
         profit: confirmed.grossProfit ?? fallbackGrossProfit,
         swap: confirmed.swap,
@@ -552,33 +763,63 @@ export async function closePositionConfirmed(position: PositionItem, options: Re
         accountLogin: provenance.identity.accountLogin,
       });
 
-      state.finishOptimisticClose(position.id);
+      state.finishOptimisticClose(freshPosition.id);
       const remainingPositions = usePositionsState
         .getState()
         .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
-      const remainingFloating = computeRemainingOpenFloating(remainingPositions);
-      applyImmediateCloseBalanceDelta(confirmedNetPnl, {
-        remainingOpenPositions: remainingPositions.length,
-        freedMargin,
-        remainingFloating,
-        ticketIds: [position.id],
+      remainingOpenCount = remainingPositions.length;
+      appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(response, {
         cacheNamespace: provenance.cacheNamespace,
         accountLogin: provenance.identity.accountLogin,
+        ticketIds: [freshPosition.id],
       });
+      if (!appliedDirectResponseMetrics) {
+        const remainingFloating = computeRemainingOpenFloating(remainingPositions);
+        const remainingEquityFloating = computeRemainingOpenEquityFloating(remainingPositions);
+        applyImmediateCloseBalanceDelta(confirmedBalanceDelta, {
+          remainingOpenPositions: remainingPositions.length,
+          freedMargin,
+          remainingFloating,
+          remainingEquityFloating,
+          ticketIds: [freshPosition.id],
+          cacheNamespace: provenance.cacheNamespace,
+          accountLogin: provenance.identity.accountLogin,
+        });
+        markOptimisticCloseConfirmed?.([freshPosition.id], {
+          expectedFlat: remainingOpenCount === 0,
+        });
+      }
     });
 
     releaseBarrierOnce();
-    syncAuthoritativeAccountSummaryAfterClose(provenance, provenance.identity.accountLogin, {
-      bypassInFlight: true,
-      ticketIds: [position.id],
-    });
+    if (!appliedDirectResponseMetrics) {
+      syncAuthoritativeAccountSummaryAfterClose(provenance, provenance.identity.accountLogin, {
+        bypassInFlight: true,
+        ticketIds: [freshPosition.id],
+      });
+    }
 
-    // Invalidate related query caches now, and once more after a short delay for settled history rows.
-    void invalidateSessionQueryRoots(appQueryClient, provenance.cacheNamespace, CLOSE_INVALIDATION_KEYS);
+    // Invalidate related query caches now (skip duplicate accountSummary since authoritative sync is in flight),
+    // and once more after a short delay for settled history rows.
+    void invalidateSessionQueryRoots(
+      appQueryClient,
+      provenance.cacheNamespace,
+      CLOSE_CONFIRMED_INVALIDATION_KEYS,
+    );
     globalThis.setTimeout?.(() => {
       if (!isActiveBrokerSessionProvenanceCurrent(provenance)) return;
-      void invalidateSessionQueryRoots(appQueryClient, provenance.cacheNamespace, CLOSE_INVALIDATION_KEYS);
-    }, 1200);
+      if (!appliedDirectResponseMetrics && hasActiveOptimisticCloseShield?.() !== false) {
+        syncAuthoritativeAccountSummaryAfterClose(provenance, provenance.identity.accountLogin, {
+          bypassInFlight: true,
+          ticketIds: [freshPosition.id],
+        });
+      }
+      void invalidateSessionQueryRoots(
+        appQueryClient,
+        provenance.cacheNamespace,
+        CLOSE_HISTORY_INVALIDATION_KEYS,
+      );
+    }, CLOSE_FALLBACK_SYNC_DELAY_MS);
   } finally { releaseBarrierOnce(); }
 }
 
@@ -600,10 +841,21 @@ const CLOSE_INVALIDATION_KEYS = [
   'accountSummary',
   'transactions',
 ];
-const CLOSE_FAST_INVALIDATION_KEYS = ['positions', 'accountSummary'];
+const CLOSE_CONFIRMED_INVALIDATION_KEYS = [
+  'positionHistory',
+  'accountDeals',
+  'deals',
+  'positions',
+  'ordersByLogin',
+  'transactions',
+];
+const CLOSE_FAST_INVALIDATION_KEYS = ['positions'];
 const CLOSE_HISTORY_INVALIDATION_KEYS = ['positionHistory', 'accountDeals', 'deals', 'ordersByLogin', 'transactions'];
 let pendingSingleCloseHistoryInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleCoalescedSingleCloseHistoryInvalidation(provenance: ReturnType<typeof getActiveBrokerSessionProvenance>, delayMs = 500): void {
+function scheduleCoalescedSingleCloseHistoryInvalidation(
+  provenance: ReturnType<typeof getActiveBrokerSessionProvenance>,
+  delayMs = CLOSE_HISTORY_INVALIDATION_DELAY_MS,
+): void {
   if (pendingSingleCloseHistoryInvalidationTimer) {
     clearTimeout(pendingSingleCloseHistoryInvalidationTimer);
   }
@@ -646,8 +898,11 @@ export function closePositionImmediately(
     return;
   }
 
+  const freshPosition = resolveFreshestClosePosition(position);
+  const effectiveQuote = resolveFreshestCloseQuote(freshPosition.symbol, options.quote);
+
   // Block closing if market quotes are missing or stale so we do not submit blind.
-  const quoteAvailability = resolveSessionQuoteActionAvailability(options.quote, Date.now());
+  const quoteAvailability = resolveSessionQuoteActionAvailability(effectiveQuote, Date.now());
   if (!quoteAvailability.allowed) {
     recordBlockedPriceAction('close_position_flow', quoteAvailability);
     const feedback = createFrontendTradingError(
@@ -661,7 +916,7 @@ export function closePositionImmediately(
   }
 
   // Confirm the position already has a broker-assigned numeric ticket before sending a close request.
-  const ticketId = position.id;
+  const ticketId = freshPosition.id;
   if (!isValidCloseTicket(ticketId)) {
     const feedback = createFrontendTradingError(
       'Position Error',
@@ -687,13 +942,14 @@ export function closePositionImmediately(
   const actionProvenance = getActiveBrokerSessionProvenance(sessionCapture.session);
 
   // Remove the row instantly; restore it if the broker rejects the close.
-  const closeSnapshot = { ...position };
-  const livePnlQuote = toLivePnlQuote(options.quote);
-  const fallbackClosePrice = resolveExecutableClosePrice(position, options.quote);
-  const estimatedRealizedPnl = resolveLivePositionPnl(closeSnapshot, livePnlQuote);
-  const safeEstimatedPnl = Number.isFinite(estimatedRealizedPnl) ? estimatedRealizedPnl : 0;
+  const closeSnapshot = { ...freshPosition };
+  const livePnlQuote = toLivePnlQuote(effectiveQuote);
+  const fallbackClosePrice = resolveExecutableClosePrice(closeSnapshot, effectiveQuote);
+  const estimatedLiveNetPnl = resolveLivePositionPnl(closeSnapshot, livePnlQuote);
+  const estimatedBalanceDelta = resolveLivePositionEquityPnl(closeSnapshot, livePnlQuote);
+  const safeEstimatedPnl = Number.isFinite(estimatedBalanceDelta) ? estimatedBalanceDelta : 0;
   const { grossProfit: estimatedGrossProfit, swap: safeSwap, commission: safeCommission } =
-    splitGrossTradeProfit(closeSnapshot, estimatedRealizedPnl);
+    splitGrossTradeProfit(closeSnapshot, estimatedLiveNetPnl);
   const effectiveLogin = options.resolvedLogin ?? actionProvenance.identity.accountLogin;
   const leverage = resolveCurrentAccountLeverage(actionProvenance.cacheNamespace, effectiveLogin);
   const freedMargin = resolveLivePositionMargin(closeSnapshot, livePnlQuote, leverage);
@@ -713,10 +969,12 @@ export function closePositionImmediately(
       .getState()
       .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
     const remainingFloating = computeRemainingOpenFloating(remainingPositions);
+    const remainingEquityFloating = computeRemainingOpenEquityFloating(remainingPositions);
     applyImmediateCloseBalanceDelta(safeEstimatedPnl, {
       remainingOpenPositions: remainingPositions.length,
       freedMargin,
       remainingFloating,
+      remainingEquityFloating,
       ticketIds: [ticketId],
       cacheNamespace: actionProvenance.cacheNamespace,
       accountLogin: effectiveLogin,
@@ -745,61 +1003,92 @@ export function closePositionImmediately(
 
       const confirmed = extractConfirmedCloseMetrics(closeSnapshot, response, fallbackClosePrice);
       const state = usePositionsState.getState();
-      state.recordClosedPosition(closeSnapshot, {
-        closePrice: confirmed.closePrice,
-        profit: confirmed.grossProfit ?? estimatedGrossProfit,
-        swap: confirmed.swap,
-        commission: confirmed.commission,
-        fee: confirmed.fee,
-        dealTicket: confirmed.dealTicket,
-        orderTicket: confirmed.orderTicket,
-        closeTimeSeconds: confirmed.closeTimeSeconds,
-        accountLogin: effectiveLogin,
-      });
+      let remainingOpenCount = 0;
+      let appliedDirectResponseMetrics = false;
+      runBatchedUpdates(() => {
+        state.recordClosedPosition(closeSnapshot, {
+          closePrice: confirmed.closePrice,
+          profit: confirmed.grossProfit ?? estimatedGrossProfit,
+          swap: confirmed.swap,
+          commission: confirmed.commission,
+          fee: confirmed.fee,
+          dealTicket: confirmed.dealTicket,
+          orderTicket: confirmed.orderTicket,
+          closeTimeSeconds: confirmed.closeTimeSeconds,
+          accountLogin: effectiveLogin,
+        });
 
-      state.finishOptimisticClose(ticketId);
+        state.finishOptimisticClose(ticketId);
+        const remainingNow = usePositionsState
+          .getState()
+          .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
+        remainingOpenCount = remainingNow.length;
 
-      // Reconcile any penny delta between estimated and broker-reported net profit immediately,
-      // then release the barrier and fetch the authoritative settled summary bypassing in-flight polls.
-      if (confirmed.settledNetPnl !== undefined) {
-        const reconciliationDelta = confirmed.settledNetPnl - safeEstimatedPnl;
-        if (Math.abs(reconciliationDelta) >= 0.005) {
-          const remainingNow = usePositionsState
-            .getState()
-            .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
-          applyImmediateCloseBalanceDelta(reconciliationDelta, {
-            remainingOpenPositions: remainingNow.length,
-            remainingFloating: computeRemainingOpenFloating(remainingNow),
-            cacheNamespace: actionProvenance.cacheNamespace,
-            accountLogin: effectiveLogin,
+        appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(response, {
+          cacheNamespace: actionProvenance.cacheNamespace,
+          accountLogin: effectiveLogin,
+          ticketIds: [ticketId],
+        });
+        if (!appliedDirectResponseMetrics) {
+          // Reconcile any fractional delta between estimated and broker-reported net profit immediately,
+          // then mark confirmed so an instant post-close WS metrics_update can clear the shield.
+          const reconciliationThreshold = resolveActiveCloseReconciliationThreshold(
+            actionProvenance.cacheNamespace,
+            effectiveLogin,
+          );
+          if (confirmed.settledNetPnl !== undefined) {
+            const reconciliationDelta = confirmed.settledNetPnl - safeEstimatedPnl;
+            if (Math.abs(reconciliationDelta) >= reconciliationThreshold) {
+              applyImmediateCloseBalanceDelta(reconciliationDelta, {
+                remainingOpenPositions: remainingNow.length,
+                remainingFloating: computeRemainingOpenFloating(remainingNow),
+                remainingEquityFloating: computeRemainingOpenEquityFloating(remainingNow),
+                cacheNamespace: actionProvenance.cacheNamespace,
+                accountLogin: effectiveLogin,
+              });
+            }
+          }
+
+          markOptimisticCloseConfirmed?.([ticketId], {
+            expectedFlat: remainingOpenCount === 0,
           });
         }
-      }
-
-      releaseBarrierOnce();
-      syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
-        bypassInFlight: true,
-        ticketIds: [ticketId],
       });
 
-      // Refresh account/history query caches immediately; on normal links also run a delayed
-      // settlement refresh, but skip the redundant second 7-query burst on low-bandwidth networks.
+      releaseBarrierOnce();
+      if (!appliedDirectResponseMetrics) {
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
+          bypassInFlight: true,
+          ticketIds: [ticketId],
+        });
+      }
+
+      // Refresh positions immediately and history coalesced; only fire the fallback
+      // account sync if neither direct response, post-close WS, nor initial sync settled yet.
       void invalidateSessionQueryRoots(
         appQueryClient,
         actionProvenance.cacheNamespace,
         CLOSE_FAST_INVALIDATION_KEYS,
       );
-      scheduleCoalescedSingleCloseHistoryInvalidation(actionProvenance, 500);
+      scheduleCoalescedSingleCloseHistoryInvalidation(
+        actionProvenance,
+        CLOSE_HISTORY_INVALIDATION_DELAY_MS,
+      );
 
       if (!isLowBandwidthNetworkSafe()) {
         setTimeout(() => {
           if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
-          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
-            bypassInFlight: true,
-            ticketIds: [ticketId],
-          });
-          scheduleCoalescedSingleCloseHistoryInvalidation(actionProvenance, 1200);
-        }, 1200);
+          if (!appliedDirectResponseMetrics && hasActiveOptimisticCloseShield?.() !== false) {
+            syncAuthoritativeAccountSummaryAfterClose(actionProvenance, effectiveLogin, {
+              bypassInFlight: true,
+              ticketIds: [ticketId],
+            });
+          }
+          scheduleCoalescedSingleCloseHistoryInvalidation(
+            actionProvenance,
+            CLOSE_FALLBACK_SYNC_DELAY_MS,
+          );
+        }, CLOSE_FALLBACK_SYNC_DELAY_MS);
       }
 
       if (options.resolvedLogin) {
@@ -854,6 +1143,7 @@ export function closePositionImmediately(
           remainingOpenPositions: remainingAfterRollback.length,
           freedMargin: -freedMargin,
           remainingFloating: computeRemainingOpenFloating(remainingAfterRollback),
+          remainingEquityFloating: computeRemainingOpenEquityFloating(remainingAfterRollback),
           cacheNamespace: actionProvenance.cacheNamespace,
           accountLogin: effectiveLogin,
         });
@@ -970,7 +1260,8 @@ export function closeBulkPositionsImmediately(
     const symbolQuote = liveQuotes[position.symbol];
     const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
     const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
-    const safePnl = Number.isFinite(liveClosePnl) ? liveClosePnl : 0;
+    const liveBalanceDelta = resolveLivePositionEquityPnl(position, symbolQuote);
+    const safePnl = Number.isFinite(liveBalanceDelta) ? liveBalanceDelta : 0;
     const { grossProfit, swap, commission } = splitGrossTradeProfit(position, liveClosePnl);
     const positionMargin = resolveLivePositionMargin(position, symbolQuote, leverage);
     const closePrice = Number.isFinite(liveClosePrice) && liveClosePrice > 0 ? liveClosePrice : undefined;
@@ -1000,10 +1291,12 @@ export function closeBulkPositionsImmediately(
       .getState()
       .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
     const remainingFloating = computeRemainingOpenFloating(remainingPositions, liveQuotes);
+    const remainingEquityFloating = computeRemainingOpenEquityFloating(remainingPositions, liveQuotes);
     applyImmediateCloseBalanceDelta(totalEstimatedBatchPnl, {
       remainingOpenPositions: remainingPositions.length,
       freedMargin: totalFreedMargin,
       remainingFloating,
+      remainingEquityFloating,
       ticketIds: snapshots.map((snapshot) => snapshot.id),
       cacheNamespace: actionProvenance.cacheNamespace,
       accountLogin: loginString,
@@ -1043,6 +1336,8 @@ export function closeBulkPositionsImmediately(
       const latest = usePositionsState.getState();
       const fulfilledIds: (string | number)[] = [];
       const failedSnapshots: PositionItem[] = [];
+      let lastFulfilledResponse: unknown = undefined;
+      let appliedDirectResponseMetrics = false;
       let pennyDelta = 0;
       let rollbackPnlDelta = 0;
       let rollbackMarginDelta = 0;
@@ -1054,6 +1349,7 @@ export function closeBulkPositionsImmediately(
           const ticketKey = String(snapshot.id);
           if (result.status === 'fulfilled') {
             fulfilledIds.push(snapshot.id);
+            lastFulfilledResponse = result.value;
             const confirmed = extractConfirmedCloseMetrics(
               snapshot,
               result.value,
@@ -1104,27 +1400,51 @@ export function closeBulkPositionsImmediately(
           }
         }
 
-        const totalReconciliationDelta = pennyDelta + rollbackPnlDelta;
-        if (Math.abs(totalReconciliationDelta) >= 0.005 || Math.abs(rollbackMarginDelta) >= 0.005) {
-          const remainingNow = usePositionsState
-            .getState()
-            .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
-          applyImmediateCloseBalanceDelta(totalReconciliationDelta, {
-            remainingOpenPositions: remainingNow.length,
-            freedMargin: rollbackMarginDelta !== 0 ? rollbackMarginDelta : undefined,
-            remainingFloating: computeRemainingOpenFloating(remainingNow),
+        const remainingNow = usePositionsState
+          .getState()
+          .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
+        if (failedSnapshots.length === 0 && lastFulfilledResponse !== undefined) {
+          appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(lastFulfilledResponse, {
             cacheNamespace: actionProvenance.cacheNamespace,
             accountLogin: loginString,
+            ticketIds: fulfilledIds,
           });
+        }
+        if (!appliedDirectResponseMetrics) {
+          const reconciliationThreshold = resolveActiveCloseReconciliationThreshold(
+            actionProvenance.cacheNamespace,
+            loginString,
+          );
+          const totalReconciliationDelta = pennyDelta + rollbackPnlDelta;
+          if (
+            Math.abs(totalReconciliationDelta) >= reconciliationThreshold ||
+            Math.abs(rollbackMarginDelta) >= reconciliationThreshold
+          ) {
+            applyImmediateCloseBalanceDelta(totalReconciliationDelta, {
+              remainingOpenPositions: remainingNow.length,
+              freedMargin: rollbackMarginDelta !== 0 ? rollbackMarginDelta : undefined,
+              remainingFloating: computeRemainingOpenFloating(remainingNow),
+              remainingEquityFloating: computeRemainingOpenEquityFloating(remainingNow),
+              cacheNamespace: actionProvenance.cacheNamespace,
+              accountLogin: loginString,
+            });
+          }
+          if (fulfilledIds.length > 0) {
+            markOptimisticCloseConfirmed?.(fulfilledIds, {
+              expectedFlat: remainingNow.length === 0,
+            });
+          }
         }
       });
 
       // Release the barrier BEFORE syncing authoritative summary so post-close reads aren't suppressed.
       releaseBulkBarrierOnce();
-      syncAuthoritativeAccountSummaryAfterClose(actionProvenance, loginString, {
-        bypassInFlight: true,
-        ticketIds: fulfilledIds,
-      });
+      if (!appliedDirectResponseMetrics) {
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, loginString, {
+          bypassInFlight: true,
+          ticketIds: fulfilledIds,
+        });
+      }
 
       // Coalesce into one single settled query refresh instead of firing two back-to-back 7-query storms.
       if (pendingBulkCloseInvalidationTimer) {
@@ -1133,19 +1453,21 @@ export function closeBulkPositionsImmediately(
       pendingBulkCloseInvalidationTimer = setTimeout(() => {
         pendingBulkCloseInvalidationTimer = null;
         if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) return;
-        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, loginString, {
-          bypassInFlight: true,
-          ticketIds: fulfilledIds,
-        });
+        if (!appliedDirectResponseMetrics && hasActiveOptimisticCloseShield?.() !== false) {
+          syncAuthoritativeAccountSummaryAfterClose(actionProvenance, loginString, {
+            bypassInFlight: true,
+            ticketIds: fulfilledIds,
+          });
+        }
         void invalidateSessionQueryRoots(
           appQueryClient,
           actionProvenance.cacheNamespace,
-          CLOSE_INVALIDATION_KEYS,
+          CLOSE_CONFIRMED_INVALIDATION_KEYS,
         );
         if (loginString) {
           void usePositionsState.getState().refreshPositions(loginString);
         }
-      }, 450);
+      }, CLOSE_BULK_FALLBACK_SYNC_DELAY_MS);
 
       const feedback = resolveBulkCloseFeedback(summary);
       if (feedback) {

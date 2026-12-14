@@ -3996,7 +3996,9 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
   // One text built from the names, used to notice when the list really changed.
   const quoteFeedSymbolsKey = quoteFeedSymbols.join('|');
 
-  // Tell the broker socket which symbols to stream; the cleanup clears the list.
+  // Tell the broker socket which symbols to stream. Avoid clearing sticky subscriptions
+  // on every dependency change (which caused needless unsubscribe/resubscribe churn on
+  // unchanged watchlist symbols); clear only when inactive/empty or on actual unmount.
   useEffect(() => {
     // Logged out, hidden, or no symbols: stream nothing.
     if (!authenticatedQuoteStickyFeedActive || quoteFeedSymbols.length === 0) {
@@ -4005,11 +4007,11 @@ const QuotesScreenInner = React.memo(function QuotesScreenInner({ isScreenFocuse
     }
 
     quotesWsService.setSubscriptions(quoteFeedSymbols);
-
-    return () => {
-      quotesWsService.setSubscriptions([]);
-    };
   }, [authenticatedQuoteStickyFeedActive, quoteFeedSymbols, quoteFeedSymbolsKey]);
+
+  useEffect(() => () => {
+    quotesWsService.setSubscriptions([]);
+  }, []);
 
   // Listen to live ticks for the watchlist and save them in the shared price store. Each row reads
   // its own price from that store.

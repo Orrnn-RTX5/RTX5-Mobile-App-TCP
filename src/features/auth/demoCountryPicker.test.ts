@@ -38,12 +38,21 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     useEffect: () => { },
   };
 
+  const openedUrls: string[] = [];
+  const alerts: Array<{ title: string; message?: string }> = [];
+  let openUrlImpl: (url: string) => unknown = (url: string) => {
+    openedUrls.push(url);
+    return Promise.resolve(true);
+  };
   const modules: Record<string, unknown> = {
     react: { ...react, default: react },
     'react-native': {
-      ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView',
+      ActivityIndicator: 'ActivityIndicator',
+      Alert: { alert: (title: string, message?: string) => { alerts.push({ title, message }); } },
+      KeyboardAvoidingView: 'KeyboardAvoidingView', ScrollView: 'ScrollView',
       Text: 'Text', TextInput: 'TextInput', View: 'View', Keyboard: { dismiss() { } },
-      Linking: { openURL() { } }, Platform: { OS: platform }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+      Linking: { openURL: (url: string) => openUrlImpl(url) },
+      Platform: { OS: platform }, useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
@@ -138,6 +147,9 @@ function createForm(platform: 'android' | 'ios' = 'android', extraProps: Record<
     findAll,
     root: () => tree,
     submitted,
+    openedUrls,
+    alerts,
+    setOpenUrlImpl: (impl: (url: string) => unknown) => { openUrlImpl = impl; },
     props,
     labels: () => {
       const labels: string[] = [];
@@ -323,4 +335,58 @@ test('searching, cancelling and reopening country selection preserves the curren
   assert.equal(form.countryButton().accessibilityLabel, initialLabel);
   const antarctica = form.picker().actions.find((value: { subtitle: string }) => value.subtitle.startsWith('AQ ·'));
   assert.equal(antarctica.disabled, true);
+});
+
+test('Terms and Conditions and Privacy Policy open external RTX5 legal links by default and honor valid broker HTTPS overrides', async () => {
+  const defaultForm = createForm('android');
+  const termsLink = defaultForm.find(
+    element => element.type === 'Text' && element.children.includes('Terms and Conditions'),
+  );
+  const privacyLink = defaultForm.find(
+    element => element.type === 'Text' && element.children.includes('Privacy Policy'),
+  );
+
+  assert.equal(termsLink.props.accessibilityRole, 'link');
+  assert.equal(privacyLink.props.accessibilityRole, 'link');
+  assert.equal(typeof termsLink.props.onPress, 'function');
+  assert.equal(typeof privacyLink.props.onPress, 'function');
+
+  termsLink.props.onPress();
+  privacyLink.props.onPress();
+  assert.deepEqual(defaultForm.openedUrls, [
+    'https://rtx5.orrnn.com/terms-conditions',
+    'https://rtx5.orrnn.com/privacy-policy',
+  ]);
+
+  // Invalid / insecure broker URLs fall back to the canonical RTX5 HTTPS links.
+  const insecureForm = createForm('ios', {
+    termsUrl: 'http://insecure.example.com/terms',
+    privacyUrl: '/relative-privacy',
+  });
+  insecureForm.find(e => e.type === 'Text' && e.children.includes('Terms and Conditions')).props.onPress();
+  insecureForm.find(e => e.type === 'Text' && e.children.includes('Privacy Policy')).props.onPress();
+  assert.deepEqual(insecureForm.openedUrls, [
+    'https://rtx5.orrnn.com/terms-conditions',
+    'https://rtx5.orrnn.com/privacy-policy',
+  ]);
+
+  // Broker-supplied HTTPS URLs override the defaults cleanly (trimmed).
+  const brokerOverrideForm = createForm('ios', {
+    termsUrl: ' https://broker.example.com/terms ',
+    privacyUrl: ' https://broker.example.com/privacy ',
+  });
+  brokerOverrideForm.find(e => e.type === 'Text' && e.children.includes('Terms and Conditions')).props.onPress();
+  brokerOverrideForm.find(e => e.type === 'Text' && e.children.includes('Privacy Policy')).props.onPress();
+  assert.deepEqual(brokerOverrideForm.openedUrls, [
+    'https://broker.example.com/terms',
+    'https://broker.example.com/privacy',
+  ]);
+
+  // If Linking.openURL rejects, fall back to an Alert displaying the URL.
+  defaultForm.setOpenUrlImpl(() => Promise.reject(new Error('cannot open')));
+  termsLink.props.onPress();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(defaultForm.alerts, [
+    { title: 'Terms and Conditions', message: 'https://rtx5.orrnn.com/terms-conditions' },
+  ]);
 });

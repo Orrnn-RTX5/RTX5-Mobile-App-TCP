@@ -128,9 +128,9 @@ test('iOS live quote socket, public socket, and chart live candle pipeline avoid
   // 2. Returning to 'active' on iOS reconnects if the socket went silent or stale while 'inactive'.
   assert.match(quotesWs, /!this\.silenceStaleReported &&\s*silentForOnResume <= QUOTE_WS_SILENT_STALE_MS/);
 
-  // 3. Half-open silent iOS sockets verify market-open and reconnect at 15s instead of hanging 60s.
-  assert.match(quotesWs, /const IOS_QUOTE_WS_SILENT_RECONNECT_MS = 15_000;/);
-  assert.match(quotesWs, /Platform\.OS === 'ios' && silentFor >= IOS_QUOTE_WS_SILENT_RECONNECT_MS/);
+  // 3. Half-open silent iOS sockets verify market-open and reconnect using the shared 15s market-stale policy instead of hanging 60s.
+  assert.match(quotesWs, /const IOS_QUOTE_WS_SILENT_RECONNECT_MS = readPositiveEnvInt\(\s*'EXPO_PUBLIC_QUOTE_WS_IOS_SILENT_RECONNECT_MS',\s*MARKET_QUOTE_STALE_AFTER_MS,/);
+  assert.match(quotesWs, /Platform\.OS === 'ios'\s*\?\s*IOS_QUOTE_WS_SILENT_RECONNECT_MS[\s\S]{0,450}silentFor >= platformSilentReconnectMs/);
 
   // 4. One closed/stale watchlist symbol cannot poison global feed health while live symbols are actively ticking.
   assert.match(quotesWs, /private lastFreshAcceptableTickAt = 0;/);

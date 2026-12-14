@@ -57,9 +57,15 @@ import { makeEconomicCalendarStyles } from './styles';
 
 // Ignore the open-frame touch so the same finger cannot dismiss immediately.
 const EVENT_FILTER_OPEN_GUARD_MS = 220;
-const FILTER_APPLY_GRADIENT_LIGHT = ['#4F46E5', '#4338CA'] as const;
+const FILTER_APPLY_GRADIENT_LIGHT = ['#2563EB', '#1D4ED8'] as const;
 const FILTER_APPLY_GRADIENT_START = { x: 0, y: 0 } as const;
 const FILTER_APPLY_GRADIENT_END = { x: 1, y: 0 } as const;
+const FILTER_SIGNAL_BARS = [5, 9, 13] as const;
+const FILTER_SIGNAL_COUNTS: Record<Exclude<ImpactLevel, 'holiday'>, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
 
 // Imperative handle and props for opening/closing the retained Event Filters bottom sheet.
 export type EconomicEventFiltersSheetHandle = {
@@ -411,6 +417,13 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                 {IMPACT_FILTERS.map((impact) => {
                   const config = IMPACT_CONFIG[impact];
                   const isActive = draftImpacts.has(impact);
+                  const activeBars = impact === 'holiday' ? 0 : FILTER_SIGNAL_COUNTS[impact];
+                  const toneColor =
+                    impact === 'high'
+                      ? (T.trading?.loss ?? config.color)
+                      : impact === 'low'
+                        ? (isDark ? T.accent : (T.trading?.buy?.primary ?? T.accent))
+                        : config.color;
 
                   return (
                     <FastPressable
@@ -418,8 +431,8 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                       style={[
                         styles.modalImpactBtn,
                         isActive && {
-                          borderColor: `${config.color}60`,
-                          backgroundColor: `${config.color}10`,
+                          borderColor: `${toneColor}66`,
+                          backgroundColor: `${toneColor}16`,
                         },
                       ]}
                       onPress={() => toggleDraftImpact(impact)}
@@ -427,28 +440,23 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                       latencyLabel={`economicCalendar.filters.${impact}`}
                       unstable_pressDelay={0}
                     >
-                      <View style={[styles.modalImpactIndicator, { opacity: isActive ? 1 : 0.6 }]}>
-                        <View
-                          style={{
-                            width: 14,
-                            height: 14,
-                            borderRadius: 7,
-                            backgroundColor: isActive ? `${config.color}30` : 'transparent',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
+                      <View style={styles.modalImpactIndicator}>
+                        {FILTER_SIGNAL_BARS.map((barHeight, barIdx) => (
                           <View
+                            key={barHeight}
                             style={{
-                              width: 8,
-                              height: 8,
-                              borderRadius: 4,
-                              backgroundColor: isActive ? config.color : isDark ? T.textMuted : '#CBD5E1',
+                              width: 3,
+                              height: barHeight,
+                              borderRadius: 1.5,
+                              backgroundColor:
+                                barIdx < activeBars
+                                  ? (isActive ? toneColor : isDark ? 'rgba(255,255,255,0.28)' : '#9CA3AF')
+                                  : (isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)'),
                             }}
                           />
-                        </View>
+                        ))}
                       </View>
-                      <Text style={[styles.modalImpactLabel, isActive && { color: config.color }]}>
+                      <Text style={[styles.modalImpactLabel, isActive && { color: toneColor }]}>
                         {t(config.label)}
                       </Text>
                     </FastPressable>
@@ -468,7 +476,9 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                 latencyLabel="economicCalendar.filters.holiday"
                 unstable_pressDelay={0}
               >
-                <Ionicons name="calendar" size={16} color="#8B5CF6" />
+                <View style={styles.modalToggleIconWrap}>
+                  <Ionicons name="calendar" size={16} color={isDark ? T.accent : (T.trading?.buy?.primary ?? T.accent)} />
+                </View>
                 <Text style={styles.modalToggleLabel}>{t('Show Bank Holidays')}</Text>
                 <View style={[styles.modalToggle, draftImpacts.has('holiday') && styles.modalToggleOn]}>
                   <View
@@ -493,7 +503,7 @@ export const EconomicEventFiltersSheet = React.memo(React.forwardRef<
                   colors={isDark ? darkApplyGradientColors : FILTER_APPLY_GRADIENT_LIGHT}
                   start={FILTER_APPLY_GRADIENT_START}
                   end={FILTER_APPLY_GRADIENT_END}
-                  style={[StyleSheet.absoluteFillObject, { borderRadius: 14 }]}
+                  style={[StyleSheet.absoluteFillObject, { borderRadius: 12 }]}
                 />
                 <Text style={styles.modalDoneBtnText}>{t('Apply Filters')}</Text>
               </FastPressable>

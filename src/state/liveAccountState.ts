@@ -44,6 +44,8 @@ import {
   comparePublicationTokens,
   isValidPublicationToken,
 } from '../utils/accountMetrics';
+import { resolveAccountCurrencyDigits } from '../utils/accountCurrency';
+import { MARKET_QUOTE_STALE_AFTER_MS } from '../market/quotePolicy';
 
 /**
  * Represents the live financial metrics for the currently active trading account.
@@ -202,6 +204,7 @@ type LiveAccountState = LiveAccountData & {
       fallbackCredit?: number;
       freedMargin?: number;
       remainingFloating?: number;
+      remainingEquityFloating?: number;
       ticketIds?: readonly (string | number)[];
     },
   ) => void;
@@ -218,24 +221,52 @@ type LiveAccountState = LiveAccountData & {
   resetMetrics: () => void;
 };
 
-// Default TTL (10 seconds) for shielding optimistic close metrics from stale WS/REST payloads.
-const OPTIMISTIC_CLOSE_SHIELD_TTL_MS = 10_000;
+const readPositiveEnvMs = (name: string, fallback: number): number => {
+  try {
+    const raw = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = Number(raw.trim());
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.floor(parsed);
+      }
+    }
+  } catch {
+    // Ignore env access errors in restricted runtimes.
+  }
+  return fallback;
+};
 
-// If no tokenized WebSocket metrics frame arrives within this window (e.g. WS disconnected),
-// allow untokenized REST snapshots (`GET /account/{login}`, which never emit `publication_token`)
-// to refresh live financial metrics instead of permanently locking out REST fallback.
-const TOKENIZED_STREAM_FALLBACK_STALE_MS = 15_000;
+// TTL for shielding optimistic close metrics from stale WS/REST payloads (env-overridable).
+const OPTIMISTIC_CLOSE_SHIELD_TTL_MS = readPositiveEnvMs(
+  'EXPO_PUBLIC_OPTIMISTIC_CLOSE_SHIELD_TTL_MS',
+  10_000,
+);
+
+// If no tokenized WebSocket metrics frame arrives within the shared market-data stale window
+// (e.g. WS disconnected), allow untokenized REST snapshots (`GET /account/{login}`, which
+// never emit `publication_token`) to refresh live financial metrics.
+const TOKENIZED_STREAM_FALLBACK_STALE_MS = readPositiveEnvMs(
+  'EXPO_PUBLIC_TOKENIZED_STREAM_FALLBACK_STALE_MS',
+  MARKET_QUOTE_STALE_AFTER_MS,
+);
 let lastTokenizedMetricUpdateAtMs = 0;
 
-// Map of optimistically closing ticket IDs -> shield expiration epoch ms.
-const pendingOptimisticCloses = new Map<string, number>();
+type OptimisticCloseShieldEntry = {
+  expiresAt: number;
+  confirmed: boolean;
+  expectedFlat: boolean;
+  preCloseToken?: string;
+};
+
+// Map of optimistically closing ticket IDs -> shield state & expiration epoch ms.
+const pendingOptimisticCloses = new Map<string, OptimisticCloseShieldEntry>();
 
 // Lazily prunes expired entries and returns true if any optimistic-close shield is still active.
 export function hasActiveOptimisticCloseShield(now = Date.now()): boolean {
   if (pendingOptimisticCloses.size === 0) return false;
   let active = false;
-  for (const [ticketId, expiresAt] of pendingOptimisticCloses) {
-    if (expiresAt <= now) {
+  for (const [ticketId, entry] of pendingOptimisticCloses) {
+    if (entry.expiresAt <= now) {
       pendingOptimisticCloses.delete(ticketId);
     } else {
       active = true;
@@ -252,12 +283,98 @@ export function registerOptimisticCloseShield(
 ): void {
   if (!ticketIds || ticketIds.length === 0) return;
   const expiresAt = Date.now() + ttlMs;
+  const currentTokenRaw = getLiveAccountStateRef?.()?.publication_token;
+  const preCloseToken = isValidPublicationToken(currentTokenRaw) ? currentTokenRaw : undefined;
   for (const ticketId of ticketIds) {
     const normalized = String(ticketId ?? '').trim();
     if (normalized) {
-      pendingOptimisticCloses.set(normalized, expiresAt);
+      const existing = pendingOptimisticCloses.get(normalized);
+      pendingOptimisticCloses.set(normalized, {
+        expiresAt,
+        confirmed: existing?.confirmed ?? false,
+        expectedFlat: existing?.expectedFlat ?? false,
+        preCloseToken: existing?.preCloseToken ?? preCloseToken,
+      });
     }
   }
+}
+
+// Marks shielded ticket IDs as broker-confirmed so an immediately following tokenized post-close
+// WS `metrics_update` can clear the shield and commit exact server figures without waiting for REST.
+export function markOptimisticCloseConfirmed(
+  ticketIds: readonly (string | number)[] | undefined,
+  options?: Readonly<{ expectedFlat?: boolean }>,
+): void {
+  if (!ticketIds || ticketIds.length === 0) return;
+  const now = Date.now();
+  const currentTokenRaw = getLiveAccountStateRef?.()?.publication_token;
+  const preCloseToken = isValidPublicationToken(currentTokenRaw) ? currentTokenRaw : undefined;
+  for (const ticketId of ticketIds) {
+    const normalized = String(ticketId ?? '').trim();
+    if (!normalized) continue;
+    const existing = pendingOptimisticCloses.get(normalized);
+    if (existing && existing.expiresAt > now) {
+      pendingOptimisticCloses.set(normalized, {
+        ...existing,
+        confirmed: true,
+        expectedFlat: options?.expectedFlat ?? existing.expectedFlat,
+      });
+    } else {
+      pendingOptimisticCloses.set(normalized, {
+        expiresAt: now + OPTIMISTIC_CLOSE_SHIELD_TTL_MS,
+        confirmed: true,
+        expectedFlat: Boolean(options?.expectedFlat),
+        preCloseToken,
+      });
+    }
+  }
+}
+
+// Returns true when every active shielded close is broker-confirmed and `data` is a newer
+// tokenized WS metrics snapshot consistent with the post-close state.
+function canPostCloseTokenizedMetricsClearShield(
+  state: LiveAccountState,
+  data: Partial<LiveAccountData>,
+): boolean {
+  if (pendingOptimisticCloses.size === 0) return false;
+  const incomingToken = isValidPublicationToken(data.publication_token) ? data.publication_token : undefined;
+  if (!incomingToken) return false;
+
+  const stateToken = isValidPublicationToken(state.publication_token) ? state.publication_token : undefined;
+  if (stateToken && comparePublicationTokens(incomingToken, stateToken) <= 0) {
+    return false;
+  }
+
+  let expectsFlat = false;
+  for (const entry of pendingOptimisticCloses.values()) {
+    if (!entry.confirmed) {
+      return false;
+    }
+    if (entry.preCloseToken && comparePublicationTokens(incomingToken, entry.preCloseToken) <= 0) {
+      return false;
+    }
+    if (entry.expectedFlat) {
+      expectsFlat = true;
+    }
+  }
+
+  // When flat (zero open positions), reject any pre-close tick-reprice frame that still carries
+  // non-zero margin or non-zero floating P/L even if its publication_token incremented just before close.
+  if (expectsFlat) {
+    const flatFloatingEpsilon = halfUnitForDigits(resolveStateMoneyDigits(state));
+    if (typeof data.margin === 'number' && Number.isFinite(data.margin) && data.margin > 0) {
+      return false;
+    }
+    if (
+      typeof data.floating === 'number' &&
+      Number.isFinite(data.floating) &&
+      Math.abs(data.floating) >= flatFloatingEpsilon
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 // Removes specific ticket IDs from the optimistic-close shield (e.g. on close rollback or authoritative settle).
@@ -320,7 +437,20 @@ export function flushLiveAccountStateNow(): void {
   }
 }
 
-const roundAccountMetric2 = (value: number): number => Math.round(value * 100) / 100;
+function resolveStateMoneyDigits(
+  state: Pick<LiveAccountData, 'currency' | 'currency_digits'>,
+): number {
+  return resolveAccountCurrencyDigits(state, state.currency_digits) ?? 2;
+}
+
+function roundAccountMetric(value: number, digits: number): number {
+  const factor = Math.pow(10, digits);
+  return Math.round(value * factor) / factor;
+}
+
+function halfUnitForDigits(digits: number): number {
+  return 0.5 / Math.pow(10, digits);
+}
 
 // Default zeroed numeric state before any account metrics arrive.
 const initialState: LiveAccountData = {
@@ -426,23 +556,29 @@ function mergeMetrics(
   // While an optimistic position close is in flight for the current login, reject stale
   // pre-close WS `metrics_update` frames and non-authoritative REST snapshots so Balance,
   // Equity, Margin, Free Margin, Margin Level, and Floating P/L never snap backwards.
+  // Once the broker has confirmed the close, accept an authoritative post-close tokenized
+  // WS `metrics_update` immediately instead of waiting for a fallback REST round-trip.
   if (!loginChanged && !forceAuthoritative && hasActiveOptimisticCloseShield()) {
-    const profilePatch: Partial<LiveAccountData> = {};
-    if (data.currency !== undefined && data.currency !== state.currency) {
-      profilePatch.currency = data.currency;
-    }
-    if (data.currency_digits !== undefined && data.currency_digits !== state.currency_digits) {
-      profilePatch.currency_digits = data.currency_digits;
-    }
-    if (data.leverage !== undefined && data.leverage !== state.leverage) {
-      profilePatch.leverage = data.leverage;
-    }
+    if (canPostCloseTokenizedMetricsClearShield(state, data)) {
+      clearAllOptimisticCloseShields();
+    } else {
+      const profilePatch: Partial<LiveAccountData> = {};
+      if (data.currency !== undefined && data.currency !== state.currency) {
+        profilePatch.currency = data.currency;
+      }
+      if (data.currency_digits !== undefined && data.currency_digits !== state.currency_digits) {
+        profilePatch.currency_digits = data.currency_digits;
+      }
+      if (data.leverage !== undefined && data.leverage !== state.leverage) {
+        profilePatch.leverage = data.leverage;
+      }
 
-    if (Object.keys(profilePatch).length === 0) {
-      return state;
-    }
+      if (Object.keys(profilePatch).length === 0) {
+        return state;
+      }
 
-    return { ...state, ...profilePatch };
+      return { ...state, ...profilePatch };
+    }
   }
 
   const baseState = loginChanged ? initialState : state;
@@ -576,8 +712,8 @@ function mergeMetrics(
 
   // Fast-path no-op: if nothing changed, return the exact `state` reference so subscribers do not re-render.
   if (!loginChanged && metricFlags === state.metricFlags && staleMetricFlags === state.staleMetricFlags
-      && hasMetrics === state.hasMetrics
-      && (Object.keys(normalizedData) as Array<keyof LiveAccountData>).every(key => Object.is(normalizedData[key], state[key]))) {
+    && hasMetrics === state.hasMetrics
+    && (Object.keys(normalizedData) as Array<keyof LiveAccountData>).every(key => Object.is(normalizedData[key], state[key]))) {
     return state;
   }
 
@@ -598,10 +734,23 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
     staleMetricFlags: initialMetricFlags,
 
     // Partial update entry point (merges present fields without marking missing fields stale).
-    updateMetrics: (data) => set(state => mergeMetrics(state, data)),
+    updateMetrics: (data) => {
+      const wasShielded = hasActiveOptimisticCloseShield();
+      set(state => mergeMetrics(state, data));
+      if (wasShielded && !hasActiveOptimisticCloseShield()) {
+        flushLiveAccountStateNow();
+      }
+    },
 
     // Full-snapshot entry point (updates present fields and marks missing server-calculated fields stale).
-    applyMetricsSnapshot: (data, options) => set(state => mergeMetrics(state, data, true, options?.forceAuthoritative === true)),
+    applyMetricsSnapshot: (data, options) => {
+      const forceAuthoritative = options?.forceAuthoritative === true;
+      const wasShielded = hasActiveOptimisticCloseShield();
+      set(state => mergeMetrics(state, data, true, forceAuthoritative));
+      if (forceAuthoritative || (wasShielded && !hasActiveOptimisticCloseShield())) {
+        flushLiveAccountStateNow();
+      }
+    },
 
     // Optimistic realized-P/L + margin settlement right when a position closes so all metrics update at 0ms.
     applyOptimisticCloseBalanceDelta: (delta, options) => {
@@ -621,14 +770,15 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
         // Never fabricate a 0 or (0 + delta) balance when live/fallback balance has not hydrated yet.
         if (baseBalance === undefined) return state;
 
-        const nextBalance = roundAccountMetric2(baseBalance + delta);
+        const moneyDigits = resolveStateMoneyDigits(state);
+        const nextBalance = roundAccountMetric(baseBalance + delta, moneyDigits);
         const isFlat = options?.remainingOpenPositions === 0;
         const credit =
           Number.isFinite(state.credit) && state.credit !== undefined
             ? state.credit
             : (typeof options?.fallbackCredit === 'number' && Number.isFinite(options.fallbackCredit)
-                ? options.fallbackCredit
-                : 0);
+              ? options.fallbackCredit
+              : 0);
 
         const freedMargin =
           typeof options?.freedMargin === 'number' && Number.isFinite(options.freedMargin) && options.freedMargin !== 0
@@ -638,24 +788,31 @@ export const useLiveAccountState = create<LiveAccountState>((set, _get, api) => 
         const nextMargin = isFlat
           ? 0
           : freedMargin !== 0
-            ? Math.max(0, roundAccountMetric2(currentMargin - freedMargin))
+            ? Math.max(0, roundAccountMetric(currentMargin - freedMargin, moneyDigits))
             : currentMargin;
 
         const hasExplicitRemainingFloating =
           typeof options?.remainingFloating === 'number' && Number.isFinite(options.remainingFloating);
+        const hasExplicitRemainingEquityFloating =
+          typeof options?.remainingEquityFloating === 'number' && Number.isFinite(options.remainingEquityFloating);
         const currentFloating = Number.isFinite(state.floating) ? state.floating : 0;
         const nextFloating = isFlat
           ? 0
           : hasExplicitRemainingFloating
-            ? roundAccountMetric2(options!.remainingFloating!)
+            ? roundAccountMetric(options!.remainingFloating!, moneyDigits)
             : currentFloating;
+        const nextEquityFloating = isFlat
+          ? 0
+          : hasExplicitRemainingEquityFloating
+            ? roundAccountMetric(options!.remainingEquityFloating!, moneyDigits)
+            : nextFloating;
 
-        const nextEquity = roundAccountMetric2(nextBalance + credit + nextFloating);
-        const nextFreeMargin = roundAccountMetric2(nextEquity - nextMargin);
+        const nextEquity = roundAccountMetric(nextBalance + credit + nextEquityFloating, moneyDigits);
+        const nextFreeMargin = roundAccountMetric(nextEquity - nextMargin, moneyDigits);
         const hasMarginLevel = state.margin_level > 0 || state.metricFlags.margin_level;
         const nextMarginLevel =
           nextMargin > 0 && hasMarginLevel
-            ? roundAccountMetric2((nextEquity / nextMargin) * 100)
+            ? roundAccountMetric((nextEquity / nextMargin) * 100, 2)
             : 0;
 
         const metricPatch: Partial<LiveAccountData> = {

@@ -47,7 +47,6 @@ import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -63,7 +62,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { resolveAppDisplayVersion } from '../../config/appDisplayVersion';
-import { getConfiguredDeveloperEmail } from '../../config/legalLinks';
+import { getConfiguredDeveloperEmail, RTX5_PRIVACY_POLICY_URL } from '../../config/legalLinks';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useUIState } from '../../state/uiState';
@@ -79,7 +78,6 @@ import { runImmediateAction } from '../../utils/actionLatency';
 import { useNextFrameValue } from '../../hooks/useNextFrameValue';
 import { useTranslation } from '../../i18n/useTranslation';
 import { BugReportScreen } from './BugReportScreen';
-import { LegalDocumentScreen } from './LegalDocumentScreen';
 import { primeBugReportContext } from './bugReportRuntime';
 import {
   ABOUT_LINK_CHEVRON,
@@ -111,20 +109,6 @@ type ExpoAndroidConfig = {
 const RATING_STARS = [0, 1, 2, 3, 4] as const;
 const CONTACT_FORM_BASE_BOTTOM_PADDING = 28;
 const CONTACT_DETAILS_VISIBLE_GAP = 24;
-
-// Layout for the in-app Privacy Policy that opens over the Account Deletion
-// form: the form keeps filling the screen, and the policy covers all of it.
-const PRIVACY_POLICY_OVER_FORM_HOST_STYLE = { flex: 1 } as const;
-
-const PRIVACY_POLICY_OVER_FORM_STYLE = {
-  position: 'absolute',
-  top: 0,
-  right: 0,
-  bottom: 0,
-  left: 0,
-  zIndex: 10,
-  elevation: 10,
-} as const;
 
 // Measured vertical position and height of the multiline Details field for keyboard scrolling.
 type ContactDetailsLayout = {
@@ -388,43 +372,14 @@ export function DeveloperContactRequestScreen({
     }
   };
 
-  // true while the in-app Privacy Policy is shown on top of this form. The
-  // form stays mounted underneath, so nothing the user typed is lost.
-  const [privacyPolicyOpen, setPrivacyPolicyOpen] = useState(false);
-
-  // While the policy is open, the phone's Back button closes only the policy
-  // and leaves the form open. (The newest Back listener is asked first.)
-  useEffect(() => {
-    if (!privacyPolicyOpen) {
-      return undefined;
-    }
-
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setPrivacyPolicyOpen(false);
-      return true;
-    });
-
-    return () => subscription.remove();
-  }, [privacyPolicyOpen]);
-
-  // The "Privacy Policy" link in the form opens the policy inside the app, in
-  // the same tap. No browser starts and no web page has to download.
+  // Opens the external RTX5 Privacy Policy page in the device browser
+  // without unmounting or losing text entered in the Account Deletion form.
   const handleOpenPrivacyPolicy = useCallback(() => {
-    if (hosted && onHostedBack) {
-      // Inside the About layer: show the policy over this form.
-      Keyboard.dismiss();
-      setPrivacyPolicyOpen(true);
-      return;
-    }
-
-    // Standalone route: open the in-app policy page on top of this one.
-    router.push({ pathname: '/settings/legal', params: { document: 'privacy' } });
-  }, [hosted, onHostedBack, router]);
-
-  // Back on the policy page: close the policy and show the form again.
-  const handleClosePrivacyPolicy = useCallback(() => {
-    setPrivacyPolicyOpen(false);
-  }, []);
+    Keyboard.dismiss();
+    void Linking.openURL(RTX5_PRIVACY_POLICY_URL).catch(() => {
+      Alert.alert(t('Privacy Policy'), RTX5_PRIVACY_POLICY_URL);
+    });
+  }, [t]);
 
   // Validates the sender's email address, builds the pre-filled mailto link, and launches the email app.
   const handleSendDeveloperMessage = () => {
@@ -472,68 +427,54 @@ export function DeveloperContactRequestScreen({
     );
   }
 
-  // Account Deletion renders the structured form with an optional in-app Privacy Policy layer on top.
+  // Account Deletion renders the structured form with an external Privacy Policy link.
   return (
-    <View style={PRIVACY_POLICY_OVER_FORM_HOST_STYLE}>
-      <ContactDeveloperScreen
-        appName={appName}
-        appVersion={appVersion}
-        appBuildVersion={appBuildVersion}
-        screenTitle={isAccountDeletion ? t('Request Account Deletion') : t('Contact Developer')}
-        heroTitle={isAccountDeletion ? `${appName} ${t('account deletion')}` : `${appName} ${t('support')}`}
-        heroText={
-          isAccountDeletion
-            ? t('Send a dedicated request to delete your app account and related personal data.')
-            : t('Send a structured request to the developer team. Include the area, title, and details so the issue can be reviewed clearly.')
-        }
-        detailsPlaceholder={
-          isAccountDeletion
-            ? t('Add any extra account deletion details here')
-            : t('Describe your problem in detail here')
-        }
-        categoryLocked={isAccountDeletion}
-        name={contactName}
-        email={contactEmail}
-        title={contactTitle}
-        message={contactMessage}
-        consentAccepted={contactConsent}
-        selectedCategory={selectedContactCategory}
-        categorySheetOpen={categorySheetOpen}
-        insetsTop={insets.top}
-        insetsBottom={insets.bottom}
-        isDark={isDark}
-        onChangeName={setContactName}
-        onChangeEmail={setContactEmail}
-        onChangeTitle={setContactTitle}
-        onChangeMessage={setContactMessage}
-        onToggleConsent={() => setContactConsent((value) => !value)}
-        onOpenCategorySheet={() => setCategorySheetOpen(true)}
-        onCloseCategorySheet={() => setCategorySheetOpen(false)}
-        onSelectCategory={(category) => {
-          setSelectedContactCategory(category);
-          setCategorySheetOpen(false);
-        }}
-        onOpenPrivacyPolicy={handleOpenPrivacyPolicy}
-        onClose={handleClose}
-        onSend={handleSendDeveloperMessage}
-        sendAccessibilityLabel={
-          isAccountDeletion ? 'Send account deletion request' : 'Send developer support request'
-        }
-        styles={styles}
-      />
-
-      {/* The in-app Privacy Policy, drawn over the whole form while open. */}
-      {privacyPolicyOpen ? (
-        <View style={PRIVACY_POLICY_OVER_FORM_STYLE}>
-          <LegalDocumentScreen
-            document="privacy"
-            hosted
-            hostedActive
-            onHostedBack={handleClosePrivacyPolicy}
-          />
-        </View>
-      ) : null}
-    </View>
+    <ContactDeveloperScreen
+      appName={appName}
+      appVersion={appVersion}
+      appBuildVersion={appBuildVersion}
+      screenTitle={isAccountDeletion ? t('Request Account Deletion') : t('Contact Developer')}
+      heroTitle={isAccountDeletion ? `${appName} ${t('account deletion')}` : `${appName} ${t('support')}`}
+      heroText={
+        isAccountDeletion
+          ? t('Send a dedicated request to delete your app account and related personal data.')
+          : t('Send a structured request to the developer team. Include the area, title, and details so the issue can be reviewed clearly.')
+      }
+      detailsPlaceholder={
+        isAccountDeletion
+          ? t('Add any extra account deletion details here')
+          : t('Describe your problem in detail here')
+      }
+      categoryLocked={isAccountDeletion}
+      name={contactName}
+      email={contactEmail}
+      title={contactTitle}
+      message={contactMessage}
+      consentAccepted={contactConsent}
+      selectedCategory={selectedContactCategory}
+      categorySheetOpen={categorySheetOpen}
+      insetsTop={insets.top}
+      insetsBottom={insets.bottom}
+      isDark={isDark}
+      onChangeName={setContactName}
+      onChangeEmail={setContactEmail}
+      onChangeTitle={setContactTitle}
+      onChangeMessage={setContactMessage}
+      onToggleConsent={() => setContactConsent((value) => !value)}
+      onOpenCategorySheet={() => setCategorySheetOpen(true)}
+      onCloseCategorySheet={() => setCategorySheetOpen(false)}
+      onSelectCategory={(category) => {
+        setSelectedContactCategory(category);
+        setCategorySheetOpen(false);
+      }}
+      onOpenPrivacyPolicy={handleOpenPrivacyPolicy}
+      onClose={handleClose}
+      onSend={handleSendDeveloperMessage}
+      sendAccessibilityLabel={
+        isAccountDeletion ? 'Send account deletion request' : 'Send developer support request'
+      }
+      styles={styles}
+    />
   );
 }
 

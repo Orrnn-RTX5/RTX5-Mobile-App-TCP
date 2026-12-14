@@ -470,19 +470,36 @@ function syncLiveAccountStoresFromSummaryResponse(
     ...(!staleSet.has('profit') ? { floating: summary.profit } : {}),
   };
 
-  // Apply the snapshot to `useLiveAccountState` (respects publication token ordering unless force-synced post-close)
-  useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics, { forceAuthoritative });
+  const runBatched = (fn: () => void): void => {
+    try {
+      // Lazy require keeps pure Node unit tests free of a React Native runtime dependency.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rn = require('react-native') as { unstable_batchedUpdates?: (cb: () => void) => void };
+      if (typeof rn?.unstable_batchedUpdates === 'function') {
+        rn.unstable_batchedUpdates(fn);
+        return;
+      }
+    } catch {
+      // Non-RN test environment fallback.
+    }
+    fn();
+  };
 
-  // Also synchronize the general `useTradingState` store for components reading from tradingState
-  useTradingState.getState().setAccount({
-    ...(hasExplicitBalance || summary.balance !== 0 ? { balance: summary.balance } : {}),
-    ...(hasExplicitCredit || summary.credit !== 0 ? { credit: summary.credit } : {}),
-    currency: summary.currency,
-    ...(!staleSet.has('equity') ? { equity: summary.equity } : {}),
-    ...(!staleSet.has('margin') ? { margin: summary.margin } : {}),
-    ...(!staleSet.has('freeMargin') ? { freeMargin: summary.freeMargin } : {}),
-    ...(!staleSet.has('marginLevel') ? { marginLevel: summary.marginLevel } : {}),
-    ...(!staleSet.has('profit') ? { floating: summary.profit } : {}),
+  runBatched(() => {
+    // Apply the snapshot to `useLiveAccountState` (respects publication token ordering unless force-synced post-close)
+    useLiveAccountState.getState().applyMetricsSnapshot(liveMetrics, { forceAuthoritative });
+
+    // Also synchronize the general `useTradingState` store for components reading from tradingState
+    useTradingState.getState().setAccount({
+      ...(hasExplicitBalance || summary.balance !== 0 ? { balance: summary.balance } : {}),
+      ...(hasExplicitCredit || summary.credit !== 0 ? { credit: summary.credit } : {}),
+      currency: summary.currency,
+      ...(!staleSet.has('equity') ? { equity: summary.equity } : {}),
+      ...(!staleSet.has('margin') ? { margin: summary.margin } : {}),
+      ...(!staleSet.has('freeMargin') ? { freeMargin: summary.freeMargin } : {}),
+      ...(!staleSet.has('marginLevel') ? { marginLevel: summary.marginLevel } : {}),
+      ...(!staleSet.has('profit') ? { floating: summary.profit } : {}),
+    });
   });
 }
 

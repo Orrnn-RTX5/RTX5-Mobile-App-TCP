@@ -101,6 +101,7 @@ const createHarness = () => {
 
     // Stop Loss / Take Profit is always allowed.
     assertActiveMarketProtectionAllowed: noop,
+    playTradeSound: noop,
 
     // Real helpers for errors, order IDs, request keys and symbol candidates.
     assertTradeSide, createTradingApiError, getTradingErrorCode, TradingApiError,

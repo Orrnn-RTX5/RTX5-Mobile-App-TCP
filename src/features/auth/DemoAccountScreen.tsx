@@ -29,7 +29,7 @@
 // =============================================================================
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Linking, Platform, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Svg, { Path } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -48,6 +48,11 @@ import { FONT_SIZE, FONT_WEIGHT } from '../../ui/theme/typography';
 
 const DEMO_AUTOFILL_FIELDS = ['email', 'password', 'confirmation', 'investorPassword'] as const;
 type DemoAutofillField = (typeof DEMO_AUTOFILL_FIELDS)[number];
+
+// Canonical RTX5 legal document URLs opened externally when the active broker
+// config does not supply custom HTTPS legal links.
+export const DEFAULT_DEMO_TERMS_URL = 'https://rtx5.orrnn.com/terms-conditions';
+export const DEFAULT_DEMO_PRIVACY_POLICY_URL = 'https://rtx5.orrnn.com/privacy-policy';
 
 // Identifiers for each text input on the form, used to track scroll positions
 // so the active field stays visible when the on-screen keyboard opens.
@@ -195,8 +200,14 @@ export function DemoAccountScreen(props: Props) {
   };
 
   // Only accept secure HTTPS links for external legal and recovery documents.
-  const legalUrl = (value: unknown) => typeof value === 'string' && /^https:\/\//.test(value) ? value : '';
-  const termsUrl = legalUrl(props.termsUrl); const privacyUrl = legalUrl(props.privacyUrl);
+  // Fall back to the canonical RTX5 legal URLs when the broker config omits them.
+  const legalUrl = (value: unknown) => {
+    if (typeof value !== 'string') return '';
+    const trimmed = value.trim();
+    return /^https:\/\//.test(trimmed) ? trimmed : '';
+  };
+  const termsUrl = legalUrl(props.termsUrl) || DEFAULT_DEMO_TERMS_URL;
+  const privacyUrl = legalUrl(props.privacyUrl) || DEFAULT_DEMO_PRIVACY_POLICY_URL;
   const recoveryUrl = legalUrl(props.recoveryUrl);
   const disabled = props.busy || props.disabled || !termsAccepted;
 
@@ -326,7 +337,19 @@ export function DemoAccountScreen(props: Props) {
   };
 
   // Renders an inline tappable legal link (Terms, Privacy Policy, or Account Recovery).
-  const legalLink = (label: string, url: string) => <Text accessibilityRole={url ? 'link' : undefined} style={styles.linkText} onPress={url ? () => { void Linking.openURL(url); } : undefined}>{t(label)}</Text>;
+  const legalLink = (label: string, url: string) => (
+    <Text
+      accessibilityRole={url ? 'link' : undefined}
+      style={styles.linkText}
+      onPress={url ? () => {
+        void Promise.resolve(Linking.openURL(url)).catch(() => {
+          Alert?.alert?.(t(label), url);
+        });
+      } : undefined}
+    >
+      {t(label)}
+    </Text>
+  );
 
   // Renders a read-only box showing broker-assigned demo rules (Currency, Leverage, Initial balance).
   const policyField = (label: string, icon: React.ComponentProps<typeof Ionicons>['name'], value = '--', paired = false) => <View style={paired ? styles.halfColumn : styles.inputRow}>

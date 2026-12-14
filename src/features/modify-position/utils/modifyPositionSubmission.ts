@@ -79,8 +79,12 @@ export interface ModifyPositionSubmissionDeps {
     ticketId: number,
     patch: { sl?: number; tp?: number; comment?: string },
   ) => void;
-  onCommitPartialCloseLocal: (ticketId: number, remainingVolume: number) => void;
-  onTombstoneFullCloseLocal: (ticketId: number) => void;
+  onCommitPartialCloseLocal: (
+    ticketId: number,
+    remainingVolume: number,
+    closeResponse?: unknown,
+  ) => void;
+  onTombstoneFullCloseLocal: (ticketId: number, closeResponse?: unknown) => void;
   onRemovePositionLocal: (ticketId: number) => void;
   onRefreshPositions: () => void | Promise<void>;
   onRefreshPendingOrders: () => void | Promise<void>;
@@ -507,6 +511,7 @@ export async function executeClosePositionSubmit(
   const partialVolume = isPartial ? round8(parsedVolume) : undefined;
   const remainingVol = isPartial ? round8(position.volume - parsedVolume) : 0;
 
+  let closeResponse: unknown;
   try {
     const result =
       onClosePositionOverride !== undefined
@@ -515,6 +520,7 @@ export async function executeClosePositionSubmit(
     if (result === false) {
       throw new Error('Failed to close position');
     }
+    closeResponse = result;
   } catch (err) {
     if (!deps.isSessionCurrent()) {
       return staleSessionOutcome();
@@ -531,9 +537,9 @@ export async function executeClosePositionSubmit(
   }
 
   if (isPartial) {
-    deps.onCommitPartialCloseLocal(position.id, remainingVol);
+    deps.onCommitPartialCloseLocal(position.id, remainingVol, closeResponse);
   } else {
-    deps.onTombstoneFullCloseLocal(position.id);
+    deps.onTombstoneFullCloseLocal(position.id, closeResponse);
   }
 
   void deps.onRefreshPositions();

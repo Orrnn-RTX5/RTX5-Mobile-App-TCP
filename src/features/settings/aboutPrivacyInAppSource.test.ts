@@ -47,8 +47,9 @@ test('About > Privacy Policy opens the in-app policy in the tap, never the brows
   assert.doesNotMatch(source, /getConfiguredPrivacyPolicyUrl/);
 });
 
-test('the Account Deletion form shows the in-app policy over the form and keeps its text', () => {
+test('the Account Deletion form opens the external RTX5 Privacy Policy URL directly', () => {
   const source = readSource('src/features/settings/AboutScreen.tsx');
+  const legalLinks = readSource('src/config/legalLinks.ts');
   const form = source.slice(
     source.indexOf('export function DeveloperContactRequestScreen('),
     source.indexOf('function AppNameMark('),
@@ -56,21 +57,9 @@ test('the Account Deletion form shows the in-app policy over the form and keeps 
 
   const handler = sliceCallback(form, 'const handleOpenPrivacyPolicy = useCallback(');
 
-  assert.match(handler, /setPrivacyPolicyOpen\(true\)/);
-  assert.match(handler, /router\.push\(\{ pathname: '\/settings\/legal', params: \{ document: 'privacy' \} \}\)/);
-  assert.doesNotMatch(handler, /Linking|openURL|openExternalUrl|showAboutDetailDestination/);
-
-  // The form stays mounted; the policy is drawn over it only while it is open.
-  assert.match(
-    form,
-    /<ContactDeveloperScreen[\s\S]*\{privacyPolicyOpen \? \([\s\S]*<LegalDocumentScreen[\s\S]*onHostedBack=\{handleClosePrivacyPolicy\}/,
-  );
-
-  // While the policy is open, the Back button closes only the policy.
-  assert.match(
-    form,
-    /BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{\s*setPrivacyPolicyOpen\(false\);\s*return true;/,
-  );
+  assert.match(legalLinks, /RTX5_PRIVACY_POLICY_URL = 'https:\/\/rtx5\.orrnn\.com\/privacy-policy'/);
+  assert.match(handler, /Linking\.openURL\(RTX5_PRIVACY_POLICY_URL\)/);
+  assert.doesNotMatch(handler, /\/settings\/legal|setPrivacyPolicyOpen|showAboutDetailDestination/);
 });
 
 test('the in-app privacy page links to the configured web copy only', () => {

@@ -19,7 +19,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 import { Alert, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getConfiguredPrivacyPolicyUrl, resolveLegalUrl } from '../../config/legalLinks';
+import { getConfiguredPrivacyPolicyUrl, resolveLegalUrl, RTX5_PRIVACY_POLICY_URL } from '../../config/legalLinks';
 import { useIsDarkTheme } from '../../state/themeMode';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { Screen } from '../../ui/components/Screen';
@@ -57,10 +57,10 @@ export function LegalDocumentScreen({
   // Memoize theme styles, selected legal document sections, and external privacy URL.
   const styles = useMemo(() => makeStyles(isDark), [isDark]);
   const legalDocument = useMemo(() => getLegalDocument(document), [document]);
-  const privacyPolicyUrl = useMemo(
-    () => resolveLegalUrl(getConfiguredPrivacyPolicyUrl(), 'https://rtx5.orrnn.com/privacy-policy'),
-    [],
-  );
+  const privacyPolicyUrl = useMemo(() => {
+    const resolved = resolveLegalUrl(getConfiguredPrivacyPolicyUrl(), RTX5_PRIVACY_POLICY_URL);
+    return /webterminal\.orrnn\.com\/privacy\/?$/i.test(resolved) ? RTX5_PRIVACY_POLICY_URL : resolved;
+  }, []);
 
   const iconColor = isDark ? '#60A5FA' : '#1D4ED8';
   const backIconColor = isDark ? '#F8FAFC' : '#050505';
@@ -90,12 +90,16 @@ export function LegalDocumentScreen({
   }, [privacyPolicyUrl]);
 
   // The web copy of the Privacy Policy, shown as a link at the end of the
-  // in-app policy. Only the link set for this build is used (empty = no link),
-  // so the app never opens a made-up address.
-  const configuredPrivacyPolicyUrl = useMemo(
-    () => resolveLegalUrl(undefined, getConfiguredPrivacyPolicyUrl()),
-    [],
-  );
+  // in-app policy. Falls back to the canonical RTX5 Privacy Policy page when
+  // omitted or when a build setting still points to the retired web-terminal path.
+  const configuredPrivacyPolicyUrl = useMemo(() => {
+    const configured = resolveLegalUrl(undefined, getConfiguredPrivacyPolicyUrl());
+    if (!configured || /webterminal\.orrnn\.com\/privacy\/?$/i.test(configured)) {
+      return RTX5_PRIVACY_POLICY_URL;
+    }
+
+    return configured;
+  }, []);
 
   // Opens that web copy in the browser. This happens only when the user taps
   // the link; the in-app policy itself never leaves the app.

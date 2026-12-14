@@ -1030,7 +1030,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
       { title: 'Accounts', sub: 'Manage trading accounts', icon: 'person-circle-outline', tone: 'primary', routePath: '/settings/accounts' },
       { title: 'New Account', sub: '', icon: 'person-add-outline', tone: 'primary', routePath: '/register-entry' },
       { title: 'Economic Calender', sub: '', icon: 'calendar-outline', tone: 'primary', routePath: '/settings/economic-calendar' },
-      { title: 'Interface', sub: currentLanguageNative, icon: 'globe-outline', tone: 'primary', keywords: ['Language Preference', 'Language'], routePath: '/settings/interface' },
+      { title: 'Language', sub: currentLanguageNative, icon: 'globe-outline', tone: 'primary', keywords: ['Language Preference', 'Interface'], routePath: '/settings/interface' },
       { title: 'Charts', sub: '', icon: 'stats-chart-outline', tone: 'primary', iconKind: 'charts', keywords: ['Chart', 'Live Chart', 'Candlestick'], action: 'charts' },
       { title: 'News', sub: 'Market news', icon: 'newspaper-outline', tone: 'primary', keywords: ['Market News', 'Headlines', 'Feed'], routePath: '/news' },
       { title: 'Enable News', sub: enableNews ? 'On' : 'Off', icon: 'notifications-outline', tone: 'primary', keywords: ['Market News', 'News Feed', 'Disable News'], action: 'toggle-enable-news' },
@@ -1384,7 +1384,7 @@ const SettingsScreenInner = memo(function SettingsScreenInner({ isScreenFocused 
                 iconBg={iconPalettes.primary.bg}
                 iconBorderColor={iconPalettes.primary.border}
                 chevronColor={rowChevronColor}
-                title={t('Interface')}
+                title={t('Language')}
                 sub={currentLanguageNative}
                 onPress={handleOpenInterface}
                 onPressIn={handlePrepareInterface}

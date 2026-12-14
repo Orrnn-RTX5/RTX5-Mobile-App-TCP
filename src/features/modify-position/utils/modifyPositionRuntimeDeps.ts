@@ -4,11 +4,12 @@
 // This file intentionally touches app stores and network clients; the pure
 // orchestrators in modifyPositionSubmission.ts never import any of that.
 
+import { unstable_batchedUpdates } from 'react-native';
 import type { QueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../../api/apiClient';
 import { createTradingApiError } from '../../../api/tradingErrors';
 import { getCachedInstrumentMeta } from '../../../api/instrumentMeta';
-import { positionsApi } from '../../../api/positions';
+import { positionsApi, type ClosePositionResponse } from '../../../api/positions';
 import { placeMarketOrder as placeMarketOrderApi } from '../../../api/orders/placeMarketOrder';
 import {
   listPendingOrders,
@@ -18,11 +19,31 @@ import {
 import { getCurrentLiveQuoteSnapshot } from '../../../features/quotes/useLiveQuotes';
 import { normalizeSymbol } from '../../../domain/symbols';
 import type { PositionItem } from '../../../domain/tradingModels';
-import { captureActiveBrokerSession } from '../../../state/activeBrokerSession';
-import { useLiveAccountState } from '../../../state/liveAccountState';
+import {
+  captureActiveBrokerSession,
+  captureActiveBrokerSessionProvenance,
+} from '../../../state/activeBrokerSession';
+import { markOptimisticCloseConfirmed } from '../../../state/liveAccountState';
+import { isRenderablePositionSymbol } from '../../../state/positionsMapper';
 import { usePositionsState } from '../../../state/positionsState';
 import { useTradingState } from '../../../state/tradingState';
 import { invalidateSessionQueryRoots } from '../../../query/authenticatedQueryScope';
+import {
+  applyAuthoritativeCloseResponseMetrics,
+  applyImmediateCloseBalanceDelta,
+  computeRemainingOpenEquityFloating,
+  computeRemainingOpenFloating,
+  extractConfirmedCloseMetrics,
+  resolveCurrentAccountLeverage,
+  splitGrossTradeProfit,
+  syncAuthoritativeAccountSummaryAfterClose,
+} from '../../trade/closePositionFlow';
+import {
+  resolveLivePositionEquityPnl,
+  resolveLivePositionMargin,
+  resolveLivePositionPnl,
+  resolveLivePositionPrice,
+} from '../../trade/livePositionMetrics';
 import type { ModifyPositionTarget, PendingExpiryMode } from '../types';
 import { readTradeValidationQuote } from './protectionMath';
 import { playTradeExecutionSound, triggerWarningHaptic } from './hapticsAndSound';
@@ -272,8 +293,9 @@ export function createProductionModifyPositionDeps(options: {
       });
     },
 
-    // Shrinks the stored position and frees the matching share of its margin.
-    onCommitPartialCloseLocal: (ticketId, remainingVolume) => {
+    // Shrinks the stored position and immediately settles realized P/L + freed margin
+    // for the closed slice across liveAccountState, tradingState, and accountSummary.
+    onCommitPartialCloseLocal: (ticketId, remainingVolume, closeResponse) => {
       const positionsState = usePositionsState.getState();
       const item =
         positionsState.positions.find(
@@ -283,31 +305,200 @@ export function createProductionModifyPositionDeps(options: {
         return;
       }
 
-      const margin =
-        typeof item.margin === 'number' && Number.isFinite(item.margin)
-          ? item.margin
-          : null;
-      const marginRatio =
-        margin !== null && item.volume > 0 ? remainingVolume / item.volume : null;
-      const nextMargin =
-        margin !== null && marginRatio !== null ? margin * marginRatio : null;
+      const provenance = captureActiveBrokerSessionProvenance();
+      const accountLogin = provenance?.identity.accountLogin;
+      const cacheNamespace = provenance?.cacheNamespace;
+      const liveQuote = getCurrentLiveQuoteSnapshot(item.symbol);
+      const closedFraction =
+        item.volume > 0
+          ? Math.max(0, Math.min(1, (item.volume - remainingVolume) / item.volume))
+          : 0;
+      const leverage = resolveCurrentAccountLeverage(cacheNamespace, accountLogin);
+      const totalMargin = resolveLivePositionMargin(item, liveQuote, leverage);
       const freedMargin =
-        margin !== null && nextMargin !== null
-          ? Math.max(0, margin - nextMargin)
-          : null;
+        Number.isFinite(totalMargin) && totalMargin > 0
+          ? Math.max(0, totalMargin * closedFraction)
+          : 0;
 
-      positionsState.commitPartialPositionClose(ticketId, remainingVolume);
+      const resp =
+        closeResponse && typeof closeResponse === 'object'
+          ? (closeResponse as ClosePositionResponse)
+          : undefined;
+      const respProfit =
+        typeof resp?.profit === 'number' && Number.isFinite(resp.profit)
+          ? resp.profit
+          : undefined;
+      const respSwap =
+        typeof resp?.swap === 'number' && Number.isFinite(resp.swap)
+          ? resp.swap
+          : Number.isFinite(item.swap)
+            ? item.swap * closedFraction
+            : 0;
+      const exitCommission =
+        typeof resp?.commission === 'number' && Number.isFinite(resp.commission)
+          ? resp.commission
+          : 0;
+      const respFee =
+        typeof resp?.fee === 'number' && Number.isFinite(resp.fee)
+          ? resp.fee
+          : 0;
+      const fallbackSliceDelta = resolveLivePositionEquityPnl(item, liveQuote) * closedFraction;
+      const realizedBalanceDelta =
+        respProfit !== undefined
+          ? respProfit + respSwap + exitCommission + respFee
+          : Number.isFinite(fallbackSliceDelta)
+            ? fallbackSliceDelta
+            : 0;
 
-      if (freedMargin !== null && Number.isFinite(freedMargin)) {
-        useLiveAccountState
+      const runBatched = (fn: () => void) => {
+        if (typeof unstable_batchedUpdates === 'function') {
+          unstable_batchedUpdates(fn);
+        } else {
+          fn();
+        }
+      };
+
+      let appliedDirectResponseMetrics = false;
+      runBatched(() => {
+        positionsState.commitPartialPositionClose(ticketId, remainingVolume);
+        const remainingPositions = usePositionsState
           .getState()
-          .applyOptimisticCloseBalanceDelta(0, { freedMargin });
+          .positions.filter((position) => isRenderablePositionSymbol(position.symbol));
+        appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(resp, {
+          cacheNamespace,
+          accountLogin,
+          ticketIds: [ticketId],
+        });
+        if (!appliedDirectResponseMetrics) {
+          applyImmediateCloseBalanceDelta(realizedBalanceDelta, {
+            remainingOpenPositions: remainingPositions.length,
+            freedMargin,
+            remainingFloating: computeRemainingOpenFloating(remainingPositions),
+            remainingEquityFloating: computeRemainingOpenEquityFloating(remainingPositions),
+            ticketIds: [ticketId],
+            cacheNamespace,
+            accountLogin,
+          });
+          markOptimisticCloseConfirmed([ticketId], {
+            expectedFlat: remainingPositions.length === 0,
+          });
+        }
+      });
+
+      if (provenance && !appliedDirectResponseMetrics) {
+        syncAuthoritativeAccountSummaryAfterClose(provenance, accountLogin, {
+          bypassInFlight: true,
+          ticketIds: [ticketId],
+        });
       }
     },
 
-    // Confirmed full close: tombstone for 60s and remove from the store.
-    onTombstoneFullCloseLocal: (ticketId) => {
-      usePositionsState.getState().finishOptimisticClose(ticketId);
+    // Confirmed full close: settle realized balance/equity/margin delta immediately,
+    // tombstone for 60s, remove from the store, and sync authoritative account metrics.
+    onTombstoneFullCloseLocal: (ticketId, closeResponse) => {
+      const positionsState = usePositionsState.getState();
+      const item =
+        positionsState.positions.find(
+          (position) => String(position.id) === String(ticketId),
+        ) ?? positionsState.positionSnapshots[String(ticketId)];
+      const provenance = captureActiveBrokerSessionProvenance();
+      const accountLogin = provenance?.identity.accountLogin;
+      const cacheNamespace = provenance?.cacheNamespace;
+
+      const runBatched = (fn: () => void) => {
+        if (typeof unstable_batchedUpdates === 'function') {
+          unstable_batchedUpdates(fn);
+        } else {
+          fn();
+        }
+      };
+
+      const resp =
+        closeResponse && typeof closeResponse === 'object'
+          ? (closeResponse as ClosePositionResponse)
+          : undefined;
+
+      if (!item) {
+        let appliedDirect = false;
+        runBatched(() => {
+          positionsState.finishOptimisticClose(ticketId);
+          appliedDirect = applyAuthoritativeCloseResponseMetrics(resp, {
+            cacheNamespace,
+            accountLogin,
+            ticketIds: [ticketId],
+          });
+        });
+        if (provenance && !appliedDirect) {
+          syncAuthoritativeAccountSummaryAfterClose(provenance, accountLogin, {
+            bypassInFlight: true,
+            ticketIds: [ticketId],
+          });
+        }
+        return;
+      }
+
+      const liveQuote = getCurrentLiveQuoteSnapshot(item.symbol);
+      const fallbackClosePrice = resolveLivePositionPrice(item, liveQuote);
+      const confirmed = extractConfirmedCloseMetrics(
+        item,
+        resp,
+        Number.isFinite(fallbackClosePrice) && fallbackClosePrice > 0
+          ? fallbackClosePrice
+          : undefined,
+      );
+      const fallbackNetPnl = resolveLivePositionPnl(item, liveQuote);
+      const fallbackBalanceDelta = resolveLivePositionEquityPnl(item, liveQuote);
+      const { grossProfit: fallbackGrossProfit } = splitGrossTradeProfit(item, fallbackNetPnl);
+      const balanceDelta =
+        confirmed.settledNetPnl ??
+        (Number.isFinite(fallbackBalanceDelta) ? fallbackBalanceDelta : 0);
+      const leverage = resolveCurrentAccountLeverage(cacheNamespace, accountLogin);
+      const freedMargin = resolveLivePositionMargin(item, liveQuote, leverage);
+
+      let appliedDirectResponseMetrics = false;
+      runBatched(() => {
+        positionsState.recordClosedPosition(item, {
+          closePrice: confirmed.closePrice,
+          profit: confirmed.grossProfit ?? fallbackGrossProfit,
+          swap: confirmed.swap,
+          commission: confirmed.commission,
+          fee: confirmed.fee,
+          dealTicket: confirmed.dealTicket,
+          orderTicket: confirmed.orderTicket,
+          closeTimeSeconds: confirmed.closeTimeSeconds,
+          accountLogin,
+        });
+        positionsState.finishOptimisticClose(ticketId);
+        const remainingPositions = usePositionsState
+          .getState()
+          .positions.filter((position) => isRenderablePositionSymbol(position.symbol));
+        appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(resp, {
+          cacheNamespace,
+          accountLogin,
+          ticketIds: [ticketId],
+        });
+        if (!appliedDirectResponseMetrics) {
+          applyImmediateCloseBalanceDelta(balanceDelta, {
+            remainingOpenPositions: remainingPositions.length,
+            freedMargin,
+            remainingFloating: computeRemainingOpenFloating(remainingPositions),
+            remainingEquityFloating: computeRemainingOpenEquityFloating(remainingPositions),
+            ticketIds: [ticketId],
+            cacheNamespace,
+            accountLogin,
+          });
+          markOptimisticCloseConfirmed([ticketId], {
+            expectedFlat: remainingPositions.length === 0,
+          });
+        }
+      });
+
+      if (provenance && !appliedDirectResponseMetrics) {
+        syncAuthoritativeAccountSummaryAfterClose(provenance, accountLogin, {
+          bypassInFlight: true,
+          ticketIds: [ticketId],
+        });
+      }
     },
 
     // Broker says the position is gone (404): remove without tombstoning.

@@ -33,6 +33,7 @@ import {
   clearAllOptimisticCloseShields,
   clearOptimisticCloseShield,
   hasActiveOptimisticCloseShield,
+  markOptimisticCloseConfirmed,
   useLiveAccountState,
 } from './liveAccountState.ts';
 import { noteMarketOrderBurstActivity } from '../api/orders/marketOrderInFlight.ts';
@@ -380,4 +381,194 @@ test('optimistic-close shield protects metrics from pre-close WS and non-authori
   assert.equal(hasActiveOptimisticCloseShield(), true);
   clearOptimisticCloseShield(['9002']);
   assert.equal(hasActiveOptimisticCloseShield(), false);
+});
+
+// Test 11: Broker-confirmed close accepts an immediately following post-close tokenized WS
+// `metrics_update` (and flushes through active burst) while rejecting stale pre-close margin frames.
+test('confirmed close accepts post-close tokenized WS metrics immediately and flushes authoritative snapshots', () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    equity: 10040,
+    margin: 250,
+    margin_free: 9790,
+    margin_level: 4016,
+    floating: 40,
+    publication_token: '00000000000000000400',
+  });
+
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(40, {
+    remainingOpenPositions: 0,
+    freedMargin: 250,
+    remainingFloating: 0,
+    ticketIds: ['9101'],
+  });
+  markOptimisticCloseConfirmed(['9101'], { expectedFlat: true });
+  assert.equal(hasActiveOptimisticCloseShield(), true);
+
+  // Even after confirmation, a pre-close tick-reprice frame with margin > 0 is rejected when flat.
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    equity: 10041,
+    margin: 250,
+    margin_free: 9791,
+    margin_level: 4016.4,
+    floating: 41,
+    publication_token: '00000000000000000401',
+  });
+  assert.equal(hasActiveOptimisticCloseShield(), true);
+  assert.equal(useLiveAccountState.getState().balance, 10040);
+  assert.equal(useLiveAccountState.getState().margin, 0);
+
+  // The true post-close tokenized WS frame (margin=0, floating=0) clears the shield and flushes immediately.
+  const observed: number[] = [];
+  const unsubscribe = useLiveAccountState.subscribe((state) => {
+    observed.push(state.balance);
+  });
+  try {
+    noteMarketOrderBurstActivity(150);
+    useLiveAccountState.getState().applyMetricsSnapshot({
+      login: 200082,
+      balance: 10040.12,
+      equity: 10040.12,
+      margin: 0,
+      margin_free: 10040.12,
+      margin_level: 0,
+      floating: 0,
+      publication_token: '00000000000000000402',
+    });
+
+    assert.equal(hasActiveOptimisticCloseShield(), false);
+    assert.equal(useLiveAccountState.getState().balance, 10040.12);
+    assert.deepEqual(observed, [10040.12]);
+
+    // Authoritative forced snapshot also flushes immediately during an active burst.
+    useLiveAccountState.getState().applyMetricsSnapshot(
+      {
+        login: 200082,
+        balance: 10040.15,
+        equity: 10040.15,
+        margin: 0,
+        margin_free: 10040.15,
+        margin_level: 0,
+        floating: 0,
+      },
+      { forceAuthoritative: true },
+    );
+    assert.deepEqual(observed, [10040.12, 10040.15]);
+  } finally {
+    unsubscribe();
+    clearAllOptimisticCloseShields();
+  }
+});
+
+// Test 12: Non-flat close uses `remainingEquityFloating` (excluding entry commissions) for Equity and Free Margin.
+test('applyOptimisticCloseBalanceDelta uses remainingEquityFloating for equity and free margin', () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200082,
+    balance: 10000,
+    credit: 0,
+    equity: 10070,
+    margin: 400,
+    margin_free: 9670,
+    margin_level: 2517.5,
+    floating: 60, // includes -10 entry commissions across open positions
+  });
+
+  // Closing one trade with +50 equity P/L leaves 1 trade with display floating +15 (profit+swap +20, entry comm -5).
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(50, {
+    remainingOpenPositions: 1,
+    freedMargin: 200,
+    remainingFloating: 15,
+    remainingEquityFloating: 20,
+    ticketIds: ['9201'],
+  });
+
+  const state = useLiveAccountState.getState();
+  assert.equal(state.balance, 10050);
+  assert.equal(state.floating, 15);
+  assert.equal(state.equity, 10070);
+  assert.equal(state.margin, 200);
+  assert.equal(state.margin_free, 9870);
+  clearAllOptimisticCloseShields();
+});
+
+// Test 13: Currency precision (e.g. 0-decimal JPY or 3-decimal KWD) is derived from backend account
+// metadata/ISO-4217 currency instead of hardcoding 2 decimal places or a 0.005 epsilon.
+test('applyOptimisticCloseBalanceDelta and flat shield use dynamic account currency precision', () => {
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200099,
+    balance: 1_000_000,
+    equity: 1_000_250,
+    margin: 50_000,
+    margin_free: 950_250,
+    margin_level: 2000.5,
+    floating: 250,
+    currency: 'JPY',
+    currency_digits: 0,
+    publication_token: '00000000000000000500',
+  });
+
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(250.4, {
+    remainingOpenPositions: 0,
+    freedMargin: 50_000,
+    remainingFloating: 0,
+    ticketIds: ['9301'],
+  });
+  let state = useLiveAccountState.getState();
+  assert.equal(state.balance, 1_000_250);
+  assert.equal(state.equity, 1_000_250);
+  assert.equal(state.margin_free, 1_000_250);
+
+  // Confirmed flat JPY close rejects a pre-close frame with floating=1 (above 0.5 JPY half-unit)
+  // and accepts a flat post-close frame with floating=0.
+  markOptimisticCloseConfirmed(['9301'], { expectedFlat: true });
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200099,
+    balance: 1_000_000,
+    equity: 1_000_001,
+    margin: 0,
+    margin_free: 1_000_001,
+    floating: 1,
+    publication_token: '00000000000000000501',
+  });
+  assert.equal(hasActiveOptimisticCloseShield(), true);
+
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200099,
+    balance: 1_000_251,
+    equity: 1_000_251,
+    margin: 0,
+    margin_free: 1_000_251,
+    margin_level: 0,
+    floating: 0,
+    publication_token: '00000000000000000502',
+  });
+  assert.equal(hasActiveOptimisticCloseShield(), false);
+  assert.equal(useLiveAccountState.getState().balance, 1_000_251);
+
+  // 3-decimal ISO-4217 currency (KWD) retains 3 decimal places without truncating to 2.
+  useLiveAccountState.getState().resetMetrics();
+  useLiveAccountState.getState().applyMetricsSnapshot({
+    login: 200100,
+    balance: 1000,
+    equity: 1000.125,
+    margin: 50,
+    margin_free: 950.125,
+    floating: 0.125,
+    currency: 'KWD',
+  });
+  useLiveAccountState.getState().applyOptimisticCloseBalanceDelta(0.125, {
+    remainingOpenPositions: 0,
+    freedMargin: 50,
+    remainingFloating: 0,
+  });
+  state = useLiveAccountState.getState();
+  assert.equal(state.balance, 1000.125);
+  assert.equal(state.equity, 1000.125);
+  clearAllOptimisticCloseShields();
 });

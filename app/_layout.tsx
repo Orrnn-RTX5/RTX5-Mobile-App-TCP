@@ -141,6 +141,9 @@ import { ShakeToReportBugHost } from '../src/features/settings/shakeToReport/Sha
 // Import the opt-in draggable floating live running RAM overlay (returns null with zero overhead when disabled).
 import { LiveRamOverlay } from '../src/ui/components/LiveRamOverlay';
 
+// Import the lazy zero-visual native audio host for Buy/Sell/Close trade execution sounds.
+import { TradeSoundHost } from '../src/ui/components/TradeSoundHost';
+
 // Import the retained host that instantly opens the "+" Add Symbol search screen on the Quotes tab.
 import { QuotesAddSymbolHost } from '../src/features/quotes/QuotesScreen';
 
@@ -980,6 +983,9 @@ const DeferredRootRetainedHosts = memo(function DeferredRootRetainedHosts() {
 
       {/* Opt-in draggable floating live running RAM monitor (zero overhead when disabled). */}
       <LiveRamOverlay />
+
+      {/* Deferred zero-visual native WebView audio host for Android & iOS Buy/Sell/Close trade sounds. */}
+      <TradeSoundHost />
     </>
   );
 });

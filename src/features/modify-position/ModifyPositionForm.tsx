@@ -5,7 +5,7 @@
 
 import { memo, useState, type ComponentType } from 'react';
 import { ActivityIndicator, Platform, Text, TextInput, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FastPressable } from '../../ui/components/FastPressable';
 import { FONT_FAMILY, FONT_SIZE, FONT_WEIGHT, TABULAR_NUMS } from '../../ui/theme/typography';
 import type { ModifyPositionPalette } from './theme';

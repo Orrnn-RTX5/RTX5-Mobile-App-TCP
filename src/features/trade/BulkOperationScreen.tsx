@@ -59,7 +59,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppForeground } from '../../hooks/useAppForeground';
-import { clearOptimisticCloseShield } from '../../state/liveAccountState';
+import {
+  clearOptimisticCloseShield,
+  hasActiveOptimisticCloseShield,
+  markOptimisticCloseConfirmed,
+} from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { isRenderablePositionSymbol } from '../../state/positionsMapper';
@@ -78,15 +82,20 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency';
 import { bulkModeLabel, filterPositionsForBulk } from './tradeFlow';
 import {
+  resolveLivePositionEquityPnl,
   resolveLivePositionMargin,
   resolveLivePositionPnl,
   resolveLivePositionPrice,
 } from './livePositionMetrics';
 import { resolveBulkCloseFeedback, runBulkClose } from './bulkClose';
 import {
+  CLOSE_BULK_FALLBACK_SYNC_DELAY_MS,
+  applyAuthoritativeCloseResponseMetrics,
   applyImmediateCloseBalanceDelta,
+  computeRemainingOpenEquityFloating,
   computeRemainingOpenFloating,
   extractConfirmedCloseMetrics,
+  resolveActiveCloseReconciliationThreshold,
   resolveCurrentAccountLeverage,
   splitGrossTradeProfit,
   syncAuthoritativeAccountSummaryAfterClose,
@@ -342,7 +351,8 @@ export function BulkOperationScreen() {
       const symbolQuote = quotes[position.symbol];
       const liveClosePrice = resolveLivePositionPrice(position, symbolQuote);
       const liveClosePnl = resolveLivePositionPnl(position, symbolQuote);
-      const safePnl = Number.isFinite(liveClosePnl) ? liveClosePnl : 0;
+      const liveBalanceDelta = resolveLivePositionEquityPnl(position, symbolQuote);
+      const safePnl = Number.isFinite(liveBalanceDelta) ? liveBalanceDelta : 0;
       const { grossProfit, swap, commission } = splitGrossTradeProfit(position, liveClosePnl);
       const positionMargin = resolveLivePositionMargin(position, symbolQuote, leverage);
       const closePrice = Number.isFinite(liveClosePrice) && liveClosePrice > 0 ? liveClosePrice : undefined;
@@ -380,10 +390,12 @@ export function BulkOperationScreen() {
         .getState()
         .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
       const remainingFloating = computeRemainingOpenFloating(remainingPositions, quotes);
+      const remainingEquityFloating = computeRemainingOpenEquityFloating(remainingPositions, quotes);
       applyImmediateCloseBalanceDelta(totalEstimatedBatchPnl, {
         remainingOpenPositions: remainingPositions.length,
         freedMargin: totalFreedMargin,
         remainingFloating,
+        remainingEquityFloating,
         ticketIds: snapshots.map((snapshot) => snapshot.id),
         cacheNamespace: actionProvenance.cacheNamespace,
         accountLogin: resolvedLogin,
@@ -423,6 +435,8 @@ export function BulkOperationScreen() {
     const latest = usePositionsState.getState();
     const fulfilledIds: (string | number)[] = [];
     const failedSnapshots: typeof snapshots = [];
+    let lastFulfilledResponse: unknown = undefined;
+    let appliedDirectResponseMetrics = false;
     let pennyDelta = 0;
     let rollbackPnlDelta = 0;
     let rollbackMarginDelta = 0;
@@ -433,6 +447,7 @@ export function BulkOperationScreen() {
         const ticketKey = String(snapshot.id);
         if (result.status === 'fulfilled') {
           fulfilledIds.push(snapshot.id);
+          lastFulfilledResponse = result.value;
           const confirmed = extractConfirmedCloseMetrics(
             snapshot,
             result.value,
@@ -471,43 +486,69 @@ export function BulkOperationScreen() {
         }
       }
 
-      const totalReconciliationDelta = pennyDelta + rollbackPnlDelta;
-      if (Math.abs(totalReconciliationDelta) >= 0.005 || Math.abs(rollbackMarginDelta) >= 0.005) {
-        const remainingNow = usePositionsState
-          .getState()
-          .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
-        applyImmediateCloseBalanceDelta(totalReconciliationDelta, {
-          remainingOpenPositions: remainingNow.length,
-          freedMargin: rollbackMarginDelta !== 0 ? rollbackMarginDelta : undefined,
-          remainingFloating: computeRemainingOpenFloating(remainingNow),
+      const remainingNow = usePositionsState
+        .getState()
+        .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
+      if (failedSnapshots.length === 0 && lastFulfilledResponse !== undefined) {
+        appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(lastFulfilledResponse, {
           cacheNamespace: actionProvenance.cacheNamespace,
           accountLogin: resolvedLogin,
+          ticketIds: fulfilledIds,
         });
+      }
+      if (!appliedDirectResponseMetrics) {
+        const reconciliationThreshold = resolveActiveCloseReconciliationThreshold(
+          actionProvenance.cacheNamespace,
+          resolvedLogin,
+        );
+        const totalReconciliationDelta = pennyDelta + rollbackPnlDelta;
+        if (
+          Math.abs(totalReconciliationDelta) >= reconciliationThreshold ||
+          Math.abs(rollbackMarginDelta) >= reconciliationThreshold
+        ) {
+          applyImmediateCloseBalanceDelta(totalReconciliationDelta, {
+            remainingOpenPositions: remainingNow.length,
+            freedMargin: rollbackMarginDelta !== 0 ? rollbackMarginDelta : undefined,
+            remainingFloating: computeRemainingOpenFloating(remainingNow),
+            remainingEquityFloating: computeRemainingOpenEquityFloating(remainingNow),
+            cacheNamespace: actionProvenance.cacheNamespace,
+            accountLogin: resolvedLogin,
+          });
+        }
+        if (fulfilledIds.length > 0) {
+          markOptimisticCloseConfirmed(fulfilledIds, {
+            expectedFlat: remainingNow.length === 0,
+          });
+        }
       }
     });
 
     // Immediately sync authoritative account summary after barrier release, bypassing any pre-close poll.
-    syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
-      bypassInFlight: true,
-      ticketIds: fulfilledIds,
-    });
-
-    // Step 4: Coalesce into a single background refresh after settlement (avoids double 7-query storms).
-    setTimeout(() => {
-      if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) return;
+    if (!appliedDirectResponseMetrics) {
       syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
         bypassInFlight: true,
         ticketIds: fulfilledIds,
       });
+    }
+
+    // Step 4: Coalesce into a single background refresh after settlement (avoids double 7-query storms).
+    setTimeout(() => {
+      if (!isActiveBrokerSessionCurrent(actionProvenance.identity)) return;
+      if (!appliedDirectResponseMetrics && hasActiveOptimisticCloseShield()) {
+        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
+          bypassInFlight: true,
+          ticketIds: fulfilledIds,
+        });
+      }
       void invalidateSessionQueryRoots(
         appQueryClient,
         actionProvenance.cacheNamespace,
-        ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
+        ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'transactions'],
       );
       if (resolvedLogin) {
         void usePositionsState.getState().refreshPositions(resolvedLogin);
       }
-    }, 450);
+    }, CLOSE_BULK_FALLBACK_SYNC_DELAY_MS);
 
     const feedback = resolveBulkCloseFeedback(summary);
     if (feedback) {

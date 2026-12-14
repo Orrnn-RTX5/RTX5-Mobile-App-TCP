@@ -246,7 +246,14 @@ import {
   recordMarketDataEvent,
   setLiveQuoteSocketConnected,
 } from '../../../market/marketDataTelemetry';
-import { isQuoteStatusExecutable } from '../../../market/quotePolicy';
+import {
+  MARKET_QUOTE_STALE_AFTER_MS,
+  isQuoteStatusExecutable,
+} from '../../../market/quotePolicy';
+import {
+  FEED_LOCAL_TICK_STALE_AFTER_LOW_BANDWIDTH_MS,
+  FEED_LOCAL_TICK_STALE_AFTER_MS,
+} from '../../../market/feedHealthState';
 
 // Works out the next reconnect try and its random waiting time.
 import { resolveNextReconnectAttempt } from '../reconnectBackoff';
@@ -309,8 +316,52 @@ const QUOTE_WS_RECONNECT_COOLDOWN_MS = 10_000;
 // Dead sockets are detected through onclose/onerror. No app-level ping is
 // sent: /ws/feed answers {"type":"ping"} with an unsupported_request error and
 // the server's own protocol pings are answered by React Native.
+const readPositiveEnvInt = (name: string, fallback: number): number => {
+  try {
+    const raw = typeof process !== 'undefined' ? process.env?.[name] : undefined;
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = Number(raw.trim());
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.floor(parsed);
+      }
+    }
+  } catch {
+    // Ignore env access failures in restricted runtimes.
+  }
+  return fallback;
+};
+
 const QUOTE_WS_WATCHDOG_INTERVAL_MS = 3_000;
-const IOS_QUOTE_WS_SILENT_RECONNECT_MS = 15_000;
+const IOS_QUOTE_WS_SILENT_RECONNECT_MS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_IOS_SILENT_RECONNECT_MS',
+  MARKET_QUOTE_STALE_AFTER_MS,
+);
+const ANDROID_QUOTE_WS_SILENT_RECONNECT_MS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_ANDROID_SILENT_RECONNECT_MS',
+  MARKET_QUOTE_STALE_AFTER_MS,
+);
+const QUOTE_WS_LOW_BANDWIDTH_SILENT_MULTIPLIER =
+  FEED_LOCAL_TICK_STALE_AFTER_LOW_BANDWIDTH_MS / FEED_LOCAL_TICK_STALE_AFTER_MS;
+const QUOTE_WS_PENDING_SUBSCRIBE_RESEND_MS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_SUBSCRIBE_RESEND_MS',
+  QUOTE_WS_SILENT_STALE_MS,
+);
+const QUOTE_WS_CURSOR_HEAL_MIN_REJECTS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_MIN_REJECTS',
+  3,
+);
+const QUOTE_WS_CURSOR_HEAL_FORCE_REJECTS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_FORCE_REJECTS',
+  5,
+);
+const QUOTE_WS_CURSOR_HEAL_WINDOW_MS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_CURSOR_HEAL_WINDOW_MS',
+  QUOTE_WS_WATCHDOG_INTERVAL_MS,
+);
+const QUOTE_WS_MAX_CONSECUTIVE_PARSE_ERRORS = readPositiveEnvInt(
+  'EXPO_PUBLIC_QUOTE_WS_MAX_PARSE_ERRORS',
+  3,
+);
 
 // How long a reconnect waits by default while the user is busy with a screen
 // animation (2.5 seconds). A new socket costs work on the main thread.
@@ -543,6 +594,16 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
   // Symbols with a subscribe request sent but no confirmation yet.
   private pendingSubscribeSymbols: Set<string> = new Set();
+
+  // Timestamp (ms) when each unacknowledged symbol's last subscribe frame was sent.
+  private pendingSubscribeSentAt: Map<string, number> = new Map();
+
+  // Consecutive ordering rejections per symbol so a single bad/future timestamp
+  // cursor self-heals instead of permanently freezing that symbol.
+  private orderingRejectionsBySymbol: Map<string, { count: number; firstRejectedAt: number }> = new Map();
+
+  // Consecutive JSON parse errors on the current socket (reconnects after threshold).
+  private consecutiveParseErrors = 0;
 
   // Symbols with an unsubscribe request sent but no confirmation yet.
   private pendingUnsubscribeSymbols: Set<string> = new Set();
@@ -1310,7 +1371,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // Check the tick: does it name our session, and is it newer than the last
     // accepted tick of the same symbol?
-    const result = evaluateQuoteStreamTick(
+    let result = evaluateQuoteStreamTick(
       raw,
       update,
       identity,
@@ -1318,8 +1379,57 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       receivedAt,
     );
 
+    // Self-heal a poisoned per-symbol ordering cursor (e.g. one future/clock-skewed
+    // tick or device-clock-seeded cursor) after sustained consecutive ordering rejections.
+    if (
+      !result.accepted &&
+      (result.reason === 'backward_time' || result.reason === 'lower_sequence')
+    ) {
+      const prior = this.orderingRejectionsBySymbol.get(symbol);
+      const nextCount = (prior?.count ?? 0) + 1;
+      const firstRejectedAt = prior?.firstRejectedAt ?? receivedAt;
+      if (
+        nextCount >= QUOTE_WS_CURSOR_HEAL_FORCE_REJECTS ||
+        (nextCount >= QUOTE_WS_CURSOR_HEAL_MIN_REJECTS &&
+          receivedAt - firstRejectedAt >= QUOTE_WS_CURSOR_HEAL_WINDOW_MS)
+      ) {
+        const healed = evaluateQuoteStreamTick(raw, update, identity, undefined, receivedAt);
+        if (healed.accepted) {
+          this.orderingRejectionsBySymbol.delete(symbol);
+          this.logCandleFeed('tick_cursor_self_healed', {
+            symbol,
+            reason: result.reason,
+            rejectedCount: nextCount,
+          }, 20);
+          result = healed;
+        } else {
+          this.orderingRejectionsBySymbol.set(symbol, { count: nextCount, firstRejectedAt });
+        }
+      } else {
+        this.orderingRejectionsBySymbol.set(symbol, { count: nextCount, firstRejectedAt });
+      }
+    }
+
     // The check failed: record why, and drop the tick.
     if (!result.accepted) {
+      // Exact duplicate ticks on quiet/illiquid symbols still prove feed liveness when
+      // healthy: refresh session liveness without advancing the ordering cursor.
+      if (result.reason === 'duplicate') {
+        this.orderingRejectionsBySymbol.delete(symbol);
+        if (update.stale !== true && update.degraded !== true) {
+          this.lastFreshAcceptableTickAt = receivedAt;
+          this.markSymbolsConfirmed([symbol]);
+          reportFeedLocalTick(identity, {
+            receivedAt,
+            bid: update.bid,
+            ask: update.ask,
+            transport: 'websocket',
+            stale: update.stale,
+            degraded: update.degraded,
+          });
+        }
+      }
+
       // Telemetry event with the reason and the session details.
       recordMarketDataEvent('payload_dropped', {
         transport: 'quotes_ws',
@@ -1338,6 +1448,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // Tell the tick processor not to use this tick.
       return false;
     }
+
+    // Valid tick accepted: clear any ordering-rejection streak and update cursor.
+    this.orderingRejectionsBySymbol.delete(symbol);
 
     // Remember this tick as the newest one of the symbol.
     this.lastAcceptedTickBySymbol.set(symbol, result.cursor);
@@ -1733,10 +1846,17 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
           // The clock time now.
           const now = Date.now();
 
+          // The message is text in JSON form. Parse BEFORE crediting liveness so
+          // malformed/corrupt frames can never keep the silence watchdog suppressed.
+          const payload = JSON.parse(event.data as string);
+
+          // Valid JSON frame parsed: clear consecutive parse-error streak and credit liveness.
+          this.consecutiveParseErrors = 0;
+
           // How long it was since the message before this one.
           const feedGapMs = now - this.lastMessageAt;
 
-          // Restart the silence clock: a message just arrived.
+          // Restart the silence clock: a valid message just arrived.
           this.lastMessageAt = now;
 
           // The silence is over, so a new silence may be reported again later.
@@ -1744,9 +1864,6 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
           // Record the pause for developers when it was long.
           this.recordFeedGapIfNeeded(feedGapMs);
-
-          // The message is text in JSON form. Turn it into an object.
-          const payload = JSON.parse(event.data as string);
 
           // First note server replies (subscribe answers and feed errors).
           this.handleSubscriptionAckPayload(payload);
@@ -1758,10 +1875,22 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
             scheduleFlush(this);
           }
         } catch (e) {
+          this.consecutiveParseErrors += 1;
+          recordMarketDataEvent('payload_dropped', {
+            transport: 'quotes_ws',
+            payloadType: 'frame',
+            reason: 'parse_error',
+            brokerId: identity.brokerId,
+            sessionEpoch: identity.sessionEpoch,
+          });
           // The text was not valid JSON (or reading it failed). Write a
-          // developer note and carry on with the next message.
+          // developer note and rebuild the socket if corrupt frames repeat.
           if (shouldLogQuotesWsLifecycle()) {
             console.log('[Quotes WS] Parse error', redactDiagnosticValue(e));
+          }
+          if (this.consecutiveParseErrors >= QUOTE_WS_MAX_CONSECUTIVE_PARSE_ERRORS) {
+            this.consecutiveParseErrors = 0;
+            this.triggerInvisibleReconnect();
           }
         }
       };
@@ -2016,6 +2145,9 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // The clock time now.
       const now = Date.now();
 
+      // Re-send any desired symbols whose subscribe frame went unacknowledged/quiet.
+      this.resendStalePendingSubscriptions(now);
+
       // How long the socket has been silent.
       const silentFor = now - this.lastMessageAt;
 
@@ -2038,19 +2170,21 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       }
 
       // Very long silence: check if the market is open before doing more.
-      // On iOS, check and recover half-open sockets at 15s (or 30s on slow/2G/3G
-      // networks to prevent dual REST probe + reconnect thrashing) instead of
-      // waiting 60s when /market/status confirms the market is open.
-      const iosSilentReconnectMs = isLowBandwidthNetwork()
-        ? Math.max(IOS_QUOTE_WS_SILENT_RECONNECT_MS, 30_000)
-        : IOS_QUOTE_WS_SILENT_RECONNECT_MS;
-      const silentReconnectWindowMs =
-        Platform.OS === 'ios' ? iosSilentReconnectMs : QUOTE_WS_SILENT_RECONNECT_MS;
+      // Verify market-open and recover half-open sockets using the policy-derived
+      // platform stale window (scaled on low-bandwidth networks to prevent dual REST
+      // probe + reconnect thrashing) instead of waiting a full 60s while the market is open.
+      const basePlatformSilentReconnectMs =
+        Platform.OS === 'ios'
+          ? IOS_QUOTE_WS_SILENT_RECONNECT_MS
+          : ANDROID_QUOTE_WS_SILENT_RECONNECT_MS;
+      const platformSilentReconnectMs = isLowBandwidthNetwork()
+        ? Math.round(basePlatformSilentReconnectMs * QUOTE_WS_LOW_BANDWIDTH_SILENT_MULTIPLIER)
+        : basePlatformSilentReconnectMs;
       if (
         action === 'check_market_then_reconnect' ||
-        (Platform.OS === 'ios' && silentFor >= IOS_QUOTE_WS_SILENT_RECONNECT_MS && silentFor >= iosSilentReconnectMs)
+        silentFor >= platformSilentReconnectMs
       ) {
-        this.checkMarketThenReconnectAfterSilence(now, silentReconnectWindowMs);
+        this.checkMarketThenReconnectAfterSilence(now, platformSilentReconnectMs);
       }
     }, QUOTE_WS_WATCHDOG_INTERVAL_MS);
   }
@@ -2489,6 +2623,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
         // no subscribe is waiting for it,
         this.pendingSubscribeSymbols.delete(symbol);
+        this.pendingSubscribeSentAt.delete(symbol);
 
         // and its unsubscribe now waits for the server reply.
         this.pendingUnsubscribeSymbols.add(symbol);
@@ -2501,6 +2636,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
     // There is something to subscribe.
     if (subscribeSymbols.length > 0) {
+      const sentAt = Date.now();
       // Send the start message in the format of this socket: a symbol list for `/ws/feed`,
       // or one singular `channel` message per symbol for `/ws/v2`.
       if (this.usesFeedProtocol()) {
@@ -2521,11 +2657,54 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
 
         // and its subscribe now waits for the server reply.
         this.pendingSubscribeSymbols.add(symbol);
+        this.pendingSubscribeSentAt.set(symbol, sentAt);
       });
 
       // Debug note (at most 20 such notes).
       this.logCandleFeed('subscribe_diff_sent', { symbols: subscribeSymbols }, 20);
     }
+  }
+
+  // Re-sends subscribe frames for desired symbols that never received an ack or
+  // first tick within `QUOTE_WS_PENDING_SUBSCRIBE_RESEND_MS`, preventing a single
+  // dropped subscribe frame from leaving a symbol permanently frozen.
+  private resendStalePendingSubscriptions(now: number): void {
+    if (!this.isConnected || this.ws?.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    if (this.pendingSubscribeSymbols.size === 0) {
+      return;
+    }
+
+    const retrySymbols: string[] = [];
+    for (const symbol of this.pendingSubscribeSymbols) {
+      if (!this.activeSymbols.has(symbol) || this.confirmedSymbols.has(symbol)) {
+        this.pendingSubscribeSymbols.delete(symbol);
+        this.pendingSubscribeSentAt.delete(symbol);
+        continue;
+      }
+      const sentAt = this.pendingSubscribeSentAt.get(symbol) ?? 0;
+      if (now - sentAt >= QUOTE_WS_PENDING_SUBSCRIBE_RESEND_MS) {
+        retrySymbols.push(symbol);
+      }
+    }
+
+    if (retrySymbols.length === 0) {
+      return;
+    }
+
+    if (this.usesFeedProtocol()) {
+      this.send({ type: 'subscribe', symbols: retrySymbols });
+    } else {
+      retrySymbols.forEach((symbol) => {
+        this.send({ action: 'subscribe', channel: createTickChannel(symbol) });
+      });
+    }
+
+    retrySymbols.forEach((symbol) => {
+      this.pendingSubscribeSentAt.set(symbol, now);
+    });
+    this.logCandleFeed('subscribe_resend_unacked', { symbols: retrySymbols }, 20);
   }
 
   // The same idea for candle streams: stop the streams that are no longer
@@ -2632,6 +2811,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       if (ack.type === 'subscribed') {
         // Nothing is waiting for this symbol any more,
         this.pendingSubscribeSymbols.delete(symbol);
+        this.pendingSubscribeSentAt.delete(symbol);
         this.pendingUnsubscribeSymbols.delete(symbol);
 
         // it counts as sent,
@@ -2648,6 +2828,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // The server confirms an unsubscribe: forget the symbol everywhere.
       this.pendingUnsubscribeSymbols.delete(symbol);
       this.pendingSubscribeSymbols.delete(symbol);
+      this.pendingSubscribeSentAt.delete(symbol);
       this.confirmedSymbols.delete(symbol);
       this.sentSymbols.delete(symbol);
     });
@@ -2681,6 +2862,7 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
       // It counts as sent, nothing is waiting for it, and it is confirmed.
       this.sentSymbols.add(symbol);
       this.pendingSubscribeSymbols.delete(symbol);
+      this.pendingSubscribeSentAt.delete(symbol);
       this.pendingUnsubscribeSymbols.delete(symbol);
       this.confirmedSymbols.add(symbol);
     });
@@ -3046,9 +3228,16 @@ export class QuotesWebSocketService implements TickProcessorBridge, FlushPipelin
     // Symbols: sent, waiting for subscribe, waiting for unsubscribe, confirmed.
     this.sentSymbols.clear();
     this.pendingSubscribeSymbols.clear();
+    this.pendingSubscribeSentAt.clear();
     this.pendingUnsubscribeSymbols.clear();
     this.confirmedSymbols.clear();
     this.confirmedTickSymbolCache.clear();
+
+    // Clear ordering cursors and parse-error streak on every socket teardown/reconnect
+    // so a poisoned cursor from a prior socket can never permanently freeze ticks.
+    this.lastAcceptedTickBySymbol.clear();
+    this.orderingRejectionsBySymbol.clear();
+    this.consecutiveParseErrors = 0;
 
     // Candle streams that were requested.
     this.sentCandleSubscriptions.clear();

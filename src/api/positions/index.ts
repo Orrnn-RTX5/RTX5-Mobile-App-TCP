@@ -237,6 +237,9 @@ import { pollOrderCommand } from '../orders/orderCommands';
 // Reads the server's answer to a close request (closeSubmission.ts).
 import { executeClosePositionRequest } from './closeSubmission';
 
+// Cross-platform trade execution sound confirmation (Android, iOS, Web).
+import { playTradeSound } from '../../services/tradeSoundEngine';
+
 /**
  * Contract 6.1/6.2: close can be held like a market order; wait >= 30 s.
  *
@@ -504,6 +507,15 @@ const submitClosePositionRequest = async (
 
     // Success: write the "position ... closed" row into the Journal ...
     recordClosePositionJournalSuccess(descriptor.ticket, data);
+
+    // Play the crisp close-trade confirmation chime across Android, iOS, and Web.
+    try {
+      playTradeSound('close', {
+        dedupeKey: `close:${descriptor.ticket}:${data?.deal_ticket ?? data?.order_ticket ?? ''}`,
+      });
+    } catch {
+      // Sound feedback must never disrupt close settlement.
+    }
 
     // ... and give the result back to the caller.
     return data;

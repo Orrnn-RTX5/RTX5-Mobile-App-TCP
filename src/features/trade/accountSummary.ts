@@ -35,7 +35,7 @@
 import type { LiveAccountData, LiveAccountMetricFlags } from '../../state/liveAccountState';
 import type { AccountSummary } from '../../state/tradingState';
 import type { PositionItem, QuoteItem } from '../../domain/tradingModels';
-import { readBackendNumber } from '../../utils/accountCurrency';
+import { readBackendNumber, resolveAccountCurrencyDigits } from '../../utils/accountCurrency';
 import {
   resolveTradeAccountMetrics,
   type TradeAccountMetrics,
@@ -130,7 +130,7 @@ export function buildTradeAccountSummary(
   const liveMarginLevelStale = liveAccount.staleMetricFlags?.margin_level === true;
   const fallbackMarginLevel =
     tradingAccount?.staleMetrics?.includes('marginLevel') ||
-    (liveMarginLevelStale && !tradingAccount?.staleMetrics)
+      (liveMarginLevelStale && !tradingAccount?.staleMetrics)
       ? undefined
       : tradingAccount?.marginLevel;
 
@@ -148,7 +148,7 @@ export function buildTradeAccountSummary(
     margin: pickAccountMetric(liveAccount, 'margin', liveAccount.margin, tradingAccount?.margin),
     freeMargin: pickAccountMetric(liveAccount, 'margin_free', liveAccount.margin_free, tradingAccount?.freeMargin),
     marginLevel,
-    currency: tradingAccount?.currency || 'USD',
+    currency: liveAccount.currency || tradingAccount?.currency || '',
   };
 }
 
@@ -255,11 +255,13 @@ export function resolveRenderableTradeAccountSummary(
 
   // Balance is settled cash (entry commissions already debited at open).
   // Equity = Balance + Credit + equityFloating (`profit + swap`), matching backend `CalcEquity`.
+  const moneyDigits = resolveAccountCurrencyDigits({ currency: summary.currency }) ?? 2;
+  const moneyThreshold = 0.5 / Math.pow(10, moneyDigits);
   const effectiveEquityFloating = Number.isFinite(equityFloating) ? equityFloating : floating;
   const floatingChanged = Math.abs(floating - summary.floating) > Number.EPSILON;
   const marginChanged =
     Number.isFinite(margin) &&
-    (!Number.isFinite(summary.margin) || Math.abs(margin - summary.margin) >= 0.005);
+    (!Number.isFinite(summary.margin) || Math.abs(margin - summary.margin) >= moneyThreshold);
 
   const equity = summary.balance + summary.credit + effectiveEquityFloating;
   const freeMargin = equity - margin;
@@ -269,11 +271,11 @@ export function resolveRenderableTradeAccountSummary(
   const marginLevel = toFiniteNumber(summary.marginLevel) ?? 0;
   const equityChanged =
     Number.isFinite(equity) &&
-    (!Number.isFinite(summary.equity) || Math.abs(equity - summary.equity) >= 0.005);
+    (!Number.isFinite(summary.equity) || Math.abs(equity - summary.equity) >= moneyThreshold);
 
   const freeMarginChanged =
     Number.isFinite(freeMargin) &&
-    (!Number.isFinite(summary.freeMargin) || Math.abs(freeMargin - summary.freeMargin) >= 0.005);
+    (!Number.isFinite(summary.freeMargin) || Math.abs(freeMargin - summary.freeMargin) >= moneyThreshold);
 
   const marginLevelChanged =
     Number.isFinite(marginLevel) &&
@@ -372,15 +374,15 @@ export const applyLivePositionProfit = (
 
   const freeMargin =
     (metrics.freeMargin === null && !hasBackendPositionTotals) ||
-    equity === null ||
-    margin === null
+      equity === null ||
+      margin === null
       ? metrics.freeMargin
       : equity - margin;
 
   const marginLevel =
     (metrics.marginLevel === null && !hasBackendPositionTotals) ||
-    equity === null ||
-    margin === null
+      equity === null ||
+      margin === null
       ? metrics.marginLevel
       : margin <= 0
         ? metrics.marginLevel !== null && metrics.marginLevel > 0

@@ -19,7 +19,7 @@ test('settings search results reuse the same routes as settings rows', () => {
   assert.match(source, /\{ title: 'Accounts'[\s\S]*routePath: '\/settings\/accounts' \}/);
   assert.match(source, /\{ title: 'New Account'[\s\S]*routePath: '\/register-entry' \}/);
   assert.match(source, /\{ title: 'Economic Calender'[\s\S]*routePath: '\/settings\/economic-calendar' \}/);
-  assert.match(source, /\{ title: 'Interface'[\s\S]*routePath: '\/settings\/interface' \}/);
+  assert.match(source, /\{ title: 'Language'[\s\S]*routePath: '\/settings\/interface' \}/);
   assert.match(source, /\{ title: 'Charts'[\s\S]*action: 'charts' \}/);
   assert.match(source, /\{ title: 'Theme', sub: themeMode === 'light' \? 'Light Mode' : 'Dark Mode', icon: 'contrast-outline'/);
   assert.match(source, /\{ title: 'Journal'[\s\S]*routePath: '\/settings\/journal' \}/);
@@ -40,7 +40,7 @@ test('settings search results reuse the same routes as settings rows', () => {
   assert.match(source, /title=\{t\('Support'\)\}[\s\S]*sub=\{supportEmail\}[\s\S]*onPress=\{handleEmailSupport\}/);
   assert.match(source, /title=\{t\('Help'\)\}[\s\S]*sub=\{t\('FAQ'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/help'\)\}/);
   assert.match(source, /title=\{t\('Economic Calender'\)\}[\s\S]*onPress=\{\(\) => openReadySettingsRoute\('\/settings\/economic-calendar'\)\}/);
-  assert.match(source, /title=\{t\('Interface'\)\}[\s\S]*sub=\{currentLanguageNative\}[\s\S]*onPress=\{handleOpenInterface\}/);
+  assert.match(source, /title=\{t\('Language'\)\}[\s\S]*sub=\{currentLanguageNative\}[\s\S]*onPress=\{handleOpenInterface\}/);
   assert.match(source, /title=\{t\('Charts'\)\}[\s\S]*onPress=\{handleOpenCharts\}/);
   assert.match(
     source,

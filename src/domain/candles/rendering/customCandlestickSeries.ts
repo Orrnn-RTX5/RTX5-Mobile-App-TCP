@@ -51,6 +51,10 @@ import {
   scaleToBitmapCoordinate,
 } from './candleGeometry';
 import { resolveRTX5CustomCandleOpacity } from './customCandleOpacity';
+import {
+  mapCandlesToRTX5CustomCandlestickData as mapCandlesToCustomCandlestickDataImpl,
+  type MapRTX5CustomCandlesArgs,
+} from './customCandlestickData';
 
 /**
  * Visual modes that share the custom OHLC body renderer. Renko uses the same
@@ -100,19 +104,6 @@ type BuildRTX5CustomCandlestickSeriesOptionsArgs = {
   // candle renderer instead of maintaining a second drawing implementation.
   borderVisible?: boolean;
   wickVisible?: boolean;
-};
-
-type MapRTX5CustomCandlesArgs = {
-  candles: Array<{
-    time: number;
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-    volume?: number;
-  }>;
-  bullishColor: string;
-  bearishColor: string;
 };
 
 const DEFAULT_CUSTOM_CANDLE_OPTIONS: RTX5CustomCandlestickSeriesOptions = {
@@ -471,12 +462,7 @@ export const createRTX5CustomCandlestickPaneView = () =>
   new RTX5CustomCandlestickPaneView();
 
 // Tags each OHLC candle with its bullish or bearish color for the custom series.
-export const mapCandlesToRTX5CustomCandlestickData = ({
-  candles,
-  bullishColor,
-  bearishColor,
-}: MapRTX5CustomCandlesArgs): RTX5CustomCandlestickData[] =>
-  candles.map((candle) => ({
-    ...candle,
-    color: candle.close >= candle.open ? bullishColor : bearishColor,
-  }));
+export const mapCandlesToRTX5CustomCandlestickData = (
+  args: MapRTX5CustomCandlesArgs,
+): RTX5CustomCandlestickData[] =>
+  mapCandlesToCustomCandlestickDataImpl(args) as RTX5CustomCandlestickData[];

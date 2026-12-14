@@ -40,6 +40,8 @@ import * as positionsStateHelpers from '../../state/positionsState.helpers';
 import * as positionsMapper from '../../state/positionsMapper';
 import * as positionsMutationBarrier from '../../state/positionsMutationBarrier';
 import * as tradingErrors from '../../api/tradingErrors';
+import { extractLiveAccountMetrics } from '../../api/ws/accountSocket.helpers';
+import { resolveAccountCurrencyDigits } from '../../utils/accountCurrency';
 import * as livePositionMetrics from './livePositionMetrics';
 
 function loadPositionsStateInNode() {
@@ -108,13 +110,17 @@ function loadClosePositionFlowHelpersInNode() {
     '../../state/providers/AppProviders': { appQueryClient: { getQueryData: () => undefined, setQueryData: () => undefined } },
     '../../state/liveAccountState': {
       clearOptimisticCloseShield: () => undefined,
+      hasActiveOptimisticCloseShield: () => false,
+      markOptimisticCloseConfirmed: () => undefined,
       useLiveAccountState: { getState: () => ({ balance: 10000, margin: 0, floating: 0, equity: 10000, margin_free: 10000, margin_level: 0, leverage: 100, metricFlags: { balance: true, margin_level: false }, applyOptimisticCloseBalanceDelta: () => undefined }) },
     },
     '../../state/positionsState': { usePositionsState: { getState: () => ({ positions: [] }) } },
     '../../state/tradingState': { useTradingState: { getState: () => ({ account: null, setAccount: () => undefined }) } },
     '../../state/positionsMapper': positionsMapper,
     '../../api/account': { getAccountSummaryWithMetrics: async () => ({}) },
+    '../../api/ws/accountSocket.helpers': { extractLiveAccountMetrics },
     '../../query/account': { getAccountSummaryQueryKey: (ns: string, login: string) => ['accountSummary', ns, login] },
+    '../../utils/accountCurrency': { resolveAccountCurrencyDigits },
     '../../market/quoteIntegrity': {
       quoteActionBlockMessage: () => '',
       recordBlockedPriceAction: () => undefined,
@@ -130,6 +136,7 @@ function loadClosePositionFlowHelpersInNode() {
     '../../query/authenticatedQueryScope': { invalidateSessionQueryRoots: async () => undefined },
     '../../query/websocket': { getLatestLiveSymbolQuotes: () => ({}) },
     '../../hooks/useInvestorReadOnlySession': { blockInvestorTradeAction: () => false },
+    '../bar-replay/liveOrderGuard': { assertLiveOrdersAllowed: () => undefined, isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: '' },
     './tradeAuthPrompt': { requestOrrnnDemoTradeAuth: () => false },
     '../../state/positionsMutationBarrier': positionsMutationBarrier,
     './bulkClose': { resolveBulkCloseFeedback: () => null, runBulkClose },
@@ -251,6 +258,30 @@ test('splitGrossTradeProfit and extractConfirmedCloseMetrics never double-count 
   assert.equal(Number(confirmed.settledNetPnl?.toFixed(2)), 47.4);
   assert.equal(confirmed.dealTicket, 888999);
   assert.equal(confirmed.orderTicket, 777888);
+
+  // When the broker close response omits exit commission (or returns 0 on entry-only commission
+  // accounts), `settledNetPnl` must NOT fall back to `snapshot.commission` (entry commission was
+  // already debited from settled balance when the trade opened).
+  const entryOnlyConfirmed = extractConfirmedCloseMetrics(
+    snapshot,
+    {
+      price_close: 1.101,
+      profit: 50.0,
+      commission: 0,
+    },
+    1.101,
+  );
+  assert.equal(Number(entryOnlyConfirmed.settledNetPnl?.toFixed(2)), 48.0);
+
+  const omittedCommissionConfirmed = extractConfirmedCloseMetrics(
+    snapshot,
+    {
+      price_close: 1.101,
+      profit: 50.0,
+    },
+    1.101,
+  );
+  assert.equal(Number(omittedCommissionConfirmed.settledNetPnl?.toFixed(2)), 48.0);
 });
 
 test('positionsState preserves fresh closed-position details across removePosition, synthesizes 0ms closing deals, and flushes through active burst', () => {
@@ -409,4 +440,289 @@ test('fetchAccountWithMetricsSnapshot with bypassInFlight starts a fresh read in
     globalThis.fetch = originalFetch;
     __resetActiveBrokerSessionForTests();
   }
+});
+
+test('closePositionImmediately uses freshest store position and excludes already-debited entry commission so ACK produces zero balance jump', async () => {
+  const balanceDeltas: number[] = [];
+  const confirmedShieldCalls: Array<{ ids: unknown[]; opts: unknown }> = [];
+  let resolveClose!: (resp: Record<string, unknown>) => void;
+  const closePromise = new Promise<Record<string, unknown>>((resolve) => { resolveClose = resolve; });
+
+  const staleRowItem = {
+    id: '888001',
+    symbol: 'USDJPY',
+    side: 'buy' as const,
+    volume: 0.1,
+    openPrice: 150.0,
+    currentPrice: 150.0, // stale FlatList prop (uncalibrated)
+    pnl: 0,
+    swap: -2.0,
+    commission: -7.0,
+    openTime: '2026-08-01T10:00:00.000Z',
+  };
+  const liveStorePosition = {
+    ...staleRowItem,
+    currentPrice: 151.0, // broker-calibrated snapshot
+    pnl: 57.67, // gross +66.67 + swap -2.00 + entry commission -7.00
+    margin: 100,
+  };
+  let openPositions = [liveStorePosition];
+
+  const imports: Record<string, unknown> = {
+    'react-native': { Alert: { alert: () => undefined }, unstable_batchedUpdates: (fn: () => void) => fn() },
+    '../../api/positions': { positionsApi: { closePosition: () => closePromise } },
+    '../../api/brokerApi': { StaleBrokerSessionError: class StaleBrokerSessionError extends Error {} },
+    '../../api/tradingErrors': tradingErrors,
+    '../../state/providers/AppProviders': { appQueryClient: { getQueryData: () => undefined, setQueryData: () => undefined } },
+    '../../state/liveAccountState': {
+      clearOptimisticCloseShield: () => undefined,
+      hasActiveOptimisticCloseShield: () => false,
+      markOptimisticCloseConfirmed: (ids: unknown[], opts: unknown) => {
+        confirmedShieldCalls.push({ ids, opts });
+      },
+      useLiveAccountState: {
+        getState: () => ({
+          balance: 10000,
+          margin: 100,
+          floating: 57.67,
+          equity: 10064.67,
+          margin_free: 9964.67,
+          margin_level: 10064.67,
+          leverage: 100,
+          metricFlags: { balance: true, margin_level: true },
+          applyOptimisticCloseBalanceDelta: (delta: number) => {
+            balanceDeltas.push(Math.round(delta * 100) / 100);
+          },
+        }),
+      },
+    },
+    '../../state/positionsState': {
+      usePositionsState: {
+        getState: () => ({
+          positions: openPositions,
+          positionSnapshots: {},
+          recordClosedPosition: () => undefined,
+          beginOptimisticClose: (id: string) => {
+            openPositions = openPositions.filter((p) => String(p.id) !== String(id));
+          },
+          finishOptimisticClose: (id: string) => {
+            openPositions = openPositions.filter((p) => String(p.id) !== String(id));
+          },
+          refreshPositions: async () => undefined,
+        }),
+      },
+    },
+    '../../state/tradingState': { useTradingState: { getState: () => ({ account: null, setAccount: () => undefined }) } },
+    '../../state/positionsMapper': positionsMapper,
+    '../../api/account': { getAccountSummaryWithMetrics: async () => ({ balance: 10064.67, equity: 10064.67, margin: 0, freeMargin: 10064.67, profit: 0, marginLevel: 0, credit: 0, totalSwap: 0, leverage: 100, currency: 'USD', staleMetrics: [] }) },
+    '../../api/ws/accountSocket.helpers': { extractLiveAccountMetrics },
+    '../../query/account': { getAccountSummaryQueryKey: (ns: string, login: string) => ['accountSummary', ns, login] },
+    '../../utils/accountCurrency': { resolveAccountCurrencyDigits },
+    '../../market/quoteIntegrity': {
+      quoteActionBlockMessage: () => '',
+      recordBlockedPriceAction: () => undefined,
+      resolveSessionQuoteActionAvailability: () => ({ allowed: true }),
+    },
+    '../../state/activeBrokerSession': {
+      captureActiveBrokerSession: () => ({ credentials: { accessToken: 'tok' }, session: { accountLogin: '200082' } }),
+      captureActiveBrokerSessionProvenance: () => ({ cacheNamespace: 'ns', identity: { accountLogin: '200082' } }),
+      getActiveBrokerSessionProvenance: () => ({ cacheNamespace: 'ns', identity: { accountLogin: '200082' } }),
+      isActiveBrokerSessionCurrent: () => true,
+      isActiveBrokerSessionProvenanceCurrent: () => true,
+    },
+    '../../query/authenticatedQueryScope': { invalidateSessionQueryRoots: async () => undefined },
+    '../../query/websocket': {
+      getLatestLiveSymbolQuotes: () => ({
+        USDJPY: { bid: 151.0, ask: 151.02, lastReceivedAt: Date.now() },
+      }),
+    },
+    '../../hooks/useInvestorReadOnlySession': { blockInvestorTradeAction: () => false },
+    '../bar-replay/liveOrderGuard': { assertLiveOrdersAllowed: () => undefined, isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: '' },
+    './tradeAuthPrompt': { requestOrrnnDemoTradeAuth: () => false },
+    '../../state/positionsMutationBarrier': positionsMutationBarrier,
+    './bulkClose': { resolveBulkCloseFeedback: () => null, runBulkClose },
+    './livePositionMetrics': livePositionMetrics,
+    './tradeFlow': { bulkModeLabel: () => '', filterPositionsForBulk: () => [] },
+  };
+
+  const source = readFileSync(resolve(process.cwd(), 'src/features/trade/closePositionFlow.ts'), 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exportsObj: Record<string, any> = {};
+  runInNewContext(transpiled, {
+    exports: exportsObj,
+    module: { exports: exportsObj },
+    setTimeout: () => 0,
+    clearTimeout: () => undefined,
+    console,
+    require: (id: string) => {
+      if (Object.prototype.hasOwnProperty.call(imports, id)) return imports[id];
+      throw new Error(`Unexpected import: ${id}`);
+    },
+  });
+
+  // Trigger close with the STALE FlatList item; flow must resolve liveStorePosition and apply +64.67 (gross 66.67 + swap -2.00, NOT double-deducting -7.00 entry comm).
+  exportsObj.closePositionImmediately(staleRowItem, {
+    quote: { bid: 151.0, ask: 151.02, lastReceivedAt: Date.now() - 100 },
+    resolvedLogin: '200082',
+  });
+  assert.deepEqual(balanceDeltas, [64.67]);
+
+  // Broker ACK confirms gross profit 66.67 with exit commission 0 -> reconciliation delta is 0 (no second jump!).
+  resolveClose({ profit: 66.67, commission: 0, price_close: 151.0 });
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.deepEqual(balanceDeltas, [64.67], 'exact 0ms estimate must not produce a second balance jump on ACK');
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(confirmedShieldCalls)),
+    [{ ids: ['888001'], opts: { expectedFlat: true } }],
+  );
+});
+
+test('closePositionFlow never hardcodes leverage/USD/2-decimals and applies authoritative close-response metrics directly', () => {
+  const appliedSnapshots: Array<{ data: unknown; opts: unknown }> = [];
+  const clearedShields: unknown[][] = [];
+  let currentLiveState: Record<string, unknown> = {
+    balance: 1_000_000,
+    margin: 0,
+    floating: 0,
+    equity: 1_000_000,
+    margin_free: 1_000_000,
+    margin_level: 0,
+    leverage: undefined,
+    currency: 'JPY',
+    currency_digits: 0,
+    metricFlags: { balance: true, margin_level: false },
+    applyOptimisticCloseBalanceDelta: () => undefined,
+    applyMetricsSnapshot: (data: unknown, opts: unknown) => {
+      appliedSnapshots.push({ data, opts });
+    },
+  };
+  let tradingAccount: Record<string, unknown> | null = null;
+  let cachedSummary: Record<string, unknown> | undefined = undefined;
+
+  const imports: Record<string, unknown> = {
+    'react-native': { Alert: { alert: () => undefined }, unstable_batchedUpdates: (fn: () => void) => fn() },
+    '../../api/positions': { positionsApi: { closePosition: async () => ({}) } },
+    '../../api/brokerApi': { StaleBrokerSessionError: class StaleBrokerSessionError extends Error {} },
+    '../../api/tradingErrors': tradingErrors,
+    '../../state/providers/AppProviders': {
+      appQueryClient: {
+        getQueryData: () => cachedSummary,
+        setQueryData: (_key: unknown, next: Record<string, unknown>) => {
+          cachedSummary = next;
+        },
+      },
+    },
+    '../../state/liveAccountState': {
+      clearOptimisticCloseShield: (ids: unknown[]) => clearedShields.push(ids),
+      hasActiveOptimisticCloseShield: () => false,
+      markOptimisticCloseConfirmed: () => undefined,
+      useLiveAccountState: { getState: () => currentLiveState },
+    },
+    '../../state/positionsState': { usePositionsState: { getState: () => ({ positions: [] }) } },
+    '../../state/tradingState': {
+      useTradingState: {
+        getState: () => ({
+          account: tradingAccount,
+          setAccount: (next: Record<string, unknown>) => {
+            tradingAccount = next;
+          },
+        }),
+      },
+    },
+    '../../state/positionsMapper': positionsMapper,
+    '../../api/account': { getAccountSummaryWithMetrics: async () => ({}) },
+    '../../api/ws/accountSocket.helpers': { extractLiveAccountMetrics },
+    '../../query/account': { getAccountSummaryQueryKey: (ns: string, login: string) => ['accountSummary', ns, login] },
+    '../../utils/accountCurrency': { resolveAccountCurrencyDigits },
+    '../../market/quoteIntegrity': {
+      quoteActionBlockMessage: () => '',
+      recordBlockedPriceAction: () => undefined,
+      resolveSessionQuoteActionAvailability: () => ({ allowed: true }),
+    },
+    '../../state/activeBrokerSession': {
+      captureActiveBrokerSession: () => null,
+      captureActiveBrokerSessionProvenance: () => null,
+      getActiveBrokerSessionProvenance: () => ({ cacheNamespace: 'ns', identity: { accountLogin: '200082' } }),
+      isActiveBrokerSessionCurrent: () => true,
+      isActiveBrokerSessionProvenanceCurrent: () => true,
+    },
+    '../../query/authenticatedQueryScope': { invalidateSessionQueryRoots: async () => undefined },
+    '../../query/websocket': { getLatestLiveSymbolQuotes: () => ({}) },
+    '../../hooks/useInvestorReadOnlySession': { blockInvestorTradeAction: () => false },
+    '../bar-replay/liveOrderGuard': { assertLiveOrdersAllowed: () => undefined, isLiveTradingBlockedByReplay: () => false, REPLAY_TRADING_DISABLED_TOOLTIP: '' },
+    './tradeAuthPrompt': { requestOrrnnDemoTradeAuth: () => false },
+    '../../state/positionsMutationBarrier': positionsMutationBarrier,
+    './bulkClose': { resolveBulkCloseFeedback: () => null, runBulkClose },
+    './livePositionMetrics': livePositionMetrics,
+    './tradeFlow': { bulkModeLabel: () => '', filterPositionsForBulk: () => [] },
+  };
+
+  const source = readFileSync(resolve(process.cwd(), 'src/features/trade/closePositionFlow.ts'), 'utf8');
+  const transpiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const exportsObj: Record<string, any> = {};
+  runInNewContext(transpiled, {
+    exports: exportsObj,
+    module: { exports: exportsObj },
+    process,
+    setTimeout: () => 0,
+    clearTimeout: () => undefined,
+    console,
+    require: (id: string) => {
+      if (Object.prototype.hasOwnProperty.call(imports, id)) return imports[id];
+      throw new Error(`Unexpected import: ${id}`);
+    },
+  });
+
+  // 1. Missing backend leverage must resolve to `undefined` (never a hardcoded `100`).
+  assert.equal(exportsObj.resolveCurrentAccountLeverage('ns', '200082'), undefined);
+
+  // 2. Reconciliation threshold adapts to currency digits: JPY (0) -> 0.5, KWD (3) -> 0.0005.
+  assert.equal(exportsObj.resolveActiveCloseReconciliationThreshold('ns', '200082'), 0.5);
+  currentLiveState = { ...currentLiveState, currency: 'KWD', currency_digits: undefined };
+  assert.equal(exportsObj.resolveActiveCloseReconciliationThreshold('ns', '200082'), 0.0005);
+
+  // 3. Responses without account metrics return false; responses carrying authoritative metrics apply directly.
+  assert.equal(
+    exportsObj.applyAuthoritativeCloseResponseMetrics({ profit: 50, price_close: 1.1 }, { ticketIds: ['77'] }),
+    false,
+  );
+  assert.equal(appliedSnapshots.length, 0);
+
+  cachedSummary = {
+    balance: 10000,
+    credit: 0,
+    profit: 50,
+    equity: 10050,
+    margin: 200,
+    freeMargin: 9850,
+    marginLevel: 5025,
+    totalSwap: 0,
+    leverage: 200,
+    currency: 'EUR',
+    currencyDigits: 2,
+    staleMetrics: [],
+  };
+  const applied = exportsObj.applyAuthoritativeCloseResponseMetrics(
+    {
+      balance: 10050.25,
+      equity: 10050.25,
+      used_margin: 0,
+      free_margin: 10050.25,
+      margin_level: 0,
+      floating_pnl: 0,
+      currency: 'EUR',
+    },
+    { cacheNamespace: 'ns', accountLogin: '200082', ticketIds: ['77'] },
+  );
+  assert.equal(applied, true);
+  assert.equal(appliedSnapshots.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(appliedSnapshots[0].opts)), { forceAuthoritative: true });
+  assert.equal((tradingAccount as Record<string, unknown> | null)?.balance, 10050.25);
+  assert.equal((cachedSummary as Record<string, unknown> | undefined)?.balance, 10050.25);
+  assert.deepEqual(JSON.parse(JSON.stringify(clearedShields)), [['77']]);
 });

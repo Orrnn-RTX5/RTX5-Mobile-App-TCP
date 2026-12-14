@@ -201,6 +201,9 @@ import { confirmedPositionFill } from './confirmedPositionFill';
 // marketOrderInFlight.ts).
 import { marketOrderRequests, marketOrderRequestKey } from './marketOrderInFlight';
 
+// Cross-platform trade execution sound confirmation (Android, iOS, Web).
+import { playTradeSound } from '../../services/tradeSoundEngine';
+
 // Groups the positions reads of many fast orders into one (see
 // marketOrderReconciliationCoordinator.ts).
 import {
@@ -1346,6 +1349,14 @@ const executeMarketOrder = async (payload: PlaceOrderPayload): Promise<PlaceOrde
   try {
     const result = await placeMarketOrderAttempt(payload, trace);
     record({ status: 'filled' });
+    try {
+      const executedSide = result?.side === 'sell' || payload.side === 'sell' ? 'sell' : 'buy';
+      playTradeSound(executedSide, {
+        dedupeKey: trace.clientOrderId ?? result?.order_ticket ?? result?.position_ticket,
+      });
+    } catch {
+      // Trade sound playback must never alter order outcomes.
+    }
     return result;
   } catch (error) {
     // ...or, on an error, record the kind of failure ("reached the server" = a request ID was used)

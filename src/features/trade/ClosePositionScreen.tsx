@@ -48,7 +48,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/shallow';
 import { useUserPreferences } from '../../state/userPreferences';
 import { useIsDarkTheme } from '../../state/themeMode';
-import { clearOptimisticCloseShield } from '../../state/liveAccountState';
+import {
+  clearOptimisticCloseShield,
+  hasActiveOptimisticCloseShield,
+  markOptimisticCloseConfirmed,
+} from '../../state/liveAccountState';
 import { usePositionsState } from '../../state/positionsState';
 import { beginProtectedPositionsMutation } from '../../state/positionsMutationBarrier';
 import { resolveTradingLoginString } from '../../state/tradingLogin';
@@ -66,9 +70,13 @@ import { fmt } from '../../utils/format';
 import { formatBackendPrice } from '../../utils/backendPrice';
 import { resolveQuoteDisplayDigits } from '../../utils/quoteSpread';
 import {
+  CLOSE_FALLBACK_SYNC_DELAY_MS,
+  applyAuthoritativeCloseResponseMetrics,
   applyImmediateCloseBalanceDelta,
+  computeRemainingOpenEquityFloating,
   computeRemainingOpenFloating,
   extractConfirmedCloseMetrics,
+  resolveActiveCloseReconciliationThreshold,
   resolveCurrentAccountLeverage,
   splitGrossTradeProfit,
   syncAuthoritativeAccountSummaryAfterClose,
@@ -78,7 +86,12 @@ import { safeRouterBack } from '../../utils/navigation';
 import { useTranslation } from '../../i18n/useTranslation';
 import { CRITICAL_TRADE_ACTION_MAX_LATENCY_MS } from '../../utils/actionLatency';
 import { findPositionById, symbolDisplayName } from './tradeFlow';
-import { resolveLivePositionMargin, resolveLivePositionPnl, resolveLivePositionPrice } from './livePositionMetrics';
+import {
+  resolveLivePositionEquityPnl,
+  resolveLivePositionMargin,
+  resolveLivePositionPnl,
+  resolveLivePositionPrice,
+} from './livePositionMetrics';
 import {
   classifyTradingError,
   createFrontendTradingError,
@@ -420,7 +433,8 @@ export function ClosePositionScreen({
     setCloseError(null);
     const closeSnapshot = { ...position };
     const fallbackClosePrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : undefined;
-    const optimisticDelta = Number.isFinite(livePnl) ? livePnl : 0;
+    const estimatedBalanceDelta = resolveLivePositionEquityPnl(closeSnapshot, executableQuote);
+    const optimisticDelta = Number.isFinite(estimatedBalanceDelta) ? estimatedBalanceDelta : 0;
     const { grossProfit: estimatedGrossProfit, swap: safeSwap, commission: safeCommission } =
       splitGrossTradeProfit(closeSnapshot, livePnl);
     const leverage = resolveCurrentAccountLeverage(actionProvenance.cacheNamespace, resolvedLogin);
@@ -449,10 +463,12 @@ export function ClosePositionScreen({
         .getState()
         .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
       const remainingFloating = computeRemainingOpenFloating(remainingPositions);
+      const remainingEquityFloating = computeRemainingOpenEquityFloating(remainingPositions);
       applyImmediateCloseBalanceDelta(optimisticDelta, {
         remainingOpenPositions: remainingPositions.length,
         freedMargin,
         remainingFloating,
+        remainingEquityFloating,
         ticketIds: [ticketId],
         cacheNamespace: actionProvenance.cacheNamespace,
         accountLogin: resolvedLogin,
@@ -483,59 +499,81 @@ export function ClosePositionScreen({
 
         const confirmed = extractConfirmedCloseMetrics(closeSnapshot, response, fallbackClosePrice);
         const state = usePositionsState.getState();
-        state.recordClosedPosition(closeSnapshot, {
-          closePrice: confirmed.closePrice,
-          profit: confirmed.grossProfit ?? estimatedGrossProfit,
-          swap: confirmed.swap,
-          commission: confirmed.commission,
-          fee: confirmed.fee,
-          dealTicket: confirmed.dealTicket,
-          orderTicket: confirmed.orderTicket,
-          closeTimeSeconds: confirmed.closeTimeSeconds,
-          accountLogin: resolvedLogin,
-        });
+        let appliedDirectResponseMetrics = false;
+        runBatched(() => {
+          state.recordClosedPosition(closeSnapshot, {
+            closePrice: confirmed.closePrice,
+            profit: confirmed.grossProfit ?? estimatedGrossProfit,
+            swap: confirmed.swap,
+            commission: confirmed.commission,
+            fee: confirmed.fee,
+            dealTicket: confirmed.dealTicket,
+            orderTicket: confirmed.orderTicket,
+            closeTimeSeconds: confirmed.closeTimeSeconds,
+            accountLogin: resolvedLogin,
+          });
 
-        state.finishOptimisticClose(ticketId);
-        if (confirmed.settledNetPnl !== undefined) {
-          const diff = confirmed.settledNetPnl - optimisticDelta;
-          if (Math.abs(diff) >= 0.005) {
-            const remainingNow = usePositionsState
-              .getState()
-              .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
-            applyImmediateCloseBalanceDelta(diff, {
-              remainingOpenPositions: remainingNow.length,
-              remainingFloating: computeRemainingOpenFloating(remainingNow),
-              cacheNamespace: actionProvenance.cacheNamespace,
-              accountLogin: resolvedLogin,
+          state.finishOptimisticClose(ticketId);
+          const remainingNow = usePositionsState
+            .getState()
+            .positions.filter((item) => isRenderablePositionSymbol(item.symbol));
+          appliedDirectResponseMetrics = applyAuthoritativeCloseResponseMetrics(response, {
+            cacheNamespace: actionProvenance.cacheNamespace,
+            accountLogin: resolvedLogin,
+            ticketIds: [ticketId],
+          });
+          if (!appliedDirectResponseMetrics) {
+            const reconciliationThreshold = resolveActiveCloseReconciliationThreshold(
+              actionProvenance.cacheNamespace,
+              resolvedLogin,
+            );
+            if (confirmed.settledNetPnl !== undefined) {
+              const diff = confirmed.settledNetPnl - optimisticDelta;
+              if (Math.abs(diff) >= reconciliationThreshold) {
+                applyImmediateCloseBalanceDelta(diff, {
+                  remainingOpenPositions: remainingNow.length,
+                  remainingFloating: computeRemainingOpenFloating(remainingNow),
+                  remainingEquityFloating: computeRemainingOpenEquityFloating(remainingNow),
+                  cacheNamespace: actionProvenance.cacheNamespace,
+                  accountLogin: resolvedLogin,
+                });
+              }
+            }
+            markOptimisticCloseConfirmed([ticketId], {
+              expectedFlat: remainingNow.length === 0,
             });
           }
-        }
-
-        releaseBarrierOnce();
-        syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
-          bypassInFlight: true,
-          ticketIds: [ticketId],
         });
 
-        // Invalidate cached queries right away and once more after 1.2s so delayed history/deal replicas catch up.
-        void invalidateSessionQueryRoots(
-          appQueryClient,
-          actionProvenance.cacheNamespace,
-          ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
-        );
-
-        setTimeout(() => {
-          if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
+        releaseBarrierOnce();
+        if (!appliedDirectResponseMetrics) {
           syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
             bypassInFlight: true,
             ticketIds: [ticketId],
           });
+        }
+
+        // Invalidate cached queries right away and once more after fallback delay so delayed history/deal replicas catch up.
+        void invalidateSessionQueryRoots(
+          appQueryClient,
+          actionProvenance.cacheNamespace,
+          ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'transactions'],
+        );
+
+        setTimeout(() => {
+          if (!isActiveBrokerSessionProvenanceCurrent(actionProvenance)) return;
+          if (!appliedDirectResponseMetrics && hasActiveOptimisticCloseShield()) {
+            syncAuthoritativeAccountSummaryAfterClose(actionProvenance, resolvedLogin, {
+              bypassInFlight: true,
+              ticketIds: [ticketId],
+            });
+          }
           void invalidateSessionQueryRoots(
             appQueryClient,
             actionProvenance.cacheNamespace,
-            ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'accountSummary', 'transactions'],
+            ['positionHistory', 'accountDeals', 'deals', 'positions', 'ordersByLogin', 'transactions'],
           );
-        }, 1200);
+        }, CLOSE_FALLBACK_SYNC_DELAY_MS);
 
         if (resolvedLogin) {
           void state.refreshPositions(resolvedLogin);
@@ -555,6 +593,7 @@ export function ClosePositionScreen({
             remainingOpenPositions: remainingNow.length,
             freedMargin: -freedMargin,
             remainingFloating: computeRemainingOpenFloating(remainingNow),
+            remainingEquityFloating: computeRemainingOpenEquityFloating(remainingNow),
             cacheNamespace: actionProvenance.cacheNamespace,
             accountLogin: resolvedLogin,
           });

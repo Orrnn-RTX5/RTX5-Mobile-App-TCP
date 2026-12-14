@@ -42,8 +42,7 @@ import { AppMenuIcon } from '../../../ui/components/AppMenuIcon';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState, useCallback, useDeferredValue, useEffect, useRef } from 'react';
-import { ActivityIndicator, FlatList, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ActivityIndicator, FlatList, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen } from '../../../ui/components/Screen';
 import { IosSettingsStackBackButton } from '../../../ui/components/IosSettingsStackBackButton';
@@ -102,9 +101,6 @@ const ECON_CALENDAR_BODY_PREWARM_DELAY_MS = 0;
 // below it join after the reveal without blocking the tap. Bounding the hidden
 // list also keeps a long "This Week" selection from being retained in full.
 const ECON_CALENDAR_RETAINED_EVENT_ROWS = 12;
-const ECON_SEGMENT_GRADIENT_LIGHT = ['#4F46E5', '#4338CA'] as const;
-const ECON_SEGMENT_GRADIENT_START = { x: 0, y: 0 } as const;
-const ECON_SEGMENT_GRADIENT_END = { x: 1, y: 0 } as const;
 
 // Grouped calendar day shapes (full section vs. row-budgeted rendered slice).
 type CalendarSection = Readonly<{ date: string; shortDate: string; dateKey: string; events: EconomicEvent[] }>;
@@ -121,17 +117,17 @@ type RenderedCalendarSection = Readonly<{
 
 type CalendarListItem =
   | {
-      type: 'day-header';
-      key: string;
-      section: RenderedCalendarSection;
-    }
+    type: 'day-header';
+    key: string;
+    section: RenderedCalendarSection;
+  }
   | {
-      type: 'event';
-      key: string;
-      event: EconomicEvent;
-      isFirst: boolean;
-      isLast: boolean;
-    };
+    type: 'event';
+    key: string;
+    event: EconomicEvent;
+    isFirst: boolean;
+    isLast: boolean;
+  };
 
 const calendarListItemKey = (item: CalendarListItem) => item.key;
 
@@ -420,14 +416,8 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     [sections],
   );
 
-  // Compact UTC sync clock for the control deck footer.
+  // Compact UTC sync clock for the sticky header subtitle.
   const syncLabel = cachedAt ? formatCalendarUtcClock(cachedAt) : null;
-
-  // Dark-mode gradient colors for the active Today / Tomorrow / This Week segment pill.
-  const darkSegmentGradientColors = useMemo(
-    () => [T.accent, T.trading.buy.active] as const,
-    [T.accent, T.trading.buy.active],
-  );
 
   // Stable expand/collapse callbacks passed to memoized event rows.
   const expandEvent = useCallback((eventId: string) => {
@@ -455,6 +445,17 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
   const handleResetFilters = useCallback(() => {
     setSelectedCurrency('All');
     setSelectedImpacts(new Set(['high', 'medium', 'low', 'holiday']));
+  }, []);
+
+  const isHighOnlyActive = selectedImpacts.size === 1 && selectedImpacts.has('high');
+  const handleToggleHighOnly = useCallback(() => {
+    React.startTransition(() => {
+      setSelectedImpacts((current) => (
+        current.size === 1 && current.has('high')
+          ? new Set(['high', 'medium', 'low', 'holiday'])
+          : new Set(['high'])
+      ));
+    });
   }, []);
 
   const handleViewThisWeek = useCallback(() => {
@@ -505,130 +506,70 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     () => [
       styles.content,
       {
-        paddingTop: 14,
         paddingBottom: Platform.OS === 'ios' ? Math.max(36, insets.bottom + 24) : 36,
       },
     ],
     [insets.bottom, styles.content],
   );
 
+  const filtersNarrowed = selectedCurrency !== 'All' || selectedImpacts.size < 4;
+
   const listHeaderComponent = useMemo(() => (
     <>
-      {/* Institutional control deck: KPI utility strip, filter button, date tabs, currency rail, sync footer */}
-      <View style={styles.heroCard}>
-        <View style={styles.heroContent}>
-          <View style={styles.utilityStrip}>
-            <View style={styles.kpiRow}>
-              <View style={styles.kpiPill}>
-                <View style={[styles.kpiDot, { backgroundColor: '#EF4444' }]} />
-                <Text style={styles.kpiLabel}>{t('High')}</Text>
-                <Text style={styles.kpiCount}>{visibleSummary.high}</Text>
-              </View>
-              <View style={styles.kpiPill}>
-                <View style={[styles.kpiDot, { backgroundColor: '#F59E0B' }]} />
-                <Text style={styles.kpiLabel}>{t('Medium')}</Text>
-                <Text style={styles.kpiCount}>{visibleSummary.medium}</Text>
-              </View>
-              <View style={styles.kpiPill}>
-                <View style={[styles.kpiDot, { backgroundColor: '#10B981' }]} />
-                <Text style={styles.kpiLabel}>{t('Released')}</Text>
-                <Text style={styles.kpiCount}>{visibleSummary.released}/{visibleSummary.total}</Text>
-              </View>
+      {/* Compact institutional macro telemetry strip with 1-tap High Only & Reset */}
+      {visibleSummary.total > 0 || filtersNarrowed ? (
+        <View style={styles.summaryBar}>
+          <View style={styles.summaryMetricsRow}>
+            <View style={styles.summaryItem}>
+              <View style={[styles.summaryDot, { backgroundColor: T.trading.loss }]} />
+              <Text style={styles.summaryCount}>{visibleSummary.high}</Text>
+              <Text style={styles.summaryLabel}>{t('High')}</Text>
             </View>
+            <View style={styles.summaryItem}>
+              <View style={[styles.summaryDot, { backgroundColor: '#F59E0B' }]} />
+              <Text style={styles.summaryCount}>{visibleSummary.medium}</Text>
+              <Text style={styles.summaryLabel}>{t('Medium')}</Text>
+            </View>
+            <View style={styles.summaryDivider} />
+            <View style={styles.summaryItem}>
+              <Text style={styles.summaryCount}>{visibleSummary.released}/{visibleSummary.total}</Text>
+              <Text style={styles.summaryLabel}>{t('Released')}</Text>
+            </View>
+          </View>
+          <View style={styles.summaryActionsRow}>
             <Pressable
-              style={styles.filterBtn}
-              onPress={openEventFilters}
-              activateOnPressIn
-              activateOnTouchStart
-              latencyLabel="economicCalendar.filters.open"
+              style={[styles.highOnlyChip, isHighOnlyActive && styles.highOnlyChipActive]}
+              onPress={handleToggleHighOnly}
               unstable_pressDelay={0}
               accessibilityRole="button"
-              accessibilityLabel={t('Event Filters')}
+              accessibilityState={{ selected: isHighOnlyActive }}
+              accessibilityLabel={t('High')}
             >
-              <Ionicons name="options-outline" size={17} color={isDark ? T.accent : '#4F46E5'} />
-              {selectedImpacts.size < 4 ? (
-                <View style={styles.filterBtnBadge}>
-                  <Text style={styles.filterBtnBadgeText}>{4 - selectedImpacts.size}</Text>
-                </View>
-              ) : null}
+              <View style={styles.highOnlyChipDot} />
+              <Text style={[styles.highOnlyChipText, isHighOnlyActive && styles.highOnlyChipTextActive]}>
+                {t('High')}
+              </Text>
             </Pressable>
+            {filtersNarrowed ? (
+              <Pressable
+                style={styles.activeFilterClearBtn}
+                onPress={handleResetFilters}
+                unstable_pressDelay={0}
+                accessibilityRole="button"
+                accessibilityLabel={t('Reset All Filters')}
+              >
+                <Text style={styles.activeFilterClearText}>{t('Reset')}</Text>
+              </Pressable>
+            ) : null}
           </View>
-
-          {/* Date range segmented control (Today, Tomorrow, This Week) */}
-          <View style={styles.segmentRow}>
-            {DATE_TABS.map((tab) => {
-              const isActive = activeTab === tab;
-
-              return (
-                <Pressable key={tab} style={[styles.segmentBtn, isActive && styles.segmentBtnActive]} onPress={() => handleSelectDateTab(tab)}>
-                  {isActive && (
-                    <LinearGradient
-                      colors={isDark ? darkSegmentGradientColors : ECON_SEGMENT_GRADIENT_LIGHT}
-                      start={ECON_SEGMENT_GRADIENT_START} end={ECON_SEGMENT_GRADIENT_END}
-                      style={[StyleSheet.absoluteFillObject, { borderRadius: 10 }]}
-                    />
-                  )}
-                  <View style={styles.segmentBtnInner}>
-                    <Text style={[styles.segmentText, isActive && styles.segmentTextActive]}>{t(tab)}</Text>
-                    {dataEvents.length > 0 ? (
-                      <View style={[styles.segmentCountBadge, isActive && styles.segmentCountBadgeActive]}>
-                        <Text style={[styles.segmentCountText, isActive && styles.segmentCountTextActive]}>{tabCounts[tab] ?? 0}</Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {/* Horizontally scrollable currency filter pills (All, USD, EUR, GBP, ...) */}
-          {Platform.OS === 'web' && (
-            <style>{`
-            [data-scroll="chips"]::-webkit-scrollbar { height: 4px; }
-            [data-scroll="chips"]::-webkit-scrollbar-track { background: transparent; }
-            [data-scroll="chips"]::-webkit-scrollbar-thumb { background: ${isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.15)'}; border-radius: 4px; }
-            [data-scroll="chips"]::-webkit-scrollbar-thumb:hover { background: ${isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.25)'}; }
-          `}</style>
-          )}
-          <ScrollView
-            keyboardShouldPersistTaps="always"
-            canCancelContentTouches={Platform.OS === 'ios'}
-            delaysContentTouches={false}
-            horizontal
-            showsHorizontalScrollIndicator={Platform.OS === 'web'}
-            indicatorStyle={isDark ? 'white' : 'black'}
-            {...({ dataSet: { scroll: 'chips' } } as any)}
-            style={styles.chipScroll}
-            contentContainerStyle={styles.chipScrollContent}
-          >
-            {CURRENCY_FILTERS.map((cur) => {
-              const isActive = selectedCurrency === cur;
-
-              return (
-                <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)}>
-                  {isActive ? <View style={[styles.chipActiveDot, { backgroundColor: '#10B981' }]} /> : null}
-                  <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
-                    {cur === 'All' ? t('All') : cur}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          {syncLabel ? (
-            <View style={styles.syncFooter}>
-              <View style={styles.syncDot} />
-              <Text style={styles.syncText}>{t('Updated')} {syncLabel}</Text>
-            </View>
-          ) : null}
         </View>
-      </View>
+      ) : null}
 
       {/* Non-blocking warning banner when refresh failed but cached events are still available */}
       {fetchError && dataEvents.length > 0 ? (
         <View style={styles.warnBanner} accessibilityLiveRegion="polite">
           <View style={styles.warnIconWrap}>
-            <Ionicons name="warning-outline" size={18} color={isDark ? '#FCD34D' : '#D97706'} />
+            <Ionicons name="warning-outline" size={16} color={isDark ? '#FCD34D' : '#D97706'} />
           </View>
           <View style={styles.warnTextWrap}>
             <Text style={styles.warnTitle}>{t('Could not refresh events. Showing cached data.')}</Text>
@@ -647,21 +588,18 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       ) : null}
     </>
   ), [
-    T.accent,
-    activeTab,
-    darkSegmentGradientColors,
     dataEvents.length,
     fetchError,
+    filtersNarrowed,
+    handleResetFilters,
     handleRetryRefresh,
-    handleSelectDateTab,
+    handleToggleHighOnly,
     isDark,
-    openEventFilters,
-    selectedCurrency,
-    selectedImpacts,
+    isHighOnlyActive,
     styles,
     syncLabel,
+    T.trading.loss,
     t,
-    tabCounts,
     visibleSummary,
   ]);
 
@@ -669,19 +607,27 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
     if (loading && dataEvents.length === 0) {
       return (
         <View accessibilityLiveRegion="polite">
-          {[0, 1, 2].map((index) => (
-            <View key={index} style={styles.skeletonCard}>
-              <View style={styles.skeletonMetaRow}>
-                <View style={[styles.skeletonBlock, { width: 52 }]} />
-                <View style={[styles.skeletonBlock, { width: 26, height: 18 }]} />
-                <View style={[styles.skeletonBlock, { width: 44 }]} />
+          <View style={styles.skeletonGroup}>
+            {[0, 1, 2, 3].map((index) => (
+              <View key={index} style={[styles.skeletonRow, index < 3 && styles.skeletonRowBorder]}>
+                <View style={styles.skeletonMetaRow}>
+                  <View style={[styles.skeletonBlock, { width: 38 }]} />
+                  <View style={[styles.skeletonBlock, { width: 26, height: 16 }]} />
+                  <View style={[styles.skeletonBlock, { width: 32 }]} />
+                  <View style={{ flex: 1 }} />
+                  <View style={[styles.skeletonBlock, { width: 52, height: 16 }]} />
+                </View>
+                <View style={[styles.skeletonBlock, { width: index % 2 === 0 ? '82%' : '68%', height: 14 }]} />
+                <View style={styles.skeletonMetricsRow}>
+                  <View style={[styles.skeletonBlock, { width: 54, height: 22 }]} />
+                  <View style={[styles.skeletonBlock, { width: 54, height: 22 }]} />
+                  <View style={[styles.skeletonBlock, { width: 54, height: 22 }]} />
+                </View>
               </View>
-              <View style={[styles.skeletonBlock, { width: '82%', height: 14 }]} />
-              <View style={[styles.skeletonBlock, { width: '58%' }]} />
-            </View>
-          ))}
+            ))}
+          </View>
           <View style={styles.loadingRow}>
-            <ActivityIndicator color={T.accent} />
+            <ActivityIndicator color={isDark ? T.accent : T.trading.buy.primary} />
             <Text style={styles.emptySub}>{t('Loading events...')}</Text>
           </View>
         </View>
@@ -693,7 +639,7 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       return (
         <View style={styles.emptyState}>
           <View style={styles.emptyIcon}>
-            <Ionicons name="cloud-offline-outline" size={32} color={isDark ? '#EF4444' : '#DC2626'} />
+            <Ionicons name="cloud-offline-outline" size={28} color={T.trading.loss} />
           </View>
           <Text style={styles.emptyTitle}>
             {isUnavailable ? t('Calendar service is temporarily unavailable') : t('Unable to load events')}
@@ -715,13 +661,12 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       );
     }
 
-    const filtersNarrowed = selectedCurrency !== 'All' || selectedImpacts.size < 4;
     const showWeekSwitch = !filtersNarrowed && (activeTab === 'Today' || activeTab === 'Tomorrow');
 
     return (
       <View style={styles.emptyState}>
         <View style={styles.emptyIcon}>
-          <Ionicons name="search" size={32} color={isDark ? T.textMuted : '#CBD5E1'} />
+          <Ionicons name="calendar-outline" size={28} color={T.textMuted} />
         </View>
         <Text style={styles.emptyTitle}>{t('No events found')}</Text>
         <Text style={styles.emptySub}>{t('Try adjusting your filters or date range')}</Text>
@@ -747,18 +692,18 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
         </View>
       </View>
     );
-  }, [T.accent, T.textMuted, activeTab, dataEvents.length, fetchError, fetchErrorKind, handleResetFilters, handleRetryRefresh, handleViewThisWeek, isDark, loading, selectedCurrency, selectedImpacts, styles, t]);
+  }, [T.accent, T.textMuted, T.trading.buy.primary, T.trading.loss, activeTab, dataEvents.length, fetchError, fetchErrorKind, filtersNarrowed, handleResetFilters, handleRetryRefresh, handleViewThisWeek, isDark, loading, styles, t]);
 
   const listRefreshControl = useMemo(
     () => (
       <RefreshControl
         refreshing={isPullRefreshing && loading}
         onRefresh={handlePullRefresh}
-        tintColor={T.accent}
-        colors={[T.accent]}
+        tintColor={isDark ? T.accent : T.trading.buy.primary}
+        colors={[isDark ? T.accent : T.trading.buy.primary]}
       />
     ),
-    [T.accent, handlePullRefresh, isPullRefreshing, loading],
+    [T.accent, T.trading.buy.primary, handlePullRefresh, isDark, isPullRefreshing, loading],
   );
 
   const renderCalendarItem = useCallback(({ item }: { item: CalendarListItem }) => {
@@ -768,17 +713,14 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
       return (
         <View style={styles.dayHeader}>
           <View style={styles.dayHeaderLeft}>
-            <View style={styles.dayHeaderDot} />
             <Text style={styles.dayHeaderTitle}>{section.date}</Text>
             {relativeTag ? (
-              <View style={styles.dayRelativeBadge}>
-                <Text style={styles.dayRelativeBadgeText}>{relativeTag}</Text>
+              <View style={styles.dayRelativePill}>
+                <Text style={styles.dayRelativeText}>{relativeTag}</Text>
               </View>
             ) : null}
           </View>
-          <View style={styles.dayHeaderBadge}>
-            <Text style={styles.dayHeaderBadgeText}>{section.totalEvents} {t('events')}</Text>
-          </View>
+          <Text style={styles.dayHeaderCount}>{section.totalEvents} {t('events')}</Text>
         </View>
       );
     }
@@ -803,8 +745,8 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
 
   return (
     <Screen noBottomInset={Platform.OS === 'ios'} style={styles.screen}>
-      {/* Sticky terminal header with menu trigger, title with UTC badge, and refresh action */}
-      <View style={[styles.headerBar, { paddingTop: insets.top }]}>
+      {/* Sticky executive top chrome: clean header, underline date tabs, and currency rail */}
+      <View style={[styles.topChrome, { paddingTop: insets.top }]}>
         <View style={styles.headerRow}>
           {showIosSettingsBack ? (
             <View style={styles.headerSide}>
@@ -831,14 +773,38 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
             </View>
           )}
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>{t('Economic Calendar')}</Text>
-            <View style={styles.utcBadge}>
-              <Text style={styles.utcBadgeText}>UTC</Text>
+            <Text style={styles.headerTitle} numberOfLines={1}>{t('Economic Calendar')}</Text>
+            <View style={styles.headerSubRow}>
+              {syncLabel ? <View style={styles.headerSyncDot} /> : null}
+              <Text style={styles.headerSubText} numberOfLines={1}>
+                {syncLabel ? `UTC · ${t('Updated')} ${syncLabel}` : 'UTC'}
+              </Text>
             </View>
           </View>
           <View style={styles.headerSideRight}>
             <Pressable
-              style={[styles.refreshBtn, loading && styles.refreshBtnDisabled]}
+              style={[styles.headerIconBtn, selectedImpacts.size < 4 && styles.headerIconBtnActive]}
+              onPress={openEventFilters}
+              activateOnPressIn
+              activateOnTouchStart
+              latencyLabel="economicCalendar.filters.open"
+              unstable_pressDelay={0}
+              accessibilityRole="button"
+              accessibilityLabel={t('Event Filters')}
+            >
+              <Ionicons
+                name="options-outline"
+                size={19}
+                color={selectedImpacts.size < 4 ? (isDark ? T.accent : T.trading.buy.primary) : T.textSub}
+              />
+              {selectedImpacts.size < 4 ? (
+                <View style={styles.filterBtnBadge}>
+                  <Text style={styles.filterBtnBadgeText}>{4 - selectedImpacts.size}</Text>
+                </View>
+              ) : null}
+            </Pressable>
+            <Pressable
+              style={[styles.headerIconBtn, loading && styles.refreshBtnDisabled]}
               onPress={handleRetryRefresh}
               disabled={loading}
               latencyLabel="economicCalendar.refresh"
@@ -848,13 +814,69 @@ export const EconomicCalendarScreenInner = React.memo(function EconomicCalendarS
               accessibilityState={{ disabled: loading }}
             >
               {loading ? (
-                <ActivityIndicator size="small" color={T.accent} />
+                <ActivityIndicator size="small" color={isDark ? T.accent : T.trading.buy.primary} />
               ) : (
-                <Ionicons name="refresh-outline" size={18} color={isDark ? T.textSub : '#475569'} />
+                <Ionicons name="refresh-outline" size={19} color={T.textSub} />
               )}
             </Pressable>
           </View>
         </View>
+
+        {/* RTX5 native recessed segmented date pill control (Today · Tomorrow · This Week) */}
+        <View style={styles.tabBar}>
+          {DATE_TABS.map((tab) => {
+            const isActive = activeTab === tab;
+            return (
+              <Pressable
+                key={tab}
+                style={[styles.tabBtn, isActive && styles.tabBtnActive]}
+                onPress={() => handleSelectDateTab(tab)}
+                unstable_pressDelay={0}
+              >
+                <View style={styles.tabBtnInner}>
+                  <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{t(tab)}</Text>
+                  {dataEvents.length > 0 ? (
+                    <View style={[styles.tabCountPill, isActive && styles.tabCountPillActive]}>
+                      <Text style={[styles.tabCount, isActive && styles.tabCountActive]}>{tabCounts[tab] ?? 0}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {/* Pinned slim horizontal currency chip rail */}
+        {Platform.OS === 'web' && (
+          <style>{`
+          [data-scroll="chips"]::-webkit-scrollbar { height: 4px; }
+          [data-scroll="chips"]::-webkit-scrollbar-track { background: transparent; }
+          [data-scroll="chips"]::-webkit-scrollbar-thumb { background: ${isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(0, 0, 0, 0.15)'}; border-radius: 4px; }
+          [data-scroll="chips"]::-webkit-scrollbar-thumb:hover { background: ${isDark ? 'rgba(255, 255, 255, 0.25)' : 'rgba(0, 0, 0, 0.25)'}; }
+        `}</style>
+        )}
+        <ScrollView
+          keyboardShouldPersistTaps="always"
+          canCancelContentTouches={Platform.OS === 'ios'}
+          delaysContentTouches={false}
+          horizontal
+          showsHorizontalScrollIndicator={Platform.OS === 'web'}
+          indicatorStyle={isDark ? 'white' : 'black'}
+          {...({ dataSet: { scroll: 'chips' } } as any)}
+          style={styles.chipScroll}
+          contentContainerStyle={styles.chipScrollContent}
+        >
+          {CURRENCY_FILTERS.map((cur) => {
+            const isActive = selectedCurrency === cur;
+            return (
+              <Pressable key={cur} style={[styles.chipBtn, isActive && styles.chipBtnActive]} onPress={() => setSelectedCurrency(cur)} unstable_pressDelay={0}>
+                <Text style={[styles.chipText, isActive && styles.chipTextActive]}>
+                  {cur === 'All' ? t('All') : cur}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
       </View>
 
       {routeBodyReady ? <>
@@ -990,8 +1012,8 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
   const isPureHoliday = isPureHolidayEvent(event);
   const showAllDay = event.isAllDay || event.impact === 'holiday' || !event.time;
   const showExpandedAllDay = event.isAllDay || !event.time;
-  const forecastDiff = resolveEventMetricDiff(event, 'forecast', T.trading.profit);
-  const previousDiff = resolveEventMetricDiff(event, 'previous', T.trading.profit);
+  const forecastDiff = resolveEventMetricDiff(event, 'forecast', T.trading.profit, T.trading.loss);
+  const previousDiff = resolveEventMetricDiff(event, 'previous', T.trading.profit, T.trading.loss);
   const handleExpand = useCallback(() => {
     onExpand(event.id);
   }, [event.id, onExpand]);
@@ -1020,23 +1042,27 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
     return undefined;
   }, [expanded, historyActive, isPureHoliday, event.backendId]);
 
-  // Expanded analytical detail: large UTC time, pulsing impact pill, full title,
-  // three-column Actual/Forecast/Previous matrix with variance pills, and country footer.
+  // Expanded institutional analysis panel: clean elevated neutral card (no left rail),
+  // prominent UTC timestamp, pulsing severity pill, 3-column comparison matrix with
+  // variance badges, globe/source footer, and recent releases history table.
   if (expanded && !isPureHoliday) {
+    const actualHighlightColor = forecastDiff ? forecastDiff.color : T.text;
+    const impactAccentColor =
+      event.impact === 'high'
+        ? T.trading.loss
+        : event.impact === 'low'
+          ? (isDark ? T.accent : T.trading.buy.primary)
+          : event.impact === 'holiday'
+            ? T.textSub
+            : config.color;
     return (
       <Pressable
         style={[
           styles.eventCard,
-          styles.eventCardGrouped,
-          isFirst && styles.eventCardFirst,
           styles.eventCardExpanded,
           {
-            borderWidth: 1,
-            borderColor: config.color + '55',
-            backgroundColor: isDark ? T.glass1 : '#F8FAFC',
-            marginTop: isFirst ? 0 : 6,
-            marginBottom: isLast ? 20 : 6,
-            borderRadius: 14,
+            marginTop: isFirst ? 0 : 8,
+            marginBottom: isLast ? 8 : 8,
           },
         ]}
         onPress={onCollapse}
@@ -1044,35 +1070,27 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
         accessibilityRole="button"
         accessibilityState={{ expanded }}
       >
-        <View style={[styles.impactRail, { backgroundColor: config.color }]} />
         <View style={styles.expandedCardInner}>
           <View style={styles.expandedHeaderRow}>
             {showExpandedAllDay ? (
-              <View style={[styles.allDayEventPill, { backgroundColor: config.color + '18', borderColor: config.color + '45' }]}>
-                <Ionicons name="calendar" size={10} color={config.color} />
-                <Text style={[styles.allDayEventText, { color: config.color }]}>{t('All Day').toUpperCase()}</Text>
-              </View>
+              <Text style={styles.allDayTextBadge}>{t('All Day').toUpperCase()}</Text>
             ) : (
               <Text style={styles.expandedTime}>
                 {event.time} <Text style={styles.expandedTimeSuffix}>UTC</Text>
               </Text>
             )}
-            <CountryBadge country={event.country} />
-            <View style={styles.currencyTag}>
-              <Text style={styles.currencyTagText}>{event.currency}</Text>
-            </View>
+            <View style={styles.metaSep} />
+            <CountryBadge country={event.country} isDark={isDark} />
+            <Text style={styles.currencyCodeText}>{event.currency}</Text>
             {event.period ? (
-              <View style={styles.periodTag}>
-                <Text style={styles.periodTagText}>{event.period}</Text>
-              </View>
+              <Text style={styles.periodText}>· {event.period}</Text>
             ) : null}
-            <ImpactSignalBars impact={event.impact} isDark={isDark} />
             <View style={styles.metaSpacer} />
-            <View style={[styles.impactPill, { backgroundColor: config.color + '18' }]}>
-              <PulseDot color={config.color} size={5} active={pulseActive} />
-              <Text style={[styles.impactPillText, { color: config.color }]}>{t(config.label).toUpperCase()}</Text>
+            <View style={[styles.impactBadge, { backgroundColor: impactAccentColor + '18' }]}>
+              <PulseDot color={impactAccentColor} size={4.5} active={pulseActive} />
+              <Text style={[styles.impactBadgeText, { color: impactAccentColor }]}>{t(config.label).toUpperCase()}</Text>
             </View>
-            <Ionicons name="chevron-up" size={16} color={isDark ? T.textMuted : '#94A3B8'} />
+            <Ionicons name="chevron-up" size={15} color={T.textMuted} />
           </View>
 
           <Text style={styles.expandedTitle}>{event.title}</Text>
@@ -1080,7 +1098,7 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
           <View style={styles.valuesGrid}>
             <View style={[styles.valueCell, styles.valueCellBorder]}>
               <Text style={styles.valueCellLabel}>{t('Actual').toUpperCase()}</Text>
-              <Text style={[styles.valueCellData, { color: hasActual ? config.color : (isDark ? T.textDimmed : '#94A3B8') }]}>
+              <Text style={[styles.valueCellData, { color: hasActual ? actualHighlightColor : T.textDimmed }]}>
                 {hasActual ? event.actual : '—'}
               </Text>
               <View style={styles.varianceSpacer} />
@@ -1110,46 +1128,48 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
           </View>
 
           <View style={styles.expandedMeta}>
-            <View style={styles.expandedMetaRight}>
-              <Ionicons name="location-outline" size={14} color={isDark ? T.textMuted : '#94A3B8'} />
-              <Text style={styles.expandedMetaText}>{event.country}</Text>
+            <View style={styles.expandedMetaLeft}>
+              <Ionicons name="globe-outline" size={13} color={T.textMuted} />
+              <Text style={styles.expandedMetaText} numberOfLines={1}>{event.country}</Text>
               {event.source ? (
                 <View style={styles.sourcePill}>
                   <Text style={styles.sourcePillText}>{event.source.toUpperCase()}</Text>
                 </View>
               ) : null}
             </View>
-            {hasActual ? (
-              <View style={[styles.statusPill, { backgroundColor: 'rgba(16,185,129,0.12)' }]}>
-                <Text style={[styles.statusPillText, { color: '#10B981' }]}>{t('Released')}</Text>
-              </View>
-            ) : (
-              <View style={[styles.statusPill, { backgroundColor: isDark ? T.glass3 : 'rgba(79,70,229,0.08)' }]}>
-                <Text style={[styles.statusPillText, { color: isDark ? T.accent : '#4F46E5' }]}>{t('Scheduled')}</Text>
-              </View>
-            )}
+            <Text style={[styles.statusTextBadge, { color: hasActual ? T.trading.profit : T.textMuted }]}>
+              {hasActual ? t('Released') : t('Scheduled')}
+            </Text>
           </View>
 
           {historyEvents.length > 0 ? (
             <View style={styles.historyBox}>
               <View style={styles.historyHeaderRow}>
                 <Text style={styles.historyTitle}>{t('Recent Releases')}</Text>
-                <Text style={styles.expandedMetaText}>{historyEvents.length}</Text>
+                <Text style={styles.historyCountText}>{historyEvents.length}</Text>
               </View>
               <View style={styles.historyTableHeader}>
-                <Text style={styles.historyCellDate}>{t('Date').toUpperCase()}</Text>
-                <Text style={styles.historyCellVal}>{t('Actual').toUpperCase()}</Text>
-                <Text style={styles.historyCellVal}>{t('Forecast').toUpperCase()}</Text>
-                <Text style={styles.historyCellVal}>{t('Previous').toUpperCase()}</Text>
+                <Text style={[styles.historyCellDate, styles.historyHeaderCell]}>{t('Date').toUpperCase()}</Text>
+                <Text style={[styles.historyCellVal, styles.historyHeaderCell]}>{t('Actual').toUpperCase()}</Text>
+                <Text style={[styles.historyCellVal, styles.historyHeaderCell]}>{t('Forecast').toUpperCase()}</Text>
+                <Text style={[styles.historyCellVal, styles.historyHeaderCell]}>{t('Previous').toUpperCase()}</Text>
               </View>
-              {(showAllHistory ? historyEvents : historyEvents.slice(0, 5)).map((historyEvent, historyIndex) => (
-                <View key={historyEvent.id ? `${historyEvent.id}-${historyIndex}` : `history-${historyIndex}`} style={styles.historyRow}>
-                  <Text style={styles.historyCellDate}>{formatHistoryReleaseDate(historyEvent) || '—'}</Text>
-                  <Text style={styles.historyCellVal}>{historyEvent.actual || '—'}</Text>
-                  <Text style={styles.historyCellVal}>{historyEvent.forecast || '—'}</Text>
-                  <Text style={styles.historyCellVal}>{historyEvent.previous || '—'}</Text>
-                </View>
-              ))}
+              {(showAllHistory ? historyEvents : historyEvents.slice(0, 5)).map((historyEvent, historyIndex) => {
+                const historyDiff = resolveEventMetricDiff(historyEvent, 'forecast', T.trading.profit, T.trading.loss);
+                return (
+                  <View
+                    key={historyEvent.id ? `${historyEvent.id}-${historyIndex}` : `history-${historyIndex}`}
+                    style={styles.historyRow}
+                  >
+                    <Text style={styles.historyCellDate}>{formatHistoryReleaseDate(historyEvent) || '—'}</Text>
+                    <Text style={[styles.historyCellVal, historyDiff ? { color: historyDiff.color } : null]}>
+                      {historyEvent.actual || '—'}
+                    </Text>
+                    <Text style={[styles.historyCellVal, styles.historyCellMuted]}>{historyEvent.forecast || '—'}</Text>
+                    <Text style={[styles.historyCellVal, styles.historyCellMuted]}>{historyEvent.previous || '—'}</Text>
+                  </View>
+                );
+              })}
               {historyEvents.length > 5 ? (
                 <Pressable
                   style={styles.historyToggleBtn}
@@ -1170,10 +1190,16 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
     );
   }
 
-  const actualHighlightColor = forecastDiff ? forecastDiff.color : config.color;
+  const actualHighlightColor = forecastDiff ? forecastDiff.color : T.text;
+  const hasForecast = !!event.forecast && event.forecast !== '—';
+  const hasPrevious = !!event.previous && event.previous !== '—';
+  const lowSignalColor = isDark ? 'rgba(148,163,184,0.68)' : '#94A3B8';
+  const holidayDotColor = isDark ? 'rgba(148,163,184,0.60)' : '#94A3B8';
 
-  // Collapsed scannable row: impact rail, meta row with signal bars and release pill,
-  // two-line title, and an inline Actual/Forecast/Previous mini metrics strip.
+  // Pure uninterrupted RTX5 institutional event card (NO left colored stripe/arc):
+  // Line 1: Time pill · Neutral country tag + Currency · 3-bar volatility meter (+ HIGH tag) ... Surprise/Status + Chevron
+  // Line 2: Clean bold event headline + optional period suffix
+  // Line 3: Recessed 3-column financial ledger bar (ACTUAL | FORECAST | PREVIOUS)
   return (
     <Pressable
       style={[
@@ -1189,78 +1215,80 @@ const EconomicEventRow = React.memo(function EconomicEventRow({
       accessibilityRole="button"
       accessibilityState={{ expanded }}
     >
-      <View style={[styles.impactRail, { backgroundColor: config.color }]} />
-      <View style={styles.eventRow}>
-        <View style={styles.timeBlock}>
-          {showAllDay ? (
-            <View style={[styles.allDayCompactPill, { backgroundColor: config.color + '18', borderColor: config.color + '45' }]}>
-              <Text style={[styles.allDayCompactText, { color: config.color }]} numberOfLines={1}>
-                {t('All Day').toUpperCase()}
-              </Text>
-            </View>
-          ) : (
-            <Text style={styles.timeText}>{event.time}</Text>
-          )}
-        </View>
-
-        <View style={styles.eventInfo}>
-          <View style={styles.eventMetaRow}>
-            <CountryBadge country={event.country} />
-            <View style={styles.currencyTag}>
-              <Text style={styles.currencyTagText}>{event.currency}</Text>
-            </View>
-            {event.period ? (
-              <View style={styles.periodTag}>
-                <Text style={styles.periodTagText}>{event.period}</Text>
-              </View>
-            ) : null}
-            <ImpactSignalBars impact={event.impact} isDark={isDark} />
-            <View style={styles.metaSpacer} />
-            {isPureHoliday ? (
-              <View style={styles.holidayPill}>
-                <Text style={styles.holidayPillText}>{t('Holiday')}</Text>
-              </View>
-            ) : forecastDiff ? (
-              <View style={[styles.deltaPill, { backgroundColor: forecastDiff.color + '18' }]}>
-                <Text style={[styles.deltaPillText, { color: forecastDiff.color }]}>
-                  {forecastDiff.symbol === '=' ? forecastDiff.text : `${forecastDiff.text} ${forecastDiff.symbol}`}
-                </Text>
-              </View>
-            ) : hasActual ? (
-              <View style={styles.releasedPill}>
-                <Text style={styles.releasedPillText}>{t('Released')}</Text>
-              </View>
+      <View style={styles.eventRowInner}>
+        <View style={styles.eventMetaRow}>
+          <View style={styles.timeBadge}>
+            {showAllDay ? (
+              <Text style={styles.allDayTextBadge}>{t('All Day').toUpperCase()}</Text>
             ) : (
-              <View style={styles.upcomingPill}>
-                <Text style={styles.upcomingPillText}>{t('Upcoming')}</Text>
-              </View>
+              <Text style={styles.timeText}>{event.time}</Text>
             )}
-            {!isPureHoliday ? (
-              <Ionicons name="chevron-down" size={15} color={isDark ? T.textDimmed : '#94A3B8'} />
-            ) : null}
           </View>
-          <Text style={[styles.eventTitle, event.impact === 'holiday' && styles.eventTitleHoliday]} numberOfLines={2}>
-            {event.title}
-          </Text>
-          {!isPureHoliday ? (
-            <View style={styles.miniMetrics}>
-              <View style={[styles.miniMetric, styles.miniMetricBorder]}>
-                <Text style={styles.miniMetricLabel}>{t('ACT')}</Text>
-                <Text style={[styles.miniMetricValue, hasActual && { color: actualHighlightColor }]}>
-                  {hasActual ? event.actual : '—'}
-                </Text>
-              </View>
-              <View style={[styles.miniMetric, styles.miniMetricBorder]}>
-                <Text style={styles.miniMetricLabel}>{t('FCST')}</Text>
-                <Text style={styles.miniMetricValue}>{event.forecast || '—'}</Text>
-              </View>
-              <View style={styles.miniMetric}>
-                <Text style={styles.miniMetricLabel}>{t('PREV')}</Text>
-                <Text style={styles.miniMetricValue}>{event.previous || '—'}</Text>
-              </View>
+          <CountryBadge country={event.country} isDark={isDark} />
+          <Text style={styles.currencyCodeText}>{event.currency}</Text>
+          <ImpactSignalBars
+            impact={event.impact}
+            isDark={isDark}
+            lowColor={lowSignalColor}
+            holidayColor={holidayDotColor}
+          />
+          {event.impact === 'high' ? (
+            <View style={styles.highImpactPill}>
+              <Text style={styles.highImpactPillText}>{t('High').toUpperCase()}</Text>
             </View>
           ) : null}
+          <View style={styles.metaSpacer} />
+          {isPureHoliday ? (
+            <View style={styles.holidayChip}>
+              <Text style={styles.holidayChipText}>{t('Holiday')}</Text>
+            </View>
+          ) : forecastDiff ? (
+            <View style={[styles.statusChip, { backgroundColor: forecastDiff.color + '18' }]}>
+              <Text style={[styles.statusChipText, { color: forecastDiff.color }]}>
+                {forecastDiff.symbol === '=' ? forecastDiff.text : `${forecastDiff.text} ${forecastDiff.symbol}`}
+              </Text>
+            </View>
+          ) : hasActual ? (
+            <View style={styles.statusChipReleased}>
+              <Text style={styles.statusChipReleasedText}>{t('Released')}</Text>
+            </View>
+          ) : (
+            <Text style={styles.upcomingLabel}>{t('Upcoming')}</Text>
+          )}
+          {!isPureHoliday ? (
+            <Ionicons name="chevron-down" size={14} color={T.textDimmed} />
+          ) : null}
         </View>
+
+        <View style={styles.eventTitleRow}>
+          <Text style={[styles.eventTitle, event.impact === 'holiday' && styles.eventTitleHoliday]} numberOfLines={2}>
+            {event.title}
+            {event.period ? <Text style={styles.periodInline}>  · {event.period}</Text> : null}
+          </Text>
+        </View>
+
+        {!isPureHoliday ? (
+          <View style={styles.metricsGrid}>
+            <View style={[styles.metricCol, styles.metricColBorder]}>
+              <Text style={styles.metricLabel}>{t('Actual').toUpperCase()}</Text>
+              <Text style={[styles.metricValue, hasActual ? [styles.metricValueActual, { color: actualHighlightColor }] : styles.metricValueEmpty]}>
+                {hasActual ? event.actual : '—'}
+              </Text>
+            </View>
+            <View style={[styles.metricCol, styles.metricColBorder]}>
+              <Text style={styles.metricLabel}>{t('Forecast').toUpperCase()}</Text>
+              <Text style={[styles.metricValue, !hasForecast && styles.metricValueEmpty]}>
+                {hasForecast ? event.forecast : '—'}
+              </Text>
+            </View>
+            <View style={styles.metricCol}>
+              <Text style={styles.metricLabel}>{t('Previous').toUpperCase()}</Text>
+              <Text style={[styles.metricValue, !hasPrevious && styles.metricValueEmpty]}>
+                {hasPrevious ? event.previous : '—'}
+              </Text>
+            </View>
+          </View>
+        ) : null}
       </View>
     </Pressable>
   );

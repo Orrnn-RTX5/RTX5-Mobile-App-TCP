@@ -55,6 +55,7 @@ test('BUG-0149 ModifyPositionIosLayout disables submit button unless modifyReady
   const modules: Record<string, any> = {
     react: fakeReact,
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    '@expo/vector-icons/Ionicons': { __esModule: true, default: 'Ionicons' },
     'react-native': {
       ActivityIndicator: 'ActivityIndicator',
       Platform: { OS: 'ios' },

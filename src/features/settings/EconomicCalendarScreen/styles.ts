@@ -3,369 +3,957 @@
 //
 // WHAT THIS FILE DOES (in simple words):
 // Creates and caches the StyleSheet used by EconomicCalendarScreen and
-// EconomicEventFiltersSheet (sticky terminal header, institutional control
-// deck with KPI pills, date tabs and currency chips, day sections, event
-// rows with impact rails, inline metrics, skeleton and empty states, and the
-// slide-up filter sheet). Pre-built light and dark instances are reused to
-// avoid recreating styles on every render.
+// EconomicEventFiltersSheet using RTX5's exact native dark/light theme tokens
+// (`GDark` #121212/#1E1E1E/#347DFF/#EF4444 and `GLight` #F2F4F8/#FFFFFF/#2563EB/#DC2626):
+// executive masthead with circular action buttons, RTX5 segmented date pill track,
+// currency filter rail, compact telemetry summary strip, inset-grouped event cards
+// with recessed 3-column financial ledger readouts (no left colored vertical rail/arc),
+// elevated analytical detail panels, skeleton/empty states, and the retained filter sheet.
 // =============================================================================
 
-import { Platform, StyleSheet } from 'react-native';
+import { StyleSheet } from 'react-native';
 import { GDark, GLight, type ThemeColors } from '../../../ui/theme/glass';
 import { FONT_SIZE, FONT_WEIGHT } from '../../../ui/theme/typography';
 
-// Builds the full light or dark StyleSheet for the Economic Calendar screen and filter bottom sheet.
+// Builds the full light or dark StyleSheet strictly from RTX5's app theme palette.
 function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
-  const cardBg = isDark ? T.glass2 : '#FFFFFF';
-  const raisedBg = isDark ? T.glass1 : '#F8FAFC';
-  const activeBg = isDark ? T.glass3 : '#EEF2FF';
-  const cardBorder = isDark ? T.border : 'rgba(0,0,0,0.06)';
-  const divider = isDark ? T.borderSubtle : 'rgba(0,0,0,0.05)';
-  const subtleText = isDark ? T.textMuted : '#94A3B8';
-  const primaryText = isDark ? T.text : '#0F172A';
-  const secondaryText = isDark ? T.textSub : '#64748B';
-  const accentColor = isDark ? T.accent : '#4F46E5';
+  const screenBg = T.bg; // #121212 dark, #F2F4F8 light
+  const cardBg = isDark ? T.glass2 : '#FFFFFF'; // #1E1E1E dark, #FFFFFF light
+  const recessedBg = isDark ? '#15161A' : '#F4F7FB'; // recessed ledger surface inside cards
+  const trackBg = isDark ? '#191B20' : '#E6ECF5'; // segmented pill track surface
+  const activeSegmentBg = isDark ? '#2A2D36' : '#FFFFFF'; // elevated active segment pill
+  const cardBorder = isDark ? 'rgba(255,255,255,0.08)' : T.border; // crisp 1px card outline
+  const hairline = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.07)';
+  const subtleHairline = isDark ? 'rgba(255,255,255,0.06)' : '#E8EDF5';
+  const primaryText = T.text; // #FFFFFF dark, #111827 light
+  const secondaryText = T.textSub; // rgba(235,235,245,0.62) dark, #4B5563 light
+  const subtleText = T.textMuted; // rgba(235,235,245,0.54) dark, #6B7280 light
+  const faintText = T.textDimmed ?? subtleText; // rgba(235,235,245,0.46) dark, #9CA3AF light
+  const brandBlue = isDark ? T.accent : (T.trading?.buy?.primary ?? T.accent); // #347DFF dark, #2563EB light
+  const brandTintBg = isDark ? 'rgba(52,125,255,0.14)' : 'rgba(37,99,235,0.09)';
+  const brandTintBorder = isDark ? 'rgba(52,125,255,0.34)' : 'rgba(37,99,235,0.24)';
+  const profitBlue = T.trading?.profit ?? brandBlue; // #4597FF dark, #1D4ED8 light
+  const lossRed = T.trading?.loss ?? '#EF4444'; // #EF4444 dark, #DC2626 light
+  const lossTintBg = isDark ? 'rgba(239,68,68,0.14)' : 'rgba(220,38,38,0.09)';
+  const lossTintBorder = isDark ? 'rgba(239,68,68,0.30)' : 'rgba(220,38,38,0.22)';
+  const iconBtnBg = isDark ? 'rgba(255,255,255,0.05)' : '#FFFFFF';
+  const iconBtnBorder = isDark ? 'rgba(255,255,255,0.10)' : T.border;
 
   return StyleSheet.create({
-    // ── Screen shell and sticky terminal header bar ──────────────────────────
-    screen: { backgroundColor: T.bg },
+    // ── Screen shell and pinned RTX5 top chrome ──────────────────────────────
+    screen: { backgroundColor: screenBg },
     scroll: { flex: 1 },
-    content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 32 },
+    content: { paddingTop: 0, paddingBottom: 32 },
 
-    headerBar: {
-      backgroundColor: T.bg,
+    topChrome: {
+      backgroundColor: screenBg,
       borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: isDark ? T.borderSubtle : 'rgba(0,0,0,0.06)',
+      borderBottomColor: hairline,
     },
-    headerRow: { height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
-    headerSide: { width: 44, alignItems: 'flex-start', justifyContent: 'center' },
-    headerSideRight: { width: 44, alignItems: 'flex-end', justifyContent: 'center' },
-    headerCenter: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-    headerTitle: { color: primaryText, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: -0.2 },
-    utcBadge: {
-      paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6,
-      backgroundColor: isDark ? activeBg : 'rgba(79,70,229,0.08)',
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(79,70,229,0.14)',
+    headerRow: {
+      height: 54,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 14,
     },
-    utcBadgeText: { color: accentColor, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.8 },
-    refreshBtn: {
-      width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: isDark ? raisedBg : 'rgba(15,23,42,0.04)',
+    headerSide: {
+      width: 82,
+      alignItems: 'flex-start',
+      justifyContent: 'center',
     },
-    refreshBtnDisabled: { opacity: 0.55 },
-
-    // ── Institutional control deck card ──────────────────────────────────────
-    heroCard: {
-      borderRadius: 16, overflow: 'hidden', marginBottom: 14,
-      backgroundColor: cardBg,
-      borderWidth: 1, borderColor: cardBorder,
-      elevation: isDark ? 0 : 2,
-      ...(Platform?.OS === 'ios'
-        ? { shadowOpacity: 0, shadowRadius: 0 }
-        : { shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: isDark ? 0 : 0.05, shadowRadius: 10 }),
+    headerSideRight: {
+      width: 82,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: 8,
     },
-
-    heroContent: { padding: 14 },
-    heroTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
-    heroIconWrap: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
-    heroIconBadge: { position: 'absolute', bottom: 2, right: -2, backgroundColor: raisedBg, borderRadius: 9, padding: 2 },
-    heroTitle: { color: primaryText, fontSize: FONT_SIZE.titleSm, fontWeight: FONT_WEIGHT.medium, letterSpacing: 0 },
-    heroSub: { color: secondaryText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, marginTop: 1 },
-    filterBtn: {
-      width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: isDark ? raisedBg : 'rgba(79,70,229,0.08)',
+    headerCenter: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
+    headerTitle: {
+      color: primaryText,
+      fontSize: FONT_SIZE.titleSm,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: -0.3,
+    },
+    headerSubRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 2,
+    },
+    headerSyncDot: {
+      width: 5,
+      height: 5,
+      borderRadius: 2.5,
+      backgroundColor: profitBlue,
+    },
+    headerSubText: {
+      color: faintText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+      letterSpacing: 0.2,
+    },
+    headerIconBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: iconBtnBg,
+      borderWidth: 1,
+      borderColor: iconBtnBorder,
+    },
+    headerIconBtnActive: {
+      backgroundColor: brandTintBg,
+      borderColor: brandTintBorder,
+    },
+    refreshBtnDisabled: { opacity: 0.45 },
     filterBtnBadge: {
-      position: 'absolute', top: -4, right: -4, minWidth: 16, height: 16, borderRadius: 8,
-      paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: '#F59E0B', borderWidth: 1.5, borderColor: cardBg,
+      position: 'absolute',
+      top: -2,
+      right: -2,
+      minWidth: 15,
+      height: 15,
+      borderRadius: 8,
+      paddingHorizontal: 3,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: brandBlue,
+      borderWidth: 1.5,
+      borderColor: screenBg,
     },
-    filterBtnBadgeText: { color: '#FFFFFF', fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.semibold },
-
-    // Top utility strip: volatility KPI pills plus the filter button.
-    utilityStrip: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-    kpiRow: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-    kpiPill: {
-      flexDirection: 'row', alignItems: 'center', gap: 5,
-      paddingHorizontal: 8, paddingVertical: 6, borderRadius: 99,
-      backgroundColor: isDark ? raisedBg : '#F1F5F9',
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.05)',
-    },
-    kpiDot: { width: 7, height: 7, borderRadius: 4 },
-    kpiLabel: { color: secondaryText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.2 },
-    kpiCount: { color: primaryText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
-
-    heroPillsRow: { flexDirection: 'row', gap: 10 },
-    heroPill: {
-      flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-      paddingVertical: 10, paddingHorizontal: 4, borderRadius: 10,
+    filterBtnBadgeText: {
+      color: '#FFFFFF',
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
-    heroPillText: { color: isDark ? '#94A3B8' : '#64748B', fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
-    segmentRow: {
-      flexDirection: 'row', borderRadius: 12, padding: 3, gap: 3,
-      backgroundColor: isDark ? raisedBg : '#E2E8F0', marginBottom: 10,
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.04)',
+    // RTX5 native recessed segmented pill control (Today · Tomorrow · This Week).
+    tabBar: {
+      flexDirection: 'row',
+      marginHorizontal: 14,
+      marginTop: 4,
+      marginBottom: 8,
+      padding: 3,
+      borderRadius: 12,
+      backgroundColor: trackBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+    },
+    tabBtn: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 8,
+      paddingHorizontal: 6,
+      borderRadius: 9,
+    },
+    tabBtnActive: {
+      backgroundColor: activeSegmentBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)',
+    },
+    tabBtnInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    tabText: {
+      color: subtleText,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.medium,
+      letterSpacing: -0.1,
+    },
+    tabTextActive: {
+      color: primaryText,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
+    tabCountPill: {
+      minWidth: 18,
+      height: 17,
+      borderRadius: 8.5,
+      paddingHorizontal: 5,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)',
+    },
+    tabCountPillActive: {
+      backgroundColor: brandTintBg,
+    },
+    tabCount: {
+      color: faintText,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+    },
+    tabCountActive: {
+      color: brandBlue,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
-    segmentBtn: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 10, overflow: 'hidden' },
-    segmentBtnActive: {},
-    segmentBtnInner: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-    segmentText: { color: subtleText, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.medium },
-    segmentTextActive: { color: '#FFFFFF', fontWeight: FONT_WEIGHT.uiSemibold },
-    segmentCountBadge: {
-      minWidth: 18, height: 16, borderRadius: 8, paddingHorizontal: 5,
-      alignItems: 'center', justifyContent: 'center',
-      backgroundColor: isDark ? T.glass3 : 'rgba(15,23,42,0.08)',
+    // Sleek horizontal currency pill rail styled with RTX5's card surface & brand blue.
+    chipScroll: {},
+    chipScrollContent: {
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingTop: 2,
+      paddingBottom: 11,
     },
-    segmentCountBadgeActive: { backgroundColor: 'rgba(255,255,255,0.24)' },
-    segmentCountText: { color: subtleText, fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
-    segmentCountTextActive: { color: '#FFFFFF' },
-    chipScroll: { marginBottom: 2 },
-    chipScrollContent: { gap: 6, paddingRight: 16, paddingBottom: 6 },
     chipBtn: {
-      flexDirection: 'row', alignItems: 'center', gap: 6,
-      paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20,
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.08)',
-      backgroundColor: isDark ? raisedBg : '#FFFFFF',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 13,
+      height: 30,
+      borderRadius: 10,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+      backgroundColor: cardBg,
     },
-    chipActiveDot: { width: 6, height: 6, borderRadius: 3 },
-
     chipBtnActive: {
-      backgroundColor: isDark ? activeBg : '#EEF2FF',
-      borderColor: accentColor,
+      backgroundColor: brandBlue,
+      borderColor: brandBlue,
+    },
+    chipText: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.4,
+    },
+    chipTextActive: {
+      color: '#FFFFFF',
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
-    chipText: { color: subtleText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
-    chipTextActive: { color: accentColor },
-
-    // Compact sync status footer shown inside the control deck.
-    syncFooter: {
-      flexDirection: 'row', alignItems: 'center', gap: 6,
-      marginTop: 10, paddingTop: 10,
-      borderTopWidth: 1, borderTopColor: divider,
+    // ── Compact institutional macro telemetry strip ──────────────────────────
+    summaryBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginHorizontal: 14,
+      marginTop: 12,
+      marginBottom: 2,
+      paddingHorizontal: 13,
+      paddingVertical: 9,
+      borderRadius: 12,
+      backgroundColor: cardBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+      gap: 8,
     },
-    syncDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
-    syncText: { color: subtleText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
+    summaryMetricsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      flexWrap: 'wrap',
+      flex: 1,
+    },
+    summaryItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    summaryDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    summaryCount: {
+      color: primaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+    },
+    summaryLabel: {
+      color: subtleText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    summaryDivider: {
+      width: 1,
+      height: 12,
+      backgroundColor: cardBorder,
+    },
+    summaryActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    highOnlyChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 7,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+    },
+    highOnlyChipActive: {
+      backgroundColor: lossTintBg,
+      borderColor: lossTintBorder,
+    },
+    highOnlyChipDot: {
+      width: 5,
+      height: 5,
+      borderRadius: 2.5,
+      backgroundColor: lossRed,
+    },
+    highOnlyChipText: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.2,
+    },
+    highOnlyChipTextActive: {
+      color: lossRed,
+    },
+    activeFilterClearBtn: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 7,
+      backgroundColor: brandTintBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: brandTintBorder,
+    },
+    activeFilterClearText: {
+      color: brandBlue,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
 
     // ── Non-blocking refresh warning banner ──────────────────────────────────
     warnBanner: {
-      flexDirection: 'row', alignItems: 'center', gap: 10,
-      borderRadius: 14, padding: 12, marginBottom: 14,
-      backgroundColor: isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.09)',
-      borderWidth: 1, borderColor: isDark ? 'rgba(245,158,11,0.28)' : 'rgba(245,158,11,0.30)',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginHorizontal: 14,
+      marginTop: 10,
+      marginBottom: 2,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      backgroundColor: isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.08)',
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(245,158,11,0.24)' : 'rgba(245,158,11,0.26)',
     },
     warnIconWrap: {
-      width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+      width: 28,
+      height: 28,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
       backgroundColor: isDark ? 'rgba(245,158,11,0.16)' : 'rgba(245,158,11,0.14)',
     },
-    warnTextWrap: { flex: 1, gap: 2 },
-    warnTitle: { color: isDark ? '#FCD34D' : '#92400E', fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 17 },
-    warnSub: { color: subtleText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular, fontVariant: ['tabular-nums'] },
+    warnTextWrap: { flex: 1, gap: 1 },
+    warnTitle: {
+      color: isDark ? '#FBBF24' : '#92400E',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      lineHeight: 16,
+    },
+    warnSub: {
+      color: subtleText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.regular,
+      fontVariant: ['tabular-nums'],
+    },
     warnRetryBtn: {
-      paddingHorizontal: 12, paddingVertical: 7, borderRadius: 99,
-      borderWidth: 1, borderColor: isDark ? 'rgba(245,158,11,0.45)' : 'rgba(217,119,6,0.45)',
-      backgroundColor: isDark ? 'rgba(245,158,11,0.10)' : '#FFFFFF',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 7,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(245,158,11,0.40)' : 'rgba(217,119,6,0.40)',
+      backgroundColor: isDark ? 'rgba(245,158,11,0.12)' : '#FFFFFF',
     },
-    warnRetryText: { color: isDark ? '#FCD34D' : '#B45309', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold },
-
-    // ── Day section headers and grouped economic event cards ─────────────────
-    daySection: { marginBottom: 20 },
-    dayHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, paddingHorizontal: 2 },
-    dayHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-    dayHeaderDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: accentColor },
-    dayHeaderTitle: { color: isDark ? T.textSub : '#334155', fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold },
-    dayHeaderBadge: {
-      paddingHorizontal: 10, paddingVertical: 3, borderRadius: 20,
-      backgroundColor: isDark ? activeBg : 'rgba(79,70,229,0.06)',
+    warnRetryText: {
+      color: isDark ? '#FBBF24' : '#B45309',
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
     },
 
-    dayHeaderBadgeText: { color: accentColor, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
-    dayRelativeBadge: {
-      paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6,
-      backgroundColor: isDark ? 'rgba(16,185,129,0.14)' : 'rgba(16,185,129,0.10)',
-      borderWidth: 1, borderColor: isDark ? 'rgba(16,185,129,0.30)' : 'rgba(16,185,129,0.22)',
+    // ── Editorial day section headers ────────────────────────────────────────
+    dayHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 18,
+      paddingTop: 16,
+      paddingBottom: 8,
     },
-    dayRelativeBadgeText: { color: '#10B981', fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.6 },
-    eventsGroup: {
-      borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: cardBorder, backgroundColor: cardBg,
+    dayHeaderLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexShrink: 1,
+    },
+    dayHeaderTitle: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.75,
+      textTransform: 'uppercase',
+    },
+    dayRelativePill: {
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      borderRadius: 5,
+      backgroundColor: brandTintBg,
+    },
+    dayRelativeText: {
+      color: brandBlue,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.6,
+    },
+    dayHeaderCount: {
+      color: faintText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
     },
 
-    eventCard: { overflow: 'hidden' },
+    // ── Pure uninterrupted RTX5 inset-grouped event cards (no left vertical arc) ──
+    eventCard: {
+      marginHorizontal: 14,
+      overflow: 'hidden',
+    },
     eventCardGrouped: {
       backgroundColor: cardBg,
-      borderLeftWidth: 1,
-      borderRightWidth: 1,
+      borderLeftWidth: StyleSheet.hairlineWidth,
+      borderRightWidth: StyleSheet.hairlineWidth,
       borderColor: cardBorder,
     },
-    eventCardExpanded: { backgroundColor: isDark ? raisedBg : '#F8FAFC' },
-    eventCardFirst: { borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1 },
-    eventCardLast: { borderBottomLeftRadius: 16, borderBottomRightRadius: 16, borderBottomWidth: 1, marginBottom: 20 },
-    eventCardNotLast: { borderBottomWidth: 1, borderBottomColor: isDark ? divider : 'rgba(0,0,0,0.04)' },
-    impactRail: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3.5 },
-    eventRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 14, paddingLeft: 18, paddingRight: 14, gap: 12 },
-    timeBlock: { width: 58, alignItems: 'center', gap: 6, paddingTop: 1 },
-    timeText: { color: primaryText, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
-    allDayPill: {
-      flexDirection: 'row', alignItems: 'center', gap: 4,
-      backgroundColor: 'rgba(139,92,246,0.12)', paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6,
-      borderWidth: 1, borderColor: 'rgba(139,92,246,0.25)',
+    eventCardFirst: {
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
+      borderTopWidth: StyleSheet.hairlineWidth,
+    },
+    eventCardLast: {
+      borderBottomLeftRadius: 16,
+      borderBottomRightRadius: 16,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      marginBottom: 4,
+    },
+    eventCardNotLast: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: hairline,
+    },
+    eventCardExpanded: {
+      backgroundColor: cardBg,
+      borderWidth: 1,
+      borderColor: brandTintBorder,
+      borderRadius: 16,
     },
 
-    allDayText: { color: '#8B5CF6', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.6 },
-    releasedPill: { backgroundColor: 'rgba(16,185,129,0.12)', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 99 },
-    releasedPillText: { color: '#10B981', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.4 },
-    upcomingPill: {
-      paddingHorizontal: 7, paddingVertical: 3, borderRadius: 99,
-      backgroundColor: isDark ? raisedBg : 'rgba(15,23,42,0.05)',
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.06)',
+    // Collapsed Swiss-aligned institutional financial row.
+    eventRowInner: {
+      paddingVertical: 14,
+      paddingHorizontal: 15,
+      gap: 10,
     },
-    upcomingPillText: { color: subtleText, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.4 },
-    deltaPill: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 99 },
-    deltaPillText: { fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
-    holidayPill: { backgroundColor: 'rgba(139,92,246,0.12)', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 99 },
-    holidayPillText: { color: '#8B5CF6', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.4 },
-    eventInfo: { flex: 1, gap: 6 },
-    eventMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+    eventMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    timeBadge: {
+      paddingHorizontal: 7,
+      paddingVertical: 2.5,
+      borderRadius: 6,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: subtleHairline,
+    },
+    timeText: {
+      color: primaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+      letterSpacing: 0.2,
+    },
+    allDayTextBadge: {
+      color: subtleText,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.65,
+    },
+    metaSep: {
+      width: 2.5,
+      height: 2.5,
+      borderRadius: 1.5,
+      backgroundColor: isDark ? 'rgba(255,255,255,0.22)' : '#CBD5E1',
+    },
+    currencyCodeText: {
+      color: primaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.35,
+    },
+    highImpactPill: {
+      paddingHorizontal: 5.5,
+      paddingVertical: 1.5,
+      borderRadius: 4,
+      backgroundColor: lossTintBg,
+    },
+    highImpactPillText: {
+      color: lossRed,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.55,
+    },
     metaSpacer: { flex: 1 },
-    currencyTag: {
-      paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6,
-      backgroundColor: isDark ? raisedBg : 'rgba(15,23,42,0.05)',
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.05)',
+    statusChip: {
+      paddingHorizontal: 7,
+      paddingVertical: 2.5,
+      borderRadius: 6,
+    },
+    statusChipReleased: {
+      paddingHorizontal: 7,
+      paddingVertical: 2.5,
+      borderRadius: 6,
+      backgroundColor: brandTintBg,
+    },
+    statusChipReleasedText: {
+      color: profitBlue,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.15,
+    },
+    statusChipText: {
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+      letterSpacing: 0.15,
+    },
+    upcomingLabel: {
+      color: faintText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    holidayChip: {
+      paddingHorizontal: 7,
+      paddingVertical: 2.5,
+      borderRadius: 6,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: subtleHairline,
+    },
+    holidayChipText: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.3,
+    },
+    eventTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 6,
+    },
+    eventTitle: {
+      flex: 1,
+      color: primaryText,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
+      lineHeight: 20,
+      letterSpacing: -0.2,
+    },
+    eventTitleHoliday: {
+      color: secondaryText,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    periodInline: {
+      color: faintText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    periodText: {
+      color: faintText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
 
-    currencyTagText: { color: isDark ? T.accent : '#4338CA', fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.4 },
-    eventTitle: { color: primaryText, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 20 },
-    eventTitleHoliday: { color: '#8B5CF6', fontStyle: 'italic' },
-    valuePreview: { alignItems: 'flex-end', gap: 4 },
-    previewActual: { fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold },
-    previewForecast: { color: subtleText, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold },
-    previewLabel: { color: isDark ? T.textDimmed : '#CBD5E1', fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.medium, textTransform: 'uppercase', letterSpacing: 0.5 },
-
-    // Inline three-column mini metrics strip on collapsed rows.
-    miniMetrics: {
-      flexDirection: 'row', borderRadius: 10, overflow: 'hidden', marginTop: 2,
-      backgroundColor: isDark ? raisedBg : '#F1F5F9',
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.05)',
+    // Recessed 3-column financial ledger bar matching RTX5's native split-box surface.
+    metricsGrid: {
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      borderRadius: 10,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: subtleHairline,
+      paddingVertical: 8,
     },
-    miniMetric: { flex: 1, alignItems: 'center', paddingVertical: 6, gap: 2 },
-    miniMetricBorder: { borderRightWidth: 1, borderRightColor: isDark ? divider : 'rgba(15,23,42,0.05)' },
-    miniMetricLabel: { color: subtleText, fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.8 },
-    miniMetricValue: { color: secondaryText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'] },
+    metricCol: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 6,
+      gap: 2,
+    },
+    metricColBorder: {
+      borderRightWidth: StyleSheet.hairlineWidth,
+      borderRightColor: hairline,
+    },
+    metricLabel: {
+      color: faintText,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.75,
+    },
+    metricValue: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+    },
+    metricValueActual: {
+      color: primaryText,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
+    metricValueEmpty: {
+      color: faintText,
+      fontWeight: FONT_WEIGHT.regular,
+    },
 
-    // ── Expanded analytical detail card ──────────────────────────────────────
-    expandedPanel: { paddingHorizontal: 16, paddingBottom: 20, paddingTop: 4 },
-    expandedCardInner: { paddingVertical: 14, paddingLeft: 18, paddingRight: 14, gap: 10 },
-    expandedHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-    expandedTime: { color: primaryText, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
-    expandedTimeSuffix: { color: subtleText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.regular },
-    impactPill: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 99 },
-    impactPillText: { marginLeft: 2, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.5 },
-    expandedTitle: { color: primaryText, fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.uiSemibold, lineHeight: 21 },
+    // ── Expanded institutional analysis panel ────────────────────────────────
+    expandedCardInner: {
+      paddingVertical: 15,
+      paddingHorizontal: 15,
+      gap: 12,
+    },
+    expandedHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    expandedTime: {
+      color: primaryText,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+      letterSpacing: -0.15,
+    },
+    expandedTimeSuffix: {
+      color: faintText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+    },
+    impactBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: 6,
+    },
+    impactBadgeText: {
+      marginLeft: 2,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.4,
+    },
+    expandedTitle: {
+      color: primaryText,
+      fontSize: FONT_SIZE.xl,
+      fontWeight: FONT_WEIGHT.semibold,
+      lineHeight: 22,
+      letterSpacing: -0.25,
+    },
     valuesGrid: {
-      flexDirection: 'row', borderRadius: 14, overflow: 'hidden',
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.06)',
-      backgroundColor: isDark ? raisedBg : '#F1F5F9',
+      flexDirection: 'row',
+      borderRadius: 12,
+      overflow: 'hidden',
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+      backgroundColor: recessedBg,
     },
-
-    valueCell: { flex: 1, alignItems: 'center', paddingVertical: 12, paddingHorizontal: 4 },
-    valueCellBorder: { borderRightWidth: 1, borderRightColor: isDark ? divider : 'rgba(0,0,0,0.05)' },
-    valueCellLabel: { color: subtleText, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 1, marginBottom: 5 },
-    valueCellData: { color: secondaryText, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
-    variancePill: { marginTop: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 99 },
-    variancePillText: { fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, fontVariant: ['tabular-nums'] },
+    valueCell: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 12,
+      paddingHorizontal: 4,
+    },
+    valueCellBorder: {
+      borderRightWidth: StyleSheet.hairlineWidth,
+      borderRightColor: hairline,
+    },
+    valueCellLabel: {
+      color: faintText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.8,
+      marginBottom: 5,
+    },
+    valueCellData: {
+      color: primaryText,
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+    },
+    variancePill: {
+      marginTop: 6,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+    },
+    variancePillText: {
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+    },
     varianceSpacer: { height: 18 },
-    expandedMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 2 },
-    expandedMetaRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    expandedMetaText: { color: subtleText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium },
-    statusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 },
-    statusPillText: { fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.4 },
-
-    // Period and source badges from the live feed, plus the neutral all-day pill.
-    periodTag: {
-      paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5,
-      backgroundColor: isDark ? raisedBg : 'rgba(15,23,42,0.05)',
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.05)',
+    expandedMeta: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: 2,
     },
-    periodTagText: { color: secondaryText, fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.4 },
-    allDayEventPill: {
-      flexDirection: 'row', alignItems: 'center', gap: 3,
-      backgroundColor: isDark ? raisedBg : 'rgba(15,23,42,0.05)',
-      paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6,
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.08)',
+    expandedMetaLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 1,
     },
-    allDayEventText: { color: secondaryText, fontSize: FONT_SIZE.micro, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.6 },
-    allDayCompactPill: {
-      paddingHorizontal: 5, paddingVertical: 3, borderRadius: 6, borderWidth: 1,
-      alignItems: 'center', justifyContent: 'center', maxWidth: 58,
+    expandedMetaText: {
+      color: subtleText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
     },
-    allDayCompactText: { fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.4 },
     sourcePill: {
-      paddingHorizontal: 7, paddingVertical: 3, borderRadius: 99,
-      backgroundColor: isDark ? activeBg : 'rgba(79,70,229,0.08)',
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(79,70,229,0.14)',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 5,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
     },
-    sourcePillText: { color: accentColor, fontSize: FONT_SIZE.nano, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.6 },
+    sourcePillText: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.5,
+    },
+    statusTextBadge: {
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      color: brandBlue,
+    },
+    statusTextBadgeLoss: {
+      color: lossRed,
+    },
 
-    // Lazy recent-releases mini table inside the expanded analytical card.
+    // Lazy recent-releases data table inside the expanded analytical panel.
     historyBox: {
-      marginTop: 4, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, gap: 2,
-      backgroundColor: isDark ? raisedBg : '#FFFFFF',
-      borderWidth: 1, borderColor: isDark ? T.borderSubtle : 'rgba(15,23,42,0.06)',
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
     },
-    historyHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    historyTitle: { color: primaryText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.uiSemibold, letterSpacing: 0.3 },
+    historyHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 4,
+    },
+    historyTitle: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.micro,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.7,
+      textTransform: 'uppercase',
+    },
+    historyCountText: {
+      color: faintText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+    },
     historyTableHeader: {
-      flexDirection: 'row', alignItems: 'center', marginTop: 6, paddingVertical: 6,
-      borderBottomWidth: 1, borderBottomColor: divider,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 6,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: hairline,
+    },
+    historyHeaderCell: {
+      color: faintText,
+      fontSize: FONT_SIZE.nano,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.6,
     },
     historyRow: {
-      flexDirection: 'row', alignItems: 'center', paddingVertical: 6,
-      borderBottomWidth: 1, borderBottomColor: isDark ? divider : 'rgba(15,23,42,0.04)',
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 7,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: subtleHairline,
     },
-    historyCellDate: { flex: 1.15, color: secondaryText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, fontVariant: ['tabular-nums'] },
-    historyCellVal: { flex: 1, color: primaryText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold, fontVariant: ['tabular-nums'], textAlign: 'right' },
+    historyCellDate: {
+      flex: 1.2,
+      color: secondaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.medium,
+      fontVariant: ['tabular-nums'],
+    },
+    historyCellVal: {
+      flex: 1,
+      color: primaryText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      fontVariant: ['tabular-nums'],
+      textAlign: 'right',
+    },
+    historyCellMuted: {
+      color: subtleText,
+      fontWeight: FONT_WEIGHT.medium,
+    },
     historyToggleBtn: {
-      alignSelf: 'flex-end', marginTop: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99,
-      backgroundColor: isDark ? activeBg : 'rgba(79,70,229,0.08)',
+      alignSelf: 'center',
+      marginTop: 8,
+      paddingHorizontal: 14,
+      paddingVertical: 5,
+      borderRadius: 8,
+      backgroundColor: brandTintBg,
     },
-    historyToggleText: { color: accentColor, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.uiSemibold },
+    historyToggleText: {
+      color: brandBlue,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
 
     // ── Loading skeletons and empty / error states ───────────────────────────
-    skeletonCard: {
-      borderRadius: 16, padding: 16, gap: 10, marginBottom: 12,
-      backgroundColor: cardBg, borderWidth: 1, borderColor: cardBorder,
+    skeletonGroup: {
+      marginHorizontal: 14,
+      marginTop: 12,
+      borderRadius: 16,
+      backgroundColor: cardBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+      overflow: 'hidden',
+      marginBottom: 14,
     },
-    skeletonBlock: { height: 12, borderRadius: 6, backgroundColor: isDark ? raisedBg : '#E2E8F0' },
-    skeletonMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, justifyContent: 'center', marginTop: 4 },
-    emptyState: { alignItems: 'center', paddingVertical: 44, paddingHorizontal: 24 },
+    skeletonRow: {
+      paddingVertical: 15,
+      paddingHorizontal: 15,
+      gap: 10,
+    },
+    skeletonRowBorder: {
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: hairline,
+    },
+    skeletonBlock: {
+      height: 11,
+      borderRadius: 5,
+      backgroundColor: isDark ? T.glass3 : '#E5E7EB',
+    },
+    skeletonMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    skeletonMetricsRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-around',
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: recessedBg,
+    },
+    loadingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      justifyContent: 'center',
+      marginTop: 6,
+    },
+    emptyState: {
+      alignItems: 'center',
+      marginHorizontal: 14,
+      marginTop: 14,
+      paddingVertical: 40,
+      paddingHorizontal: 24,
+      borderRadius: 16,
+      backgroundColor: cardBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
+    },
     emptyIcon: {
-      width: 64, height: 64, borderRadius: 20, alignItems: 'center', justifyContent: 'center',
-      backgroundColor: isDark ? raisedBg : '#E2E8F0', marginBottom: 14,
+      width: 54,
+      height: 54,
+      borderRadius: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: subtleHairline,
+      marginBottom: 14,
     },
-
-    emptyTitle: { color: secondaryText, fontSize: FONT_SIZE.xl, fontWeight: FONT_WEIGHT.semibold, textAlign: 'center' },
-    emptySub: { color: subtleText, fontSize: FONT_SIZE.md, fontWeight: FONT_WEIGHT.regular, marginTop: 4, textAlign: 'center', lineHeight: 19 },
-    emptyActionsRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 18, flexWrap: 'wrap' },
+    emptyTitle: {
+      color: primaryText,
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
+      textAlign: 'center',
+    },
+    emptySub: {
+      color: subtleText,
+      fontSize: FONT_SIZE.md,
+      fontWeight: FONT_WEIGHT.regular,
+      marginTop: 5,
+      textAlign: 'center',
+      lineHeight: 19,
+    },
+    emptyActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 10,
+      marginTop: 18,
+      flexWrap: 'wrap',
+    },
     emptyResetBtn: {
-      paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12,
-      backgroundColor: isDark ? activeBg : '#EEF2FF',
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(79,70,229,0.16)',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: brandTintBg,
+      borderWidth: 1,
+      borderColor: brandTintBorder,
     },
     emptyPrimaryBtn: {
-      paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12, overflow: 'hidden',
-      backgroundColor: accentColor,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
+      borderRadius: 10,
+      overflow: 'hidden',
+      backgroundColor: brandBlue,
     },
-
-    emptyResetText: { color: accentColor, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold },
-    emptyPrimaryText: { color: '#FFFFFF', fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold },
+    emptyResetText: {
+      color: brandBlue,
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
+    emptyPrimaryText: {
+      color: '#FFFFFF',
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.semibold,
+    },
     emptySecondaryBtn: {
-      paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12,
-      backgroundColor: isDark ? raisedBg : '#FFFFFF',
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(15,23,42,0.10)',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 10,
+      backgroundColor: recessedBg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: cardBorder,
     },
-    emptySecondaryText: { color: secondaryText, fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.uiSemibold },
+    emptySecondaryText: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
+    },
 
     // ── Retained Event Filters bottom sheet host, card, and controls ─────────
     // Retained in-tree host is measured before the first tap; dim remains a
@@ -401,11 +989,11 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
 
       // Fully opaque surface — never animate opacity on this node.
       backgroundColor: cardBg,
-      borderTopLeftRadius: 16,
-      borderTopRightRadius: 16,
+      borderTopLeftRadius: 22,
+      borderTopRightRadius: 22,
       borderWidth: 1,
       borderBottomWidth: 0,
-      borderColor: isDark ? T.border : 'rgba(0,0,0,0.06)',
+      borderColor: cardBorder,
       paddingHorizontal: 20,
       paddingBottom: 34,
 
@@ -417,39 +1005,117 @@ function createEconomicCalendarStyles(T: ThemeColors, isDark: boolean) {
     },
 
     modalHeader: { alignItems: 'center', paddingTop: 10, paddingBottom: 14 },
-    modalHandle: { width: 36, height: 4, borderRadius: 2, backgroundColor: isDark ? T.borderHi : '#CBD5E1', marginBottom: 14 },
-    modalTitle: { color: primaryText, fontSize: FONT_SIZE.title, fontWeight: FONT_WEIGHT.semibold },
-    modalSub: { color: subtleText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.regular, marginTop: 3 },
-    modalGroupTitle: { color: subtleText, fontSize: FONT_SIZE.xs, fontWeight: FONT_WEIGHT.medium, letterSpacing: 1.2, marginBottom: 8, marginTop: 16 },
+    modalHandle: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: isDark ? T.borderHi : '#D1D5DB',
+      marginBottom: 14,
+    },
+    modalTitle: {
+      color: primaryText,
+      fontSize: FONT_SIZE.title,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: -0.2,
+    },
+    modalSub: {
+      color: subtleText,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.regular,
+      marginTop: 3,
+    },
+    modalGroupTitle: {
+      color: faintText,
+      fontSize: FONT_SIZE.xs,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 1.0,
+      marginBottom: 10,
+      marginTop: 14,
+    },
     modalImpactRow: { flexDirection: 'row', gap: 8 },
     modalImpactBtn: {
-      flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start',
-      gap: 10, paddingHorizontal: 14, paddingVertical: 14, borderRadius: 14,
-      borderWidth: 1.5, borderColor: isDark ? T.border : 'rgba(0,0,0,0.06)',
-      backgroundColor: raisedBg,
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 14,
+      borderRadius: 12,
+      borderWidth: 1.5,
+      borderColor: cardBorder,
+      backgroundColor: recessedBg,
     },
-
-    modalImpactIndicator: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
-    modalImpactLabel: { color: subtleText, fontSize: FONT_SIZE.sm, fontWeight: FONT_WEIGHT.medium, flexShrink: 1 },
+    modalImpactIndicator: {
+      height: 14,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 2,
+    },
+    modalImpactLabel: {
+      color: secondaryText,
+      fontSize: FONT_SIZE.sm,
+      fontWeight: FONT_WEIGHT.semibold,
+      flexShrink: 1,
+    },
     modalToggleRow: {
-      flexDirection: 'row', alignItems: 'center', gap: 10,
-      paddingVertical: 14, paddingHorizontal: 14, borderRadius: 14,
-      borderWidth: 1, borderColor: isDark ? T.border : 'rgba(0,0,0,0.06)',
-      backgroundColor: raisedBg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 14,
+      paddingHorizontal: 14,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: cardBorder,
+      backgroundColor: recessedBg,
     },
-
-    modalToggleRowActive: { borderColor: isDark ? T.borderHi : 'rgba(139,92,246,0.3)', backgroundColor: isDark ? activeBg : 'rgba(139,92,246,0.05)' },
-    modalToggleLabel: { flex: 1, color: isDark ? T.textSub : '#334155', fontSize: FONT_SIZE.base, fontWeight: FONT_WEIGHT.medium },
+    modalToggleRowActive: {
+      borderColor: brandTintBorder,
+      backgroundColor: brandTintBg,
+    },
+    modalToggleIconWrap: {
+      width: 30,
+      height: 30,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: brandTintBg,
+    },
+    modalToggleLabel: {
+      flex: 1,
+      color: primaryText,
+      fontSize: FONT_SIZE.base,
+      fontWeight: FONT_WEIGHT.medium,
+    },
     modalToggle: {
-      width: 40, height: 22, borderRadius: 11, justifyContent: 'center',
-      backgroundColor: isDark ? T.glass1 : '#CBD5E1', paddingHorizontal: 2,
+      width: 42,
+      height: 24,
+      borderRadius: 12,
+      justifyContent: 'center',
+      backgroundColor: isDark ? 'rgba(255,255,255,0.14)' : '#D1D5DB',
+      paddingHorizontal: 2,
     },
-
-    modalToggleOn: { backgroundColor: '#8B5CF6' },
-    modalToggleThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF' },
+    modalToggleOn: { backgroundColor: brandBlue },
+    modalToggleThumb: {
+      width: 20,
+      height: 20,
+      borderRadius: 10,
+      backgroundColor: '#FFFFFF',
+    },
     modalToggleThumbOn: { alignSelf: 'flex-end' },
-    modalDoneBtn: { marginTop: 22, borderRadius: 14, overflow: 'hidden', paddingVertical: 15, alignItems: 'center' },
-    modalDoneBtnText: { color: '#FFFFFF', fontSize: FONT_SIZE.lg, fontWeight: FONT_WEIGHT.semibold, letterSpacing: 0.3 },
+    modalDoneBtn: {
+      marginTop: 22,
+      borderRadius: 12,
+      overflow: 'hidden',
+      paddingVertical: 15,
+      alignItems: 'center',
+    },
+    modalDoneBtnText: {
+      color: '#FFFFFF',
+      fontSize: FONT_SIZE.lg,
+      fontWeight: FONT_WEIGHT.semibold,
+      letterSpacing: 0.2,
+    },
   });
 }
 
